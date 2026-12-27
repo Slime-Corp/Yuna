@@ -30,13 +30,15 @@ mod dies_with_test;
 mod folders;
 #[path = "common/renderer.rs"]
 mod renderer;
+#[path = "common/scripts.rs"]
+mod scripts;
 
 use std::collections::hash_map::DefaultHasher;
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsFd;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -489,15 +491,13 @@ fn plutos_bench_driver_drives_a_window_in_yuna() {
 fn stub(folder: &Path, name: &str) {
     let path = folder.join(name);
     let mark = folder.join(format!("{name}.ran"));
-    fs::write(
+    scripts::write_script(
         &path,
-        format!(
+        &format!(
             "#!/bin/sh\n: > '{}'\necho \"{name} is not run by measure.py --display\" >&2\nexit 1\n",
             mark.display()
         ),
-    )
-    .expect("the stub is written");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("the stub runs");
+    );
 }
 
 /// uwui's `measure.py --display` measures `vkcube` in Yuna as on the session's own display:

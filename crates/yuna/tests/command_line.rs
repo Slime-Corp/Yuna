@@ -9,6 +9,8 @@
 mod folders;
 #[path = "common/renderer.rs"]
 mod renderer;
+#[path = "common/scripts.rs"]
+mod scripts;
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -829,21 +831,15 @@ fn headless_raises_its_open_files_limit_but_not_its_programs() {
     };
     let stand_in = fresh_folder("test-open-files-path");
     let written = stand_in.join("limits");
-    std::fs::write(
-        stand_in.join("Xwayland"),
-        format!(
+    scripts::write_script(
+        &stand_in.join("Xwayland"),
+        &format!(
             "#!{}\nulimit -Sn > '{}'\nulimit -Hn >> '{}'\n",
             on_path("sh").display(),
             written.display(),
             written.display()
         ),
-    )
-    .expect("the stand-in is written");
-    std::fs::set_permissions(
-        stand_in.join("Xwayland"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("the stand-in runs");
+    );
 
     let (mut running, _log, socket_path) =
         start_headless_with("open-files", &["--output", "640x360@60,1"], |command| {
@@ -927,11 +923,15 @@ fn an_unknown_argument_is_a_usage_error() {
 
 #[test]
 fn a_reader_that_left_early_is_no_panic() {
-    let (reader, writer) = std::io::pipe().expect("a pipe opens");
-    drop(reader);
+    // Shut down rather than closed: a child that another test starts meanwhile holds a copy of the
+    // reader until it runs its own program, and would keep a closed one open.
+    let (reader, writer) = UnixStream::pair().expect("a pair of sockets");
+    reader
+        .shutdown(std::net::Shutdown::Both)
+        .expect("the reader leaves");
     let output = Command::new(env!("CARGO_BIN_EXE_yuna"))
         .arg("--help")
-        .stdout(writer)
+        .stdout(std::os::fd::OwnedFd::from(writer))
         .output()
         .expect("the yuna binary runs");
     assert_eq!(output.status.code(), Some(1));

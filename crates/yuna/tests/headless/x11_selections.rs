@@ -491,7 +491,9 @@ struct X11Paste {
     time: Timestamp,
 }
 
-/// [`x11_pastes`], at `paste`'s time.
+/// [`x11_pastes`], at `paste`'s time. The program pastes once X11 names an owner: Yuna's manager
+/// takes the selection a moment after the Wayland copy, and the X server itself refuses a paste
+/// that comes before.
 fn x11_pastes_at(
     seat: &mut X11Seat,
     wl: &mut SelectionClient,
@@ -522,7 +524,9 @@ fn x11_pastes_at(
         move |client| {
             let atoms = atoms_of(client);
             let (window, time) = (paste.window, paste.time);
-            paste_at(client, window, selection(&atoms), atoms.UTF8_STRING, time)
+            let selection = selection(&atoms);
+            owner_becomes(client, selection, true)?;
+            paste_at(client, window, selection, atoms.UTF8_STRING, time)
         },
     );
     for writer in writers {
@@ -739,7 +743,6 @@ fn a_wayland_source_that_never_writes_is_refused_within_the_time_limit() {
     focus(&mut seat, x11_id);
 
     let mut held: Vec<OwnedFd> = Vec::new();
-    let asked = Instant::now();
     let (_client, (pasted, took)) = step_pumping(
         &mut seat.compositor,
         client,
@@ -750,6 +753,8 @@ fn a_wayland_source_that_never_writes_is_refused_within_the_time_limit() {
         },
         move |client| {
             let atoms = atoms_of(client);
+            owner_becomes(client, atoms.CLIPBOARD, true)?;
+            let asked = Instant::now();
             let pasted = paste(client, window, atoms.CLIPBOARD, atoms.UTF8_STRING)?;
             Ok((pasted, asked.elapsed()))
         },
@@ -830,6 +835,7 @@ fn a_wayland_source_that_never_writes_is_refused_once_the_manual_clock_passes_th
         },
         move |client| {
             let atoms = atoms_of(client);
+            owner_becomes(client, atoms.CLIPBOARD, true)?;
             paste(client, window, atoms.CLIPBOARD, atoms.UTF8_STRING)
         },
     );
@@ -893,6 +899,8 @@ fn x11_reads_the_wayland_selection_only_while_an_x11_window_has_the_keyboard() {
     let text = b"for the focused alone".as_slice();
     let (client, refused) = step(&mut seat.compositor, client, move |client| {
         let atoms = atoms_of(client);
+        // Refused by Yuna, not by X11 for want of an owner.
+        owner_becomes(client, atoms.CLIPBOARD, true)?;
         let targets = paste(client, window, atoms.CLIPBOARD, atoms.TARGETS)?;
         let data = paste(client, window, atoms.CLIPBOARD, atoms.UTF8_STRING)?;
         Ok((targets, data))

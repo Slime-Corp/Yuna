@@ -21,6 +21,8 @@ mod folders;
 mod namespaces;
 #[path = "common/renderer.rs"]
 mod renderer;
+#[path = "common/scripts.rs"]
+mod scripts;
 #[path = "common/tool_result.rs"]
 mod tool_result;
 
@@ -48,6 +50,10 @@ use yuna_bench::procfs::Proc;
 fn test_folder(name: &str) -> PathBuf {
     fresh_folder(&format!("mcp-test-{name}"))
 }
+
+/// The `DISPLAY` Yuna itself is started with: a number no seat of any Yuna takes
+/// ([`yuna::MAX_DISPLAYS`]).
+const OWN_DISPLAY: &str = ":9999";
 
 /// The longest a step may take: a debug build of Yuna starts llvmpipe, and CI's runners are slow.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -191,7 +197,7 @@ impl Yuna {
             // The seats' homes go there (ADR-0105), removed with the test's folder.
             .env("TMPDIR", folder.join("tmp"))
             .env("YUNA_LOG", "info")
-            .env("DISPLAY", ":99")
+            .env("DISPLAY", OWN_DISPLAY)
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
             .envs(variables.iter().copied())
             .stdin(Stdio::piped())
@@ -407,7 +413,7 @@ fn a_clean_environment_and_the_whole_tree_ending_with_yuna(mode: Mode) {
             .map(str::to_owned)
     };
     let display = variable("DISPLAY").expect("its seat's DISPLAY");
-    assert_ne!(display, ":99", "Yuna's own DISPLAY reached a program");
+    assert_ne!(display, OWN_DISPLAY, "Yuna's own DISPLAY reached a program");
     assert!(
         display
             .strip_prefix(':')
@@ -1219,7 +1225,8 @@ fn a_panic_of_the_state_ends_every_program_and_removes_the_folder_in(mode: Mode)
     // The tree ignores SIGTERM: it ends at SIGKILL, END_GRACE later, and is reaped at once.
     assert!(
         took >= END_GRACE && took < END_GRACE + KILL_WAIT + Duration::from_secs(1),
-        "{took:?}"
+        "{took:?}\n{}",
+        yuna.log()
     );
     for pid in tree {
         assert!(!alive(pid), "process {pid} outlived Yuna");
@@ -1252,7 +1259,7 @@ fn a_panic_with_no_program_stops_yuna_at_once() {
     let took = began.elapsed();
     eprintln!("Yuna stopped {} ms after the call", took.as_millis());
     assert_eq!(status.code(), Some(101), "{status}\n{}", yuna.log());
-    assert!(took < END_GRACE / 2, "{took:?}");
+    assert!(took < END_GRACE / 2, "{took:?}\n{}", yuna.log());
     assert!(!folder.exists(), "{} is left", folder.display());
     assert!(holds_the_panic(&yuna.log()), "{}", yuna.log());
 }
@@ -1964,12 +1971,15 @@ fn bus_daemon(yuna: i32, seat: u64, suffix: &str) -> Option<i32> {
     })
 }
 
+/// What a shell runs to print its environment for [`printed_variable`], then wait.
+const PRINT_ENVIRONMENT: &str = "env; echo environment_printed; sleep 600";
+
 /// A variable program `log` printed as `name=value` with `env`, or none once it printed its
-/// environment without it.
+/// environment without it, then `environment_printed`: `env` writes a long one in several pieces.
 fn printed_variable(log: &std::path::Path, name: &str) -> Option<String> {
     let output = wait_for("the program's environment", || {
         let output = fs::read_to_string(log).ok()?;
-        output.contains("\nYUNA_SEAT=").then_some(output)
+        output.contains("\nenvironment_printed\n").then_some(output)
     });
     output
         .lines()
@@ -2365,6 +2375,55 @@ fn a_slowed_program_runs_half_the_time_and_its_stops_wake_nothing() {
     assert!(status.success(), "{status}\n{}", yuna.log());
 }
 
+/// How long the one closing of a seat in `log`, Yuna's, took to end the seat's processes, from just
+/// before their SIGTERM to its answer: see [`time_between`].
+fn closing_took(log: &str) -> Duration {
+    time_between(log, "ending a seat's processes", "seat closed")
+}
+
+/// How long Yuna's stop took to end every program, as `log` says, from just before their SIGTERM:
+/// see [`time_between`].
+fn stopping_took(log: &str) -> Duration {
+    time_between(log, "ending every program", "done ending every program")
+}
+
+/// The time between two lines of Yuna's `log`, each there once. An end timed so leaves out what
+/// comes before and after it, such as the removal of an X display's files from a `/tmp` that
+/// hundreds of tests write to at once.
+fn time_between(log: &str, from: &str, to: &str) -> Duration {
+    let time_of = |message: &str| {
+        // After the time, the level and the module: ` INFO yuna::mcp::seats: seat closed seat=2`.
+        let says = |line: &&str| {
+            line.split_once(": ")
+                .is_some_and(|(_, said)| said.starts_with(message))
+        };
+        let mut lines = log.lines().filter(says);
+        let line = lines
+            .next()
+            .unwrap_or_else(|| panic!("no {message:?}\n{log}"));
+        assert!(lines.next().is_none(), "{message:?} twice\n{log}");
+        time_of_day(line).unwrap_or_else(|| panic!("no time: {line}"))
+    };
+    let (began, ended) = (time_of(from), time_of(to));
+    // Midnight may have passed between the two.
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    if ended < began {
+        ended + DAY - began
+    } else {
+        ended - began
+    }
+}
+
+/// The time of day a line of Yuna's log starts with, as `2026-12-27T04:12:12.467924Z`.
+fn time_of_day(line: &str) -> Option<Duration> {
+    let (_, time) = line.split_once('Z')?.0.split_once('T')?;
+    let mut parts = time.splitn(3, ':');
+    let hours: u64 = parts.next()?.parse().ok()?;
+    let minutes: u64 = parts.next()?.parse().ok()?;
+    let seconds: f64 = parts.next()?.parse().ok()?;
+    Some(Duration::from_secs(hours * 3600 + minutes * 60) + Duration::from_secs_f64(seconds))
+}
+
 /// A frozen program ends at SIGTERM's time, not SIGKILL's, 2 s later: every path that sends
 /// SIGTERM sends SIGCONT after it. `spawn stop`, which sends no SIGKILL, ends it at once; so do
 /// a seat's closing and Yuna's stopping.
@@ -2400,10 +2459,12 @@ fn a_frozen_program_ends_at_sigterm() {
         (state_of(outright_pid) == Some('T')).then_some(())
     });
     kill_process(Pid::from_raw(outright_pid).expect("a pid"), Signal::KILL).expect("SIGKILL");
-    let killed = wait_for("the killed program's end", || {
+    // Its pace is its tree's: free once its guardian has told the tree ended too.
+    let killed = wait_for("the killed program's tree's end", || {
         let killed = program(&mut yuna, 2);
-        (killed["state"] == json!("killed")).then_some(killed)
+        (killed["group_running"] == json!(false)).then_some(killed)
     });
+    assert_eq!(killed["state"], json!("killed"), "{killed}");
     assert_eq!(killed["run_percent"], json!(100), "{killed}");
 
     let began = Instant::now();
@@ -2416,24 +2477,25 @@ fn a_frozen_program_ends_at_sigterm() {
     assert_eq!(ended["signal"], json!(15), "{ended}");
     assert!(began.elapsed() < END_GRACE / 2, "{:?}", began.elapsed());
 
-    let began = Instant::now();
     let closed = yuna.call("seat", json!({"action": "close", "seat": SEAT}));
-    let took = began.elapsed();
     assert!(
         closed["json"]["ended"]
             .as_array()
             .is_some_and(|ended| ended.contains(&json!(frozen[1].1))),
         "{closed}"
     );
-    assert!(took < END_GRACE / 2, "{took:?}");
+    let log = yuna.log();
+    let took = closing_took(&log);
+    assert!(took < END_GRACE / 2, "{took:?}\n{log}");
+    let by_sigterm = format!("program ended program={} end=Killed(15)", frozen[1].0);
+    assert!(log.contains(&by_sigterm), "no {by_sigterm:?}\n{log}");
 
-    let began = Instant::now();
     let status = yuna.close_and_wait();
-    let took = began.elapsed();
-    assert!(status.success(), "{status}\n{}", yuna.log());
+    let log = yuna.log();
+    assert!(status.success(), "{status}\n{log}");
     assert!(!alive(frozen[2].1));
-    // Its second for the last replies is not waited for: the output is read.
-    assert!(took < END_GRACE, "{took:?}");
+    let took = stopping_took(&log);
+    assert!(took < END_GRACE / 2, "{took:?}\n{log}");
 }
 
 /// The names of the folders in `parent` that a Yuna makes before it gives them their names,
@@ -2635,7 +2697,7 @@ fn a_seats_bus_starts_on_demand_is_its_own_and_ends_with_its_seat() {
     let mut yuna = Yuna::start("a11y-bus");
     let yuna_pid = yuna.child.id() as i32;
     let env = BTreeMap::new();
-    let print = ["sh", "-c", "env; sleep 600"];
+    let print = ["sh", "-c", PRINT_ENVIRONMENT];
     let plain = yuna.start_program(SEAT, &print, &env, false);
     let plain_log = PathBuf::from(plain["log"].as_str().expect("a log"));
     assert_eq!(
@@ -2813,7 +2875,7 @@ fn a_program_asks_its_session_bus_whether_accessibility_is_on() {
     let mut yuna = Yuna::start("a11y-session");
     let env = pinned_environment(&yuna, &[]);
     let sh = in_path("sh").display().to_string();
-    let ask = "env; \
+    let ask = "env; echo environment_printed; \
         dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus \
           org.freedesktop.DBus.Properties.Get string:org.a11y.Status string:IsEnabled; \
         echo enabled_status=$?; \
@@ -3479,16 +3541,13 @@ fn yuna_and_the_buses_rest_with_chromium_egui_and_a_stopped_program() {
 fn a_bus_that_never_starts_fails_its_program_at_the_limit() {
     let scripts = fresh_folder("fake-daemon");
     let silent = scripts.join("dbus-daemon");
-    fs::write(
+    scripts::write_script(
         &silent,
-        format!(
+        &format!(
             "#!{}\nhead -c 2097152 /dev/zero\nexec sleep 600\n",
             in_path("sh").display()
         ),
-    )
-    .expect("a script");
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&silent, fs::Permissions::from_mode(0o755)).expect("executable");
+    );
     let print = ["sh", "-c", "sleep 600"];
     let env: BTreeMap<String, String> = BTreeMap::new();
 
@@ -5076,7 +5135,7 @@ fn start_xwayland_and_buses(yuna: &mut Yuna) -> (i32, [i32; 2], std::os::unix::n
     let yuna_pid = yuna.child.id() as i32;
     let program = yuna.start_program(
         SEAT,
-        &["sh", "-c", "env; sleep 600"],
+        &["sh", "-c", PRINT_ENVIRONMENT],
         &BTreeMap::new(),
         true,
     );
@@ -5180,7 +5239,8 @@ fn xwayland_and_a_seats_bus_keep_none_of_yunas_ambient_capabilities() {
 /// program's processes do
 /// ([ADR-0174](../../../docs/adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)):
 /// SIGTERM and SIGCONT, then SIGKILL 2 s later. One that ends half a second after SIGTERM has the
-/// time to, when its seat closes and when Yuna stops, in both containments.
+/// time to, when its seat closes and when Yuna stops, in both containments; the closing is
+/// answered then, and Yuna stops then, though no program's end tells them.
 #[test]
 fn a_process_under_no_program_gets_its_seats_grace() {
     for &mode in Mode::ALL {
@@ -5194,8 +5254,9 @@ fn a_process_under_no_program_gets_its_seats_grace_in(mode: Mode, by_closing: bo
     let ending = if by_closing { "close" } else { "stop" };
     let mut yuna = Yuna::start_contained(&format!("no-program-{ending}"), mode);
     let ended = yuna.folder.join("ended");
-    // A shell that answers SIGTERM half a second later, by a file, under the program.
-    let script = r#"sh -c 'trap "sleep 0.5; echo ended > \"\$0\"; exit 0" TERM; echo left=$$; while :; do sleep 0.1; done' "$1" & exec sleep 600"#;
+    // A shell that answers SIGTERM half a second later, by a file, under the program. It lets go of
+    // its output, whose end would wake Yuna: nothing tells Yuna that it ended.
+    let script = r#"sh -c 'trap "sleep 0.5; echo ended > \"\$0\"; exit 0" TERM; echo left=$$; exec >/dev/null 2>&1; while :; do sleep 0.1; done' "$1" & exec sleep 600"#;
     let started = yuna.call(
         "spawn",
         json!({"action": "start", "seat": SEAT, "command": [
@@ -5224,9 +5285,21 @@ fn a_process_under_no_program_gets_its_seats_grace_in(mode: Mode, by_closing: bo
     if by_closing {
         let closed = yuna.call("seat", json!({"action": "close", "seat": SEAT}));
         assert_eq!(closed["isError"], json!(false), "{closed}");
+        let log = yuna.log();
+        let took = closing_took(&log);
+        assert!(
+            took < yuna::mcp::END_GRACE,
+            "{mode:?}: answered at the grace's end, not once the process ended: {took:?}\n{log}"
+        );
     } else {
         let status = yuna.close_and_wait();
-        assert!(status.success(), "{status}\n{}", yuna.log());
+        let log = yuna.log();
+        assert!(status.success(), "{status}\n{log}");
+        let took = stopping_took(&log);
+        assert!(
+            took < yuna::mcp::END_GRACE,
+            "{mode:?}: stopped at the grace's end, not once the process ended: {took:?}\n{log}"
+        );
     }
     let outlived = alive(left);
     let _ = kill_process(Pid::from_raw(left).expect("a pid"), Signal::KILL);
@@ -5431,7 +5504,7 @@ fn a_seats_programs_share_a_throwaway_home_that_goes_with_the_seat() {
             "sh",
             "-c",
             "mkdir -p \"$XDG_CONFIG_HOME/app\"; echo kept > \"$XDG_CONFIG_HOME/app/settings\"; \
-             env; sleep 600",
+             env; echo environment_printed; sleep 600",
         ],
         &env,
         false,
@@ -5482,7 +5555,7 @@ fn a_seats_programs_share_a_throwaway_home_that_goes_with_the_seat() {
         &[
             "sh",
             "-c",
-            "echo found=$(cat \"$XDG_CONFIG_HOME/app/settings\"); env; sleep 600",
+            "echo found=$(cat \"$XDG_CONFIG_HOME/app/settings\"); env; echo environment_printed; sleep 600",
         ],
         &env,
         false,
@@ -5498,7 +5571,7 @@ fn a_seats_programs_share_a_throwaway_home_that_goes_with_the_seat() {
     );
     // One that names HOME gets its own, and the XDG folders still in the seat's home.
     let own = BTreeMap::from([("HOME".to_owned(), "/nonexistent/own".to_owned())]);
-    let named = yuna.start_program(SEAT, &["sh", "-c", "env; sleep 600"], &own, false);
+    let named = yuna.start_program(SEAT, &["sh", "-c", PRINT_ENVIRONMENT], &own, false);
     let named_log = PathBuf::from(named["log"].as_str().expect("a log"));
     assert_eq!(
         printed_variable(&named_log, "HOME").as_deref(),
@@ -5509,7 +5582,7 @@ fn a_seats_programs_share_a_throwaway_home_that_goes_with_the_seat() {
         config.to_str()
     );
     // Another seat's programs have another home.
-    let neighbour = yuna.start_program(3, &["sh", "-c", "env; sleep 600"], &env, false);
+    let neighbour = yuna.start_program(3, &["sh", "-c", PRINT_ENVIRONMENT], &env, false);
     let neighbour_log = PathBuf::from(neighbour["log"].as_str().expect("a log"));
     let neighbour_home = PathBuf::from(printed_variable(&neighbour_log, "HOME").expect("HOME"));
     assert!(
@@ -5616,7 +5689,7 @@ fn a_panic_of_the_state_removes_the_seats_homes() {
     assert_eq!(created["json"]["seat"], json!(SEAT), "{created}");
     let program = yuna.start_program(
         SEAT,
-        &["sh", "-c", "env; sleep 600"],
+        &["sh", "-c", PRINT_ENVIRONMENT],
         &BTreeMap::new(),
         false,
     );
@@ -5751,7 +5824,7 @@ fn printed_home(log: &std::path::Path) -> PathBuf {
 fn start_in_home(yuna: &mut Yuna) -> PathBuf {
     let program = yuna.start_program(
         SEAT,
-        &["sh", "-c", "env; sleep 600"],
+        &["sh", "-c", PRINT_ENVIRONMENT],
         &BTreeMap::new(),
         false,
     );
@@ -5922,7 +5995,7 @@ fn a_homes_folder_is_made_whatever_folder_another_user_put_in_its_way() {
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o500)).expect("shut");
     let started = yuna.call(
         "spawn",
-        json!({"action": "start", "seat": SEAT, "command": ["sh", "-c", "env; sleep 600"]}),
+        json!({"action": "start", "seat": SEAT, "command": ["sh", "-c", PRINT_ENVIRONMENT]}),
     );
     // Opened again before anything is asserted, so that the test's folder can be removed.
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o700)).expect("opened");

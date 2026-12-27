@@ -50,6 +50,8 @@ fn x11_pastes_as(
         },
         move |client| {
             let selection = atoms_of(client).CLIPBOARD;
+            // Yuna's manager takes it a moment after the Wayland copy.
+            owner_becomes(client, selection, true)?;
             paste(client, window, selection, target)
         },
     );

@@ -12,7 +12,8 @@
 //!
 //! **An X11 program's drag.** It starts when the manager sees an X11 client take
 //! `XdndSelection` while the seat's pointer holds a button on a window of that same client of
-//! that Xwayland; otherwise nothing happens. Smithay's implicit grab of the press keeps sending
+//! that Xwayland; otherwise nothing happens: a source released before Yuna learns of its drag has no
+//! proxy to find (`docs/debt.md`). Smithay's implicit grab of the press keeps sending
 //! the pointer to the X11 source, which looks for its target in X11 itself: the manager's proxy,
 //! a window over the whole root, is shown while the drag is over a Wayland window or over
 //! nothing, and hidden over an X11 window, so that X11's own drags work as they do without Yuna,
@@ -26,7 +27,7 @@
 //! the source's drop or leave, when the drag ends, at [`X11_DROP_TIMEOUT`], and once the pointer
 //! comes over an X11 window, after the release too, so that it never takes an X11 window's
 //! pointer: an InputOnly window, it takes X11's pointer only while the pointer is over an X11
-//! window. Two races are left, Yuna's loop never waiting for the manager's thread: a source that
+//! window. Two races are left there, Yuna's loop never waiting for the manager's thread: a source that
 //! looks for its target before the manager has mapped the proxy, the move and the release in one
 //! round, finds the X11 window under the pointer; and a press that reaches Xwayland before the
 //! manager has unmapped the proxy, in the round of the motion over an X11 window that hid it,

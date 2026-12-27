@@ -1642,7 +1642,13 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        assert!(!runs(orphan), "the child {orphan} still runs");
+        // SIGKILL is sent, but the kernel closes a dying process's files, which ends the check,
+        // before it shows the process dead.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while runs(orphan) {
+            assert!(Instant::now() < deadline, "the child {orphan} still runs");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     #[test]

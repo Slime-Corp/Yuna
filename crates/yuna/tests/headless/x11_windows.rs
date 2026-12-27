@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
-use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, PropMode, Window};
+use x11rb::protocol::xproto::{Atom, ConfigureWindowAux, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
 use yuna::{
     BUTTON_LEFT, CaptureSize, CaptureTarget, CapturedFrame, ClockMode, Compositor, Config,
@@ -300,6 +300,31 @@ pub(crate) fn geometry_becomes(
             }
             if Instant::now() > deadline {
                 return Err(format!("the window stays at {geometry:?}, not {wanted:?}"));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    })
+    .0
+}
+
+/// Waits until `window`'s `_NET_WM_STATE` holds `atom`, or not, as `wanted` says: the manager sets it
+/// apart from the window's place, in its own time.
+fn state_becomes(
+    compositor: &mut Compositor,
+    client: X11Client,
+    window: Window,
+    atom: Atom,
+    wanted: bool,
+) -> X11Client {
+    step(compositor, client, move |client| {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let state = client.net_wm_state(window)?;
+            if state.contains(&atom) == wanted {
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                return Err(format!("its state stays {state:?}"));
             }
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1007,10 +1032,7 @@ fn an_x11_window_asks_fullscreen() {
         height: 1620,
     };
     let client = geometry_becomes(&mut seat.compositor, client, window, whole);
-    let (client, state) = step(&mut seat.compositor, client, move |client| {
-        client.net_wm_state(window)
-    });
-    assert!(state.contains(&fullscreen_atom), "{state:?}");
+    let client = state_becomes(&mut seat.compositor, client, window, fullscreen_atom, true);
     told_fullscreen(&mut seat, described.id, true);
 
     let client = step(&mut seat.compositor, client, move |client| {
@@ -1018,10 +1040,7 @@ fn an_x11_window_asks_fullscreen() {
     })
     .0;
     let client = geometry_becomes(&mut seat.compositor, client, window, x11_tile(output));
-    let (_client, state) = step(&mut seat.compositor, client, move |client| {
-        client.net_wm_state(window)
-    });
-    assert!(!state.contains(&fullscreen_atom), "{state:?}");
+    let _client = state_becomes(&mut seat.compositor, client, window, fullscreen_atom, false);
     told_fullscreen(&mut seat, described.id, false);
 }
 
@@ -1045,20 +1064,7 @@ fn a_hidden_x11_window_is_told_hidden() {
     let client = geometry_becomes(&mut seat.compositor, client, window, x11_tile(output));
     let hidden_atom = client.atoms._NET_WM_STATE_HIDDEN;
     let state_has_hidden = move |compositor: &mut Compositor, client: X11Client, wanted: bool| {
-        step(compositor, client, move |client| {
-            let deadline = Instant::now() + PATIENCE;
-            loop {
-                let state = client.net_wm_state(window)?;
-                if state.contains(&hidden_atom) == wanted {
-                    return Ok(());
-                }
-                if Instant::now() > deadline {
-                    return Err(format!("its state stays {state:?}"));
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        })
-        .0
+        state_becomes(compositor, client, window, hidden_atom, wanted)
     };
     let client = state_has_hidden(&mut seat.compositor, client, false);
 

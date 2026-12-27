@@ -244,7 +244,35 @@ impl DragSeat {
     fn open_x11_as(&mut self, spec: &WindowSpec) -> (X11Client, Window, WindowId) {
         let client = self.seat.client();
         let (client, window, described, _) = open_drawn(&mut self.seat.compositor, client, spec);
+        let client = self.placed_in_x11(client, window, described.id);
         (client, window, described.id)
+    }
+
+    /// Waits until X11 has `window` where Yuna draws it. Until its manager has moved it there, a
+    /// window just opened may cover another in X11, and take its presses (`docs/debt.md`).
+    fn placed_in_x11(&mut self, client: X11Client, window: Window, id: WindowId) -> X11Client {
+        let outputs = self.seat.compositor.output_descriptions();
+        let scale = outputs
+            .iter()
+            .map(|output| output.mode.scale())
+            .fold(1.0, |largest: f64, scale| largest.max(scale.get()));
+        let (output, rect) = self.drawn(id);
+        let corner = self.seat.output_rect(output);
+        let wanted = [corner.x + rect.x, corner.y + rect.y].map(|at| (at * scale).round() as i32);
+        step(&mut self.seat.compositor, client, move |client| {
+            let deadline = Instant::now() + PATIENCE;
+            loop {
+                let place = client.geometry(window)?;
+                if [place.x, place.y] == wanted {
+                    return Ok(());
+                }
+                if Instant::now() > deadline {
+                    return Err(format!("the window stays at {place:?}, not at {wanted:?}"));
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        })
+        .0
     }
 
     /// The Wayland program's drag events after its first `from`.
@@ -3716,8 +3744,9 @@ fn x11_target_under_pointer(
     })
 }
 
-/// An X11 program's drag moved from its window onto a Wayland window in one motion and released
-/// in the same round of Yuna's loop, as MCP's `release` given a place does, the manager idle.
+/// An X11 program's drag, which Yuna knows already, moved from its window onto a Wayland window in
+/// one motion and released in the same round of Yuna's loop, as MCP's `release` given a place does,
+/// the manager idle.
 /// Under the Wayland window, in X11's stacking, lies an X11 window of another workspace, hidden
 /// and aware of XDND: Yuna keeps a hidden window mapped at its X11 place. The proxy Yuna shows
 /// for the motion stays at the release, since the source has not looked for its target yet.
@@ -3728,7 +3757,8 @@ fn x11_target_under_pointer(
 /// release, finds the proxy, enters it, and leaves it, Yuna having no Wayland target for a drag
 /// entered after its release. The hidden window gets nothing.
 ///
-/// Not covered, and kept as debt (`docs/debt.md`): the release's round passes the manager its
+/// Not covered, and kept as debt (`docs/debt.md`): a source released before Yuna knows of its drag,
+/// which then has no proxy to find; and the release's round passes the manager its
 /// order to map the proxy, and the source's thread may look before the manager's has carried it
 /// out. A source that looks that soon finds the hidden window and drops into it. This story's
 /// source, unheld, sleeps a millisecond when it has no event, and lost that race about 1 time in
@@ -3784,8 +3814,28 @@ fn an_x11_drag_released_onto_a_wayland_window_never_drops_into_a_hidden_window_i
     });
 
     let spot = drag.point_in(wayland, (0.5, 0.5));
-    move_and_release_at_once(&mut drag, spot);
     let mut other = drag.seat.client();
+    // A button released before Yuna learns of the drag starts none. Yuna knows it once it shows its
+    // proxy over the Wayland window; it hides it again over the source.
+    let on_source = drag.point_in(from, (0.5, 0.5));
+    for (place, shown) in [(spot, true), (on_source, false)] {
+        drag.move_to(place);
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let (back, found) = x11_target_under_pointer(&mut drag, other, atoms);
+            other = back;
+            // The source takes no drop: over it, only the proxy is a target.
+            if found.is_some_and(|found| found != hidden_window) == shown {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the proxy never comes and goes with the pointer: {found:?}, wanted shown {shown}"
+            );
+            drag.round();
+        }
+    }
+    move_and_release_at_once(&mut drag, spot);
     let deadline = Instant::now() + DRAG_TIME_LIMIT;
     let proxy = loop {
         let (back, found) = x11_target_under_pointer(&mut drag, other, atoms);
