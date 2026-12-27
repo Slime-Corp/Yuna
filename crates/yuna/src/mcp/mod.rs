@@ -314,9 +314,10 @@ pub enum Stop {
 }
 
 /// `XDG_RUNTIME_DIR`, where the seats' sockets and the programs' logs go; an error when it is not
-/// set, or not an absolute path.
+/// set, not an absolute path, or not UTF-8: MCP's replies give the paths of what is in it, as JSON,
+/// which holds no other text.
 pub fn runtime_folder() -> Result<PathBuf, Error> {
-    std::env::var_os("XDG_RUNTIME_DIR")
+    let folder = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|folder| folder.is_absolute())
         .ok_or_else(|| {
@@ -325,7 +326,15 @@ pub fn runtime_folder() -> Result<PathBuf, Error> {
                  programs' logs go there"
                     .to_owned(),
             )
-        })
+        })?;
+    if folder.to_str().is_none() {
+        return Err(Error::Socket(format!(
+            "XDG_RUNTIME_DIR is not UTF-8: {}; MCP gives the paths of the seats' sockets and of the \
+             programs' logs there, and can carry no other text",
+            folder.display()
+        )));
+    }
+    Ok(folder)
 }
 
 /// Whether epoll refused a descriptor because it cannot be watched: a regular file, or a device

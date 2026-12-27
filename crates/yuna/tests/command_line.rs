@@ -109,6 +109,30 @@ fn headless_without_a_runtime_folder_is_refused_clearly() {
     }
 }
 
+/// MCP's replies are JSON, which holds no path that is not UTF-8: said at the start, rather than at
+/// the first seat created.
+#[test]
+fn mcp_refuses_a_runtime_folder_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    for arguments in [&["mcp"][..], &["mcp", "--seat-server"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_yuna"))
+            .args(arguments)
+            .env(
+                "XDG_RUNTIME_DIR",
+                std::ffi::OsStr::from_bytes(b"/tmp/yuna-\xff"),
+            )
+            .stdin(Stdio::null())
+            .output()
+            .expect("the yuna binary runs");
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{arguments:?}: {errors}");
+        assert!(
+            errors.contains("XDG_RUNTIME_DIR is not UTF-8"),
+            "{arguments:?}: {errors}"
+        );
+    }
+}
+
 /// A `yuna --headless` process, killed if the test fails before it stops.
 struct Running {
     child: Child,
