@@ -30,6 +30,8 @@
 //!   failure that says so: `Server::queue_reply` for a reply that is not a tool's result,
 //!   `Server::queue_tool_reply` for a call answered at once, and `Server::answer_waited` for a
 //!   call that waited, whose line `tools::reserved_line` checks against its reservation too.
+//! - A `release` that waits for an X11 program to answer the pointer's motion holds back every
+//!   request after it, so that inputs keep their order: a second at most (`input.rs`).
 //! - While more than [`MAX_QUEUED_OUTPUT`] of replies wait, because the client does not read
 //!   them, no further request is answered and its input is not read, and the answer of a call
 //!   that waited is held, as its line, until the client has read enough
@@ -121,6 +123,7 @@ use captures::CaptureWait;
 use clipboard::ClipboardRead;
 use events::EventLog;
 use image::Encoded;
+use input::HeldRelease;
 use programs::Programs;
 use protocol::{Call, ClientLog, Message, Revision, RpcError, Session};
 use seats::SeatClosing;
@@ -284,6 +287,11 @@ pub struct Server {
     /// How many `pointer` and `keyboard` calls were made: the last one's number, which its inputs
     /// name (`input.rs`).
     input_calls: u64,
+    /// When a `pointer` call last moved each seat's pointer, if it pressed no button since.
+    last_moves: HashMap<SeatId, Instant>,
+    /// The `pointer` `release` that waits for an X11 program to answer the pointer's motion, one at
+    /// most: no request is answered after it until it is done (`input.rs`).
+    held_release: Option<HeldRelease>,
     /// Whether the timer that ends the programs' throttle is armed.
     throttle_armed: bool,
     /// The seats' two buses, the accessibility bus and the session bus, and the `accessibility`
@@ -465,6 +473,8 @@ impl Server {
             programs,
             client_programs: HashMap::new(),
             input_calls: 0,
+            last_moves: HashMap::new(),
+            held_release: None,
             throttle_armed: false,
             accessibility: Accessibility::new(handle.clone()),
             spawn_waits: Vec::new(),
@@ -601,6 +611,7 @@ impl Server {
         if events.input_readable && self.stopping.is_none() && self.lines.is_empty() {
             self.read_input();
         }
+        self.finish_release_when_settled();
         self.answer_lines();
         // Before the times up, so that a read whose data came is answered with it.
         self.read_clipboards(events.clipboards_readable);
@@ -670,7 +681,7 @@ impl Server {
             }
             // Lines read and not answered, for want of room, are answered once the client read
             // enough, which nothing tells when its replies go to a file.
-            let timeout = (self.has_room() && !self.lines.is_empty()).then_some(Duration::ZERO);
+            let timeout = (self.may_answer() && !self.lines.is_empty()).then_some(Duration::ZERO);
             if let Err(error) = self.dispatch(timeout) {
                 self.stop(Stop::Broken(format!("the compositor failed: {error}")));
                 break Err(error);
@@ -754,13 +765,20 @@ impl Server {
     }
 
     /// Answers the lines read, in order, while fewer than [`MAX_QUEUED_OUTPUT`] bytes of
-    /// replies wait and no answer is held; the rest wait for the client to read.
+    /// replies wait and no answer is held; the rest wait for the client to read, or for the
+    /// `release` that waits.
     fn answer_lines(&mut self) {
-        while self.has_room()
+        while self.may_answer()
             && let Some(line) = self.lines.pop_front()
         {
             self.answer_line(&line);
         }
+    }
+
+    /// Whether the next request may be answered now: its reply may be queued, and no `release`
+    /// waits before it, which its input would overtake.
+    fn may_answer(&self) -> bool {
+        self.has_room() && self.held_release.is_none()
     }
 
     /// Whether a reply may be queued now: fewer than [`MAX_QUEUED_OUTPUT`] bytes wait, and no
@@ -853,7 +871,11 @@ impl Server {
                     },
                     "outputs" => self.outputs(arguments),
                     "workspaces" => self.workspaces(arguments),
-                    "pointer" => self.pointer(arguments),
+                    "pointer" => match self.pointer(&id, revision, arguments) {
+                        Some(result) => result,
+                        // A release that waits for an X11 program, and is answered later.
+                        None => return,
+                    },
                     "keyboard" => self.keyboard(arguments),
                     "spawn" => match self.spawn(&id, revision, arguments) {
                         Some(result) => result,
@@ -958,7 +980,7 @@ impl Server {
                 self.output_watched = watch;
             }
         }
-        let pause = !self.has_room();
+        let pause = !self.may_answer();
         if pause != self.input_paused && self.stopping.is_none() {
             let changed = if pause {
                 handle.disable(&self.input_source)

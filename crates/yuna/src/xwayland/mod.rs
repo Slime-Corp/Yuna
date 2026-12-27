@@ -91,6 +91,7 @@ pub use bridge::{
 };
 use display::Display;
 pub use display::{MAX_DISPLAYS, remove_displays_after_panic};
+pub(crate) use drag_session::X11Press;
 pub(crate) use drags::{WaylandDragSource, X11DragSource};
 pub use manager::MAX_PROPERTIES_PER_CLIENT;
 use manager::{Commands, ManagerEvent, OverBound, Stop};

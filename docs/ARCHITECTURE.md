@@ -818,7 +818,8 @@ Three parts share the work, so that each rule is tested alone:
   Wayland target through a proxy window over the root, shown while the drag is over a Wayland
   window or over nothing. After the release, the proxy stays until the source drops or leaves,
   the drag ends, or the pointer comes over an X11 window. Yuna never waits for the manager, so
-  a few races are left ([debt](debt.md#xwayland)).
+  a few races are left ([debt](debt.md#xwayland)); only MCP's `release` waits, for the drag to settle
+  ([ADR-0231](adr/0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md)).
 
 A drag's data moves through the clipboard's transfers, in their count and bounds. A seat holds
 two drags at most, the one in the hand and one ending. The clock's drags deadline is armed only

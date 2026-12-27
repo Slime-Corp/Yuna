@@ -35,7 +35,7 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_types::SeatId;
 
 use super::bridge::{MAX_X11_TRANSFERS, WaylandReader};
-use super::drag_session::{DragAction, DragKey, Effect, Pick, Pressed, SeatDrags};
+use super::drag_session::{DragAction, DragKey, Effect, Pick, Pressed, SeatDrags, X11Press};
 use super::manager::{Command, ManagerEvent};
 use crate::clock::Deadline;
 use crate::input::Hit;
@@ -496,6 +496,17 @@ impl State {
             drags.grab_cancelled(grab.drag, cancel_asked)
         };
         self.apply_drag_effects(seat, effects);
+    }
+
+    /// What an X11 program does with `seat`'s press of `button`, as far as Yuna knows; none when
+    /// the pointer does not hold `button` on an X11 window.
+    pub(crate) fn x11_press(&self, seat: SeatId, button: u32) -> Option<X11Press> {
+        self.pressed_x11(seat)?;
+        if !self.seat(seat)?.pressed_buttons.contains(&button) {
+            return None;
+        }
+        let drags = self.x11.drags.seats.get(&seat);
+        Some(drags.map_or(X11Press::NoDrag, SeatDrags::x11_press))
     }
 
     /// The X11 window `seat`'s pointer holds a button on, if it holds one on an X11 window: the

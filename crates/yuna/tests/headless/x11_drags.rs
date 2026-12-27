@@ -10,7 +10,8 @@
 //! drag within one Wayland client; a second drag in one press; an X11-to-X11 drag Yuna leaves
 //! alone; a second drag before the first is finished; Xwayland killed or the seat removed
 //! mid-drag; a release in the round of the move, over an X11 window hidden under a Wayland one,
-//! the source held until the proxy is mapped; a source at an XDND version outside 3 to 5; Ask
+//! the source held until the proxy is mapped; MCP's `release` given a place, by a source that
+//! starts its drag at its first motion; a source at an XDND version outside 3 to 5; Ask
 //! and Link, both ways; a point past X11's 16-bit coordinates; the point of a fullscreen window
 //! that moves or is centred; one position kept for a target that answers slowly; a third drag
 //! while two end.
@@ -34,22 +35,26 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
+use serde_json::{Value, json};
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{Atom, ConnectionExt as _, Window};
 use yuna::{BUTTON_LEFT, ClockMode, OutputMode, X11_SYNC_TIMEOUT};
 use yuna_ipc::{Caller, Command};
 use yuna_motion::Settings;
-use yuna_types::{OutputId, Rect, WindowId};
+use yuna_types::{OutputId, Rect, SeatId, WindowId};
 
 use crate::advance_clock_to;
+use crate::mcp::{Mcp, modern};
 use crate::selection_client::{DragEvent, SelectionClient, SourceDragEvent};
 use crate::x11_client::{Geometry, Image, PATIENCE, WindowSpec, X11Client, step, step_pumping};
 use crate::x11_selections::{
     LIMIT_STEP, LONGER_THAN_THE_LIMIT, MEBIBYTE, QUIET, TEXT, open_wayland_window, owner_of, paste,
     pattern, pump_held, take_selection,
 };
-use crate::x11_windows::{X11Seat, at_1, at_1_5, geometry_becomes, off, open_drawn, pump, wait};
+use crate::x11_windows::{
+    Folder, X11Seat, at_1, at_1_5, geometry_becomes, off, open_drawn, pump, wait,
+};
 use crate::xdnd_client::{
     Answer, Finish, Logged, Peer, SourceOrder, SourceSpec, TargetOrder, TargetSpec, Xdnd,
     XdndAtoms, XdndSource, XdndTarget, named_window_at, send_xdnd, set_proxy, target_at,
@@ -3711,7 +3716,7 @@ fn the_seat_removed_during_an_x11_drag_over_wayland_leaves_yuna_sound() {
 }
 
 /// Moves the seat's pointer to `spot` and releases its button in the same round of Yuna's loop,
-/// as MCP's `release` given x and y does, or a hand that lets go as it arrives.
+/// as a hand that lets go as it arrives.
 fn move_and_release_at_once(drag: &mut DragSeat, (output, x, y): Spot) {
     let seat = drag.seat.seat;
     drag.seat
@@ -3723,6 +3728,31 @@ fn move_and_release_at_once(drag: &mut DragSeat, (output, x, y): Spot) {
         .pointer_button(seat, BUTTON_LEFT, false)
         .expect("released");
     drag.round();
+}
+
+/// Hides `window`, the focused one, on a workspace of its own, and shows the first again: X11 keeps
+/// it where it was, under what opens next.
+fn hide_window(drag: &mut DragSeat, window: WindowId) {
+    let seat = drag.seat.seat;
+    for command in [
+        Command::MoveWindowToWorkspace {
+            window: None,
+            workspace: "two".to_owned(),
+        },
+        Command::FocusWorkspace("one".to_owned()),
+    ] {
+        drag.seat
+            .compositor
+            .command(Caller::on_seat(seat), command)
+            .expect("a workspace");
+    }
+    drag.until("the X11 window is hidden", |drag| {
+        drag.seat
+            .compositor
+            .windows()
+            .into_iter()
+            .find(|described| described.id == window && described.output.is_none())
+    });
 }
 
 /// The window another X11 program finds at the root point under the seat's pointer, as an XDND
@@ -3745,8 +3775,7 @@ fn x11_target_under_pointer(
 }
 
 /// An X11 program's drag, which Yuna knows already, moved from its window onto a Wayland window in
-/// one motion and released in the same round of Yuna's loop, as MCP's `release` given a place does,
-/// the manager idle.
+/// one motion and released in the same round of Yuna's loop, as a hand may, the manager idle.
 /// Under the Wayland window, in X11's stacking, lies an X11 window of another workspace, hidden
 /// and aware of XDND: Yuna keeps a hidden window mapped at its X11 place. The proxy Yuna shows
 /// for the motion stays at the release, since the source has not looked for its target yet.
@@ -3767,7 +3796,6 @@ fn x11_target_under_pointer(
 #[test]
 fn an_x11_drag_released_onto_a_wayland_window_never_drops_into_a_hidden_window_idle() {
     let mut drag = DragSeat::new("dnd-hidden-idle");
-    let seat = drag.seat.seat;
     let (hidden_client, hidden_window, hidden_id) = drag.open_x11("hidden-target");
     let atoms = xdnd_atoms(&hidden_client).expect("the XDND atoms");
     let hidden = XdndTarget::start(
@@ -3776,30 +3804,7 @@ fn an_x11_drag_released_onto_a_wayland_window_never_drops_into_a_hidden_window_i
         hidden_window,
         TargetSpec::copying(&atoms, atoms.UTF8_STRING),
     );
-    drag.seat
-        .compositor
-        .command(
-            Caller::on_seat(seat),
-            Command::MoveWindowToWorkspace {
-                window: None,
-                workspace: "two".to_owned(),
-            },
-        )
-        .expect("its own workspace");
-    drag.seat
-        .compositor
-        .command(
-            Caller::on_seat(seat),
-            Command::FocusWorkspace("one".to_owned()),
-        )
-        .expect("the first workspace again");
-    drag.until("the X11 window is hidden", |drag| {
-        drag.seat
-            .compositor
-            .windows()
-            .into_iter()
-            .find(|window| window.id == hidden_id && window.output.is_none())
-    });
+    hide_window(&mut drag, hidden_id);
     let (wayland, _) = drag.open_wayland();
     let (client, window, from) = drag.open_x11("source");
     let spec = SourceSpec::offering(
@@ -3930,4 +3935,257 @@ fn an_x11_sources_new_action_is_told_as_offered() {
         0,
         "a move is chosen, and not offered"
     );
+}
+
+/// A seat an MCP server drives as an agent does, by its `pointer` tool, with its Wayland program.
+struct AgentDrag {
+    mcp: Mcp,
+    seat: SeatId,
+    wl: SelectionClient,
+    _folder: Folder,
+}
+
+impl AgentDrag {
+    /// `drag`'s seat, its windows open, driven by MCP's calls from now on.
+    fn of(drag: DragSeat) -> AgentDrag {
+        let (mcp, seat, folder) = drag.seat.served();
+        AgentDrag {
+            mcp,
+            seat,
+            wl: drag.wl,
+            _folder: folder,
+        }
+    }
+
+    /// Runs the server's rounds, the Wayland program reading its events between them and
+    /// accepting any drag that enters it if `accepts`, until `done` gives something.
+    #[track_caller]
+    fn until<T>(
+        &mut self,
+        what: &str,
+        accepts: bool,
+        mut done: impl FnMut(&mut AgentDrag, Vec<Value>) -> Option<T>,
+    ) -> T {
+        let deadline = Instant::now() + PATIENCE;
+        let mut read = self.wl.state.drags.len();
+        loop {
+            let replies = self.mcp.replies();
+            self.wl.read_events();
+            while let Some(&event) = self.wl.state.drags.get(read) {
+                read += 1;
+                if let DragEvent::Enter {
+                    serial,
+                    offer: Some(offer),
+                    ..
+                } = event
+                    && accepts
+                {
+                    self.wl.accept(offer, serial, Some(TEXT));
+                    self.wl.set_actions(offer, DndAction::Copy, DndAction::Copy);
+                    self.wl.client.send();
+                }
+            }
+            if let Some(value) = done(self, replies) {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "{what}: not within {PATIENCE:?}");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn settle(&mut self, how_long: Duration) {
+        let end = Instant::now() + how_long;
+        self.until("time passes", true, |_, _| {
+            (Instant::now() >= end).then_some(())
+        });
+    }
+
+    /// Sends request `id`, `pointer`'s `action`, at `spot` if one is given, without waiting.
+    fn send(&mut self, id: u64, action: &str, spot: Option<Spot>) {
+        let mut arguments = json!({"action": action});
+        if let Some((output, x, y)) = spot {
+            arguments["output"] = json!(output.0);
+            arguments["x"] = json!(x);
+            arguments["y"] = json!(y);
+        }
+        self.send_on(self.seat.0, id, arguments);
+    }
+
+    /// Sends request `id`, `pointer` with `arguments`, for `seat`, without waiting.
+    fn send_on(&mut self, seat: u64, id: u64, mut arguments: Value) {
+        arguments["seat"] = json!(seat);
+        let params = modern(json!({"name": "pointer", "arguments": arguments}));
+        self.mcp.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params,
+        }));
+    }
+
+    /// Makes `pointer` do `action`, at `spot` if one is given, and waits for its answer; returns how
+    /// long it took.
+    #[track_caller]
+    fn pointer(&mut self, id: u64, action: &str, spot: Option<Spot>, accepts: bool) -> Duration {
+        let sent = Instant::now();
+        self.send(id, action, spot);
+        self.until(action, accepts, |_, replies| {
+            let reply = replies.into_iter().find(|reply| reply["id"] == json!(id))?;
+            assert_ne!(reply["result"]["isError"], json!(true), "{reply}");
+            Some(())
+        });
+        sent.elapsed()
+    }
+}
+
+/// How long MCP's `release` waits at most for an X11 program's drag to settle (`mcp/input.rs`).
+const SETTLE_LIMIT: Duration = Duration::from_secs(1);
+
+/// A source of `text` that starts its drag at its first motion, as GTK and Qt do.
+fn toolkit_source(atoms: &XdndAtoms, text: &[u8]) -> SourceSpec {
+    SourceSpec {
+        starts_at_motion: true,
+        ..SourceSpec::offering(
+            vec![(atoms.UTF8_STRING, text.to_vec())],
+            atoms.XdndActionCopy,
+        )
+    }
+}
+
+/// An agent presses a toolkit's window by one call of `pointer` and releases by the next, given a
+/// place over a Wayland window, or moves there and releases at once: the drag starts at that motion,
+/// and the Wayland window gets the drop, never the X11 window hidden under it. The answer comes well
+/// before the limit, the target having accepted.
+#[test]
+fn an_agents_release_at_a_place_drops_a_toolkits_x11_drag_there() {
+    for moves_first in [false, true] {
+        let mut drag = DragSeat::new("dnd-agent-release");
+        let (hidden_client, hidden_window, hidden_id) = drag.open_x11("hidden-target");
+        let atoms = xdnd_atoms(&hidden_client).expect("the XDND atoms");
+        let hidden = XdndTarget::start(
+            &mut drag.seat.compositor,
+            hidden_client,
+            hidden_window,
+            TargetSpec::copying(&atoms, atoms.UTF8_STRING),
+        );
+        hide_window(&mut drag, hidden_id);
+        let (source, from, onto) = open_x11_source_and_wayland_window(&mut drag, |atoms| {
+            toolkit_source(atoms, b"dropped by an agent")
+        });
+        let on_source = drag.point_in(from, (0.5, 0.5));
+        let spot = drag.point_in(onto, (0.5, 0.5));
+        let mut agent = AgentDrag::of(drag);
+        agent.pointer(1, "press", Some(on_source), true);
+        agent.settle(Duration::from_millis(200));
+        assert!(!source.pressed(), "the drag starts at a motion");
+
+        let took = if moves_first {
+            agent.send(2, "move", Some(spot));
+            agent.pointer(3, "release", None, true)
+        } else {
+            agent.pointer(3, "release", Some(spot), true)
+        };
+        agent.until("the Wayland window gets the drop", true, |agent, _| {
+            agent
+                .wl
+                .state
+                .drags
+                .contains(&DragEvent::Drop)
+                .then_some(())
+        });
+        assert!(took < SETTLE_LIMIT, "accepted, yet it took {took:?}");
+        agent.settle(QUIET);
+        assert!(
+            !hidden.got().iter().any(is_drop) && hidden.reads().is_empty(),
+            "a hidden X11 window got the drop meant for the Wayland window over it"
+        );
+    }
+}
+
+/// A Wayland window that never accepts a toolkit's X11 drag holds an agent's release for the limit,
+/// no longer; the source then drops nowhere.
+#[test]
+fn an_agents_release_over_a_wayland_window_that_refuses_waits_for_the_limit() {
+    let (drag, source, from, onto) = x11_source_and_wayland_window("dnd-agent-refused", |atoms| {
+        toolkit_source(atoms, b"refused")
+    });
+    let on_source = drag.point_in(from, (0.5, 0.5));
+    let spot = drag.point_in(onto, (0.5, 0.5));
+    let mut agent = AgentDrag::of(drag);
+    agent.pointer(1, "press", Some(on_source), false);
+    // The drag starts within its own window, however late: the wait is for the refusal alone.
+    let (output, x, y) = on_source;
+    agent.pointer(3, "move", Some((output, x + 20.0, y)), false);
+    agent.until("the drag starts", false, |_, _| {
+        source.pressed().then_some(())
+    });
+    let took = agent.pointer(2, "release", Some(spot), false);
+    assert!(
+        (SETTLE_LIMIT..SETTLE_LIMIT + MARGIN).contains(&took),
+        "{took:?}"
+    );
+    agent.until("the source leaves the Wayland window", false, |agent, _| {
+        agent
+            .wl
+            .state
+            .drags
+            .contains(&DragEvent::Leave)
+            .then_some(())
+    });
+    assert!(!agent.wl.state.drags.contains(&DragEvent::Drop));
+}
+
+/// A press on an X11 window that starts no drag, a text selection or a slider, is released soon
+/// after its motion, another seat's motion meanwhile changing nothing, and the calls sent with it are
+/// answered after it, in their order. One on a Wayland window, one whose pointer did not move, and one
+/// of a button not held, refused, are answered at once, in the round that reads them.
+#[test]
+fn an_agents_release_waits_little_where_no_drag_starts_and_keeps_the_calls_order() {
+    let mut drag = DragSeat::new("dnd-agent-no-drag");
+    let (wayland, _) = drag.open_wayland();
+    let (_client, _, x11) = drag.open_x11("no source");
+    let [from, to] = [0.3, 0.7].map(|x| drag.point_in(x11, (x, 0.5)));
+    let [wayland_from, wayland_to] = [0.3, 0.7].map(|x| drag.point_in(wayland, (x, 0.5)));
+    let mut agent = AgentDrag::of(drag);
+    let other_seat = agent.mcp.seat();
+    agent.pointer(1, "press", Some(from), true);
+    let sent = Instant::now();
+    agent.send(10, "move", Some(to));
+    agent.send_on(other_seat, 11, json!({"action": "move", "x": 5, "y": 5}));
+    agent.send_on(
+        agent.seat.0,
+        12,
+        json!({"action": "release", "button": "right"}),
+    );
+    agent.send(2, "release", None);
+    agent.send(3, "press", None);
+    agent.send(4, "release", None);
+    // On a loaded machine the wait may be over before the round that reads the calls ends.
+    let ids = |replies: &[Value]| -> Vec<u64> {
+        let id = |reply: &Value| reply["id"].as_u64().expect("an id");
+        replies.iter().map(id).collect()
+    };
+    let mut answered = agent.mcp.replies();
+    assert!(ids(&answered).starts_with(&[10, 11, 12]), "{answered:?}");
+    if answered.len() == 3 {
+        answered.extend(agent.until("the release is answered", true, |_, replies| {
+            (!replies.is_empty()).then_some(replies)
+        }));
+    }
+    let took = sent.elapsed();
+    assert!(took >= Duration::from_millis(200), "{took:?}");
+    assert_eq!(ids(&answered), [10, 11, 12, 2, 3, 4], "{answered:?}");
+    for reply in &answered {
+        let refused = reply["id"] == json!(12);
+        assert_eq!(reply["result"]["isError"], json!(refused), "{reply}");
+    }
+
+    // A press after the motion, its pointer still since.
+    agent.send(7, "move", Some(from));
+    agent.send(8, "press", None);
+    agent.send(9, "release", None);
+    let replies = agent.mcp.replies();
+    assert_eq!(ids(&replies), [7, 8, 9], "{replies:?}");
+
+    agent.pointer(5, "press", Some(wayland_from), true);
+    agent.send(6, "release", Some(wayland_to));
+    let replies = agent.mcp.replies();
+    assert_eq!(ids(&replies), [6], "{replies:?}");
 }

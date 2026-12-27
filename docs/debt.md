@@ -1013,17 +1013,17 @@ Yuna's code were not traced, but where one is named.
   passes takes effect once the manager's thread has run, after the advance returns, at the time
   the advance reached rather than at its own (ADR-0152). Paid at Stage 2a, M2.17 (the X11
   manager, a task), where the manager runs inline.
-- Four cases of an X11 drag go wrong, Yuna's loop never waiting for the manager's thread; the
-  owner kept the last three, the second of them on 2026-11-18 and all on 2026-11-19, against
-  holding the release until the manager confirms; the first was found on 2026-12-27, and is his to
-  decide
-  ([drag_session.rs](../crates/yuna/src/xwayland/drag_session.rs)):
-  - a source that starts its drag at its first motion, as GTK and Qt do, pressed by one call of
-    MCP's `pointer` and released by the next, given a place: the motion and the release go in one
-    round, so that the button is up when Yuna learns of the drag. Yuna then starts none, the proxy is
-    never shown, and an X11 window hidden under the Wayland one takes the drop: 10 times in 10 with
-    a source that copies those toolkits, never with a `move` between, as the tool's description
-    asks;
+- Four cases of an X11 drag go wrong when the pointer moves and its button changes at once, Yuna's
+  loop never waiting for the manager's thread
+  ([drag_session.rs](../crates/yuna/src/xwayland/drag_session.rs)). MCP's `release` waits, and avoids
+  the first three
+  ([ADR-0231](adr/0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md)); they stay for a hand,
+  which gives the manager the time, and for a program that drives a virtual pointer. The owner kept
+  them on 2026-11-18 and 2026-11-19, against holding every release until the manager confirms:
+  - a source that starts its drag at its first motion, as GTK and Qt do, released before Yuna learns
+    of the drag: Yuna starts none, the proxy is never shown, and an X11 window hidden under the
+    Wayland one takes the drop. An agent still meets it with a program that takes over 200 ms to
+    start its drag;
   - released onto a Wayland window in the round of its last motion, the source may look for its
     target before the manager has mapped the proxy, find the X11 window under the pointer,
     hidden or covered, and drop there: about 1 in 12 at rest with the tests' source, likely more
@@ -1036,10 +1036,8 @@ Yuna's code were not traced, but where one is named.
     motion over an X11 window that hid it, goes to the proxy: MCP's `click` given a place does
     that.
 
-  A hand gives the manager the time; MCP's `pointer` given a place moves and presses or releases
-  in one round. A passive grab on the proxy that replays the press was tried and not finished.
-  Kept: the owner's choice; looked at again at Stage 2a, M2.17, with Yuna's own X11 window
-  manager.
+  A passive grab on the proxy that replays the press was tried and not finished. Kept: the owner's
+  choice; looked at again at Stage 2a, M2.17, with Yuna's own X11 window manager.
 - An X11 window just opened covers, in X11, the windows Yuna draws beside it, until the manager has
   moved it, some milliseconds on a loaded machine: a press then goes to it, not to the X11 window
   drawn under the pointer. The stories of `x11_drags.rs` wait for the place. Paid at Stage 2a, M2.17

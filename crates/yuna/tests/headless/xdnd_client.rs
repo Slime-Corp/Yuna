@@ -525,7 +525,13 @@ pub(crate) struct SourceSpec {
     /// The version its `XdndEnter` names whatever the target's, as a program that speaks a
     /// version of its own; none, the lower of the target's and [`VERSION`], as XDND asks.
     pub version: Option<u32>,
+    /// Whether it starts its drag at the first motion past [`DRAG_THRESHOLD`] from the press, as
+    /// GTK and Qt do; else at the press.
+    pub starts_at_motion: bool,
 }
+
+/// How far the pointer moves from a press, in X11's pixels, before a toolkit starts its drag.
+const DRAG_THRESHOLD: i16 = 8;
 
 impl SourceSpec {
     /// A source of `offers`, which asks `action`, from a hidden window of its program, with no
@@ -538,6 +544,7 @@ impl SourceSpec {
             drops_anyway: false,
             owned_by_pressed_window: false,
             version: None,
+            starts_at_motion: false,
         }
     }
 }
@@ -644,6 +651,7 @@ impl Peer<SourceOrder> {
             sending: Vec::new(),
             held: false,
             keeps_drop: false,
+            armed: None,
         };
         Peer::spawn(client, window, atoms, source)
     }
@@ -721,6 +729,8 @@ struct Source {
     held: bool,
     /// Whether it keeps its drag's end, from [`SourceOrder::KeepDrop`] to [`SourceOrder::Go`].
     keeps_drop: bool,
+    /// Where its window was pressed, until its drag starts, when it starts at a motion.
+    armed: Option<(i16, i16)>,
 }
 
 /// A drag under way.
@@ -769,7 +779,25 @@ impl Role<SourceOrder> for Source {
             Event::ButtonPress(press)
                 if press.event == self.window && press.detail == 1 && self.drag.is_none() =>
             {
+                if self.spec.starts_at_motion {
+                    self.armed = Some((press.root_x, press.root_y));
+                    return Ok(());
+                }
                 self.press(side, press.time)
+            }
+            Event::MotionNotify(motion)
+                if self.armed.is_some_and(|(x, y)| {
+                    (motion.root_x - x).abs() > DRAG_THRESHOLD
+                        || (motion.root_y - y).abs() > DRAG_THRESHOLD
+                }) =>
+            {
+                self.armed = None;
+                self.press(side, motion.time)?;
+                self.motion(side, (motion.root_x, motion.root_y), motion.time)
+            }
+            Event::ButtonRelease(release) if release.detail == 1 && self.armed.is_some() => {
+                self.armed = None;
+                Ok(())
             }
             Event::MotionNotify(motion) if self.drag.is_some() => {
                 self.motion(side, (motion.root_x, motion.root_y), motion.time)

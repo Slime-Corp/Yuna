@@ -13,7 +13,8 @@
 //! **An X11 program's drag.** It starts when the manager sees an X11 client take
 //! `XdndSelection` while the seat's pointer holds a button on a window of that same client of
 //! that Xwayland; otherwise nothing happens: a source released before Yuna learns of its drag has no
-//! proxy to find (`docs/debt.md`). Smithay's implicit grab of the press keeps sending
+//! proxy to find (`docs/debt.md`). MCP's `release` waits for the drag to settle
+//! ([`SeatDrags::x11_press`]). Smithay's implicit grab of the press keeps sending
 //! the pointer to the X11 source, which looks for its target in X11 itself: the manager's proxy,
 //! a window over the whole root, is shown while the drag is over a Wayland window or over
 //! nothing, and hidden over an X11 window, so that X11's own drags work as they do without Yuna,
@@ -118,6 +119,17 @@ pub(crate) struct Pressed {
     pub client: u32,
 }
 
+/// What an X11 program does with a button held on its window, as far as Yuna knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum X11Press {
+    /// No drag: it starts none, or Yuna has not heard of it yet.
+    NoDrag,
+    /// A drag whose proxy, or whose Wayland target's answer, is still awaited.
+    Unsettled,
+    /// A drag that a release now would drop where the pointer is.
+    Settled,
+}
+
 /// What a decision asks the glue to do (`drags.rs`).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Effect<T> {
@@ -210,6 +222,8 @@ struct FromX11<T> {
     pick: Pick<T>,
     /// Whether the proxy is shown, as the manager was last told.
     proxy_shown: bool,
+    /// Whether the proxy is mapped, as the manager last said.
+    proxy_mapped: bool,
     /// The Wayland target entered.
     target: Option<T>,
     /// The target's answer, as the manager was last told.
@@ -318,6 +332,14 @@ impl<T: Clone + PartialEq> Session<T> {
 }
 
 impl<T: Clone + PartialEq> FromX11<T> {
+    /// Whether a release now would drop where the pointer is, as far as Yuna can tell: the proxy
+    /// is there or gone as it should be, and a Wayland window under the pointer accepted. What an
+    /// X11 window answers goes to the source alone, unseen here.
+    fn settled(&self) -> bool {
+        self.proxy_mapped == self.proxy_shown
+            && (!matches!(self.pick, Pick::Wayland(_)) || self.answer.0)
+    }
+
     /// The drag moved over `pick`: the proxy shows over anything but an X11 window, and the
     /// Wayland target follows.
     fn moved(&mut self, pick: Pick<T>, effects: &mut Vec<Effect<T>>) {
@@ -495,6 +517,19 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         self.sessions.iter().any(Session::in_hand)
     }
 
+    /// Whether an X11 program's drag is in the hand, and settled ([`FromX11::settled`]).
+    pub(crate) fn x11_press(&self) -> X11Press {
+        let in_hand = self.sessions.iter().find_map(|session| match session {
+            Session::FromX11(session) if session.stage == X11Stage::Dragging => Some(session),
+            _ => None,
+        });
+        match in_hand {
+            None => X11Press::NoDrag,
+            Some(session) if session.settled() => X11Press::Settled,
+            Some(_) => X11Press::Unsettled,
+        }
+    }
+
     /// Makes room for a new drag: those still in the hand end as refused, but a Wayland drag
     /// when the new one is a Wayland drag too, which Smithay's new grab ends itself, through its
     /// own grab's end; then the oldest ending ones, so that one at most is left ending beside
@@ -568,6 +603,7 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
             enters: 0,
             pick: Pick::Nothing,
             proxy_shown: false,
+            proxy_mapped: false,
             target: None,
             answer: (false, DragAction::None),
         };
@@ -637,8 +673,8 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
     /// The pointer holds no button any more, at `now` on Yuna's clock: an X11 program's drag
     /// waits for its source's drop or leave. Nothing else happens: the source decides, and finds
     /// the proxy where it was, whether it entered it already or not. A source that has not may
-    /// still look for its target for the pointer's last motion, which came in the release's own
-    /// round when an agent moves and releases in one call: the proxy gone, it would find the X11
+    /// still look for its target for the pointer's last motion, which may have come in the
+    /// release's own round, from a hand or a virtual pointer: the proxy gone, it would find the X11
     /// window under the pointer, hidden or covered by the Wayland window shown there. A Wayland
     /// client's drag follows Smithay's grab instead.
     pub(crate) fn released(&mut self, now: Duration) {
@@ -758,13 +794,14 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
     /// The proxy is now `shown` or not for X11 drag `drag`: while the drag is in the hand and
     /// Yuna still wants the proxy so, the pointer's last motion goes again.
     fn proxy_now(&mut self, server: u64, drag: u64, shown: bool) -> Vec<Effect<T>> {
-        match self.x11_session(server, drag) {
-            Some(session)
-                if session.stage == X11Stage::Dragging && session.proxy_shown == shown =>
-            {
-                vec![Effect::RepeatMotion]
-            }
-            _ => Vec::new(),
+        let Some(session) = self.x11_session(server, drag) else {
+            return Vec::new();
+        };
+        session.proxy_mapped = shown;
+        if session.stage == X11Stage::Dragging && session.proxy_shown == shown {
+            vec![Effect::RepeatMotion]
+        } else {
+            Vec::new()
         }
     }
 
@@ -1209,6 +1246,51 @@ mod tests {
                 Effect::Ended(x11_key(1))
             ]
         );
+    }
+
+    /// A drag is settled, and a release drops where the pointer is, once the manager's proxy is as
+    /// Yuna asked and the Wayland window under the pointer accepts.
+    #[test]
+    fn an_x11_drag_is_settled_once_its_proxy_is_there_and_its_target_accepts() {
+        let mut drags = SeatDrags::<u32>::default();
+        assert_eq!(drags.x11_press(), X11Press::NoDrag);
+        drags.x11_offered(SERVER, 1, CLIENT, PRESSED, over_x11(5));
+        assert_eq!(
+            drags.x11_press(),
+            X11Press::Settled,
+            "over its own X11 window"
+        );
+        drags.moved(Pick::Wayland(30));
+        assert_eq!(drags.x11_press(), X11Press::Unsettled, "the proxy asked");
+        drags.proxy_mapped(SERVER, 1);
+        assert_eq!(drags.x11_press(), X11Press::Unsettled, "not entered");
+        drags.x11_entered(SERVER, 1);
+        assert_eq!(drags.x11_press(), X11Press::Unsettled, "not answered");
+        drags.target_answered(x11_key(1), true, DragAction::Copy);
+        assert_eq!(drags.x11_press(), X11Press::Settled, "accepted");
+        drags.moved(Pick::Wayland(31));
+        assert_eq!(
+            drags.x11_press(),
+            X11Press::Unsettled,
+            "another window, not answered"
+        );
+        drags.moved(Pick::Nothing);
+        assert_eq!(
+            drags.x11_press(),
+            X11Press::Settled,
+            "over nothing, the proxy there"
+        );
+        drags.moved(over_x11(6));
+        assert_eq!(
+            drags.x11_press(),
+            X11Press::Unsettled,
+            "the proxy still there"
+        );
+        drags.proxy_unmapped(SERVER, 1);
+        assert_eq!(drags.x11_press(), X11Press::Settled, "the proxy gone");
+        drags.moved(Pick::Wayland(30));
+        drags.released(SECOND);
+        assert_eq!(drags.x11_press(), X11Press::NoDrag, "released");
     }
 
     /// R4: a Wayland target is entered only once the source's `XdndEnter` reached the proxy,

@@ -6,20 +6,71 @@
 //! The compositor does what each action asks; this module reads the call, finds the place it
 //! names, on one of the seat's outputs or in one of its last captures' images (`captures.rs`
 //! keeps them), and tells the result.
+//!
+//! **A release waits for an X11 program.** GTK and Qt start a drag at the first motion of a press,
+//! and look for its target at each: released in the round of that motion, an X11 program would
+//! drop on a window hidden under the pointer's, or nowhere
+//! ([ADR-0231](../../../../docs/adr/0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md)).
+//! So a `release` of a button held on an X11 window, its pointer moved since the press, waits
+//! ([`HeldRelease`]), as a hand that stops before it lets go: with no drag, until [`START_TIME`]
+//! after the motion; with a drag, until it has been seen settled for [`SETTLED_FOR`], or
+//! [`SETTLE_LIMIT`] after the motion if it is not. The requests after it wait too. On real time,
+//! whatever the compositor's clock: the program runs on it.
 
+use std::time::{Duration, Instant};
+
+use calloop::RegistrationToken;
 use serde_json::{Map, Value, json};
 use yuna_types::{OutputId, SeatId};
 
 use super::Server;
 use super::captures::RECENT_CAPTURES;
+use super::protocol::Revision;
 use super::tools::{self, ButtonCall, KeyboardCall, PointerCall, ToolResult};
-use crate::{Error, KeyboardLayout};
+use crate::rest::Source;
+use crate::xwayland::X11Press;
+use crate::{Error, KeyboardLayout, PointerDescription};
+
+/// How long an X11 program has to start its drag at a motion before its press is released.
+const START_TIME: Duration = Duration::from_millis(200);
+
+/// How long an X11 program whose drag is settled has to read what its target answered before its
+/// press is released.
+const SETTLED_FOR: Duration = Duration::from_millis(100);
+
+/// How long after the pointer's last motion an X11 program's press is released though its drag has
+/// not settled: a Wayland window that never accepts it costs that.
+const SETTLE_LIMIT: Duration = Duration::from_secs(1);
+
+/// A `release` that waits for an X11 program: its request, and what it releases.
+pub(super) struct HeldRelease {
+    id: Value,
+    revision: Revision,
+    /// The call's number, which its motion and its release both name.
+    number: u64,
+    seat: SeatId,
+    /// The button's code.
+    button: u32,
+    /// When the pointer last moved.
+    moved: Instant,
+    /// When the drag was first seen settled; none while it is not, or while there is none.
+    settled: Option<Instant>,
+    /// The timer that wakes the loop for it, and when.
+    timer: Option<(RegistrationToken, Instant)>,
+}
 
 impl Server {
-    pub(super) fn pointer(&mut self, arguments: Map<String, Value>) -> ToolResult {
+    /// Answers a `pointer` call of request `id`; none for a release that waits for an X11 program,
+    /// answered by [`Server::finish_release_when_settled`].
+    pub(super) fn pointer(
+        &mut self,
+        id: &Value,
+        revision: Revision,
+        arguments: Map<String, Value>,
+    ) -> Option<ToolResult> {
         let call: PointerCall = match tools::arguments(arguments) {
             Ok(call) => call,
-            Err(reason) => return ToolResult::failed(reason),
+            Err(reason) => return Some(ToolResult::failed(reason)),
         };
         let seat = match &call {
             PointerCall::Get { seat }
@@ -31,7 +82,11 @@ impl Server {
         };
         let seat = match self.agent_seat(seat) {
             Ok(seat) => seat,
-            Err(failed) => return failed,
+            Err(failed) => return Some(failed),
+        };
+        let releases = match &call {
+            PointerCall::Release(button) => Some(button.button.code()),
+            _ => None,
         };
         let (number, result) = self.numbered(|server| match call {
             PointerCall::Get { .. } => Ok(server.compositor.pointer(seat)),
@@ -43,17 +98,17 @@ impl Server {
                 ..
             } => server
                 .place(seat, x, y, output, capture)
-                .and_then(|(output, x, y)| server.compositor.pointer_move(seat, output, x, y)),
+                .and_then(|(output, x, y)| server.move_pointer(seat, output, x, y)),
             PointerCall::Press(button) => server.move_first(seat, &button).and_then(|()| {
+                server.last_moves.remove(&seat);
                 server
                     .compositor
                     .pointer_button(seat, button.button.code(), true)
             }),
-            PointerCall::Release(button) => server.move_first(seat, &button).and_then(|()| {
-                server
-                    .compositor
-                    .pointer_button(seat, button.button.code(), false)
-            }),
+            // Released below, now or once an X11 program answered the motion.
+            PointerCall::Release(button) => server
+                .move_first(seat, &button)
+                .map(|()| server.compositor.pointer(seat)),
             PointerCall::Click(button) => server.move_first(seat, &button).and_then(|()| {
                 let code = button.button.code();
                 server.compositor.pointer_button(seat, code, true)?;
@@ -71,13 +126,80 @@ impl Server {
                 .move_to(seat, x, y, output, capture)
                 .and_then(|()| server.compositor.pointer_scroll(seat, dx, dy)),
         });
-        match result {
-            Ok(pointer) => ToolResult::done(json!({
-                "pointer": tools::pointer_json(&pointer),
-                "call": number,
-            })),
-            Err(error) => ToolResult::failed(failed_call(&error, number)),
+        if let (Some(button), Ok(_)) = (releases, &result) {
+            let moved = self.last_moves.get(&seat).copied();
+            let held = HeldRelease {
+                id: id.clone(),
+                revision,
+                number,
+                seat,
+                button,
+                moved: moved.unwrap_or_else(Instant::now),
+                settled: None,
+                timer: None,
+            };
+            if moved.is_some() && self.compositor.x11_press(seat, button).is_some() {
+                self.held_release = Some(held);
+                self.finish_release_when_settled();
+                return None;
+            }
+            return Some(self.release(&held));
         }
+        Some(pointer_result(number, result))
+    }
+
+    /// Releases the button of the `release` that waits, and answers it, once its wait is over (the
+    /// module's documentation says when); else has the loop wake by then. Each round looks again, since a drag's news comes from the X11 manager
+    /// and the Wayland window under the pointer, in rounds of their own.
+    pub(super) fn finish_release_when_settled(&mut self) {
+        let Some(mut held) = self.held_release.take() else {
+            return;
+        };
+        let now = Instant::now();
+        let press = self.compositor.x11_press(held.seat, held.button);
+        held.settled = match press {
+            Some(X11Press::Settled) => held.settled.or(Some(now)),
+            _ => None,
+        };
+        let due = match (press, held.settled) {
+            // The X11 window is gone: nothing is left to wait for.
+            (None, _) => now,
+            (Some(X11Press::NoDrag), _) => held.moved + START_TIME,
+            (Some(_), Some(settled)) => settled + SETTLED_FOR,
+            (Some(_), None) => held.moved + SETTLE_LIMIT,
+        };
+        let armed = held.timer.is_some_and(|(_, at)| at == due);
+        if armed && now < due {
+            self.held_release = Some(held);
+            return;
+        }
+        if let Some((timer, _)) = held.timer.take() {
+            self.compositor.loop_handle().remove(timer);
+        }
+        if now < due {
+            let key = self.next_wait;
+            self.next_wait += 1;
+            match self.arm_wait_timer(key, due - now, Source::WaitingCall) {
+                Ok(timer) => {
+                    held.timer = Some((timer, due));
+                    self.held_release = Some(held);
+                    return;
+                }
+                Err(error) => tracing::warn!(%error, "a release cannot wait for an X11 program"),
+            }
+        }
+        let result = self.release(&held);
+        self.queue_tool_reply(held.id, held.revision, result);
+    }
+
+    /// Releases `held`'s button now.
+    fn release(&mut self, held: &HeldRelease) -> ToolResult {
+        self.compositor.set_input_call(Some(held.number));
+        let result = self
+            .compositor
+            .pointer_button(held.seat, held.button, false);
+        self.compositor.set_input_call(None);
+        pointer_result(held.number, result)
     }
 
     /// Runs `act`, the compositor's part of an input call, numbered: the inputs it sends name
@@ -89,6 +211,19 @@ impl Server {
         let result = act(self);
         self.compositor.set_input_call(None);
         (number, result)
+    }
+
+    /// Moves `seat`'s pointer, and notes when.
+    fn move_pointer(
+        &mut self,
+        seat: SeatId,
+        output: Option<OutputId>,
+        x: f64,
+        y: f64,
+    ) -> Result<PointerDescription, Error> {
+        let pointer = self.compositor.pointer_move(seat, output, x, y)?;
+        self.last_moves.insert(seat, Instant::now());
+        Ok(pointer)
     }
 
     /// Moves `seat`'s pointer where a button call says, when it says.
@@ -109,7 +244,7 @@ impl Server {
         match (x, y) {
             (Some(x), Some(y)) => {
                 let (output, x, y) = self.place(seat, x, y, output, capture)?;
-                self.compositor.pointer_move(seat, output, x, y).map(|_| ())
+                self.move_pointer(seat, output, x, y).map(|_| ())
             }
             (None, None) if output.is_none() && capture.is_none() => Ok(()),
             _ => Err(Error::Refused("give x and y together".to_owned())),
@@ -216,4 +351,15 @@ impl Server {
 /// failed name in `frames`, a click's press before its refused release for one.
 fn failed_call(error: &Error, number: u64) -> String {
     format!("{error} (call {number})")
+}
+
+/// The result of `pointer` call `number`: where the pointer is, or why the call failed.
+fn pointer_result(number: u64, result: Result<PointerDescription, Error>) -> ToolResult {
+    match result {
+        Ok(pointer) => ToolResult::done(json!({
+            "pointer": tools::pointer_json(&pointer),
+            "call": number,
+        })),
+        Err(error) => ToolResult::failed(failed_call(&error, number)),
+    }
 }

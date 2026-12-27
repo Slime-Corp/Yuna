@@ -692,6 +692,7 @@ impl Server {
     /// ([ADR-0078](../../../../docs/adr/0078-agents-seats-in-one-yuna-frozen-until-stage-2s-core.md)).
     pub(super) fn fail_waits_of(&mut self, seat: SeatId) {
         self.recent_captures.remove(&seat);
+        self.last_moves.remove(&seat);
         self.event_log.remove_seat(seat);
         let handle = self.compositor.loop_handle();
         let (closed, counting): (Vec<RestWait>, Vec<RestWait>) =

@@ -41,7 +41,7 @@ use crate::scene::SceneFeed;
 use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
 use crate::state::{Access, ListeningId, OWNER_SEAT, State};
-use crate::xwayland::{DrawnX11Menu, Selection, X11Display, Xwayland, XwaylandConfig};
+use crate::xwayland::{DrawnX11Menu, Selection, X11Display, X11Press, Xwayland, XwaylandConfig};
 
 /// The most bytes of events Yuna keeps for one client that does not read them: 1 MiB, as KWin,
 /// Mutter, sway, Hyprland and niri give libwayland
@@ -917,6 +917,12 @@ impl Compositor {
         pressed: bool,
     ) -> Result<PointerDescription, Error> {
         self.state.pointer_button(seat, button, pressed)
+    }
+
+    /// What an X11 program does with `seat`'s press of `button`; none when its pointer does not
+    /// hold it on an X11 window (`State::x11_press`).
+    pub(crate) fn x11_press(&self, seat: SeatId, button: u32) -> Option<X11Press> {
+        self.state.x11_press(seat, button)
     }
 
     /// Scrolls agent seat `seat`'s wheel by `dx` and `dy` steps where its pointer is, positive
