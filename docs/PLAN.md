@@ -24,8 +24,8 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 - **M2.7c** and **M2.8a** to **M2.8c** done on 2026-12-24 (ADR-0202 to ADR-0208), **M2.8d** on
   2026-12-25 (ADR-0210), **M2.8d2** to **M2.8f**, **M2.12a**, **M2.12b** and **M2.14** the same day
   (ADR-0211, 0217, 0219 to 0221, 0226, 0227, 0229). Waiting for the owner: M2.8b's frame on the
-  laptop ([owner runs](owner-runs.md)); the timed parity run. **M2.8g** done on
-  2026-12-27. Next: **M2.9**.
+  laptop ([owner runs](owner-runs.md)). **M2.8g** done on 2026-12-27, when
+  the timed parity run held and ten Yunas met their budgets. Next: **M2.9**.
 - **A design session on Yuna's uses** was held on 2026-12-25, building nothing: its facts are in the
   [survey](survey.md#the-uses-of-a-desktop-read-on-2026-12-25). Decided: the parts and repositories
   (ADR-0212); colour
@@ -129,7 +129,7 @@ milestone that replaces its module. A new dependency is put to the owner at its 
 - M2.11, uwui hosted, moved to Stage 2c ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 - **M2.12 Seats and input**, designed on 2026-12-25 (ADR-0222 to ADR-0229): six milestones, after
   M2.14, on the owner's go; a and b may run together, the others follow.
-  - **M2.12a The front.** Done, but for its timed run, on the owner's go: `yuna mcp` starts a Yuna
+  - **M2.12a The front.** Done: `yuna mcp` starts a Yuna
     for each seat (ADR-0227). *Done when* ten agents' Yunas meet their budgets.
   - **M2.12b The net.** Done: WLCS's `main`, patched (ADR-0229); today's behaviours as tests; the
     input's fuzz target, which M2.12d points at `yuna-seat`.

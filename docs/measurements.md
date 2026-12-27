@@ -9,6 +9,58 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## The timed runs of M2.8d2 to M2.8g, M2.12a and M2.14 (2026-12-27)
+
+On the owner's go, the other sessions paused, on the high tier's desktop (Ryzen 7 7800X3D), Linux
+7.3.9, Mesa 26.3.2, rustc 1.100.1, release builds of `c8234f1`, all on llvmpipe. One measure at a
+time.
+
+### The parity script's timed tier
+
+`c8234f1` against the pinned baseline, `2546881`: 184 runs (seed `1798360873561993644`), by the
+commands of [2026-12-23](#the-parity-scripts-timed-tier), in 14 minutes, 10 of them the soak. The other
+programs used 0.03 cores on average before the runs, 0.06 over the soak; one pair was dropped and
+replaced. **Parity holds**: no figure is worse, and `yuna mcp` starts faster.
+
+| Figure | Base | Head | Head / base, 95 % bounds | Allowed |
+|---|---:|---:|---|---:|
+| partial: a frame's drawing time, µs | 142 | 138 | −3.24 % (−4.04 to −2.43) | +6.5 % |
+| partial: CPU time a frame, µs | 616 | 623 | +0.35 % (−0.59 to +1.30) | +4.0 % |
+| scaled: a frame's drawing time, µs | 190 | 182 | −3.71 % (−4.46 to −2.96) | +5.0 % |
+| scaled: CPU time a frame, µs | 1,283 | 1,276 | 0.00 % (−1.11 to +1.13) | +6.0 % |
+| full-4k: a frame's drawing time, µs (recorded) | 4,920 | 4,923 | +0.02 % (−0.85 to +0.89) | — |
+| full-4k: CPU time a frame, µs (recorded) | 55,939 | 56,254 | +0.44 % (−0.39 to +1.28) | — |
+| start-1080p: `seat create`'s reply, ms | 66.15 | 57.80 | −13.17 % (−14.16 to −12.16) | +11.0 % |
+| start-1080p: first frame, ms | 91.69 | 87.52 | −5.46 % (−6.37 to −4.55) | +9.0 % |
+| start-4k: `seat create`'s reply, ms | 77.50 | 66.39 | −13.05 % (−15.37 to −10.68) | +11.5 % |
+| start-4k: first frame, ms | 94.71 | 86.29 | −9.39 % (−11.71 to −7.01) | +10.5 % |
+| soak: `Pss_Anon` growth, KiB a minute | 0.00 | 0.00 | — | ≤ 4.00 |
+
+ADR-0100's budgets, on the head's 20 starts on an empty `TMPDIR`: `seat create`'s reply 64.8 ms at
+the longest at 1080p and 73.1 ms at 4K, within 100; the first frame 96.7 and 93.2 ms, within 150.
+Ten instances a side held 600 s: neither side's memory moved.
+
+### Ten agents' Yunas started together
+
+`target/release/examples/instances --phase together --rest 1`, two runs, then `--phase start`; the
+example marked every reading quiet. From the first spawn to the last reply of `seat create`, and to
+every output's first frame, in ms. **Ten together meet the budgets of one start**, 100 and 150, which
+M2.12a's disturbed runs could not show.
+
+| Seats | `yuna mcp`, a seat each: replies | first frames | one `yuna mcp`: replies | first frames |
+|---:|---:|---:|---:|---:|
+| 1 | 65.2, 59.5 | 98.2, 90.9 | 64.8, 63.8 | 97.7, 96.9 |
+| 2 | 64.6, 65.8 | 98.9, 99.7 | 65.4, 64.6 | 99.2, 98.6 |
+| 4 | 65.4, 65.7 | 100.6, 101.6 | 66.0, 65.7 | 101.4, 102.5 |
+| 6 | 68.8, 67.3 | 107.3, 104.3 | 66.8, 66.8 | 104.8, 104.2 |
+| 8 | 70.9, 73.8 | 111.8, 112.5 | 66.3, 67.7 | 106.4, 109.8 |
+| 10 | 83.2, 81.6 | 122.9, 123.0 | 69.9, 71.2 | 115.4, 115.5 |
+
+- **One start alone**, 20 of each: cold, the reply 63.6 ms at the median and 65.1 at the longest, the
+  first frame 95.3 and 97.1; warm, 42.3 and 45.4, then 60.5 and 63.7.
+- **Memory at rest**: one Yuna alone 113.1 MiB of its own at most, cold, for a budget of 125; ten
+  seats with Alacritty, 479 to 494 MiB of the Yunas' own, the pages they share left out.
+
 ## M2.12b — The net (2026-12-25)
 
 No budget is touched: Yuna behaves as before. The counts are exact; the times were taken on the
@@ -42,7 +94,7 @@ owner's desktop while other sessions worked, and say an order of size alone.
 On the high tier's desktop (Ryzen 7 7800X3D), Linux 7.3.9, Mesa 26.3.2, release builds, llvmpipe,
 outputs of 1920 × 1080 at 60 Hz. **Every time below is disturbed**: other sessions built and tested
 throughout, a load average of 45 to 75 on 16 threads. The memory is not a time. The runs on a quiet
-machine wait for the owner's go:
+machine came [on 2026-12-27](#ten-agents-yunas-started-together):
 
 ```sh
 nix develop -c cargo build --release -p yuna --bin yuna --example instances -p yuna-process --bin yuna-init
@@ -129,8 +181,8 @@ owner had every other session pause; the other programs used 0.2 to 0.6 cores th
   GLES on llvmpipe, 2 and 2 with Vulkan on lavapipe, 0 and 14 on the GPU. By
   its record, Yuna presented late the first two frames of each run, and two more in each on lavapipe;
   the 14 are refreshes for which the example had given nothing yet.
-- **ADR-0139's timed parity run** waits for the owner's go: it takes over half an hour. One run on
-  `main` serves M2.8d2, M2.8f, M2.14 and this milestone.
+- **ADR-0139's timed parity run** came [on 2026-12-27](#the-timed-runs-of-m28d2-to-m28g-m212a-and-m214-2026-12-27):
+  one run on `main` serves M2.8d2, M2.8f, M2.14 and this milestone.
 
 ## M2.14 — Selections and text (2026-12-25)
 
@@ -147,7 +199,7 @@ rest (the stories end on `assert_rests`).
   code before, `3879939`, gave the same 2.86 and `54f0953` -0.72: DHAT's sites differ by one
   allocation of 352 bytes, `set_rehash` under `_mesa_fence_sync`. The parity script now leaves that
   one out ([debt](debt.md)).
-- **ADR-0139's timed parity run** waits for the owner's go, as each milestone's does.
+- **ADR-0139's timed parity run** came [on 2026-12-27](#the-timed-runs-of-m28d2-to-m28g-m212a-and-m214-2026-12-27).
 
 ## M2.8d2 — A client's late drawing (2026-12-25)
 
