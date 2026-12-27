@@ -18,14 +18,17 @@
 //! walk reads is moved to a subreaper the walk may have read already. So the reading that decides
 //! that nothing is left reads the whole of `/proc`, where a process that lives through the whole
 //! reading is never missed: the last walk of a signal ([`Finish::Confirmed`]), and
-//! [`living_under_confirmed`] when the `children` files show none.
+//! [`living_under_confirmed`] when the `children` files show none, unless the kernel says that
+//! this process has no child.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::time::{Duration, Instant};
 
 use rustix::io::Errno;
-use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use rustix::process::{
+    Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, getpid, pidfd_open, pidfd_send_signal, waitid,
+};
 
 use crate::process::fields_after_name;
 
@@ -127,12 +130,35 @@ pub fn living_under(root: i32, apart: &[i32]) -> Vec<Process> {
 /// left: a process the `children` files skipped as its siblings ended is found then, so that an
 /// empty answer holds every process that lived through the reading. A non-empty one may still
 /// lack such a process: its caller reads again once it has ended those it found.
+///
+/// Under this very process, the kernel is asked first whether it has a child: without one, none
+/// is under it, and `/proc` is not read. On a loaded machine full of processes, a reading of the
+/// whole of `/proc` takes seconds.
 pub fn living_under_confirmed(root: i32, apart: &[i32]) -> Vec<Process> {
+    if root == getpid().as_raw_nonzero().get() && has_no_child() {
+        return Vec::new();
+    }
     let found = living_under(root, apart);
     if found.is_empty() && has_children_files() {
         living_under_by_scan(root, apart)
     } else {
         found
+    }
+}
+
+/// Whether this process has no child at all, not even an ended one still to reap, so that no
+/// process is under it: a process whose parent ends goes to a parent above it before the ended one
+/// can be reaped, so the last child is never gone while a process is left under it. It reaps none.
+fn has_no_child() -> bool {
+    /// `wait(2)`'s `__WALL`, which rustix does not name: the children made by a `clone` that asks
+    /// for another signal than SIGCHLD at their end count too.
+    const WALL: WaitIdOptions = WaitIdOptions::from_bits_retain(0x4000_0000);
+    let looks = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT | WALL;
+    loop {
+        match waitid(WaitId::All, looks) {
+            Err(Errno::INTR) => {}
+            answer => return matches!(answer, Err(Errno::CHILD)),
+        }
     }
 }
 
@@ -408,6 +434,44 @@ mod tests {
             !apart.contains(&shell_pid) && !by_scan.iter().any(|pid| apart.contains(pid)),
             "{apart:?}"
         );
+    }
+
+    /// The kernel's answer follows a child from its start to its reaping. The test runs again in a
+    /// process of its own, where no other test starts a child.
+    #[test]
+    fn a_process_has_no_child_before_its_first_and_once_its_last_is_reaped() {
+        const ALONE: &str = "YUNA_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let test =
+                "tree::tests::a_process_has_no_child_before_its_first_and_once_its_last_is_reaped";
+            let output = std::process::Command::new(std::env::current_exe().expect("this binary"))
+                .args(["--exact", test, "--nocapture"])
+                .env(ALONE, "1")
+                .output()
+                .expect("the test runs again");
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{output:?}");
+            assert!(said.contains("1 passed"), "the test ran: {said}");
+            return;
+        }
+        let me = std::process::id().cast_signed();
+        assert!(has_no_child(), "before the first child");
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep starts");
+        assert!(!has_no_child(), "the child runs");
+        assert_eq!(living_under_confirmed(me, &[]).len(), 1);
+        child.kill().expect("the child is killed");
+        while read_process(child.id().cast_signed()).is_some_and(|child| !child.has_ended()) {
+            std::thread::sleep(WALK_PAUSE);
+        }
+        assert!(!has_no_child(), "the child is still to reap");
+        assert!(living_under_confirmed(me, &[]).is_empty());
+        child
+            .wait()
+            .expect("the child is reaped, its status left by the looks");
+        assert!(has_no_child(), "the last child is reaped");
     }
 
     #[test]

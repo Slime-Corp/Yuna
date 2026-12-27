@@ -18,13 +18,14 @@
 
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::mem::DropGuard;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use rustix::event::{PollFd, PollFlags, Timespec};
+use rustix::fs::OFlags;
 use rustix::io::Errno;
 use rustix::net::{
     AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, listen, socket_with,
@@ -190,6 +191,11 @@ fn socket_path(number: u32) -> String {
     format!("{SOCKET_FOLDER}/X{number}")
 }
 
+/// The path of the lock of display `number`.
+fn lock_path(number: u32) -> PathBuf {
+    PathBuf::from(format!("/tmp/.X{number}-lock"))
+}
+
 /// A listening Unix socket, close-on-exec: Xwayland gets it through `-listenfd`, which clears
 /// the flag in its own process only.
 fn listening_socket(address: &SocketAddrUnix) -> Result<OwnedFd, Errno> {
@@ -270,7 +276,7 @@ type Lock = DropGuard<PathBuf, fn(PathBuf)>;
 /// read, which may be a server writing it. A lock of a process that no longer exists is replaced.
 /// An error when `/tmp` cannot hold one.
 fn take_lock(number: u32) -> io::Result<Option<Lock>> {
-    let path = PathBuf::from(format!("/tmp/.X{number}-lock"));
+    let path = lock_path(number);
     let pid = rustix::process::getpid().as_raw_nonzero().get();
     // Written whole beside it, then linked to its name, which fails if it exists: a reader
     // never finds it half written, as X servers write theirs.
@@ -307,10 +313,23 @@ fn take_lock(number: u32) -> io::Result<Option<Lock>> {
     }
 }
 
+/// The start of what the lock at `path` holds, far more than a process id: `/tmp` is everyone's, and
+/// another user's file at that name may have no end, or be a pipe, which a plain read would wait on.
+fn read_lock(path: &Path) -> io::Result<String> {
+    let mut text = String::new();
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlags::NONBLOCK.bits().cast_signed())
+        .open(path)?
+        .take(64)
+        .read_to_string(&mut text)?;
+    Ok(text)
+}
+
 /// Whether the lock at `path` names a process that no longer exists. A lock that cannot be read
 /// or does not name a process is not stale: it may be another server's, half written.
 fn lock_is_stale(path: &Path) -> bool {
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(text) = read_lock(path) else {
         return false;
     };
     // Read as a positive number first: rustix's `Pid` takes no negative one.
@@ -361,7 +380,7 @@ impl Xauthority {
             .mode(0o600)
             .open(&temporary)?;
         file.write_all(&xauthority_entry(number, cookie))?;
-        file.sync_all()?;
+        // Not synced to the disk: it serves this Yuna alone, and nothing reads it after a crash.
         fs::rename(&temporary, &xauthority.path)?;
         Ok(xauthority)
     }
@@ -400,23 +419,13 @@ pub(crate) fn xauthority_entry(number: u32, cookie: &[u8; 16]) -> Vec<u8> {
 /// would remove, for a Yuna that stops after a panic of its state and runs no drop
 /// ([ADR-0080](../../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)). It
 /// reads no state and logs nothing: an error leaves the file, which the next server takes as
-/// stale once this process is gone.
+/// stale once this process is gone. It opens the lock of each number below [`MAX_DISPLAYS`], a few
+/// milliseconds in all, rather than list `/tmp`, which may hold tens of thousands of files.
 pub fn remove_displays_after_panic() {
-    let Ok(entries) = fs::read_dir("/tmp") else {
-        return;
-    };
     let own = rustix::process::getpid().as_raw_nonzero().get().to_string();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(number) = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(".X")?.strip_suffix("-lock"))
-            .and_then(|number| number.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let lock = entry.path();
-        if fs::read_to_string(&lock).is_ok_and(|text| text.trim() == own) {
+    for number in 0..MAX_DISPLAYS {
+        let lock = lock_path(number);
+        if read_lock(&lock).is_ok_and(|text| text.trim() == own) {
             // The socket first: while the lock stays, no other server takes the number.
             let _ = fs::remove_file(socket_path(number));
             let _ = fs::remove_file(&lock);
@@ -510,6 +519,11 @@ mod tests {
         assert!(!stale(""));
         assert!(!stale("not a pid\n"));
         assert!(!stale("-5\n"));
+        // A pipe with no writer, which a plain read would wait on.
+        let pipe = folder.join("pipe");
+        let mode = rustix::fs::Mode::RUSR;
+        rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, mode).expect("a pipe");
+        assert!(!lock_is_stale(&pipe));
         fs::remove_dir_all(&folder).expect("the folder goes");
     }
 }

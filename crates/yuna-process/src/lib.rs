@@ -115,8 +115,9 @@
 //!   [`living_under`] and [`Seat::processes`] read `/proc` once, without waiting: the tree
 //!   alone, through each process's `children` files, or the whole of it on a kernel without
 //!   them. A `children` file may skip a process as its siblings end: [`living_under_confirmed`]
-//!   reads the whole of `/proc` when the files show none, and the walks of a signal end with a
-//!   reading of the whole of it, a slowed program's steps apart.
+//!   reads the whole of `/proc` when the files show none, unless this process, asked for its own
+//!   tree, has no child, and the walks of a signal end with a reading of the whole of it, a slowed
+//!   program's steps apart.
 //! - [`fill_random`] waits only while the kernel's random pool is not yet initialised, early in the
 //!   machine's boot.
 //! - `SO_PEERPIDFD`'s and `SO_PEERCRED`'s values and `struct sigaction`'s layout are x86_64's and

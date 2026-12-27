@@ -6,8 +6,9 @@
 //! A process is signalled through a pidfd checked to name the very process `/proc` showed, never
 //! one that took its pid since; SIGTERM is followed at once by SIGCONT, as systemd does, so that
 //! a stopped process ends at once rather than at SIGKILL. The processes are read through their
-//! `children` files, and read again from the whole of `/proc` when those show none
-//! ([`yuna_process::living_under_confirmed`]): a file may skip a process as its siblings end, and
+//! `children` files, and read again from the whole of `/proc` when those show none, unless Yuna
+//! has no child ([`yuna_process::living_under_confirmed`]): a file may skip a process as its
+//! siblings end, and
 //! Yuna's stop decides from an empty reading that none is left. Every child is reaped once SIGCHLD
 //! has come, never polled; the status of one that is not a seat's init, an Xwayland's or a
 //! daemon's, goes back to its owner, whose own wait on it then finds it reaped.
@@ -33,9 +34,10 @@ pub const END_GRACE: Duration = Duration::from_secs(2);
 /// How long Yuna waits, after SIGKILL, for the killed to be reaped.
 pub const KILL_WAIT: Duration = Duration::from_secs(1);
 
-/// How often the fatal path, which has no event loop to wake it, looks again whether the
-/// processes it signalled have ended: each look reads `/proc`.
-const ENDING_POLL: Duration = Duration::from_millis(10);
+/// How often Yuna looks again, while a seat closes or Yuna stops, for the processes whose end
+/// nothing tells it, and at every one after a panic, which has no event loop to wake it. Each look
+/// reads `/proc`.
+pub const LOOK_AGAIN: Duration = Duration::from_millis(10);
 
 /// The pid of Yuna's own process, as its `/proc` shows it.
 fn yuna() -> i32 {
@@ -44,7 +46,7 @@ fn yuna() -> i32 {
 
 /// Sends `signal` to every living process under Yuna but those under `apart`, the seats' inits,
 /// found through `/proc`, as [`send_ending_signal`] does; returns how many there were, none only
-/// once the whole of `/proc` confirms it.
+/// once the kernel or the whole of `/proc` confirms it ([`living_under_confirmed`]).
 pub fn signal_all(signal: Signal, apart: &[i32]) -> usize {
     let living = living_under_confirmed(yuna(), apart);
     if !living.is_empty() {
@@ -70,7 +72,7 @@ fn send_ending_signal(process: &yuna_process::Process, signal: Signal) {
 }
 
 /// Whether a process still runs under Yuna, those under `apart` left out: none only once the
-/// whole of `/proc` confirms it.
+/// kernel or the whole of `/proc` confirms it ([`living_under_confirmed`]).
 pub fn any_alive(apart: &[i32]) -> bool {
     !living_under_confirmed(yuna(), apart).is_empty()
 }
@@ -98,7 +100,7 @@ pub(super) fn reap_children(mut ended: impl FnMut(rustix::process::Pid, WaitStat
 /// [ADR-0105](../../../../../docs/adr/0105-an-agents-programs-on-a-throwaway-home.md)).
 /// It touches neither the compositor nor the server, which the panic may have left half
 /// changed: with no event loop to serve the programs' clients or to wake it, it sleeps 10 ms
-/// (`ENDING_POLL`) between looks. SIGTERM first, then SIGKILL [`END_GRACE`] later to those left,
+/// (`LOOK_AGAIN`) between looks. SIGTERM first, then SIGKILL [`END_GRACE`] later to those left,
 /// sent again at each look, each reaped as it ends; it returns once none is left, [`KILL_WAIT`]
 /// after SIGKILL at most, at once when none ran. A seat's init ignores SIGTERM: a seat that
 /// started a program waits for SIGKILL, [`END_GRACE`] after.
@@ -121,7 +123,7 @@ pub fn end_after_panic(folder: &Path) {
             if left.is_zero() {
                 break;
             }
-            std::thread::sleep(left.min(ENDING_POLL));
+            std::thread::sleep(left.min(LOOK_AGAIN));
         }
     }
     remove_linked_homes(folder);
