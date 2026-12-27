@@ -1615,8 +1615,12 @@ fn plutos_subscriber_sees_a_window_open_with_its_app_id() {
     assert_eq!(state["kind"], "state");
     assert_message_held(&state);
     let (mut text, text_lines) = subscribe(false);
-    // A reader that leaves once it read a line: the next line yuna msg prints ends it, quietly,
-    // at the latest the window that opens next.
+    let text_line = || text_lines.recv_timeout(PATIENCE).expect("a line of text");
+    // Read before the next window opens, or that window could be in its state.
+    let state = text_line();
+    assert!(state.starts_with("state at event "), "{state}");
+    assert_eq!(text_line(), "synced: the events follow");
+    // A reader that leaves once it read a line: the next line yuna msg prints ends it, quietly.
     let mut leaving = msg_command(&["subscribe", "window_opened"])
         .env("YUNA_SOCKET", &yuna.socket)
         .stdout(Stdio::piped())
@@ -1638,18 +1642,25 @@ fn plutos_subscriber_sees_a_window_open_with_its_app_id() {
         next_message(&first_lines, &yuna)["app_id"],
         "org.example.After"
     );
-    let text_read: Vec<String> = (0..3)
-        .map(|_| text_lines.recv_timeout(PATIENCE).expect("a line of text"))
-        .collect();
-    assert!(text_read[0].starts_with("state at event "), "{text_read:?}");
-    assert_eq!(text_read[1], "synced: the events follow");
-    assert!(text_read[2].starts_with("window_opened "), "{text_read:?}");
-    assert!(
-        text_read[2].contains("\"org.example.After\""),
-        "{text_read:?}"
-    );
+    let opened = text_line();
+    assert!(opened.starts_with("window_opened "), "{opened}");
+    assert!(opened.contains("\"org.example.After\""), "{opened}");
 
-    let left = leaving.wait().expect("yuna msg ends once its reader left");
+    // A child another story starts holds the reader's end too until it runs its program: a line
+    // printed meanwhile ends nothing, and the next window's does.
+    let deadline = Instant::now() + PATIENCE;
+    let mut more = Vec::new();
+    let left = loop {
+        if let Some(left) = leaving.try_wait().expect("yuna msg is waited for") {
+            break left;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "yuna msg ends once its reader left"
+        );
+        more.push(open_window_with_app_id(&yuna, "org.example.Later"));
+        std::thread::sleep(Duration::from_millis(20));
+    };
     let mut said = String::new();
     let _ = leaving
         .stderr
@@ -1658,7 +1669,7 @@ fn plutos_subscriber_sees_a_window_open_with_its_app_id() {
     assert_eq!(left.code(), Some(0), "{said}");
     assert!(said.is_empty(), "a reader that left is quiet: {said}");
 
-    drop((pluto, marker));
+    drop((pluto, marker, more));
     yuna.stop();
     for child in [&mut first, &mut second, &mut text] {
         let status = child.wait().expect("yuna msg ends");
