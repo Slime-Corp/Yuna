@@ -158,9 +158,9 @@ struct Program {
 /// from a thread that lives as long as it, Yuna's state thread, and stays there (it is not
 /// `Send`). Started from a thread that then ends, it is ended.
 ///
-/// Its calls never wait but for the bounds they state ([`START_BOUND`], [`ANSWER_BOUND`], and a
-/// second to reap its init), and it starts no thread and owns no event loop: its caller watches
-/// [`Seat::reports`] and [`Seat::init_pidfd`] in its own loop, and reads the reports with
+/// Its calls never wait but for the bounds they state ([`START_BOUND`], [`ANSWER_BOUND`], a
+/// second to reap its init, and 15 ms for the kernel to find memory for a request), and it starts
+/// no thread and owns no event loop: its caller watches [`Seat::reports`] and [`Seat::init_pidfd`] in its own loop, and reads the reports with
 /// [`Seat::read_reports`], which never waits. A call that waits for an answer keeps the reports
 /// that came meanwhile for the next [`Seat::read_reports`]: the caller reads them after it, the
 /// socket being drained already.
@@ -623,16 +623,18 @@ impl Seat {
     /// whole of `/proc`: a process they skip as its siblings end is caught by the program's next
     /// step. Nothing tells whether it reached the tree: a program whose tree
     /// has ended is passed over. A socket full, its init not reading for a moment, drops the
-    /// request with a [`WouldBlock`](io::ErrorKind::WouldBlock) error and leaves the seat
+    /// request with a [`WouldBlock`](io::ErrorKind::WouldBlock) error, and a machine short of
+    /// memory with an [`OutOfMemory`](io::ErrorKind::OutOfMemory) one, at once; both leave the seat
     /// running: a slowed program's next step comes within a period, and ending every program of
     /// the seat for one missed step would be far worse. Any other error says that the seat has
     /// ended, or that its init could not take the request, which ends the seat.
     pub fn send_program_signal(&mut self, program: u64, signal: Signal) -> io::Result<()> {
         self.check_running()?;
         let message = Message::SignalProgramUnanswered { program, signal };
-        match protocol::send(self.socket.as_fd(), &message, &[], false) {
+        match protocol::send_at_once(self.socket.as_fd(), &message) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(error),
+            Err(error) if protocol::short_of_memory(&error) => Err(protocol::to_try_again(error)),
             Err(error) => Err(self.end_with(error)),
         }
     }
@@ -884,13 +886,16 @@ impl Seat {
         request
     }
 
-    /// Sends `message` to the init without waiting: a socket full is an error, the init not
-    /// reading its requests.
+    /// Sends `message` to the init without waiting for it to read: a socket full, the init not
+    /// reading its requests, ends the seat. A machine short of memory is waited for, 15 ms at most;
+    /// then the message is refused as [`OutOfMemory`](io::ErrorKind::OutOfMemory), the seat alive.
     fn send(&mut self, message: &Message, descriptors: &[BorrowedFd<'_>]) -> io::Result<()> {
         match protocol::send(self.socket.as_fd(), message, descriptors, false) {
             Ok(()) => Ok(()),
             // Over its bound: refused before it was sent, the seat unharmed.
             Err(error) if error.kind() == io::ErrorKind::InvalidInput => Err(error),
+            // Nothing was sent: the seat goes on, and its caller may ask again.
+            Err(error) if protocol::short_of_memory(&error) => Err(protocol::to_try_again(error)),
             Err(error) => Err(self.end_with(error)),
         }
     }

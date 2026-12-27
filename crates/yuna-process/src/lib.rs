@@ -108,6 +108,10 @@
 //!   SIGTERM's and its SIGCONT's together, take at most 2 s of it. [`Seat::kill`] waits at most
 //!   [`ANSWER_BOUND`] in tree mode, or 2 s for Yuna's own walk when the init cannot be asked;
 //!   in namespace mode a second for the namespace to empty; then a second to reap the init.
+//! - A request the kernel has no memory for is tried again for 15 ms, but a slowed program's step;
+//!   then it is refused, as [`OutOfMemory`](std::io::ErrorKind::OutOfMemory), and the seat lives on.
+//!   The init tries again to send a report or an answer for as long as Yuna lives; an answer that
+//!   comes later than [`ANSWER_BOUND`] still ends the seat.
 //! - A request to the init is at most 128 KiB, a report at most 4 KiB, with at most two
 //!   descriptors; a seat runs at most 256 programs at once; it keeps at most
 //!   [`MAX_UNREAD_REPORTS`], 1,024, reports its caller has not read.

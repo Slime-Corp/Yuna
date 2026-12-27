@@ -41,6 +41,7 @@ use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStringExt;
+use std::time::Duration;
 
 use rustix::io::Errno;
 use rustix::net::{
@@ -419,8 +420,21 @@ pub(crate) fn decode(bytes: &[u8], descriptors: &[OwnedFd]) -> io::Result<Messag
 /// Sends `bytes` as one record on `socket`, `descriptors` beside them. With `wait`, it blocks
 /// while the socket's buffer is full; without, it fails with `WouldBlock`. A signal that
 /// interrupts it fails it with `Interrupted`, which the caller may try again. A peer that has
-/// closed its end fails it with `BrokenPipe`, never with SIGPIPE.
+/// closed its end fails it with `BrokenPipe`, never with SIGPIPE. A kernel short of memory for the
+/// record is asked again, as [`once_memory_allows`] does, then fails it with an error that
+/// [`short_of_memory`] knows.
 pub(crate) fn send_bytes(
+    socket: BorrowedFd<'_>,
+    bytes: &[u8],
+    descriptors: &[BorrowedFd<'_>],
+    wait: bool,
+) -> io::Result<()> {
+    once_memory_allows(|| try_to_send_bytes(socket, bytes, descriptors, wait))
+}
+
+/// Sends `bytes` as [`send_bytes`] does, but asks the kernel once: short of memory, it fails at
+/// once.
+fn try_to_send_bytes(
     socket: BorrowedFd<'_>,
     bytes: &[u8],
     descriptors: &[BorrowedFd<'_>],
@@ -450,6 +464,55 @@ pub(crate) fn send_bytes(
         ));
     }
     Ok(())
+}
+
+/// How long a send refused for want of memory waits before each new try: 15 ms in all, since
+/// Yuna's loop waits meanwhile.
+const MEMORY_WAITS: [Duration; 4] = [
+    Duration::from_millis(1),
+    Duration::from_millis(2),
+    Duration::from_millis(4),
+    Duration::from_millis(8),
+];
+
+/// Calls `send` until the kernel finds memory for the record, which it takes in one piece, for as
+/// long as [`MEMORY_WAITS`]: nothing of a record refused was sent.
+fn once_memory_allows(mut send: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for wait in MEMORY_WAITS {
+        match send() {
+            Err(error) if short_of_memory(&error) => std::thread::sleep(wait),
+            sent => return sent,
+        }
+    }
+    send()
+}
+
+/// Whether `error` says that the kernel had no memory for a record: nothing of it was sent, and it
+/// may be tried again.
+pub(crate) fn short_of_memory(error: &io::Error) -> bool {
+    matches!(
+        Errno::from_io_error(error),
+        Some(Errno::NOBUFS | Errno::NOMEM)
+    )
+}
+
+/// `error`, of a send, as its caller reads it: a want of memory says that the send may be tried
+/// again, and has the kind [`OutOfMemory`](io::ErrorKind::OutOfMemory).
+pub(crate) fn to_try_again(error: io::Error) -> io::Error {
+    if short_of_memory(&error) {
+        io::Error::new(
+            io::ErrorKind::OutOfMemory,
+            format!("the machine is short of memory, try again: {error}"),
+        )
+    } else {
+        error
+    }
+}
+
+/// Sends `message` on `socket` as [`send`] does, without waiting at all: a socket full and a
+/// kernel short of memory fail it at once.
+pub(crate) fn send_at_once(socket: BorrowedFd<'_>, message: &Message) -> io::Result<()> {
+    try_to_send_bytes(socket, &encode(message)?, &[], false)
 }
 
 /// Sends `message` on `socket`, as [`send_bytes`] does.
@@ -637,6 +700,38 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A record refused once for want of memory goes at the next try; one refused each time fails
+    /// after a bounded number of tries, with an error told apart from a socket's end.
+    #[test]
+    fn a_send_refused_for_want_of_memory_is_tried_again() {
+        let tries_of = |refusals: usize, refusal: Errno| {
+            let mut tries = 0;
+            let sent = once_memory_allows(|| {
+                tries += 1;
+                if tries > refusals {
+                    Ok(())
+                } else {
+                    Err(refusal.into())
+                }
+            });
+            (
+                tries,
+                sent.map_err(to_try_again).map_err(|error| error.kind()),
+            )
+        };
+        assert_eq!(tries_of(1, Errno::NOBUFS), (2, Ok(())));
+        let every_try = MEMORY_WAITS.len() + 1;
+        assert_eq!(
+            tries_of(usize::MAX, Errno::NOMEM),
+            (every_try, Err(io::ErrorKind::OutOfMemory))
+        );
+        assert_eq!(
+            tries_of(usize::MAX, Errno::PIPE),
+            (1, Err(io::ErrorKind::BrokenPipe)),
+            "any other error at once"
+        );
+    }
 
     fn every_message() -> Vec<Message> {
         vec![

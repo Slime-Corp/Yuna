@@ -245,8 +245,8 @@ impl Parent {
 }
 
 /// Sends `message` up, to Yuna from the init, or to the init from a guardian, waiting while the
-/// socket is full: the reader drains it as it serves. A send that a signal interrupts gives up
-/// once `parent` has ended.
+/// socket is full, the reader draining it as it serves, and while the kernel has no memory for the
+/// message: a report lost would end the seat. It gives up once `parent` has ended.
 pub(crate) fn send_up(
     socket: BorrowedFd<'_>,
     message: &Message,
@@ -268,7 +268,10 @@ fn send_bytes_up(
     loop {
         match protocol::send_bytes(socket, bytes, descriptors, true) {
             Ok(()) => return Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted && !parent.has_ended() => {}
+            Err(error)
+                if (error.kind() == io::ErrorKind::Interrupted
+                    || protocol::short_of_memory(&error))
+                    && !parent.has_ended() => {}
             Err(error) => {
                 return Err(Ending::new(
                     Exit::ParentGone,
@@ -349,10 +352,6 @@ fn run_first_process(
     }
 }
 
-/// Makes new user, PID and mount namespaces for this process, its uid and gid mapped to
-/// themselves, as an unprivileged process may: `setgroups` denied first, which the gid's map
-/// needs. The PID namespace holds this process's children, not itself. Returns why the kernel
-/// refused, at the step it did.
 /// A refusal of the namespaces, with whether it would last: the kernel's policy (EPERM,
 /// EACCES, EINVAL, ENOSYS), which every later seat would meet, against a limit or a resource
 /// short for a moment (ENOSPC, EUSERS, EAGAIN, ENOMEM), which the next seat may not.
@@ -364,6 +363,10 @@ fn refusal(why: String, error: &io::Error) -> (String, bool) {
     (why, lasting)
 }
 
+/// Makes new user, PID and mount namespaces for this process, its uid and gid mapped to
+/// themselves, as an unprivileged process may: `setgroups` denied first, which the gid's map
+/// needs. The PID namespace holds this process's children, not itself. Returns why the kernel
+/// refused, at the step it did.
 fn enter_namespaces() -> Result<(), (String, bool)> {
     let uid = rustix::process::geteuid().as_raw();
     let gid = rustix::process::getegid().as_raw();
@@ -656,6 +659,7 @@ impl Init {
             if let Some(pid) = Pid::from_raw(pid) {
                 let _ = rustix::process::kill_process(pid, Signal::KILL);
             }
+            let error = protocol::to_try_again(error);
             return self.send_to_yuna(
                 &failed(format!("its guardian cannot take the program: {error}")),
                 &[],
@@ -689,7 +693,10 @@ impl Init {
         let why = match guardian {
             Some(guardian) => match protocol::send(guardian.socket.as_fd(), message, &[], false) {
                 Ok(()) => return Ok(()),
-                Err(error) => format!("program {program}'s guardian takes no request: {error}"),
+                Err(error) => {
+                    let error = protocol::to_try_again(error);
+                    format!("program {program}'s guardian takes no request: {error}")
+                }
             },
             None => format!("no program {program} runs in this seat"),
         };
