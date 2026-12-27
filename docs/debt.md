@@ -1423,7 +1423,8 @@ and Yuna drawing with it
   while one under it waits: two stories of `crates/yuna/tests/headless/late_drawing.rs` that commit at
   random find it now and then, with GLES and with Vulkan, and fail
   ([#33](https://github.com/HoneySlatt/Yuna/issues/33)). No program known does so. Paid at M2.16, which
-  replaces Smithay's queue.
+  replaces Smithay's queue: the owner's choice, on 2026-12-27, rather than a fix before M2.9. Until
+  then, a CI job that fails on this sequence, compared with the ticket's, is run again.
 - Each plane counts as a fence: a client whose images have three planes has the 172nd that waits no
   longer held. Accepted: no program known waits for so many.
 - A dmabuf is imported at each swap of a client's buffers
