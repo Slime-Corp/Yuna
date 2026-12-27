@@ -1412,9 +1412,9 @@ and Yuna drawing with it
   finished where the driver waits for nothing: its commit is past, so nothing is left to hold
   ([ADR-0211](adr/0211-a-commit-waits-in-its-queue-until-its-buffer-is-drawn.md)). With Vulkan,
   each such frame is counted (`Counters::frames_with_unfinished_images`) and the program named in the
-  log, once, and its total when it leaves; with GLES, nothing says it. The owner decides whether Yuna
-  copies such images on what is counted, before M2.9 (Vulkan the default). No program of M2.8e's
-  runs did it.
+  log, once, and its total when it leaves; with GLES, nothing says it. Kept: the owner's
+  choice, on 2026-12-27, not to copy such images, which would cost the GPU's time and memory for a
+  case no program of M2.8e's runs met; looked at again if the log names a real program.
 - A driver that gives no fence has Yuna's frame wait, or show an image not finished, as before
   ADR-0211: by their sources, Intel's on Xe but through Mesa's Vulkan, and perhaps NVIDIA's own,
   not read. So does a commit let go early: of a client with too many waiting, or of a window that a
