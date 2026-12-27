@@ -88,7 +88,7 @@ pub use homes::HOMES_LINK;
 pub use inits::SEATS_IN_TREE_MODE;
 pub use log::{LOG_HEAD, LOG_TAIL, LOGS_SHARE, LogRead, THROTTLE};
 pub use pace::{PACE_PERIOD, Pace};
-pub use processes::{END_GRACE, KILL_WAIT, any_alive, end_after_panic, signal_all};
+pub use processes::{END_GRACE, KILL_WAIT, LOOK_AGAIN, any_alive, end_after_panic, signal_all};
 /// How a program ended: [`End::Unknown`] when its guardian, or its seat's init, was killed
 /// before it could say.
 pub use yuna_process::End;
@@ -570,7 +570,7 @@ impl Programs {
 
     /// How many programs' trees run, all seats together: those of programs whose own process
     /// ended included, while a process they left runs under their guardian.
-    fn trees_running(&self) -> usize {
+    pub fn trees_running(&self) -> usize {
         self.inits
             .values()
             .map(|init| init.seat.programs_alive())
@@ -579,8 +579,9 @@ impl Programs {
 
     /// Sends program `id` of `seat` SIGTERM, then SIGCONT, or SIGKILL when `force`, every process
     /// of its tree: those it started go too, even once it has ended itself, stopped ones, and
-    /// those that left its group and its session, included. Its pace ends first. Refused for an
-    /// unknown program, another seat's, and one whose whole tree has ended.
+    /// those that left its group and its session, included. Its pace ends with it. Refused for an
+    /// unknown program, another seat's, and one whose whole tree has ended; and while the machine is
+    /// short of memory, its pace then unchanged.
     pub fn stop(
         &mut self,
         handle: &LoopHandle<'static, State>,
@@ -588,10 +589,8 @@ impl Programs {
         id: u64,
         force: bool,
     ) -> Result<(), String> {
-        let program = self.program_mut(seat, id)?;
-        unpace(handle, program);
         let signal = if force { Signal::KILL } else { Signal::TERM };
-        self.signal_tree(handle, seat, id, signal)
+        self.signal_tree_and_unpace(handle, seat, id, signal)
     }
 
     /// Program `id` of `seat`; refused for an unknown program and for another seat's.
@@ -827,15 +826,21 @@ impl Programs {
 
     /// Sends every process of `seat`'s programs SIGTERM, then SIGCONT, through its init
     /// ([`SeatSignal::Terminate`]): in namespace mode at once, in tree mode within 2 s. The
-    /// guardians ignore it, and tell their programs' ends.
-    pub fn terminate_seat(&mut self, handle: &LoopHandle<'static, State>, seat: SeatId) {
+    /// guardians ignore it, and tell their programs' ends. Returns whether the init was asked: not
+    /// when the machine had no memory for the request, which is then to make again, [`LOOK_AGAIN`]
+    /// later, lest the programs hear nothing before SIGKILL.
+    #[must_use]
+    pub fn terminate_seat(&mut self, handle: &LoopHandle<'static, State>, seat: SeatId) -> bool {
         let Some(init) = self.inits.get_mut(&seat) else {
-            return;
+            return true;
         };
-        if let Err(error) = init.seat.signal_seat(SeatSignal::Terminate) {
+        let signalled = init.seat.signal_seat(SeatSignal::Terminate);
+        let asked = !matches!(&signalled, Err(error) if error.kind() == io::ErrorKind::OutOfMemory);
+        if let Err(error) = signalled {
             tracing::warn!(seat = seat.0, %error, "a seat's programs were not all terminated");
         }
         self.read_init(handle, seat);
+        asked
     }
 
     /// Whether a process of `seat` runs, its init and its guardians apart: a process of a
@@ -846,6 +851,13 @@ impl Programs {
         self.inits
             .get(&seat)
             .is_some_and(|init| init.seat.programs_alive() > 0 || !init.seat.processes().is_empty())
+    }
+
+    /// How many of `seat`'s programs' trees run, as its init last told.
+    pub fn trees_running_in(&self, seat: SeatId) -> usize {
+        self.inits
+            .get(&seat)
+            .map_or(0, |init| init.seat.programs_alive())
     }
 
     /// Ends `seat`'s init, and with it every process of the seat, SIGKILL, within its bounds
@@ -936,7 +948,10 @@ impl Programs {
         if program.pace() != Pace::Free {
             unpace(handle, &mut program);
             if let Some(init) = self.inits.get_mut(&program.seat) {
-                let _ = init.seat.send_program_signal(program.in_init, Signal::CONT);
+                let continued = init.seat.send_program_signal(program.in_init, Signal::CONT);
+                if continued.is_err() {
+                    init.to_continue.push(program.in_init);
+                }
             }
         }
         program.log_state.borrow_mut().abandon();

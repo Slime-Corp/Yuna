@@ -27,7 +27,7 @@ use yuna_process::{Process, has_exited};
 use yuna_types::SeatId;
 
 use super::Server;
-use super::programs::{END_GRACE, KILL_WAIT};
+use super::programs::{END_GRACE, KILL_WAIT, LOOK_AGAIN};
 use super::protocol::Revision;
 use super::tools::{self, SeatCall, ToolResult};
 use crate::ClockMode;
@@ -47,10 +47,16 @@ pub(super) struct SeatClosing {
     found: Vec<Process>,
     /// The seat's buses' daemons, outside its init: each one's pid, and a pidfd that names it.
     daemons: Vec<(Pid, OwnedFd)>,
+    /// Whether the seat's init was asked to send SIGTERM: not yet when the machine had no memory
+    /// for the request, which each look then makes again.
+    terminated: bool,
     /// Whether SIGKILL was sent: the last stage.
     killed: bool,
     /// The timer of its stage, once armed.
     pub(super) timer: Option<RegistrationToken>,
+    /// The timer that looks again for what is left under no program, or for the memory to send
+    /// SIGTERM, once armed.
+    look: Option<RegistrationToken>,
 }
 
 /// The reply a seat's closing owes.
@@ -225,16 +231,19 @@ impl Server {
         if let Some((programs, _)) = &mut self.programs {
             programs.unpace_seat(&handle, seat);
             found = programs.seat_processes(seat);
-            programs.terminate_seat(&handle, seat);
-        }
-        for (_, pidfd) in &daemons {
-            send_through_pidfd(pidfd, Signal::TERM);
         }
         tracing::info!(
             seat = seat.0,
             processes = found.len() + daemons.len(),
             "ending a seat's processes"
         );
+        let terminated = match &mut self.programs {
+            Some((programs, _)) => programs.terminate_seat(&handle, seat),
+            None => true,
+        };
+        for (_, pidfd) in &daemons {
+            send_through_pidfd(pidfd, Signal::TERM);
+        }
         // Never refused: the seat is gone already, and its processes are being ended.
         let mut closing = SeatClosing {
             key: self.next_wait,
@@ -246,8 +255,10 @@ impl Server {
             seat,
             found,
             daemons,
+            terminated,
             killed: false,
             timer: None,
+            look: None,
         };
         if self.closing_done(&closing) {
             return Some(self.closing_answer(closing));
@@ -265,6 +276,8 @@ impl Server {
         }
         self.next_wait += 1;
         self.closings.push(closing);
+        // Now: no event may come to end another round.
+        self.look_again_for_what_is_left(self.closings.len() - 1);
         None
     }
 
@@ -346,11 +359,49 @@ impl Server {
                 .is_some_and(|(programs, _)| programs.seat_runs(closing.seat))
     }
 
+    /// Has Yuna wake every [`LOOK_AGAIN`] while closing `index` waits only for processes under no
+    /// program: nothing tells of their end. One is a guardian that said its tree ended and has
+    /// not quite ended itself; unseen, its end would leave the closing to its stage's limit. So
+    /// too while SIGTERM is still to send, which each round's end tries again once this timer runs.
+    fn look_again_for_what_is_left(&mut self, index: usize) {
+        let handle = self.compositor.loop_handle();
+        let closing = &mut self.closings[index];
+        if closing.look.is_some()
+            && !closing.terminated
+            && !closing.killed
+            && let Some((programs, _)) = &mut self.programs
+        {
+            closing.terminated = programs.terminate_seat(&handle, closing.seat);
+        }
+        let closing = &self.closings[index];
+        let to_terminate = !closing.terminated && !closing.killed;
+        let told = !closing.daemons_ended()
+            || self
+                .programs
+                .as_ref()
+                .is_some_and(|(programs, _)| programs.trees_running_in(closing.seat) > 0);
+        if closing.look.is_some() || (told && !to_terminate) {
+            return;
+        }
+        let armed = insert_source(
+            &self.compositor.loop_handle(),
+            Wake::of_seat(Source::SeatClosing, closing.seat),
+            Timer::from_duration(LOOK_AGAIN),
+            |_, _, _| TimeoutAction::ToDuration(LOOK_AGAIN),
+        );
+        match armed {
+            Ok(look) => self.closings[index].look = Some(look),
+            // Its stage's timer still ends it.
+            Err(error) => tracing::warn!(%error, "a closing waits for its stage's limit"),
+        }
+    }
+
     /// Answers each closing whose processes have all ended.
     pub(super) fn answer_closings_done(&mut self) {
         let mut index = 0;
         while index < self.closings.len() {
             if !self.closing_done(&self.closings[index]) {
+                self.look_again_for_what_is_left(index);
                 index += 1;
                 continue;
             }
@@ -374,6 +425,9 @@ impl Server {
 
     /// Ends `closing`'s seat's init, when it was not yet, and gives the closed seat's result.
     fn closing_answer(&mut self, closing: SeatClosing) -> ToolResult {
+        if let Some(look) = closing.look {
+            self.compositor.loop_handle().remove(look);
+        }
         if let Some((programs, _)) = &mut self.programs {
             programs.end_seat(&self.compositor.loop_handle(), closing.seat);
         }

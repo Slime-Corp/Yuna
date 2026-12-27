@@ -63,6 +63,9 @@ pub(super) struct SeatInit {
     /// The id `spawn` gave each program the init runs whose tree has not ended, by the init's own
     /// id for it.
     pub(super) programs: HashMap<u64, u64>,
+    /// The init's own ids of the paced programs forgotten while it could not take their SIGCONT,
+    /// which the round's end sends again.
+    pub(super) to_continue: Vec<u64>,
     /// Its report socket's source, until the socket has closed.
     reports: Option<RegistrationToken>,
     /// Its first process's pidfd's source.
@@ -127,6 +130,7 @@ impl SeatInit {
         Ok(SeatInit {
             seat: started,
             programs: HashMap::new(),
+            to_continue: Vec::new(),
             reports: Some(reports),
             ended,
         })

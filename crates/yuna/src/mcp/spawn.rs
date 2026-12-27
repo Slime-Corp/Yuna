@@ -23,7 +23,9 @@ use yuna_types::SeatId;
 
 use super::Server;
 use super::accessibility::{BusFolders, BusState, Outcome};
-use super::programs::{self, END_GRACE, KILL_WAIT, Programs, SeatBuses, Start, THROTTLE};
+use super::programs::{
+    self, END_GRACE, KILL_WAIT, LOOK_AGAIN, Programs, SeatBuses, Start, THROTTLE,
+};
 use super::protocol::Revision;
 use super::tools::{self, AccessibilityCall, SpawnCall, ToolResult};
 use crate::rest::{Source, Wake, insert_source};
@@ -368,15 +370,18 @@ impl Server {
     /// Xwayland, the buses' daemons and what they started, outside the seats, get them through
     /// pidfds checked against `/proc`. No program is paced any more, so that none is stopped again
     /// before it acts on SIGTERM. Meanwhile the compositor still serves its clients, so that a
-    /// program answering SIGTERM with a last roundtrip gets its answer.
+    /// program answering SIGTERM with a last roundtrip gets its answer. Each program's end wakes
+    /// it; for those left under no program, whose end nothing tells, it looks again every
+    /// [`LOOK_AGAIN`], as a seat's closing does.
     pub(super) fn end_programs(&mut self, programs: &mut Programs, children: &OwnedFd) {
         let handle = self.compositor.loop_handle();
         programs.unpace_all(&handle);
-        for seat in programs.seats_with_init() {
-            programs.terminate_seat(&handle, seat);
-        }
+        tracing::info!("ending every program");
+        let mut to_terminate = programs.seats_with_init();
+        to_terminate.retain(|&seat| !programs.terminate_seat(&handle, seat));
         'stages: for (signal, wait) in [(Signal::TERM, END_GRACE), (Signal::KILL, KILL_WAIT)] {
             if signal == Signal::KILL {
+                to_terminate.clear();
                 for seat in programs.seats_with_init() {
                     programs.end_seat(&handle, seat);
                 }
@@ -398,9 +403,15 @@ impl Server {
                     break 'stages;
                 }
                 let left = until.saturating_duration_since(Instant::now());
-                if left.is_zero() || self.compositor.dispatch(Some(left)).is_err() {
+                let wait = if programs.trees_running() == 0 || !to_terminate.is_empty() {
+                    left.min(LOOK_AGAIN)
+                } else {
+                    left
+                };
+                if left.is_zero() || self.compositor.dispatch(Some(wait)).is_err() {
                     break;
                 }
+                to_terminate.retain(|&seat| !programs.terminate_seat(&handle, seat));
                 if std::mem::take(&mut *self.events.borrow_mut()).children_ended {
                     yuna_process::drain(children.as_fd());
                 }
@@ -411,5 +422,6 @@ impl Server {
         for seat in programs.seats_with_init() {
             programs.end_seat(&handle, seat);
         }
+        tracing::info!("done ending every program");
     }
 }

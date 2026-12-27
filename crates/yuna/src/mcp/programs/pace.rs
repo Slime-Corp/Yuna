@@ -7,7 +7,8 @@
 //!
 //! Each signal reaches every process of the program's tree through its guardian, a process that
 //! left its group or its session included. `freeze` and `thaw` wait for the guardian's answer,
-//! SIGSTOP's once every process is stopped. A slowed program's stops and continues never wait:
+//! SIGSTOP's once every process is stopped; a request the machine has no memory for is refused, and
+//! the program keeps its pace. A slowed program's stops and continues never wait:
 //! its timer only notes each one, the round's end sends it without asking for an answer
 //! ([`yuna_process::Seat::send_program_signal`]), so that each wakes Yuna once, by the timer,
 //! and the state thread never waits on a guardian at each period.
@@ -16,6 +17,7 @@
 //! `../spawn.rs` answers `spawn freeze`, `thaw` and `slow`.
 
 use std::cell::RefCell;
+use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -75,36 +77,47 @@ impl Programs {
         seat: SeatId,
         id: u64,
     ) -> Result<(), String> {
-        let program = self.program_mut(seat, id)?;
-        unpace(handle, program);
         let stopped = self.signal_tree(handle, seat, id, Signal::STOP);
-        // Frozen when every process stopped, or when the guardian stopped all it could and says
-        // how many it missed; never when the request did not reach the tree (a guardian that
-        // took no request, a seat's init that failed, a tree that has ended).
-        let frozen = match &stopped {
-            Ok(()) => true,
-            Err(error) => error.contains("missed"),
-        };
-        if frozen
+        if reached_the_tree(&stopped)
             && let Ok(program) = self.program_mut(seat, id)
-            && program.tree_runs
         {
-            program.pace.set(Pace::Frozen);
+            unpace(handle, program);
+            if program.tree_runs {
+                program.pace.set(Pace::Frozen);
+            }
         }
         stopped
     }
 
     /// Lets program `id` of `seat` run as it likes again: its pace ends, and its whole tree gets
-    /// SIGCONT. Refused as [`Programs::stop`] is.
+    /// SIGCONT. Refused as [`Programs::stop`] is, its pace then unchanged.
     pub fn thaw(
         &mut self,
         handle: &LoopHandle<'static, State>,
         seat: SeatId,
         id: u64,
     ) -> Result<(), String> {
-        let program = self.program_mut(seat, id)?;
-        unpace(handle, program);
-        self.signal_tree(handle, seat, id, Signal::CONT)
+        self.signal_tree_and_unpace(handle, seat, id, Signal::CONT)
+    }
+
+    /// Sends `signal` to program `id`'s tree as [`Programs::signal_tree`] does, and ends the
+    /// program's pace once the signal has reached it. One that did not, the machine short of memory
+    /// for a moment, leaves the pace as it was, which still says how the program runs. No stop of
+    /// that pace comes between: its steps are sent at the round's end.
+    pub(super) fn signal_tree_and_unpace(
+        &mut self,
+        handle: &LoopHandle<'static, State>,
+        seat: SeatId,
+        id: u64,
+        signal: Signal,
+    ) -> Result<(), String> {
+        let signalled = self.signal_tree(handle, seat, id, signal);
+        if reached_the_tree(&signalled)
+            && let Ok(program) = self.program_mut(seat, id)
+        {
+            unpace(handle, program);
+        }
+        signalled
     }
 
     /// Slows program `id` of `seat`: its whole tree runs `run_percent` hundredths of each
@@ -121,9 +134,7 @@ impl Programs {
         if !(1..=99).contains(&run_percent) {
             return Err("run_percent is from 1 to 99: freeze or thaw for 0 or 100".to_owned());
         }
-        let program = self.program_mut(seat, id)?;
-        unpace(handle, program);
-        self.signal_tree(handle, seat, id, Signal::CONT)?;
+        self.signal_tree_and_unpace(handle, seat, id, Signal::CONT)?;
         let running_for = PACE_PERIOD * u32::from(run_percent) / 100;
         let stopped_for = PACE_PERIOD - running_for;
         let steps = self.pace_steps.clone();
@@ -154,9 +165,10 @@ impl Programs {
 
     /// Sends each stop and continue the slowed programs' timers made due, to its program's whole
     /// tree, without waiting for an answer: a step for a program no longer slowed, forgotten, or
-    /// whose tree has ended, is passed over. An init that cannot take it has ended, or is ended:
-    /// it is read, and forgotten.
+    /// whose tree has ended, is passed over. One its init cannot take for a moment is dropped, the
+    /// next coming within a period; an init that has ended is read, and forgotten.
     pub(super) fn send_pace_steps(&mut self, handle: &LoopHandle<'static, State>) {
+        self.continue_forgotten();
         let steps = std::mem::take(&mut *self.pace_steps.borrow_mut());
         for step in steps {
             let Some(program) = self.program(step.seat, step.program) else {
@@ -176,6 +188,21 @@ impl Programs {
         }
     }
 
+    /// Continues again the trees of the paced programs that were forgotten while their init could
+    /// not take the SIGCONT: no call names them any more, and no step follows.
+    fn continue_forgotten(&mut self) {
+        for init in self.inits.values_mut() {
+            let seat = &mut init.seat;
+            init.to_continue.retain(|&program| {
+                let continued = seat.send_program_signal(program, Signal::CONT);
+                matches!(continued, Err(error) if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::OutOfMemory
+                ))
+            });
+        }
+    }
+
     /// Ends the pace of every program, without signalling them: Yuna is about to end them all,
     /// and no timer must stop one again between its SIGTERM and its SIGCONT.
     pub fn unpace_all(&mut self, handle: &LoopHandle<'static, State>) {
@@ -189,6 +216,17 @@ impl Programs {
         for program in self.list.iter_mut().filter(|program| program.seat == seat) {
             unpace(handle, program);
         }
+    }
+}
+
+/// Whether a signal answered with `signalled` reached the program's tree: every process of it, or
+/// all but those the guardian says it missed; not when the request did not reach the guardian (one
+/// that took no request, a machine short of memory, a seat's init that failed, a tree that has
+/// ended).
+fn reached_the_tree(signalled: &Result<(), String>) -> bool {
+    match signalled {
+        Ok(()) => true,
+        Err(error) => error.contains("missed"),
     }
 }
 

@@ -112,7 +112,7 @@ pub enum Source {
     ProgramPace,
     /// A seat's init, which runs its programs, reported a program's end or its tree's, or ended.
     SeatInit,
-    /// A seat's closing reached its next stage.
+    /// A seat's closing reached its next stage, or looked again for the processes left.
     SeatClosing,
     /// A waiting call's time is up: `windows`, `events` or `rest`.
     WaitingCall,
