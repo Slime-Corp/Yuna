@@ -123,11 +123,11 @@ milestone that replaces its module. A new dependency is put to the owner at its 
   damage; a captured window neither faded nor rounded (ADR-0218); the GPU lost on demand; amdgpu's
   hang of another device, an owner's run. *Done when* a capturing agent loses no frame against
   Stage 1's 6 % and a capture fails retryably on a loss.
-- **M2.11 uwui hosted.** By the contract the owner validated on 2026-12-25
-  ([SlimeEngine's ADR-0359](https://github.com/HoneySlatt/SlimeEngine/blob/main/docs/adr/0359-the-contract-between-uwui-and-yuna-the-gpu-lent-the-images-and-the-failures.md)).
-  Its crate, stand-ins and cases come first, in uwui's repository (its Y1); then Yuna's side, here,
-  with an ADR for what changes in ADR-0080, 0106 and 0135. *Done when* Yuna's side passes the
-  contract's cases, alone and with uwui's.
+- **M2.11 uwui hosted**, off the gate's path, by the owner's contract of
+  2026-12-25 ([ADR-0359](https://github.com/HoneySlatt/SlimeEngine/blob/main/docs/adr/0359-the-contract-between-uwui-and-yuna-the-gpu-lent-the-images-and-the-failures.md)).
+  Its crate and cases first, in uwui's repository; then Yuna's side, with an ADR for
+  what changes in ADR-0080, 0106 and 0135. *Done when* it passes the cases alone; with uwui's, after
+  Pluto ([ROADMAP](ROADMAP.md#2c--the-features)).
 - **M2.12 Seats and input**, designed on 2026-12-25 (ADR-0222 to ADR-0229): six milestones, after
   M2.14, on the owner's go; a and b may run together, the others follow.
   - **M2.12a The front.** Done, but for its timed run, on the owner's go: `yuna mcp` starts a Yuna
@@ -136,8 +136,9 @@ milestone that replaces its module. A new dependency is put to the owner at its 
     input's fuzz target, which M2.12d points at `yuna-seat`.
   - **M2.12c One seat per Yuna.** Several seats leave the core. *Done when* each test removed is
     listed.
-  - **M2.12d The rules, beside.** `yuna-seat` and `yuna-input`, compared with Smithay's seat. *Done
-    when* no test finds a difference outside a written list.
+  - **M2.12d The rules, beside.** `yuna-seat` and `yuna-input`, compared with Smithay's seat; first,
+    an input's origin ([#36](https://github.com/HoneySlatt/Yuna/issues/36)). *Done when* no test
+    finds a difference outside a written list.
   - **M2.12e The seat wired.** Pointer, keyboard, grabs and virtual devices, at once. *Done when* a
     game frozen 10 s under an 8,000 Hz pointer keeps its connection, in a drag too.
   - **M2.12f The seat's rest.** A drag's icon, the late `XdndFinished`, the debt left. *Done when*
