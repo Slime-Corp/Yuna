@@ -818,7 +818,7 @@ Three parts share the work, so that each rule is tested alone:
   Wayland target through a proxy window over the root, shown while the drag is over a Wayland
   window or over nothing. After the release, the proxy stays until the source drops or leaves,
   the drag ends, or the pointer comes over an X11 window. Yuna never waits for the manager, so
-  two races are left ([debt](debt.md#xwayland)).
+  a few races are left ([debt](debt.md#xwayland)).
 
 A drag's data moves through the clipboard's transfers, in their count and bounds. A seat holds
 two drags at most, the one in the hand and one ending. The clock's drags deadline is armed only
@@ -1110,8 +1110,8 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
 - **Stopping.** When its input closes, or at SIGTERM or SIGINT, a seat's Yuna ends every process under it
   while it still serves their clients: each seat's programs through their init, SIGTERM then the
   init's end `END_GRACE` later; Xwayland, the buses' daemons and what they started through
-  pidfds checked against `/proc`, read again from the whole of `/proc` before it decides that
-  none is left. It then removes its folder and the seats' homes. A Yuna killed by SIGKILL, or by
+  pidfds checked against `/proc`. It decides that none is left once it has no child, or once the
+  whole of `/proc` shows none. It then removes its folder and the seats' homes. A Yuna killed by SIGKILL, or by
   its process group, takes its seats' inits with it, and their programs, its Xwayland and its
   buses' daemons; the folders it left are removed by the front, or the next one that finds them, once
   their locks are free.

@@ -18,14 +18,15 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
   its 417 µs ([measurements](measurements.md)).
 - **A new high tier** from 2026-12-18: a Ryzen 7 7800X3D and an RX 9070 XT
   ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). The
-  rivals were measured again there from 2026-12-23 to 25, and the budgets set anew
-  ([ADR-0209](adr/0209-the-budgets-of-a-frame-and-memory-on-the-new-high-tier-a-game-measured-with-the-gpu-kept-awake.md)). `--gpu` draws on the primary GPU,
-  `--gpu=NODE` on another (ADR-0201).
+  rivals were measured again there by 2026-12-25, and the budgets set anew
+  ([ADR-0209](adr/0209-the-budgets-of-a-frame-and-memory-on-the-new-high-tier-a-game-measured-with-the-gpu-kept-awake.md)). `--gpu` draws on the primary GPU
+  (ADR-0201).
 - **M2.7c** and **M2.8a** to **M2.8c** done on 2026-12-24 (ADR-0202 to ADR-0208), **M2.8d** on
   2026-12-25 (ADR-0210), **M2.8d2** to **M2.8f**, **M2.12a**, **M2.12b** and **M2.14** the same day
   (ADR-0211, 0217, 0219 to 0221, 0226, 0227, 0229). Waiting for the owner: M2.8b's frame on the
   laptop ([owner runs](owner-runs.md)); the timed parity run; copying images drawn in while shown
-  ([debt](debt.md#the-vulkan-renderer)). Now: **M2.8g**; then **M2.9**.
+  ([debt](debt.md#the-vulkan-renderer)). **M2.8g** done on
+  2026-12-27. Next: **M2.9**.
 - **A design session on Yuna's uses** was held on 2026-12-25, building nothing: its facts are in the
   [survey](survey.md#the-uses-of-a-desktop-read-on-2026-12-25). Decided: the parts and repositories
   (ADR-0212); colour
@@ -117,8 +118,9 @@ milestone that replaces its module. A new dependency is put to the owner at its 
   blend target's curve and the luminance of 1.0
   ([ADR-0217](adr/0217-a-group-faded-or-rounded-one-picture-an-image-only-where-its-layers-overlap.md)).
   *Done when* a half-opaque window over its subsurface shows nothing it hides.
-- **M2.8g Steady tests.** The tests that fail now and then under load, and #20. *Done when* each has
-  its cause fixed, or its ticket says why not.
+- **M2.8g Steady tests.** Done: the causes of the tests that failed now and then under load, and #20;
+  the rest is [debt](debt.md). *Done when* each has its cause fixed, or its ticket says
+  why not.
 - **M2.9 Vulkan the default.** GLES, EGL and their globals removed. *Done when* the processor
   tier meets its budget, Yuna's own code allocates nothing a frame, and the start budget holds.
 - **M2.10 Captures and the GPU's loss.** Readback off the loop; `wlr-screencopy` with dmabufs and
@@ -154,7 +156,7 @@ milestone that replaces its module. A new dependency is put to the owner at its 
 - **M2.17 The X11 manager, a task.** Its watchdog, bounds and restacking; its round trips
   answered without blocking, so that it runs inline on the manual clock, and the state thread no
   longer locks its inbox nor waits on its reap (ADR-0152), nor on a seat's init's answer
-  (ADR-0177). *Done when* its debt's stories pass on
+  (ADR-0177), nor on its displays' files. *Done when* its debt's stories pass on
   the own core, the two retry stories without retrying.
 - **M2.18a The programs contained.** Done: a namespace per seat, a tree where refused.
 - **M2.18b Replies bounded.** Done: results given once, replies bounded in bytes; Codex's and
@@ -171,7 +173,7 @@ milestone that replaces its module. A new dependency is put to the owner at its 
 | Stage | Goal | Status |
 |---|---|---|
 | [1](history.md#stage-1--the-headless-core--01) | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.8f, M2.12a, M2.12b, M2.14, M2.18a to M2.18d done |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.8g, M2.12a, M2.12b, M2.14, M2.18a to M2.18d done |
 | 2b, 2c | A desktop to log in to; the features | After 2a's gate |
 
 ## Ideas

@@ -1013,10 +1013,17 @@ Yuna's code were not traced, but where one is named.
   passes takes effect once the manager's thread has run, after the advance returns, at the time
   the advance reached rather than at its own (ADR-0152). Paid at Stage 2a, M2.17 (the X11
   manager, a task), where the manager runs inline.
-- Three races of an X11 drag are left, Yuna's loop never waiting for the manager's thread; the
-  owner kept them, the second on 2026-11-18 and all three on 2026-11-19, against holding the
-  release until the manager confirms
+- Four cases of an X11 drag go wrong, Yuna's loop never waiting for the manager's thread; the
+  owner kept the last three, the second of them on 2026-11-18 and all on 2026-11-19, against
+  holding the release until the manager confirms; the first was found on 2026-12-27, and is his to
+  decide
   ([drag_session.rs](../crates/yuna/src/xwayland/drag_session.rs)):
+  - a source that starts its drag at its first motion, as GTK and Qt do, pressed by one call of
+    MCP's `pointer` and released by the next, given a place: the motion and the release go in one
+    round, so that the button is up when Yuna learns of the drag. Yuna then starts none, the proxy is
+    never shown, and an X11 window hidden under the Wayland one takes the drop: 10 times in 10 with
+    a source that copies those toolkits, never with a `move` between, as the tool's description
+    asks;
   - released onto a Wayland window in the round of its last motion, the source may look for its
     target before the manager has mapped the proxy, find the X11 window under the pointer,
     hidden or covered, and drop there: about 1 in 12 at rest with the tests' source, likely more
@@ -1033,12 +1040,10 @@ Yuna's code were not traced, but where one is named.
   in one round. A passive grab on the proxy that replays the press was tried and not finished.
   Kept: the owner's choice; looked at again at Stage 2a, M2.17, with Yuna's own X11 window
   manager.
-- Two stories of `x11_drags.rs` fail at times on a loaded machine: 5 runs of the module in 60, four
-  at once, on 2026-12-26. In
-  `an_x11_drag_released_onto_a_wayland_window_never_drops_into_a_hidden_window_idle` no program finds
-  the proxy within 5 s of the release; in `an_x11_to_x11_drag_is_left_to_x11` the source never sees
-  its press. Likely of the same cause as the races above, not confirmed. Paid at Stage 2a, M2.17 (the
-  X11 manager, a task).
+- An X11 window just opened covers, in X11, the windows Yuna draws beside it, until the manager has
+  moved it, some milliseconds on a loaded machine: a press then goes to it, not to the X11 window
+  drawn under the pointer. The stories of `x11_drags.rs` wait for the place. Paid at Stage 2a, M2.17
+  (the X11 manager, a task).
 - After an X11 drag dropped on a Wayland window, as after any press, motion and release, the
   pointer's focus stays on the pressed window until the next motion: Smithay's grab of a held
   button does not look again at its end. A click without a motion then reaches the pressed
@@ -1192,14 +1197,10 @@ Yuna's code were not traced, but where one is named.
 - Commands to a manager go at the end of the round that made them; the X11 focus and a window's
   place reach Xwayland on its manager's connection, the keyboard's `enter` on its Wayland one, in
   no set order between them. Kept: no client found that depends on the order.
-- Two X11 stories failed once each on a machine loaded 40 to 65 times its cores' worth, and
-  passed again: `an_x11_window_asks_fullscreen` read `_NET_WM_STATE` empty just after the window
-  took the output's size, once more in CI on 2026-12-25, and `x11_reads_the_wayland_selection_only_while_an_x11_window_has_the_keyboard`
-  read no selection (M2.1). Each looks like a race between the manager's thread and the story's
-  reads; neither is reproduced. Two stories, `the_x11_cap_counts_x11_clients_not_xwayland` and
-  the 5,000-window flood of `x11_misbehaving.rs`, name the layout's 1,000 where the properties'
-  bound, `MAX_PROPERTIES_PER_CLIENT`, of the same figure, stops the windows. Paid at Stage 2a,
-  M2.17 (the X11 manager, a task).
+- Two X11 stories, `the_x11_cap_counts_x11_clients_not_xwayland` and the 5,000-window flood of
+  `x11_misbehaving.rs`, name the layout's 1,000 where the properties' bound,
+  `MAX_PROPERTIES_PER_CLIENT`, of the same figure, stops the windows. Paid at Stage 2a, M2.17 (the
+  X11 manager, a task).
 - A backlog of the managers' events that comes back at least every 11 s keeps moving a stalled
   manager's watchdog, so that it is not ended; its memory stays within what Yuna may owe it. Paid at
   Stage 2a, M2.17 (the X11 manager, a task): the recovery is wrong, not the memory.
@@ -1267,24 +1268,22 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   0.0087 on 2026-11-16; neither its cause nor its rise is isolated
   ([measurements](measurements.md)). Paid at Stage 2a, M2.16 (the store, wired behind a switch): the new store is
   measured against the budget.
-- `yuna-bench`'s test `a_child_that_outlives_wlcs_is_killed_and_crashes_its_batch` reads whether the
-  child still runs right after it is killed, without waiting for its end: it failed once on
-  2026-12-25, the checks at low priority on a busy machine, then passed 12 times out of 12. To
-  wait, within a bound, when `yuna-bench` is next changed.
-- `mcp.rs`'s test `a_seats_bus_starts_on_demand_is_its_own_and_ends_with_its_seat` did not find its
-  program's `DBUS_SESSION_BUS_ADDRESS` in the log once on 2026-12-25, drawn with Vulkan, the load
-  average near 40, then passed 9 times out of 9. The log read before the program had printed it all
-  is likely, not confirmed. To look at when that test is next changed, or fails again.
-- `mcp.rs`'s test `a_panic_of_the_state_ends_every_program_and_removes_the_folder` gives Yuna a second
-  to stop beside its two waits: on 2026-12-25, load average 50 to 60, it took more twice in 6 runs,
-  4.3 s once. Writing the panic's trace is likely what takes it, not confirmed. The same day, load
-  average 45 to 70, two others of that file missed theirs:
-  `closing_a_seat_ends_its_processes_and_no_other_seats` once, 4.4 s for 4, and
-  `a_slowed_program_runs_half_the_time_and_its_stops_wake_nothing` twice, stopped 0.39 and 0.64 of
-  the time for 0.4 to 0.6. At 61, two more: `a_panic_with_no_program_stops_yuna_at_once`, 1.8 s, and
-  `a_seats_bus_starts_on_demand_is_its_own_and_ends_with_its_seat`, no session bus in time. Near
-  120, three stories of `x11_selections.rs`, drawn with Vulkan, waited in vain for Xwayland. Each
-  passed when run again. To look at when one of them is next changed.
+- Some tests of `mcp.rs` time Yuna on the wall clock, and miss their bound on a machine short of
+  processor or of memory. `a_slowed_program_runs_half_the_time_and_its_stops_wake_nothing` read 0.39
+  and 0.64 of the time for 0.4 to 0.6, load average 45 to 70, on 2026-12-25. On 2026-12-27, eight
+  runs of the file at once, load average near 100: `closing_a_seat_ends_its_processes_and_no_other_seats`
+  and the two tests of a panic, up to 4 s: they wait for the X displays' files too (the entry after
+  the next). One run at a time, load average 50, all pass. Near 120, on
+  2026-12-25, three stories of `x11_selections.rs`, drawn with Vulkan, waited in vain for Xwayland:
+  not seen since. Kept: a wider bound would hide a slow end.
+- The refusal of a message the kernel has no memory for is tested on its tries alone: no test has the
+  kernel refuse one. That the seat and its programs live through it, SIGTERM sent again, was checked
+  on 2026-12-27 in a copy of Yuna whose sends fail on demand. Kept: to refuse one in a test asks for
+  a seccomp filter, and a dependency to write it.
+- Yuna makes and removes its X displays' files, in `/tmp`, on its state thread, which draws nothing
+  meanwhile: at once on a quiet machine, up to 1.8 s to close a seat and 2.5 s to create one on
+  2026-12-27, eight runs of `mcp.rs` at once writing to a `/tmp` on a disk, load average near 100.
+  Paid at Stage 2a, M2.17 (the X11 manager, a task), which takes the other waits off that thread.
 - The bench does not mark as failed a `game` run in which its client showed no frame: one of
   Mutter's three on 2026-12-23. Until it does, a run's frames are read before its figures. Before
   the rivals are next measured, at Stage 2a's exit.
