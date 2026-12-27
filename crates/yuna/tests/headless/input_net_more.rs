@@ -1366,7 +1366,12 @@ fn each_input_is_told_with_the_time_it_came() {
         .iter()
         .map(|time| time - first)
         .collect();
-    assert_eq!(after, [0, 5, 10, 15, 20, 30], "{:?}", program.state.events);
+    assert_eq!(
+        after,
+        [0, 5, 10, 15, 20, 25, 30],
+        "{:?}",
+        program.state.events
+    );
     scene.button(BUTTON_LEFT, false);
 }
 

@@ -48,6 +48,7 @@ use crate::state::State;
 use crate::xwayland::{MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, Selection, TransferEnd, WaylandReader};
 
 pub(crate) use drag::{DragOffer, DragSource};
+pub(crate) use protocol::drag_devices;
 use protocol::{ClientSource, Device};
 use writes::Writes;
 pub use writes::{CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES};

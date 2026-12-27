@@ -804,6 +804,11 @@ and drops where the button is released. A drag from another seat's client is ref
 owner's seat has no pointer headless, so its clients start no drag. The drag's icon is not drawn
 ([debt](debt.md)). `input.rs` gives the rules.
 
+A drag enters the window under the pointer as it starts. A program starts it at a motion, and an
+agent may ask for the release at once: MCP's `release` alone waits, for the program to start its drag
+and the target to answer ([ADR-0232](adr/0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md),
+`mcp/input.rs`).
+
 Between X11 and Wayland, drags go both ways in XDND
 ([ADR-0102](adr/0102-drag-and-drop-between-x11-and-wayland-a-drag-session-beside-smithays-grabs.md)).
 Three parts share the work, so that each rule is tested alone:
@@ -818,8 +823,7 @@ Three parts share the work, so that each rule is tested alone:
   Wayland target through a proxy window over the root, shown while the drag is over a Wayland
   window or over nothing. After the release, the proxy stays until the source drops or leaves,
   the drag ends, or the pointer comes over an X11 window. Yuna never waits for the manager, so
-  a few races are left ([debt](debt.md#xwayland)); only MCP's `release` waits, for the drag to settle
-  ([ADR-0231](adr/0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md)).
+  a few races are left ([debt](debt.md#xwayland)).
 
 A drag's data moves through the clipboard's transfers, in their count and bounds. A seat holds
 two drags at most, the one in the hand and one ending. The clock's drags deadline is armed only

@@ -35,12 +35,12 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_types::SeatId;
 
 use super::bridge::{MAX_X11_TRANSFERS, WaylandReader};
-use super::drag_session::{DragAction, DragKey, Effect, Pick, Pressed, SeatDrags, X11Press};
+use super::drag_session::{DragAction, DragKey, Effect, HeldPress, Pick, Pressed, SeatDrags};
 use super::manager::{Command, ManagerEvent};
 use crate::clock::Deadline;
 use crate::input::Hit;
 use crate::locks::lock;
-use crate::selection::{DragOffer, DragSource, MimeTypesForX11, reader_pipe};
+use crate::selection::{DragOffer, DragSource, MimeTypesForX11, drag_devices, reader_pipe};
 use crate::state::State;
 
 /// What a drag's action is in `wl_data_device`'s terms.
@@ -333,6 +333,9 @@ struct FromWayland {
     started_on: Option<u64>,
     /// The latest point to tell.
     pending: Option<Pending>,
+    /// The offer given to the Wayland window under the pointer, which Smithay's grab holds too;
+    /// none when it was offered nothing, as in a drag within one client.
+    offer: Option<DragOffer>,
 }
 
 impl State {
@@ -451,6 +454,7 @@ impl State {
                 action: proposed_action(actions),
                 started_on: None,
                 pending: None,
+                offer: None,
             },
         );
         drags.grabs.entry(seat).or_default().push_back(Grab {
@@ -461,6 +465,33 @@ impl State {
         let effects = self.seat_drags(seat).wayland_started(drag, has_data);
         self.apply_drag_effects(seat, effects);
         WaylandDragSource { source, grab }
+    }
+
+    /// Whether a Wayland client's drag has `seat`'s pointer, by Smithay's grab.
+    pub(crate) fn wayland_drag_grabs(&self, seat: SeatId) -> bool {
+        let grabs = self.x11.drags.grabs.get(&seat);
+        grabs.is_some_and(|grabs| !grabs.is_empty())
+    }
+
+    /// Smithay's grab of the drag of `source` entered a Wayland window, given `offer`.
+    pub(crate) fn wayland_drag_offered(
+        &mut self,
+        source: &WaylandDragSource,
+        offer: Option<&DragOffer>,
+    ) {
+        let mut drags = self.x11.drags.from_wayland.values_mut();
+        if let Some(glue) = drags.find(|glue| Arc::ptr_eq(&glue.grab, &source.grab)) {
+            glue.offer = offer.filter(|offer| offer.offers_something()).cloned();
+        }
+    }
+
+    /// Smithay's grab of `seat`, which has one at most, left the Wayland window it was over.
+    pub(crate) fn wayland_drag_left(&mut self, seat: SeatId) {
+        for glue in self.x11.drags.from_wayland.values_mut() {
+            if glue.seat == seat {
+                glue.offer = None;
+            }
+        }
     }
 
     /// Smithay's oldest drag grab of `seat` ends, released or cancelled: the cancel it asked
@@ -498,15 +529,32 @@ impl State {
         self.apply_drag_effects(seat, effects);
     }
 
-    /// What an X11 program does with `seat`'s press of `button`, as far as Yuna knows; none when
-    /// the pointer does not hold `button` on an X11 window.
-    pub(crate) fn x11_press(&self, seat: SeatId, button: u32) -> Option<X11Press> {
-        self.pressed_x11(seat)?;
-        if !self.seat(seat)?.pressed_buttons.contains(&button) {
+    /// What a program does with `seat`'s press of `button`, as far as Yuna knows; none when the
+    /// pointer does not hold `button` on a window, or when no drag can start: from a Wayland client
+    /// without a data device, or while a menu holds a grab, whose press starts none.
+    pub(crate) fn held_press(&self, seat: SeatId, button: u32) -> Option<HeldPress> {
+        let data = self.seat(seat)?;
+        if !data.pressed_buttons.contains(&button) || data.popup_grab.is_some() {
             return None;
         }
-        let drags = self.x11.drags.seats.get(&seat);
-        Some(drags.map_or(X11Press::NoDrag, SeatDrags::x11_press))
+        let (surface, _) = data.pointer.as_ref()?.grab_start_data()?.focus?;
+        if self.x11_window_of_surface(&surface).is_none() {
+            drag_devices(self, seat, &surface).next()?;
+        }
+        let Some(drags) = self.x11.drags.seats.get(&seat) else {
+            return Some(HeldPress::NoDrag);
+        };
+        let not_accepted = drags
+            .newest_wayland_in_hand()
+            .and_then(|drag| self.x11.drags.from_wayland.get(&drag))
+            .filter(|glue| glue.source.is_alive())
+            .and_then(|glue| glue.offer.as_ref())
+            .is_some_and(|offer| !offer.is_accepted());
+        Some(if not_accepted {
+            HeldPress::Unsettled
+        } else {
+            drags.held_press()
+        })
     }
 
     /// The X11 window `seat`'s pointer holds a button on, if it holds one on an X11 window: the
@@ -947,8 +995,9 @@ impl State {
     }
 
     /// Sends `seat`'s pointer's motion again where it is, and a frame: the X11 source of a drag
-    /// looks again for its target, the proxy just mapped or unmapped.
-    fn repeat_pointer_motion(&mut self, seat: SeatId) {
+    /// looks again for its target, the proxy just mapped or unmapped; a Wayland client's drag that
+    /// just started enters what is under the pointer.
+    pub(crate) fn repeat_pointer_motion(&mut self, seat: SeatId) {
         let Some(pointer) = self.seat(seat).and_then(|data| data.pointer.clone()) else {
             return;
         };
@@ -960,10 +1009,14 @@ impl State {
     /// At the round's end, outside Smithay's grabs: each seat whose Wayland drag's grab ended
     /// gets its pointer back on what is under it, so that a click there with no motion between
     /// reaches it. Smithay put it on the focus the grab was last given, which over an X11 window
-    /// is none, Smithay's grab having no X11 target.
+    /// is none, Smithay's grab having no X11 target. A grab that another drag's replaced gives
+    /// nothing back: that drag enters what is under the pointer at the next motion
+    /// (`State::start_drag`).
     pub(crate) fn refocus_after_drag_grabs(&mut self) {
         for seat in std::mem::take(&mut self.x11.drags.refocus) {
-            self.refresh_pointer_focus(seat);
+            if !self.wayland_drag_grabs(seat) {
+                self.refresh_pointer_focus(seat);
+            }
         }
     }
 

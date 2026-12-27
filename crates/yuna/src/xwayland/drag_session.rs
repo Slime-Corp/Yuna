@@ -14,7 +14,7 @@
 //! `XdndSelection` while the seat's pointer holds a button on a window of that same client of
 //! that Xwayland; otherwise nothing happens: a source released before Yuna learns of its drag has no
 //! proxy to find (`docs/debt.md`). MCP's `release` waits for the drag to settle
-//! ([`SeatDrags::x11_press`]). Smithay's implicit grab of the press keeps sending
+//! ([`SeatDrags::held_press`]). Smithay's implicit grab of the press keeps sending
 //! the pointer to the X11 source, which looks for its target in X11 itself: the manager's proxy,
 //! a window over the whole root, is shown while the drag is over a Wayland window or over
 //! nothing, and hidden over an X11 window, so that X11's own drags work as they do without Yuna,
@@ -119,14 +119,14 @@ pub(crate) struct Pressed {
     pub client: u32,
 }
 
-/// What an X11 program does with a button held on its window, as far as Yuna knows.
+/// What a program does with a button held on its window, as far as Yuna knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum X11Press {
+pub(crate) enum HeldPress {
     /// No drag: it starts none, or Yuna has not heard of it yet.
     NoDrag,
-    /// A drag whose proxy, or whose Wayland target's answer, is still awaited.
+    /// A drag whose proxy, or whose target's answer, is still awaited.
     Unsettled,
-    /// A drag that a release now would drop where the pointer is.
+    /// A drag with no answer left to wait for.
     Settled,
 }
 
@@ -425,6 +425,11 @@ impl<T: Clone + PartialEq> FromX11<T> {
 }
 
 impl FromWayland {
+    /// Whether the X11 window under the pointer, if one is, accepted the drop.
+    fn settled(&self) -> bool {
+        self.over.is_none() || matches!(self.status, Some((true, _)))
+    }
+
     /// The drag moved over `pick`: over an X11 window it speaks XDND, if it has data and its
     /// X11 side has not ended, and Smithay's grab gets no focus; over a Wayland surface, the
     /// grab gets it. Returns the grab's focus.
@@ -517,16 +522,26 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         self.sessions.iter().any(Session::in_hand)
     }
 
-    /// Whether an X11 program's drag is in the hand, and settled ([`FromX11::settled`]).
-    pub(crate) fn x11_press(&self) -> X11Press {
-        let in_hand = self.sessions.iter().find_map(|session| match session {
-            Session::FromX11(session) if session.stage == X11Stage::Dragging => Some(session),
+    /// Whether a drag is in the hand, and settled, as far as this side knows: what a Wayland
+    /// window answers to a Wayland client's drag goes to its offer (`drags.rs`).
+    pub(crate) fn held_press(&self) -> HeldPress {
+        let settled = match self.sessions.iter().rev().find(|session| session.in_hand()) {
+            None => return HeldPress::NoDrag,
+            Some(Session::FromX11(session)) => session.settled(),
+            Some(Session::FromWayland(session)) => session.settled(),
+        };
+        if settled {
+            HeldPress::Settled
+        } else {
+            HeldPress::Unsettled
+        }
+    }
+
+    /// The Wayland client's drag in the hand, if one is the newest there.
+    pub(crate) fn newest_wayland_in_hand(&self) -> Option<u64> {
+        match self.sessions.iter().rev().find(|session| session.in_hand()) {
+            Some(Session::FromWayland(session)) => Some(session.drag),
             _ => None,
-        });
-        match in_hand {
-            None => X11Press::NoDrag,
-            Some(session) if session.settled() => X11Press::Settled,
-            Some(_) => X11Press::Unsettled,
         }
     }
 
@@ -1253,44 +1268,68 @@ mod tests {
     #[test]
     fn an_x11_drag_is_settled_once_its_proxy_is_there_and_its_target_accepts() {
         let mut drags = SeatDrags::<u32>::default();
-        assert_eq!(drags.x11_press(), X11Press::NoDrag);
+        assert_eq!(drags.held_press(), HeldPress::NoDrag);
         drags.x11_offered(SERVER, 1, CLIENT, PRESSED, over_x11(5));
         assert_eq!(
-            drags.x11_press(),
-            X11Press::Settled,
+            drags.held_press(),
+            HeldPress::Settled,
             "over its own X11 window"
         );
         drags.moved(Pick::Wayland(30));
-        assert_eq!(drags.x11_press(), X11Press::Unsettled, "the proxy asked");
+        assert_eq!(drags.held_press(), HeldPress::Unsettled, "the proxy asked");
         drags.proxy_mapped(SERVER, 1);
-        assert_eq!(drags.x11_press(), X11Press::Unsettled, "not entered");
+        assert_eq!(drags.held_press(), HeldPress::Unsettled, "not entered");
         drags.x11_entered(SERVER, 1);
-        assert_eq!(drags.x11_press(), X11Press::Unsettled, "not answered");
+        assert_eq!(drags.held_press(), HeldPress::Unsettled, "not answered");
         drags.target_answered(x11_key(1), true, DragAction::Copy);
-        assert_eq!(drags.x11_press(), X11Press::Settled, "accepted");
+        assert_eq!(drags.held_press(), HeldPress::Settled, "accepted");
         drags.moved(Pick::Wayland(31));
         assert_eq!(
-            drags.x11_press(),
-            X11Press::Unsettled,
+            drags.held_press(),
+            HeldPress::Unsettled,
             "another window, not answered"
         );
         drags.moved(Pick::Nothing);
         assert_eq!(
-            drags.x11_press(),
-            X11Press::Settled,
+            drags.held_press(),
+            HeldPress::Settled,
             "over nothing, the proxy there"
         );
         drags.moved(over_x11(6));
         assert_eq!(
-            drags.x11_press(),
-            X11Press::Unsettled,
+            drags.held_press(),
+            HeldPress::Unsettled,
             "the proxy still there"
         );
         drags.proxy_unmapped(SERVER, 1);
-        assert_eq!(drags.x11_press(), X11Press::Settled, "the proxy gone");
+        assert_eq!(drags.held_press(), HeldPress::Settled, "the proxy gone");
         drags.moved(Pick::Wayland(30));
         drags.released(SECOND);
-        assert_eq!(drags.x11_press(), X11Press::NoDrag, "released");
+        assert_eq!(drags.held_press(), HeldPress::NoDrag, "released");
+    }
+
+    /// A Wayland client's drag is settled over an X11 window once that window accepts it, and
+    /// anywhere else as far as this side knows; without data, over an X11 window too.
+    #[test]
+    fn a_wayland_drag_is_settled_over_an_x11_window_once_it_accepts() {
+        let mut drags = SeatDrags::<u32>::default();
+        drags.wayland_started(4, true);
+        assert_eq!(drags.held_press(), HeldPress::Settled, "over nothing");
+        drags.moved(over_x11(5));
+        assert_eq!(drags.held_press(), HeldPress::Unsettled, "not answered");
+        drags.wayland_status(SERVER, 4, false, DragAction::None);
+        assert_eq!(drags.held_press(), HeldPress::Unsettled, "refused");
+        drags.wayland_status(SERVER, 4, true, DragAction::Copy);
+        assert_eq!(drags.held_press(), HeldPress::Settled, "accepted");
+        drags.moved(Pick::Wayland(30));
+        assert_eq!(drags.held_press(), HeldPress::Settled, "left for Wayland");
+        drags.moved(over_x11(5));
+        assert_eq!(drags.held_press(), HeldPress::Unsettled, "entered again");
+
+        let mut local = SeatDrags::<u32>::default();
+        local.wayland_started(5, false);
+        local.moved(over_x11(5));
+        assert_eq!(local.held_press(), HeldPress::Settled, "no data to take");
     }
 
     /// R4: a Wayland target is entered only once the source's `XdndEnter` reached the proxy,

@@ -30,7 +30,7 @@
 //!   failure that says so: `Server::queue_reply` for a reply that is not a tool's result,
 //!   `Server::queue_tool_reply` for a call answered at once, and `Server::answer_waited` for a
 //!   call that waited, whose line `tools::reserved_line` checks against its reservation too.
-//! - A `release` that waits for an X11 program to answer the pointer's motion holds back every
+//! - A `release` that waits for a program to answer the pointer's motion holds back every
 //!   request after it, so that inputs keep their order: a second at most (`input.rs`).
 //! - While more than [`MAX_QUEUED_OUTPUT`] of replies wait, because the client does not read
 //!   them, no further request is answered and its input is not read, and the answer of a call
@@ -289,7 +289,7 @@ pub struct Server {
     input_calls: u64,
     /// When a `pointer` call last moved each seat's pointer, if it pressed no button since.
     last_moves: HashMap<SeatId, Instant>,
-    /// The `pointer` `release` that waits for an X11 program to answer the pointer's motion, one at
+    /// The `pointer` `release` that waits for a program to answer the pointer's motion, one at
     /// most: no request is answered after it until it is done (`input.rs`).
     held_release: Option<HeldRelease>,
     /// Whether the timer that ends the programs' throttle is armed.
@@ -873,7 +873,7 @@ impl Server {
                     "workspaces" => self.workspaces(arguments),
                     "pointer" => match self.pointer(&id, revision, arguments) {
                         Some(result) => result,
-                        // A release that waits for an X11 program, and is answered later.
+                        // A release that waits for a drag, and is answered later.
                         None => return,
                     },
                     "keyboard" => self.keyboard(arguments),

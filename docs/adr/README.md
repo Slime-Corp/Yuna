@@ -251,4 +251,5 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0228](0228-yunas-maps-keyed-by-its-own-ids-hashed-by-rustc-hash.md) | Yuna's maps keyed by its own ids hashed by rustc-hash | Accepted |
 | [0229](0229-wlcs-its-main-branch-pinned-its-windows-patched-to-wait-for-their-first-configure.md) | WLCS: its main branch, pinned, its windows patched to wait for their first configure | Accepted; supersedes 0225; supersedes in part 0149 |
 | [0230](0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md) | uwui hosted in Yuna once Pluto runs on it | Accepted; supersedes in part 0106, 0139 and 0226 |
-| [0231](0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md) | MCP's `release` waits for an X11 program's drag to settle | Accepted |
+| [0231](0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md) | MCP's `release` waits for an X11 program's drag to settle | Superseded by 0232 |
+| [0232](0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md) | MCP's `release` waits for a drag to settle, an X11 program's or a Wayland one's | Accepted; supersedes 0231 |

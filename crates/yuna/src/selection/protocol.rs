@@ -786,7 +786,7 @@ impl Dispatch<ExtDataControlOfferV1, SelectionOffer> for State {
 }
 
 /// The devices of `surface`'s client that carry a drag over it on `seat`.
-pub(super) fn drag_devices<'a>(
+pub(crate) fn drag_devices<'a>(
     state: &'a State,
     seat: SeatId,
     surface: &WlSurface,

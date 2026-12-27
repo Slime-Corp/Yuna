@@ -538,7 +538,7 @@ pub fn definitions() -> Value {
                 pixels at the logical size; with capture, they are pixels of that capture's \
                 image, which Yuna maps to its output. press, release, click and scroll move \
                 first when x and y are given. A press focuses the window under it. Drag in \
-                several calls: press, move, release. A release waits, about 1 s at most, for an X11 \
+                several calls: press, move, release. A release waits, about 1 s at most, for the \
                 program to answer the pointer's last motion, and the calls after it wait too. \
                 The result tells where the pointer is, \
                 in the output's logical units whatever x and y were given in, the window under \

@@ -1,17 +1,28 @@
 //! Drags from one Wayland program to another on an agent's seat: what the source and the target
 //! are told, and how a drag ends when a target leaves, is old, or cannot take it. The drags
-//! between X11 and Wayland are in `x11_drags.rs`.
+//! between X11 and Wayland are in `x11_drags.rs`. Those an agent makes by MCP's `pointer` too, its
+//! calls sent and answered as `yuna mcp` does ([`AgentDrag`]).
 
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 use yuna::{BUTTON_LEFT, Compositor};
-use yuna_types::{SeatId, WindowId};
+use yuna_types::{OutputId, SeatId, WindowId};
 
 use crate::RED;
 use crate::client::Client;
+use crate::mcp::{Mcp, modern};
 use crate::seats::{inside, settle, two_seats, windows_of};
 use crate::selection_client::{DragEvent, SelectionClient, SourceDragEvent};
+use crate::x11_client::PATIENCE;
 
 const TEXT: &str = "text/plain;charset=utf-8";
+
+/// What a [`Drag`]'s source is told first: the drag, over the source's own window as it started,
+/// left it for the target's, and no action is chosen.
+const LEFT_ITS_OWN: SourceDragEvent = SourceDragEvent::Action(0);
 
 /// A Wayland program's drag of [`TEXT`], for a copy, in the hand on the source's own window, and
 /// the window it goes to.
@@ -129,7 +140,12 @@ fn the_source_of_a_drag_is_told_what_its_target_accepts() {
     target.accept(offer, serial, Some(TEXT));
     target.roundtrip(&mut drag.compositor);
     let copy = DndAction::Copy.bits();
-    let answered = [Target(None), Action(copy), Target(Some(TEXT.to_owned()))];
+    let answered = [
+        LEFT_ITS_OWN,
+        Target(None),
+        Action(copy),
+        Target(Some(TEXT.to_owned())),
+    ];
     assert_eq!(drag.told(), answered);
 
     drag.button(false);
@@ -141,7 +157,7 @@ fn the_source_of_a_drag_is_told_what_its_target_accepts() {
     assert_eq!(pipe.read_all(), b"Yuna");
     target.finish(offer);
     target.roundtrip(&mut drag.compositor);
-    assert_eq!(drag.told()[3..], [DropPerformed, Finished]);
+    assert_eq!(drag.told()[4..], [DropPerformed, Finished]);
 }
 
 /// A target that finishes before the drop is left: the source, told so, could delete what it
@@ -160,7 +176,7 @@ fn a_finish_before_the_drop_does_not_count() {
     drag.button(false);
     target.finish(offer);
     target.roundtrip(&mut drag.compositor);
-    assert_eq!(drag.told()[2..], [DropPerformed, Finished]);
+    assert_eq!(drag.told()[3..], [DropPerformed, Finished]);
 }
 
 /// A target whose program leaves after the drop, before it finished, cancels the drag: its
@@ -177,7 +193,7 @@ fn a_target_that_leaves_after_the_drop_cancels_the_drag() {
     target.roundtrip(&mut drag.compositor);
     drop(target);
     settle(&mut drag.compositor);
-    assert_eq!(drag.told()[2..], [DropPerformed, Cancelled]);
+    assert_eq!(drag.told()[3..], [DropPerformed, Cancelled]);
 }
 
 /// A target older than `finish`, version 2, is done with the drop once it destroys its offer:
@@ -189,7 +205,8 @@ fn a_target_older_than_finish_completes_the_drag_as_it_destroys_its_offer() {
     let offer = drag.drop_on(&mut target);
     target.destroy_offer(offer);
     target.roundtrip(&mut drag.compositor);
-    let told = [Target(Some(TEXT.to_owned())), DropPerformed, Finished];
+    let accepted = Target(Some(TEXT.to_owned()));
+    let told = [LEFT_ITS_OWN, accepted, DropPerformed, Finished];
     assert_eq!(drag.told(), told);
 }
 
@@ -204,7 +221,7 @@ fn a_drop_on_a_program_without_a_data_device_is_cancelled() {
     });
     drag.move_to(drag.onto);
     drag.button(false);
-    assert_eq!(drag.told(), [SourceDragEvent::Cancelled]);
+    assert_eq!(drag.told(), [LEFT_ITS_OWN, SourceDragEvent::Cancelled]);
 }
 
 /// Two programs of a seat, each with its window, the pointer pressed on the first's.
@@ -437,7 +454,10 @@ fn a_target_that_accepts_once_the_drag_left_is_not_heard() {
     drag.compositor
         .pointer_move(drag.seat, Some(output), 1900.0, 1070.0)
         .expect("a move off every window");
-    let left = [SourceDragEvent::Action(DndAction::empty().bits())];
+    let left = [
+        LEFT_ITS_OWN,
+        SourceDragEvent::Action(DndAction::empty().bits()),
+    ];
     assert_eq!(drag.told(), left);
     target.accept(offer, serial, Some(TEXT));
     target.set_actions(offer, DndAction::Copy, DndAction::Copy);
@@ -586,4 +606,376 @@ fn a_target_that_breaks_the_protocol_leaves_alone() {
         settle(&mut drag.compositor);
         assert_eq!(drag.told().last(), Some(&end));
     }
+}
+
+/// A program that starts its drag once the pointer moved, as toolkits do, has the window under it
+/// told at once, though the pointer moves no more; dropped there, the drag goes through. Started on
+/// its own window, the drag enters that one.
+#[test]
+fn a_drag_enters_the_window_under_the_pointer_as_it_starts() {
+    let (mut compositor, seat, _) = two_seats();
+    let mut source = SelectionClient::connect_to(&mut compositor, seat);
+    source.take_pointer(&mut compositor);
+    open(&mut compositor, &mut source.client);
+    let mut target = SelectionClient::connect_to(&mut compositor, seat);
+    open(&mut compositor, &mut target.client);
+    let [from, onto] = windows_of(&compositor, seat)[..] else {
+        panic!("two windows")
+    };
+    let mut drag = Drag {
+        compositor,
+        seat,
+        source,
+        dragged: 0,
+        onto,
+    };
+    let start = |drag: &mut Drag| {
+        let origin = drag.source.client.window(0).surface.clone();
+        let serial = drag.source.press_serial();
+        drag.dragged = drag
+            .source
+            .start_drag_for(&[TEXT], Some(DndAction::Copy), &origin, serial);
+        drag.source.roundtrip(&mut drag.compositor);
+    };
+    drag.move_to(from);
+    drag.button(true);
+    drag.source.roundtrip(&mut drag.compositor);
+    start(&mut drag);
+    assert!(
+        matches!(drag.source.state.drags[..], [DragEvent::Enter { .. }]),
+        "on its own window: {:?}",
+        drag.source.state.drags
+    );
+    drag.button(false);
+    drag.source.roundtrip(&mut drag.compositor);
+
+    drag.button(true);
+    drag.source.roundtrip(&mut drag.compositor);
+    drag.move_to(onto);
+    drag.source.roundtrip(&mut drag.compositor);
+    assert!(target.state.drags.is_empty());
+    start(&mut drag);
+    target.roundtrip(&mut drag.compositor);
+    let Some(&DragEvent::Enter {
+        serial,
+        offer: Some(offer),
+    }) = target.state.drags.last()
+    else {
+        panic!("the drag enters the target: {:?}", target.state.drags)
+    };
+    target.accept(offer, serial, Some(TEXT));
+    target.set_actions(offer, DndAction::Copy, DndAction::Copy);
+    target.roundtrip(&mut drag.compositor);
+    drag.button(false);
+    target.roundtrip(&mut drag.compositor);
+    assert!(target.state.drags.contains(&DragEvent::Drop));
+}
+
+/// How long MCP's `release` waits at most for a drag to settle (`mcp/input.rs`).
+pub(crate) const SETTLE_LIMIT: Duration = Duration::from_secs(1);
+
+/// A place of a seat's pointer: an output, and logical units from its corner.
+pub(crate) type Spot = (OutputId, f64, f64);
+
+/// A seat an MCP server drives as an agent does, by its `pointer` tool, with its Wayland program.
+pub(crate) struct AgentDrag {
+    pub mcp: Mcp,
+    pub seat: SeatId,
+    pub wl: SelectionClient,
+}
+
+impl AgentDrag {
+    /// `compositor`'s `seat`, its windows open, driven by MCP's calls from now on.
+    pub(crate) fn new(compositor: Compositor, seat: SeatId, wl: SelectionClient) -> AgentDrag {
+        AgentDrag {
+            mcp: Mcp::serving(compositor),
+            seat,
+            wl,
+        }
+    }
+
+    /// Runs the server's rounds, the Wayland program reading its events between them and
+    /// accepting any drag that enters it if `accepts`, until `done` gives something.
+    #[track_caller]
+    pub(crate) fn until<T>(
+        &mut self,
+        what: &str,
+        accepts: bool,
+        mut done: impl FnMut(&mut AgentDrag, Vec<Value>) -> Option<T>,
+    ) -> T {
+        let deadline = Instant::now() + PATIENCE;
+        let mut read = self.wl.state.drags.len();
+        loop {
+            let replies = self.mcp.replies();
+            self.wl.read_events();
+            while let Some(&event) = self.wl.state.drags.get(read) {
+                read += 1;
+                if let DragEvent::Enter {
+                    serial,
+                    offer: Some(offer),
+                    ..
+                } = event
+                    && accepts
+                {
+                    self.wl.accept(offer, serial, Some(TEXT));
+                    self.wl.set_actions(offer, DndAction::Copy, DndAction::Copy);
+                    self.wl.client.send();
+                }
+            }
+            if let Some(value) = done(self, replies) {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "{what}: not within {PATIENCE:?}");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    pub(crate) fn settle(&mut self, how_long: Duration) {
+        let end = Instant::now() + how_long;
+        self.until("time passes", true, |_, _| {
+            (Instant::now() >= end).then_some(())
+        });
+    }
+
+    /// Sends request `id`, `pointer`'s `action`, at `spot` if one is given, without waiting.
+    pub(crate) fn send(&mut self, id: u64, action: &str, spot: Option<Spot>) {
+        let mut arguments = json!({"action": action});
+        if let Some((output, x, y)) = spot {
+            arguments["output"] = json!(output.0);
+            arguments["x"] = json!(x);
+            arguments["y"] = json!(y);
+        }
+        self.send_on(self.seat.0, id, arguments);
+    }
+
+    /// Sends request `id`, `pointer` with `arguments`, for `seat`, without waiting.
+    pub(crate) fn send_on(&mut self, seat: u64, id: u64, mut arguments: Value) {
+        arguments["seat"] = json!(seat);
+        let params = modern(json!({"name": "pointer", "arguments": arguments}));
+        self.mcp.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params,
+        }));
+    }
+
+    /// Makes `pointer` do `action`, at `spot` if one is given, and waits for its answer; returns how
+    /// long it took.
+    #[track_caller]
+    pub(crate) fn pointer(
+        &mut self,
+        id: u64,
+        action: &str,
+        spot: Option<Spot>,
+        accepts: bool,
+    ) -> Duration {
+        let sent = Instant::now();
+        self.send(id, action, spot);
+        self.until(action, accepts, |_, replies| {
+            let reply = replies.into_iter().find(|reply| reply["id"] == json!(id))?;
+            assert_ne!(reply["result"]["isError"], json!(true), "{reply}");
+            Some(())
+        });
+        sent.elapsed()
+    }
+}
+
+/// A Wayland window of [`AgentDrag`]'s program, and another beside it: their middles.
+fn agent_over_two_windows() -> (AgentDrag, Spot, Spot) {
+    let (mut compositor, seat, _) = two_seats();
+    let mut wl = SelectionClient::connect_to(&mut compositor, seat);
+    wl.take_pointer(&mut compositor);
+    open(&mut compositor, &mut wl.client);
+    open(&mut compositor, &mut wl.client);
+    let [from, onto] = [0, 1].map(|index| {
+        let window = windows_of(&compositor, seat)[index];
+        let (output, x, y) = inside(&compositor, window);
+        (output, x, y)
+    });
+    (AgentDrag::new(compositor, seat, wl), from, onto)
+}
+
+/// An agent presses a Wayland window, then moves and releases, or releases at a place at once: its
+/// program starts its drag once the pointer moved, as toolkits do, and the drag drops there.
+#[test]
+fn an_agents_release_drops_a_wayland_drag_started_at_the_motion() {
+    for moves_first in [false, true] {
+        let (mut agent, from, onto) = agent_over_two_windows();
+        agent.pointer(1, "press", Some(from), true);
+        agent.settle(Duration::from_millis(50));
+        if moves_first {
+            agent.send(2, "move", Some(onto));
+            agent.send(3, "release", None);
+        } else {
+            agent.send(3, "release", Some(onto));
+        }
+        let sent = Instant::now();
+        let early = agent.mcp.replies();
+        assert_eq!(early.len(), usize::from(moves_first), "{early:?}");
+        let origin = agent.wl.client.window(0).surface.clone();
+        let serial = agent.wl.press_serial();
+        let source = agent
+            .wl
+            .start_drag_for(&[TEXT], Some(DndAction::Copy), &origin, serial);
+        agent.wl.client.send();
+        agent.until("the release", true, |_, replies| {
+            replies
+                .iter()
+                .any(|reply| reply["id"] == json!(3))
+                .then_some(())
+        });
+        let took = sent.elapsed();
+        assert!(took < SETTLE_LIMIT, "accepted, yet it took {took:?}");
+        agent.until("the drop", true, |agent, _| {
+            agent
+                .wl
+                .state
+                .drags
+                .contains(&DragEvent::Drop)
+                .then_some(())
+        });
+        let told = &agent.wl.source(source).drag;
+        assert!(!told.contains(&SourceDragEvent::Cancelled), "{told:?}");
+    }
+}
+
+/// What becomes of a drag in the hand over a window that has not accepted it.
+#[derive(Debug, Clone, Copy)]
+enum Then {
+    /// The window accepts it, later than a release waits for a drag to start.
+    AcceptedLate,
+    /// It is released off every window.
+    LeavesForNothing,
+    /// Its program destroys its source.
+    SourceDestroyed,
+}
+
+/// An agent's release waits for the window under the drag to accept it. It waits no more for a
+/// window the drag left, nor for a drag whose source is gone.
+#[test]
+fn an_agents_release_waits_for_the_window_under_a_wayland_drag() {
+    for then in [
+        Then::AcceptedLate,
+        Then::LeavesForNothing,
+        Then::SourceDestroyed,
+    ] {
+        let (mut agent, from, onto) = agent_over_two_windows();
+        agent.pointer(1, "press", Some(from), false);
+        agent.settle(Duration::from_millis(50));
+        let origin = agent.wl.client.window(0).surface.clone();
+        let serial = agent.wl.press_serial();
+        let source = agent
+            .wl
+            .start_drag_for(&[TEXT], Some(DndAction::Copy), &origin, serial);
+        agent.wl.client.send();
+        // The `enter`s so far: its own window's, then the other's.
+        let entered = |agent: &mut AgentDrag, nth: usize| {
+            agent.until("the drag enters", false, |agent, _| {
+                let told = agent.wl.state.drags.iter();
+                told.filter_map(|event| match event {
+                    DragEvent::Enter { serial, offer } => Some((*serial, (*offer)?)),
+                    _ => None,
+                })
+                .nth(nth)
+            })
+        };
+        entered(&mut agent, 0);
+        agent.pointer(2, "move", Some(onto), false);
+        let (serial, offer) = entered(&mut agent, 1);
+        let sent = Instant::now();
+        let end = match then {
+            Then::AcceptedLate => {
+                agent.send(3, "release", None);
+                while sent.elapsed() < Duration::from_millis(400) {
+                    assert!(agent.mcp.replies().is_empty(), "nothing accepted yet");
+                    thread::sleep(Duration::from_millis(1));
+                }
+                agent.wl.accept(offer, serial, Some(TEXT));
+                agent
+                    .wl
+                    .set_actions(offer, DndAction::Copy, DndAction::Copy);
+                agent.wl.client.send();
+                SourceDragEvent::DropPerformed
+            }
+            Then::LeavesForNothing => {
+                let nothing = (onto.0, 1900.0, 1070.0);
+                agent.pointer(3, "release", Some(nothing), false);
+                assert!(sent.elapsed() < SETTLE_LIMIT, "{:?}", sent.elapsed());
+                SourceDragEvent::Cancelled
+            }
+            Then::SourceDestroyed => {
+                agent.wl.destroy_source(source);
+                agent.wl.client.send();
+                agent.pointer(3, "release", None, false);
+                assert!(sent.elapsed() < SETTLE_LIMIT, "{:?}", sent.elapsed());
+                continue;
+            }
+        };
+        agent.until("the drag's end", false, |agent, _| {
+            let told = &agent.wl.source(source).drag;
+            told.contains(&end).then_some(())
+        });
+    }
+}
+
+/// A program that asks for one drag after another with one press, faster than the program under the
+/// pointer reads: that window is entered by the first alone until the pointer moves, and its
+/// program is not cut off
+/// ([ADR-0131](../../../../docs/adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)).
+#[test]
+fn a_program_starting_drags_without_end_makes_one_offer_until_a_motion() {
+    let mut scene = Pressed::at(3);
+    scene.move_to(1, 0.0);
+    scene.roundtrip();
+    let types: Vec<String> = (0..64)
+        .map(|n| format!("application/x-yuna-hostile-{n:02}-{}", "a".repeat(200)))
+        .collect();
+    let types: Vec<&str> = types.iter().map(String::as_str).collect();
+    let origin = scene.pressed.client.window(0).surface.clone();
+    let press = scene.pressed.press_serial();
+    let copy = Some(DndAction::Copy);
+    let source = scene.pressed.start_drag_for(&types, copy, &origin, press);
+    // 200 offers of these types are some 3 MiB, three times what Yuna keeps for a client.
+    for _ in 0..100 {
+        scene.pressed.start_drag_again(source, &origin, press);
+        scene.pressed.start_drag_again(source, &origin, press);
+        // Rounds of Yuna's between them, whose end gives an ended drag's pointer back.
+        scene.pressed.roundtrip(&mut scene.compositor);
+    }
+    let enters = |scene: &mut Pressed| {
+        let read = scene.other.try_roundtrip(&mut scene.compositor);
+        read.expect("the program under the pointer is not cut off");
+        let told = scene.other.state.drags.iter();
+        told.filter(|event| matches!(event, DragEvent::Enter { .. }))
+            .count()
+    };
+    assert_eq!(enters(&mut scene), 1, "by the first drag");
+    scene.move_to(1, 5.0);
+    assert_eq!(enters(&mut scene), 2, "by the last, at the motion");
+}
+
+/// A program that can start no drag, having no data device, is released at once; so is a press
+/// whose pointer did not move. One that could, and starts none, waits a little.
+#[test]
+fn an_agents_release_on_a_wayland_window_waits_only_where_a_drag_may_start() {
+    let (mut agent, from, onto) = agent_over_two_windows();
+    agent.pointer(1, "press", Some(from), true);
+    let sent = Instant::now();
+    agent.pointer(2, "release", Some(onto), true);
+    let took = sent.elapsed();
+    assert!(
+        (Duration::from_millis(200)..SETTLE_LIMIT).contains(&took),
+        "{took:?}"
+    );
+    agent.send(3, "press", None);
+    agent.send(4, "release", None);
+    assert_eq!(agent.mcp.replies().len(), 2, "no motion since the press");
+
+    let (mut compositor, seat, _) = two_seats();
+    let mut plain = Client::connect_to(&mut compositor, seat);
+    open(&mut compositor, &mut plain);
+    let wl = SelectionClient::connect_to(&mut compositor, seat);
+    let (output, x, y) = inside(&compositor, windows_of(&compositor, seat)[0]);
+    let mut agent = AgentDrag::new(compositor, seat, wl);
+    agent.send(5, "press", Some((output, x, y)));
+    agent.send(6, "release", Some((output, x + 40.0, y)));
+    assert_eq!(agent.mcp.replies().len(), 2, "no data device, no drag");
 }

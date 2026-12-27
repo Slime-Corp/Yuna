@@ -852,9 +852,6 @@ Yuna's code were not traced, but where one is named.
   (`XdgPopupTest.zero_size_anchor_rect_stable`). Paid at M2.13 (xdg-shell and popups).
 - **Popups whose parent moves** (`XdgPopupTest.when_parent_surface_is_moved_*`): the tests move it by
   hand, which Yuna has not. Paid at Stage 2c, with the interactive move.
-- **A drag tells nothing before the pointer's first motion after its start**, where the program under
-  a still pointer should be told it enters (`data_offer_advertises_source_mime_type`). Paid at
-  M2.12e.
 - **A cursor's surface may be given another role**
   (`a_cursor_surface_cannot_be_given_a_different_role`). Paid at M2.12e.
 - **Subsurfaces.** These are the `*Subsurfaces/Subsurface*Test` tests.
@@ -1017,7 +1014,7 @@ Yuna's code were not traced, but where one is named.
   loop never waiting for the manager's thread
   ([drag_session.rs](../crates/yuna/src/xwayland/drag_session.rs)). MCP's `release` waits, and avoids
   the first three
-  ([ADR-0231](adr/0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md)); they stay for a hand,
+  ([ADR-0232](adr/0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md)); they stay for a hand,
   which gives the manager the time, and for a program that drives a virtual pointer. The owner kept
   them on 2026-11-18 and 2026-11-19, against holding every release until the manager confirms:
   - a source that starts its drag at its first motion, as GTK and Qt do, released before Yuna learns

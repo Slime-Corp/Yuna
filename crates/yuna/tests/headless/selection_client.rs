@@ -603,6 +603,15 @@ impl SelectionClient {
         std::mem::take(&mut self.state.sources[source].waiting)
     }
 
+    /// Starts a drag of `source`, a clipboard's one that a drag may have had already.
+    pub fn start_drag_again(&self, source: usize, origin: &wl_surface::WlSurface, serial: u32) {
+        let SourceProxy::Clipboard(source) = &self.state.sources[source].proxy else {
+            panic!("a drag's source is the clipboard's kind");
+        };
+        let device = self.state.data_device.as_ref().expect("wl_data_device");
+        device.start_drag(Some(source), origin, None, serial);
+    }
+
     pub fn destroy_source(&mut self, source: usize) {
         match &self.state.sources[source].proxy {
             SourceProxy::Clipboard(source) => source.destroy(),

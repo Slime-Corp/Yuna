@@ -6,3 +6,5 @@
 - A drag from an older Wayland program (`wl_data_device_manager` 1 or 2) onto a newer one is a copy,
   where it was always refused; one released on a target that accepted no type is cancelled; and one
   that a program keeps to itself is no longer told to the others.
+- A drag enters the window under the pointer as it starts: one that started at the pointer's last
+  motion was offered to no window, and its drop was lost.

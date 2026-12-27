@@ -42,10 +42,10 @@ use x11rb::protocol::xproto::{Atom, ConnectionExt as _, Window};
 use yuna::{BUTTON_LEFT, ClockMode, OutputMode, X11_SYNC_TIMEOUT};
 use yuna_ipc::{Caller, Command};
 use yuna_motion::Settings;
-use yuna_types::{OutputId, Rect, SeatId, WindowId};
+use yuna_types::{OutputId, Rect, WindowId};
 
 use crate::advance_clock_to;
-use crate::mcp::{Mcp, modern};
+use crate::drags::{AgentDrag, SETTLE_LIMIT};
 use crate::selection_client::{DragEvent, SelectionClient, SourceDragEvent};
 use crate::x11_client::{Geometry, Image, PATIENCE, WindowSpec, X11Client, step, step_pumping};
 use crate::x11_selections::{
@@ -3937,106 +3937,12 @@ fn an_x11_sources_new_action_is_told_as_offered() {
     );
 }
 
-/// A seat an MCP server drives as an agent does, by its `pointer` tool, with its Wayland program.
-struct AgentDrag {
-    mcp: Mcp,
-    seat: SeatId,
-    wl: SelectionClient,
-    _folder: Folder,
+/// `drag`'s seat, its windows open, driven by MCP's calls from now on; the folder of its socket is
+/// to be kept as long.
+fn agent_of(drag: DragSeat) -> (AgentDrag, Folder) {
+    let (compositor, seat, folder) = drag.seat.served();
+    (AgentDrag::new(compositor, seat, drag.wl), folder)
 }
-
-impl AgentDrag {
-    /// `drag`'s seat, its windows open, driven by MCP's calls from now on.
-    fn of(drag: DragSeat) -> AgentDrag {
-        let (mcp, seat, folder) = drag.seat.served();
-        AgentDrag {
-            mcp,
-            seat,
-            wl: drag.wl,
-            _folder: folder,
-        }
-    }
-
-    /// Runs the server's rounds, the Wayland program reading its events between them and
-    /// accepting any drag that enters it if `accepts`, until `done` gives something.
-    #[track_caller]
-    fn until<T>(
-        &mut self,
-        what: &str,
-        accepts: bool,
-        mut done: impl FnMut(&mut AgentDrag, Vec<Value>) -> Option<T>,
-    ) -> T {
-        let deadline = Instant::now() + PATIENCE;
-        let mut read = self.wl.state.drags.len();
-        loop {
-            let replies = self.mcp.replies();
-            self.wl.read_events();
-            while let Some(&event) = self.wl.state.drags.get(read) {
-                read += 1;
-                if let DragEvent::Enter {
-                    serial,
-                    offer: Some(offer),
-                    ..
-                } = event
-                    && accepts
-                {
-                    self.wl.accept(offer, serial, Some(TEXT));
-                    self.wl.set_actions(offer, DndAction::Copy, DndAction::Copy);
-                    self.wl.client.send();
-                }
-            }
-            if let Some(value) = done(self, replies) {
-                return value;
-            }
-            assert!(Instant::now() < deadline, "{what}: not within {PATIENCE:?}");
-            thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    fn settle(&mut self, how_long: Duration) {
-        let end = Instant::now() + how_long;
-        self.until("time passes", true, |_, _| {
-            (Instant::now() >= end).then_some(())
-        });
-    }
-
-    /// Sends request `id`, `pointer`'s `action`, at `spot` if one is given, without waiting.
-    fn send(&mut self, id: u64, action: &str, spot: Option<Spot>) {
-        let mut arguments = json!({"action": action});
-        if let Some((output, x, y)) = spot {
-            arguments["output"] = json!(output.0);
-            arguments["x"] = json!(x);
-            arguments["y"] = json!(y);
-        }
-        self.send_on(self.seat.0, id, arguments);
-    }
-
-    /// Sends request `id`, `pointer` with `arguments`, for `seat`, without waiting.
-    fn send_on(&mut self, seat: u64, id: u64, mut arguments: Value) {
-        arguments["seat"] = json!(seat);
-        let params = modern(json!({"name": "pointer", "arguments": arguments}));
-        self.mcp.send(&json!({
-            "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params,
-        }));
-    }
-
-    /// Makes `pointer` do `action`, at `spot` if one is given, and waits for its answer; returns how
-    /// long it took.
-    #[track_caller]
-    fn pointer(&mut self, id: u64, action: &str, spot: Option<Spot>, accepts: bool) -> Duration {
-        let sent = Instant::now();
-        self.send(id, action, spot);
-        self.until(action, accepts, |_, replies| {
-            let reply = replies.into_iter().find(|reply| reply["id"] == json!(id))?;
-            assert_ne!(reply["result"]["isError"], json!(true), "{reply}");
-            Some(())
-        });
-        sent.elapsed()
-    }
-}
-
-/// How long MCP's `release` waits at most for an X11 program's drag to settle (`mcp/input.rs`).
-const SETTLE_LIMIT: Duration = Duration::from_secs(1);
 
 /// A source of `text` that starts its drag at its first motion, as GTK and Qt do.
 fn toolkit_source(atoms: &XdndAtoms, text: &[u8]) -> SourceSpec {
@@ -4071,7 +3977,7 @@ fn an_agents_release_at_a_place_drops_a_toolkits_x11_drag_there() {
         });
         let on_source = drag.point_in(from, (0.5, 0.5));
         let spot = drag.point_in(onto, (0.5, 0.5));
-        let mut agent = AgentDrag::of(drag);
+        let (mut agent, _folder) = agent_of(drag);
         agent.pointer(1, "press", Some(on_source), true);
         agent.settle(Duration::from_millis(200));
         assert!(!source.pressed(), "the drag starts at a motion");
@@ -4099,6 +4005,36 @@ fn an_agents_release_at_a_place_drops_a_toolkits_x11_drag_there() {
     }
 }
 
+/// An agent releases a Wayland program's drag on an X11 window: it drops there once that window
+/// accepted it, before the limit.
+#[test]
+fn an_agents_release_drops_a_wayland_drag_on_an_x11_window() {
+    let mut drag = DragSeat::new("dnd-agent-w-x");
+    let (target, onto, from) = x11_target_and_wayland_window(&mut drag, |atoms| {
+        TargetSpec::copying(atoms, atoms.UTF8_STRING)
+    });
+    let [on_source, spot] = [from.0, onto].map(|window| drag.point_in(window, (0.5, 0.5)));
+    let (mut agent, _folder) = agent_of(drag);
+    agent.pointer(1, "press", Some(on_source), false);
+    agent.settle(Duration::from_millis(50));
+    let sent = Instant::now();
+    agent.send(2, "release", Some(spot));
+    assert!(agent.mcp.replies().is_empty(), "the release waits");
+    let origin = agent.wl.client.window(from.1).surface.clone();
+    let serial = agent.wl.press_serial();
+    agent
+        .wl
+        .start_drag_for(&[TEXT], Some(DndAction::Copy), &origin, serial);
+    agent.wl.client.send();
+    agent.until("the release", false, |_, replies| {
+        (!replies.is_empty()).then_some(())
+    });
+    assert!(sent.elapsed() < SETTLE_LIMIT, "{:?}", sent.elapsed());
+    agent.until("the drop", false, |_, _| {
+        target.got().iter().any(is_drop).then_some(())
+    });
+}
+
 /// A Wayland window that never accepts a toolkit's X11 drag holds an agent's release for the limit,
 /// no longer; the source then drops nowhere.
 #[test]
@@ -4108,7 +4044,7 @@ fn an_agents_release_over_a_wayland_window_that_refuses_waits_for_the_limit() {
     });
     let on_source = drag.point_in(from, (0.5, 0.5));
     let spot = drag.point_in(onto, (0.5, 0.5));
-    let mut agent = AgentDrag::of(drag);
+    let (mut agent, _folder) = agent_of(drag);
     agent.pointer(1, "press", Some(on_source), false);
     // The drag starts within its own window, however late: the wait is for the refusal alone.
     let (output, x, y) = on_source;
@@ -4134,16 +4070,14 @@ fn an_agents_release_over_a_wayland_window_that_refuses_waits_for_the_limit() {
 
 /// A press on an X11 window that starts no drag, a text selection or a slider, is released soon
 /// after its motion, another seat's motion meanwhile changing nothing, and the calls sent with it are
-/// answered after it, in their order. One on a Wayland window, one whose pointer did not move, and one
-/// of a button not held, refused, are answered at once, in the round that reads them.
+/// answered after it, in their order. One whose pointer did not move, and one of a button not
+/// held, refused, are answered at once, in the round that reads them.
 #[test]
 fn an_agents_release_waits_little_where_no_drag_starts_and_keeps_the_calls_order() {
     let mut drag = DragSeat::new("dnd-agent-no-drag");
-    let (wayland, _) = drag.open_wayland();
     let (_client, _, x11) = drag.open_x11("no source");
     let [from, to] = [0.3, 0.7].map(|x| drag.point_in(x11, (x, 0.5)));
-    let [wayland_from, wayland_to] = [0.3, 0.7].map(|x| drag.point_in(wayland, (x, 0.5)));
-    let mut agent = AgentDrag::of(drag);
+    let (mut agent, _folder) = agent_of(drag);
     let other_seat = agent.mcp.seat();
     agent.pointer(1, "press", Some(from), true);
     let sent = Instant::now();
@@ -4183,9 +4117,4 @@ fn an_agents_release_waits_little_where_no_drag_starts_and_keeps_the_calls_order
     agent.send(9, "release", None);
     let replies = agent.mcp.replies();
     assert_eq!(ids(&replies), [7, 8, 9], "{replies:?}");
-
-    agent.pointer(5, "press", Some(wayland_from), true);
-    agent.send(6, "release", Some(wayland_to));
-    let replies = agent.mcp.replies();
-    assert_eq!(ids(&replies), [6], "{replies:?}");
 }

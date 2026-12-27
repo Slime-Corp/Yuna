@@ -1210,9 +1210,17 @@ impl State {
         {
             return Err(IconHasRole);
         }
+        let first_of_press = !self.wayland_drag_grabs(seat);
         let source = self.wayland_drag_started(seat, source);
         let grab = DnDGrab::new_pointer(&self.display_handle, start, source, smithay_seat);
         pointer.set_grab(self, grab, serial, Focus::Keep);
+        // Smithay's grab enters a window at a motion alone, and a program that starts its drag at
+        // the pointer's last motion may get no other. A press's first drag alone: a program may ask
+        // for others without end, and each would send the window under the pointer a whole offer,
+        // until Yuna cut its program off.
+        if first_of_press {
+            self.repeat_pointer_motion(seat);
+        }
         Ok(())
     }
 }
@@ -1289,9 +1297,12 @@ impl DndFocus<State> for WlSurface {
     ) -> Option<DragOffer> {
         // Every grab's source is a `WaylandDragSource` (`State::start_drag`).
         let source: &dyn Any = &*source;
-        let source = source.downcast_ref::<WaylandDragSource>()?.source();
+        let source = source.downcast_ref::<WaylandDragSource>()?;
         let point = (location.x, location.y);
-        state.drag_enters(seat_id(seat)?, source, self, point, (*serial).into())
+        let serial = (*serial).into();
+        let offer = state.drag_enters(seat_id(seat)?, source.source(), self, point, serial);
+        state.wayland_drag_offered(source, offer.as_ref());
+        offer
     }
 
     fn motion<S: Source>(
@@ -1315,6 +1326,7 @@ impl DndFocus<State> for WlSurface {
         seat: &Seat<State>,
     ) {
         if let Some(seat) = seat_id(seat) {
+            state.wayland_drag_left(seat);
             state.drag_leaves(seat, offer.as_deref(), self);
         }
     }

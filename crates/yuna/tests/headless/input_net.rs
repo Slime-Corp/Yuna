@@ -19,9 +19,10 @@ use yuna_ipc::Event;
 use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
 
 use crate::client::{Parent, Placement};
+use crate::drags::AgentDrag;
 use crate::input_client::{DragSource, InputClient, InputEvent, Shape};
 use crate::seats::{inside, open, settle, windows_of};
-use crate::selection_client::SelectionClient;
+use crate::selection_client::{DragEvent, SelectionClient};
 use crate::virtual_input_client::VirtualDriver;
 use crate::{RED, manual_compositor};
 
@@ -778,8 +779,25 @@ fn a_drag_out_of_a_menu_with_a_grab_never_starts() {
     assert!(!first.client.popup(popup).done, "the menu stays");
 }
 
+/// No drag starting there, an agent's release in a menu that holds a grab waits for none, its
+/// program's data device or not.
+#[test]
+fn an_agents_release_in_a_menu_with_a_grab_goes_at_once() {
+    let mut scene = Scene::new();
+    let (_first, one, _popup, _second, _two) = grabbing_menu(&mut scene);
+    let [from, to] = [15.0, 20.0].map(|at| {
+        let (x, y) = scene.place(one, (at, 15.0));
+        (scene.output, x, y)
+    });
+    let reader = SelectionClient::connect_to(&mut scene.compositor, scene.seat);
+    let mut agent = AgentDrag::new(scene.compositor, scene.seat, reader);
+    agent.send(1, "press", Some(from));
+    agent.send(2, "release", Some(to));
+    assert_eq!(agent.mcp.replies().len(), 2);
+}
+
 /// During a drag the pointer leaves its window and enters none; the data device tells where it
-/// is, from the first motion on. Keys still go to the window with the keyboard, Escape cancels
+/// is, from the drag's start on. Keys still go to the window with the keyboard, Escape cancels
 /// nothing, and another button is told to no one. A release over a window that accepted nothing
 /// cancels the drag, and the pointer enters that window at once.
 #[test]
@@ -795,19 +813,17 @@ fn a_drag_takes_the_pointer_and_leaves_the_keys() {
     scene.forget(&mut [&mut first, &mut second]);
     let origin = first.client.window(0).surface.clone();
     let source = first.start_drag(&origin, serial);
-    assert_eq!(scene.lines(&mut first), NOTHING, "nothing until a motion");
+    assert_eq!(
+        scene.lines(&mut first),
+        ["leave window 0", "frame", "drag over window 0"],
+        "with no motion"
+    );
     scene.move_to(scene.place(one, (1.0, 0.0)));
     scene.move_to(scene.place(one, (2.0, 0.0)));
     scene.move_to(scene.place(two, (0.0, 0.0)));
     assert_eq!(
         scene.lines(&mut first),
-        [
-            "leave window 0",
-            "frame",
-            "drag over window 0",
-            "drag motion",
-            "drag off",
-        ]
+        ["drag motion", "drag motion", "drag off"]
     );
     assert_eq!(scene.lines(&mut second), ["drag over window 0"]);
 
@@ -853,7 +869,11 @@ fn a_drags_icon_is_not_drawn() {
     scene.move_to((x, y));
     settle(&mut scene.compositor);
     program.roundtrip(&mut scene.compositor);
-    assert_eq!(program.state.drags.len(), 1, "the drag is over its window");
+    let told = &program.state.drags;
+    assert!(
+        matches!(told[..], [DragEvent::Enter { .. }, DragEvent::Motion]),
+        "the drag is over its window: {told:?}"
+    );
     for (dx, dy) in [(0, 0), (8, 8), (24, 24)] {
         let place = PixelRect::pixel(x as u32 + dx, y as u32 + dy);
         let pixel = scene

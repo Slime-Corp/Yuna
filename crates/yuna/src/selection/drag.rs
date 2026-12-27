@@ -152,8 +152,9 @@ impl DragSource {
     }
 }
 
-/// What a drag's target is offered, as the drag holds it while it is over that target.
-#[derive(Debug)]
+/// What a drag's target is offered, as the drag holds it while it is over that target. Clones share
+/// what the target answered.
+#[derive(Debug, Clone)]
 pub(crate) struct DragOffer {
     answers: Arc<Answers>,
     /// None for a drag within one client, which is told of it and offered nothing.
@@ -254,6 +255,11 @@ impl Answers {
 }
 
 impl DragOffer {
+    /// Whether its target is offered anything: not in a drag within one client.
+    pub(crate) fn offers_something(&self) -> bool {
+        !self.offers.is_empty()
+    }
+
     /// Whether a drop now is the target's: it still has its offer, accepts a type, and, from
     /// version 3, an action.
     pub(crate) fn is_accepted(&self) -> bool {

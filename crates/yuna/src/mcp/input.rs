@@ -7,15 +7,15 @@
 //! names, on one of the seat's outputs or in one of its last captures' images (`captures.rs`
 //! keeps them), and tells the result.
 //!
-//! **A release waits for an X11 program.** GTK and Qt start a drag at the first motion of a press,
-//! and look for its target at each: released in the round of that motion, an X11 program would
-//! drop on a window hidden under the pointer's, or nowhere
-//! ([ADR-0231](../../../../docs/adr/0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md)).
-//! So a `release` of a button held on an X11 window, its pointer moved since the press, waits
-//! ([`HeldRelease`]), as a hand that stops before it lets go: with no drag, until [`START_TIME`]
-//! after the motion; with a drag, until it has been seen settled for [`SETTLED_FOR`], or
-//! [`SETTLE_LIMIT`] after the motion if it is not. The requests after it wait too. On real time,
-//! whatever the compositor's clock: the program runs on it.
+//! **A release waits for a drag.** Toolkits start a drag at the first motion of a press: released
+//! in the round of that motion, a Wayland program would start none, and an X11 one would drop on a
+//! window hidden under the pointer's, or nowhere
+//! ([ADR-0232](../../../../docs/adr/0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md)).
+//! So a `release` of a button held on a window whose program may start a drag, its pointer moved
+//! since the press, waits ([`HeldRelease`]), as a hand that stops before it lets go: with no drag,
+//! until [`START_TIME`] after the motion; with a drag, until it has been seen settled for
+//! [`SETTLED_FOR`], or [`SETTLE_LIMIT`] after the motion if it is not. The requests after it wait
+//! too. On real time, whatever the compositor's clock: the program runs on it.
 
 use std::time::{Duration, Instant};
 
@@ -28,21 +28,21 @@ use super::captures::RECENT_CAPTURES;
 use super::protocol::Revision;
 use super::tools::{self, ButtonCall, KeyboardCall, PointerCall, ToolResult};
 use crate::rest::Source;
-use crate::xwayland::X11Press;
+use crate::xwayland::HeldPress;
 use crate::{Error, KeyboardLayout, PointerDescription};
 
-/// How long an X11 program has to start its drag at a motion before its press is released.
+/// How long a program has to start its drag at a motion before its press is released.
 const START_TIME: Duration = Duration::from_millis(200);
 
-/// How long an X11 program whose drag is settled has to read what its target answered before its
+/// How long a program whose drag is settled has to read what its target answered before its
 /// press is released.
 const SETTLED_FOR: Duration = Duration::from_millis(100);
 
-/// How long after the pointer's last motion an X11 program's press is released though its drag has
-/// not settled: a Wayland window that never accepts it costs that.
+/// How long after the pointer's last motion a press is released though its drag has not
+/// settled: a window that never accepts it costs that.
 const SETTLE_LIMIT: Duration = Duration::from_secs(1);
 
-/// A `release` that waits for an X11 program: its request, and what it releases.
+/// A `release` that waits for a drag: its request, and what it releases.
 pub(super) struct HeldRelease {
     id: Value,
     revision: Revision,
@@ -60,7 +60,7 @@ pub(super) struct HeldRelease {
 }
 
 impl Server {
-    /// Answers a `pointer` call of request `id`; none for a release that waits for an X11 program,
+    /// Answers a `pointer` call of request `id`; none for a release that waits for a drag,
     /// answered by [`Server::finish_release_when_settled`].
     pub(super) fn pointer(
         &mut self,
@@ -105,7 +105,7 @@ impl Server {
                     .compositor
                     .pointer_button(seat, button.button.code(), true)
             }),
-            // Released below, now or once an X11 program answered the motion.
+            // Released below, now or once the program answered the motion.
             PointerCall::Release(button) => server
                 .move_first(seat, &button)
                 .map(|()| server.compositor.pointer(seat)),
@@ -138,7 +138,7 @@ impl Server {
                 settled: None,
                 timer: None,
             };
-            if moved.is_some() && self.compositor.x11_press(seat, button).is_some() {
+            if moved.is_some() && self.compositor.held_press(seat, button).is_some() {
                 self.held_release = Some(held);
                 self.finish_release_when_settled();
                 return None;
@@ -149,22 +149,23 @@ impl Server {
     }
 
     /// Releases the button of the `release` that waits, and answers it, once its wait is over (the
-    /// module's documentation says when); else has the loop wake by then. Each round looks again, since a drag's news comes from the X11 manager
-    /// and the Wayland window under the pointer, in rounds of their own.
+    /// module's documentation says when); else has the loop wake by then. Each round looks again,
+    /// since a drag's news comes from its program, the window under the pointer and the X11
+    /// manager, in rounds of their own.
     pub(super) fn finish_release_when_settled(&mut self) {
         let Some(mut held) = self.held_release.take() else {
             return;
         };
         let now = Instant::now();
-        let press = self.compositor.x11_press(held.seat, held.button);
+        let press = self.compositor.held_press(held.seat, held.button);
         held.settled = match press {
-            Some(X11Press::Settled) => held.settled.or(Some(now)),
+            Some(HeldPress::Settled) => held.settled.or(Some(now)),
             _ => None,
         };
         let due = match (press, held.settled) {
-            // The X11 window is gone: nothing is left to wait for.
+            // The window is gone: nothing is left to wait for.
             (None, _) => now,
-            (Some(X11Press::NoDrag), _) => held.moved + START_TIME,
+            (Some(HeldPress::NoDrag), _) => held.moved + START_TIME,
             (Some(_), Some(settled)) => settled + SETTLED_FOR,
             (Some(_), None) => held.moved + SETTLE_LIMIT,
         };
@@ -185,7 +186,7 @@ impl Server {
                     self.held_release = Some(held);
                     return;
                 }
-                Err(error) => tracing::warn!(%error, "a release cannot wait for an X11 program"),
+                Err(error) => tracing::warn!(%error, "a release cannot wait for a drag"),
             }
         }
         let result = self.release(&held);

@@ -33,7 +33,6 @@ use yuna_ipc::{Caller, Command, Event as Told};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_types::{Direction, OutputId, Rect, SeatId, WindowId, WindowShell};
 
-use crate::mcp::Mcp;
 use crate::virtual_input_client::VirtualDriver;
 use crate::x11_client::{
     Geometry, Image, PATIENCE, WindowSpec, X11Client, connect, step, step_pumping,
@@ -89,10 +88,10 @@ pub(crate) struct X11Seat {
 }
 
 impl X11Seat {
-    /// Has an MCP server drive its compositor from now on, as `yuna mcp` does an agent's seat;
-    /// the folder of the seat's socket lives as long as the story keeps it.
-    pub(crate) fn served(self) -> (Mcp, SeatId, Folder) {
-        (Mcp::serving(self.compositor), self.seat, self._folder)
+    /// Its compositor and its seat, for a server to drive, and the folder of the seat's socket,
+    /// which lives as long as the story keeps it.
+    pub(crate) fn served(self) -> (Compositor, SeatId, Folder) {
+        (self.compositor, self.seat, self._folder)
     }
 
     /// A seat of `modes`, laid out left to right, on `clock`, its motion as `animations` says.

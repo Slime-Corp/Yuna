@@ -1,6 +1,7 @@
 # 0231. MCP's `release` waits for an X11 program's drag to settle
 
-- Status: Accepted
+- Status: Superseded by
+  [0232](0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md)
 - Date: 2026-12-27
 
 ## Context
