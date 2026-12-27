@@ -126,7 +126,7 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0103](0103-crates-updates-wait-three-days.md) | Crates' updates wait three days | Accepted |
 | [0104](0104-stage-1s-exit-opium-in-aeriths-place-and-its-exceptions-written.md) | Stage 1's exit: Opium in Aerith's place, and its exceptions written | Accepted; superseded in part by 0122; amends 0025 |
 | [0105](0105-an-agents-programs-on-a-throwaway-home.md) | An agent's programs on a throwaway home | Accepted |
-| [0106](0106-vulkan-alone-and-uwui-hosted-for-what-yuna-draws.md) | Vulkan alone, and uwui hosted for what Yuna draws | Accepted; supersedes 0012, 0073 and 0084 |
+| [0106](0106-vulkan-alone-and-uwui-hosted-for-what-yuna-draws.md) | Vulkan alone, and uwui hosted for what Yuna draws | Accepted; supersedes 0012, 0073 and 0084; superseded in part by 0230 |
 | [0107](0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md) | What Yuna does itself, and what it leaves to the shell | Accepted; supersedes 0004, 0057 and 0065; supersedes in part 0064 |
 | [0108](0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md) | The lock: begun by Yuna, a dead or frozen locker relieved, logind's `Unlock` | Accepted; supersedes 0057, 0086 and 0088; supersedes in part 0064 |
 | [0109](0109-animations-and-effects-what-moves-reduced-motion-and-games.md) | Animations and effects: what moves, reduced motion, games and headless | Accepted; supersedes 0010, 0055, 0058, 0059 and 0099; supersedes in part 0061 and 0062 |
@@ -159,7 +159,7 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0136](0136-a-client-that-stops-reading-1-mib-and-its-motion-merged.md) | A client that stops reading: 1 MiB of buffer, its pointer motion merged, never ended by motion | Accepted; superseded in part by 0223 |
 | [0137](0137-planes-yunas-own-allocator-scanout-and-the-cursor-plane-at-2b.md) | Planes: Yuna's own allocator; direct scanout and the cursor plane at Stage 2b | Accepted; supersedes in part 0082 |
 | [0138](0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md) | Agents' seats: each agent in its own Yuna, one seat per Yuna from Stage 2's core | Accepted; supersedes 0116 |
-| [0139](0139-stage-2-in-three-gated-parts-2as-path-revised.md) | Stage 2 in three gated parts; 2a's path off Smithay revised | Accepted; supersedes 0081; supersedes in part 0112 |
+| [0139](0139-stage-2-in-three-gated-parts-2as-path-revised.md) | Stage 2 in three gated parts; 2a's path off Smithay revised | Accepted; supersedes 0081; supersedes in part 0112; superseded in part by 0230 |
 | [0140](0140-rust-1-100s-features-what-yuna-takes.md) | Rust 1.100's features: what Yuna takes | Accepted; superseded in part by 0143 |
 | [0141](0141-a-dwindle-window-that-does-not-fit-floats.md) | A dwindle window that does not fit floats | Accepted |
 | [0142](0142-parity-a-pinned-baseline-figures-in-classes-three-verdicts.md) | Parity: a pinned baseline, figures in classes, three verdicts | Accepted |
@@ -246,7 +246,8 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0223](0223-the-seats-rules-a-pure-crate-and-one-input-chain.md) | The seat's rules: a pure crate, and one input chain | Accepted; supersedes in part 0136 and 0159 |
 | [0224](0224-keyboards-that-share-a-keymap-share-a-state-compiled-on-the-state-thread.md) | Keyboards that share a keymap share a state, compiled on the state thread | Accepted |
 | [0225](0225-wlcs-its-main-branch-pinned-and-patched.md) | WLCS: its main branch, pinned and patched | Superseded by 0229; supersedes in part 0149 |
-| [0226](0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md) | A frame is given to the GPU, and ended when it is done | Accepted; supersedes in part 0118 and 0208 |
+| [0226](0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md) | A frame is given to the GPU, and ended when it is done | Accepted; supersedes in part 0118 and 0208; superseded in part by 0230 |
 | [0227](0227-the-front-as-built-its-bounds-its-children-and-the-programs-logs.md) | The front as built: its bounds, its children and the programs' logs | Accepted; supersedes in part 0222 |
 | [0228](0228-yunas-maps-keyed-by-its-own-ids-hashed-by-rustc-hash.md) | Yuna's maps keyed by its own ids hashed by rustc-hash | Accepted |
 | [0229](0229-wlcs-its-main-branch-pinned-its-windows-patched-to-wait-for-their-first-configure.md) | WLCS: its main branch, pinned, its windows patched to wait for their first configure | Accepted; supersedes 0225; supersedes in part 0149 |
+| [0230](0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md) | uwui hosted in Yuna once Pluto runs on it | Accepted; supersedes in part 0106, 0139 and 0226 |

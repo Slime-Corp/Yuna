@@ -4,7 +4,9 @@
   [0118](0118-frames-presentation-times-and-the-clock.md) (when frame callbacks go out, how a drawing
   is timed) and
   [0208](0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md)
-  (the loop waits for each frame)
+  (the loop waits for each frame); superseded in part by
+  [0230](0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md) (when the calls that hold the loop are
+  looked at again)
 - Date: 2026-12-25
 
 ## Context

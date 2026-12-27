@@ -1435,8 +1435,9 @@ and Yuna drawing with it
 - A dmabuf is imported at each swap of a client's buffers
   ([ADR-0210](adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)):
   the state thread pays 20 to 35 µs at each frame of a game, of the 157 it has
-  ([measurements](measurements.md)). Timed on a loaded machine alone. Timed again at M2.11 (uwui
-  hosted), whose work an unmapping would wait for.
+  ([measurements](measurements.md)). Timed on a loaded machine alone. Timed again at Stage
+  2b, and once uwui draws in Yuna, whose work an unmapping would wait for
+  ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 - With Vulkan, `linux-dmabuf` offers no YUV format, nor a buffer whose planes lie in several files,
   where GLES offers YUV on a GPU: a video player must convert its images itself. To be put to the owner
   at M2.9, which removes GLES.
@@ -1459,8 +1460,8 @@ and Yuna drawing with it
 - With Vulkan, one or two frames still hold the loop when windows open or close
   ([measurements](measurements.md)): 26 to 38 ms in the kernel's call that takes the GPU's work, when
   a program saturates the GPU; 7 to 14 ms once a Yuna, while RADV opens its shaders' cache on the disk.
-  The owner accepted them on 2026-12-25, over giving the work from another thread now. Paid at M2.11
-  (uwui hosted), which settles who gives work to the GPU's queues.
+  The owner accepted them on 2026-12-25, over giving the work from another thread now. Looked at
+  again at Stage 2b, on a real screen ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 - With Vulkan, the loop still waits for the copy of a capture, and the GPU makes it after every frame
   given before, another output's included. Paid at M2.10 (captures), which reads back off the loop.
 - With Vulkan, a client that commits a buffer again while a frame that shows it is in flight, another

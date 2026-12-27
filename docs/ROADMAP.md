@@ -260,7 +260,7 @@ closed by a review at its gate
   boundary whose contract carries each protocol's double-buffered state; the queue of commits and
   the surfaces' store, and the scene
   ([ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md)), each a pure crate
-  tested alone; the Vulkan renderer behind a switch, ready to host uwui
+  tested alone; the Vulkan renderer behind a switch
   ([ADR-0106](adr/0106-vulkan-alone-and-uwui-hosted-for-what-yuna-draws.md),
   [ADR-0213](adr/0213-colours-joined-as-applications-author-them-computed-in-light-the-panel-once-at-the-end.md));
   seats and input, xdg-shell and popups, selections and text, the other protocols; the store wired
@@ -309,7 +309,7 @@ on the KMS mock pass. The owner then sets 2c's scope from 2a's and 2b's figures.
   Pluto, the owner's client for agents, runs on uwui on the desktop, on Android and on the web:
   the owner's order of 2026-12-27
   ([SlimeEngine's ADR-0399](https://github.com/Slime-Corp/SlimeEngine/blob/main/docs/adr/0399-pluto-on-its-three-platforms-before-the-engines-editor-and-yuna-move-onto-uwui.md)).
-  Until then, the contract's cases run on Yuna's side against a stand-in alone (M2.11).
+  Yuna's side of the contract is written then ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 - The touchpad's gestures; the configuration live; per-application rules, terminal swallowing;
   input methods (`input-method-v2`).
 - Session restore ([ADR-0080](adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).

@@ -2,7 +2,8 @@
 
 - Status: Accepted; supersedes [0012](0012-opengl-first.md),
   [0073](0073-vulkan-alone-uwui-for-what-yuna-draws-and-a-prototype-of-what-no-rival-measures.md)
-  and [0084](0084-uwui-hosted-on-its-own-task-commands-and-images.md)
+  and [0084](0084-uwui-hosted-on-its-own-task-commands-and-images.md); superseded in part by
+  [0230](0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md) (when Yuna hosts uwui)
 - Date: 2026-11-18
 
 ## Context

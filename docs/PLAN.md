@@ -25,7 +25,7 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
   2026-12-25 (ADR-0210), **M2.8d2** to **M2.8f**, **M2.12a**, **M2.12b** and **M2.14** the same day
   (ADR-0211, 0217, 0219 to 0221, 0226, 0227, 0229). Waiting for the owner: M2.8b's frame on the
   laptop ([owner runs](owner-runs.md)); the timed parity run; copying images drawn in while shown
-  ([debt](debt.md#the-vulkan-renderer)). Next: **M2.9**.
+  ([debt](debt.md#the-vulkan-renderer)). Now: **M2.8g**; then **M2.9**.
 - **A design session on Yuna's uses** was held on 2026-12-25, building nothing: its facts are in the
   [survey](survey.md#the-uses-of-a-desktop-read-on-2026-12-25). Decided: the parts and repositories
   (ADR-0212); colour
@@ -117,17 +117,15 @@ milestone that replaces its module. A new dependency is put to the owner at its 
   blend target's curve and the luminance of 1.0
   ([ADR-0217](adr/0217-a-group-faded-or-rounded-one-picture-an-image-only-where-its-layers-overlap.md)).
   *Done when* a half-opaque window over its subsurface shows nothing it hides.
+- **M2.8g Steady tests.** The tests that fail now and then under load, and #20. *Done when* each has
+  its cause fixed, or its ticket says why not.
 - **M2.9 Vulkan the default.** GLES, EGL and their globals removed. *Done when* the processor
   tier meets its budget, Yuna's own code allocates nothing a frame, and the start budget holds.
 - **M2.10 Captures and the GPU's loss.** Readback off the loop; `wlr-screencopy` with dmabufs and
   damage; a captured window neither faded nor rounded (ADR-0218); the GPU lost on demand; amdgpu's
   hang of another device, an owner's run. *Done when* a capturing agent loses no frame against
   Stage 1's 6 % and a capture fails retryably on a loss.
-- **M2.11 uwui hosted**, off the gate's path, by the owner's contract of
-  2026-12-25 ([ADR-0359](https://github.com/HoneySlatt/SlimeEngine/blob/main/docs/adr/0359-the-contract-between-uwui-and-yuna-the-gpu-lent-the-images-and-the-failures.md)).
-  Its crate and cases first, in uwui's repository; then Yuna's side, with an ADR for
-  what changes in ADR-0080, 0106 and 0135. *Done when* it passes the cases alone; with uwui's, after
-  Pluto ([ROADMAP](ROADMAP.md#2c--the-features)).
+- M2.11, uwui hosted, moved to Stage 2c ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 - **M2.12 Seats and input**, designed on 2026-12-25 (ADR-0222 to ADR-0229): six milestones, after
   M2.14, on the owner's go; a and b may run together, the others follow.
   - **M2.12a The front.** Done, but for its timed run, on the owner's go: `yuna mcp` starts a Yuna

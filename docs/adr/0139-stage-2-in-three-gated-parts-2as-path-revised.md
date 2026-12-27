@@ -1,7 +1,9 @@
 # 0139. Stage 2 in three gated parts; 2a's path off Smithay revised
 
 - Status: Accepted; supersedes [0081](0081-stage-2-in-three-gated-parts-and-the-path-off-smithay.md);
-  supersedes in part [0112](0112-smithay-pinned-patched-in-a-public-fork-left-at-stage-2.md) (when WLCS's baseline is recorded)
+  supersedes in part [0112](0112-smithay-pinned-patched-in-a-public-fork-left-at-stage-2.md) (when WLCS's baseline is recorded);
+  superseded in part by [0230](0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md) (step 6: uwui's
+  hosting tested against a stub)
 - Date: 2026-11-19
 
 ## Context
