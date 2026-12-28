@@ -178,7 +178,8 @@ fn a_script_that_leaves_drops_its_call() {
             writeln!(asker.writer, "{waiting}").expect("sent");
         }
         // One refused asks again: Yuna may not have seen the last of those before leave. A place
-        // never given back would have it refused for good.
+        // kept is given back when its call ends by itself, after 50 s: too late to pass.
+        let asked = Instant::now();
         yuna.wait_for("a place for each call", || {
             // Its call runs before what follows comes, and a refused one has its reply by then.
             assert!(connect().ask(r#"{"kind":"version"}"#)["ok"].is_object());
@@ -186,6 +187,10 @@ fn a_script_that_leaves_drops_its_call() {
             for asker in &mut asking {
                 if let Some(refusal) = asker.reply_come() {
                     assert!(refusal["refused"].is_object(), "{refusal}");
+                    assert!(
+                        asked.elapsed() < Duration::from_secs(20),
+                        "a script that left keeps its place: {refusal}"
+                    );
                     writeln!(asker.writer, "{waiting}").expect("sent");
                     all_wait = false;
                 }
