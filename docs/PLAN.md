@@ -16,10 +16,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **Next: [M2.10](plan/m2.10-captures-and-the-gpus-loss.md)**, captures off the loop, on the owner's go.
 - **Waiting for the owner**: M2.8b's frame on the laptop ([owner runs](owner-runs.md)).
 - **Field watch** every six weeks
-  ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): due since 2026-12-28, Rust 1.101.0
-  out on 2026-12-24. Known already:
-  [Mesa 26.3.3](https://docs.mesa3d.org/relnotes/26.3.3.html), which fixes two overflows of llvmpipe, dmabufs refused under Wayland
-  with Intel's driver, and AMD's anti-lag pacing.
+  ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
+  ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.
+  The design of 2b, 2c, touch and Stage 5 starts with the survey's items that name it.
 
 ## Status
 
@@ -56,6 +55,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   smaller scale always draws at its mode ([ADR-0069](adr/0069-fullscreen-x11-games-gamescope-and-xwaylands-emulated-modes-kept.md)).
 - Each of `yuna`'s entries in `crates/map.toml` naming its ADR or its page of rules, which the map's script checks
   exists, so that the check refuses an entry added without one.
+- Cargo's `profile.trim-paths`, since Rust 1.101, for the first program published outside Nix: it takes the builder's paths
+  out of it ([survey](survey.md#field-watch-of-2026-12-28)).
 - CI in about 10 minutes in place of 18, estimated and not measured, with nothing left out: `check` cut in two jobs, the
   tests and the rest; the headless tests, 440 s of its 17 minutes, over two runners; the parity scenarios over two jobs.
   For the owner.

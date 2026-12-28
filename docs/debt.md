@@ -1485,8 +1485,9 @@ and Yuna drawing with it
   holds it: an agent's Yuna given an empty cache pays 10 ms at its first frame, and at 4K 15 more when
   its first window is resampled ([measurements](measurements.md)). Accepted: the start keeps its budget
   with an empty cache.
-- A fill's shader keeps llvmpipe off a shortcut that reads the wrong colour (Mesa 26.3.2,
-  `shaders/entry.frag`). Not reported to Mesa. Removed when a fixed Mesa is the oldest Yuna runs on.
+- A fill's shader keeps llvmpipe off a shortcut that reads the wrong colour (Mesa 26.3.2, and
+  26.3.3's fixes do not name it; `shaders/entry.frag`). Not reported to Mesa. Removed when a fixed
+  Mesa is the oldest Yuna runs on.
 
 ## Dependencies
 
@@ -1496,6 +1497,7 @@ and Yuna drawing with it
   ([smol-rs/polling#284](https://github.com/smol-rs/polling/issues/284)). The X11 tests of
   `crates/yuna/tests/applications.rs` see it as one context switch at rest: three runs in three
   with 3.12.0, none in three with 3.11.0, at the field watch of 2026-12-13. Fixed on its main branch
-  on 2026-12-28 ([#285](https://github.com/smol-rs/polling/pull/285)), in no release yet. Kept until one
-  has it: after `cargo update`, `cargo update -p polling --precise 3.11.0`; looked at again at
-  each field watch ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)).
+  on 2026-12-28 ([#285](https://github.com/smol-rs/polling/pull/285)). Kept until a release has it, none
+  at the field watch of that day: after `cargo update`,
+  `cargo update -p polling --precise 3.11.0`; looked at again at each field watch
+  ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)).

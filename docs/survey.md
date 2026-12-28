@@ -438,7 +438,7 @@ makes `docs/protocols.md` the list Yuna keeps from this.
 | Protocol | Status | What it does | niri | KWin | Hyprland | Sway | Mutter |
 |---|---|---|---|---|---|---|---|
 | wayland | core | Core: compositor, shm, seat, output, data device, subcompositor, fixes | Y | Y | Y | Y | Y* |
-| linux-dmabuf-v1 | stable | Share GPU buffers with clients, with format feedback | Y | Y5 | Y5 | Y | Y5* |
+| linux-dmabuf-v1 | stable | Share GPU buffers with clients, with format feedback | Y | Y6 ([field watch](#field-watch-of-2026-12-28)) | Y5 | Y | Y5* |
 | presentation-time | stable | Tell clients when a frame was shown | Y | Y2 | Y2 | Y | Y2* |
 | tablet-v2 | stable | Drawing tablets | Y | Y2 | Y1 | Y | Y2* |
 | viewporter | stable | Crop and scale a surface | Y | Y1 | Y1 | Y | Y1* |
@@ -511,7 +511,8 @@ What clients bind, read in their sources on 2026-11-14:
   `tearing-control`, `fifo-v1`, `commit-timing-v1` (with timestamps on), `color-management`,
   `linux-dmabuf` v3 or later. Every Vulkan client through Mesa, DXVK and VKD3D included.
 - **SDL3** (`SDL_waylandvideo.c`, main): relative pointer, pointer constraints, keyboard shortcuts
-  inhibit, idle inhibit, activation, fractional scale, cursor shape, and others. Whether it sends
+  inhibit, idle inhibit, activation, fractional scale, cursor shape, and others, listed in full by the
+  [field watch of 2026-12-28](#field-watch-of-2026-12-28). Whether it sends
   `content-type` was not settled.
 - **Wine's `winewayland.drv`** (master): pointer constraints, relative pointer, `wlr-data-control`
   (not the `ext-` one), text input v3, toplevel icon, pointer warp, colour management. Whether
@@ -1339,6 +1340,179 @@ lore.kernel.org (refused; the DRM pulls read as merge commits in Linus's tree), 
   panic when a DRM cursor's buffer fails to map. None of Yuna's six patches
   ([smithay-patches](smithay-patches.md)) landed. *Read at M2.12 to M2.14, which replace these
   modules.*
+
+## Field watch of 2026-12-28
+
+The second field watch ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)):
+what the field released or merged from 2026-12-13 to 2026-12-28, read on 2026-12-28 in tags, release
+notes, merged changes and commit messages. Each item ends with its outcome. Not read:
+lore.kernel.org, each driver's patches one by one (the DRM pull's summary was), the notes of
+HDMI's forum and of AMD's newsroom, whose pages came back empty, Blender, Krita, darktable, Godot,
+Steam and Discord.
+
+**Wayland and wayland-protocols**
+
+- No release and nothing merged: wayland 1.26.0 and wayland-protocols 1.50 are still the newest
+  ([tags](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/tags)). *Nothing.*
+- New proposals: the output a window would open on, asked through xdg-shell
+  ([MR 560](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/560), 2026-12-23);
+  `ext-virtual-touch-v1`, a virtual touchscreen for a privileged client
+  ([MR 559](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/559), draft,
+  2026-12-22); a client told of a back or forward gesture
+  ([MR 561](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/561), draft,
+  2026-12-27). Those the last watch named (MR 518, 539, 546, 556, 557) are still open; the time of a
+  capture ([MR 515](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/515)) was
+  closed unmerged on 2026-12-15. *`ext-virtual-touch-v1` read again with the touch driven by a test,
+  after M2.12f; the others at the next watch.*
+
+**The rivals**
+
+- Releases: [wlroots 0.20.3](https://gitlab.freedesktop.org/wlroots/wlroots/-/tags/0.20.3) (2026-12-15,
+  fixes), gamescope [3.17.2](https://github.com/ValveSoftware/gamescope/tags) (2026-12-17, below), then
+  3.17.3 and 3.17.4 (commits of 2026-12-18 to 2026-12-23, fixes). niri 26.04, KWin 6.8.4, Hyprland 0.57.2, Mutter 51.2 and sway 1.12
+  have none newer. None claims a change on one of the bar's budgets. *Nothing.*
+- **Captures and the GPU's loss, for M2.10.** Hyprland's main copies a window that is scanned out
+  straight from its buffer, where a capture used to stop the scanout
+  ([#17176](https://github.com/hyprwm/Hyprland/pull/17176), 2026-12-13; a capture of a region or of a
+  workspace still stops it), and in the screen's own format,
+  since an HDR film's 16-bit buffer made a capture fail
+  ([#17252](https://github.com/hyprwm/Hyprland/pull/17252), 2026-12-17); it maps an HDR screen to SDR in a
+  capture rather than clip it ([#17151](https://github.com/hyprwm/Hyprland/pull/17151), 2026-12-18). It
+  asks the driver whether the GPU was reset right after a submission, no longer before a frame, where
+  the question emptied the driver's queues, and still aborts if it was
+  ([`eccffbcc7`](https://github.com/hyprwm/Hyprland/commit/eccffbcc7), 2026-12-14). wlroots kept a
+  client's buffer for ever when a `wlr-screencopy` copy was refused
+  ([`f4c2dca3`](https://gitlab.freedesktop.org/wlroots/wlroots/-/commit/f4c2dca3), 2026-12-15). KWin's main
+  detaches its renderer when a GPU leaves
+  ([`c9a85a83`](https://invent.kde.org/plasma/kwin/-/commit/c9a85a83), 2026-12-18). *Read at M2.10's
+  start, a refused copy that gives its buffer back among its tests; the capture beside a scanout at
+  Stage 2b; HDR captures at Stage 5's design.*
+- **KWin's main draws each screen on the GPU that suits it best**, no longer all on one
+  ([`4a1d8ca6`](https://invent.kde.org/plasma/kwin/-/commit/4a1d8ca6), 2026-12-16), so that a window's
+  buffer already on that GPU is not copied. *Read at Stage 2b's design, with several GPUs.*
+- **gamescope 3.17.2 uses the kernel's colour pipelines on planes**, some thirty commits of 2026-12-15:
+  it checks a pipeline's shape before it uses it, tests the state before the commit, starts each plane
+  from bypass since the last DRM master's pipeline stays programmed, and does without the pipelines
+  where the kernel lacks 7.4's `FIXED_MATRIX`
+  ([`2ebbe57c0`](https://github.com/ValveSoftware/gamescope/commit/2ebbe57c0)). *Read at Stage 5's
+  design.*
+- niri's main offers `pointer-warp-v1`
+  ([#4878](https://github.com/niri-wm/niri/pull/4878), 2026-12-20); `xx-hotkey-v1`, global shortcuts asked
+  by a client, hidden from sandboxed ones for want of a consent
+  ([#4145](https://github.com/niri-wm/niri/pull/4145), 2026-12-18); and a second socket,
+  `wayland-1-restricted`, which any hand-made sandbox can use
+  ([`0a7be6923`](https://github.com/niri-wm/niri/commit/0a7be6923), 2026-12-19). *`protocols.md` updated.
+  Global shortcuts and the second socket, nothing: no application the owner uses asks for the first,
+  and Yuna's sandboxes come through `security-context-v1`.*
+- KWin's main turns `xx-pip-v1`, picture in picture, on by default (read in `wayland_server.cpp`; an
+  option in 6.8.4), and Chromium's main uses it
+  ([`e7ac70bec`](https://github.com/chromium/chromium/commit/e7ac70bec), 2026-12-17), as Firefox does:
+  without it, Chromium's picture in picture is an ordinary window. *Read at 2c with picture in
+  picture ([ADR-0061](adr/0061-yunas-uses.md), item 6), which recognises such a window where its client
+  says so: this protocol is how both browsers say it.*
+- Read again, KWin 6.8.4 offers `linux-dmabuf-v1` at version 6, not 5, and Hyprland 0.57.2
+  `color-management-v1` at version 3 by default, both its options being on; its main drops the second
+  option. *`protocols.md` corrected.*
+- **Four faults that others fixed, looked for in Yuna's code**, none there: X11 events read while a
+  reply is awaited, then left until the next one comes
+  (wlroots [`3ced153d`](https://gitlab.freedesktop.org/wlroots/wlroots/-/commit/3ced153d); Yuna's manager
+  empties its queue before each sleep, `xwayland/manager/serve.rs`); a fullscreen request that changes
+  nothing left without its configure
+  (sway [`eb64a3501`](https://github.com/swaywm/sway/commit/eb64a3501); read in `shell.rs`, where
+  fullscreen goes the way of the maximised state, which alone
+  `a_request_that_changes_nothing_is_answered` tests); a surface resized by its viewport alone, whose input
+  area keeps the old size (Hyprland
+  [`eb2e20647`](https://github.com/hyprwm/Hyprland/commit/eb2e20647); Smithay computes the size again at
+  each commit; read, not tested); a client's connection that fails and stops the event loop (Smithay
+  [`03168042`](https://github.com/Smithay/smithay/commit/031680424); Yuna's own source pauses the
+  socket, `compositor.rs`). *Nothing.*
+
+**The clients and Xwayland**
+
+- **[Xwayland 26.1.0](https://lists.x.org/archives/xorg-announce/2026-December/003774.html)**
+  (2026-12-16), the first of its new series: RandR lists the screen's native mode, first and as the
+  preferred one ([`ff641acc`](https://gitlab.freedesktop.org/xorg/xserver/-/commit/ff641acc)), and modes
+  larger than the logical one
+  ([`297e29f8`](https://gitlab.freedesktop.org/xorg/xserver/-/commit/297e29f8)); it uses
+  `xdg-system-bell` ([`d481ad6b`](https://gitlab.freedesktop.org/xorg/xserver/-/commit/d481ad6b)); a bridge
+  for the clipboard exists behind an option
+  ([`756ccb57`](https://gitlab.freedesktop.org/xorg/xserver/-/commit/756ccb57)) that Yuna does not give,
+  having its own. *Taken with nixpkgs at this watch. On an output of a smaller scale, a game that takes
+  the preferred mode may now draw at the output's own; one that keeps the current mode still draws too
+  many pixels, so gamescope stays the answer
+  ([ADR-0124](adr/0124-x11-windows-across-outputs-of-different-scales.md)), chosen when this list was
+  known. Read, not run with a game.*
+- SDL's [3.5.2 preview](https://github.com/libsdl-org/SDL/releases/tag/preview-3.5.2) (2026-12-19), 3.6
+  due in January: a game's smaller mode is shown with bars rather than stretched by default; a
+  window's place is kept through `xdg-session-management-v1`. Its main no longer slows an interactive
+  resize down, some compositors no longer sending a configure at each move of the pointer
+  ([`2cde0de67`](https://github.com/libsdl-org/SDL/commit/2cde0de67), 2026-12-26). Its main binds, where offered, `alpha-modifier-v1`, `color-management-v1`, `commit-timing-v1`,
+  `fifo-v1`, `input-timestamps-unstable-v1`, `pointer-gestures-unstable-v1`, `pointer-warp-v1`,
+  `presentation-time`, `primary-selection`, `single-pixel-buffer-v1`, `tablet-v2`, `text-input-v3`,
+  `viewporter`, `xdg-decoration`, `xdg-dialog-v1`, `xdg-foreign-v2`, `xdg-output`,
+  `xdg-session-management-v1`, `xdg-toplevel-icon-v1` and `xdg-toplevel-tag-v1`, beside those the
+  [table's readings](#wayland-protocols-the-rivals-and-the-clients) name. *`protocols.md`'s clients updated; the configures a resize sends, read at M2.13's
+  design.*
+- Firefox's main can draw in Display P3 on Wayland, behind a preference
+  ([`04ad99908`](https://github.com/mozilla-firefox/firefox/commit/04ad99908), 2026-12-17), when the
+  compositor accepts a description by primaries and a power curve. *Read at Stage 5's design.*
+- GTK, mpv and Wine (12.0-rc3, 2026-12-18) start no new protocol. GTK 4.24.2 already bound
+  `xdg-session-management-v1`, which `protocols.md` did not say. *Corrected there.*
+
+**The kernel, Mesa and Vulkan**
+
+- [Linux 7.4](https://kernelnewbies.org/Linux_7.4) (2026-12-20): HDMI 2.1's full rate on by default on
+  amdgpu, with VRR and ALLM. It also turns off GFX11's second graphics pipe, with which
+  users had problems ([`8125240b`](https://github.com/torvalds/linux/commit/8125240b6)). 7.5's DRM changes were
+  merged on 2026-12-22 ([pull](https://github.com/torvalds/linux/commit/361e242db)): the first code for
+  GFX13, the display code before DC dropped from amdgpu, Panel Replay on joined pipes on Intel; no
+  change of VRR, of planes' colour or of synchronisation that Yuna would use. *Nothing: the second pipe
+  that [ADR-0135](adr/0135-priority-against-a-game-amds-master-override-turned-on-at-2b-on-a-measure.md)
+  names is RDNA2's, not GFX11's.*
+- The kernel's input: 7.5 gives a pen's twist an axis of its own, `ABS_TWIST`, that Wacom's driver now
+  reports, and wakes a `hidraw` reader whose access is revoked
+  ([pull](https://github.com/torvalds/linux/commit/2bab49aaa), 2026-12-21); the rest is drivers and
+  fixes. *Nothing: a tablet's axes reach Yuna through libinput, at Stage 2b.*
+- [Mesa 26.3.3](https://docs.mesa3d.org/relnotes/26.3.3.html) (2026-12-21): two overflows of llvmpipe,
+  on which Yuna draws without a GPU, a dmabuf of Intel's driver that KWin refused, AMD's anti-lag that
+  held a game at 20 frames a second. llvmpipe's shortcut that reads the wrong colour is not among its
+  fixes ([debt](debt.md#the-vulkan-renderer)). 26.3.4 is due on 2026-12-30, and 27.0's first candidate on
+  2027-01-27, put back two weeks
+  ([calendar](https://gitlab.freedesktop.org/mesa/mesa/-/blob/main/docs/release-calendar.csv)). *Taken
+  with nixpkgs at this watch.*
+- Mesa's main offers `VK_EXT_external_semaphore_drm_syncobj` in RADV, ANV and NVK
+  ([MR 40171](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/40171), 2026-12-14), not in
+  lavapipe: for 27.0. *For M2.15*, explicit synchronisation, whose tests on the processor cannot count
+  on it.
+- [Vulkan 1.4.372](https://github.com/KhronosGroup/Vulkan-Docs/blob/main/ChangeLog.adoc) (2026-12-18): no
+  new extension. *Nothing.*
+- Hardware: no AMD or Intel GPU, and no VESA standard, found in the window. *Nothing.*
+
+**Rust, the crates and Smithay**
+
+- [Rust 1.101.0](https://github.com/rust-lang/rust/blob/master/RELEASES.md) (2026-12-24). Its features,
+  weighed: `#[optimize(size)]`, no measure asks for it; Cargo's `profile.trim-paths`, which takes the
+  builder's paths out of a program, *for the first program published outside Nix*; `Vec::try_remove`,
+  `split_once` on slices and the pointers' `cast_slice`, allowed where clearer, with no sweep, as
+  [ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md) did for 1.100's. `Result::into_ok` is not
+  in it: the last watch was wrong. 1.102.0 is due on 2027-02-04. *The toolchain raised at this watch;
+  its clippy asked for two needless borrows less.*
+- RustSec: one advisory of the window reaches Yuna's crates, against zbus (RUSTSEC-2026-0724), whose
+  fix, 6.9.0 of 2026-12-26, was taken on 2026-12-28, before this watch. A plain `cargo update` then went back to 6.8.0, without the fix,
+  6.9.0 being less than three days old. *The floor in `Cargo.toml` raised to 6.9.0, which makes such an
+  update fail rather than go back; the owner kept the three days
+  ([ADR-0103](adr/0103-crates-updates-wait-three-days.md)) on 2026-12-28.*
+- rustix 1.1.7 (2026-12-22) fixes three faults of low severity
+  ([its advisories](https://github.com/bytecodealliance/rustix/security/advisories)), in functions that
+  Yuna's code does not call. polling's needless wake is fixed on its main branch
+  ([#285](https://github.com/smol-rs/polling/pull/285), 2026-12-28), in no release. wayland-rs, calloop,
+  x11rb, drm-rs, xkbcommon and ash have no release. *Sixteen crates raised at this watch; polling still
+  held at 3.11.0 ([debt](debt.md#dependencies)).*
+- Upstream Smithay, 0.7.1 released on 2026-12-16 for an overflow in the DRM cursor's buffers, which
+  Yuna does not build; on its main branch: a pool resized to 0 and a subsurface placed by itself are
+  refused, as Yuna's patches 7 and 12 do; a popup destroyed before its surface's last commit is no
+  longer logged as an error. *[smithay-patches](smithay-patches.md) updated: both patches go with a base
+  that has them.*
 
 ## Agents' programs contained
 
