@@ -71,7 +71,8 @@ The owner's shell, on uwui ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-i
 popups, notifications, the launcher, on-screen displays, the tray, the lock screen on
 `ext-session-lock-v1` and the polkit agent, PAM in a helper it starts. Its greeter is a program
 of its own. Keys are bound in Yuna's configuration. Hollow writes no code before uwui's first
-stage. Stated on 2026-11-14, rows 14 to 18 on 2026-11-17; Hollow's copy is `docs/needs.md` in its
+stage. Stated on 2026-11-14, rows 14 to 18 on 2026-11-17, rows 19 to 22
+and row 8's generation on 2026-12-28; Hollow's copy is `docs/needs.md` in its
 repository. Each row keeps its number in Hollow's copy; its row 13, the layer shell and the
 session lock in headless Yuna before Hollow's surfaces, has no stage there, and is not copied
 here.
@@ -85,7 +86,7 @@ here.
 | 5 | A way for the on-screen keyboard to send keys (Enter, arrows), since the virtual keyboard stays off the owner's seat, and a signal to show or hide it with the focus of a text field | To design with the Steam Deck's touch, Stage 4 ([ADR-0064](adr/0064-what-the-best-desktops-taught-yuna.md) point 13, [ADR-0138](adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)); an EI path, as COSMIC has, is a candidate |
 | 6 | The keyboard layout and its changes, as an event | To add to Hollow's interface, Stage 2 |
 | 7 | A command to log out | To add to Hollow's interface, Stage 2 |
-| 8 | The start and end of a theme switch, so that Yuna's cross-fade waits for programs to repaint | With the cross-fade, Stage 6 ([ADR-0064](adr/0064-what-the-best-desktops-taught-yuna.md) point 16) |
+| 8 | The start and end of a theme switch, so that Yuna's cross-fade waits for programs to repaint. Each carries the switch's generation, the token that names it, so that the late end of an older switch never ends a newer one's fade; the screen stays frozen until Hollow's end or Yuna's own bound, whichever comes first | With the cross-fade, Stage 6 ([ADR-0064](adr/0064-what-the-best-desktops-taught-yuna.md) point 16); the generation and the bound not answered yet |
 | 9 | A layer for desktop widgets above Yuna's wallpaper | `wlr-layer-shell`'s background and bottom layers, drawn above Yuna's wallpaper ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)), Stage 2 |
 | 10 | Stable output names, for settings per output, beside the primary output | Output ids already follow the monitor ([ADR-0111](adr/0111-the-layout-models-shape-plain-ids-a-branch-per-seat-asked-and-committed-sizes.md)); their names given to the shell, Stage 2 |
 | 11 | Care of the bar on the owner's OLED monitor, the most static thing shown | Not Yuna's: it never alters what is shown to protect a panel ([ADR-0214](adr/0214-yuna-never-alters-the-picture-to-protect-a-panel.md)). Hollow may hide or dim its own bar |
@@ -95,6 +96,10 @@ here.
 | 16 | logind's `Unlock`, its sender checked against logind's name, unlocks the session when no locker lives | Decided ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)), Stage 2b |
 | 17 | At the lock command and before sleep, Yuna holds logind's sleep delay inhibitor and blanks every output itself, before any client; the locker then takes over | Decided: Yuna begins every lock, the locker relieves it ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)), Stage 2b |
 | 18 | The dead-locker screen says how to unlock from a virtual terminal | Decided ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)), Stage 2b |
+| 19 | Yuna pings the shell as it pings the locker, when the owner's input reaches Hollow's surfaces, at most once a delay, and ends the connection of a `hollow` that does not answer: frozen while unlocked, it then starts again by itself | Not answered yet; the locker's ping is in [ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md) |
+| 20 | The power state of each output, on or off, on Hollow's interface, given whole at connection and as events: Hollow stops following what an output that is off would show | Not answered yet |
+| 21 | A subscriber chooses the kinds of events it receives, on the bounded stream: Hollow wakes only for what it shows, not for every window's change of title | Not answered yet for Hollow's interface; a subscription to the IPC's events may already name its kinds ([ADR-0182](adr/0182-the-ipcs-events-the-seats-log-read-by-a-cursor-the-state-first.md)) |
+| 22 | Yuna's package installs `yuna-portals.conf`: `yuna-portal` for Yuna's own portals; `hollow`, then `gtk`, for Settings and Notification, so that a session works with or without Hollow | Not answered yet |
 
 Yuna asks of Hollow: its locker binds `xdg_wm_base` and answers its ping from the thread that
 draws the lock screen, never from one kept apart; a locker that does not answer is counted dead
