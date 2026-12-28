@@ -114,6 +114,23 @@ impl Story {
         call
     }
 
+    /// Clicks with `more` while the program draws without a pause: the answer, and how long it took.
+    /// Tried again when this machine paused the drawing for long enough to be still.
+    fn click_while_it_draws(&mut self, more: &Value) -> (Value, Duration) {
+        let window = self.window;
+        for _ in 0..20 {
+            let click = self.click(more.clone());
+            let (answer, took) = self.act("pointer", click, |client, mcp, _| {
+                draw(client, window, (0, 0, 8, 8));
+                client.roundtrip(mcp.server.compositor());
+            });
+            if answer["json"]["changed"]["still"] != json!(true) {
+                return (answer, took);
+            }
+        }
+        panic!("the drawing always paused");
+    }
+
     /// The program draws `rect` of its window again.
     fn draw(&mut self, rect: (i32, i32, i32, i32)) {
         draw(&mut self.client, self.window, rect);
@@ -311,12 +328,8 @@ fn an_answer_names_64_windows_at_most() {
 #[test]
 fn an_answer_waits_watch_ms_at_most() {
     let mut story = Story::new(ClockMode::Real);
-    let window = story.window;
-    let click = story.click(json!({"x": 40, "y": 40, "watch_ms": 300}));
-    let (answer, took) = story.act("pointer", click, |client, mcp, _| {
-        draw(client, window, (0, 0, 8, 8));
-        client.roundtrip(mcp.server.compositor());
-    });
+    let watched = json!({"x": 40, "y": 40, "watch_ms": 300});
+    let (answer, took) = story.click_while_it_draws(&watched);
     let changed = &answer["json"]["changed"];
     assert_eq!(changed["still"], json!(false), "{answer}");
     assert_eq!(changed["anything"], json!(true));
@@ -348,12 +361,7 @@ fn an_answer_waits_watch_ms_at_most() {
 #[test]
 fn an_answer_waits_a_second_by_default() {
     let mut story = Story::new(ClockMode::Real);
-    let window = story.window;
-    let click = story.click(json!({"x": 40, "y": 40}));
-    let (answer, took) = story.act("pointer", click, |client, mcp, _| {
-        draw(client, window, (0, 0, 8, 8));
-        client.roundtrip(mcp.server.compositor());
-    });
+    let (answer, took) = story.click_while_it_draws(&json!({"x": 40, "y": 40}));
     assert_eq!(answer["json"]["changed"]["still"], json!(false), "{answer}");
     let most = Duration::from_secs(1);
     assert!((most..most + LATE).contains(&took), "{took:?}");

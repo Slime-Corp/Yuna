@@ -288,8 +288,8 @@ fn a_call_waits_for_another_scripts_release_that_waits() {
     );
     let sent = Instant::now();
     writeln!(first.writer, "{}", act("release", 120)).expect("sent");
-    // Read by Yuna, which now waits for a drag to start.
-    std::thread::sleep(Duration::from_millis(50));
+    // Answered in a round that read the release too, which then waits for a drag to start.
+    assert!(second.ask(r#"{"kind":"version"}"#)["ok"].is_object());
     let moved = second.ask(&act("move", 150));
     assert_eq!(moved["ok"]["pointer"]["buttons"], json!([]), "{moved}");
     assert!(
