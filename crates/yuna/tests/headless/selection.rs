@@ -867,6 +867,46 @@ fn copies_made_at_once_end_no_other_client() {
     assert_eq!(sources.iter().filter(|s| s.cancelled).count(), COPIES - 1);
 }
 
+/// A program that copies several times at once, each copy let go of before the next, then asks
+/// what the clipboard is, as a paste does: it was told its last copy before the answer. So is a
+/// clipboard manager of its own copies.
+#[test]
+fn a_client_knows_its_own_copies_before_its_next_request_is_answered() {
+    let mut compositor = manual_compositor();
+    let mut client = SelectionClient::connect(&mut compositor);
+    let mut manager = SelectionClient::connect_data_control(&mut compositor);
+    let start = compositor.now();
+    open_with_focus(&mut compositor, &mut client, RED, boundary(start, 1));
+    let serial = client.enter_serial();
+    let mut source = client.set_clipboard(&[TEXT], serial);
+    client.roundtrip(&mut compositor);
+    for _ in 0..3 {
+        client.destroy_source(source);
+        source = client.set_clipboard(&[TEXT], serial);
+    }
+    client.sync();
+    client.roundtrip(&mut compositor);
+    let told = client.state.events_at_syncs[0];
+    let last = Clipboard(Some(client.state.offers.len() - 1));
+    assert_eq!(client.state.events[told - 1], last);
+    assert_eq!(client.state.events.len(), told, "told once, not again");
+
+    manager.roundtrip(&mut compositor);
+    for _ in 0..3 {
+        manager.control_set_clipboard(&[TEXT]);
+    }
+    manager.sync();
+    manager.roundtrip(&mut compositor);
+    let told = manager.state.events_at_syncs[0];
+    let last = ControlClipboard(Some(manager.state.offers.len() - 1));
+    assert_eq!(manager.state.events[told - 1], last);
+    assert_eq!(manager.state.events.len(), told, "told once, not again");
+    client.roundtrip(&mut compositor);
+    let last = Clipboard(Some(client.state.offers.len() - 1));
+    assert_eq!(client.state.events.last(), Some(&last));
+    settle_and_rest(&mut compositor);
+}
+
 /// The client with the keyboard copies without naming an action: its copy counts as answering the
 /// seat's last, and one left behind does not undo it in answer to its older click.
 #[test]
