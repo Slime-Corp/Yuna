@@ -132,6 +132,10 @@ jobs:
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      # lavapipe imports a client's dmabuf only where it can open this device, and Yuna offers
+      # `linux-dmabuf` only then, which a test of WLCS asks for (ADR-0210).
+      - name: Let lavapipe import dmabufs
+        run: sudo chmod 0666 /dev/udmabuf
       - run: nix develop .#wlcs --no-update-lock-file --command scripts/check.sh only wlcs
       # Whatever the step above found: this run names every test whose outcome changed.
       - if: ${{ !cancelled() }}
