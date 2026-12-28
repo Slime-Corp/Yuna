@@ -5,10 +5,11 @@ come is in [`plan/`](../plan/README.md). An *ADR*, an architecture decision reco
 refused, and what was known then, from 2026-11-11 to 2026-12-28. None is added any more, which `scripts/check.sh` checks,
 and none is corrected but for a link that breaks.
 
-**An ADR still rules in one case: its topic is in the table below**, because its page is not written yet. There, its
-*Decision* is what counts, less what its *Status* says a later one changed. Where a file of `plan/` or a page of rules
-says otherwise, that one is right; where two ADRs disagree, the later one is, even if no *Status* says so; where the
-code does, follow the code and say so.
+**An ADR still rules in one case: its topic is in the table below**, because its page is not written yet. There,
+what counts is its *Decision*, the rules that its *Consequences* add, and what it says would have it proposed again, less
+what its *Status* says a later one changed. Where a file of `plan/` or a page of rules says otherwise, that one is
+right; where two ADRs disagree, the later one is, even if no *Status* says so; where the code does, follow the code and
+say so.
 
 **An ADR's rule carries no `(owner)`.** Those on what Yuna does, its look, its architecture, formats, platforms,
 dependencies, security or privacy are the owner's: ask before changing one.
