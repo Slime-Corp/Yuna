@@ -11,20 +11,20 @@ measured on one is never compared with a time measured on the other.
 
 ## M2.12c — One seat per Yuna (2026-12-28)
 
-The parity script's CI tier, 530 runs (seed `1798447043611537242`), on the high tier's desktop (Ryzen 7
+The parity script's CI tier, 908 runs (seed `1798451893212464149`), on the high tier's desktop (Ryzen 7
 7800X3D), Linux 7.3.9, Mesa 26.3.2, rustc 1.100.1, lavapipe. The base is the pinned baseline, `0f65ea4`,
-M2.9's code: the difference is this milestone's alone. Tests ran beside it, which its counted figures do
-not feel. **Parity holds**: no figure is worse, none void.
+M2.9's code: beside this milestone, the head holds only M2.9's fix of a folder's name, which no frame
+runs. **Parity holds**: no figure is worse, none void.
 
 | Scenario | Yuna's own instructions a frame, base → head | Every thread's | `Pss_Anon`, KiB |
 |---|---:|---:|---:|
-| idle | 34,623 → 34,610 (−0.04 %) | −0.39 % | 28,107 → 27,832 |
-| partial | 108,150 → 108,013 (−0.13 %) | −0.75 % | 28,038 → 27,900 |
-| full | 162,576 → 162,617 (+0.02 %) | +0.07 % | 27,865 → 27,833 |
-| motion | 101,342 → 101,131 (−0.21 %) | −0.03 % | 28,960 → 28,601 |
-| scaled | 108,168 → 108,015 (−0.14 %) | −0.21 % | 28,253 → 27,889 |
-| many | 110,405 → 110,198 (−0.19 %) | +0.07 % | 28,447 → 28,316 |
-| input | 473,554 → 471,991 (−0.33 %) | −1.18 % | 28,094 → 27,904 |
+| idle | 34,648 → 34,614 (−0.10 %) | −0.74 % | 28,052 → 27,849 |
+| partial | 108,187 → 108,017 (−0.16 %) | +0.38 % | 28,182 → 27,895 |
+| full | 162,802 → 162,629 (−0.11 %) | +0.14 % | 28,056 → 27,885 |
+| motion | 101,417 → 101,147 (−0.27 %) | +0.01 % | 28,902 → 28,601 |
+| scaled | 108,176 → 108,030 (−0.13 %) | −0.22 % | 28,078 → 27,895 |
+| many | 110,396 → 110,196 (−0.18 %) | +0.04 % | 28,419 → 28,294 |
+| input | 473,559 → 471,985 (−0.33 %) | −0.71 % | 28,082 → 27,907 |
 
 No frame allocates more. No timed run was made: nothing here was meant to change a time.
 
