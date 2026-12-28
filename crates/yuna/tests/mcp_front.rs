@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use folders::fresh_folder;
 use renderer::draw_on_the_processor;
+use rustix::pipe::fcntl_setpipe_size;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 use yuna_bench::procfs::Proc;
@@ -628,30 +629,45 @@ fn a_front_whose_client_reads_nothing_stops() {
     let (_, pid) = front.seat();
     let reading = Arc::clone(&front.reading);
     let held = reading.lock().expect("the reader never panics with it");
-    // Each reply takes some 50 KiB: more than the 16 MiB past which the front reads no one.
-    for id in 0..600 {
-        front.send_message(&json!({
-            "jsonrpc": "2.0", "id": format!("list-{id}"), "method": "tools/list",
-            "params": {"_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {},
-            }}
-        }));
-    }
     let memory = |front: &Front| {
         fs::read_to_string(format!("/proc/{}/statm", front.child.id()))
             .ok()
             .and_then(|statm| statm.split(' ').nth(1)?.parse::<u64>().ok())
             .map_or(0, |pages| pages * 4096)
     };
+    // Its program alone takes some 16 MiB: what counts is what the replies add.
+    let at_first = memory(&front);
+    // The kernel gives a small pipe to a user who has many: the requests must not need a large one.
+    let mut input = front.input.take().expect("its input is open");
+    fcntl_setpipe_size(&input, 4096).expect("a small pipe");
+    // Each reply takes some 50 KiB: more than the 16 MiB past which the front reads no one.
+    let requests: String = (0..600)
+        .map(|id| {
+            let request = json!({
+                "jsonrpc": "2.0", "id": format!("list-{id}"), "method": "tools/list",
+                "params": {"_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                }}
+            });
+            format!("{request}\n")
+        })
+        .collect();
+    // On a thread of its own: the front leaves the last ones unread, and the write waits until it
+    // ends. The input comes back still open, so that its closing is not what stops the front.
+    let writing = std::thread::spawn(move || {
+        let _ = input.write_all(requests.as_bytes());
+        input
+    });
     let until = Instant::now() + PATIENCE;
-    while memory(&front) < 16 << 20 {
+    while memory(&front) < at_first + (16 << 20) {
         assert!(Instant::now() < until, "its replies do not pile up");
         std::thread::sleep(Duration::from_millis(10));
     }
     signal(front.child.id(), Signal::TERM);
     assert!(front.wait().success(), "{}", front.log());
     assert!(!runs(pid), "its seat's Yuna");
+    drop(writing.join().expect("the writer"));
     drop(held);
 }
 
