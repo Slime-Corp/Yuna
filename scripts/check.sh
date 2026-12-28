@@ -138,11 +138,11 @@ check_links() {
 }
 
 # Every agent reads these files at each session's start, so their length is paid every time. The
-# limits are the owner's project method's: AGENTS.md under about 1,500 words, the PLAN about 2,000.
+# limits are the owner's project method's: AGENTS.md and the PLAN under 1,500 words each.
 check_lengths() {
     step "Lengths of the files read at every session"
     local too_long=0 file_and_limit file limit words
-    for file_and_limit in "AGENTS.md 1500" "docs/PLAN.md 2000"; do
+    for file_and_limit in "AGENTS.md 1500" "docs/PLAN.md 1500"; do
         read -r file limit <<<"$file_and_limit"
         words=$(wc -w <"$file")
         echo "$file: $words words, limit $limit"
@@ -154,14 +154,16 @@ check_lengths() {
     [ "$too_long" -eq 0 ]
 }
 
-# The ADRs' index is written from the ADRs, and each changelog fragment has its form
-# (docs/adr/README.md, changelog.d/README.md). The scripts and their tests run with python3, on
+# The ADRs' index is written from the ADRs, each changelog fragment has its form
+# (docs/adr/README.md, changelog.d/README.md), and each page of rules its own, naming only what
+# exists. The scripts and their tests run with python3, on
 # its standard library alone, isolated from the environment (-I) and writing no bytecode into the
 # tree (-B).
 check_indexes() {
-    step "ADRs' index and changelog fragments"
+    step "ADRs' index, changelog fragments and pages of rules"
     python3 -I scripts/adr-index.py
     python3 -I scripts/changelog.py
+    python3 -I scripts/rules.py
 }
 
 # The scripts' own tests: the documents' scripts', the crate map's (scripts/test_crate_map.py, on

@@ -162,6 +162,8 @@ expect_stopped indexes "an ADR missing from the index" "index is not the one the
     "printf '# 9999. A decision\n\n- Status: Accepted\n- Date: 2026-11-17\n' > docs/adr/9999-a-decision.md"
 expect_stopped indexes "a changelog fragment badly named" "something.md" \
     "printf -- '- Something.\n' > changelog.d/something.md"
+expect_stopped indexes "a page of rules that names what is gone" "nothing is named .MAX_GONE" \
+    "printf -- '- **Gone.** \`MAX_GONE\` holds it.\n' >> docs/rules/agents-tools.md"
 expect_stopped script-tests "SlimeEngine's job leaving out the drawing path" "files the job needs" \
     "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna/src/render.rs\"|' .github/workflows/slimeengine.yml"
 expect_stopped script-tests "Opium's job leaving out the drawing path" "files the job needs" \

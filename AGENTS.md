@@ -18,6 +18,8 @@ understand it from the repository alone. Documentation is part of every delivera
 ## Read before working
 
 - `docs/PLAN.md`, its *Current* section and the current milestone: what to do now.
+- `docs/rules/`: before touching a topic, its page. `scripts/rules.py <path>` lists the pages that
+  concern a file.
 - `docs/plan/`: its README gives the order of the milestones to come; the milestone's own file, if it
   has one. Where one changes what an ADR says, the file is right.
 - When planning, or when the task touches a decision: `docs/ROADMAP.md` (direction, stages, the

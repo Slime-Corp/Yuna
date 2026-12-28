@@ -268,7 +268,9 @@ applications in it by hand, without a screen of your own:
 `YUNA_SOCKET=<path>`, names its IPC socket, which `yuna msg` asks:
 `YUNA_SOCKET=<path> yuna msg windows` lists its windows, `yuna msg request '<JSON>'` sends any
 request of [`socket.json`](crates/yuna/tests/contracts/socket.json), `yuna msg subscribe` prints
-its state and events as they come, and `yuna msg wait-window --app-id <id>` waits for a window.
+its state and events as they come, and `yuna msg wait-window --app-id <id>` waits for a window. With
+`--agent-seat`, `yuna msg call <tool> …` runs any tool of `yuna mcp` on that seat, `yuna msg call
+pointer click --name Save` say; `yuna msg --help` lists them.
 
 The compositor's tests (`crates/yuna/tests/headless/`) run it in their own process, on the manual
 clock, with clients written with `wayland-client`; they need the shell's Mesa. The
@@ -374,9 +376,11 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
    and every yanked crate, on any dependency, direct or not; the sources of the dependencies. It
    reads the advisory database from the network;
 9. `links`, between the tracked Markdown files, offline, anchors included;
-10. `lengths`, of `AGENTS.md` (1,500 words at most) and `docs/PLAN.md` (2,000), read at every
+10. `lengths`, of `AGENTS.md` and `docs/PLAN.md` (1,500 words at most each), read at every
     session;
-11. `indexes`: the ADRs' index written from the ADRs, and the changelog's fragments' form;
+11. `indexes`: the ADRs' index written from the ADRs, the changelog's fragments' form, and the
+    pages of rules': a page names only files and names that exist (`scripts/rules.py`, which also
+    lists the pages that concern the files given to it);
 12. `script-tests`: the tests of those scripts and of the crate map's, and of the path filters of
     SlimeEngine's and Opium's jobs.
 
