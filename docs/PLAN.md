@@ -9,10 +9,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 
 - **Stage 2a, Yuna's own base, headless.** [`plan/`](plan/README.md) gives the order to its end, and what every
   milestone of it keeps.
-- **M2.20, the agents' tools for scripts**: done on 2026-12-28 ([rules](rules/agents-tools.md)), but for one criterion:
-  a driver written round Yuna replaced by `yuna msg`. It is SlimeEngine's `MethodYuna`, in `scripts/compositor-input.py`,
-  the only driver code that serves Yuna alone; it waits for SlimeEngine's milestone D1 to be merged, then its pin of Yuna
-  rises. uwui's `measure.py` moves from sway to Yuna when its measures are taken again on the new machine, at its N1.
+- **M2.20, the agents' tools for scripts**: done on 2026-12-28 ([rules](rules/agents-tools.md)). SlimeEngine's tests write in a
+  field through Yuna's tools on its socket, without a second Yuna. uwui's `measure.py` moves from sway to Yuna when its
+  measures are taken again on the new machine, at its N1.
 - **Next: [M2.10](plan/m2.10-captures-and-the-gpus-loss.md)**, captures off the loop, on the owner's go.
 - **Waiting for the owner**: M2.8b's frame on the laptop ([owner runs](owner-runs.md)).
 - **Field watch** every six weeks
