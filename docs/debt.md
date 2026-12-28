@@ -1030,7 +1030,9 @@ Yuna's code were not traced, but where one is named.
   - a source that starts its drag at its first motion, as GTK and Qt do, released before Yuna learns
     of the drag: Yuna starts none, the proxy is never shown, and an X11 window hidden under the
     Wayland one takes the drop. An agent still meets it with a program that takes over 200 ms to
-    start its drag;
+    start its drag. On a machine loaded several times over,
+    `an_agents_release_at_a_place_drops_a_toolkits_x11_drag_there` fails, 120 at once, 1 run in 240, and
+    6 in 720 before M2.20: the drop lost, for that it seems (not shown), or the answer late;
   - released onto a Wayland window in the round of its last motion, the source may look for its
     target before the manager has mapped the proxy, find the X11 window under the pointer,
     hidden or covered, and drop there: about 1 in 12 at rest with the tests' source, likely more
