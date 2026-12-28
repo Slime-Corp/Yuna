@@ -225,7 +225,7 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0202](0202-snapshots-and-previews-as-built-a-frozen-copy-walked-as-its-window-yunas-own-bounds.md) | Snapshots and previews as built: a frozen copy walked as its window, Yuna's own bounds | Accepted |
 | [0203](0203-the-vulkan-binding-ash.md) | The Vulkan binding: `ash` | Accepted |
 | [0204](0204-the-shaders-in-glsl-compiled-by-glslang.md) | The shaders in GLSL, compiled by glslang | Accepted |
-| [0205](0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md) | The scene fed from each frame, and checked against Smithay's | Accepted; supersedes in part 0188 and 0193; superseded in part by 0208 |
+| [0205](0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md) | The scene fed from each frame, and checked against Smithay's | Accepted; supersedes in part 0188 and 0193; superseded in part by 0208 and 0236 |
 | [0206](0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md) | The Vulkan renderer as built: opaque pieces, an area filter and a closed set of pipelines | Accepted; superseded in part by 0208, 0213 and 0217 |
 | [0207](0207-intel-and-nvidia-supported-by-design-said-unverified-until-they-run.md) | Intel and NVIDIA supported by design, said unverified until they run | Accepted; supersedes in part 0200 |
 | [0208](0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md) | Vulkan in Yuna behind a switch: one copy a surface, the loop waiting for each frame | Accepted; supersedes in part 0205 and 0206; superseded in part by 0210 and 0226 |
@@ -246,7 +246,7 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0223](0223-the-seats-rules-a-pure-crate-and-one-input-chain.md) | The seat's rules: a pure crate, and one input chain | Accepted; supersedes in part 0136 and 0159 |
 | [0224](0224-keyboards-that-share-a-keymap-share-a-state-compiled-on-the-state-thread.md) | Keyboards that share a keymap share a state, compiled on the state thread | Accepted |
 | [0225](0225-wlcs-its-main-branch-pinned-and-patched.md) | WLCS: its main branch, pinned and patched | Superseded by 0229; supersedes in part 0149 |
-| [0226](0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md) | A frame is given to the GPU, and ended when it is done | Accepted; supersedes in part 0118 and 0208; superseded in part by 0230 |
+| [0226](0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md) | A frame is given to the GPU, and ended when it is done | Accepted; supersedes in part 0118 and 0208; superseded in part by 0230 and 0237 |
 | [0227](0227-the-front-as-built-its-bounds-its-children-and-the-programs-logs.md) | The front as built: its bounds, its children and the programs' logs | Accepted; supersedes in part 0222 |
 | [0228](0228-yunas-maps-keyed-by-its-own-ids-hashed-by-rustc-hash.md) | Yuna's maps keyed by its own ids hashed by rustc-hash | Accepted |
 | [0229](0229-wlcs-its-main-branch-pinned-its-windows-patched-to-wait-for-their-first-configure.md) | WLCS: its main branch, pinned, its windows patched to wait for their first configure | Accepted; supersedes 0225; supersedes in part 0149 |
@@ -254,3 +254,5 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0231](0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md) | MCP's `release` waits for an X11 program's drag to settle | Superseded by 0232 |
 | [0232](0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md) | MCP's `release` waits for a drag to settle, an X11 program's or a Wayland one's | Accepted; supersedes 0231 |
 | [0235](0235-on-the-processor-opaque-pixels-shown-as-they-are-are-copied-not-drawn.md) | On the processor, opaque pixels shown as they are are copied, not drawn | Accepted |
+| [0236](0236-the-scene-checked-in-the-tests-without-gles-by-places-and-by-a-copy-of-each-content.md) | The scene checked in the tests without GLES: by places, and by a copy of each content | Accepted; supersedes in part 0205 |
+| [0237](0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md) | On the processor, a frame's end is seen by the task that waits for it, and may take a minute | Accepted; supersedes in part 0226 |

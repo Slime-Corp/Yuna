@@ -1,6 +1,7 @@
 //! From a frame's drawing to its end: what a refresh keeps until the GPU is done with its frame,
 //! and what Yuna does then
-//! ([ADR-0226](../../../docs/adr/0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md)).
+//! ([ADR-0226](../../../docs/adr/0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md),
+//! [ADR-0237](../../../docs/adr/0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md)).
 //!
 //! With GLES, a drawing is over when it returns, and its refresh ends in the same call
 //! ([`State::end_refresh`]). With Vulkan, `frames.rs` gives the frame to the GPU and the loop goes

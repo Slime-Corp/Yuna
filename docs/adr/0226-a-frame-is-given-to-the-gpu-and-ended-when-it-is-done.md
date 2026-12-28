@@ -6,7 +6,9 @@
   [0208](0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md)
   (the loop waits for each frame); superseded in part by
   [0230](0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md) (when the calls that hold the loop are
-  looked at again)
+  looked at again) and by
+  [0237](0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md) (how a drawing
+  is timed, and when a frame is overdue)
 - Date: 2026-12-25
 
 ## Context

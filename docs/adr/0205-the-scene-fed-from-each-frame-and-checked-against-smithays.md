@@ -2,7 +2,9 @@
 
 - Status: Accepted; supersedes in part 0188 (what a refused batch rebuilds) and
   0193 (a node past the device limit); superseded in part by 0208 (the name of a buffer in shared
-  memory, and the files of the feed that name Smithay)
+  memory, and the files of the feed that name Smithay) and by
+  [0236](0236-the-scene-checked-in-the-tests-without-gles-by-places-and-by-a-copy-of-each-content.md)
+  (what the check demands, and when it goes)
 - Date: 2026-12-24
 
 ## Context

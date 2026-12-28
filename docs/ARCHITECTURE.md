@@ -406,8 +406,7 @@ step; in short:
 The scene is fed at each refresh of an output
 ([`scene/`](../crates/yuna/src/scene/mod.rs),
 [ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)) when Vulkan
-draws, from its lists, and when GLES draws with `Config::check_scene`, which the tests turn on to
-compare the two:
+draws, from its lists, and with `Config::check_scene`, which the tests turn on whichever draws:
 
 1. `read.rs` writes the frame as a *picture*, plain values (`picture.rs`): a group for each window,
    popup and X11 menu, back to front, and their surfaces, each with its place, its buffer and what
@@ -415,11 +414,14 @@ compare the two:
    one name of its own, whichever buffer it holds, while their size and format stay.
 2. `tree.rs` compares the picture with the output's last one and gives the scene one batch of what
    changed. A batch refused costs this output its nodes, and the picture is fed again whole.
-3. The output's view latches a render list. Vulkan draws it. With GLES, `check.rs` compares it
-   with Smithay's elements, one by one, their buffers included, and its damage with the pixels that
-   changed since the output's last frame. A difference panics: the test fails.
+3. The output's view latches a render list, which Vulkan draws.
+4. In the tests, `check/` compares it with the elements Smithay makes of the same surfaces, one by
+   one; its damage with what then shows elsewhere than at the output's last frame; and what each
+   client told of its changes with its whole buffer
+   ([ADR-0236](adr/0236-the-scene-checked-in-the-tests-without-gles-by-places-and-by-a-copy-of-each-content.md)).
+   With GLES, the pixels too. A difference panics: the test fails.
 
-Only `read.rs`, `copies.rs` and `check.rs` name Smithay. The program drawing with GLES leaves
+Only `read.rs`, `copies.rs` and `check/` name Smithay. The program drawing with GLES leaves
 `check_scene` off: it makes no scene and pays nothing.
 
 ### Drawn through Vulkan
@@ -436,20 +438,24 @@ M2.9. At a refresh,
    ([ADR-0210](adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md));
 3. has the renderer draw the list into the output's one image: only the damaged parts. `copies.rs`
    copies out of the clients' pools what changed of what shows, into one texture a surface; it gives
-   a dmabuf as it is, which the renderer imports and reads where it lies;
+   a dmabuf as it is, which the renderer imports and reads where it lies. On the processor, opaque
+   pixels shown as they are are copied, not drawn
+   ([ADR-0235](adr/0235-on-the-processor-opaque-pixels-shown-as-they-are-are-copied-not-drawn.md));
 4. hands back the frame, *in flight* until the GPU is done with it.
 
 The loop then goes on ([`flights.rs`](../crates/yuna/src/flights.rs),
 [ADR-0226](adr/0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md)). The output holds its
 frame in flight, one at most: its list, the dmabufs it reads, which their clients do not get back, and
 what its refresh found. The task `yuna-gpu` ([`render/watch.rs`](../crates/yuna/src/render/watch.rs))
-waits for it and wakes the loop, which ends it: it reads from the GPU when the drawing ended, takes the
+waits for it and wakes the loop, which ends it: it learns when the drawing ended, from the GPU, or on
+the processor from that task
+([ADR-0237](adr/0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md)), takes the
 list back, records the frame, copies its captures, holds its feedback until its boundary, and arms the
 refresh asked meanwhile. On the manual clock, the loop waits for the frame in the call that drew it.
 
 A frame that lacked a client's pixels has the next one drawn whole. One not done after 5 seconds
-on a GPU, 60 on the processor (`frame_bound`), is *overdue*: its refresh has failed, the next ones arrange and call back but draw nothing,
-and the output is drawn again once it is done. After one that failed, the image holds none until
+on a GPU, 60 on the processor (`frame_bound`), is *overdue*: its refresh has failed, the next ones
+arrange and call back but draw nothing, and the output is drawn again once it is done. After one that failed, the image holds none until
 the next change or an agent's capture. Captures
 read the image back, as with GLES (`SessionRenderer::read_pixels`).
 
