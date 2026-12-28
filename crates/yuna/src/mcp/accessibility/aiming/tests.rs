@@ -231,7 +231,7 @@ fn nothing_is_done_while_an_element_of_that_name_says_no_state() {
     }
     let said = missing(&aiming);
     assert!(said.contains("is not known"), "{said}");
-    assert!(said.contains("at (300, 100)"), "{said}");
+    assert!(said.contains("at (300, 100). Give"), "{said}");
 }
 
 /// More elements of that name than a walk keeps: those it left out are not known.

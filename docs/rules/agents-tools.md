@@ -33,7 +33,7 @@ Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/s
 - **An element is aimed at by its exact name.** Never by a part of it: while a window loads, `Delete all` may be there before
   `Delete`. Among several, those shown, then those that take the focus, since a button and its label bear one name; if several are
   left, nothing is done and they are listed. Nor is anything done while a program's tree was read in part, which may hide
-  another: `window` or `pid` leaves the other programs out.
+  another, or while an element of that name did not say its states: `window` or `pid` leaves the others out.
 - **It is pressed once shown, enabled, still and under no other window**, the same in two readings of the tree. What its own
   program draws over it is not known: no program tells it.
 - **A text is committed whole when one of its characters has no key.** Toolkits apply a commit before the keys that came
@@ -59,8 +59,8 @@ Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/s
   systemd answers.
 - **The init and the guardians are in no program's group**, so that a program's end is told however it ends.
 - **The group is made in Yuna's own slice, with the least bound of the groups Yuna is in**: a service or a scope that bounds
-  Yuna no longer holds the programs, so its bound is written on each seat's, and told if it ends one, as a slice's is. Checked by
-  `the_bound_of_yunas_own_group_holds_its_programs`. systemd removes the group with the seat's last process, however Yuna ended.
+  Yuna no longer holds the programs, so its bound is written on each seat's, and told if it ends one, as is that of a slice above. Checked by
+  `the_bound_of_yunas_own_group_holds_its_programs`, the slice by `a_bound_reached_around_the_seats_group_is_counted`.
 - **Swap is not given.** With it, a leak would fill the disk's before it ends.
 
 This page was written with M2.20. It holds over [ADR-0222](../adr/0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md),

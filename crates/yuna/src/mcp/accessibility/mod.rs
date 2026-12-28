@@ -1931,9 +1931,12 @@ fn matches_of<'a>(
         let window = found_window.as_ref().ok().copied();
         if let Some(asked) = call.window {
             // An action is told of one that may be in its window, rather than that there is none.
+            // The window's process, or the application's, may not be known.
+            let no_pid = |window: &WindowDescription| window.id == asked && window.pid.is_none();
+            let untold = walk.apps[app].app.pid.is_none() || windows.iter().any(no_pid);
             let may_be = call.aiming.is_some()
                 && window.is_none()
-                && may_be_in(walk, (app, node), asked, &candidates);
+                && (untold || may_be_in(walk, (app, node), asked, &candidates));
             if window.map(|window| window.id) != Some(asked) && !may_be {
                 continue;
             }

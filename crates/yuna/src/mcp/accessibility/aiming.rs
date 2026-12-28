@@ -126,7 +126,8 @@ impl Aiming {
         if let Some(silent) = named.iter().copied().find(gave_no_states) {
             return Err(format!(
                 "whether its program shows it is not known, an element so named not having said: \
-                 {}. Give x and y",
+                 {}. Give the role, the window or the pid of the one meant, if it is another, or x \
+                 and y",
                 listed(walk, &[silent])
             ));
         }
@@ -302,7 +303,7 @@ fn listed(walk: &Walk, found: &[&Match<'_>]) -> String {
                 Ok(rect) => format!(" at ({:.0}, {:.0})", rect.x, rect.y),
                 Err(_) => String::new(),
             };
-            let disabled = if is_enabled(walk, found) {
+            let disabled = if node.states.is_none() || is_enabled(walk, found) {
                 ""
             } else {
                 ", disabled"

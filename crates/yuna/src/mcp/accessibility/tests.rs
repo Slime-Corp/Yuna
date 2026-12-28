@@ -1882,7 +1882,7 @@ fn an_action_in_a_window_is_told_of_what_may_be_in_it() {
         whole_name: true,
         ..Filter::default()
     };
-    let told = |window: u64, tops: [&str; 3]| {
+    let told_among = |windows: &[WindowDescription], window: u64, tops: [&str; 3]| {
         let mut nodes = vec![node("app", 0, None)];
         nodes.extend(tops.map(|top| node(top, 1, None)));
         nodes.extend((1..=3).map(|top| node("Save", 2, Some(top))));
@@ -1891,11 +1891,16 @@ fn an_action_in_a_window_is_told_of_what_may_be_in_it() {
         call.window = Some(WindowId(window));
         let click = PointerCall::of(PointerAction::Click);
         call.aiming = Some(Aiming::new(click, Some("Save".to_owned())));
-        let matches = matches_of(&call, &walk, &windows, &[], &[], false);
+        let matches = matches_of(&call, &walk, windows, &[], &[], false);
         matches.iter().map(|found| found.node).collect::<Vec<_>>()
     };
+    let told = |window, tops| told_among(&windows, window, tops);
     assert_eq!(told(1, titles), [4], "its own alone");
     assert_eq!(told(2, titles), [5, 6], "either may be in it");
     assert_eq!(told(1, ["Doc", "Untitled", "Changing"]), [4, 6]);
     assert_eq!(told(9, titles), [0_usize; 0], "another program's window");
+    let mut of_nobody = windows_of_the_app(1);
+    of_nobody[0].pid = None;
+    let nobodys = told_among(&of_nobody, u64::MAX, titles);
+    assert_eq!(nobodys, [4, 5, 6], "its program is not known");
 }

@@ -194,8 +194,9 @@ pub(super) struct AppWalk {
     pub cut: bool,
     /// Its walk was cut at its call's wait's end, calls still to ask or in flight.
     pub waited_out: bool,
-    /// Something of its tree was left out, which may hold what the walk looks for: a branch past [`MAX_DEPTH`], a child whose path passes [`MAX_OBJECT_PATH`], a node that did
-    /// not give its children, or the name or the role that the filter asks.
+    /// Something of its tree was left out, which may hold what the walk looks for: a branch past
+    /// [`MAX_DEPTH`], a child whose path passes [`MAX_OBJECT_PATH`], a node that did not give its
+    /// children, or the name, the role or the states that the filter asks.
     pub left_out: bool,
 }
 

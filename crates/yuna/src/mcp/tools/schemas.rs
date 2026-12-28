@@ -591,7 +591,8 @@ pub fn definitions() -> Value {
                 role aims at the centre of an element of a program started with accessibility: \
                 true: the only one shown that has exactly this name and this role, or, among \
                 several, the only one that can take the focus; none while a program's tree \
-                could not be read whole, unless window or pid leaves that program out. The call then \
+                could not be read whole, or an element so named did not say its states, unless window \
+                or pid leaves it out. The call then \
                 waits until it is there, enabled for a press or a click, still, and under no \
                 other window, wait_ms at most; else it fails, does nothing, and says what was \
                 missing or which elements to choose between. The result tells the element. What \
