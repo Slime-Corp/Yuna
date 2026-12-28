@@ -10,11 +10,11 @@
 //! A wait has no time limit: a drawing that never ends holds its own window alone. It is let go
 //! before that, its commit then applying at once and a frame perhaps waiting for the drawing as if
 //! nothing held it, when:
-//! - what follows needs its commit applied: its surface's buffer is removed, its window or its popup
-//!   goes, its window not shown yet is asked to minimise, a popup or a dialog opens on a window or a
+//! - what follows needs its commit applied: its window or its popup goes or has its buffer removed,
+//!   its window not shown yet is asked to minimise, a popup or a dialog opens on a window or a
 //!   popup not shown yet ([`State::apply_waiting`]);
-//! - its image can never show: its surface goes, or is a synchronised subsurface that commits another
-//!   image, or removes it, before its parent commits;
+//! - its image can never show: its surface goes, or is a subsurface whose buffer is removed, or a
+//!   synchronised one that commits another image before its parent commits;
 //! - too many wait: [`MOST_OF_A_SURFACE`], [`MOST_OF_A_CLIENT`].
 //!
 //! # The boundary with the protocol modules
@@ -304,7 +304,11 @@ impl State {
                 self.waits
                     .let_go(&id, |wait| wait.surface == *surface && !wait.is_taken());
             }
-            if removed && !synchronised {
+            if removed && !synchronised && get_parent(surface).is_some() {
+                // A subsurface's image before can never show. What it holds waits on: it shows once
+                // the subsurface has an image again.
+                self.waits.let_go(&id, |wait| wait.surface == *surface);
+            } else if removed && !synchronised {
                 // Smithay resets the role of a window or a popup unmapped at once, not when the
                 // commit applies: nothing asked after it may meet the window still shown.
                 self.waits.let_go(&id, |wait| {

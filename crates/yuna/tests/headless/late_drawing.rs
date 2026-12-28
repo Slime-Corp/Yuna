@@ -1013,6 +1013,39 @@ fn a_desynchronised_subsurface_that_commits_again_without_an_image() {
     assert_eq!(shown_on_subsurface(&mut compositor), GREEN);
 }
 
+/// A subsurface emptied, then given an image again, has one of its own whose image is not drawn: that
+/// image waits all the while.
+#[test]
+fn a_subsurface_emptied_leaves_the_image_of_the_one_it_holds_waiting() {
+    let mut compositor = manual_compositor();
+    let drawings = Drawings::of(&mut compositor);
+    let mut client = Client::connect(&mut compositor);
+    let window = red_window(&mut compositor, &mut client);
+    let middle = client.add_subsurface(window);
+    client.commit(window);
+    let middle = client.subsurface(middle).surface.clone();
+    let top = client.add_subsurface_to(&middle, (0, 0));
+    middle.commit();
+    let top = client.subsurface(top).surface.clone();
+    settle(&mut compositor, &mut client);
+
+    let drawing = drawings.next_is_late();
+    attach_to(&mut client, &top, 50, BLUE);
+    top.commit();
+    settle(&mut compositor, &mut client);
+    middle.attach(None, 0, 0);
+    middle.commit();
+    settle(&mut compositor, &mut client);
+    attach_to(&mut client, &middle, 50, WHITE);
+    middle.commit();
+    settle(&mut compositor, &mut client);
+    assert_eq!(compositor.fences_waited(), 1);
+    assert_ne!(shown_on_subsurface(&mut compositor), BLUE);
+    drawing.done();
+    settle(&mut compositor, &mut client);
+    assert_eq!(shown_on_subsurface(&mut compositor), BLUE);
+}
+
 /// Six hundred synchronised subsurfaces, each with an image not drawn that no parent takes.
 #[test]
 fn a_client_holds_at_most_512_fences() {
