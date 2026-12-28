@@ -229,7 +229,8 @@ Terms Yuna uses in a sense of its own, or that a newcomer may not know.
   and Yuna keeps no resource for it, its buffers released at once and its frame callbacks answered
   ([ADR-0164](adr/0164-the-bounds-of-the-queue-and-the-surfaces-a-merge-at-32-inert-objects.md)).
 - **IPC socket**: `yuna-N` beside a seat's `wayland-N`, through which programs and `yuna msg`
-  read the compositor and send it commands, one JSON line each way
+  read the compositor and send it commands, one JSON line each way; on an agent's seat, it runs the
+  tools of `yuna mcp` too
   ([ADR-0180](adr/0180-the-ipcs-wire-json-lines-its-shapes-written-once-in-yuna-shared-with-mcp.md),
   [ADR-0184](adr/0184-the-ipcs-socket-one-per-seat-the-users-alone-its-bounds-mcps.md)).
 - **Joined group** (the scene): a window, a workspace or any group faded or rounded, which its
@@ -435,6 +436,8 @@ Terms Yuna uses in a sense of its own, or that a newcomer may not know.
 - **Sandboxed client**: a program that a sandbox engine, such as Flatpak, isolates and connects
   through `wp-security-context-v1`: it never sees the sensitive protocols
   ([ADR-0220](adr/0220-sensitive-protocols-hidden-from-sandboxed-programs-data-control-on-every-seat.md)).
+- **Script** (an agent's seat's): a program that calls the seat's tools through its *IPC socket*, as
+  `yuna msg call` does, beside the agent or without one.
 - **Seat**: a set of input devices, a pointer and a keyboard, with its own focus. A Yuna
   serves one, its owner's or an agent's, with its outputs and its Wayland socket
   ([ADR-0138](adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)). An agent's **handle** is
@@ -561,6 +564,9 @@ Terms Yuna uses in a sense of its own, or that a newcomer may not know.
   client, a new connection or the clock's timer. At rest there are none.
   In the rivals' bench, a voluntary context switch of a thread, which the kernel counts for any
   process: each time the thread slept, and was woken later.
+- **Watch** (a picture's): what records which parts of an output, or of a region of it, were drawn
+  again since it was made: an action's answer, a capture that waits for a still picture, and a click
+  aimed at a capture each read one.
 - **Window node**: in an accessibility tree, a window's own node, a child of its application's
   root; Yuna maps it to a window by its process and title, and finds from its extents the units
   and the origin the window's nodes are counted in.

@@ -23,7 +23,8 @@ week, Opium driven by an agent.
 throwaway home, finds their windows and their accessibility trees, clicks, types and drags,
 between X11 and Wayland programs too, captures what they show, reads and sets the clipboard,
 waits for events, and asks what woke Yuna. Other projects drive their programs in
-`yuna --headless --agent-seat` as in a headless sway. The desktop session comes at Stage 2.
+`yuna --headless --agent-seat` as in a headless sway, and their scripts call the same tools there
+through `yuna msg call`. The desktop session comes at Stage 2.
 
 ## Build
 

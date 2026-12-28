@@ -11,18 +11,28 @@ what an ADR says, the file is right, and names the ADR.
 
 What agents lack comes first, unless a part about to be replaced would have to be built twice.
 
-1. M2.9 and M2.12c, done on 2026-12-28.
-2. [M2.20, the agents' tools for scripts](m2.20-the-agents-tools-for-scripts.md).
-3. M2.10, captures off the loop: today a capturing agent loses frames ([debt](../debt.md)).
-4. [M2.21, layer-shell, and the shape of a protocol module](m2.21-layer-shell-and-the-shape-of-a-module.md).
-5. M2.12d, M2.12e and M2.12f, the seat. Then `ext-session-lock-v1`, then touch driven by a test.
-6. M2.13, with the popups of layer surfaces: a headless shell then needs no other compositor.
-7. M2.15.
-8. [M2.22, the outputs](m2.22-the-outputs.md), then [M2.23, the core](m2.23-the-core.md), both before M2.16.
-9. M2.16; M2.17, which makes `yuna-xwm`; M2.19, which then removes Smithay alone.
+1. M2.9, M2.12c and M2.20, done on 2026-12-28.
+2. [M2.10, captures off the loop](m2.10-captures-and-the-gpus-loss.md): today a capturing agent loses frames.
+3. [M2.21, layer-shell, and the shape of a protocol module](m2.21-layer-shell-and-the-shape-of-a-module.md).
+4. [M2.12d, M2.12e and M2.12f, the seat](m2.12-seats-and-input.md). Then `ext-session-lock-v1`, then touch driven by a test.
+5. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
+6. [M2.15, the other protocols](m2.15-the-other-protocols.md).
+7. [M2.22, the outputs](m2.22-the-outputs.md), then [M2.23, the core](m2.23-the-core.md), both before M2.16.
+8. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
+   [M2.19](m2.19-smithay-removed.md), which then removes Smithay alone.
+
+M2.11, uwui hosted, is at Stage 2c ([ADR-0230](../adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 
 Refused: every need of agents before the rest of the base, since the lock and touch would be written on a seat that
 M2.12e replaces; and the order as it was, which left agents working round Yuna until 2a's end.
+
+## What every milestone of Stage 2a keeps
+
+It follows [ADR-0139](../adr/0139-stage-2-in-three-gated-parts-2as-path-revised.md)'s path. Parity: the tests unchanged in what
+they assert, WLCS's passing tests kept, traces and captures compared, the baselines' figures no worse; a step that regresses is
+reverted. New code meets [ADR-0082](../adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md) from its
+first commit. Each Smithay behaviour that the [debt](../debt.md) lists becomes a test in the milestone that replaces its module. A
+new dependency is put to the owner at its milestone's start.
 
 ## The real screen waits for 2a's gate
 
@@ -47,10 +57,10 @@ with the side it no longer needs. The parity script keeps what guards a budget i
 They take the shape of the owner's other projects, step by step:
 
 - **Pages of rules**, `docs/rules/<topic>.md`: what holds today, in the present, each rule naming the check that
-  holds it. The milestone that touches a topic writes its page; the agents' tools and the core come first.
-- **No new ADR** once M2.9 and M2.12c are merged. The ADRs stay as they are, an archive. A decision is written on its
+  holds it. The milestone that touches a topic writes its page. The first is [the agents' tools](../rules/agents-tools.md);
+  the core comes next. `scripts/rules.py <path>` lists the pages that concern a file.
+- **No new ADR.** Those there stay as they are, an archive. A decision is written on its
   topic's page, with what was refused.
-- **`PLAN.md`** becomes one page, its milestones moved here, once M2.9 and M2.12c are merged.
 - **`ARCHITECTURE.md`** comes down to some 3,000 words, a crate at a time, as each crate is made.
 - **`debt.md`** is sorted: paid, tied to a milestone, or dropped.
 - **The budgets** go to a file of their own, each with its latest figure; `measurements.md` keeps its calibrations.

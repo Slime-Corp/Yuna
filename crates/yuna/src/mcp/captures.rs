@@ -11,10 +11,10 @@
 //! (`tools::capture_reservation`), and counts among what Yuna holds for its client (`waits.rs`).
 //!
 //! Apart because a capture spans rounds: it waits until its picture is still, if asked
-//! (`watching.rs`), for its frame, then for its encoder, then for
-//! its frame's boundary. Its neighbours: `image.rs` makes the PNG; `input.rs` maps a point of a
-//! capture's image to its output, for `pointer`; `waits.rs` ends a capture whose frame did not
-//! come, that is cancelled, or whose seat closes.
+//! (`watching.rs`), for its frame, then for its encoder, then for its frame's boundary. Its
+//! neighbours: `image.rs` makes the PNG; `input.rs` maps a point of a capture's image to its
+//! output, for `pointer`; `waits.rs` ends a capture whose frame did not come, that is cancelled,
+//! or whose seat closes.
 
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::{Duration, Instant};

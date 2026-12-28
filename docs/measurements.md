@@ -1134,7 +1134,7 @@ result's JSON costs in it ([ADR-0179](adr/0179-replies-bounded-in-bytes-reserved
 | `rest` at its bounds | 1,163,729 | 1,048,400 text block | `a_rest_answer_stays_under_the_bound` |
 | `seat close`, 1,000,000 pids | 16,000,302 | 4,096 pids a list, about 65,900 line | `a_seats_closing_caps_its_pid_lists_and_counts_them` |
 
-What a call that waits reserves, with an id of one digit: a wait 1,048,771; a capture 5,000,600;
+What a call that waits reserves, with an id of one digit: a wait 1,048,771; a capture 5,000,600 (5,000,616 since M2.20);
 a `clipboard get` of 1 MiB 4,194,686 and up to 115,902 more for 64 types of 255 control
 characters; a `spawn` waiting for its bus 57,961; a closing 65,876. 32 MiB holds six captures or
 31 waits. The most `yuna mcp` holds for a client that does not read: the output queue and one

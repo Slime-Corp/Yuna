@@ -522,7 +522,8 @@ pub fn definitions() -> Value {
                 a hidden window is refused. By default at the logical size, where a pixel is \
                 a logical unit, the units pointer takes; size physical gives every physical \
                 pixel; max_size scales a larger image down, so that you need not: \
-                units_per_pixel then tells by how much, and pointer still finds its points. The result tells how the image maps to its output, logical = x + pixel \
+                units_per_pixel then tells by how much, and pointer still finds its points. \
+                The result tells how the image maps to its output, logical = x + pixel \
                 × units_per_pixel, and gives a capture id: pointer takes it, with x and y in \
                 that image's pixels. still_ms waits first until what it captures was not drawn \
                 again for that long, wait_ms at most, then captures it all the same, and still \
