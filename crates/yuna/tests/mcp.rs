@@ -2443,14 +2443,17 @@ fn window_count(yuna: &mut Yuna, seat: u64) -> usize {
 }
 
 /// Clicks `found`'s first node through `pointer`, by its name and its role, which must land at the
-/// centre of the rectangle it was found at and on its window, and gives that node.
+/// centre of the rectangle its answer tells and on the node's window, and gives that node. Not at the
+/// centre of the one it was found at: a window that has just opened may still lay itself out.
 fn click_first_node(yuna: &mut Yuna, seat: u64, found: &Value, what: &str) -> Value {
-    let (node, x, y) = first_node_centre(found, what);
+    let (node, ..) = first_node_centre(found, what);
     let clicked = yuna.call(
         "pointer",
         json!({"action": "click", "seat": seat, "name": node["name"], "role": node["role"]}),
     );
     assert_eq!(clicked["isError"], json!(false), "{what}: {clicked}");
+    let aimed = json!({ "nodes": [clicked["json"]["element"]] });
+    let (_, x, y) = first_node_centre(&aimed, what);
     let pointer = &clicked["json"]["pointer"];
     assert_eq!((&pointer["x"], &pointer["y"]), (&json!(x), &json!(y)));
     assert_eq!(
