@@ -1485,6 +1485,7 @@ and Yuna drawing with it
   timer a previous wait armed wakes the next wait once for nothing
   ([smol-rs/polling#284](https://github.com/smol-rs/polling/issues/284)). The X11 tests of
   `crates/yuna/tests/applications.rs` see it as one context switch at rest: three runs in three
-  with 3.12.0, none in three with 3.11.0, at the field watch of 2026-12-13. Kept until a release
-  fixes it: after `cargo update`, `cargo update -p polling --precise 3.11.0`; looked at again at
+  with 3.12.0, none in three with 3.11.0, at the field watch of 2026-12-13. Fixed on its main branch
+  on 2026-12-28 ([#285](https://github.com/smol-rs/polling/pull/285)), in no release yet. Kept until one
+  has it: after `cargo update`, `cargo update -p polling --precise 3.11.0`; looked at again at
   each field watch ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)).
