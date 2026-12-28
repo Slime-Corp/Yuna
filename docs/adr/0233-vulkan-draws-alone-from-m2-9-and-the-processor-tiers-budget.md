@@ -33,8 +33,8 @@ the *processor tier*, the machines that draw without a GPU: CI's, and an agent's
   image that Yuna's own renderer did not draw is the better witness of it. The two others, whose
   windows are drawn smaller by the area filter, are Vulkan's.
 - **The processor tier's budget**, on the high tier's desktop, its processor free: about twice what it
-  measured. The parity script's timed tier holds each whole frame to it; a small frame to the pinned
-  baseline, which is tighter.
+  measured. The parity script's timed tier holds the longest of the whole frames to it, and every
+  frame to the pinned baseline, which for a small one, once the baseline draws with Vulkan, is tighter.
 
   | A frame | its drawing | the processor's time, every thread |
   |---|---:|---:|
@@ -64,8 +64,11 @@ the *processor tier*, the machines that draw without a GPU: CI's, and an agent's
 ## Consequences
 
 - A machine with neither a driver of Vulkan 1.3 nor lavapipe runs no Yuna.
-- A program that gives YUV images through `linux-dmabuf` could do so with GLES on a GPU, and must
-  convert them ([debt](../debt.md#the-vulkan-renderer)).
+- `linux-dmabuf` takes less than it did. No YUV format on a GPU, nor a buffer whose planes lie in
+  several files: a program that gives such images must convert them
+  ([debt](../debt.md#the-vulkan-renderer)). On the processor, ten formats where there were twenty-three;
+  and nothing where Yuna may not open `/dev/udmabuf`: a program that draws on a GPU and shares by
+  dmabufs alone, as Mesa's Vulkan does, then shows no window there.
 - Yuna's own code allocates nothing for a frame drawn; the lists it gives the renderer are taken
   back. A change of the layout and an answer to an agent still allocate ([debt](../debt.md)).
 - `yuna` no longer names a renderer of Smithay's: its feature `renderer_gl` is off, and three crates

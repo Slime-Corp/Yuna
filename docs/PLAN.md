@@ -121,7 +121,7 @@ milestone that replaces its module. A new dependency is put to the owner at its 
 - **M2.9 Vulkan alone.** Done: GLES, EGL and their globals removed; the processor tier's budget
   ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md),
   [measurements](measurements.md)). *Done when* that tier meets its budget, Yuna's own code
-  allocates nothing a frame, and the start budget holds.
+  allocates nothing for a frame a client draws, and the start budget holds.
 - **M2.10 Captures and the GPU's loss.** Readback off the loop; `wlr-screencopy` with dmabufs and
   damage; a captured window neither faded nor rounded (ADR-0218); the GPU lost on demand; amdgpu's
   hang of another device, an owner's run. *Done when* a capturing agent loses no frame against

@@ -81,7 +81,7 @@ const NO_DEVICE: u64 = 0;
 /// The most formats, each a fourcc code and a modifier, the global offers: the feedback's tranche
 /// lists them in one `tranche_formats` event, 2 bytes an index after an 8-byte header and the
 /// array's 4-byte length, and a client of wayland-rs reads no event past 4,096 bytes, whatever
-/// the server's buffer (ADR-0136). A GPU imports a few hundred; llvmpipe 23.
+/// the server's buffer (ADR-0136). A GPU imports a few hundred; lavapipe ten.
 const MAX_OFFERED_FORMATS: usize = (4_096 - 8 - 4) / 2;
 const _: () = assert!(8 + 4 + 2 * MAX_OFFERED_FORMATS <= 4_096);
 
@@ -158,7 +158,14 @@ pub(crate) fn create_global(
         planes_mapped,
     };
     if count == 0 {
+        // Lavapipe imports a file through this device alone (ADR-0210).
+        let why = if planes_mapped {
+            "is /dev/udmabuf open to this user?"
+        } else {
+            "its driver lists none"
+        };
         tracing::info!(
+            why,
             "the renderer imports no dmabuf Yuna can offer: no linux-dmabuf global, clients use wl_shm"
         );
         return offer;
@@ -222,9 +229,8 @@ fn planes_are_safe_to_read(dmabuf: &Dmabuf, planes_mapped: bool) -> bool {
 
 /// The bytes of one pixel of `code`, for a format of one plane whose pixels Smithay knows the
 /// size of; none for any other. Smithay's table also gives YUV420 and NV12, of several planes,
-/// their mean bits per pixel: they are left out, as is any whose bits make no whole byte. Of the
-/// 57 formats Mesa 26.2's llvmpipe imports, this keeps its 23 of red, red and green, and RGB
-/// (`R8`, `AR24`, `AB4H`…); its YUV formats, packed or of several planes, are left out.
+/// their mean bits per pixel: they are left out, as is any whose bits make no whole byte. What
+/// Yuna's renderer imports passes whole today: ten formats of red, green and blue.
 fn bytes_per_pixel(code: DrmFourcc) -> Option<u64> {
     if matches!(code, DrmFourcc::Yuv420 | DrmFourcc::Nv12) {
         return None;

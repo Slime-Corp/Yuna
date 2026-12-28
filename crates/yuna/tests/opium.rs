@@ -48,6 +48,8 @@ mod dies_with_test;
 mod folders;
 #[path = "common/mcp_client.rs"]
 mod mcp_client;
+#[path = "common/renderer.rs"]
+mod renderer;
 #[path = "common/rest.rs"]
 mod rest;
 #[path = "common/tool_result.rs"]
@@ -444,6 +446,7 @@ impl Yuna {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(File::create(&log).expect("Yuna's log"));
+        renderer::draw_on_the_processor(&mut command);
         dies_with_test(&mut command);
         let mut child = command.spawn().expect("the yuna binary runs");
         let mcp = McpClient::connect(&mut child);

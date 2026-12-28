@@ -1,7 +1,7 @@
 //! Which GPU `--gpu` draws on
 //! ([ADR-0201](../../../../docs/adr/0201-the-gpu-that-gpu-draws-on-the-one-named-else-the-primary.md)):
 //! the one whose render node was named, else the primary one, the GPU the firmware showed the boot
-//! on, else the first the driver lists. Both renderers choose by it. Nothing here opens a device: it
+//! on, else the first the driver lists. Nothing here opens a device: it
 //! compares paths and reads one sysfs file a node.
 
 use std::fs;
@@ -31,7 +31,11 @@ pub(super) fn choose(
     sys_class_drm: &Path,
 ) -> Result<(usize, Chosen), String> {
     if nodes.is_empty() {
-        return Err("no GPU with a render node that the renderer draws on".to_owned());
+        return Err(
+            "no GPU with a render node whose driver speaks Vulkan 1.3; VK_DRIVER_FILES, if set, \
+             names the only drivers looked at"
+                .to_owned(),
+        );
     }
     let Some(asked) = asked else {
         let primary = nodes

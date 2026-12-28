@@ -37,33 +37,10 @@ const LINEAR: u64 = 0;
 const NO_DEVICE: u64 = 0;
 /// `zwp_linux_dmabuf_feedback_v1.tranche_flags.sampling`, from version 6.
 const SAMPLING: u32 = 2;
-/// The formats of one plane whose pixels Yuna knows the size of, which llvmpipe 26.2 imports:
-/// red, red and green, and RGB. Its YUV formats, packed or of several planes, are not offered.
-/// A Mesa that imports another fails the story that checks them, until it is checked and added.
-const SINGLE_PLANE_FORMATS: [u32; 23] = [
-    u32::from_le_bytes(*b"R8  "),
-    u32::from_le_bytes(*b"R16 "),
-    u32::from_le_bytes(*b"GR88"),
-    u32::from_le_bytes(*b"GR32"),
-    u32::from_le_bytes(*b"RG16"),
-    u32::from_le_bytes(*b"AR12"),
-    u32::from_le_bytes(*b"AB12"),
-    u32::from_le_bytes(*b"AR15"),
-    u32::from_le_bytes(*b"AB15"),
-    u32::from_le_bytes(*b"AR24"),
-    u32::from_le_bytes(*b"XR24"),
-    u32::from_le_bytes(*b"AB24"),
-    u32::from_le_bytes(*b"XB24"),
-    u32::from_le_bytes(*b"RA24"),
-    u32::from_le_bytes(*b"RX24"),
-    u32::from_le_bytes(*b"BA24"),
-    u32::from_le_bytes(*b"BX24"),
-    u32::from_le_bytes(*b"AR30"),
-    u32::from_le_bytes(*b"XR30"),
-    u32::from_le_bytes(*b"AB30"),
-    u32::from_le_bytes(*b"XB30"),
-    u32::from_le_bytes(*b"AB4H"),
-    u32::from_le_bytes(*b"XB4H"),
+/// The formats Yuna's renderer draws from a client's buffer, by name: red, green and blue in 8 and 10
+/// bits, and in 16-bit floats (ADR-0210).
+const OFFERED_FORMATS: [&str; 10] = [
+    "AB24", "AB30", "AB4H", "AR24", "AR30", "XB24", "XB30", "XB4H", "XR24", "XR30",
 ];
 
 /// A fourcc code's four characters.
@@ -84,8 +61,7 @@ enum ParamsNonsense {
 }
 
 /// Story 5: on the software device, the `linux-dmabuf` global exists exactly when the renderer
-/// imports a format. If it does, the global is version 6 and offers those of one plane whose
-/// pixels Yuna knows the size of: to a client bound at version 3, as `modifier` events; to one
+/// imports a format. If it does, the global is version 6 and offers the ten Yuna draws: to a client bound at version 3, as `modifier` events; to one
 /// at version 4, as default feedback whose main device is no device, `dev_t` 0, with one tranche
 /// for that device holding every format, so that a client on a GPU takes Yuna to be on another
 /// device than its own; to one at version 6, the same tranche, flagged for sampling, and no main
@@ -116,15 +92,9 @@ fn dmabuf_on_the_software_device() {
         offered_formats.sort_unstable();
         let mut fourccs: Vec<u32> = offered_formats.iter().map(|&(code, _)| code).collect();
         fourccs.dedup();
-        let names: Vec<String> = fourccs.iter().map(|code| fourcc_name(*code)).collect();
-        eprintln!("the formats offered: {}", names.join(" "));
-        for code in &fourccs {
-            assert!(
-                SINGLE_PLANE_FORMATS.contains(code),
-                "{} is not a format of one plane whose pixels Yuna knows",
-                fourcc_name(*code)
-            );
-        }
+        let mut names: Vec<String> = fourccs.iter().map(|code| fourcc_name(*code)).collect();
+        names.sort_unstable();
+        assert_eq!(names, OFFERED_FORMATS);
         // Version 4 has the main device and no flag; version 6 has no main device, and its
         // tranche the sampling flag.
         for (version, main_device, flags) in [(4, Some(NO_DEVICE), 0), (6, None, SAMPLING)] {

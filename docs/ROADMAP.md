@@ -106,7 +106,7 @@ until it is met.
 | Colour accuracy | set from KWin's at Stage 5 | captures of the output buffer against the colours asked; the owner's monitors by eye, by probe once the owner has one |
 | A tablet | set from KWin's, once a tablet is at hand | input to present of the pen; pressure and tilt passed on |
 | `yuna mcp` | its seat's first frame within 100 ms of its start on the GPU, 150 ms on lavapipe, its `seat create` answered within 100 ms; at rest, one seat at 1080p and no program, its own memory at most 102.5 MiB on the GPU and 125 MiB on lavapipe, of which anonymous at most 25 and 45 MiB, its GPU's 30 MiB; at the default 4K output, anonymous at most 25 and 70 MiB, its GPU's 55 MiB; ten together grow nothing in 5 minutes ([ADR-0100](adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)) | `examples/instances.rs`: the log's times; `Pss_Anon` + `Pss_File` with no other process on its Mesa, `Pss_Anon`; the kernel's DRM resident memory |
-| An agent's output | full rate while its programs draw, nothing at rest; no input of an agent reaching the owner's seat | presentation feedback; a test that tries |
+| An agent's output | on a GPU, full rate while its programs draw; without one, the frame's budget above; nothing at rest; no input of an agent reaching the owner's seat | presentation feedback; a test that tries |
 
 ### Architecture and stability scenarios
 

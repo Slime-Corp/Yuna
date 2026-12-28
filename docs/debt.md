@@ -34,9 +34,6 @@ read again.
   panic of its state, and wrap in a release build, where the driver then refuses the buffer. Seen with
   a test client, in a test not kept since it panics; its fix is a patch to the fork, not made
   yet.
-- A client that resizes its `wl_shm` pool to 0 ends Yuna, with either renderer: Smithay posts the
-  error, then goes on and panics (`src/wayland/shm/handlers.rs`). Its fix is a patch to the fork, not
-  made yet ([#26](https://github.com/HoneySlatt/Yuna/issues/26)).
 
 ## The layout model
 
@@ -111,6 +108,19 @@ read again.
   processor tier has a budget of its own
   ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)), and an agent's
   output rarely changes whole.
+- On the processor at 1080p and 240 Hz, motion misses 2.6 % of its frames, against none still: more
+  than half with GLES, on the former desktop ([measurements](measurements.md)). Motion's budget is judged
+  on a GPU, which misses none
+  ([ADR-0144](adr/0144-motions-budget-its-clients-draw-on-the-gpu.md)); on the processor its clients draw
+  beside Yuna, on the same threads. Looked at again with the frame's lead, at Stage 2b.
+- The cost of a frame under a game, and memory beside the rivals, were last measured with GLES and the
+  first Vulkan ([ADR-0209](adr/0209-the-budgets-of-a-frame-and-memory-on-the-new-high-tier-a-game-measured-with-the-gpu-kept-awake.md)),
+  which asks for them again once Vulkan is the default. Moved to Stage 2a's exit, with the rivals: they
+  need the GPU at its highest level and the machine alone, at the owner's go.
+- Whether Wayland windows drawn smaller look right through the area filter, sharper than GLES's bilinear
+  one, is the owner's to judge
+  ([ADR-0208](adr/0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md)):
+  not judged yet. If it is refused, the filter goes back to X11 windows alone.
 - Every output draws one background frame when it is created, even with no client. So does
   Vulkan. Kept: a capture of an empty output needs the frame; it costs one drawing an output.
 - A panic of Yuna's state stops it through `_exit`, no destructor run

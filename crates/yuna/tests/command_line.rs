@@ -402,6 +402,7 @@ fn a_gpu_asked_for_is_never_replaced_by_the_processor() {
     assert_eq!(output.status.code(), Some(1));
     let printed = String::from_utf8_lossy(&output.stderr);
     assert!(printed.contains("no GPU with a render node"), "{printed}");
+    assert!(printed.contains("Vulkan 1.3"), "{printed}");
 }
 
 /// Without a Vulkan driver, Yuna stops at once and says what it lacks: nothing else draws.
@@ -417,7 +418,14 @@ fn headless_without_a_vulkan_driver_says_so() {
     let _ = std::fs::remove_dir_all(&runtime_dir);
     assert_eq!(output.status.code(), Some(1));
     let printed = String::from_utf8_lossy(&output.stderr);
-    assert!(printed.contains("Vulkan"), "{printed}");
+    for said in [
+        "no Vulkan driver",
+        "Vulkan 1.3",
+        "lavapipe",
+        "VK_DRIVER_FILES",
+    ] {
+        assert!(printed.contains(said), "{said}: {printed}");
+    }
 }
 
 /// The virtual keyboard's and pointer's globals.

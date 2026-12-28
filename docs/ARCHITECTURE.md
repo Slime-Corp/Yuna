@@ -101,8 +101,8 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-layout` | the layout model; its maps of ids hashed by rustc-hash ([ADR-0160](adr/0160-the-layouts-maps-hashed-by-rustc-hash.md)) | `yuna-types`, rustc-hash |
 | `yuna-motion` | the motion of the layout's arrangements; its maps of ids hashed by rustc-hash ([ADR-0228](adr/0228-yunas-maps-keyed-by-its-own-ids-hashed-by-rustc-hash.md)) | `yuna-layout`, `yuna-types`, rustc-hash |
 | `yuna-colour` | the colour vocabulary: image descriptions as `color-management-v1` carries them, with no Wayland object; a view's final steps and its blend target, as data ([ADR-0186](adr/0186-yuna-colour-made-at-m2-7a-descriptions-and-the-final-steps-shape.md)) | nothing |
-| `yuna-scene` | the retained scene, fed when Vulkan draws and in the tests ([ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)): nodes changed by batches, refused whole; views that latch recycled render lists and find their damage per entry and per buffer age; occlusion, ordered groups and the release of buffers in two steps; the lock, captures' filters, a capture's copy of its output and views rooted at a window; groups faded or rounded as one picture ([ADR-0217](adr/0217-a-group-faded-or-rounded-one-picture-an-image-only-where-its-layers-overlap.md)); snapshots of windows, within bounds, and live previews ([ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md), [ADR-0188](adr/0188-the-scenes-contract-recycled-lists-two-releases-refusal-and-its-bounds.md), [ADR-0193](adr/0193-the-scene-as-built-a-groups-box-clips-ordered-groups-draw-by-place-lists-name-their-scene.md), [ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md), [ADR-0202](adr/0202-snapshots-and-previews-as-built-a-frozen-copy-walked-as-its-window-yunas-own-bounds.md)) | `yuna-types`, `yuna-colour`, rustc-hash |
-| `yuna-render` | the Vulkan renderer, which Yuna draws with when asked ([ADR-0208](adr/0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md)): draws the scene's render lists into images, a group whose layers show through one another apart and then joined once, copies the clients' pixels it is handed, and reads frames back ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)); level 2 of the map, with `unsafe` code | `ash`, `yuna-colour`, `yuna-scene`, `yuna-types`, drm-fourcc, rustc-hash; `glslangValidator` to build |
+| `yuna-scene` | the retained scene, fed from each frame ([ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)): nodes changed by batches, refused whole; views that latch recycled render lists and find their damage per entry and per buffer age; occlusion, ordered groups and the release of buffers in two steps; the lock, captures' filters, a capture's copy of its output and views rooted at a window; groups faded or rounded as one picture ([ADR-0217](adr/0217-a-group-faded-or-rounded-one-picture-an-image-only-where-its-layers-overlap.md)); snapshots of windows, within bounds, and live previews ([ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md), [ADR-0188](adr/0188-the-scenes-contract-recycled-lists-two-releases-refusal-and-its-bounds.md), [ADR-0193](adr/0193-the-scene-as-built-a-groups-box-clips-ordered-groups-draw-by-place-lists-name-their-scene.md), [ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md), [ADR-0202](adr/0202-snapshots-and-previews-as-built-a-frozen-copy-walked-as-its-window-yunas-own-bounds.md)) | `yuna-types`, `yuna-colour`, rustc-hash |
+| `yuna-render` | the Vulkan renderer, which alone draws ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)): draws the scene's render lists into images, a group whose layers show through one another apart and then joined once, copies the clients' pixels it is handed, and reads frames back ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)); level 2 of the map, with `unsafe` code | `ash`, `yuna-colour`, `yuna-scene`, `yuna-types`, drm-fourcc, rustc-hash; `glslangValidator` to build |
 | `yuna-surfaces` | the queue of commits and the surfaces' store, not yet wired ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md) to [ADR-0167](adr/0167-the-content-update-graph-where-the-text-is-silent-drops-and-merges.md)) | `yuna-types`, rustc-hash |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
 | `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-types`, and the crates below |
@@ -115,7 +115,7 @@ One Cargo workspace; its crates live in `crates/`.
   dependency is accepted.
 - `yuna` uses Yuna's fork of Smithay at a pinned revision
   ([ADR-0112](adr/0112-smithay-pinned-patched-in-a-public-fork-left-at-stage-2.md), its
-  [patches](smithay-patches.md)), with only its `wayland_frontend`, `desktop` and `renderer_gl`
+  [patches](smithay-patches.md)), with only its `wayland_frontend` and `desktop`
   features. Beside it, named directly though Smithay depends on them too: wayland-server, calloop,
   the server side of wayland-protocols and wayland-protocols-wlr, xkbcommon, drm-fourcc, and rustix
   for the system calls; rustc-hash for its maps of ids; x11rb for the X11 window manager; zbus's
@@ -395,8 +395,8 @@ step; in short:
   shows them.
 - **How it fails.** A drawing the renderer fails is logged, once every
   `FAILED_DRAWINGS_LOG_PERIOD` at most; its presentation feedback is discarded and the captures
-  waiting on it fail. A client's buffer that fails to draw is left out of the frame by Smithay's
-  renderer, which logs it.
+  waiting on it fail. A client's buffer that fails to draw is left out of the frame by the
+  renderer, and Yuna logs it.
 
 ### The scene, fed and checked
 
@@ -654,7 +654,7 @@ logical size. Drawn at a rectangle the layout put on the physical grid, its wind
 one buffer pixel to one physical pixel. A client that draws at an integer buffer scale is scaled
 when drawn ([debt](debt.md)).
 
-X11 windows are drawn by an element of Yuna's own
+Where an X11 window is drawn is worked out by a module of Yuna's own
 ([`render/x11_surface.rs`](../crates/yuna/src/render/x11_surface.rs),
 [ADR-0124](adr/0124-x11-windows-across-outputs-of-different-scales.md)). Xwayland draws every
 window of its seat at one scale, *XWayland's scale* S: the largest of the seat's outputs when it
@@ -1382,8 +1382,7 @@ and each test file's documentation says what the file covers.
   channel. A failure says how far each class moved, so that a change made on purpose, such as a
   new blending, can be told from a regression. Yuna draws no cursor and no border. An X11 window
   is captured below XWayland's scale (the area filter) and at it (copied); not above it, and not
-  its menus. Smithay's GLES
-  renderer, which Yuna no longer has, drew twelve of the fourteen images.
+  its menus. Smithay's GLES renderer, which Yuna no longer has, drew twelve of the fourteen images.
 
 To add a test:
 
@@ -1640,8 +1639,8 @@ beside another of the script's, after reading the machine's load for 3 s:
   every thread of Yuna's process, llvmpipe's included, from each thread's `schedstat`. Every
   run reads the shaders of a shader cache the whole parity run shares: LLVM compiles the same
   shaders differently from start to start, and about one run in ten then drew 20 % faster with
-  40 % less of the processor. On the processor, `full-4k`'s figures are judged on the processor
-  tier's own budget ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)).
+  40 % less of the processor. On the processor, the longest of `full-4k`'s runs is held to the
+  processor tier's own budget too ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)).
 - **Starts** ([`start.rs`](../crates/yuna-bench/src/parity/start.rs)): `start-1080p` (1920 ×
   1080 at 60 Hz) and `start-4k` (the seats' default, 3840 × 2160 at 240 Hz and scale 1.5). `yuna
   mcp` starts alone in the run's namespaces, on the real clock, *cold*: a new home, so an empty
@@ -1677,8 +1676,8 @@ above `ln(1 + T)`, otherwise more pairs, a batch at a time, up to a cap, then *i
 which never passes. Frames take 10 pairs at least and 30 at most; starts 20 and 60. `T` is each
 figure's `relative` in the thresholds file, twice the widest standard deviation of `ln(head /
 base)` the tree against itself gave, so that the self control passes on its least pairs; the
-classes are the file's too, `full-4k`'s and the longest starts' budgets: the head's longest quiet run
-is held to them.
+classes are the file's too, with budgets for the longest of the head's starts and of its whole 4K
+frames.
 
 **Disturbed runs.** The machine is read each second of each run (`machine.rs`). A run is
 *disturbed* when the other programs used more than ADR-0115's limits, 2 cores or 10 % of the

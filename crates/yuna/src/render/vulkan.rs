@@ -47,7 +47,7 @@ pub(crate) fn open(device: &Device) -> Result<Renderer, Error> {
             .find(|device| device.id == DeviceId::Processor)
             .ok_or_else(|| {
                 Error::Renderer(
-                    "no Vulkan device on the processor: is Mesa's lavapipe installed, and does \
+                    "no Vulkan 1.3 device on the processor: is Mesa's lavapipe installed, and does \
                      VK_DRIVER_FILES, if set, name it?"
                         .to_owned(),
                 )

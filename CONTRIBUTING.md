@@ -136,7 +136,7 @@ documentation gives its options, `--gpu` among them:
 nix develop -c cargo build --release -p yuna --example motion_time
 nix develop -c target/release/examples/motion_time --output 1920x1080@240,1
 # The budget's run, the GPU's Vulkan driver from the shell's Mesa:
-nix develop -c bash -c 'target/release/examples/motion_time --gpu --output 3840x2160@240,1.5 \
+nix develop -c bash -c 'VK_DRIVER_FILES=$YUNA_VULKAN_DRIVERS target/release/examples/motion_time --gpu --output 3840x2160@240,1.5 \
   --client-vulkan "$(dirname "$YUNA_LAVAPIPE_ICD")/radeon_icd.x86_64.json"'
 ```
 
@@ -650,7 +650,9 @@ home. The owner's decisions:
   `backend_egl`, `renderer_gl`, `backend_session_libseat` and `backend_libinput` features with the
   system libraries they link.
 - 2026-11-12, for the headless compositor (M1.4): Smithay's `wayland_frontend`, `desktop` and
-  `renderer_gl` features; `tracing`, and `tracing-subscriber` with its `fmt` and `std` features
+  `renderer_gl` features, the last gone since Vulkan alone draws
+  ([ADR-0233](docs/adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)); `tracing`,
+  and `tracing-subscriber` with its `fmt` and `std` features
   alone; `wayland-client` and the client side of `wayland-protocols`, for tests only; in the
   shell, Mesa, libglvnd, libxkbcommon, xkeyboard-config, a font, and the applications the tests
   run (ADR-0122); the action `actions/cache`, for SlimeEngine's binary.

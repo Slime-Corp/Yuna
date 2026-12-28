@@ -19,9 +19,10 @@ Terms Yuna uses in a sense of its own, or that a newcomer may not know.
   and used once, by a window of the seat it was asked on.
 - **Agent's output**: a virtual output given to one agent, never shown unless the owner asks, drawn
   at full rate ([ADR-0138](adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)).
-- **Area filter**: how Yuna draws an X11 window on an output below XWayland's scale: each
-  physical pixel the average of the X11 pixels it covers, weighted by how much of each, in a
-  texture shader of Yuna's ([ADR-0124](adr/0124-x11-windows-across-outputs-of-different-scales.md)).
+- **Area filter**: how Yuna draws a window smaller than its buffer, such as an X11 window on an output
+  below XWayland's scale: each physical pixel the average of the buffer's pixels it covers, weighted by
+  how much of each ([ADR-0124](adr/0124-x11-windows-across-outputs-of-different-scales.md),
+  [ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)).
 - **As shipped**: a rival run with its own defaults in the rivals' bench, beside *equal work*
   ([ADR-0075](adr/0075-the-rivals-measured-headless-now-on-a-real-display-at-stage-2s-exit.md)).
 - **Asked size**: the size a window's client is told in a configure, in whole logical units; 0 on

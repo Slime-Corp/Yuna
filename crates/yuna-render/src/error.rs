@@ -9,6 +9,8 @@ use ash::vk;
 pub enum RenderError {
     /// No Vulkan loader, `libvulkan.so.1`, or one that cannot be loaded: why.
     NoLoader(String),
+    /// Vulkan's loader found no driver it can use.
+    NoDriver,
     /// The validation layer was asked for and is not installed.
     NoValidation,
     /// The device cannot draw for Yuna: what it lacks.
@@ -58,6 +60,7 @@ impl RenderError {
     /// `result`, met at `step`.
     pub(crate) fn at(step: &'static str) -> impl Fn(vk::Result) -> RenderError {
         move |result| match result {
+            vk::Result::ERROR_INCOMPATIBLE_DRIVER => RenderError::NoDriver,
             vk::Result::ERROR_DEVICE_LOST => RenderError::DeviceLost,
             vk::Result::ERROR_OUT_OF_HOST_MEMORY
             | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
@@ -75,6 +78,11 @@ impl fmt::Display for RenderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RenderError::NoLoader(why) => write!(f, "cannot load Vulkan (libvulkan.so.1): {why}"),
+            RenderError::NoDriver => write!(
+                f,
+                "no Vulkan driver: Yuna draws with Vulkan 1.3, on a GPU or on the processor through \
+                 Mesa's lavapipe; is one installed, and does VK_DRIVER_FILES, if set, name it?"
+            ),
             RenderError::NoValidation => {
                 write!(f, "Vulkan's validation layer is not installed")
             }
