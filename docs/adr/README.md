@@ -3,6 +3,9 @@
 An ADR records one decision: its context, the decision, the alternatives rejected and the
 consequences. Once accepted, only its status changes.
 
+**No ADR is added after those of M2.9 and M2.12c**: a decision goes on its topic's page of rules
+([the documents](../plan/README.md#the-documents)). What follows is how these were written.
+
 - A decision changed, even in part, is a new ADR that supersedes the old one and states the whole
   rule then in force on its topic: its status is `Accepted; supersedes NNNN`, the old one's
   `Superseded by NNNN`. One ADR is read for a topic, never a chain of amendments.

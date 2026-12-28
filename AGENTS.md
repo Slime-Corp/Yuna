@@ -18,6 +18,8 @@ understand it from the repository alone. Documentation is part of every delivera
 ## Read before working
 
 - `docs/PLAN.md`, its *Current* section and the current milestone: what to do now.
+- `docs/plan/`: its README gives the order of the milestones to come; the milestone's own file, if it
+  has one. Where one changes what an ADR says, the file is right.
 - When planning, or when the task touches a decision: `docs/ROADMAP.md` (direction, stages, the
   quality bar), `docs/ARCHITECTURE.md`, `docs/adr/`, and `docs/survey.md`, the facts
   behind the decisions.
@@ -29,7 +31,8 @@ You remember nothing from earlier sessions. What is not written in these files i
 - Work on the current milestone of `docs/PLAN.md`, or on what the owner asks. A request that changes
   the plan is written into the PLAN.
 - Do not start later stages, nor prepare abstractions for them.
-- When experience contradicts the roadmap, propose a change; once accepted, record it in an ADR.
+- When experience contradicts the roadmap, propose a change; once accepted, record it
+  in the PLAN or the ROADMAP.
 
 ## Commands
 
@@ -64,7 +67,7 @@ Never here:
   touches are checked; their evidence, and what stays unverified, is recorded.
 - `docs/PLAN.md` gives the new status.
 - Every document the change affects is updated and reread as a newcomer would.
-- Every decision a newcomer would question is an ADR.
+- Every decision a newcomer would question is on its topic's page of rules, with what was refused.
 
 Never report as working what was not verified. Say exactly what was not, and why. Never weaken a
 check to make it pass (a skipped test, a raised budget, a silenced lint) without the owner's go.
@@ -126,8 +129,9 @@ check to make it pass (a skipped test, a raised budget, a silenced lint) without
 - Each fact has one home; other documents link to it:
   - the code's documentation: contracts, limits, figures;
   - `docs/ARCHITECTURE.md`: flows across parts;
-  - ADRs: why a decision was taken, what was rejected; only their status changes later; a
-    decision changed, even in part, is a new ADR that supersedes it and states it whole;
+  - `docs/rules/<topic>.md`: what holds today on a topic, and what was refused; the milestone that
+    touches a topic writes its page. The ADRs are an archive: none is added after those of M2.9 and
+    M2.12c ([why](docs/plan/README.md#the-documents));
   - `docs/survey.md`: facts of the field, with their sources and dates;
   - `docs/PLAN.md`: status; `docs/debt.md`: known debt;
   - `changelog.d/`: a fragment per change users see, gathered into `CHANGELOG.md` at a release.
@@ -142,9 +146,10 @@ check to make it pass (a skipped test, a raised budget, a silenced lint) without
 
 ## When to stop and ask
 
-Before a decision no ADR covers, a new dependency, a request against the roadmap or an ADR, a plan
-that turns out wrong, or deleting or rewriting a large part of the code. Give the options, their
-trade-offs in plain terms and a recommendation for the long term, one decision at a time.
+Before a decision that no page of rules nor ADR covers, a new dependency, a request against the
+roadmap or an ADR, a plan that turns out wrong, or deleting or rewriting a large part of the code.
+Give the options, their trade-offs in plain terms and a recommendation for the long term, one
+decision at a time.
 
 ## Reporting
 
