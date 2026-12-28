@@ -13,7 +13,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   a driver written round Yuna replaced by `yuna msg`. It is SlimeEngine's `MethodYuna`, in `scripts/compositor-input.py`,
   the only driver code that serves Yuna alone; it waits for SlimeEngine's milestone D1 to be merged, then its pin of Yuna
   rises. uwui's `measure.py` moves from sway to Yuna when its measures are taken again on the new machine, at its N1.
-- **Next: [M2.10](plan/m2.10-captures-and-the-gpus-loss.md)**, captures off the loop, on the owner's go.
+- **Under way: [M2.10](plan/m2.10-captures-and-the-gpus-loss.md)**, captures off the loop, in a session of its own, on the
+  owner's go of 2026-12-28. What the rivals changed there lately is in the
+  [survey](survey.md#field-watch-of-2026-12-28), *The rivals*.
 - **Waiting for the owner**: M2.8b's frame on the laptop ([owner runs](owner-runs.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
