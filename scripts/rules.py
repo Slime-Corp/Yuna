@@ -91,9 +91,11 @@ def pages(root):
 
 
 def from_root(root, path):
-    """`path` as a page writes it, from the repository's root, however it was given: `./` before it, or whole."""
-    path = os.path.normpath(path)
-    return os.path.relpath(path, root) if os.path.isabs(path) else path
+    """`path` as a page writes it, from the repository's root, wherever and however it was given; one that is nothing
+    of the repository from here is taken from the root."""
+    root, here = root.resolve(), Path(path).resolve()
+    whole = here if here.exists() and here.is_relative_to(root) else (root / path).resolve()
+    return os.path.relpath(whole, root)
 
 
 def concerning(root, asked):
@@ -103,7 +105,7 @@ def concerning(root, asked):
     for page in pages(root):
         for path in concerned(page.read_text(encoding="utf-8")):
             path = path.rstrip("/")
-            if any(f"{one}/".startswith(f"{path}/") or f"{path}/".startswith(f"{one}/") for one in asked):
+            if any(f"{one}/".startswith(f"{path}/") or f"{path}/".startswith(f"{one}/") or one == "." for one in asked):
                 found.append(page.relative_to(root).as_posix())
                 break
     return found

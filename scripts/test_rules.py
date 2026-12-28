@@ -3,6 +3,7 @@
     python3 -I -m unittest discover -s scripts -p 'test_*.py'
 """
 
+import contextlib
 import importlib.util
 import tempfile
 import unittest
@@ -55,6 +56,14 @@ class Pages(unittest.TestCase):
             ]:
                 pages = [f"docs/rules/{name}.md" for name in found]
                 self.assertEqual(rules.concerning(root, [asked]), pages, asked)
+            (root / "crates/a/src").mkdir(parents=True)
+            (root / "crates/a/src/lib.rs").touch()
+            (root / "link").symlink_to(root / "crates/a")
+            with contextlib.chdir(root / "crates/a"):
+                self.assertEqual(rules.concerning(root, ["src/lib.rs"]), ["docs/rules/a.md"])
+                self.assertEqual(len(rules.concerning(root, ["../.."])), 2)
+            with contextlib.chdir(root):
+                self.assertEqual(rules.concerning(root, ["link/src/lib.rs"]), ["docs/rules/a.md"])
 
 
 if __name__ == "__main__":
