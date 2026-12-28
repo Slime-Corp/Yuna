@@ -1489,7 +1489,7 @@ impl Accessibility {
                             }
                             _ => None,
                         };
-                        // Ready, and not to be done yet: found so again by the next walks.
+                        // Ready, and not to be done yet: found so again by the next walk.
                         if let Some(element) = ready
                             && may_act
                             && outcome.aimed.is_none()

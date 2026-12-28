@@ -104,6 +104,10 @@ fn an_element_is_acted_on_once_two_walks_found_it_ready_at_one_place() {
     assert_eq!(look(&mut aiming, &moved, Some(1)), None);
     assert!(missing(&aiming).contains("moved"), "{aiming:?}");
     let element = look(&mut aiming, &moved, Some(1)).expect("found twice at one place");
+    // Its action held back by another, it is confirmed at the next look, as soon as may be.
+    assert!(aiming.to_confirm());
+    assert!(missing(&aiming).contains("another action"), "{aiming:?}");
+    assert_eq!(look(&mut aiming, &moved, Some(1)), Some(element.clone()));
     assert_eq!(element.output, OutputId(1));
     assert_eq!(element.centre, (170.0, 120.0));
     assert_eq!(

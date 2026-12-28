@@ -70,7 +70,8 @@ impl Aiming {
 
     /// Looks at what `walk`, whole, found: `matches`, the nodes whose name holds the one asked;
     /// `window_at` gives the window that takes the pointer at a place of an output. Gives the
-    /// element once it is ready, else none: to walk again.
+    /// element once it is ready, else none: to walk again. An action that cannot be done yet, another
+    /// being under way, walks again as soon as may be, and has the element at the next.
     pub(super) fn look(
         &mut self,
         walk: &Walk,
@@ -83,7 +84,11 @@ impl Aiming {
             .the_one(walk, matches)
             .and_then(|found| self.ready(walk, found, outputs, window_at));
         match found {
-            Ok(element) if last.as_ref() == Some(&element) => return Some(element),
+            Ok(element) if last.as_ref() == Some(&element) => {
+                self.missing = "it was ready, but another action was under way".to_owned();
+                self.seen = Some(element.clone());
+                return Some(element);
+            }
             Ok(element) => {
                 self.missing = "it moved or changed between two looks".to_owned();
                 self.seen = Some(element);
