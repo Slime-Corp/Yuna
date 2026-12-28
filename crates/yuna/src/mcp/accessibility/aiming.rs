@@ -5,7 +5,8 @@
 //! **Which element.** The one that bears exactly the name asked, never one whose name only holds
 //! it: while a window loads, `Delete all` may be there before `Delete`. Among several, those its
 //! program shows; then those that can take the focus, since a button's label, or a field's, often
-//! bears its name. While several are left, nothing is done.
+//! bears its name. While several are left, nothing is done; nor while a tree was not read whole,
+//! which may hold another.
 //!
 //! **Ready**, looked at after each walk: its program shows it and, for a press, has it enabled; its
 //! rectangle is known; its centre is on its output, where its own window, or a popup of it, takes
@@ -20,7 +21,7 @@ use serde_json::{Value, json};
 use yuna_types::{OutputId, WindowId};
 
 use super::names;
-use super::reader::{AppWalk, Walk};
+use super::reader::{AppWalk, MAX_MATCHES, Walk};
 use super::{Match, app_status, clipped, no_rect_reason};
 use crate::compositor::OutputDescription;
 use crate::events::cut;
@@ -104,6 +105,20 @@ impl Aiming {
             .collect();
         if named.is_empty() {
             return Err(none_found(walk, matches));
+        }
+        // The one found may not be the only one.
+        let unread = trees_unread(walk);
+        if !unread.is_empty() {
+            return Err(format!(
+                "another element may be so named in what was not read{unread}. Give the window or \
+                 the pid of the program meant, if it is another one, or x and y"
+            ));
+        }
+        if walk.has_more() {
+            return Err(format!(
+                "more than {MAX_MATCHES} elements are so named. Give the role or the pid that \
+                 tells it apart, or x and y"
+            ));
         }
         let with_state = |among: &[&'a Match<'b>], state: &str| -> Vec<&'a Match<'b>> {
             let has = |found: &&Match<'_>| has_state(walk, found, state);
@@ -224,21 +239,26 @@ fn has_state(walk: &Walk, found: &Match<'_>, state: &str) -> bool {
         .is_some_and(|words| names::state_names(words).contains(&state))
 }
 
-/// Why no element bears the name: those whose name holds it, `near`; else what was walked.
+/// Why no element bears the name: the first whose name holds it, `near`, else what was walked;
+/// and the trees that may hold it, not read whole.
 fn none_found(walk: &Walk, near: &[Match<'_>]) -> String {
-    if !near.is_empty() {
-        let near: Vec<&Match<'_>> = near.iter().collect();
-        return format!(
-            "none has exactly this name; those whose name holds it: {}",
+    let near: Vec<&Match<'_>> = near.iter().collect();
+    let said = if near.is_empty() {
+        let nodes: usize = walk.apps.iter().map(|app| app.nodes.len()).sum();
+        let programs = walk.apps.len();
+        format!("none was found among the {nodes} nodes of {programs} programs")
+    } else {
+        format!(
+            "none has exactly this name; the first whose name holds it: {}",
             listed(walk, &near)
-        );
-    }
-    let nodes: usize = walk.apps.iter().map(|app| app.nodes.len()).sum();
-    let mut said = format!(
-        "none was found among the {nodes} nodes of {} programs",
-        walk.apps.len()
-    );
-    // A tree not read whole may hold it.
+        )
+    };
+    said + &trees_unread(walk)
+}
+
+/// Which programs' trees were not read whole, and why; empty when all were.
+fn trees_unread(walk: &Walk) -> String {
+    let mut said = String::new();
     let partly = |app: &&AppWalk| app_status(app) != "complete";
     for app in walk.apps.iter().filter(partly).take(MAX_NAMED) {
         let pid = app.app.pid.map_or("?".to_owned(), |pid| pid.to_string());

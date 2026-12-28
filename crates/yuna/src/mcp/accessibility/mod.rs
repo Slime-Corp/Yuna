@@ -855,6 +855,7 @@ impl Accessibility {
             pid,
             filter: Filter {
                 name: call.name,
+                whole_name: aiming.is_some(),
                 role: call.role,
                 states: call.states,
             },

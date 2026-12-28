@@ -3,9 +3,9 @@
 
 use yuna_types::Rect;
 
-use super::super::reader::{Filter, Node, Room};
+use super::super::reader::{Filter, Node};
 use super::super::tests::{app, chromiums_window};
-use super::super::{MAX_NODES, MAX_TEXT, NoRect};
+use super::super::{MAX_TEXT, NoRect};
 use super::*;
 use crate::compositor::WindowDescription;
 
@@ -42,25 +42,42 @@ fn words(states: &[&str]) -> Vec<u32> {
 /// The element `aiming` has ready once a walk found `buttons`, all in window 1 of a 1280 × 720 output,
 /// `under` being the window that takes the pointer everywhere.
 fn look(aiming: &mut Aiming, buttons: &[Button], under: Option<u64>) -> Option<ReadyElement> {
+    look_when(aiming, buttons, under, |_| {})
+}
+
+/// As [`look`], the walk's application as `change` makes it.
+fn look_when(
+    aiming: &mut Aiming,
+    buttons: &[Button],
+    under: Option<u64>,
+    change: impl Fn(&mut AppWalk),
+) -> Option<ReadyElement> {
     let (windows, outputs, _) = chromiums_window();
-    let mut walk = Walk::new(vec![(app(), Room::Open)], Filter::default(), MAX_NODES);
-    let mut matches = Vec::new();
-    for button in buttons {
+    let role = names::ROLES.iter().position(|role| *role == "button");
+    let node = |button: &Button| {
         let mut node = Node::default();
-        node.role = names::ROLES
-            .iter()
-            .position(|role| *role == "button")
-            .and_then(|role| u32::try_from(role).ok());
+        node.role = role.and_then(|role| u32::try_from(role).ok());
         node.name = Some(clipped(button.name));
         node.states = Some(words(button.states));
-        walk.apps[0].nodes.push(node);
-        matches.push(Match {
+        node
+    };
+    let filter = Filter {
+        name: aiming.name.clone(),
+        whole_name: true,
+        ..Filter::default()
+    };
+    let mut walk = Walk::ended(app(), filter, buttons.iter().map(node).collect());
+    change(&mut walk.apps[0]);
+    let matches: Vec<Match<'_>> = buttons
+        .iter()
+        .enumerate()
+        .map(|(node, button)| Match {
             app: 0,
-            node: walk.apps[0].nodes.len() - 1,
+            node,
             window: Some(&windows[0] as &WindowDescription),
             rect: button.rect.clone(),
-        });
-    }
+        })
+        .collect();
     aiming.look(&walk, &matches, &outputs, |_, _| under.map(WindowId))
 }
 
@@ -166,6 +183,50 @@ fn elements_the_call_does_not_tell_apart_are_told() {
     look(&mut aiming, &many, Some(1));
     let said = missing(&aiming);
     assert!(said.contains("22 more"), "{said}");
+}
+
+/// A tree read in part may hold another element of that name, or the one missing: nothing is done,
+/// and the program is told; once the tree is read whole, the element is acted on.
+#[test]
+fn nothing_is_done_while_a_tree_was_not_read_whole() {
+    let one = [button("Save", 100.0)];
+    let parts: [(&str, fn(&mut AppWalk)); 4] = [
+        ("cut at max_nodes", |app| app.cut = true),
+        ("no answer within", |app| app.timed_out = true),
+        ("failed: gone", |app| app.failed = Some("gone".to_owned())),
+        ("not answering", |app| app.not_answering = Some(3)),
+    ];
+    for (why, part) in parts {
+        let mut aiming = click("Save");
+        for _ in 0..3 {
+            assert_eq!(look_when(&mut aiming, &one, Some(1), part), None);
+        }
+        let said = missing(&aiming);
+        assert!(said.contains(why), "{said}");
+        assert!(said.contains("Give the window or the pid"), "{said}");
+        look(&mut aiming, &one, Some(1));
+        assert!(look(&mut aiming, &one, Some(1)).is_some());
+
+        let mut aiming = click("Save");
+        look_when(&mut aiming, &[button("Save as", 100.0)], Some(1), part);
+        let said = missing(&aiming);
+        assert!(said.contains("Save as") && said.contains(why), "{said}");
+    }
+}
+
+/// More elements of that name than a walk keeps: those it left out are not known.
+#[test]
+fn nothing_is_done_when_more_bear_the_name_than_a_walk_keeps() {
+    let mut aiming = click("OK");
+    let mut many = vec![button("OK", 100.0); MAX_MATCHES + 1];
+    for hidden in &mut many[1..] {
+        hidden.states = &["enabled"];
+    }
+    for _ in 0..2 {
+        assert_eq!(look(&mut aiming, &many, Some(1)), None);
+    }
+    let said = missing(&aiming);
+    assert!(said.contains("more than 256 elements"), "{said}");
 }
 
 /// What an element lacks is said, and it is waited for until it has it.

@@ -163,6 +163,7 @@ fn a_walk_finds_a_button_by_name_and_its_windows_extents() {
 
     let filter = Filter {
         name: Some("message DIALOG".to_owned()),
+        whole_name: false,
         role: Some("button".to_owned()),
         states: vec!["enabled".to_owned()],
     };
@@ -194,6 +195,7 @@ fn a_walk_finds_a_button_by_name_and_its_windows_extents() {
     // A state it lacks keeps it out.
     let filter = Filter {
         name: Some("dialog".to_owned()),
+        whole_name: false,
         role: None,
         states: vec!["focused".to_owned()],
     };
@@ -646,4 +648,42 @@ fn a_nodes_extents_are_given_refused_or_unanswered() {
         (button.extents, button.extents_refused.clone()),
         (None, None)
     );
+}
+
+/// A whole name asked: those that only hold it never take the room of those that bear it, however
+/// many come before; a few of them are kept, to be told. A name longer than a walk keeps is found.
+#[test]
+fn a_whole_name_is_found_past_any_number_of_near_misses() {
+    let long: &'static str = Box::leak("n".repeat(2 * super::super::MAX_TEXT).into_boxed_str());
+    let near = MAX_MATCHES + 50;
+    let children: Vec<(&'static str, &'static str)> = (0..near + 3)
+        .map(|n| (BUS, &*Box::leak(format!("/c{n}").into_boxed_str())))
+        .collect();
+    let mut tree = HashMap::new();
+    tree.insert("/root", fake(&children, 75, "demo"));
+    for (_, path) in &children[..near] {
+        tree.insert(*path, fake(&[], 43, "Save as"));
+    }
+    tree.insert(children[near].1, fake(&[], 43, "Save"));
+    tree.insert(children[near + 1].1, fake(&[], 43, "Save"));
+    tree.insert(children[near + 2].1, fake(&[], 43, long));
+    let found = |name: &str| {
+        let filter = Filter {
+            name: Some(name.to_owned()),
+            whole_name: true,
+            ..Filter::default()
+        };
+        let mut walk = Walk::new(vec![(app(), Room::Open)], filter, 1000);
+        run(&mut walk, &tree);
+        assert!(!walk.has_more());
+        let names = walk
+            .matches()
+            .into_iter()
+            .map(|(app, node)| walk.apps[app].nodes[node].name.clone().expect("a name"));
+        names.collect::<Vec<String>>()
+    };
+    let saves = found("Save");
+    assert_eq!(saves.len(), MAX_NEAR + 2);
+    assert_eq!(saves[MAX_NEAR..], ["Save", "Save"]);
+    assert_eq!(found(long).len(), 1);
 }

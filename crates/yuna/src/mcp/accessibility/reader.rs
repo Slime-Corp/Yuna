@@ -91,23 +91,49 @@ pub(super) enum Query {
 pub(super) struct Filter {
     /// A part of the name, compared lowercased.
     pub name: Option<String>,
+    /// Whether the name must be `name` itself, as a walk keeps it ([`clipped`]). Those that only
+    /// hold it are near misses: a few are kept, to be told ([`MAX_NEAR`]).
+    pub whole_name: bool,
     /// A role, by AT-SPI's name.
     pub role: Option<String>,
     /// States the node must all have, by AT-SPI's names.
     pub states: Vec<String>,
 }
 
+/// What a node's role and name are to a filter, its states not yet known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    /// It may match.
+    Matches,
+    /// Its name holds the one asked, and is not it.
+    Near,
+    Other,
+}
+
 impl Filter {
-    /// Whether a node of `role` and `name` may match, its states not yet known.
-    fn passes(&self, role: Option<u32>, name: Option<&str>) -> bool {
+    /// What a node of `role` and `name` is to it.
+    fn fit(&self, role: Option<u32>, name: Option<&str>) -> Fit {
         let role_passes = self
             .role
             .as_ref()
             .is_none_or(|wanted| role.is_some_and(|role| names::role_name(role) == *wanted));
-        let name_passes = self.name.as_ref().is_none_or(|part| {
-            name.is_some_and(|name| name.to_lowercase().contains(&part.to_lowercase()))
-        });
-        role_passes && name_passes
+        if !role_passes {
+            return Fit::Other;
+        }
+        let Some(asked) = &self.name else {
+            return Fit::Matches;
+        };
+        let Some(name) = name else {
+            return Fit::Other;
+        };
+        if self.whole_name && name == clipped(asked) {
+            return Fit::Matches;
+        }
+        match name.to_lowercase().contains(&asked.to_lowercase()) {
+            true if self.whole_name => Fit::Near,
+            true => Fit::Matches,
+            false => Fit::Other,
+        }
     }
 
     /// Whether `states` hold every state the filter asks.
@@ -190,10 +216,15 @@ pub(super) struct Walk {
     /// Nodes that passed the filter's role and name: past [`MAX_MATCHES`], they are counted
     /// and not asked more.
     candidates: usize,
+    /// Its near misses: past [`MAX_NEAR`], they are not asked more.
+    near: usize,
 }
 
 /// How many nodes a walk asks the states, description and extents of, and gives.
 pub(super) const MAX_MATCHES: usize = 256;
+
+/// How many near misses of a whole name it keeps beside them: they never take a match's room.
+pub(super) const MAX_NEAR: usize = 8;
 
 impl Walk {
     /// A walk of `apps` for `filter`, visiting `budget` nodes at most, each application asked as
@@ -204,6 +235,7 @@ impl Walk {
             filter,
             budget,
             candidates: 0,
+            near: 0,
         };
         for (app, room) in apps {
             let mut app_walk = AppWalk {
@@ -233,6 +265,18 @@ impl Walk {
             }
             walk.apps.push(app_walk);
         }
+        walk
+    }
+
+    /// A walk for `filter` that read `nodes`, all `app` has.
+    #[cfg(test)]
+    pub(super) fn ended(app: App, filter: Filter, nodes: Vec<Node>) -> Walk {
+        let mut walk = Walk::new(vec![(app, Room::Open)], filter, 0);
+        let matches =
+            |node: &&Node| walk.filter.fit(node.role, node.name.as_deref()) == Fit::Matches;
+        walk.candidates = nodes.iter().filter(matches).count();
+        walk.apps[0].cut = false;
+        walk.apps[0].nodes = nodes;
         walk
     }
 
@@ -456,13 +500,20 @@ impl Walk {
         if entry.first_replies_left > 0 {
             return;
         }
-        let passes = self.filter.passes(entry.role, entry.name.as_deref());
-        if passes {
-            self.candidates += 1;
-        }
+        let kept = match self.filter.fit(entry.role, entry.name.as_deref()) {
+            Fit::Matches => {
+                self.candidates += 1;
+                self.candidates <= MAX_MATCHES
+            }
+            Fit::Near => {
+                self.near += 1;
+                self.near <= MAX_NEAR
+            }
+            Fit::Other => false,
+        };
         let app_walk = &mut self.apps[app];
         let entry = &mut app_walk.nodes[node];
-        entry.candidate = passes && self.candidates <= MAX_MATCHES;
+        entry.candidate = kept;
         let window_node = entry.depth == 1;
         let document = entry.role == Some(names::DOCUMENT_WEB);
         let parent = entry.parent;
@@ -481,8 +532,8 @@ impl Walk {
         }
     }
 
-    /// The nodes that match the filter, states included, by application and node: in each
-    /// application, in the order the walk found them.
+    /// The nodes that match the filter, states included, and its near misses, by application and
+    /// node: in each application, in the order the walk found them.
     pub(super) fn matches(&self) -> Vec<(usize, usize)> {
         let mut found = Vec::new();
         for (app_index, app) in self.apps.iter().enumerate() {
