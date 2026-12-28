@@ -78,7 +78,7 @@ struct Replaced {
     selection: Selection,
     /// It was replaced again since: they are told what it is at the round's end.
     again: bool,
-    /// The client that made the last of these changes, told of it at once.
+    /// Once replaced again, the client that made the last change, if one did: it was told at once.
     told: Option<ClientId>,
 }
 
@@ -456,9 +456,9 @@ impl State {
 
     /// Gives `seat`'s `selection` to `owner`, or to none: the client whose source it replaces is
     /// told it is cancelled, and the client with the focus and the data-control clients are told
-    /// the new one, at once the first time in a round, then at its end. `by`, the client that asked
-    /// it, is told at once each time: it takes its next request's answer, `wl_display.sync`'s too, as
-    /// saying that it knows what its copy did. Those it is told in excess fill its own buffer alone.
+    /// the new one, at once the first time in a round, then at its end. `by`, the client
+    /// that asked it, is told at once each time: once its next request is answered,
+    /// `wl_display.sync` too, it counts on knowing what its copy did. This fills no buffer but its own.
     /// False when nothing changes, and no one is told anything: the same source set again, or an
     /// empty selection cleared.
     fn replace_selection(

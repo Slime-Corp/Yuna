@@ -907,6 +907,45 @@ fn a_client_knows_its_own_copies_before_its_next_request_is_answered() {
     settle_and_rest(&mut compositor);
 }
 
+/// Two clients each copy twice in one round: both, and a third that only reads, are left with the
+/// last copy of all, not each with its own; the third is told twice.
+#[test]
+fn clients_that_copy_in_one_round_are_all_left_with_the_last_copy() {
+    let mut compositor = manual_compositor();
+    let mut program = SelectionClient::connect(&mut compositor);
+    let mut manager = SelectionClient::connect_data_control(&mut compositor);
+    let mut reader = SelectionClient::connect_data_control(&mut compositor);
+    let start = compositor.now();
+    open_with_focus(&mut compositor, &mut program, RED, boundary(start, 1));
+    reader.roundtrip(&mut compositor);
+    let before = reader.state.events.len();
+    for copy in ["program/1", "program/2"] {
+        program.set_clipboard(&[copy], program.enter_serial());
+    }
+    for copy in ["manager/1", "manager/2"] {
+        manager.control_set_clipboard(&[copy]);
+    }
+    program.client.send();
+    manager.client.send();
+    compositor
+        .dispatch(Some(Duration::ZERO))
+        .expect("the compositor dispatches");
+    let left_with = [&mut program, &mut manager, &mut reader].map(|client| {
+        client.read_events();
+        match client.state.events.last() {
+            Some(Clipboard(Some(offer)) | ControlClipboard(Some(offer))) => {
+                client.state.offers[*offer].mime_types.clone()
+            }
+            other => panic!("a clipboard was expected, not {other:?}"),
+        }
+    });
+    assert!(left_with[0][0].ends_with("/2"), "{left_with:?}");
+    assert_eq!(left_with[0], left_with[2]);
+    assert_eq!(left_with[1], left_with[2]);
+    assert_eq!(reader.state.events.len() - before, 2);
+    settle_and_rest(&mut compositor);
+}
+
 /// The client with the keyboard copies without naming an action: its copy counts as answering the
 /// seat's last, and one left behind does not undo it in answer to its older click.
 #[test]
