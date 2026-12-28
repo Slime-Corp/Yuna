@@ -12,7 +12,7 @@ use yuna_render::{Frame, FrameWaiter, RenderError};
 
 use crate::Error;
 use crate::flights::MOST_FRAMES_OUT;
-use crate::tasks::{Task, TaskThread, spawn};
+use crate::tasks::{Joined, Task, TaskThread, spawn};
 
 /// How long the task waits for the GPU before it looks whether it is asked to stop: ten looks a
 /// second at most, while a frame is being drawn alone.
@@ -21,6 +21,9 @@ const SLICE: Duration = Duration::from_millis(100);
 /// The frames being drawn, watched on a thread of its own, which sleeps while there is none.
 pub(crate) struct FrameWatch {
     shared: Arc<Shared>,
+    /// What the task waits with, held here too: it keeps the device open, and the last to let it go
+    /// unloads its driver, which only the loop's thread may do.
+    waiter: Arc<FrameWaiter>,
     /// None once stopped.
     thread: Option<TaskThread>,
 }
@@ -72,11 +75,14 @@ impl FrameWatch {
             asked: Mutex::default(),
             changed: Condvar::new(),
         });
-        let task = Arc::clone(&shared);
-        let thread = spawn(Task::GpuWatch, move || watch(&task, &waiter, bound, &done))
+        let waiter = Arc::new(waiter);
+        let task = (Arc::clone(&shared), Arc::clone(&waiter));
+        let work = move || watch(&task.0, &task.1, bound, &done);
+        let thread = spawn(Task::GpuWatch, work)
             .map_err(|e| Error::Renderer(format!("no thread to wait for the GPU on: {e}")))?;
         Ok(FrameWatch {
             shared,
+            waiter,
             thread: Some(thread),
         })
     }
@@ -102,13 +108,24 @@ impl FrameWatch {
     }
 }
 
+impl FrameWatch {
+    /// Waits for the task, asked to stop, until `deadline`. Left past it, the task may end while the
+    /// process exits, whose exit handlers run the driver's code: the device is then never closed, so
+    /// that the task does not unload it under them.
+    fn leave_by(&mut self, deadline: Instant) {
+        if let Some(thread) = self.thread.take()
+            && thread.join_by(deadline) == Joined::Detached
+        {
+            std::mem::forget(Arc::clone(&self.waiter));
+        }
+    }
+}
+
 impl Drop for FrameWatch {
     fn drop(&mut self) {
         self.shared.lock().stop = true;
         self.shared.changed.notify_one();
-        if let Some(thread) = self.thread.take() {
-            thread.join_by(Instant::now() + Task::GpuWatch.join_bound());
-        }
+        self.leave_by(Instant::now() + Task::GpuWatch.join_bound());
     }
 }
 
@@ -200,6 +217,42 @@ mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     use super::*;
+
+    fn a_watch() -> FrameWatch {
+        let renderer = crate::render::vulkan::open(&crate::Device::Software).expect("a renderer");
+        let (done, _source) = calloop::ping::make_ping().expect("a ping");
+        FrameWatch::start(renderer.waiter(), Duration::from_secs(1), done).expect("a task")
+    }
+
+    /// The task never closes the device, which unloads its driver: joined, it has let go of it
+    /// before; left, the device stays open.
+    #[test]
+    fn the_task_never_closes_the_device() {
+        let watch = a_watch();
+        let device = Arc::downgrade(&watch.waiter);
+        drop(watch);
+        assert_eq!(device.strong_count(), 0, "closed with the watch");
+
+        let mut watch = a_watch();
+        let device = Arc::downgrade(&watch.waiter);
+        let shared = Arc::clone(&watch.shared);
+        // Held, the task cannot see that it is asked to stop.
+        let mut asked = shared.lock();
+        asked.stop = true;
+        watch.leave_by(Instant::now());
+        drop(asked);
+        drop(watch);
+        let end = Instant::now() + Duration::from_secs(10);
+        while !shared.lock().ended && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(shared.lock().ended);
+        // Its clone goes just after it said so.
+        while device.strong_count() > 1 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(device.strong_count(), 1, "left open");
+    }
 
     /// A task that panics is known to have ended: the loop leaves no frame to it.
     #[test]

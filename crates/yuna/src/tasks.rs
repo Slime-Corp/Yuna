@@ -55,8 +55,9 @@
 //!   - Inbox: the frames given to the GPU, a list under a `Mutex` neither side waits under,
 //!     bounded by the frames out: one an output, and those of outputs gone, 32 in all. It
 //!     answers by a ping, which wakes the loop to ask the renderer which frames are done.
-//!   - Stop: asked when the compositor drops, then joined within its bound; past it, left.
-//!     It keeps the device open itself, so that the renderer may go before it.
+//!   - Stop: asked when the compositor drops, then joined within its bound; past it, left, and the
+//!     device with it, never closed: closing it unloads its driver, whose code the process's exit
+//!     may be running. It keeps the device open itself, so that the renderer may go before it.
 //!   - Failure: contained. The loop, woken, waits for the frame in flight, and for each one itself
 //!     from then on.
 //!   - Class: normal. Clock: none. On the manual clock the loop waits for each frame in its place,
