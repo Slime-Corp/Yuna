@@ -6538,10 +6538,13 @@ fn the_bound_of_yunas_own_group_holds_its_programs() {
     let scope = group.parent().expect("the seat's own group");
     let held = fs::read_to_string(scope.join("memory.max")).expect("a bound");
     assert_eq!(held.trim(), bound.to_string());
+    let lesser = &quiet["memory"]["bound_mb"];
+    assert_eq!(lesser, &json!(200), "what holds it, not what was asked");
 
     let hold = "x=$(head -c 400000000 /dev/zero | tr '\\0' a); sleep 1000";
     let greedy = start_bound(&mut yuna, hold, Some(4096));
     let ended = ended_program(&mut yuna, &greedy["id"]);
+    assert_eq!(ended["memory"]["bound_reached"], json!(true), "{ended}");
     assert_eq!(ended["signal"], json!(9), "{ended}");
     let listed = yuna.call("spawn", json!({"action": "list", "seat": SEAT}));
     let quiet = &listed["json"]["programs"][0];

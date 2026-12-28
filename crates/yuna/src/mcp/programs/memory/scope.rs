@@ -5,8 +5,8 @@
 //! scope to divide (`Delegate`), in the slice Yuna itself is in, so that what bounds that slice
 //! bounds the programs too. The groups Yuna is in below its slice, a service's or a scope's, do not
 //! hold it: the least memory they and the slice allow is written on the scope (`MemoryMax`), so
-//! that a program is never let past it. Yuna and its programs may then take that much each, where
-//! their group held them together. The scope ends with its last process, whatever became of Yuna.
+//! that a seat's programs are never let past it together. Yuna's own group and each seat's scope
+//! may then take that much each, where the group held them all. The scope ends with its last process, whatever became of Yuna.
 //!
 //! This waits, once for each seat's init, as the init's own start does: 8 to 22 ms where systemd
 //! answers, [`ANSWER_BOUND`] at most. Every failure is a reason, for which the caller holds the
@@ -34,9 +34,17 @@ const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 /// Where the kernel shows the control groups.
 const GROUPS: &str = "/sys/fs/cgroup";
 
-/// The folder of a new scope that holds `first` and `init`, a seat's first process and its init,
-/// the same one in tree mode; or why there is none.
-pub(super) fn ask(first: i32, init: i32) -> Result<PathBuf, String> {
+/// The scope a seat was given.
+#[derive(Debug)]
+pub(in crate::mcp::programs) struct Scope {
+    pub(super) folder: PathBuf,
+    /// The most memory its processes may take together, in bytes, where Yuna's own group is bound.
+    pub(super) bound: Option<u64>,
+}
+
+/// A new scope that holds `first` and `init`, a seat's first process and its init, the same one in
+/// tree mode; or why there is none.
+pub(super) fn ask(first: i32, init: i32) -> Result<Scope, String> {
     let bus = users_bus().ok_or("no session bus of the user's")?;
     let own_group = own_group("self").ok_or("this Yuna is in no group of the unified tree")?;
     let name = format!("yuna-seat-{first}.scope");
@@ -55,7 +63,8 @@ pub(super) fn ask(first: i32, init: i32) -> Result<PathBuf, String> {
             group.display()
         ));
     }
-    Ok(Path::new(GROUPS).join(group.strip_prefix("/").unwrap_or(&group)))
+    let folder = Path::new(GROUPS).join(group.strip_prefix("/").unwrap_or(&group));
+    Ok(Scope { folder, bound })
 }
 
 fn own_group_of(pid: i32) -> Option<PathBuf> {

@@ -9,6 +9,8 @@
 //!   together, what they share included, without swap; past the bound it ends them all, and them
 //!   alone, by SIGKILL. The seat's init and the program's guardian are outside, so that the end is
 //!   told as any other.
+//!   Where Yuna itself runs in a group that is bound, the seat's group has that bound too, which its
+//!   programs share: a program's own is never more, and one ended for either is told so.
 //! - **By a limit on each of its processes** otherwise (`RLIMIT_DATA`): one that asks for more is
 //!   refused, and most programs then end. Several processes may together pass the bound, and
 //!   memory that they share is not counted.
@@ -19,6 +21,8 @@
 //! polled: whether a bound was reached is read when the program ends.
 
 mod scope;
+
+use scope::Scope;
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -55,7 +59,8 @@ pub struct ProgramMemory {
     pub bound_mb: Option<u32>,
     /// None without a bound.
     pub held_by: Option<HeldBy>,
-    /// Whether it reached its bound, and was ended for it; none where nothing tells.
+    /// Whether it was ended for its bound, or for the one its seat's programs share; none where
+    /// nothing tells.
     pub bound_reached: Option<bool>,
 }
 
@@ -130,8 +135,8 @@ fn bytes(mb: u32) -> u64 {
 pub(super) enum SeatGroup {
     #[default]
     NotAsked,
-    /// Its folder, which Yuna divides.
-    Given(PathBuf),
+    /// The scope, whose folder Yuna divides.
+    Given(Scope),
     /// None to have: each process is held alone.
     Refused,
 }
@@ -153,10 +158,14 @@ impl SeatGroup {
         if matches!(self, SeatGroup::NotAsked) {
             *self = SeatGroup::ask(seat, init);
         }
-        let SeatGroup::Given(folder) = self else {
+        let SeatGroup::Given(scope) = self else {
             return Hold::EachProcess { bound_mb };
         };
-        match program_group(folder, id, bound_mb) {
+        let shared_mb = scope
+            .bound
+            .map(|bound| u32::try_from(bound >> 20).unwrap_or(u32::MAX));
+        let bound_mb = shared_mb.map_or(bound_mb, |shared| bound_mb.min(shared));
+        match program_group(&scope.folder, id, bound_mb) {
             Ok(processes) => Hold::Group {
                 bound_mb,
                 processes,
@@ -175,18 +184,19 @@ impl SeatGroup {
     /// Asks for `seat`'s group, and makes it ready to be divided.
     fn ask(seat: SeatId, init: &Seat) -> SeatGroup {
         let asked = Instant::now();
-        let given = scope::ask(init.first_pid(), init.init_pid()).and_then(|folder| {
-            let divided = divide(&folder);
-            divided.map_err(|error| format!("{} cannot be divided: {error}", folder.display()))?;
-            Ok(folder)
+        let given = scope::ask(init.first_pid(), init.init_pid()).and_then(|scope| {
+            let folder = scope.folder.display();
+            divide(&scope.folder)
+                .map_err(|error| format!("{folder} cannot be divided: {error}"))?;
+            Ok(scope)
         });
         match given {
-            Ok(folder) => {
+            Ok(scope) => {
                 tracing::info!(
-                    seat = seat.0, group = %folder.display(), took = ?asked.elapsed(),
+                    seat = seat.0, group = %scope.folder.display(), bound = ?scope.bound, took = ?asked.elapsed(),
                     "a seat's programs are each held in a control group"
                 );
-                SeatGroup::Given(folder)
+                SeatGroup::Given(scope)
             }
             Err(reason) => {
                 tracing::info!(
@@ -198,29 +208,45 @@ impl SeatGroup {
         }
     }
 
-    /// Whether program `id`'s group reached its bound; none where nothing tells.
+    /// Whether program `id`'s group was ended for its bound, or for the seat's; none where nothing
+    /// tells.
     pub(super) fn bound_reached(&self, id: u64) -> Option<bool> {
-        let SeatGroup::Given(folder) = self else {
+        let SeatGroup::Given(scope) = self else {
             return None;
         };
-        let events = fs::read_to_string(program_folder(folder, id).join("memory.events")).ok()?;
-        reached_in(&events)
+        let own = program_folder(&scope.folder, id).join("memory.events");
+        // The seat's own alone: `memory.events` counts its programs' too.
+        let seats = fs::read_to_string(scope.folder.join("memory.events.local"));
+        reached_in(&fs::read_to_string(own).ok()?, &seats.unwrap_or_default())
     }
 
     /// Removes program `id`'s group, if it has one, its whole tree ended.
     pub(super) fn remove(&self, id: u64) {
-        if let SeatGroup::Given(folder) = self {
+        if let SeatGroup::Given(scope) = self {
             // One that a process left by a killed guardian still holds goes with the seat's.
-            let _ = fs::remove_dir(program_folder(folder, id));
+            let _ = fs::remove_dir(program_folder(&scope.folder, id));
         }
     }
 }
 
-/// Whether a group's `memory.events` say that its own bound was reached with nothing to reclaim:
-/// `oom`, where `oom_kill` also counts what a shortage of the whole machine ended.
-fn reached_in(events: &str) -> Option<bool> {
-    let count = events.lines().find_map(|line| line.strip_prefix("oom "))?;
-    count.trim().parse::<u64>().ok().map(|count| count > 0)
+/// Whether a program was ended for a bound on its memory, by the `memory.events` of its group,
+/// `own`, and those of its seat's: its bound was reached with nothing to reclaim (`oom`); or the
+/// seat's was, and the kernel chose this program (`oom_kill`), which a shortage of the whole
+/// machine counts too.
+fn reached_in(own: &str, seats: &str) -> Option<bool> {
+    let count = |events: &str, name: &str| {
+        let counted = |line: &str| {
+            line.strip_prefix(name)?
+                .strip_prefix(' ')?
+                .trim()
+                .parse()
+                .ok()
+        };
+        events.lines().find_map(counted)
+    };
+    let reached: u64 = count(own, "oom")?;
+    let killed = count(own, "oom_kill").unwrap_or(0) > 0;
+    Some(reached > 0 || (killed && count(seats, "oom").unwrap_or(0) > 0))
 }
 
 /// Makes `folder`, a seat's group, ready to hold a group for each program: a group with processes
@@ -285,18 +311,20 @@ mod tests {
     }
 
     #[test]
-    fn a_groups_own_bound_reached_is_told_from_the_machines_shortage() {
+    fn a_bound_reached_is_told_from_the_machines_shortage() {
         let events = |oom, killed| {
             format!("low 0\nhigh 0\nmax 12\noom {oom}\noom_kill {killed}\noom_group_kill 0\n")
         };
-        assert_eq!(reached_in(&events(1, 3)), Some(true));
-        assert_eq!(
-            reached_in(&events(0, 1)),
-            Some(false),
-            "the whole machine's"
-        );
-        assert_eq!(reached_in(&events(0, 0)), Some(false));
-        assert_eq!(reached_in(""), None);
-        assert_eq!(reached_in("oom many\n"), None);
+        let own = |oom, killed| reached_in(&events(oom, killed), &events(0, 0));
+        assert_eq!(own(1, 3), Some(true));
+        assert_eq!(own(0, 1), Some(false), "the whole machine's");
+        assert_eq!(own(0, 0), Some(false));
+        // The bound its seat's programs share.
+        let shared = events(1, 0);
+        assert_eq!(reached_in(&events(0, 2), &shared), Some(true));
+        assert_eq!(reached_in(&events(0, 0), &shared), Some(false), "another's");
+        assert_eq!(reached_in(&events(0, 1), ""), Some(false));
+        assert_eq!(reached_in("", &shared), None);
+        assert_eq!(reached_in("oom many\n", &shared), None);
     }
 }
