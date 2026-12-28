@@ -570,6 +570,12 @@ fn bounds_refuse_the_call_that_passes_them_alone() {
     world.call(2, "capture", json!({"seat": second}));
     world.call(3, "capture", json!({"seat": second}));
     assert!(world.failure().1.starts_with("2 captures are in flight"));
+    // Those that wait until their picture is still encode nothing: they neither count nor are
+    // refused.
+    let before = world.replies.len();
+    world.call(30, "capture", json!({"seat": first, "still_ms": 100}));
+    assert_eq!(world.replies.len(), before);
+    world.answer(first, 1, false);
     world.answer(first, 0, false);
     world.call(4, "capture", json!({"seat": second}));
     let before = world.replies.len();

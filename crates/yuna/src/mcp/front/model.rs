@@ -128,7 +128,7 @@ pub(super) struct Model {
     session: Session,
     client_log: ClientLog,
     tool_names: Vec<String>,
-    /// The most captures in flight at once, every seat's.
+    /// The most captures in flight at once, every seat's, those that wait for stillness aside.
     max_captures: usize,
     /// The seats whose Yuna runs, by handle, the closing ones included: [`MAX_SEATS`] at most.
     seats: BTreeMap<u64, Seat>,
@@ -149,7 +149,8 @@ pub(super) struct Model {
 }
 
 impl Model {
-    /// A front with no seat, that lets `max_captures` captures be in flight at once.
+    /// A front with no seat, that lets `max_captures` captures be in flight at once, those that
+    /// wait for stillness aside.
     pub(super) fn new(max_captures: usize) -> Model {
         let tool_names = tools::definitions()
             .as_array()
@@ -292,6 +293,9 @@ impl Model {
             );
             return self.fail(call, reason);
         }
+        // A capture that waits for its picture to be still encodes nothing meanwhile, up to a minute:
+        // its seat's Yuna, which has one capture at a time, bounds it.
+        let encodes = name == "capture" && arguments.get("still_ms").is_none_or(Value::is_null);
         let seat = match name {
             "seat" => {
                 match tools::arguments(arguments) {
@@ -319,7 +323,7 @@ impl Model {
             Err(reason) => return self.fail(call, reason),
         };
         let mut call = InFlight { seat, ..call };
-        if name == "capture" {
+        if encodes {
             let in_flight = self.count(|other| other.kind == Kind::Capture);
             if in_flight >= self.max_captures {
                 let reason = format!(
