@@ -919,6 +919,10 @@ Yuna's code were not traced, but where one is named.
   the slowest runner seen, past the job's 40-minute timeout. How to keep a move's push inside it is
   put to the owner before the first move. Paid before the baseline's first move: M2.2 made none; the
   next foreseen is M2.9 (Vulkan the default).
+- The soak reads `Pss_Anon` alone: on a machine short of memory, the kernel moves the idle Yunas to
+  swap, the figure falls to nothing and the soak passes without having seen anything, as on
+  2026-12-28 beside builds. Until it adds `SwapPss`, a soak whose memory falls is made again on a quiet
+  machine. Paid when the timed tier is next changed.
 - The parity script's timed tier has no control for a frame's CPU time, the GPU tier's memory or the
   soak; inside `agent-headless` the other programs' GPU load cannot be read, so a timed case on the GPU
   is void unless asked by hand. With Vulkan, a small frame takes 45 µs to draw, and its time varies by a
