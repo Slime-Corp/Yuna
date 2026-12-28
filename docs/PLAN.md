@@ -22,8 +22,8 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 - **M2.7c** and **M2.8a** to **M2.8c** done on 2026-12-24 (ADR-0202 to ADR-0208), **M2.8d** on
   2026-12-25 (ADR-0210), **M2.8d2** to **M2.8f**, **M2.12a**, **M2.12b** and **M2.14** the same day
   (ADR-0211, 0217, 0219 to 0221, 0226, 0227, 0229). Waiting for the owner: M2.8b's frame on the
-  laptop ([owner runs](owner-runs.md)). **M2.8g** done on 2026-12-27, then
-  #39 (ADR-0232); **M2.9** on 2026-12-28 (ADR-0233, 0236). Under way: **M2.12c**. Next: **M2.20** ([order](plan/README.md)).
+  laptop ([owner runs](owner-runs.md)). **M2.8g** done on 2026-12-27, then #39 (ADR-0232); **M2.9**
+  (ADR-0233, 0236) and **M2.12c** (ADR-0234) on 2026-12-28. Next: **M2.20** ([order](plan/README.md)).
 - **A design session on Yuna's uses** was held on 2026-12-25, building nothing: its facts are in the
   [survey](survey.md#the-uses-of-a-desktop-read-on-2026-12-25). Decided: the parts and repositories
   (ADR-0212); colour
@@ -127,14 +127,14 @@ milestone that replaces its module. A new dependency is put to the owner at its 
   hang of another device, an owner's run. *Done when* a capturing agent loses no frame against
   Stage 1's 6 % and a capture fails retryably on a loss.
 - M2.11, uwui hosted, moved to Stage 2c ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
-- **M2.12 Seats and input**, designed on 2026-12-25 (ADR-0222 to ADR-0229): six milestones, after
-  M2.14, on the owner's go; a and b may run together, the others follow.
+- **M2.12 Seats and input**, designed on 2026-12-25 (ADR-0222 to ADR-0229): six milestones, in
+  order, each on the owner's go.
   - **M2.12a The front.** Done: `yuna mcp` starts a Yuna
     for each seat (ADR-0227). *Done when* ten agents' Yunas meet their budgets.
   - **M2.12b The net.** Done: WLCS's `main`, patched (ADR-0229); today's behaviours as tests; the
     input's fuzz target, which M2.12d points at `yuna-seat`.
-  - **M2.12c One seat per Yuna.** Several seats leave the core. *Done when* each test removed is
-    listed.
+  - **M2.12c One seat per Yuna.** Done: several seats left the core; ADR-0234 lists the eight tests
+    removed.
   - **M2.12d The rules, beside.** `yuna-seat` and `yuna-input`, compared with Smithay's seat; first,
     an input's origin ([#36](https://github.com/HoneySlatt/Yuna/issues/36)). *Done when* no test
     finds a difference outside a written list.
@@ -172,7 +172,7 @@ milestone that replaces its module. A new dependency is put to the owner at its 
 | Stage | Goal | Status |
 |---|---|---|
 | [1](history.md#stage-1--the-headless-core--01) | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.9, M2.12a, M2.12b, M2.14, M2.18a to M2.18d done |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.9, M2.12a to M2.12c, M2.14, M2.18a to M2.18d done |
 | 2b, 2c | A desktop to log in to; the features | After 2a's gate |
 
 ## Ideas
