@@ -51,14 +51,17 @@ pub fn definitions() -> Value {
     let own = "; configure: the output's own by default";
     let watch_ms = json!({ "type": "integer", "minimum": 0, "maximum": MAX_WAIT.as_millis() as u64,
         "description": format!("how long the answer waits at most for what the call changes to be \
-            still, {} by default; 0 answers at once, without changed", WATCH.as_millis()) });
+            still, from {}, {} by default; 0 answers at once, without changed",
+            QUIET.as_millis(), WATCH.as_millis()) });
     let changed = format!(
-        "It is given once nothing was drawn again for {} ms, so that changed says \
-        what the call changed: windows_opened and windows_closed, whether the focus moved and \
+        "It is given once nothing was drawn again for {quiet} ms, and changed says what changed \
+        meanwhile: windows_opened and windows_closed, whether the focus moved and \
         keyboard_window, the window it is on, and regions, what was drawn again, in the outputs' \
-        logical units; anything false says that nothing changed, still false that it was still \
-        changing at watch_ms. On a manual clock it is given at once, without changed.",
-        QUIET.as_millis()
+        logical units; still false says that it was still changing at watch_ms; anything false, \
+        that nothing changed in the first {quiet} ms: a program slower to answer is waited for \
+        with windows, events or accessibility. On a manual clock it is given at once, without \
+        changed.",
+        quiet = QUIET.as_millis()
     );
     json!([
         {
@@ -81,7 +84,9 @@ pub fn definitions() -> Value {
                 those lists then name that Yuna alone. \
                 A seat, as create and list give it, names its containment from its first \
                 program on, while its programs' init runs: namespace or tree, as spawn's \
-                programs say; null before."),
+                programs say; null before. yuna_socket is its IPC socket: a script calls these \
+                same tools on it with yuna msg call, YUNA_SOCKET set to that path, without \
+                seat; yuna msg --help says how."),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -527,7 +532,7 @@ pub fn definitions() -> Value {
                 × units_per_pixel, and gives a capture id: pointer takes it, with x and y in \
                 that image's pixels. still_ms waits first until what it captures was not drawn \
                 again for that long, wait_ms at most, then captures it all the same, and still \
-                says which it was. One capture of a seat at a time, and in all one more than \
+                says which it was. One capture of a seat at a time, and in all, those that wait for stillness aside, one more than \
                 the machine encodes at once: past them, or while every encoder runs, a capture \
                 is refused until one is answered. It comes once the clock reaches the boundary \
                 its frame is presented at: on a manual clock, advance it.",
@@ -578,11 +583,13 @@ pub fn definitions() -> Value {
                 pixels at the logical size; with capture, they are pixels of that capture's \
                 image, which Yuna maps to its output. press, release, click and scroll move \
                 first when x and y are given. A press or a click aimed at a capture is refused \
-                once what its image shows there was drawn again: capture again, or, to press \
-                where the pointer already is, leave x and y out. Instead of x and y, name or \
+                once what its image shows there may have been drawn again: capture again; in a \
+                window that draws itself whole all the time, as some do while a caret blinks, \
+                aim by name, or by the place the refusal gives. Instead of x and y, name or \
                 role aims at the centre of an element of a program started with accessibility: \
                 true: the only one shown that has exactly this name and this role, or, among \
-                several, the only one that can take the focus. The call then \
+                several, the only one that can take the focus; none while a program's tree \
+                could not be read whole, unless window or pid leaves that program out. The call then \
                 waits until it is there, enabled for a press or a click, still, and under no \
                 other window, wait_ms at most; else it fails, does nothing, and says what was \
                 missing or which elements to choose between. The result tells the element. What \

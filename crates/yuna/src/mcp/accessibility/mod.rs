@@ -380,6 +380,8 @@ pub(super) struct Aimed {
     pub seat: SeatId,
     pub action: PointerCall,
     pub element: ReadyElement,
+    /// When its call came.
+    pub asked: Instant,
 }
 
 /// A call of `accessibility` answered: its request, the revision it speaks, the bytes it
@@ -405,6 +407,8 @@ struct TreeCall {
     /// The action to do on the element found; none for a call that reads the trees.
     aiming: Option<Aiming>,
     max_nodes: usize,
+    /// When it came.
+    asked: Instant,
     /// When a wait ends; none without one.
     wait_until: Option<Instant>,
     /// Its walk under way.
@@ -846,6 +850,7 @@ impl Accessibility {
         }
         let key = self.next_call;
         self.next_call += 1;
+        let asked = Instant::now();
         self.calls.push(TreeCall {
             key,
             asker: asker.clone(),
@@ -861,7 +866,8 @@ impl Accessibility {
             },
             aiming,
             max_nodes,
-            wait_until: (!wait.is_zero()).then(|| Instant::now() + wait),
+            asked,
+            wait_until: (!wait.is_zero()).then(|| asked + wait),
             walk: None,
             last_end: None,
             last_found: None,
@@ -1592,6 +1598,7 @@ impl Accessibility {
             seat: call.seat,
             action: aiming.action,
             element,
+            asked: call.asked,
         });
     }
 

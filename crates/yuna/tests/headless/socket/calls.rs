@@ -1,6 +1,13 @@
 //! The tools' calls through the IPC socket: a script does on an agent's seat what the agent does
 //! through MCP, with the same tools, and nowhere else.
 
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::protocol::wl_data_device::WlDataDevice;
+use wayland_client::protocol::wl_data_device_manager::WlDataDeviceManager;
+use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
+
 use super::*;
 
 /// The names of MCP's tools.
@@ -228,4 +235,68 @@ fn a_program_a_script_starts_ends_with_yuna() {
         "{:?}",
         left()
     );
+}
+
+/// A program that may start drags: it has a data device, whose events it ignores.
+struct MayDrag;
+
+impl Dispatch<WlRegistry, GlobalListContents> for MayDrag {
+    fn event(
+        _: &mut MayDrag,
+        _: &WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<MayDrag>,
+    ) {
+    }
+}
+delegate_noop!(MayDrag: ignore WlSeat);
+delegate_noop!(MayDrag: ignore WlDataDevice);
+delegate_noop!(MayDrag: WlDataDeviceManager);
+
+/// A `release` that waits for a drag holds back the calls that come after it, those of the other
+/// scripts too: the pointer that they move holds the button no more.
+#[test]
+fn a_call_waits_for_another_scripts_release_that_waits() {
+    let yuna = Yuna::start("call-release", &["--output", "640x480@60,1"], &[]);
+    let (mut client, _) = open_window(&yuna, (300, 300));
+    let (globals, queue) =
+        registry_queue_init::<MayDrag>(client.connection()).expect("the globals");
+    let qh = queue.handle();
+    let seat: WlSeat = globals.bind(&qh, 1..=5, ()).expect("wl_seat");
+    let manager: WlDataDeviceManager = globals.bind(&qh, 1..=3, ()).expect("a manager");
+    let _device = manager.get_data_device(&seat, &qh, ());
+    client.roundtrip_with_process();
+
+    let act = |action: &str, at: u32| {
+        let place = json!({ "action": action, "x": at, "y": at, "watch_ms": 0 });
+        call("pointer", place)
+    };
+    let mut first = Asker::connect(&yuna.socket);
+    let mut second = Asker::connect(&yuna.socket);
+    let pressed = yuna.wait_for("the window under the pointer", || {
+        let there = first.ask(&act("move", 100));
+        there["ok"]["pointer"]["window"].as_u64()
+    });
+    assert_eq!(pressed, 1);
+    let pressed = first.ask(&act("press", 100));
+    assert_eq!(
+        pressed["ok"]["pointer"]["buttons"],
+        json!(["left"]),
+        "{pressed}"
+    );
+    let sent = Instant::now();
+    writeln!(first.writer, "{}", act("release", 120)).expect("sent");
+    // Read by Yuna, which now waits for a drag to start.
+    std::thread::sleep(Duration::from_millis(50));
+    let moved = second.ask(&act("move", 150));
+    assert_eq!(moved["ok"]["pointer"]["buttons"], json!([]), "{moved}");
+    assert!(
+        sent.elapsed() >= Duration::from_millis(200),
+        "it did not wait"
+    );
+    let released = first.reply();
+    assert_eq!(released["ok"]["pointer"]["x"], json!(120.0), "{released}");
+    yuna.stop();
 }

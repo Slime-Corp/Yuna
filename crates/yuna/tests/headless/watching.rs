@@ -333,9 +333,46 @@ fn an_answer_waits_watch_ms_at_most() {
     let (answer, _) = story.act("pointer", get, |_, _, _| {});
     assert_eq!(answer["json"].get("changed"), None);
 
-    let click = story.click(json!({"watch_ms": 50_001}));
-    let (refused, _) = story.act("pointer", click, |_, _, _| {});
-    assert!(failure(&refused).contains("watch_ms is at most 50000"));
+    for watch_ms in [1, 99, 50_001] {
+        let click = story.click(json!({ "watch_ms": watch_ms }));
+        let (refused, _) = story.act("pointer", click, |_, _, _| {});
+        let reason = failure(&refused);
+        assert!(
+            reason.contains("0, to answer at once, or from 100 to 50000"),
+            "{reason}"
+        );
+    }
+}
+
+/// Without `watch_ms`, a program that never stops drawing costs 1 s, not more.
+#[test]
+fn an_answer_waits_a_second_by_default() {
+    let mut story = Story::new(ClockMode::Real);
+    let window = story.window;
+    let click = story.click(json!({"x": 40, "y": 40}));
+    let (answer, took) = story.act("pointer", click, |client, mcp, _| {
+        draw(client, window, (0, 0, 8, 8));
+        client.roundtrip(mcp.server.compositor());
+    });
+    assert_eq!(answer["json"]["changed"]["still"], json!(false), "{answer}");
+    let most = Duration::from_secs(1);
+    assert!((most..most + LATE).contains(&took), "{took:?}");
+}
+
+/// What came just before an action, and was told nobody yet, is not its doing.
+#[test]
+fn an_action_does_not_name_what_came_before_it() {
+    let mut story = Story::new(ClockMode::Real);
+    // Opened between two rounds of the server, whose log does not hold it yet.
+    open_marked(&mut story.client, &mut story.mcp);
+    let tap = json!({"action": "tap", "seat": story.seat, "keys": "a"});
+    let (answer, _) = story.act("keyboard", tap, |_, _, _| {});
+    let changed = &answer["json"]["changed"];
+    assert_eq!(changed["windows_opened"], json!([]), "{answer}");
+    let events = json!({"seat": story.seat, "after": 0, "kinds": ["window_opened"]});
+    let told = story.mcp.call("events", events);
+    let told = told["json"]["events"].as_array().map(Vec::len);
+    assert_eq!(told, Some(2), "yet it is told as an event");
 }
 
 /// On a manual clock nothing is drawn while an answer waits: it comes at once, and a watch asked
@@ -429,6 +466,10 @@ fn a_press_on_a_stale_capture_is_refused() {
         let reason = failure(&refused);
         assert!(reason.contains("drawn again"), "{reason}");
         assert!(reason.contains("\"width\":40"), "{reason}");
+        assert!(
+            reason.contains("x 65, y 65, output 1, without capture"),
+            "{reason}"
+        );
     }
     let after = story.mcp.server.compositor().pointer(SeatId(story.seat));
     assert_eq!(after, drawn, "neither moved nor pressed");
@@ -457,6 +498,10 @@ fn a_press_on_a_stale_capture_is_refused() {
         .mcp
         .call("pointer", aimed(&story, "release", 40, 40, capture));
     assert_eq!(done["isError"], json!(false), "{done}");
+    // What the refusal says to do for a window that draws itself again all the time.
+    let place = story.click(json!({"x": 65, "y": 65, "output": 1}));
+    let done = story.mcp.call("pointer", place);
+    assert_eq!(done["isError"], json!(false), "by its place: {done}");
     let here = story.click(json!({}));
     let done = story.mcp.call("pointer", here);
     assert_eq!(

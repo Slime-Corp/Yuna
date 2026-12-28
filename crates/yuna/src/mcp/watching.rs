@@ -70,6 +70,13 @@ pub(super) fn stillness(
     }
 }
 
+/// What is left of `time` to watch an action that waited for `waited` before it acted: both within
+/// [`MAX_WAIT`]; none when what is left is under [`QUIET`].
+fn time_left(time: Duration, waited: Duration) -> Duration {
+    let left = time.min(MAX_WAIT.saturating_sub(waited));
+    if left < QUIET { Duration::ZERO } else { left }
+}
+
 /// What an action may change, looked at from just before it acts.
 #[derive(Debug)]
 pub(super) struct Watching {
@@ -167,17 +174,19 @@ impl Server {
     }
 
     /// How long an action is watched, asked `watch_ms`: none for 0 and on a manual clock. Refused
-    /// past [`MAX_WAIT`], and asked for on a manual clock.
+    /// past [`MAX_WAIT`], under [`QUIET`], in which nothing can be told still, and asked for on a
+    /// manual clock.
     pub(super) fn watch_time(&self, watch_ms: Option<u64>) -> Result<Option<Duration>, ToolResult> {
         let time = watch_ms.map_or(WATCH, Duration::from_millis);
-        if time > MAX_WAIT {
-            return Err(ToolResult::failed(format!(
-                "watch_ms is at most {}",
-                MAX_WAIT.as_millis()
-            )));
-        }
         if time.is_zero() {
             return Ok(None);
+        }
+        if !(QUIET..=MAX_WAIT).contains(&time) {
+            return Err(ToolResult::failed(format!(
+                "watch_ms is 0, to answer at once, or from {} to {}",
+                QUIET.as_millis(),
+                MAX_WAIT.as_millis()
+            )));
         }
         if self.compositor.clock_mode() == ClockMode::Manual {
             return match watch_ms {
@@ -189,6 +198,15 @@ impl Server {
             };
         }
         Ok(Some(time))
+    }
+
+    /// `watch_ms` as an action asks it that waited for `waited` before it acts: cut so that both
+    /// waits together last [`MAX_WAIT`] at most, which is what a front and a client count on.
+    pub(super) fn watch_ms_left(&self, watch_ms: Option<u64>, waited: Duration) -> Option<u64> {
+        match self.watch_time(watch_ms) {
+            Ok(Some(time)) => Some(time_left(time, waited).as_millis() as u64),
+            _ => watch_ms,
+        }
     }
 
     /// Has the answer to `asker`'s `action` wait until what it changes is still: none, or the
@@ -305,13 +323,16 @@ impl Server {
     }
 
     /// Refuses a press aimed at what a capture shows at its image's point (`x`, `y`), when what
-    /// that pixel shows was drawn again since the capture: `watch` is the look kept on it from its
-    /// frame on.
+    /// that pixel shows was drawn again since the capture, as the look kept on its output from its
+    /// frame on says. `place` is that point on the output: the refusal gives the call that presses
+    /// there all the same, since a window that draws itself whole at each blink of a caret has every
+    /// capture refused.
     pub(super) fn refuse_stale(
         &self,
         capture: u64,
         recent: &super::captures::RecentCapture,
         (x, y): (f64, f64),
+        place: (f64, f64),
     ) -> Result<(), crate::Error> {
         let Some(scale) = self.compositor.output_scale(recent.mapping.output) else {
             return Ok(());
@@ -320,11 +341,16 @@ impl Server {
         let Some(changed) = recent.changes.drawn_again_in(pixel) else {
             return Ok(());
         };
-        let region = tools::region_json(recent.mapping.output, changed, scale);
+        let output = recent.mapping.output;
+        let region = tools::region_json(output, changed, scale);
+        let (at_x, at_y) = place;
         Err(crate::Error::Refused(format!(
-            "what capture {capture} shows at ({x}, {y}) was drawn again since, within {region}: \
-             nothing was pressed. Capture again and aim at the new image; to press where the \
-             pointer already is, leave x and y out"
+            "nothing was pressed: what capture {capture} shows at ({x}, {y}) may have been drawn \
+             again since, as was {region}, in whole or in part. Look at a new capture. If what you \
+             aim at is still there, press it by its name, or by its place, whatever it shows then: \
+             x {at_x}, y {at_y}, output {}, without capture. A window with a blinking caret may \
+             draw itself whole all the time, and refuse every capture's",
+            output.0
         )))
     }
 }
@@ -371,6 +397,16 @@ mod tests {
         );
         assert_eq!(at(950, 1_000), Stillness::NotStill);
         assert_eq!(at(900, 1_000), Stillness::Still);
+    }
+
+    #[test]
+    fn an_action_that_waited_is_watched_for_what_is_left() {
+        let left = |time, waited| time_left(ms(time), ms(waited));
+        assert_eq!(left(1_000, 5_000), ms(1_000));
+        assert_eq!(left(1_000, 49_400), ms(600));
+        assert_eq!(left(50_000, 20_000), ms(30_000));
+        assert_eq!(left(1_000, 49_901), ms(0), "too little to be still in");
+        assert_eq!(left(1_000, 54_000), ms(0));
     }
 
     #[test]

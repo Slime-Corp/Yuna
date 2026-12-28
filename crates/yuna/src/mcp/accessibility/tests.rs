@@ -42,6 +42,7 @@ fn tree_call(key: u64) -> TreeCall {
         filter: Filter::default(),
         aiming: None,
         max_nodes: MAX_NODES,
+        asked: Instant::now(),
         wait_until: None,
         walk: None,
         last_end: None,

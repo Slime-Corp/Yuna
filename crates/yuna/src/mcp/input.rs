@@ -158,9 +158,11 @@ impl Server {
             asker,
             reserved,
             seat,
-            action,
+            mut action,
             element,
+            asked,
         } = aimed;
+        action.watch_ms = self.watch_ms_left(action.watch_ms, asked.elapsed());
         let place = Point {
             x: element.centre.0,
             y: element.centre.1,
@@ -387,7 +389,7 @@ impl Server {
             ))
         })?;
         if aim == Aim::AtWhatItShows {
-            self.refuse_stale(capture, recent, (x, y))?;
+            self.refuse_stale(capture, recent, (x, y), (logical_x, logical_y))?;
         }
         Ok((Some(mapping.output), logical_x, logical_y))
     }
