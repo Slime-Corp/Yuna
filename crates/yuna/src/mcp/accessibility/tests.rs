@@ -22,12 +22,19 @@ use crate::dbus::{Body, INVALID_ARGS, UNKNOWN_METHOD};
 use crate::mcp::protocol::Revision;
 use crate::{Config, ServedSeat};
 
+/// MCP's client asking through request `id`.
+fn asker(id: u64) -> Asker {
+    Asker::Client {
+        id: json!(id),
+        revision: Revision::Modern,
+    }
+}
+
 /// A call with no walk yet, its key `key`, on seat 2, filtering nothing.
 fn tree_call(key: u64) -> TreeCall {
     TreeCall {
         key,
-        id: json!(1),
-        revision: Revision::Modern,
+        asker: asker(1),
         reserved: 0,
         seat: SeatId(2),
         window: None,
@@ -515,7 +522,7 @@ impl Bus {
                 outcome
                     .answers
                     .into_iter()
-                    .map(|answer| answer.result.into_result(answer.revision)),
+                    .map(|answer| answer.result.into_result(Revision::Modern)),
             );
         }
         for program in programs.iter_mut() {
@@ -554,9 +561,9 @@ impl Bus {
             max_nodes: None,
             wait_ms: 0,
         };
-        if let Some(failed) =
-            self.accessibility
-                .call(&json!(1), Revision::Modern, 0, call, &self.compositor)
+        if let Some(failed) = self
+            .accessibility
+            .call(&asker(1), 0, call, &self.compositor)
         {
             return failed.into_result(Revision::Modern);
         }
@@ -1034,9 +1041,7 @@ fn press_call(bus: &mut Bus, id: u64) {
         max_nodes: None,
         wait_ms: 0,
     };
-    let refused = bus
-        .accessibility
-        .call(&json!(id), Revision::Modern, 0, call, &bus.compositor);
+    let refused = bus.accessibility.call(&asker(id), 0, call, &bus.compositor);
     assert!(refused.is_none(), "{refused:?}");
 }
 
@@ -1750,9 +1755,7 @@ fn a_wait_that_ends_mid_walk_answers_the_last_whole_walk() {
         max_nodes: None,
         wait_ms: 1_500,
     };
-    let refused = bus
-        .accessibility
-        .call(&json!(7), Revision::Modern, 0, call, &bus.compositor);
+    let refused = bus.accessibility.call(&asker(7), 0, call, &bus.compositor);
     assert!(refused.is_none(), "{refused:?}");
     // The first walk ends: its node has no window, so the call waits on, its result kept.
     bus.run_until("the first walk ends", &mut [&mut toolkit], |bus, _| {

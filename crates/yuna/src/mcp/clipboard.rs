@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 use yuna_types::SeatId;
 
 use super::Server;
-use super::protocol::Revision;
+use super::asker::Asker;
 use super::tools::{self, ClipboardCall, ClipboardData, MAX_CLIPBOARD_TEXT_BYTES, ToolResult};
 use crate::CLIPBOARD_TIMEOUT;
 use crate::rest::{Source, Wake, insert_source};
@@ -33,8 +33,7 @@ use crate::xwayland::{Selection, TransferEnd};
 #[derive(Debug)]
 pub(super) struct ClipboardRead {
     pub(super) key: u64,
-    pub(super) id: Value,
-    pub(super) revision: Revision,
+    pub(super) asker: Asker,
     /// The bytes reserved for its answer's line ([`tools::clipboard_reservation`]).
     pub(super) reserved: usize,
     pub(super) seat: SeatId,
@@ -75,8 +74,7 @@ impl Server {
     /// `clipboard`: the result now, or none while a `get` waits for its selection's data.
     pub(super) fn clipboard(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         arguments: Map<String, Value>,
     ) -> Option<ToolResult> {
         let call: ClipboardCall = match tools::arguments(arguments) {
@@ -92,7 +90,7 @@ impl Server {
             ClipboardCall::Get {
                 mime, max_bytes, ..
             } => match tools::clipboard_bytes(max_bytes) {
-                Ok(max_bytes) => self.clipboard_get(id, revision, seat, selection, mime, max_bytes),
+                Ok(max_bytes) => self.clipboard_get(asker, seat, selection, mime, max_bytes),
                 Err(reason) => Some(ToolResult::failed(reason)),
             },
             ClipboardCall::Set { text, .. } => {
@@ -122,8 +120,7 @@ impl Server {
     /// while its pipe is read, counted among the waiting calls.
     fn clipboard_get(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         seat: SeatId,
         selection: Selection,
         mime: Option<String>,
@@ -147,7 +144,7 @@ impl Server {
             },
         };
         // Before the source is asked, so that none is asked in vain.
-        let reservation = tools::clipboard_reservation(id, &mime_types, max_bytes);
+        let reservation = tools::clipboard_reservation(asker.id(), &mime_types, max_bytes);
         let reserved = match self.reserve_waiting(reservation) {
             Ok(reserved) => reserved,
             Err(refused) => return Some(refused),
@@ -181,8 +178,7 @@ impl Server {
         self.next_wait += 1;
         self.clipboard_reads.push(ClipboardRead {
             key,
-            id: id.clone(),
-            revision,
+            asker: asker.clone(),
             reserved,
             seat,
             mime_types,
@@ -306,7 +302,7 @@ impl Server {
                 ToolResult::done(tools::clipboard_json(&read.mime_types, Some(&data)))
             }
         };
-        self.answer_waited(read.id, read.revision, read.reserved, result);
+        self.answer_waited(read.asker, read.reserved, result);
     }
 
     /// Takes the clipboard read at `index` out, unanswered, its sources removed.

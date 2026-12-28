@@ -24,8 +24,8 @@ use serde_json::{Map, Value};
 use yuna_types::SeatId;
 
 use super::Server;
+use super::asker::Asker;
 use super::image::{self, Encoded, MAX_IMAGE_SIDE};
-use super::protocol::Revision;
 use super::tools::{self, CaptureCall, CopiedCapture, MAX_WAIT, ToolResult};
 use crate::rest::{Source, Wake, insert_source};
 use crate::tasks::{self, Task};
@@ -53,8 +53,7 @@ pub(super) fn encoder_limit(cores: Option<NonZeroUsize>) -> usize {
 #[derive(Debug)]
 pub(super) struct CaptureWait {
     pub(super) key: u64,
-    pub(super) id: Value,
-    pub(super) revision: Revision,
+    pub(super) asker: Asker,
     /// The bytes reserved for its answer's line ([`tools::capture_reservation`]).
     pub(super) reserved: usize,
     pub(super) seat: SeatId,
@@ -83,8 +82,7 @@ impl Server {
     /// a seat at a time.
     pub(super) fn capture(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         arguments: Map<String, Value>,
     ) -> Option<ToolResult> {
         let call: CaptureCall = match tools::arguments(arguments) {
@@ -118,7 +116,7 @@ impl Server {
             Ok(target) => target,
             Err(reason) => return Some(ToolResult::failed(reason)),
         };
-        let reserved = match self.reserve(tools::capture_reservation(id)) {
+        let reserved = match self.reserve(tools::capture_reservation(asker.id())) {
             Ok(reserved) => reserved,
             Err(refused) => return Some(refused),
         };
@@ -137,8 +135,7 @@ impl Server {
         self.next_wait += 1;
         self.captures.push(CaptureWait {
             key,
-            id: id.clone(),
-            revision,
+            asker: asker.clone(),
             reserved,
             seat,
             ticket,
@@ -305,14 +302,14 @@ impl Server {
                 }
                 Err(why) => ToolResult::failed(why),
             };
-            self.answer_waited(wait.id, wait.revision, wait.reserved, result);
+            self.answer_waited(wait.asker, wait.reserved, result);
         }
     }
 
     /// Answers the capture at `index` with `result`, now.
     fn answer_capture(&mut self, index: usize, result: ToolResult) {
         let capture = self.captures.remove(index);
-        self.answer_waited(capture.id, capture.revision, capture.reserved, result);
+        self.answer_waited(capture.asker, capture.reserved, result);
     }
 
     /// Drops the capture at `index`, unanswered: its frame no longer waited for, or its image

@@ -24,8 +24,8 @@ use serde_json::{Map, Value, json};
 use yuna_types::{OutputId, SeatId};
 
 use super::Server;
+use super::asker::Asker;
 use super::captures::RECENT_CAPTURES;
-use super::protocol::Revision;
 use super::tools::{self, ButtonCall, KeyboardCall, PointerCall, ToolResult};
 use crate::rest::Source;
 use crate::xwayland::HeldPress;
@@ -44,8 +44,7 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(1);
 
 /// A `release` that waits for a drag: its request, and what it releases.
 pub(super) struct HeldRelease {
-    id: Value,
-    revision: Revision,
+    asker: Asker,
     /// The call's number, which its motion and its release both name.
     number: u64,
     seat: SeatId,
@@ -64,8 +63,7 @@ impl Server {
     /// answered by [`Server::finish_release_when_settled`].
     pub(super) fn pointer(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         arguments: Map<String, Value>,
     ) -> Option<ToolResult> {
         let call: PointerCall = match tools::arguments(arguments) {
@@ -129,8 +127,7 @@ impl Server {
         if let (Some(button), Ok(_)) = (releases, &result) {
             let moved = self.last_moves.get(&seat).copied();
             let held = HeldRelease {
-                id: id.clone(),
-                revision,
+                asker: asker.clone(),
                 number,
                 seat,
                 button,
@@ -190,7 +187,7 @@ impl Server {
             }
         }
         let result = self.release(&held);
-        self.queue_tool_reply(held.id, held.revision, result);
+        self.queue_tool_reply(held.asker, result);
     }
 
     /// Releases `held`'s button now.

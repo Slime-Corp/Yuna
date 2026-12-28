@@ -23,18 +23,17 @@ use yuna_types::SeatId;
 
 use super::Server;
 use super::accessibility::{BusFolders, BusState, Outcome};
+use super::asker::Asker;
 use super::programs::{
     self, END_GRACE, KILL_WAIT, LOOK_AGAIN, Programs, SeatBuses, Start, THROTTLE,
 };
-use super::protocol::Revision;
 use super::tools::{self, AccessibilityCall, SpawnCall, ToolResult};
 use crate::rest::{Source, Wake, insert_source};
 
 /// A `spawn start` with accessibility, waiting for its seat's buses.
 #[derive(Debug)]
 pub(super) struct SpawnWait {
-    pub(super) id: Value,
-    revision: Revision,
+    pub(super) asker: Asker,
     /// The bytes reserved for its answer's line ([`tools::spawn_reservation`]).
     pub(super) reserved: usize,
     seat: SeatId,
@@ -45,8 +44,7 @@ impl Server {
     /// `spawn`: the result now, or none when a start waits for its seat's buses.
     pub(super) fn spawn(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         arguments: Map<String, Value>,
     ) -> Option<ToolResult> {
         let call = match tools::arguments(arguments) {
@@ -60,7 +58,7 @@ impl Server {
         } = &call
             && let Ok(seat) = self.agent_seat(*seat)
         {
-            return self.start_accessible(id, revision, seat, call);
+            return self.start_accessible(asker, seat, call);
         }
         Some(self.spawn_now(call))
     }
@@ -69,8 +67,7 @@ impl Server {
     /// else it waits for them, those absent started first.
     fn start_accessible(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         seat: SeatId,
         call: SpawnCall,
     ) -> Option<ToolResult> {
@@ -111,7 +108,7 @@ impl Server {
             )));
         }
         // Refused before a bus starts for it.
-        let reserved = match self.reserve_waiting(tools::spawn_reservation(id)) {
+        let reserved = match self.reserve_waiting(tools::spawn_reservation(asker.id())) {
             Ok(reserved) => reserved,
             Err(refused) => return Some(refused),
         };
@@ -131,8 +128,7 @@ impl Server {
             }
         }
         self.spawn_waits.push(SpawnWait {
-            id: id.clone(),
-            revision,
+            asker: asker.clone(),
             reserved,
             seat,
             start,
@@ -161,7 +157,7 @@ impl Server {
     /// a bus that ended fail.
     pub(super) fn take_accessibility(&mut self, outcome: Outcome) {
         for answer in outcome.answers {
-            self.answer_waited(answer.id, answer.revision, answer.reserved, answer.result);
+            self.answer_waited(answer.asker, answer.reserved, answer.result);
         }
         for seat in outcome.ready {
             let BusState::Ready {
@@ -184,7 +180,7 @@ impl Server {
                 let mut wait = self.spawn_waits.remove(index);
                 wait.start.accessibility = Some(buses.clone());
                 let result = self.start_program(seat, wait.start);
-                self.answer_waited(wait.id, wait.revision, wait.reserved, result);
+                self.answer_waited(wait.asker, wait.reserved, result);
             }
         }
         for (seat, reason) in outcome.ended {
@@ -202,15 +198,14 @@ impl Server {
             }
             let wait = self.spawn_waits.remove(index);
             let result = ToolResult::failed(reason);
-            self.answer_waited(wait.id, wait.revision, wait.reserved, result);
+            self.answer_waited(wait.asker, wait.reserved, result);
         }
     }
 
     /// `accessibility`: a failure now, or none while it walks or waits.
     pub(super) fn accessibility_call(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         arguments: Map<String, Value>,
     ) -> Option<ToolResult> {
         let call: AccessibilityCall = match tools::arguments(arguments) {
@@ -225,12 +220,12 @@ impl Server {
                 "this Yuna starts no program: run `yuna mcp`",
             ));
         }
-        let reserved = match self.reserve_waiting(tools::listing_reservation(id)) {
+        let reserved = match self.reserve_waiting(tools::listing_reservation(asker.id())) {
             Ok(reserved) => reserved,
             Err(refused) => return Some(refused),
         };
         self.accessibility
-            .call(id, revision, reserved, call, &self.compositor)
+            .call(asker, reserved, call, &self.compositor)
     }
 
     /// `spawn`'s list, stop, and start without accessibility: answered now.

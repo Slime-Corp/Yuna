@@ -99,7 +99,7 @@ use serde_json::{Value, json};
 use yuna_process::{End, kill, reap};
 use yuna_types::{OutputId, SeatId, WindowId};
 
-use super::protocol::Revision;
+use super::asker::Asker;
 use super::tools::{AccessibilityCall, MAX_WAIT, TextBudget, ToolResult, text_block_cost};
 use crate::compositor::{Compositor, OutputDescription, WindowDescription, WindowFrame};
 use crate::dbus::{
@@ -367,8 +367,7 @@ pub(super) struct Outcome {
 /// reserved for its answer's line, and its result.
 #[derive(Debug)]
 pub(super) struct Answer {
-    pub id: Value,
-    pub revision: Revision,
+    pub asker: Asker,
     pub reserved: usize,
     pub result: ToolResult,
 }
@@ -377,8 +376,7 @@ pub(super) struct Answer {
 #[derive(Debug)]
 struct TreeCall {
     key: u64,
-    id: Value,
-    revision: Revision,
+    asker: Asker,
     /// The bytes reserved for its answer's line (`tools::listing_reservation`).
     reserved: usize,
     seat: SeatId,
@@ -695,8 +693,7 @@ impl Accessibility {
     /// failure now, or none while it walks or waits.
     pub(super) fn call(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         reserved: usize,
         call: AccessibilityCall,
         compositor: &Compositor,
@@ -785,8 +782,7 @@ impl Accessibility {
         self.next_call += 1;
         self.calls.push(TreeCall {
             key,
-            id: id.clone(),
-            revision,
+            asker: asker.clone(),
             reserved,
             seat,
             window,
@@ -819,7 +815,7 @@ impl Accessibility {
     pub(super) fn cancel(&mut self, id: &Value) {
         let mut index = 0;
         while index < self.calls.len() {
-            if &self.calls[index].id != id {
+            if !self.calls[index].asker.is_request(id) {
                 index += 1;
                 continue;
             }
@@ -893,8 +889,7 @@ impl Accessibility {
             }
             let call = self.calls.remove(index);
             answers.push(Answer {
-                id: call.id.clone(),
-                revision: call.revision,
+                asker: call.asker.clone(),
                 reserved: call.reserved,
                 result: ToolResult::failed(reason),
             });
@@ -1475,8 +1470,7 @@ impl Accessibility {
                         self.handle.remove(token);
                     }
                     outcome.answers.push(Answer {
-                        id: call.id,
-                        revision: call.revision,
+                        asker: call.asker,
                         reserved: call.reserved,
                         result,
                     });

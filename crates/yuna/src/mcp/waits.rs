@@ -41,11 +41,11 @@ use yuna_ipc::Event;
 use yuna_types::{SeatId, WindowId};
 
 use super::Server;
+use super::asker::Asker;
 use super::captures::CaptureStage;
 use super::clipboard::ReadEnd;
 use super::events::{Kind, MAX_EVENTS_PER_REPLY};
 use super::programs::ProgramWakes;
-use super::protocol::Revision;
 use super::tools::{
     self, EventsCall, MAX_PROMISED, MAX_WAIT, MAX_WAITING_CALLS, MAX_WINDOWS_PER_PAGE, RestCall,
     TextBudget, ToolResult, WindowsCall, text_block_cost,
@@ -57,8 +57,7 @@ use crate::rest::{RestCounts, Source, Wake, insert_source};
 #[derive(Debug)]
 pub(super) struct WindowWait {
     key: u64,
-    id: Value,
-    revision: Revision,
+    asker: Asker,
     /// The bytes reserved for its answer's line ([`tools::listing_reservation`]).
     reserved: usize,
     call: WindowsCall,
@@ -69,8 +68,7 @@ pub(super) struct WindowWait {
 #[derive(Debug)]
 pub(super) struct EventWait {
     key: u64,
-    id: Value,
-    revision: Revision,
+    asker: Asker,
     /// The bytes reserved for its answer's line ([`tools::listing_reservation`]).
     reserved: usize,
     seat: SeatId,
@@ -84,8 +82,7 @@ pub(super) struct EventWait {
 #[derive(Debug)]
 pub(super) struct RestWait {
     key: u64,
-    id: Value,
-    revision: Revision,
+    asker: Asker,
     /// The bytes reserved for its answer's line ([`tools::listing_reservation`]).
     reserved: usize,
     seat: Option<SeatId>,
@@ -166,8 +163,7 @@ impl Server {
     /// `windows`: the result now, or none when the call waits.
     pub(super) fn windows(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         arguments: Map<String, Value>,
     ) -> Option<ToolResult> {
         let call: WindowsCall = match tools::arguments(arguments) {
@@ -201,7 +197,7 @@ impl Server {
         if wait.is_zero() || (!page.windows.is_empty() && placed) {
             return Some(ToolResult::done(page.json(&call)));
         }
-        let reserved = match self.reserve_waiting(tools::listing_reservation(id)) {
+        let reserved = match self.reserve_waiting(tools::listing_reservation(asker.id())) {
             Ok(reserved) => reserved,
             Err(refused) => return Some(refused),
         };
@@ -213,8 +209,7 @@ impl Server {
         self.next_wait += 1;
         self.waits.push(WindowWait {
             key,
-            id: id.clone(),
-            revision,
+            asker: asker.clone(),
             reserved,
             call,
             timer,
@@ -243,7 +238,7 @@ impl Server {
             let result =
                 ToolResult::done(page_reply(&self.compositor, &wait.call, &page).json(&wait.call));
             self.compositor.loop_handle().remove(wait.timer);
-            self.answer_waited(wait.id, wait.revision, wait.reserved, result);
+            self.answer_waited(wait.asker, wait.reserved, result);
         }
     }
 
@@ -251,8 +246,7 @@ impl Server {
     /// recorded first, so that a call without `after` waits only for what comes after it.
     pub(super) fn events(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         arguments: Map<String, Value>,
     ) -> Option<ToolResult> {
         let call: EventsCall = match tools::arguments(arguments) {
@@ -296,7 +290,7 @@ impl Server {
         if wait.is_zero() || !reading.events.is_empty() || reading.missed > 0 {
             return Some(ToolResult::done(tools::events_json(&reading, false)));
         }
-        let reserved = match self.reserve_waiting(tools::listing_reservation(id)) {
+        let reserved = match self.reserve_waiting(tools::listing_reservation(asker.id())) {
             Ok(reserved) => reserved,
             Err(refused) => return Some(refused),
         };
@@ -308,8 +302,7 @@ impl Server {
         self.next_wait += 1;
         self.event_waits.push(EventWait {
             key,
-            id: id.clone(),
-            revision,
+            asker: asker.clone(),
             reserved,
             seat,
             after,
@@ -394,7 +387,7 @@ impl Server {
             let result = ToolResult::done(tools::events_json(&reading, false));
             let wait = self.event_waits.remove(index);
             self.compositor.loop_handle().remove(wait.timer);
-            self.answer_waited(wait.id, wait.revision, wait.reserved, result);
+            self.answer_waited(wait.asker, wait.reserved, result);
         }
     }
 
@@ -402,8 +395,7 @@ impl Server {
     /// the call counts until its time is up.
     pub(super) fn rest(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         arguments: Map<String, Value>,
     ) -> Option<ToolResult> {
         let call: RestCall = match tools::arguments(arguments) {
@@ -428,7 +420,7 @@ impl Server {
                 MAX_WAIT.as_millis()
             )));
         }
-        let reserved = match self.reserve_waiting(tools::listing_reservation(id)) {
+        let reserved = match self.reserve_waiting(tools::listing_reservation(asker.id())) {
             Ok(reserved) => reserved,
             Err(refused) => return Some(refused),
         };
@@ -440,8 +432,7 @@ impl Server {
         self.next_wait += 1;
         self.rest_waits.push(RestWait {
             key,
-            id: id.clone(),
-            revision,
+            asker: asker.clone(),
             reserved,
             seat,
             wait_ms,
@@ -506,11 +497,12 @@ impl Server {
         let (calls, reserved) = reservations.fold((0, 0), |(calls, bytes), reserved| {
             (calls + 1, bytes + reserved)
         });
+        let (answers, held) = self.client.held();
         Promised {
             calls,
             reserved,
-            answers: self.held.len(),
-            held: self.held.iter().map(|line| line.len() + 1).sum(),
+            answers,
+            held,
         }
     }
 
@@ -582,7 +574,7 @@ impl Server {
             let programs = programs_since(&self.program_wakes(), &wait.programs);
             let result =
                 ToolResult::done(self.rest_json(&window, wait.seat, Some(wait.wait_ms), &programs));
-            self.answer_waited(wait.id, wait.revision, wait.reserved, result);
+            self.answer_waited(wait.asker, wait.reserved, result);
             return;
         }
         if let Some(index) = self.event_waits.iter().position(|wait| wait.key == key) {
@@ -597,7 +589,7 @@ impl Server {
             // An event recorded in this round, not yet told, comes with it.
             let timed_out = reading.events.is_empty();
             let result = ToolResult::done(tools::events_json(&reading, timed_out));
-            self.answer_waited(wait.id, wait.revision, wait.reserved, result);
+            self.answer_waited(wait.asker, wait.reserved, result);
             return;
         }
         if let Some(index) = self.clipboard_reads.iter().position(|read| read.key == key) {
@@ -620,7 +612,7 @@ impl Server {
                  on a manual clock, advance it",
                 MAX_WAIT.as_secs()
             ));
-            self.answer_waited(capture.id, capture.revision, capture.reserved, result);
+            self.answer_waited(capture.asker, capture.reserved, result);
             return;
         }
         let Some(index) = self.waits.iter().position(|wait| wait.key == key) else {
@@ -630,35 +622,42 @@ impl Server {
         let wait = self.waits.remove(index);
         let mut reply = WindowsPage::default().json(&wait.call);
         reply["timed_out"] = json!(true);
-        self.answer_waited(
-            wait.id,
-            wait.revision,
-            wait.reserved,
-            ToolResult::done(reply),
-        );
+        self.answer_waited(wait.asker, wait.reserved, ToolResult::done(reply));
     }
 
     /// Drops the waiting calls of request `id`, unanswered, as MCP asks. A seat closing goes on,
     /// unanswered.
     pub(super) fn cancel(&mut self, id: &Value) {
         self.accessibility.cancel(id);
-        self.spawn_waits.retain(|wait| &wait.id != id);
+        self.spawn_waits.retain(|wait| !wait.asker.is_request(id));
         for closing in &mut self.closings {
-            if closing.reply.as_ref().is_some_and(|reply| &reply.id == id) {
+            if closing
+                .reply
+                .as_ref()
+                .is_some_and(|reply| reply.asker.is_request(id))
+            {
                 closing.reply = None;
             }
         }
-        while let Some(index) = self.captures.iter().position(|capture| &capture.id == id) {
+        while let Some(index) = self
+            .captures
+            .iter()
+            .position(|capture| capture.asker.is_request(id))
+        {
             self.drop_capture(index);
             tracing::debug!(request = %id, "a capture is cancelled");
         }
-        while let Some(index) = self.clipboard_reads.iter().position(|read| &read.id == id) {
+        while let Some(index) = self
+            .clipboard_reads
+            .iter()
+            .position(|read| read.asker.is_request(id))
+        {
             self.drop_clipboard_read(index);
             tracing::debug!(request = %id, "a clipboard read is cancelled");
         }
         let handle = self.compositor.loop_handle();
         self.waits.retain(|wait| {
-            let cancelled = &wait.id == id;
+            let cancelled = wait.asker.is_request(id);
             if cancelled {
                 handle.remove(wait.timer);
                 tracing::debug!(request = %id, "a waiting call is cancelled");
@@ -666,7 +665,7 @@ impl Server {
             !cancelled
         });
         self.event_waits.retain(|wait| {
-            let cancelled = &wait.id == id;
+            let cancelled = wait.asker.is_request(id);
             if cancelled {
                 handle.remove(wait.timer);
                 tracing::debug!(request = %id, "a waiting `events` call is cancelled");
@@ -674,7 +673,7 @@ impl Server {
             !cancelled
         });
         self.rest_waits.retain(|wait| {
-            let cancelled = &wait.id == id;
+            let cancelled = wait.asker.is_request(id);
             if cancelled {
                 handle.remove(wait.timer);
                 tracing::debug!(request = %id, "a counting `rest` call is cancelled");
@@ -700,7 +699,7 @@ impl Server {
         for wait in closed {
             handle.remove(wait.timer);
             let result = ToolResult::failed(format!("seat {} was closed", seat.0));
-            self.answer_waited(wait.id, wait.revision, wait.reserved, result);
+            self.answer_waited(wait.asker, wait.reserved, result);
         }
         let (closed, waiting): (Vec<EventWait>, Vec<EventWait>) =
             std::mem::take(&mut self.event_waits)
@@ -710,7 +709,7 @@ impl Server {
         for wait in closed {
             handle.remove(wait.timer);
             let result = ToolResult::failed(format!("seat {} was closed", seat.0));
-            self.answer_waited(wait.id, wait.revision, wait.reserved, result);
+            self.answer_waited(wait.asker, wait.reserved, result);
         }
         while let Some(index) = self
             .clipboard_reads
@@ -719,10 +718,10 @@ impl Server {
         {
             let read = self.drop_clipboard_read(index);
             let result = ToolResult::failed(format!("seat {} was closed", seat.0));
-            self.answer_waited(read.id, read.revision, read.reserved, result);
+            self.answer_waited(read.asker, read.reserved, result);
         }
         for answer in self.accessibility.remove_seat(seat) {
-            self.answer_waited(answer.id, answer.revision, answer.reserved, answer.result);
+            self.answer_waited(answer.asker, answer.reserved, answer.result);
         }
         self.fail_spawn_waits(seat, &format!("seat {} was closed", seat.0));
         while let Some(index) = self
@@ -732,7 +731,7 @@ impl Server {
         {
             let capture = self.drop_capture(index);
             let result = ToolResult::failed(format!("seat {} was closed", seat.0));
-            self.answer_waited(capture.id, capture.revision, capture.reserved, result);
+            self.answer_waited(capture.asker, capture.reserved, result);
         }
         let mut index = 0;
         while index < self.waits.len() {
@@ -743,7 +742,7 @@ impl Server {
             let wait = self.waits.remove(index);
             handle.remove(wait.timer);
             let result = ToolResult::failed(format!("seat {} was closed", seat.0));
-            self.answer_waited(wait.id, wait.revision, wait.reserved, result);
+            self.answer_waited(wait.asker, wait.reserved, result);
         }
     }
 }

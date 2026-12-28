@@ -27,8 +27,8 @@ use yuna_process::{Process, has_exited};
 use yuna_types::SeatId;
 
 use super::Server;
+use super::asker::Asker;
 use super::programs::{END_GRACE, KILL_WAIT, LOOK_AGAIN};
-use super::protocol::Revision;
 use super::tools::{self, SeatCall, ToolResult};
 use crate::output::OutputMode;
 use crate::rest::{Source, Wake, insert_source};
@@ -72,8 +72,7 @@ pub(super) struct SeatClosing {
 #[derive(Debug)]
 pub(super) struct ClosingReply {
     /// The request.
-    pub(super) id: Value,
-    revision: Revision,
+    pub(super) asker: Asker,
     /// The bytes reserved for its answer's line ([`tools::closing_reservation`]): never refused,
     /// it counts in what Yuna holds for its client while the closing waits.
     reserved: usize,
@@ -110,8 +109,7 @@ impl Server {
     /// `seat`: the result now, or none when a closing waits for the seat's processes.
     pub(super) fn seat(
         &mut self,
-        id: &Value,
-        revision: Revision,
+        asker: &Asker,
         arguments: Map<String, Value>,
     ) -> Option<ToolResult> {
         let call = match tools::arguments(arguments) {
@@ -142,7 +140,7 @@ impl Server {
                 ToolResult::done(json!({ "seats": seats }))
             }
             SeatCall::Close { seat } => match self.agent_seat(seat) {
-                Ok(seat) => return self.close_seat(id, revision, seat),
+                Ok(seat) => return self.close_seat(asker, seat),
                 Err(failed) => failed,
             },
         })
@@ -228,7 +226,7 @@ impl Server {
     /// Closes `seat`: what the compositor holds of it at once, then its processes, SIGTERM
     /// first, through its init. Answered now when none is left, else once they end
     /// (`answer_closings_done`).
-    fn close_seat(&mut self, id: &Value, revision: Revision, seat: SeatId) -> Option<ToolResult> {
+    fn close_seat(&mut self, asker: &Asker, seat: SeatId) -> Option<ToolResult> {
         let daemons = self.accessibility.daemons(seat);
         if let Err(error) = self.compositor.close_seat(seat) {
             return Some(ToolResult::failed(error.to_string()));
@@ -257,9 +255,8 @@ impl Server {
         let mut closing = SeatClosing {
             key: self.next_wait,
             reply: Some(ClosingReply {
-                id: id.clone(),
-                revision,
-                reserved: tools::closing_reservation(id),
+                asker: asker.clone(),
+                reserved: tools::closing_reservation(asker.id()),
             }),
             seat,
             found,
@@ -428,7 +425,7 @@ impl Server {
         let reply = closing.reply.take();
         let result = self.closing_answer(closing);
         if let Some(reply) = reply {
-            self.answer_waited(reply.id, reply.revision, reply.reserved, result);
+            self.answer_waited(reply.asker, reply.reserved, result);
         }
     }
 

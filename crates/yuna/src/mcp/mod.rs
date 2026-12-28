@@ -59,8 +59,9 @@
 //! `SEATS_IN_TREE_MODE` starts every seat's init in tree mode, for the tests of a kernel that
 //! refuses the namespaces.
 //!
-//! This module holds [`Server`]: its state, its life in the loop, the client's lines read and
-//! its replies written, and each request routed to its tool. Each group of tools adds its own
+//! This module holds [`Server`]: its state, its life in the loop, and each request routed to its
+//! tool. The client's lines are read, and its replies written, in `client.rs`; who asked a call is
+//! in `asker.rs`. Each group of tools adds its own
 //! `impl Server` in a module of its own, so that a tool is read and changed alone:
 //!
 //! - `seats.rs`: `seat`, and a seat's closing;
@@ -80,7 +81,9 @@
 //! accessibility bus and session bus in `accessibility/`.
 
 mod accessibility;
+mod asker;
 mod captures;
+mod client;
 mod clipboard;
 mod clock;
 mod events;
@@ -105,20 +108,21 @@ use std::time::{Duration, Instant};
 
 use calloop::channel::{self, SyncSender};
 use calloop::generic::Generic;
-use calloop::{Interest, Mode, PostAction, RegistrationToken};
+use calloop::{Interest, Mode, PostAction};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::fs::OFlags;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use yuna_types::SeatId;
 
 use crate::compositor::Compositor;
-use crate::ipc::lines::{LineReader, LineTooLong, OutputQueue};
+use crate::ipc::lines::OutputQueue;
 use crate::output::OutputMode;
 use crate::rest::{Source, Wake, insert_source};
 use crate::tasks::{Task, TaskThread};
 use crate::{CaptureMapping, Error, ServedSeat};
 use accessibility::Accessibility;
+use asker::Asker;
 use captures::CaptureWait;
+use client::Client;
 use clipboard::ClipboardRead;
 use events::EventLog;
 use image::Encoded;
@@ -174,7 +178,7 @@ pub const PANIC_ON_TOOL: &str = "YUNA_PANIC_ON_TOOL";
 #[cfg(debug_assertions)]
 pub const PANIC_IN_ENCODERS: &str = "YUNA_PANIC_IN_ENCODERS";
 
-/// How much of the client's input is read at a time.
+/// How much of the client's input, or of a program's selection, is read at a time.
 const READ_SIZE: usize = 64 * 1024;
 
 /// How long Yuna, stopping, still tries to write the replies the client has not read.
@@ -222,6 +226,9 @@ struct Events {
     encoded: Vec<(u64, Result<Encoded, String>)>,
 }
 
+/// [`Events`], as the server and its sources share them.
+type Noted = Rc<RefCell<Events>>;
+
 /// The MCP server around its compositor.
 pub struct Server {
     compositor: Compositor,
@@ -229,28 +236,10 @@ pub struct Server {
     seat: SeatId,
     /// Whether its agent has made that seat, and closed it.
     seat_stage: SeatStage,
-    session: Session,
-    input: OwnedFd,
-    input_source: RegistrationToken,
-    input_paused: bool,
-    output: OwnedFd,
-    /// The flags of `output` before Yuna made it non-blocking, given back when it stops.
-    output_flags: OFlags,
-    /// The source that wakes the loop when `output` can take more; none for a file.
-    output_source: Option<RegistrationToken>,
-    output_watched: bool,
-    reader: LineReader,
-    /// Lines read and not yet answered, while too many replies wait.
-    lines: VecDeque<Vec<u8>>,
+    client: Client,
+    /// What a program's selection is read into, a piece at a time (`clipboard.rs`).
     read_buffer: Vec<u8>,
-    queue: OutputQueue,
-    /// The answers of calls that waited, held as their lines, their newlines apart, oldest
-    /// first, while too many replies wait. No request is answered while one is held, so that no
-    /// call starts meanwhile. Each fits what its call reserved, takes no more memory than its
-    /// length ([`tools::reserved_line`]), and they count with the calls waiting against
-    /// [`MAX_PROMISED`] (`Server::promised`).
-    held: VecDeque<String>,
-    events: Rc<RefCell<Events>>,
+    events: Noted,
     waits: Vec<WindowWait>,
     event_waits: Vec<EventWait>,
     rest_waits: Vec<RestWait>,
@@ -301,7 +290,6 @@ pub struct Server {
     spawn_waits: Vec<SpawnWait>,
     /// Why the server stops, once it does.
     stopping: Option<Stop>,
-    client_log: ClientLog,
     /// The tool whose calls panic, from [`PANIC_ON_TOOL`].
     #[cfg(debug_assertions)]
     panic_on_tool: Option<String>,
@@ -378,52 +366,27 @@ impl Server {
         let failed = |what: &str, error: &dyn std::fmt::Display| {
             Error::EventLoop(format!("the MCP server's {what}: {error}"))
         };
-        let output_flags = rustix::fs::fcntl_getfl(&output).map_err(|e| failed("output", &e))?;
-        let events = Rc::new(RefCell::new(Events::default()));
+        let events = Noted::default();
         let handle = compositor.loop_handle();
-        // A descriptor that cannot be watched, a regular file or `/dev/null`, is `None`.
-        let watch = |fd: &OwnedFd, interest: Interest, source: Source, note: fn(&mut Events)| {
-            let fd = fd.try_clone().map_err(|e| failed("descriptors", &e))?;
-            let events = events.clone();
-            let inserted = insert_source(
-                &handle,
-                Wake::of(source),
-                Generic::new(fd, interest, Mode::Level),
-                move |_, _, _| {
-                    note(&mut events.borrow_mut());
-                    Ok(PostAction::Continue)
-                },
-            );
-            match inserted {
-                Ok(token) => Ok(Some(token)),
-                Err(error) if is_not_pollable(&error.error) => Ok(None),
-                Err(error) => Err(failed("event loop", &error.error)),
-            }
-        };
-        let input_source = watch(&input, Interest::READ, Source::McpInput, |events| {
-            events.input_readable = true
-        })?
-        .ok_or_else(|| {
-            Error::EventLoop(
-                "the MCP server reads a pipe or a socket, an MCP client's, not a file".to_owned(),
-            )
-        })?;
-        // Writable only wakes the loop: each round writes what waits. A file is never watched:
-        // a write to it does not wait.
-        let output_source = watch(&output, Interest::WRITE, Source::McpOutput, |_| {})?;
-        if let Some(source) = &output_source {
-            handle
-                .disable(source)
-                .map_err(|e| failed("event loop", &e))?;
-        }
+        let client = Client::new(handle.clone(), &events, input, output)?;
         let programs = match children {
             None => None,
             Some(children) => {
                 rustix::io::ioctl_fionbio(&children, true).map_err(|e| failed("SIGCHLD", &e))?;
-                watch(&children, Interest::READ, Source::ChildEnded, |events| {
-                    events.children_ended = true
-                })?
-                .ok_or_else(|| Error::EventLoop("SIGCHLD's pipe cannot be watched".to_owned()))?;
+                let watched = children
+                    .try_clone()
+                    .map_err(|e| failed("descriptors", &e))?;
+                let noted = events.clone();
+                insert_source(
+                    &handle,
+                    Wake::of(Source::ChildEnded),
+                    Generic::new(watched, Interest::READ, Mode::Level),
+                    move |_, _, _| {
+                        noted.borrow_mut().children_ended = true;
+                        Ok(PostAction::Continue)
+                    },
+                )
+                .map_err(|e| failed("SIGCHLD", &e.error))?;
                 let programs = Programs::new(&runtime_folder()?)
                     .map_err(|e| failed("programs' folder", &e))?;
                 Some((programs, children))
@@ -449,25 +412,13 @@ impl Server {
             SeatStage::Live
         };
         // Last, so that a server that fails to start leaves its caller's output as it was.
-        rustix::fs::fcntl_setfl(&output, output_flags | OFlags::NONBLOCK)
-            .map_err(|e| failed("output", &e))?;
+        client.start()?;
         Ok(Server {
             compositor,
             seat,
             seat_stage,
-            session: Session::default(),
-            input,
-            input_source,
-            input_paused: false,
-            output,
-            output_flags,
-            output_source,
-            output_watched: false,
-            reader: LineReader::default(),
-            lines: VecDeque::new(),
+            client,
             read_buffer: vec![0; READ_SIZE],
-            queue: OutputQueue::default(),
-            held: VecDeque::new(),
             events,
             waits: Vec::new(),
             event_waits: Vec::new(),
@@ -492,7 +443,6 @@ impl Server {
             accessibility: Accessibility::new(handle.clone()),
             spawn_waits: Vec::new(),
             stopping: None,
-            client_log: ClientLog::default(),
             #[cfg(debug_assertions)]
             panic_on_tool: std::env::var(PANIC_ON_TOOL).ok(),
             #[cfg(debug_assertions)]
@@ -522,8 +472,8 @@ impl Server {
             programs.start_ids_at(first);
         }
         self.next_capture = first;
-        self.session = Session::behind_front();
-        self.client_log = ClientLog::silent();
+        self.client.session = Session::behind_front();
+        self.client.log = ClientLog::silent();
     }
 
     /// The compositor it serves.
@@ -534,13 +484,13 @@ impl Server {
     /// Bytes of replies waiting for the client. For tests.
     #[doc(hidden)]
     pub fn queued_output(&self) -> usize {
-        self.queue.len()
+        self.client.queued_output()
     }
 
     /// Whether the client's input is not read, while its replies wait. For tests.
     #[doc(hidden)]
     pub fn input_paused(&self) -> bool {
-        self.input_paused
+        self.client.input_paused()
     }
 
     /// The bytes Yuna holds for its client's calls that wait: their reservations, the seats'
@@ -620,8 +570,12 @@ impl Server {
         }
         self.answer_closings_done();
         self.throttle_programs(events.throttle_ended);
-        if events.input_readable && self.stopping.is_none() && self.lines.is_empty() {
-            self.read_input();
+        if events.input_readable
+            && self.stopping.is_none()
+            && !self.client.has_lines()
+            && let Err(stop) = self.client.read()
+        {
+            self.stop(stop);
         }
         self.finish_release_when_settled();
         self.answer_lines();
@@ -692,7 +646,7 @@ impl Server {
             }
             // Lines read and not answered, for want of room, are answered once the client read
             // enough, which nothing tells when its replies go to a file.
-            let timeout = (self.may_answer() && !self.lines.is_empty()).then_some(Duration::ZERO);
+            let timeout = (self.may_answer() && self.client.has_lines()).then_some(Duration::ZERO);
             if let Err(error) = self.dispatch(timeout) {
                 self.stop(Stop::Broken(format!("the compositor failed: {error}")));
                 break Err(error);
@@ -709,10 +663,7 @@ impl Server {
     pub fn finish(mut self) -> Stop {
         let handle = self.compositor.loop_handle();
         // Nothing more is read; what is left to write is written here.
-        let _ = handle.disable(&self.input_source);
-        if let Some(source) = &self.output_source {
-            let _ = handle.disable(source);
-        }
+        self.client.leave_loop();
         // A closing still waiting is answered: Yuna's stopping ends what it waited for.
         for closing in std::mem::take(&mut self.closings) {
             if let Some(timer) = closing.timer {
@@ -720,13 +671,7 @@ impl Server {
             }
             self.answer_closing(closing);
         }
-        // Stopping, Yuna reads nothing more: what it holds is written with the rest, for a
-        // second at most.
-        for line in std::mem::take(&mut self.held) {
-            self.queue.push_line(&line);
-        }
-        write_last(&mut self.queue, &self.output);
-        let _ = rustix::fs::fcntl_setfl(&self.output, self.output_flags);
+        self.client.finish();
         // The buses' daemons end among every process under Yuna.
         self.accessibility.stop();
         if let Some((mut programs, children)) = self.programs.take() {
@@ -748,39 +693,12 @@ impl Server {
         }
     }
 
-    /// Reads what the client sent, once, and answers each whole line.
-    fn read_input(&mut self) {
-        let read = match rustix::io::read(&self.input, &mut self.read_buffer) {
-            Ok(0) => {
-                if self.reader.has_partial_line() {
-                    tracing::warn!("the client's input ends inside a line");
-                }
-                self.compositor.loop_handle().remove(self.input_source);
-                self.stop(Stop::InputClosed);
-                return;
-            }
-            Ok(read) => read,
-            Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => return,
-            Err(error) => {
-                self.stop(Stop::Broken(format!("its input failed: {error}")));
-                return;
-            }
-        };
-        let mut lines = Vec::new();
-        let pushed = self.reader.push(&self.read_buffer[..read], &mut lines);
-        self.lines.extend(lines);
-        if let Err(LineTooLong) = pushed {
-            tracing::error!(limit = MAX_LINE, "a line from the client is too long");
-            self.stop(Stop::Broken(format!("a line passed {MAX_LINE} bytes")));
-        }
-    }
-
     /// Answers the lines read, in order, while fewer than [`MAX_QUEUED_OUTPUT`] bytes of
     /// replies wait and no answer is held; the rest wait for the client to read, or for the
     /// `release` that waits.
     fn answer_lines(&mut self) {
         while self.may_answer()
-            && let Some(line) = self.lines.pop_front()
+            && let Some(line) = self.client.next_line()
         {
             self.answer_line(&line);
         }
@@ -789,58 +707,36 @@ impl Server {
     /// Whether the next request may be answered now: its reply may be queued, and no `release`
     /// waits before it, which its input would overtake.
     fn may_answer(&self) -> bool {
-        self.has_room() && self.held_release.is_none()
+        self.client.has_room() && self.held_release.is_none()
     }
 
-    /// Whether a reply may be queued now: fewer than [`MAX_QUEUED_OUTPUT`] bytes wait, and no
-    /// answer held waits before it.
-    fn has_room(&self) -> bool {
-        self.held.is_empty() && self.queue.len() < MAX_QUEUED_OUTPUT
-    }
-
-    /// Answers request `id`, a call that waited and reserved `reserved` bytes, with `result`:
-    /// its line is written once, checked against its reservation ([`tools::reserved_line`]), and
-    /// queued now when there is room, else held until the client has read enough. A burst of
-    /// answers, 64 waiting calls answered in one round, never passes the replies that may wait
-    /// by more than one answer.
-    pub(super) fn answer_waited(
-        &mut self,
-        id: Value,
-        revision: Revision,
-        reserved: usize,
-        result: ToolResult,
-    ) {
-        let line = tools::reserved_line(result, id, revision, reserved);
-        if self.has_room() {
-            self.queue.push_line(&line);
-        } else {
-            self.held.push_back(line);
+    /// Answers `asker`, whose call waited and reserved `reserved` bytes, with `result`: its line
+    /// is written once, checked against its reservation ([`tools::reserved_line`]), and queued
+    /// now when there is room, else held until the client has read enough
+    /// ([`Client::queue_or_hold`]).
+    pub(super) fn answer_waited(&mut self, asker: Asker, reserved: usize, result: ToolResult) {
+        match asker {
+            Asker::Client { id, revision } => {
+                let line = tools::reserved_line(result, id, revision, reserved);
+                self.client.queue_or_hold(line);
+            }
         }
     }
 
-    /// Queues the answers held, oldest first, while fewer than [`MAX_QUEUED_OUTPUT`] bytes
-    /// wait.
-    fn release_held(&mut self) {
-        while self.queue.len() < MAX_QUEUED_OUTPUT
-            && let Some(line) = self.held.pop_front()
-        {
-            self.queue.push_line(&line);
+    /// Queues the answer to `asker`'s call that gives a tool's `result` now: one of the two ways a
+    /// reply that did not wait is queued, the other [`Server::queue_reply`]. Past [`MAX_REPLY`],
+    /// it is replaced by a failure that says so ([`ToolResult::into_line`]).
+    fn queue_tool_reply(&mut self, asker: Asker, result: ToolResult) {
+        match asker {
+            Asker::Client { id, revision } => self.client.queue(&result.into_line(id, revision)),
         }
-    }
-
-    /// Queues the reply to request `id` that gives a tool's `result` now, shaped for `revision`:
-    /// one of the two ways a reply that did not wait is queued, the other
-    /// [`Server::queue_reply`]. Past [`MAX_REPLY`], it is replaced by a failure that says so
-    /// ([`ToolResult::into_line`]).
-    fn queue_tool_reply(&mut self, id: Value, revision: Revision, result: ToolResult) {
-        self.queue.push_line(result.into_line(id, revision));
     }
 
     /// Queues `reply`, a reply that is not a tool's result: an error, the discovery, the list of
     /// tools, a ping's answer. Past [`MAX_REPLY`], it is replaced by an error that says so
     /// ([`tools::bounded_line`]).
     fn queue_reply(&mut self, reply: Value) {
-        self.queue.push_line(tools::bounded_line(reply));
+        self.client.queue(&tools::bounded_line(reply));
     }
 
     fn answer_line(&mut self, line: &[u8]) {
@@ -856,8 +752,8 @@ impl Server {
                 }
             }
             Ok(Message::Request { id, method, params }) => {
-                self.client_log.note(&method, &params);
-                match self.session.route(&method, &params) {
+                self.client.log.note(&method, &params);
+                match self.client.session.route(&method, &params) {
                     Ok((revision, call)) => self.answer(id, revision, call),
                     Err(error) => self.queue_reply(protocol::error_response(id, &error)),
                 }
@@ -872,74 +768,60 @@ impl Server {
             Call::Ping => json!({}),
             Call::ListTools => protocol::tools_list_result(revision, tools::definitions()),
             Call::Tool { name, arguments } => {
-                #[cfg(debug_assertions)]
-                self.panic_if_asked(&name);
-                let result = match name.as_str() {
-                    "seat" => match self.seat(&id, revision, arguments) {
-                        Some(result) => result,
-                        // It waits for the seat's processes, and is answered later.
-                        None => return,
-                    },
-                    "outputs" => self.outputs(arguments),
-                    "workspaces" => self.workspaces(arguments),
-                    "pointer" => match self.pointer(&id, revision, arguments) {
-                        Some(result) => result,
-                        // A release that waits for a drag, and is answered later.
-                        None => return,
-                    },
-                    "keyboard" => self.keyboard(arguments),
-                    "spawn" => match self.spawn(&id, revision, arguments) {
-                        Some(result) => result,
-                        // It waits for its seat's two buses, and is answered later.
-                        None => return,
-                    },
-                    "accessibility" => match self.accessibility_call(&id, revision, arguments) {
-                        Some(result) => result,
-                        // It walks or waits, and is answered later.
-                        None => return,
-                    },
-                    "windows" => match self.windows(&id, revision, arguments) {
-                        Some(result) => result,
-                        // It waits, and is answered later.
-                        None => return,
-                    },
-                    "events" => match self.events(&id, revision, arguments) {
-                        Some(result) => result,
-                        // It waits, and is answered later.
-                        None => return,
-                    },
-                    "frames" => self.frames(arguments),
-                    "rest" => match self.rest(&id, revision, arguments) {
-                        Some(result) => result,
-                        // It counts until its time is up, and is answered then.
-                        None => return,
-                    },
-                    "capture" => match self.capture(&id, revision, arguments) {
-                        Some(result) => result,
-                        // It waits for its frame, and is answered later.
-                        None => return,
-                    },
-                    "clipboard" => match self.clipboard(&id, revision, arguments) {
-                        Some(result) => result,
-                        // It waits for its selection's data, and is answered later.
-                        None => return,
-                    },
-                    "clock" => self.clock(arguments),
-                    _ => {
+                let asker = Asker::Client { id, revision };
+                match self.call_tool(&asker, &name, arguments) {
+                    Ok(Some(result)) => self.queue_tool_reply(asker, result),
+                    // It waits, and is answered later.
+                    Ok(None) => {}
+                    Err(UnknownTool) => {
                         let error = RpcError {
                             code: protocol::INVALID_PARAMS,
                             message: format!("Unknown tool: {name}"),
                             data: None,
                         };
-                        self.queue_reply(protocol::error_response(id, &error));
-                        return;
+                        self.queue_reply(protocol::error_response(asker.id().clone(), &error));
                     }
-                };
-                self.queue_tool_reply(id, revision, result);
+                }
                 return;
             }
         };
         self.queue_reply(protocol::response(id, result));
+    }
+
+    /// Calls tool `name` with `arguments` for `asker`, whoever it is. Its result; none when the
+    /// call waits, and is answered later ([`Server::answer_waited`]).
+    fn call_tool(
+        &mut self,
+        asker: &Asker,
+        name: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Option<ToolResult>, UnknownTool> {
+        #[cfg(debug_assertions)]
+        self.panic_if_asked(name);
+        Ok(match name {
+            // Waits for the seat's processes, closing.
+            "seat" => self.seat(asker, arguments),
+            "outputs" => Some(self.outputs(arguments)),
+            "workspaces" => Some(self.workspaces(arguments)),
+            // A release may wait for a drag.
+            "pointer" => self.pointer(asker, arguments),
+            "keyboard" => Some(self.keyboard(arguments)),
+            // Waits for its seat's two buses.
+            "spawn" => self.spawn(asker, arguments),
+            // Walks, or waits.
+            "accessibility" => self.accessibility_call(asker, arguments),
+            "windows" => self.windows(asker, arguments),
+            "events" => self.events(asker, arguments),
+            "frames" => Some(self.frames(arguments)),
+            // Counts until its time is up.
+            "rest" => self.rest(asker, arguments),
+            // Waits for its frame.
+            "capture" => self.capture(asker, arguments),
+            // Waits for its selection's data.
+            "clipboard" => self.clipboard(asker, arguments),
+            "clock" => Some(self.clock(arguments)),
+            _ => return Err(UnknownTool),
+        })
     }
 
     /// Panics when [`PANIC_ON_TOOL`] names `tool`: the state thread's panic that the tests of
@@ -961,45 +843,19 @@ impl Server {
             })
     }
 
-    /// Writes what waits, the answers held as room comes, watches the output while some is
-    /// left, and stops reading the input while too much is, or an answer is held.
+    /// Writes what waits, and stops reading the client's input while too much is left, an answer
+    /// is held, or a `release` waits.
     fn write_output(&mut self) {
-        loop {
-            self.release_held();
-            if let Err(error) = self.queue.write_to(&self.output) {
-                self.stop(Stop::Broken(format!("its output failed: {error}")));
-                return;
-            }
-            // A file takes every byte at once and never wakes the loop: what is held goes now.
-            if self.held.is_empty() || !self.queue.is_empty() {
-                break;
-            }
-        }
-        let handle = self.compositor.loop_handle();
-        let watch = !self.queue.is_empty();
-        if watch != self.output_watched
-            && let Some(source) = &self.output_source
-        {
-            let changed = if watch {
-                handle.enable(source)
-            } else {
-                handle.disable(source)
-            };
-            if changed.is_ok() {
-                self.output_watched = watch;
-            }
+        if let Err(error) = self.client.write() {
+            self.stop(Stop::Broken(format!("its output failed: {error}")));
+            return;
         }
         let pause = !self.may_answer();
-        if pause != self.input_paused && self.stopping.is_none() {
-            let changed = if pause {
-                handle.disable(&self.input_source)
-            } else {
-                handle.enable(&self.input_source)
-            };
-            if changed.is_ok() {
-                self.input_paused = pause;
-                tracing::debug!(paused = pause, "the client's input");
-            }
+        if self.stopping.is_none() {
+            self.client.pause_input(pause);
         }
     }
 }
+
+/// A call names a tool Yuna does not have.
+struct UnknownTool;
