@@ -51,7 +51,8 @@ pub fn definitions() -> Value {
     let own = "; configure: the output's own by default";
     let watch_ms = json!({ "type": "integer", "minimum": 0, "maximum": MAX_WAIT.as_millis() as u64,
         "description": format!("how long the answer waits at most for what the call changes to be \
-            still, from {}, {} by default; 0 answers at once, without changed",
+            still, from {}, {} by default; 0 answers at once, without changed. Refused on a manual \
+            clock, but 0",
             QUIET.as_millis(), WATCH.as_millis()) });
     let changed = format!(
         "It is given once nothing was drawn again for {quiet} ms, and changed says what changed \

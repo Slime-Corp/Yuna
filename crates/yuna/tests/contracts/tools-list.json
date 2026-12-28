@@ -615,7 +615,7 @@
           "type": "integer"
         },
         "watch_ms": {
-          "description": "how long the answer waits at most for what the call changes to be still, from 100, 1000 by default; 0 answers at once, without changed",
+          "description": "how long the answer waits at most for what the call changes to be still, from 100, 1000 by default; 0 answers at once, without changed. Refused on a manual clock, but 0",
           "maximum": 50000,
           "minimum": 0,
           "type": "integer"
@@ -693,7 +693,7 @@
           "type": "string"
         },
         "watch_ms": {
-          "description": "how long the answer waits at most for what the call changes to be still, from 100, 1000 by default; 0 answers at once, without changed",
+          "description": "how long the answer waits at most for what the call changes to be still, from 100, 1000 by default; 0 answers at once, without changed. Refused on a manual clock, but 0",
           "maximum": 50000,
           "minimum": 0,
           "type": "integer"
