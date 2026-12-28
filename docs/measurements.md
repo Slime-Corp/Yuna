@@ -9,6 +9,25 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.12c — One seat per Yuna (2026-12-28)
+
+The parity script's CI tier, 418 runs (seed `1798445122127280743`), on the high tier's desktop (Ryzen 7
+7800X3D), Linux 7.3.9, Mesa 26.3.2, rustc 1.100.1, llvmpipe, against the pinned baseline `2546881`; tests
+ran beside it, which its counted figures do not feel. **Parity holds**: no figure is worse, none void.
+
+| Scenario | Yuna's own instructions a frame, base → head | Its allocations a frame, base → head |
+|---|---:|---:|
+| idle | 34,710 → 34,611 (−0.28 %) | 84 → 82 |
+| partial | 112,604 → 109,106 (−3.11 %) | 46 → 36 |
+| full | 145,703 → 142,364 (−2.29 %) | 65 → 55 |
+| motion | 110,124 → 103,993 (−5.57 %) | 53 → 41 |
+| scaled | 112,694 → 109,152 (−3.14 %) | 46 → 36 |
+| many | 114,895 → 111,364 (−3.07 %) | 46 → 36 |
+| input | 473,853 → 472,411 (−0.30 %) | 934 → 918 |
+
+The baseline is older than Stage 2a's steps, so these gains are theirs together: the milestone's own share
+was not isolated. No timed run was made: nothing here was meant to change a time.
+
 ## M2.9 — Vulkan alone (2026-12-28)
 
 On the high tier's desktop (Ryzen 7 7800X3D), Linux 7.3.9, Mesa 26.3.2, rustc 1.100.1, release builds
