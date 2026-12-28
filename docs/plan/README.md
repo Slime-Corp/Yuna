@@ -11,7 +11,7 @@ what an ADR says, the file is right, and names the ADR.
 
 What agents lack comes first, unless a part about to be replaced would have to be built twice.
 
-1. M2.12c and M2.9, under way.
+1. M2.9 and M2.12c, done on 2026-12-28.
 2. [M2.20, the agents' tools for scripts](m2.20-the-agents-tools-for-scripts.md).
 3. M2.10, captures off the loop: today a capturing agent loses frames ([debt](../debt.md)).
 4. [M2.21, layer-shell, and the shape of a protocol module](m2.21-layer-shell-and-the-shape-of-a-module.md).
