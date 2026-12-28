@@ -1266,6 +1266,11 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   the next). One run at a time, load average 50, all pass. Near 120, on
   2026-12-25, three stories of `x11_selections.rs`, drawn with Vulkan, waited in vain for Xwayland:
   not seen since. Kept: a wider bound would hide a slow end.
+- `a_program_list_of_long_commands_stays_under_the_bound` (`crates/yuna/tests/mcp.rs`) failed once in the whole
+  run on 2026-12-28: a start of 120 KiB was refused, "the machine is short of memory, try again" (`ENOBUFS`),
+  while a large Nix build ran beside. It passed 15 times of 15 alone, then in a second whole run. Likely, not
+  proved: the kernel takes a record in one piece, and found none within the 15 ms that Yuna waits. Paid by the
+  next milestone that touches the agents' programs: the test asks again, as the answer says to.
 - The refusal of a message the kernel has no memory for is tested on its tries alone: no test has the
   kernel refuse one. That the seat and its programs live through it, SIGTERM sent again, was checked
   on 2026-12-27 in a copy of Yuna whose sends fail on demand. Kept: to refuse one in a test asks for
