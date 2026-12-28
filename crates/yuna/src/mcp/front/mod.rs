@@ -45,7 +45,7 @@
 //!   reply being read, [`MAX_REPLY`](super::MAX_REPLY) at most: 32 and 112 MiB for 16 seats, were
 //!   every one of their Yunas stopped in the middle of its largest reply.
 //! - The captures in flight, every seat's together: one more than this machine encodes at once
-//!   (`captures.rs`). One cancelled is no longer counted, though its image may still be encoded.
+//!   (`captures.rs`), those that wait for stillness aside, one a seat. One cancelled is no longer counted, though its image may still be encoded.
 //! - The logs of the seats' programs: `programs/log.rs`.
 //!
 //! What each Yuna bounds for its own seat comes, for 16 seats, to:

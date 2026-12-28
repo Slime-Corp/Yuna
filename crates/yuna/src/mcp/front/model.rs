@@ -294,7 +294,9 @@ impl Model {
             return self.fail(call, reason);
         }
         // A capture that waits for its picture to be still encodes nothing meanwhile, up to a minute:
-        // its seat's Yuna, which has one capture at a time, bounds it.
+        // counted, a few would have every other seat's refused. Nothing tells the front when it
+        // starts to encode, so that each seat may encode one of these beside those counted
+        // (docs/debt.md).
         let encodes = name == "capture" && arguments.get("still_ms").is_none_or(Value::is_null);
         let seat = match name {
             "seat" => {

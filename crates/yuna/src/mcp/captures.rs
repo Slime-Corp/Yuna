@@ -4,8 +4,8 @@
 //!
 //! The seat has one capture at a time. One cancelled while its image is made leaves its encoder
 //! running, with a whole output's pixels, so encoders are counted apart from captures, and a
-//! capture is refused while [`encoder_limit`] of them run. The bound across seats is the front's
-//! (`front/model.rs`,
+//! capture is refused while [`encoder_limit`] of them run. The bound across seats is the front's,
+//! which leaves out the captures that wait for stillness (`front/model.rs`,
 //! [ADR-0179](../../../../docs/adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)).
 //! A capture reserves its answer's worst line when it starts, its image's base64 at its bound
 //! (`tools::capture_reservation`), and counts among what Yuna holds for its client (`waits.rs`).

@@ -42,7 +42,8 @@ Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/s
 ## Seeing
 
 - **A capture can wait until its picture is still** (`still_ms`), and is taken anyway once its time is up, saying `still: false`:
-  a clock that ticks must not hide a window.
+  a clock that ticks must not hide a window. It does not count among the captures that the front bounds for every seat: it
+  would have the others refused while it waits.
 - **`max_size` makes a capture smaller, never a click wrong.** The scale is kept with the capture's id, so that a point read in the
   image is aimed as it is. Refused: leaving it to the clients, which scale without telling.
 
@@ -57,7 +58,7 @@ Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/s
   systemd answers.
 - **The init and the guardians are in no program's group**, so that a program's end is told however it ends.
 - **The group is made in Yuna's own slice, with the least bound of the groups Yuna is in**: a service or a scope that bounds
-  Yuna no longer holds the programs, so its bound is written on theirs. Checked by
+  Yuna no longer holds the programs, so its bound is written on each seat's, and told if it ends one. Checked by
   `the_bound_of_yunas_own_group_holds_its_programs`. systemd removes the group with the seat's last process, however Yuna ended.
 - **Swap is not given.** With it, a leak would fill the disk's before it ends.
 

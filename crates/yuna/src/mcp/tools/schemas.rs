@@ -208,10 +208,11 @@ pub fn definitions() -> Value {
                 leaves its programs running. A seat's init that does not answer within 5 s ends \
                 every program of the seat. A program has a bound on its memory, max_memory_mb. \
                 memory says it: bound_mb; held_by: group, the program and all it started counted \
-                together, and ended together by SIGKILL past the bound, its neighbours untouched, \
+                together, and ended together by SIGKILL past the bound, its neighbours untouched unless \
+                Yuna itself runs under a bound, which its seat's programs then share; \
                 or process, where the user's systemd gives no control group: each of its \
                 processes is bound alone, and one past the bound is refused memory, which most \
-                programs end on; bound_reached: whether it was ended for it, null when nothing \
+                programs end on; bound_reached: whether it was ended for its bound or the shared one, null when nothing \
                 tells. list gives each program's state, \
                 group_running, whether any process of its tree still runs, its log's size, its \
                 run_percent (100 free, 0 frozen) and protocol_error: the last Wayland protocol \
@@ -624,7 +625,9 @@ pub fn definitions() -> Value {
                         "description": "with name or role: only this process's elements" },
                     "wait_ms": { "type": "integer", "minimum": 1, "maximum": MAX_WAIT.as_millis(),
                         "description": format!("with name or role: how long to wait for the \
-                            element to be ready; {} by default", DEFAULT_STILL_WAIT.as_millis()) },
+                            element to be ready, {} by default. With watch_ms, {} at most \
+                            together: after a long wait the answer may come sooner, or without \
+                            changed", DEFAULT_STILL_WAIT.as_millis(), MAX_WAIT.as_millis()) },
                     "button": { "type": "string",
                         "enum": ["left", "right", "middle", "back", "forward"],
                         "description": "press, release, click: left by default" },

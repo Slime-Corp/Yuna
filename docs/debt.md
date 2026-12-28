@@ -659,9 +659,14 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   looks at what it drew, and a program's commit waits for the output's next refresh. It is the
   refresh in which a hand would miss it too. Kept: counting commits would refuse every press on an
   output where any window commits.
-- A Yuna in a group bound to some memory writes the same bound on its programs' group, a second one:
-  together they may take twice as much. Kept: only systemd may put the programs in Yuna's own group,
-  and it starts a scope beside it.
+- A Yuna in a group bound to some memory writes the same bound on the group of each seat's programs:
+  the group and its seats may take that much each, 17 times it for the 16 seats of a `yuna mcp`.
+  Kept: only systemd may put the programs in Yuna's own group, and it starts a scope beside it.
+- The captures that wait until their picture is still are not in the front's bound on those encoded at
+  once: 16 seats whose pictures come to rest together may encode 16 images, on fewer cores. Seen with
+  12 seats at 4K on 16 cores: 7 to 8 encoders at once, for the 4 that the bound means. Kept: counted
+  while they wait, they had other seats' captures refused for up to 50 s. Paid when a Yuna tells the
+  front that it encodes.
 
 ## The IPC socket
 
