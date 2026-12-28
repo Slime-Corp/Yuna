@@ -17,8 +17,10 @@ use smithay::backend::renderer::utils::{
     with_renderer_surface_state,
 };
 use smithay::backend::renderer::{buffer_dimensions, buffer_has_alpha};
-use smithay::desktop::PopupManager;
-use smithay::utils::{Buffer, Logical, Rectangle, Transform as ClientTransform};
+use smithay::desktop::{PopupKind, PopupManager};
+use smithay::utils::{
+    Buffer, Logical, Point as SmithayPoint, Rectangle, Transform as ClientTransform,
+};
 use smithay::wayland::compositor::{
     SurfaceData, TraversalAction, with_states, with_surface_tree_downward,
 };
@@ -66,6 +68,8 @@ pub(super) struct Reader {
     last_buffer: u64,
     /// The size of a buffer the last frame read shows without, larger than the renderer draws.
     too_large: Option<BufferSize>,
+    /// Empty between reads: the room for a window's popups, kept from one frame to the next.
+    popups: Vec<(PopupKind, SmithayPoint<i32, Logical>)>,
 }
 
 /// A surface as last read.
@@ -111,6 +115,7 @@ impl Reader {
             last_surface: 0,
             last_buffer: 0,
             too_large: None,
+            popups: Vec::new(),
         }
     }
 
@@ -184,6 +189,8 @@ impl Reader {
         surfaces: &mut Vec<WlSurface>,
     ) {
         self.too_large = None;
+        // Taken out while the trees are read.
+        let mut popups = std::mem::take(&mut self.popups);
         for drawn in shown {
             let Some(toplevel) = state
                 .windows
@@ -229,18 +236,18 @@ impl Reader {
             move_by(picture, start, margin);
             push_group(picture, start, window, root, place, opacity);
             // Smithay gives them front to back.
-            let popups: Vec<_> = PopupManager::popups_for_surface(root).collect();
-            for (popup, at) in popups.iter().rev() {
+            popups.extend(PopupManager::popups_for_surface(root));
+            for (popup, at) in popups.drain(..).rev() {
                 let start = picture.surfaces.len();
                 let surface = popup.wl_surface();
                 let bounds = self.read_tree(surface, picture, surfaces);
-                let corner =
-                    render::popup_surface_corner(drawn.rect, *at, popup.geometry(), output);
+                let corner = render::popup_surface_corner(drawn.rect, at, popup.geometry(), output);
                 let (place, at) = popup_place((corner.x, corner.y), bounds, output.mode.scale());
                 move_by(picture, start, at);
                 self.push_popup(picture, start, surface, place, opacity);
             }
         }
+        self.popups = popups;
         for lone in menus.lone.iter().rev() {
             let corner = (lone.corner.x, lone.corner.y);
             self.read_menu(

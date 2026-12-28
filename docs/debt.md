@@ -1334,8 +1334,9 @@ program with `--renderer=vulkan`
   its siblings: a client that shuffles thousands of subsurfaces at each commit costs the square of
   their number. ADR-0164 bounds them at 4,096. Paid, if a measure shows a cost, at M2.15 (budgets
   per client).
-- Reading an output's popups allocates at each frame: Smithay lists them in a vector. The
-  program does so with Vulkan alone. Paid at M2.9, whose target is no allocation a frame.
+- Reading an output's popups allocates at each frame that shows some: Smithay lists them in a
+  vector, though Yuna keeps the room of its own list. Paid at Stage 2a, M2.13 (xdg-shell and popups),
+  which keeps them itself.
 - A buffer its client turned by a quarter, and cut by its window or its viewport, shows its
   opposite part through GLES: Smithay takes the turn the other way round, for a surface's damage
   too. The scene is fed the right part, and such a buffer's damage whole. No program is known to
