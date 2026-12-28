@@ -529,14 +529,18 @@ basis = "the buffers Yuna shares with another file, which a client's own may hol
 # the widest σ of ln(head / base) over the quiet pairs of the tree against itself, two series of
 # 20 pairs on the owner's desktop shared with other sessions' work (Ryzen 7 5800X, llvmpipe of
 # Mesa 26.3.0, 2026-11-20, .delegation/m2.1-timed, local): with T at 2 σ the self control passes on
-# its least pairs, and a head slower by 1.5 T is shown worse on them. The GPU's groups
-# (`<case>-gpu`), not measured yet, take each kind's `*`, its widest group's.
+# its least pairs, and a head slower by 1.5 T is shown worse on them. The frames' own were measured
+# again once Vulkan drew alone, one series on a quiet machine (Ryzen 7 7800X3D, lavapipe of Mesa
+# 26.3.2, 2026-12-28, docs/measurements.md): a small frame costs a third of what it did with GLES
+# and spreads more, so that its T is wider as a share, and within 3 µs of what it was or under it
+# in µs, but for `partial`'s drawing, 25 µs where it was 9. The GPU's groups (`<case>-gpu`), not
+# measured yet, take each kind's `*`, its widest group's.
 
 [[threshold]]
 figure = "a frame's drawing time"
 group = "*"
 class = "parity"
-relative = 0.065
+relative = 0.535
 absolute = 0
 basis = "partial's, the widest: not measured on the GPU"
 
@@ -544,29 +548,30 @@ basis = "partial's, the widest: not measured on the GPU"
 figure = "a frame's drawing time"
 group = "partial"
 class = "parity"
-relative = 0.065
+relative = 0.535
 absolute = 0
-basis = "2 × 3.17 %, σ of 20 quiet pairs (series 2.74 %, 3.17 %)"
+basis = "2 × 26.66 %, σ of 30 quiet pairs, some 46 µs a frame"
 
 [[threshold]]
 figure = "a frame's drawing time"
 group = "scaled"
 class = "parity"
-relative = 0.05
+relative = 0.34
 absolute = 0
-basis = "2 × 2.37 %, σ of 20 quiet pairs (series 1.95 %, 2.37 %)"
+basis = "2 × 16.98 %, σ of 30 quiet pairs, some 45 µs a frame"
 
 [[threshold]]
 figure = "a frame's drawing time"
 group = "full-4k"
-class = "recorded"
-basis = "ADR-0139: a full frame on the processor is judged on its own budget, none set yet; its σ 2.86 % over 20 quiet pairs"
+class = "budget"
+budget = 8000
+basis = "ADR-0233: a whole 4K frame on the processor drawn within 8 ms, 4.2 measured; its σ 1.61 % over 20 quiet pairs"
 
 [[threshold]]
 figure = "CPU time a frame"
 group = "*"
 class = "parity"
-relative = 0.06
+relative = 0.245
 absolute = 0
 basis = "scaled's, the widest: not measured on the GPU"
 
@@ -574,23 +579,24 @@ basis = "scaled's, the widest: not measured on the GPU"
 figure = "CPU time a frame"
 group = "partial"
 class = "parity"
-relative = 0.04
+relative = 0.24
 absolute = 0
-basis = "2 × 1.96 %, σ of 20 quiet pairs (series 1.29 %, 1.96 %)"
+basis = "2 × 11.84 %, σ of 30 quiet pairs, some 130 µs a frame"
 
 [[threshold]]
 figure = "CPU time a frame"
 group = "scaled"
 class = "parity"
-relative = 0.06
+relative = 0.245
 absolute = 0
-basis = "2 × 2.92 %, σ of 20 quiet pairs (series 2.08 %, 2.92 %)"
+basis = "2 × 12.21 %, σ of 30 quiet pairs, some 128 µs a frame"
 
 [[threshold]]
 figure = "CPU time a frame"
 group = "full-4k"
-class = "recorded"
-basis = "ADR-0139: a full frame on the processor is judged on its own budget, none set yet; its σ 0.78 % over 20 quiet pairs"
+class = "budget"
+budget = 9000
+basis = "ADR-0233: a whole 4K frame within 9 ms of the processor, every thread, 4.3 measured; its σ 1.95 % over 20 quiet pairs"
 
 [[threshold]]
 figure = "seat create's reply"
@@ -652,7 +658,7 @@ figure = "first frame, longest"
 group = "*"
 class = "budget"
 budget = 150
-basis = "ADR-0100: the first frame within 150 ms on llvmpipe, the longest of 20 cold starts"
+basis = "ADR-0100: the first frame within 150 ms on the processor, the longest of 20 cold starts"
 
 [[threshold]]
 figure = "Pss_Anon growth"

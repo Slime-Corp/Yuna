@@ -238,8 +238,8 @@ pub enum Decision {
 /// What the quiet pairs' logs `ln(head / base)` decide for a timed figure of `class` whose
 /// threshold is `threshold`, a share of the base's value, when `dropped` pairs were dropped as
 /// disturbed. A parity figure gets the three verdicts; a recorded one is recorded once it has its
-/// least pairs; a budget figure is judged on the head's own values ([`judge`]), once its pairs
-/// are run, and gets [`Verdict::Recorded`] here.
+/// least pairs; a budget figure is judged by its caller, on the head's own values once its pairs are run, and gets
+/// [`Verdict::Recorded`] here.
 pub fn decide(
     class: Class,
     threshold: f64,

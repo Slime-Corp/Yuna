@@ -1974,14 +1974,14 @@ mod tests {
         // A base from before the timed tier: its file holds the CI tier's kinds alone.
         let mut old = own.clone();
         old.entries.retain(|entry| !later(&entry.figure));
-        // The head loosens partial's drawing time from the script's 6.5 % to 20 %.
+        // The head loosens partial's drawing time to twice the script's threshold.
         let mut head = own.clone();
         let entry = head
             .entries
             .iter_mut()
             .find(|e| e.figure == "a frame's drawing time" && e.group == "partial")
             .unwrap();
-        entry.threshold.relative = 0.2;
+        entry.threshold.relative *= 2.0;
         let loosened = |base: &thresholds::Thresholds| {
             thresholds::loosened(
                 base,
@@ -1997,7 +1997,7 @@ mod tests {
         let (reference, filled) = base_reference(Some(old.clone()), None, &own);
         assert!(filled.contains(&"a frame's drawing time"));
         assert!(loosened(&reference).unwrap().contains("loosened"));
-        // The push before's file, when it has the kind, rules: here as loose as the head, 20 %.
+        // The push before's file, when it has the kind, rules: here as loose as the head.
         let (reference, _) = base_reference(Some(old.clone()), Some(&head), &own);
         assert_eq!(loosened(&reference), None);
         // A base without the file is checked on the later kinds all the same.
