@@ -4,6 +4,7 @@
 """
 
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -37,6 +38,23 @@ class Pages(unittest.TestCase):
     def test_another_form_and_a_page_too_long_are_refused(self):
         self.assertEqual(len(self.problems("Text alone.\n")), 3)
         self.assertEqual(len(self.problems(page("word " * (rules.MOST_WORDS + 1)))), 1)
+
+    def test_the_pages_that_concern_a_file_are_found_however_it_is_written(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "docs/rules").mkdir(parents=True)
+            (root / "docs/rules/a.md").write_text(page("Held."))
+            (root / "docs/rules/b.md").write_text(page("Held.", concerns="`crates/b/src/lib.rs`"))
+            for asked, found in [
+                ("crates/a/src/lib.rs", ["a"]),
+                ("./crates/a/src/lib.rs", ["a"]),
+                (f"{root}/crates/a/", ["a"]),
+                ("crates/b/", ["b"]),
+                ("crates", ["a", "b"]),
+                ("crates/ab/src/lib.rs", []),
+            ]:
+                pages = [f"docs/rules/{name}.md" for name in found]
+                self.assertEqual(rules.concerning(root, [asked]), pages, asked)
 
 
 if __name__ == "__main__":

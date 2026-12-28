@@ -16,6 +16,7 @@ file of the repository holds any more. It cannot tell that a rule is true: the r
     scripts/rules.py <path>...   list the pages that concern these files
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -89,8 +90,15 @@ def pages(root):
     return sorted((root / "docs" / "rules").rglob("*.md"))
 
 
+def from_root(root, path):
+    """`path` as a page writes it, from the repository's root, however it was given: `./` before it, or whole."""
+    path = os.path.normpath(path)
+    return os.path.relpath(path, root) if os.path.isabs(path) else path
+
+
 def concerning(root, asked):
     """The pages that name one of these paths, a folder above it or a file below it."""
+    asked = [from_root(root, path) for path in asked]
     found = []
     for page in pages(root):
         for path in concerned(page.read_text(encoding="utf-8")):
@@ -103,7 +111,7 @@ def concerning(root, asked):
 
 def main():
     if sys.argv[1:]:
-        print("\n".join(concerning(ROOT, [path.rstrip("/") for path in sys.argv[1:]])) or "no page concerns them")
+        print("\n".join(concerning(ROOT, sys.argv[1:])) or "no page concerns them")
         return
     files = tracked(ROOT)
     words = words_of(ROOT, files)
