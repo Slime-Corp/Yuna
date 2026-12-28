@@ -61,6 +61,8 @@ class Pages(unittest.TestCase):
             (root / "link").symlink_to(root / "crates/a")
             with contextlib.chdir(root / "crates/a"):
                 self.assertEqual(rules.concerning(root, ["src/lib.rs"]), ["docs/rules/a.md"])
+                self.assertEqual(rules.concerning(root, ["src/not/made.rs"]), ["docs/rules/a.md"])
+                self.assertEqual(rules.concerning(root, ["crates/a/src/made.rs"]), ["docs/rules/a.md"])
                 self.assertEqual(len(rules.concerning(root, ["../.."])), 2)
             with contextlib.chdir(root):
                 self.assertEqual(rules.concerning(root, ["link/src/lib.rs"]), ["docs/rules/a.md"])

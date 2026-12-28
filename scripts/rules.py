@@ -91,11 +91,15 @@ def pages(root):
 
 
 def from_root(root, path):
-    """`path` as a page writes it, from the repository's root, wherever and however it was given; one that is nothing
-    of the repository from here is taken from the root."""
-    root, here = root.resolve(), Path(path).resolve()
-    whole = here if here.exists() and here.is_relative_to(root) else (root / path).resolve()
-    return os.path.relpath(whole, root)
+    """`path` as a page writes it, from the repository's root, wherever and however it was given: from here or from the
+    root, whichever is there, or lacks the fewest folders for a file still to be made, or gone."""
+    root = root.resolve()
+
+    def missing(whole):
+        return sum(not one.exists() for one in (whole, *whole.parents))
+
+    readings = [whole for whole in (Path(path).resolve(), (root / path).resolve()) if whole.is_relative_to(root)]
+    return os.path.relpath(min(readings, key=missing, default=root / path), root)
 
 
 def concerning(root, asked):
