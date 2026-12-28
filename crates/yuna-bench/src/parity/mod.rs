@@ -1399,6 +1399,7 @@ fn build_of(built: &Built) -> Result<Build, String> {
         has_front: scenario::has_front(&yuna, &built.run_environment)?,
         yuna,
         environment: built.run_environment.clone(),
+        gpu_drivers: built.gpu_drivers.clone(),
         // Read by Yuna's own canaries alone: the layout's and motion's are built in, unasked.
         canary: built
             .info
@@ -2028,6 +2029,7 @@ mod tests {
             cases: BTreeMap::new(),
             thresholds: None,
             run_environment: Vec::new(),
+            gpu_drivers: None,
         };
         let options = read(&["--scenario", "partial", "--repeat", "2"]).unwrap();
         let jobs = plan(&options, &[&built, &built], 42);
@@ -2052,6 +2054,7 @@ mod tests {
             cases: BTreeMap::new(),
             thresholds: None,
             run_environment: Vec::new(),
+            gpu_drivers: None,
         };
         built.cases.insert(
             "latch".to_owned(),
@@ -2130,6 +2133,7 @@ mod tests {
             cases: BTreeMap::new(),
             thresholds: None,
             run_environment: Vec::new(),
+            gpu_drivers: None,
         };
         head.cases.insert(
             "latch".to_owned(),

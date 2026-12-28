@@ -195,8 +195,11 @@ pub struct Built {
     pub cases: BTreeMap<String, Result<Vec<String>, String>>,
     /// Its tree's thresholds file, read; none if the tree has none.
     pub thresholds: Option<Result<super::thresholds::Thresholds, String>>,
-    /// The variables of its shell Yuna reads.
+    /// The variables of its shell Yuna reads, drawing on the processor.
     pub run_environment: Vec<(String, String)>,
+    /// What `VK_DRIVER_FILES` is on the GPU: all of its Mesa's Vulkan drivers, where its shell
+    /// names them; the shell's own names the processor's alone.
+    pub gpu_drivers: Option<String>,
 }
 
 /// The variables of a side's shell given to its Yuna: its Mesa, through libglvnd and Vulkan's
@@ -232,6 +235,7 @@ pub fn build(
         cases: BTreeMap::new(),
         thresholds: None,
         run_environment: Vec::new(),
+        gpu_drivers: None,
     };
     if let Err(error) = build_into(source, repository, folder, canary, &mut info, &mut built) {
         info.error = Some(error);
@@ -308,6 +312,7 @@ fn build_into(
         .iter()
         .filter_map(|name| Some(((*name).to_owned(), variable(name)?)))
         .collect();
+    built.gpu_drivers = variable("YUNA_VULKAN_DRIVERS");
     let target = folder.join("target");
     let temporary = folder.join("tmp");
     fs::create_dir_all(&temporary).map_err(|e| format!("{}: {e}", temporary.display()))?;

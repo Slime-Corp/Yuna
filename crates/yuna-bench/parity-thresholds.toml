@@ -21,8 +21,8 @@
 #
 # Set again for Vulkan, 2026-12-28 (ADR-0233): the instructions a frame of every thread, the context
 # switches, Yuna's own allocations and Pss_Shmem, from the tree against itself, one series of five a
-# side on the owner's desktop (Ryzen 7 7800X3D). The others' spreads there stayed under a third of
-# their thresholds, or are said beside them.
+# side on the owner's desktop (Ryzen 7 7800X3D). The others stay under their thresholds there, the
+# closest `Pss_Anon`, 504 KiB between its extremes for 512 allowed: one step of the allocator.
 
 format = 2
 
@@ -586,17 +586,18 @@ basis = "the buffers Yuna shares with another file, which a client's own may hol
 # its least pairs, and a head slower by 1.5 T is shown worse on them. The frames' own were measured
 # again once Vulkan drew alone, one series on a quiet machine (Ryzen 7 7800X3D, lavapipe of Mesa
 # 26.3.2, 2026-12-28, docs/measurements.md): a small frame costs a third of what it did with GLES
-# and spreads more, so that its T is wider as a share, and within 3 µs of what it was or under it
-# in µs, but for `partial`'s drawing, 25 µs where it was 9. The GPU's groups (`<case>-gpu`), not
-# measured yet, take each kind's `*`, its widest group's.
+# and spreads more, so that its T is wider: `partial`'s drawing may grow by 25 µs where it was 9,
+# `scaled`'s by 15 where it was 9, their processor time by 31 where it was 25 and 77. CI counts the
+# instructions of the same frames within a hundredth. The GPU's groups (`<case>-gpu`), not measured
+# yet, take each kind's `*`.
 
 [[threshold]]
 figure = "a frame's drawing time"
 group = "*"
 class = "parity"
-relative = 0.535
+relative = 0.065
 absolute = 0
-basis = "partial's, the widest: not measured on the GPU"
+basis = "the GPU's cases, not measured yet: the widest GLES gave on the processor"
 
 [[threshold]]
 figure = "a frame's drawing time"
@@ -617,17 +618,25 @@ basis = "2 × 16.98 %, σ of 30 quiet pairs, some 45 µs a frame"
 [[threshold]]
 figure = "a frame's drawing time"
 group = "full-4k"
+class = "parity"
+relative = 0.033
+absolute = 0
+basis = "2 × 1.61 %, σ of 20 quiet pairs, 4,180 µs a frame"
+
+[[threshold]]
+figure = "a frame's drawing time, longest"
+group = "*"
 class = "budget"
 budget = 8000
-basis = "ADR-0233: a whole 4K frame on the processor drawn within 8 ms, 4.2 measured; its σ 1.61 % over 20 quiet pairs"
+basis = "ADR-0233: a whole 4K frame on the processor drawn within 8 ms, the longest of the head's first 10 quiet runs; 4.2 measured"
 
 [[threshold]]
 figure = "CPU time a frame"
 group = "*"
 class = "parity"
-relative = 0.245
+relative = 0.06
 absolute = 0
-basis = "scaled's, the widest: not measured on the GPU"
+basis = "the GPU's cases, not measured yet: the widest GLES gave on the processor"
 
 [[threshold]]
 figure = "CPU time a frame"
@@ -648,9 +657,17 @@ basis = "2 × 12.21 %, σ of 30 quiet pairs, some 128 µs a frame"
 [[threshold]]
 figure = "CPU time a frame"
 group = "full-4k"
+class = "parity"
+relative = 0.04
+absolute = 0
+basis = "2 × 1.95 %, σ of 20 quiet pairs, 4,280 µs a frame"
+
+[[threshold]]
+figure = "CPU time a frame, longest"
+group = "*"
 class = "budget"
 budget = 9000
-basis = "ADR-0233: a whole 4K frame within 9 ms of the processor, every thread, 4.3 measured; its σ 1.95 % over 20 quiet pairs"
+basis = "ADR-0233: a whole 4K frame within 9 ms of the processor, every thread, the longest of the head's first 10 quiet runs; 4.3 measured"
 
 [[threshold]]
 figure = "seat create's reply"

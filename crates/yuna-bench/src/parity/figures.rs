@@ -451,6 +451,21 @@ pub const FRAME_CPU: Kind = Kind {
     from: From::Timed,
 };
 
+/// The longest [`DRAWING_TIME`] of the head's first quiet runs: the processor tier's budget for a
+/// whole 4K frame (ADR-0233), in the thresholds file.
+pub const DRAWING_TIME_LONGEST: Kind = Kind {
+    name: "a frame's drawing time, longest",
+    unit: "µs",
+    from: From::Timed,
+};
+
+/// The longest [`FRAME_CPU`] of the same runs: a budget too.
+pub const FRAME_CPU_LONGEST: Kind = Kind {
+    name: "CPU time a frame, longest",
+    unit: "µs",
+    from: From::Timed,
+};
+
 /// From `yuna mcp`'s spawn to its `seat create`'s reply.
 pub const REPLY: Kind = Kind {
     name: "seat create's reply",
@@ -489,9 +504,11 @@ pub const SOAK_GROWTH: Kind = Kind {
 };
 
 /// Every kind of the timed tier.
-pub const TIMED_KINDS: [Kind; 7] = [
+pub const TIMED_KINDS: [Kind; 9] = [
     DRAWING_TIME,
     FRAME_CPU,
+    DRAWING_TIME_LONGEST,
+    FRAME_CPU_LONGEST,
     REPLY,
     FIRST_FRAME,
     REPLY_LONGEST,
@@ -1374,6 +1391,7 @@ mod tests {
             cases: BTreeMap::new(),
             thresholds: None,
             run_environment: Vec::new(),
+            gpu_drivers: None,
         }
     }
 

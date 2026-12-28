@@ -316,11 +316,26 @@ pub struct Build {
     /// The variables of its own development shell that Yuna reads: its Mesa, its keymaps, its
     /// D-Bus daemon, its `PATH`.
     pub environment: Vec<(String, String)>,
+    /// What `VK_DRIVER_FILES` is in place of the shell's when it draws on the GPU.
+    pub gpu_drivers: Option<String>,
     /// `YUNA_PARITY_CANARY`'s value, for a head built with a canary.
     pub canary: Option<String>,
     /// Whether its `yuna mcp` is a front, which starts a Yuna for each seat (ADR-0222): since
     /// M2.12a ([`has_front`]).
     pub has_front: bool,
+}
+
+impl Build {
+    /// Gives `yuna`, its environment cleared, the variables of its shell, with the drivers of
+    /// `device`.
+    pub fn give_environment(&self, yuna: &mut Command, device: Device) {
+        yuna.envs(self.environment.iter().map(|(k, v)| (k, v)));
+        if device == Device::Gpu
+            && let Some(drivers) = &self.gpu_drivers
+        {
+            yuna.env("VK_DRIVER_FILES", drivers);
+        }
+    }
 }
 
 /// The hidden option of `yuna mcp` that runs a seat's Yuna without the front.
@@ -640,10 +655,9 @@ impl Run {
         }
         let log = File::create(folder.join("yuna.log")).map_err(|e| format!("yuna.log: {e}"))?;
         let mut command = Command::new(&command_line[0]);
+        command.args(&command_line[1..]).env_clear();
+        build.give_environment(&mut command, instrument.device());
         command
-            .args(&command_line[1..])
-            .env_clear()
-            .envs(build.environment.iter().map(|(k, v)| (k, v)))
             .env("HOME", folder.join("home"))
             .env("TMPDIR", folder.join("tmp"))
             .env("XDG_RUNTIME_DIR", &runtime)
@@ -1427,6 +1441,28 @@ fn memory(proc: &Proc, root: u32, yuna: &Path) -> [u64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_on_the_gpu_is_given_its_drivers_and_one_on_the_processor_the_shells() {
+        let mut build = Build {
+            yuna: PathBuf::from("/w/yuna"),
+            environment: vec![("VK_DRIVER_FILES".to_owned(), "/m/lvp.json".to_owned())],
+            gpu_drivers: Some("/m/icd.d".to_owned()),
+            canary: None,
+            has_front: false,
+        };
+        let drivers = |build: &Build, device| {
+            let mut yuna = Command::new("yuna");
+            build.give_environment(&mut yuna, device);
+            let (_, drivers) = yuna.get_envs().next().unwrap();
+            drivers.unwrap().to_owned()
+        };
+        assert_eq!(drivers(&build, Device::Llvmpipe), "/m/lvp.json");
+        assert_eq!(drivers(&build, Device::Gpu), "/m/icd.d");
+        // A tree older than the variable keeps its shell's.
+        build.gpu_drivers = None;
+        assert_eq!(drivers(&build, Device::Gpu), "/m/lvp.json");
+    }
 
     #[test]
     fn the_work_between_two_rest_replies() {

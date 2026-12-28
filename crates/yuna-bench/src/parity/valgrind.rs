@@ -171,7 +171,7 @@ pub struct Allocations {
 /// doubles the first time more fences live at once than before and never shrinks: 352 bytes, in
 /// the longer run alone at some runs and not others, which no frame keeps (docs/measurements.md,
 /// M2.14). The fences themselves come from elsewhere and are counted: a leak of them is seen.
-/// Goes with GLES.
+/// Goes once the pinned baseline draws with Vulkan.
 const FENCE_TABLE: [&str; 2] = ["set_rehash", "_mesa_fence_sync"];
 
 /// Reads a DHAT file's JSON `text`. A call went through `binary`'s own code when a frame of its

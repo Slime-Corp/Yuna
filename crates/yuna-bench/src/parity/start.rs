@@ -171,9 +171,9 @@ fn timed_start(
     if device == Device::Gpu {
         command.arg("--gpu");
     }
+    command.env_clear();
+    build.give_environment(&mut command, device);
     command
-        .env_clear()
-        .envs(build.environment.iter().map(|(k, v)| (k, v)))
         .env("HOME", folder.join("home"))
         .env("TMPDIR", &temporary)
         .env("XDG_RUNTIME_DIR", &runtime)

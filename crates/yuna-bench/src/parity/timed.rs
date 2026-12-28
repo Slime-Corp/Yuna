@@ -10,9 +10,9 @@
 //!   square) and `full-4k` (4K at scale 1.5, two windows whole each frame), on the manual clock
 //!   with the lockstep client, as the CI tier runs them, but with llvmpipe on its own threads and
 //!   Yuna logging each frame at debug. Their figures: *a frame's drawing time*, the median of the
-//!   measured frames' `took_us`, and Yuna's *CPU time a frame*, every thread of its process. On
-//!   the processor, `full-4k`'s are *budgets*, the processor tier's (ADR-0233); `partial`'s and
-//!   `scaled`'s are *parity*.
+//!   measured frames' `took_us`, and Yuna's *CPU time a frame*, every thread of its process. They
+//!   are *parity*; on the processor, the longest of `full-4k`'s in the head's first quiet pairs
+//!   are held to the processor tier's *budgets* too (ADR-0233).
 //! - *starts* (`start.rs`): `start-1080p` and `start-4k`, cold, timed to `seat create`'s reply and
 //!   to the seat's first frame. As the owner chose on 2026-11-21: their *parity* figures are
 //!   judged over pairs whose `TMPDIR` is full, 40,000 files, which guards `58f2e75`; their
@@ -53,8 +53,9 @@
 use std::collections::BTreeMap;
 
 use super::figures::{
-    self, DRAWING_TIME, FIRST_FRAME, FIRST_FRAME_LONGEST, FRAME_CPU, Finished, Job, Judged,
-    Judgement, Judging, Kind, REPLY, REPLY_LONGEST, SOAK_GROWTH, Side, What,
+    self, DRAWING_TIME, DRAWING_TIME_LONGEST, FIRST_FRAME, FIRST_FRAME_LONGEST, FRAME_CPU,
+    FRAME_CPU_LONGEST, Finished, Job, Judged, Judgement, Judging, Kind, REPLY, REPLY_LONGEST,
+    SOAK_GROWTH, Side, What,
 };
 use super::rule::{self, Class, Decision, Interval, PairLimits, Verdict};
 use super::scenario::{self, Device, FULL_4K, Instrument, Scenario};
@@ -157,7 +158,7 @@ impl Case {
     }
 
     /// The job of the head's `number`th start for ADR-0100's budgets, from 1, on an empty
-    /// `TMPDIR`; none for a case that has no budget.
+    /// `TMPDIR`; none for a frames' case, whose budgets its pairs judge.
     pub fn budget_job(self, number: u32) -> Option<Job> {
         match self {
             Case::Frames { .. } => None,
@@ -219,8 +220,7 @@ impl Case {
     }
 
     /// Its figures judged over pairs: each kind, and how a run gives its value. Their classes
-    /// are the thresholds file's, by the case's group: `full-4k`'s, on the processor, are
-    /// budgets, judged on the head's longest quiet run (ADR-0233).
+    /// are the thresholds file's, by the case's group.
     fn figures(self) -> Vec<(Kind, Value)> {
         match self {
             Case::Frames { .. } => vec![
@@ -234,10 +234,18 @@ impl Case {
         }
     }
 
-    /// Its budget figures, judged on the head's longest start on an empty `TMPDIR`: the
-    /// thresholds file gives their budgets, the GPU's first frame its own.
+    /// Its budget figures, judged on the head's longest: a start's among those on an empty
+    /// `TMPDIR`, a whole 4K frame's on the processor among the head's runs of its pairs
+    /// (ADR-0233). The thresholds file gives their budgets, the GPU's first frame its own.
     fn budgets(self) -> Vec<(Kind, Value)> {
         match self {
+            Case::Frames {
+                scenario,
+                device: Device::Llvmpipe,
+            } if scenario.name == FULL_4K.name => vec![
+                (DRAWING_TIME_LONGEST, Value::Reading("took_us")),
+                (FRAME_CPU_LONGEST, Value::CpuAFrame),
+            ],
             Case::Frames { .. } => Vec::new(),
             Case::Start { .. } => vec![
                 (REPLY_LONGEST, Value::Reading("reply_ms")),
@@ -485,7 +493,7 @@ fn budget_starts(case: Case, finished: &[Finished]) -> Result<(Vec<&Finished>, u
 /// How many more of the head's starts `case`'s budgets need: up to its least, the starts' least
 /// pairs, 20 by default; each disturbed one is replaced until as many were dropped.
 fn budget_starts_needed(case: Case, finished: &[Finished], settings: &Settings) -> usize {
-    if case.budgets().is_empty() {
+    if case.budget_job(1).is_none() {
         return 0;
     }
     let least = settings.start_pairs.least;
@@ -554,8 +562,9 @@ fn gpu_load_refused(case: Case, runs: &[&Finished], settings: &Settings) -> Opti
     })
 }
 
-/// The budget figures of `case`: the longest of the head's first quiet starts on an empty
-/// `TMPDIR`, exactly the starts' least, 20 by default, against the thresholds file's budget.
+/// The budget figures of `case`: the longest of the head's first quiet runs, exactly the case's
+/// least pairs, against the thresholds file's budget. A start's runs are its own, on an empty
+/// `TMPDIR`; a frames' case's, the head's of its quiet pairs.
 fn judge_budgets(
     case: Case,
     finished: &[Finished],
@@ -563,14 +572,29 @@ fn judge_budgets(
     judging: Judging,
 ) -> Vec<Judged> {
     let group = case.group();
-    let least = settings.start_pairs.least;
-    let starts = budget_starts(case, finished).and_then(|(quiet, dropped)| {
+    let least = case.limits(settings).least;
+    let (runs, on, what) = match case {
+        Case::Frames { .. } => (
+            pairs_of(case, finished, settings).map(|pairs| {
+                let heads = pairs.quiet.iter().map(|[_, head]| *head).collect();
+                (heads, pairs.dropped)
+            }),
+            "the head's runs of its pairs",
+            "pairs",
+        ),
+        Case::Start { .. } => (
+            budget_starts(case, finished),
+            "the head's starts on an empty TMPDIR",
+            "starts",
+        ),
+    };
+    let runs = runs.and_then(|(quiet, dropped): (Vec<&Finished>, usize)| {
         if let Some(reason) = gpu_load_refused(case, &quiet, settings) {
             return Err(reason);
         }
         if quiet.len() < least {
             return Err(format!(
-                "{} quiet starts of the {least} needed, {dropped} dropped as disturbed",
+                "{} quiet {what} of the {least} needed, {dropped} dropped as disturbed",
                 quiet.len()
             ));
         }
@@ -584,7 +608,7 @@ fn judge_budgets(
             let mut values: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
             let mut judgement = None;
             let verdict = (|| -> Result<Verdict, String> {
-                let (quiet, dropped) = starts.as_ref().map_err(Clone::clone)?;
+                let (quiet, dropped) = runs.as_ref().map_err(Clone::clone)?;
                 let entry = entry.clone()?;
                 let taken: Vec<f64> = quiet[..least]
                     .iter()
@@ -595,13 +619,14 @@ fn judge_budgets(
                 judgement = Interval::of(&taken).map(|interval| Judgement {
                     interval,
                     dropped: *dropped,
-                    on: "the head's starts on an empty TMPDIR",
+                    on,
                 });
                 match entry.class {
-                    Class::Budget(budget) => Ok(within(budget, &taken)),
+                    Class::Budget(budget) if longest > budget => Ok(Verdict::Worse),
+                    Class::Budget(_) => Ok(Verdict::NoWorse),
                     Class::Recorded => Ok(Verdict::Recorded),
                     Class::Parity => Err(format!(
-                        "a figure of the head's starts alone needs a budget or no verdict, not \
+                        "a figure of the head alone needs a budget or no verdict, not \
                          parity: {}",
                         super::thresholds::PATH
                     )),
@@ -611,15 +636,6 @@ fn judge_budgets(
             timed_figure(name, &group, kind, entry.ok(), values, verdict, judgement)
         })
         .collect()
-}
-
-/// Whether the longest of the head's quiet `values` is within `budget`.
-fn within(budget: f64, values: &[f64]) -> Verdict {
-    if values.iter().any(|&value| value > budget) {
-        Verdict::Worse
-    } else {
-        Verdict::NoWorse
-    }
 }
 
 /// A case's pairs.
@@ -703,6 +719,12 @@ fn assess(
             let verdict = (|| -> Result<Verdict, String> {
                 let pairs = pairs.as_ref().map_err(Clone::clone)?;
                 let entry = entry.clone()?;
+                if let Class::Budget(_) = entry.class {
+                    return Err(format!(
+                        "a figure judged over pairs needs parity or no verdict, not a budget: {}",
+                        super::thresholds::PATH
+                    ));
+                }
                 let mut logs = Vec::new();
                 for [base, head] in &pairs.quiet {
                     let (b, h) = (value.of(base)?, value.of(head)?);
@@ -730,10 +752,7 @@ fn assess(
                             dropped: pairs.dropped,
                             on: "ln(head / base)",
                         });
-                        Ok(match entry.class {
-                            Class::Budget(budget) => within(budget, &values[1]),
-                            Class::Parity | Class::Recorded => verdict,
-                        })
+                        Ok(verdict)
                     }
                 }
             })()
@@ -840,6 +859,8 @@ mod tests {
                     group: "*".to_owned(),
                     // ADR-0100's budgets, as the tracked file gives them.
                     class: match figure {
+                        "a frame's drawing time, longest" => Class::Budget(250.0),
+                        "CPU time a frame, longest" => Class::Budget(500.0),
                         "seat create's reply, longest" => Class::Budget(100.0),
                         "first frame, longest" => Class::Budget(150.0),
                         _ => Class::Parity,
@@ -1018,37 +1039,42 @@ mod tests {
     }
 
     #[test]
-    fn a_budget_judges_the_heads_longest_quiet_run_whatever_the_base_took() {
-        let mut thresholds = thresholds(0.05);
-        for entry in &mut thresholds.entries {
-            if entry.figure == DRAWING_TIME.name {
-                entry.class = Class::Budget(250.0);
-            }
-        }
+    fn a_whole_frames_budget_judges_the_heads_longest_quiet_run_whatever_the_base_took() {
+        let thresholds = thresholds(0.05);
         let judging = Judging {
             head: &thresholds,
             base: None,
             moves: &[],
         };
+        let whole = Case::Frames {
+            scenario: &FULL_4K,
+            device: Device::Llvmpipe,
+        };
         // The head's runs take 200 µs, but for its third, `longest`; the base's far more.
-        let verdict = |longest: f64, disturbed: bool| {
+        let verdict = |longest: f64, disturbed: &dyn Fn(u32) -> bool| {
             let finished = run_pairs(
-                &[partial()],
+                &[whole],
                 &SETTINGS,
                 judging,
-                |job| match (job.side, job.repeat) {
-                    (Side::Head, 3) => made(job, longest, disturbed),
-                    (Side::Head, _) => made(job, 200.0, false),
-                    _ => made(job, 900.0, false),
+                |job| {
+                    let took_us = match (job.side, job.repeat) {
+                        (Side::Head, 3) => longest,
+                        (Side::Head, _) => 200.0,
+                        _ => 900.0,
+                    };
+                    made(job, took_us, disturbed(job.repeat))
                 },
                 |_| {},
             );
-            let judged = judge(&[partial()], &finished, &SETTINGS, judging);
-            verdict_of(&judged, "partial: a frame's drawing time").clone()
+            let judged = judge(&[whole], &finished, &SETTINGS, judging);
+            verdict_of(&judged, "full-4k: a frame's drawing time, longest").clone()
         };
-        assert_eq!(verdict(249.0, false), Verdict::NoWorse);
-        assert_eq!(verdict(251.0, false), Verdict::Worse);
-        assert_eq!(verdict(251.0, true), Verdict::NoWorse);
+        assert_eq!(verdict(249.0, &|_| false), Verdict::NoWorse);
+        assert_eq!(verdict(251.0, &|_| false), Verdict::Worse);
+        assert_eq!(verdict(251.0, &|pair| pair == 3), Verdict::NoWorse);
+        // Nothing measured is no budget met.
+        let none = verdict(200.0, &|_| true);
+        assert!(matches!(none, Verdict::Void(_)), "{none:?}");
     }
 
     #[test]
@@ -1290,8 +1316,8 @@ mod tests {
             scenario: &FULL_4K,
             device,
         };
-        // A full frame on the processor has its own budget (ADR-0233); on the GPU, parity; a first
-        // frame on the GPU has its own budget.
+        // A full frame on the processor has its budget beside its parity (ADR-0233), none on the
+        // GPU; a first frame on the GPU has its own budget.
         let tracked = crate::parity::thresholds::parse(
             &std::fs::read_to_string(
                 crate::scenarios::workspace().join(crate::parity::thresholds::PATH),
@@ -1301,14 +1327,16 @@ mod tests {
         .unwrap();
         let class =
             |figure: &Kind, case: Case| tracked.lookup(figure.name, &case.group()).unwrap().class;
+        assert_eq!(class(&DRAWING_TIME, full(Device::Llvmpipe)), Class::Parity);
         assert_eq!(
-            class(&DRAWING_TIME, full(Device::Llvmpipe)),
+            class(&DRAWING_TIME_LONGEST, full(Device::Llvmpipe)),
             Class::Budget(8000.0)
         );
         assert_eq!(
-            class(&FRAME_CPU, full(Device::Llvmpipe)),
+            class(&FRAME_CPU_LONGEST, full(Device::Llvmpipe)),
             Class::Budget(9000.0)
         );
+        assert!(full(Device::Gpu).budgets().is_empty());
         assert_eq!(class(&DRAWING_TIME, full(Device::Gpu)), Class::Parity);
         let start = |device| Case::Start {
             start: crate::parity::start::named("start-4k").unwrap(),
