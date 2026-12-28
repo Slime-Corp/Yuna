@@ -9,6 +9,27 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.20 — The agents' tools for scripts (2026-12-28)
+
+On the high tier's desktop (Ryzen 7 7800X3D), Linux 7.3.9, Mesa 26.3.2, rustc 1.100.1, lavapipe.
+
+### Parity
+
+The parity script's CI tier, the scenarios `idle`, `partial`, `motion` and `input`, 320 runs (seed
+`1798467019380581404`), against `main` before the milestone, `b360ef7`. **Parity holds**: no figure is worse, none
+void. `full`, `scaled`, `many` and the layout's, motion's and latch's operations were compared on the commit before
+the last changes to the pointer's calls, `bc5990e` (908 runs, seed `1798465083486487409`): none was worse.
+
+| Scenario | Yuna's own instructions a frame, base → head | Every thread's | `Pss_Anon`, KiB |
+|---|---:|---:|---:|
+| idle | 34,622 → 34,845 (+0.64 %) | +0.59 % | 27,796 → 27,978 |
+| partial | 108,011 → 108,371 (+0.33 %) | +0.19 % | 27,880 → 28,102 |
+| motion | 101,230 → 101,377 (+0.15 %) | −0.09 % | 28,602 → 28,811 |
+| input | 471,995 → 472,609 (+0.13 %) | −0.34 % | 27,834 → 28,005 |
+
+`input` allocates 910 times a frame, for 918. The first comparison found it worse, +2.58 % and 926 allocations: a
+pointer's call described the pointer twice.
+
 ## M2.12c — One seat per Yuna (2026-12-28)
 
 The parity script's CI tier, 908 runs (seed `1798451893212464149`), on the high tier's desktop (Ryzen 7
