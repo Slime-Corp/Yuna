@@ -75,11 +75,19 @@ pub const FRAME_PERIODS: u32 = 240;
 /// Those of `full-4k`, whose frames take about 4 ms each on the processor.
 pub const FULL_FRAME_PERIODS: u32 = 120;
 
-/// The frames' pairs: at least 10, at most 30, 5 more at a time.
+/// The pairs of `full-4k` and of the GPU's frames: at least 10, at most 30, 5 more at a time.
 pub const FRAME_PAIRS: PairLimits = PairLimits {
     least: 10,
     most: 30,
     batch: 5,
+};
+/// The pairs of a small frame on the processor, `partial` and `scaled`: at least 100, at most 200,
+/// 25 more at a time. Lavapipe draws one in some 45 µs, which varies by a quarter from run to run:
+/// with so many, the mean is known within a few hundredths, and a loss of that size still shows.
+pub const SMALL_FRAME_PAIRS: PairLimits = PairLimits {
+    least: 100,
+    most: 200,
+    batch: 25,
 };
 /// The starts' pairs: at least 20, so that the budget is the longest of 20 starts, as ADR-0100
 /// states it; at most 60, 10 more at a time.
@@ -256,6 +264,10 @@ impl Case {
 
     fn limits(self, settings: &Settings) -> PairLimits {
         match self {
+            Case::Frames {
+                scenario,
+                device: Device::Llvmpipe,
+            } if scenario.name != FULL_4K.name => settings.small_frame_pairs,
             Case::Frames { .. } => settings.frame_pairs,
             Case::Start { .. } => settings.start_pairs,
         }
@@ -324,8 +336,10 @@ pub fn cases(parts: &[String], gpu: bool) -> Vec<Case> {
 /// What the timed tier takes beside its cases.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
-    /// The frames' pairs.
+    /// The pairs of `full-4k` and of the GPU's frames.
     pub frame_pairs: PairLimits,
+    /// Those of a small frame on the processor.
+    pub small_frame_pairs: PairLimits,
     /// The starts'.
     pub start_pairs: PairLimits,
     /// The seed of the pairs' order.
@@ -877,6 +891,11 @@ mod tests {
 
     const SETTINGS: Settings = Settings {
         frame_pairs: PairLimits {
+            least: 10,
+            most: 30,
+            batch: 5,
+        },
+        small_frame_pairs: PairLimits {
             least: 10,
             most: 30,
             batch: 5,

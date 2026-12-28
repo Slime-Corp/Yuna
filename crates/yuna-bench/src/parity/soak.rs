@@ -1,6 +1,6 @@
 //! The soak, for the timed tier: ten seats' Yunas of each side, without their front
-//! (`scenario.rs`), a lockstep client each, held at rest on the real clock, their `Pss_Anon` read
-//! every [`READING`]; its figure is the slope of each side's sum, which must show no growth
+//! (`scenario.rs`), a lockstep client each, held at rest on the real clock, their `Pss_Anon`
+//! and `SwapPss` read every [`READING`]; its figure is the slope of each side's sum, which must show no growth
 //! ([ADR-0082](../../../../docs/adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)
 //! item 25, [ADR-0100](../../../../docs/adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)).
 //!
@@ -26,8 +26,8 @@ const SETTLE: Duration = Duration::from_secs(10);
 /// What the soak read of one side.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Series {
-    /// Each reading: its time from the first, in minutes, and the side's instances' `Pss_Anon`
-    /// summed, in KiB.
+    /// Each reading: its time from the first, in minutes, and the side's instances'
+    /// anonymous memory summed, swap included, in KiB.
     pub readings: Vec<(f64, f64)>,
     /// Why it could not be read to the end.
     pub error: Option<String>,
@@ -71,7 +71,7 @@ pub fn run(builds: [&Build; 2], tools: &Tools, work: &Path, length: Duration) ->
             let mut total = 0;
             let mut read = 0;
             for (_, run) in runs.iter().filter(|(of, _)| *of == side) {
-                let (anon, _) = run.memory();
+                let anon = run.anonymous_memory();
                 if anon > 0 {
                     read += 1;
                 }

@@ -226,32 +226,16 @@ figure = "context switches a frame"
 group = "*"
 class = "parity"
 relative = 0
-absolute = 0.6
-basis = "above many's range, 0.45, the widest, under the one switch a frame that matters: a frame's end wakes the loop, asleep by then or not"
-
-[[threshold]]
-figure = "context switches a frame"
-group = "idle"
-class = "parity"
-relative = 0
 absolute = 0.2
-basis = "spread 0, no frame drawn; floor a switch in 5 frames"
-
-[[threshold]]
-figure = "context switches a frame"
-group = "input"
-class = "parity"
-relative = 0
-absolute = 0.2
-basis = "spread 0, no frame drawn; floor a switch in 5 frames"
+basis = "the means of 9 runs, whose range is 0.45 in many, the widest: a frame's end wakes the loop, asleep by then or not; two means of one build are further apart once in 500"
 
 [[threshold]]
 figure = "wakes at rest"
 group = "*"
 class = "parity"
 relative = 0
-absolute = 0.5
-basis = "none at rest: any wake is one too many"
+absolute = 0.05
+basis = "none at rest: a single wake in one of the 9 runs, 0.11, is one too many"
 
 [[threshold]]
 figure = "context switches at rest"
@@ -585,11 +569,10 @@ basis = "the buffers Yuna shares with another file, which a client's own may hol
 # Mesa 26.3.0, 2026-11-20, .delegation/m2.1-timed, local): with T at 2 σ the self control passes on
 # its least pairs, and a head slower by 1.5 T is shown worse on them. The frames' own were measured
 # again once Vulkan drew alone, one series on a quiet machine (Ryzen 7 7800X3D, lavapipe of Mesa
-# 26.3.2, 2026-12-28, docs/measurements.md): a small frame costs a third of what it did with GLES
-# and spreads more, so that its T is wider: `partial`'s drawing may grow by 25 µs where it was 9,
-# `scaled`'s by 15 where it was 9, their processor time by 31 where it was 25 and 77. CI counts the
-# instructions of the same frames within a hundredth. The GPU's groups (`<case>-gpu`), not measured
-# yet, take each kind's `*`.
+# 26.3.2, 2026-12-28, docs/measurements.md). A small frame costs a third of what it did with GLES
+# and spreads more, a quarter from run to run: `partial` and `scaled` keep GLES's T and take 100 to
+# 200 pairs, not 10 to 30 (`timed.rs`), so that the bounds on their mean stay within T. The GPU's
+# groups (`<case>-gpu`), not measured yet, take each kind's `*`.
 
 [[threshold]]
 figure = "a frame's drawing time"
@@ -603,17 +586,17 @@ basis = "the GPU's cases, not measured yet: the widest GLES gave on the processo
 figure = "a frame's drawing time"
 group = "partial"
 class = "parity"
-relative = 0.535
+relative = 0.065
 absolute = 0
-basis = "2 × 26.66 %, σ of 30 quiet pairs, some 46 µs a frame"
+basis = "GLES's; σ 26.66 % over 30 quiet pairs, some 46 µs a frame: the mean of 200 is known within 3.1 %"
 
 [[threshold]]
 figure = "a frame's drawing time"
 group = "scaled"
 class = "parity"
-relative = 0.34
+relative = 0.05
 absolute = 0
-basis = "2 × 16.98 %, σ of 30 quiet pairs, some 45 µs a frame"
+basis = "GLES's; σ 16.98 % over 30 quiet pairs, some 45 µs a frame: the mean of 200 is known within 2.0 %"
 
 [[threshold]]
 figure = "a frame's drawing time"
@@ -642,17 +625,17 @@ basis = "the GPU's cases, not measured yet: the widest GLES gave on the processo
 figure = "CPU time a frame"
 group = "partial"
 class = "parity"
-relative = 0.24
+relative = 0.04
 absolute = 0
-basis = "2 × 11.84 %, σ of 30 quiet pairs, some 130 µs a frame"
+basis = "GLES's; σ 11.84 % over 30 quiet pairs, some 130 µs a frame: the mean of 200 is known within 1.4 %"
 
 [[threshold]]
 figure = "CPU time a frame"
 group = "scaled"
 class = "parity"
-relative = 0.245
+relative = 0.06
 absolute = 0
-basis = "2 × 12.21 %, σ of 30 quiet pairs, some 128 µs a frame"
+basis = "GLES's; σ 12.21 % over 30 quiet pairs, some 128 µs a frame: the mean of 200 is known within 1.4 %"
 
 [[threshold]]
 figure = "CPU time a frame"

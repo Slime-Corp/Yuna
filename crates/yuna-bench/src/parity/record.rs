@@ -90,7 +90,7 @@ pub struct SoakRecord {
     pub seconds: u64,
     /// The instances of each side.
     pub instances: usize,
-    /// The base's readings: minutes from the first, and the `Pss_Anon` of its instances, summed,
+    /// The base's readings: minutes from the first, and the anonymous memory of its instances, summed,
     /// in KiB.
     pub base: Vec<(f64, f64)>,
     /// The head's.

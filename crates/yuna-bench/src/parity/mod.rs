@@ -50,7 +50,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use build::{Built, Canary, Source};
-use figures::{Finished, Job, Side, What};
+use figures::{Finished, Job, NATIVE_RUNS, Side, What};
 use record::{FigureRecord, RunFile, RunRecord};
 use rule::PairLimits;
 use scenario::{Build, Instrument, Outcome, SCENARIOS, Tools};
@@ -95,7 +95,8 @@ Options:
                               start-1080p, start-4k, soak (default: all)
   --repeat <n>                ci and gpu: measure each figure n times on each side (default: 1)
   --pairs <n>                 timed: each figure's least quiet pairs, its cap three times it
-                              (default: 10 for frames, 20 for starts)
+                              (default: 100 for partial and scaled on the processor, 200 at
+                              most; 10 for the other frames; 20 for starts)
   --soak <seconds>            timed: how long the soak holds its instances (default: 600)
   --gpu-load-unknown-ok       timed, on the GPU: judge a case whose other programs' GPU load
                               could not be read (void without it), by hand alone
@@ -371,6 +372,7 @@ fn timed_settings(options: &Options, seed: u64) -> timed::Settings {
     };
     timed::Settings {
         frame_pairs: asked(timed::FRAME_PAIRS),
+        small_frame_pairs: asked(timed::SMALL_FRAME_PAIRS),
         start_pairs: asked(timed::START_PAIRS),
         seed,
         gpu_load_unknown_ok: options.gpu_load_unknown_ok,
@@ -421,11 +423,26 @@ pub fn plan(options: &Options, built: &[&Built; 2], seed: u64) -> Vec<Job> {
 }
 
 /// The runs of `side`, built as `built`, for `parts` (scenarios, and `operations`), each
-/// measured `repeat` times; none for a side that failed to build.
+/// measured `repeat` times, a scenario's native run [`NATIVE_RUNS`] times each; none for a side that
+/// failed to build.
 fn plan_side(side: Side, built: &Built, parts: &[String], repeat: u32) -> Vec<Job> {
     let mut jobs = Vec::new();
     if built.info.error.is_some() {
         return jobs;
+    }
+    for scenario in SCENARIOS
+        .iter()
+        .filter(|s| parts.iter().any(|name| name == s.name))
+    {
+        jobs.extend((1..=repeat * NATIVE_RUNS).map(|run| Job {
+            side,
+            what: What::Scenario {
+                scenario,
+                instrument: Instrument::Native,
+                periods: scenario.periods,
+            },
+            repeat: run,
+        }));
     }
     for repeat in 1..=repeat {
         for scenario in SCENARIOS
@@ -434,7 +451,6 @@ fn plan_side(side: Side, built: &Built, parts: &[String], repeat: u32) -> Vec<Jo
         {
             let n = scenario.periods;
             for (instrument, periods) in [
-                (Instrument::Native, n),
                 (Instrument::Valgrind(Tool::Callgrind), n),
                 (Instrument::Valgrind(Tool::Callgrind), 2 * n),
                 (Instrument::Valgrind(Tool::Dhat), n),
@@ -1924,7 +1940,9 @@ mod tests {
                 batch: 2
             }
         );
-        assert_eq!(timed_settings(&timed, 1).frame_pairs, timed::FRAME_PAIRS);
+        let default = timed_settings(&timed, 1);
+        assert_eq!(default.frame_pairs, timed::FRAME_PAIRS);
+        assert_eq!(default.small_frame_pairs, timed::SMALL_FRAME_PAIRS);
         assert!(read(&["--tier", "ci,timed"]).is_err(), "CI's runs alone");
         assert!(read(&["--pairs", "1"]).is_err());
         assert!(read(&["--soak", "0"]).is_err());
@@ -2033,8 +2051,8 @@ mod tests {
         };
         let options = read(&["--scenario", "partial", "--repeat", "2"]).unwrap();
         let jobs = plan(&options, &[&built, &built], 42);
-        // 2 sides × 2 repeats × 2 scenarios (idle and partial) × 5 runs.
-        assert_eq!(jobs.len(), 40);
+        // 2 sides × 2 repeats × 2 scenarios (idle and partial) × 4 runs under valgrind and 9 native.
+        assert_eq!(jobs.len(), 104);
         assert_eq!(plan(&options, &[&built, &built], 42), jobs);
         assert_ne!(plan(&options, &[&built, &built], 43), jobs);
         let labels: std::collections::BTreeSet<String> = jobs.iter().map(Job::label).collect();
@@ -2044,7 +2062,7 @@ mod tests {
         // A side that failed to build runs nothing.
         let mut failed = built.clone();
         failed.info.error = Some("cargo failed".to_owned());
-        assert_eq!(plan(&options, &[&failed, &built], 42).len(), 20);
+        assert_eq!(plan(&options, &[&failed, &built], 42).len(), 52);
     }
     #[test]
     fn the_latchs_cases_run_under_callgrind_and_dhat_twice_each() {

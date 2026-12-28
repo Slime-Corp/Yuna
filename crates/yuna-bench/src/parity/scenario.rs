@@ -1084,7 +1084,7 @@ impl Run {
             "rest_switches".to_owned(),
             switches_after.saturating_sub(switches_before) as f64,
         );
-        let [anon, file, shmem] = memory(&Proc::system(), root, &yuna);
+        let [anon, file, shmem, _] = memory(&Proc::system(), root, &yuna);
         readings.insert("pss_anon_kib".to_owned(), anon as f64);
         readings.insert("pss_file_kib".to_owned(), file as f64);
         readings.insert("pss_shmem_kib".to_owned(), shmem as f64);
@@ -1112,10 +1112,11 @@ impl Run {
         ))
     }
 
-    /// `Pss_Anon` and `Pss_File` of the run's Yuna, in KiB.
-    pub(super) fn memory(&self) -> (u64, u64) {
-        let [anon, file, _] = memory(&Proc::system(), self.namespace.id(), &self.yuna);
-        (anon, file)
+    /// The anonymous memory of the run's Yuna, in KiB, what the kernel moved to swap included: on a
+    /// machine short of memory, `Pss_Anon` alone falls as an idle Yuna's pages leave for it.
+    pub(super) fn anonymous_memory(&self) -> u64 {
+        let [anon, _, _, swapped] = memory(&Proc::system(), self.namespace.id(), &self.yuna);
+        anon + swapped
     }
 
     /// Ends Yuna by closing its input, and waits for it: the launcher then ends the client, which
@@ -1423,15 +1424,17 @@ fn gpu_memory(proc: &Proc, root: u32, yuna: &Path) -> Result<(u64, u64), String>
     Ok((resident, sum("shared-").unwrap_or(0)))
 }
 
-/// `Pss_Anon`, `Pss_File` and `Pss_Shmem`, in KiB, of every Yuna process under `root`. The last
-/// holds lavapipe's images, and the clients' buffers Yuna maps.
-fn memory(proc: &Proc, root: u32, yuna: &Path) -> [u64; 3] {
-    let mut sums = [0; 3];
+/// `Pss_Anon`, `Pss_File`, `Pss_Shmem` and `SwapPss`, in KiB, of every Yuna process under `root`.
+/// `Pss_Shmem` holds lavapipe's images, and the clients' buffers Yuna maps; `SwapPss`, the
+/// anonymous memory moved to swap.
+fn memory(proc: &Proc, root: u32, yuna: &Path) -> [u64; 4] {
+    let mut sums = [0; 4];
     for pid in yuna_processes(proc, root, yuna) {
         let Some(rollup) = proc.smaps_rollup(pid) else {
             continue;
         };
-        for (sum, key) in sums.iter_mut().zip(["Pss_Anon", "Pss_File", "Pss_Shmem"]) {
+        let keys = ["Pss_Anon", "Pss_File", "Pss_Shmem", "SwapPss"];
+        for (sum, key) in sums.iter_mut().zip(keys) {
             *sum += procfs::parse_kib(&rollup, key).unwrap_or(0);
         }
     }

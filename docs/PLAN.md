@@ -23,7 +23,7 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
   2026-12-25 (ADR-0210), **M2.8d2** to **M2.8f**, **M2.12a**, **M2.12b** and **M2.14** the same day
   (ADR-0211, 0217, 0219 to 0221, 0226, 0227, 0229). Waiting for the owner: M2.8b's frame on the
   laptop ([owner runs](owner-runs.md)). **M2.8g** done on 2026-12-27, then
-  #39 (ADR-0232); **M2.9** on 2026-12-28 (ADR-0233, 0236). Under way: **M2.12c**. Next: **M2.10**.
+  #39 (ADR-0232); **M2.9** on 2026-12-28 (ADR-0233, 0236). Under way: **M2.12c**. Next: **M2.20** ([order](plan/README.md)).
 - **A design session on Yuna's uses** was held on 2026-12-25, building nothing: its facts are in the
   [survey](survey.md#the-uses-of-a-desktop-read-on-2026-12-25). Decided: the parts and repositories
   (ADR-0212); colour

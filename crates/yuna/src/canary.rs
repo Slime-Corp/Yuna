@@ -52,10 +52,12 @@ const LEAKED: usize = 64;
 const LEAK_EVERY: u64 = 16;
 /// What `memory` keeps.
 const BALLAST: usize = 1 << 20;
-/// How long `spin-draw` keeps the processor busy in each frame's drawing: 50 µs, on lavapipe twice
-/// the threshold of `partial`'s drawing time (53.5 % of 46 µs) and 3.3 times `scaled`'s (34 % of
-/// 45 µs), the timed tier's (`crates/yuna-bench/parity-thresholds.toml`).
-const DRAW_SPIN: Duration = Duration::from_micros(50);
+/// How long `spin-draw` keeps the processor busy in each frame's drawing: 30 µs. Lavapipe draws
+/// beside it, on threads of its own: some 20 µs of the spin pass while Yuna would have waited for
+/// them, so that a frame's drawing time grows by 6 to 10, about three times the timed tier's
+/// thresholds for `partial` and `scaled` (6.5 and 5 % of 40 µs), and its processor time by all 30
+/// (`crates/yuna-bench/parity-thresholds.toml`).
+const DRAW_SPIN: Duration = Duration::from_micros(30);
 /// How long `start` sleeps as Yuna starts: 24 ms, 2.8 to 3.7 times the thresholds of the starts'
 /// figures on lavapipe (9 to 11.5 % of 57 to 90 ms).
 const START_SLEEP: Duration = Duration::from_millis(24);

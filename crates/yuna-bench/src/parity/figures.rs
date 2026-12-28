@@ -116,7 +116,8 @@ pub struct Job {
     pub side: Side,
     /// What.
     pub what: What,
-    /// Which measurement of it, from 1, when each is measured several times (`--repeat`).
+    /// Which measurement of it, from 1, when each is measured several times (`--repeat`); for a
+    /// native run, which of them all, [`NATIVE_RUNS`] a measurement.
     pub repeat: u32,
 }
 
@@ -165,6 +166,12 @@ pub struct Finished {
     pub outcome: Outcome,
 }
 
+/// How many native runs a measurement of the CI tier takes the mean of. Whether Yuna's loop sleeps
+/// before a frame's end wakes it depends on the moment: a frame's context switches vary by up to
+/// 0.45 between two runs of one build. The means of 9 runs stay within the 0.2 that the thresholds
+/// allow.
+pub const NATIVE_RUNS: u32 = 9;
+
 /// How a figure's value comes from the runs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum From {
@@ -175,7 +182,7 @@ enum From {
         reading: &'static str,
         less_idle: bool,
     },
-    /// A native run's reading, over its periods when `per_period`.
+    /// The mean of a measurement's native runs' readings, over their periods when `per_period`.
     Native {
         reading: &'static str,
         per_period: bool,
@@ -496,7 +503,7 @@ pub const FIRST_FRAME_LONGEST: Kind = Kind {
     from: From::Timed,
 };
 
-/// The soak's growth: the slope of the ten instances' `Pss_Anon`, against no growth.
+/// The soak's growth: the slope of the ten instances' `Pss_Anon` and `SwapPss`, against no growth.
 pub const SOAK_GROWTH: Kind = Kind {
     name: "Pss_Anon growth",
     unit: "KiB a minute",
@@ -1155,23 +1162,32 @@ fn values(
             if runs.is_empty() {
                 return Err("no native run".to_owned());
             }
-            runs.iter()
-                .map(|run| {
-                    let value = match source {
-                        // A source that never woke Yuna in this run is not listed by `rest`.
-                        Some(source) => {
-                            reading_of(&run.outcome, "wakes")?;
-                            run.outcome.readings.get(source).copied().unwrap_or(0.0)
-                        }
-                        None => reading_of(&run.outcome, reading)?,
-                    };
-                    Ok(if per_period {
-                        value / f64::from(periods_of(run))
-                    } else {
-                        value
-                    })
-                })
-                .collect()
+            // The mean, not the median: a frame's switches fall on a few values, between which the
+            // median of a few runs jumps.
+            let mut measured: BTreeMap<u32, Vec<f64>> = BTreeMap::new();
+            for run in runs {
+                let value = match source {
+                    // A source that never woke Yuna in this run is not listed by `rest`.
+                    Some(source) => {
+                        reading_of(&run.outcome, "wakes")?;
+                        run.outcome.readings.get(source).copied().unwrap_or(0.0)
+                    }
+                    None => reading_of(&run.outcome, reading)?,
+                };
+                let value = if per_period {
+                    value / f64::from(periods_of(run))
+                } else {
+                    value
+                };
+                measured
+                    .entry((run.job.repeat - 1) / NATIVE_RUNS)
+                    .or_default()
+                    .push(value);
+            }
+            Ok(measured
+                .into_values()
+                .map(|values| values.iter().sum::<f64>() / values.len() as f64)
+                .collect())
         }
         From::Difference {
             tool,
@@ -1522,6 +1538,34 @@ mod tests {
         finished[2].outcome.error = Some("Yuna ended with 101".to_owned());
         finished[2].outcome.work = Work::default();
         assert_eq!(equal_work(&finished, "partial"), None);
+    }
+
+    #[test]
+    fn a_native_figure_is_the_mean_of_a_measurements_runs() {
+        let runs = |side, switches: [f64; 3]| {
+            switches
+                .into_iter()
+                .zip([1, 2, NATIVE_RUNS + 1])
+                .map(move |(switches, number)| {
+                    let mut native = run(
+                        side,
+                        "partial",
+                        Instrument::Native,
+                        40,
+                        &[("switches", switches)],
+                    );
+                    native.job.repeat = number;
+                    native
+                })
+        };
+        // The first two are one measurement's, the last another's.
+        let finished: Vec<Finished> = runs(Side::Base, [100.0, 120.0, 112.0])
+            .chain(runs(Side::Head, [120.0, 120.0, 124.0]))
+            .collect();
+        let (base, head) = (built(), built());
+        let judged = judge(&finished, &[&base, &head]);
+        let switches = figure(&judged, "partial: context switches a frame");
+        assert_eq!(switches.values, [vec![2.75, 2.8], vec![3.0, 3.1]]);
     }
 
     #[test]

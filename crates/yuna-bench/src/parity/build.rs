@@ -101,7 +101,7 @@ pub enum Canary {
     Layout,
     /// Work in motion's animated update.
     Motion,
-    /// The timed tier's spin: the processor kept busy 28 µs inside each frame's drawing.
+    /// The timed tier's spin: the processor kept busy 30 µs inside each frame's drawing.
     SpinDraw,
     /// A sleep of 24 ms as Yuna starts.
     Start,

@@ -508,7 +508,7 @@ twice the threshold of the total's instructions), `allocate` (an allocation each
 (64 bytes kept every 16 frames, 4 bytes a frame), `memory` (1 MiB kept), `wake` (a timer each
 second), `frame-wake` (a wake and a context switch more each frame), `round` (instructions each
 round of the event loop), `layout` (work in `Layout::focus`) and `motion` (work in an animated
-`Motion::update`); and for the timed tier, `spin-draw` (50 µs of the processor's time inside each
+`Motion::update`); and for the timed tier, `spin-draw` (30 µs of the processor's time inside each
 frame's drawing) and `start` (24 ms of sleep as Yuna starts). They are the `parity-canary`
 features of `yuna`, `yuna-layout` and `yuna-motion`, off in every shipped build; `YUNA_PARITY_CANARY` turns
 Yuna's on, read once at its start.
@@ -551,8 +551,9 @@ nix develop .#parity -c cargo run --release -p yuna-bench -- parity run --tier t
 The first must give 0, every figure no worse; the others 1. A timed figure's threshold, its
 `relative` in the thresholds file, is about twice the widest standard deviation of `ln(head /
 base)` the tree against itself gives over 20 quiet pairs (`--pairs 20`), which the report's `σ of
-ln` column shows. The starts' budgets are judged on the head's own 20 starts on an empty
-`TMPDIR`, ADR-0100's conditions; their parity figures on a `TMPDIR` of 40,000 files.
+ln` column shows; `partial` and `scaled` spread more than theirs allow, and take 100 pairs at least
+instead. The starts' budgets are judged on the head's own 20 starts on an empty `TMPDIR`, ADR-0100's
+conditions; their parity figures on a `TMPDIR` of 40,000 files.
 
 Inside `agent-headless`, the other programs' GPU load cannot be read: the report's headline says
 so. A timed case on the GPU is then void; on a machine you know to be free of games, give

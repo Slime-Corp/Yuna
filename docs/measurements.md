@@ -38,12 +38,22 @@ average; three pairs were disturbed and replaced. **Parity holds.**
   these: 8 and 9 ms for `full-4k`, 0.1 and 0.3 ms for `partial`.
 - **ADR-0100's budgets**, the longest of 20 starts on an empty cache: the reply 59.6 ms at 1080p and
   60.1 at 4K, within 100; the first frame 91.0 and 85.5 ms, within 150.
-- **The tree against itself**, 20 to 30 pairs, spreads more on small frames than GLES did: σ of
-  ln(head / base) is 26.7 and 17.0 % for the drawing of `partial` and `scaled`, some 45 µs each, and 11.8
-  and 12.2 % for their processor time; 1.6 and 2.0 % for `full-4k`. By GLES's thresholds the control
-  called `scaled`'s drawing worse, by 6.45 %, 5 µs.
+- **The tree against itself** spreads more on small frames than GLES did: over 30 pairs, σ of
+  ln(head / base) was 26.7 and 17.0 % for the drawing of `partial` and `scaled`, some 45 µs each, and
+  11.8 and 12.2 % for their processor time; 1.6 and 2.0 % for `full-4k` over 20. By GLES's thresholds
+  the control called `scaled`'s drawing worse, by 6.45 %, 5 µs.
+- **Over 100 pairs those thresholds hold**: again against itself, eight minutes for both, every figure
+  *no worse*, the widest upper bound +3.7 %; σ was then 11.8 and 12.0 % for the drawing, 5.2 and 5.0 %
+  for the processor time. `spin-draw`, 30 µs a frame, was *worse* on all four figures in 40 pairs: +17.5
+  and +20.7 % to draw, some 20 µs of it passing while lavapipe's threads draw; +31 and +33 % of the
+  processor.
+- **Context switches a frame** differ by up to 0.45 between two runs of one build, `many`'s; two means
+  of 9 runs, drawn from 10 runs of each scenario, by more than 0.2 once in 500 at most.
 
-@SOAK@
+- **The soak**, ten Yunas of each at rest for 10 minutes: no growth, not a KiB between the 21 readings.
+  The ten hold 277 MiB of anonymous memory, where GLES's hold 482.
+- **`full-4k` held to its budget**, the longest of the head's 10 runs: 4.7 ms to draw, within 8, and
+  4.8 ms of the processor, within 9.
 
 ### Whole frames, motion and first frames
 

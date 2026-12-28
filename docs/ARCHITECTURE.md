@@ -1539,7 +1539,8 @@ A run of the CI tier:
    to run with where the heap's blocks land. A DHAT run ends Yuna by a signal it does not handle,
    SIGUSR1, so that it frees nothing first: the heap it still holds then, over the frames, is
    its heap's growth, a leak among it, but for Mesa's table of GL fences, which grows once at some
-   runs and not others. Native runs send each message only once Yuna's main
+   runs and not others. A native figure is the mean of 9 runs: whether the loop sleeps before a
+   frame's end wakes it varies from run to run. Native runs send each message only once Yuna's main
    thread sleeps, and read `rest`'s wakes, the context switches of Yuna's own threads (its main
    thread and those it names `yuna-…`, never Mesa's), and, once Yuna is at rest (`clock now`
    arms no deadline), its wakes over 2 s of real time and its `Pss`. llvmpipe draws on Yuna's
@@ -1660,7 +1661,7 @@ beside another of the script's, after reading the machine's load for 3 s:
 - **The soak** ([`soak.rs`](../crates/yuna-bench/src/parity/soak.rs)), after the pairs: ten `yuna
   mcp` of each side, a seat and a lockstep client each, held at rest on the real clock for 10
   minutes, both sides at once (an instance's anonymous memory is its own); each side's
-  `Pss_Anon`, summed, read every 30 s. Its figure is the head's least-squares slope, with
+  `Pss_Anon` and `SwapPss`, summed, read every 30 s. Its figure is the head's least-squares slope, with
   Student's one-sided bounds on it, against no growth
   ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md) item
   25): no worse when the upper bound is below the threshold's floor, in KiB a minute; worse when
@@ -1673,9 +1674,11 @@ judged by the three verdicts of [`rule.rs`](../crates/yuna-bench/src/parity/rule
 quiet pairs, the mean of `ln(head / base)` and Student's one-sided 95 % bounds on it; *no worse*
 when the upper bound is below `ln(1 + T)`, *worse* when the lower bound is above 0 and the mean
 above `ln(1 + T)`, otherwise more pairs, a batch at a time, up to a cap, then *inconclusive*,
-which never passes. Frames take 10 pairs at least and 30 at most; starts 20 and 60. `T` is each
-figure's `relative` in the thresholds file, twice the widest standard deviation of `ln(head /
-base)` the tree against itself gave, so that the self control passes on its least pairs; the
+which never passes. `full-4k` and the GPU's frames take 10 pairs at least and 30 at most; starts 20
+and 60; `partial` and `scaled` on the processor 100 and 200: lavapipe draws one in some 45 µs, which
+varies by a quarter from run to run. `T` is each figure's `relative` in the thresholds file: twice the
+widest standard deviation of `ln(head / base)` the tree against itself gave, so that the self control
+passes on its least pairs; for `partial` and `scaled`, what their pairs' mean can tell. The
 classes are the file's too, with budgets for the longest of the head's starts and of its whole 4K
 frames.
 

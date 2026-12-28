@@ -46,10 +46,10 @@ the *processor tier*, the machines that draw without a GPU: CI's, and an agent's
   instructions of each kind of frame to the pinned baseline.
 - **The parity baseline moves to a Yuna that draws with Vulkan**
   ([ADR-0142](0142-parity-a-pinned-baseline-figures-in-classes-three-verdicts.md)): against GLES, a
-  frame that lost most of its gain would still pass. Where Vulkan varies more, the thresholds are
-  wider: the context switches of a frame, 0.6 in place of 0.2, and the times of a small one, 24 to
-  54 % in place of 4 to 6.5, whose instructions stay held within about a hundredth. The owner's go,
-  2026-12-28.
+  frame that lost most of its gain would still pass. The owner's go, 2026-12-28.
+- **Where Vulkan varies more, the script measures more, and its thresholds stay.** A frame's context
+  switches are the mean of 9 runs, not one; a small frame's times are judged over 100 to 200 pairs, not
+  10 to 30.
 - **Outside that budget**: a window whose client ignores the output's scale. Each of its pixels is
   resampled, 55 ms of the processor for a whole 4K frame, shared among the processor's threads.
 
@@ -64,6 +64,9 @@ the *processor tier*, the machines that draw without a GPU: CI's, and an agent's
 - **The loader linked by its path rather than found through `LD_LIBRARY_PATH`**: the variable would no
   longer reach the programs run in the shell. The clients the tests run need it for EGL and Vulkan all
   the same, and `yuna mcp` already gives its programs the caller's own.
+- **Wider thresholds for what varies more**: 0.6 context switches a frame in place of 0.2, and 24 to
+  54 % for a small frame's times in place of 4 to 6.5. Nothing more to run, but a frame half as slow
+  again would pass.
 - **A pipeline drawn with ahead of the first frame, or a cache of shaders kept by Yuna**: an empty
   cache costs 10 ms, once, in a start that keeps its budget.
 

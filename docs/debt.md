@@ -928,16 +928,9 @@ Yuna's code were not traced, but where one is named.
   that moves the baseline also builds and runs the old one, about 13 minutes more. The timeout is 60
   minutes since 2026-12-28, the owner's choice. Looked at again once both sides draw with Vulkan, whose
   whole frames count thirty times fewer instructions.
-- The soak reads `Pss_Anon` alone: on a machine short of memory, the kernel moves the idle Yunas to
-  swap, the figure falls to nothing and the soak passes without having seen anything, as on
-  2026-12-28 beside builds. Until it adds `SwapPss`, a soak whose memory falls is made again on a quiet
-  machine. Paid when the timed tier is next changed.
-- The parity script's timed tier has no control for a frame's CPU time, the GPU tier's memory or the
-  soak; inside `agent-headless` the other programs' GPU load cannot be read, so a timed case on the GPU
-  is void unless asked by hand. With Vulkan, a small frame takes 45 µs to draw, and its time varies by a
-  sixth to a quarter from run to run: the script sees a loss of half, not less
-  ([measurements](measurements.md)); its instructions, counted in CI, see a hundredth. Kept: what the
-  tier alone tells, a whole 4K frame and a start, varies by under 2 %.
+- The parity script's GPU tier has no control for its memory, nor the timed tier for the soak; inside
+  `agent-headless` the other programs' GPU load cannot be read, so a timed case on the GPU is void
+  unless asked by hand. Kept: CI counts the instructions of the same frames.
 - About one start in thirty of `yuna mcp` on llvmpipe at 4K takes 95 to 101 ms to `seat create`'s
   reply, against a median of 88, on a quiet machine with a full `TMPDIR`; why is not known. ADR-0100's
   budget is judged on an empty `TMPDIR` (the owner's choice, 2026-11-21), where the longest of 20
@@ -965,8 +958,8 @@ Yuna's code were not traced, but where one is named.
 - The parity script's "context switches at rest" is not free of the machine's load, though its
   threshold rests on a spread of 0: on 2026-12-24, beside other builds, 4 runs of 17 read 3 in
   place of 2, the pinned baseline's `idle` among them, and the verdict was "worse". Repeated 7
-  times, 42 runs of 42 read 2, on both sides. Kept: such a verdict is measured again with `--repeat`
-  before it is believed; the threshold stays.
+  times, 42 runs of 42 read 2, on both sides. The figure is the mean of 9 runs since M2.9, so that
+  5 of them must read 3 for that verdict. Kept: it is measured again before it is believed.
 
 ## XWayland
 
