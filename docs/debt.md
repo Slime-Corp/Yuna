@@ -655,6 +655,13 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   per-client budgets
   ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md) item
   15).
+- A press aimed at a capture is let through when what it aims at changed and is not drawn yet: Yuna
+  looks at what it drew, and a program's commit waits for the output's next refresh. It is the
+  refresh in which a hand would miss it too. Kept: counting commits would refuse every press on an
+  output where any window commits.
+- A Yuna in a group bound to some memory writes the same bound on its programs' group, a second one:
+  together they may take twice as much. Kept: only systemd may put the programs in Yuna's own group,
+  and it starts a scope beside it.
 
 ## The IPC socket
 

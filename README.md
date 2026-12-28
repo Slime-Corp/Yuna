@@ -89,7 +89,8 @@ What lives without Yuna has a repository of its own:
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): what Yuna is, its quality bar and its stages.
 - [`docs/PLAN.md`](docs/PLAN.md): the work in progress.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the code is organised.
-- [`docs/adr/`](docs/adr/README.md): the decisions and why.
+- [`docs/rules/`](docs/rules): what holds today, a page for each topic.
+- [`docs/adr/`](docs/adr/README.md): the older decisions and why.
 - [`docs/survey.md`](docs/survey.md): the facts of the field behind them, with sources.
 - [`AGENTS.md`](AGENTS.md): the rules for agents working here.
 

@@ -34,8 +34,10 @@ These are vulnerabilities:
 - **Yuna exposes the user's files or sessions**: it reads or writes outside the folders it uses,
   passes secrets from its environment to its programs, or leaves sockets others can open. Yuna
   uses its runtime folder (`XDG_RUNTIME_DIR`), X11's `/tmp/.X<n>-lock` and `/tmp/.X11-unix/`, and,
-  for `yuna mcp`'s agents, their throwaway homes in `TMPDIR` or `/tmp`
-  ([ADR-0105](docs/adr/0105-an-agents-programs-on-a-throwaway-home.md)).
+  for agents' seats, the programs' throwaway homes in `TMPDIR` or `/tmp`
+  ([ADR-0105](docs/adr/0105-an-agents-programs-on-a-throwaway-home.md)). For those seats it also asks the user's systemd,
+  on their session bus, for one control group a seat, `yuna-seat-<pid>.scope`, and writes in it alone
+  ([rules](docs/rules/agents-tools.md)).
 
 These are not, today:
 

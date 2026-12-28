@@ -1189,7 +1189,8 @@ program that does not answer owes;
 ## The IPC socket
 
 Every seat has a socket for programs: `yuna --headless` serves `yuna-N` beside its `wayland-N` in
-`XDG_RUNTIME_DIR`, and each seat of `yuna mcp` one that `seat create` tells, `yuna_socket` ([ADR-0184](adr/0184-the-ipcs-socket-one-per-seat-the-users-alone-its-bounds-mcps.md));
+`XDG_RUNTIME_DIR`, and each seat of `yuna mcp` one that `seat create` tells, `yuna_socket`
+([rules](rules/agents-tools.md), [ADR-0184](adr/0184-the-ipcs-socket-one-per-seat-the-users-alone-its-bounds-mcps.md));
 `yuna msg` is its client. [`ipc/mod.rs`](../crates/yuna/src/ipc/mod.rs) gives its parts.
 
 - **The wire** (`ipc/shapes.rs`,

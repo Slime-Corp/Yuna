@@ -1,7 +1,8 @@
 # History
 
 The finished stages of the roadmap, and what is done of the one in progress, newest first: what each delivered, its release and its
-decisions. [`PLAN.md`](PLAN.md) holds the stage in progress.
+decisions. [`PLAN.md`](PLAN.md) holds the work in progress, and
+[`plan/`](plan/README.md) the milestones to come.
 
 - What each release changed for users: [`CHANGELOG.md`](../CHANGELOG.md).
 - A stage's milestones in full, how each was checked and what it measured: the plan as it stood

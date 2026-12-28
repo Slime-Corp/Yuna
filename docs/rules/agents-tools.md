@@ -1,7 +1,7 @@
 # What an agent and its scripts can do on a seat
 
-Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/src/msg.rs`,
-`crates/yuna/tests/contracts/tools-list.json`
+Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/src/msg.rs`, `crates/yuna/src/msg/call.rs`,
+`crates/yuna/src/changes.rs`, `crates/yuna/src/capture.rs`, `crates/yuna-process`, `crates/yuna/tests/contracts/tools-list.json`
 
 `(owner)`: the owner decided it, and alone changes it.
 
@@ -20,16 +20,20 @@ Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/s
 ## Acting
 
 - **An action says what it changed.** `pointer` and `keyboard` answer once nothing was drawn again for 100 ms (`QUIET`), 1 s at
-  most (`WATCH`): the windows opened and closed, the focus, the regions drawn. `watch_ms` changes the bound, 0 answers at
-  once. An action is never refused for want of room to wait: it is then only not watched. On a manual clock, nothing passes
-  between two calls: it answers at once.
+  most (`WATCH`): the windows opened and closed, the focus, the regions drawn. A program slower than 100 ms to answer is not
+  seen: the agent waits for it with `windows` or `events`. `watch_ms` changes the bound, 0 answers at once. An action by
+  place is never refused for want of room to wait, only not watched; one by name, which must wait, is. On a manual clock,
+  nothing passes between two calls: it answers at once.
 - **A press aimed at a stale capture is refused.** What counts is whether the pixel was drawn again since, not whether it
-  differs: a program that redraws its whole window refuses the click too. Refused: comparing the pixels, which holds each capture's
-  image and misses a button replaced by its like. A move, a scroll and a release are not held to it: none commits anything.
-  Checked by `a_press_on_a_stale_capture_is_refused`.
+  differs. Refused: comparing the pixels, which holds each capture's image and misses a button replaced by its like. The
+  cost: a window that draws itself whole at each blink of a caret, as Qt Quick's do, and GTK 4's drawn by cairo, refused 34
+  clicks of 34. So the refusal gives the call that works there: the same place without `capture`, or the name. A
+  move, a scroll and a release are not held to it: a release ends what its press began. What a program committed and Yuna has
+  not drawn yet is not seen. Checked by `a_press_on_a_stale_capture_is_refused`.
 - **An element is aimed at by its exact name.** Never by a part of it: while a window loads, `Delete all` may be there before
   `Delete`. Among several, those shown, then those that take the focus, since a button and its label bear one name; if several are
-  left, nothing is done and they are listed.
+  left, nothing is done and they are listed. Nor is anything done while a program's tree was read in part, which may hide
+  another: `window` or `pid` leaves the other programs out.
 - **It is pressed once shown, enabled, still and under no other window**, the same in two readings of the tree. What its own
   program draws over it is not known: no program tells it.
 - **A text is committed whole when one of its characters has no key.** Toolkits apply a commit before the keys that came
@@ -52,9 +56,13 @@ Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/s
   which wakes it at rest and comes too late. Checked by `a_program_past_its_memory_bound_ends_whole_and_alone`, where a
   systemd answers.
 - **The init and the guardians are in no program's group**, so that a program's end is told however it ends.
-- **The group is made in Yuna's own slice**, so that what bounds an agent and all it runs still does; systemd removes it with the
-  seat's last process, however Yuna ended.
+- **The group is made in Yuna's own slice, with the least bound of the groups Yuna is in**: a service or a scope that bounds
+  Yuna no longer holds the programs, so its bound is written on theirs. Checked by
+  `the_bound_of_yunas_own_group_holds_its_programs`. systemd removes the group with the seat's last process, however Yuna ended.
 - **Swap is not given.** With it, a leak would fill the disk's before it ends.
 
-This page was written with M2.20. What the older tools do is in [ADR-0033](../adr/0033-the-mcp-server.md) and those that
-change it, not checked against the code here.
+This page was written with M2.20. It holds over [ADR-0222](../adr/0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md),
+which gave no socket to the seats of `yuna mcp`, and [ADR-0183](../adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md),
+which refused a wait on the socket: `call` waits as MCP does. What the older tools do is in
+[ADR-0033](../adr/0033-the-mcp-server.md), [ADR-0120](../adr/0120-the-mcp-server-a-private-yuna-on-stdio.md) and those
+that change them, not checked against the code here.
