@@ -278,7 +278,8 @@ delegate_noop!(MayDrag: ignore WlDataDevice);
 delegate_noop!(MayDrag: WlDataDeviceManager);
 
 /// A `release` that waits for a drag holds back the calls that come after it, those of the other
-/// scripts too: the pointer that they move holds the button no more.
+/// scripts too: the pointer that they move holds the button no more. It is done though its script
+/// left meanwhile.
 #[test]
 fn a_call_waits_for_another_scripts_release_that_waits() {
     let yuna = Yuna::start("call-release", &["--output", "640x480@60,1"], &[]);
@@ -320,5 +321,12 @@ fn a_call_waits_for_another_scripts_release_that_waits() {
     );
     let released = first.reply();
     assert_eq!(released["ok"]["pointer"]["x"], json!(120.0), "{released}");
+
+    first.ask(&act("press", 100));
+    writeln!(first.writer, "{}", act("release", 120)).expect("sent");
+    assert!(second.ask(r#"{"kind":"version"}"#)["ok"].is_object());
+    drop(first);
+    let moved = second.ask(&act("move", 150));
+    assert_eq!(moved["ok"]["pointer"]["buttons"], json!([]), "{moved}");
     yuna.stop();
 }
