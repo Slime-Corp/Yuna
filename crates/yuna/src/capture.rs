@@ -17,12 +17,14 @@
 //! The only part that reads pixels from the renderer is [`Target::read_pixels`](crate::render::Target).
 
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use smithay::utils::{Physical, Rectangle};
-use yuna_types::{FrameId, OutputId, Rect, SeatId, WindowId};
+use yuna_types::{FrameId, OutputId, PixelRect, Rect, SeatId, WindowId};
 
 use crate::Error;
+use crate::changes::Watch;
 use crate::clock::Deadline;
 use crate::output::RefreshAt;
 use crate::output::{OutputMode, to_i32};
@@ -83,7 +85,8 @@ pub struct CaptureMapping {
     pub x: f64,
     /// Down.
     pub y: f64,
-    /// The logical units a pixel covers: 1 at the logical size, 1 / scale at the physical size.
+    /// The logical units a pixel covers: 1 at the logical size, 1 / scale at the physical size,
+    /// more when the image was scaled down.
     pub units_per_pixel: f64,
     /// The image's width in pixels.
     pub width: u32,
@@ -124,19 +127,33 @@ pub struct CapturedFrame {
 
 impl CapturedFrame {
     /// The image, `mapping.width` × `mapping.height` pixels of R, G, B, row by row from the
-    /// top. At the logical size each pixel is the average of the physical pixels its logical
-    /// unit covers, weighted by how much of each it covers.
+    /// top. At the logical size, or scaled down, each pixel is the average of the physical pixels
+    /// it covers, weighted by how much of each it covers.
     pub fn image(&self) -> Vec<u8> {
-        match self.area.size {
-            CaptureSize::Physical => self
-                .pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|&[blue, green, red, _]| [red, green, blue])
-                .collect(),
-            CaptureSize::Logical => logical_image(&self.pixels, &self.area, self.scale),
+        if !self.area.one_for_one {
+            return averaged_image(&self.pixels, &self.area, self.scale);
         }
+        let pixels = self.pixels.as_chunks::<4>().0.iter();
+        pixels
+            .flat_map(|&[blue, green, red, _]| [red, green, blue])
+            .collect()
+    }
+}
+
+/// An agent's capture copied, with the look kept on what it shows from its frame on.
+pub(crate) struct WatchedFrame {
+    pub frame: CapturedFrame,
+    pub changes: Watch,
+}
+
+/// `rect`, which lies on an output, as its pixels are named.
+fn pixel_rect(rect: Rectangle<i32, Physical>) -> PixelRect {
+    let side = |value: i32| u32::try_from(value).unwrap_or(0);
+    PixelRect {
+        x: side(rect.loc.x),
+        y: side(rect.loc.y),
+        width: side(rect.size.w),
+        height: side(rect.size.h),
     }
 }
 
@@ -146,7 +163,30 @@ struct Area {
     /// The output's physical pixels to read.
     read: Rectangle<i32, Physical>,
     mapping: CaptureMapping,
-    size: CaptureSize,
+    /// Whether each pixel of the image is one read; else each averages those it covers.
+    one_for_one: bool,
+}
+
+impl Area {
+    /// This area with an image of `most` pixels a side at most: scaled down, its shape kept, when
+    /// it is larger.
+    fn within(mut self, most: Option<NonZeroU32>) -> Area {
+        let mapping = &mut self.mapping;
+        let longest = mapping.width.max(mapping.height);
+        let Some(most) = most.map(NonZeroU32::get).filter(|&most| most < longest) else {
+            return self;
+        };
+        let shrunk = f64::from(longest) / f64::from(most);
+        let side = |pixels: u32| {
+            let pixels = (f64::from(pixels) / shrunk - ON_THE_GRID).ceil();
+            (pixels as u32).clamp(1, most)
+        };
+        mapping.width = side(mapping.width);
+        mapping.height = side(mapping.height);
+        mapping.units_per_pixel *= shrunk;
+        self.one_for_one = false;
+        self
+    }
 }
 
 /// A logical point within this of a whole unit counts as on it: a window's edges, on the
@@ -222,7 +262,7 @@ fn widened_area(
                     width: (lx1 - lx0) as u32,
                     height: (ly1 - ly0) as u32,
                 },
-                size,
+                one_for_one: false,
             })
         }
         CaptureSize::Physical => {
@@ -247,7 +287,7 @@ fn widened_area(
                     width: (px1 - px0) as u32,
                     height: (py1 - py0) as u32,
                 },
-                size,
+                one_for_one: true,
             })
         }
     }
@@ -299,19 +339,27 @@ pub fn axis_taps(
         .collect()
 }
 
-/// The logical image of `pixels`, the B, G, R, A pixels `area.read` covers: each image pixel
-/// the weighted average of the physical pixels under it, across then down.
-fn logical_image(pixels: &[u8], area: &Area, scale: f64) -> Vec<u8> {
+/// The image of `pixels`, the B, G, R, A pixels `area.read` covers: each image pixel the weighted
+/// average of the physical pixels under it, across then down.
+fn averaged_image(pixels: &[u8], area: &Area, scale: f64) -> Vec<u8> {
     let (read_width, read_height) = (
         area.read.size.w.max(0) as usize,
         area.read.size.h.max(0) as usize,
     );
     let mapping = &area.mapping;
-    let columns = axis_taps(mapping.x, mapping.width, scale, area.read.loc.x, read_width);
+    // In the image's own pixels, each `unit` logical units wide.
+    let unit = mapping.units_per_pixel;
+    let columns = axis_taps(
+        mapping.x / unit,
+        mapping.width,
+        scale * unit,
+        area.read.loc.x,
+        read_width,
+    );
     let rows = axis_taps(
-        mapping.y,
+        mapping.y / unit,
         mapping.height,
-        scale,
+        scale * unit,
         area.read.loc.y,
         read_height,
     );
@@ -378,6 +426,7 @@ pub(crate) enum Destination {
         ticket: CaptureTicket,
         target: CaptureTarget,
         size: CaptureSize,
+        most: Option<NonZeroU32>,
     },
     /// A Wayland client's frame of `ext-image-copy-capture-v1` (`screencopy.rs`).
     Client(ClientFrame),
@@ -415,7 +464,8 @@ fn hidden(window: WindowId) -> String {
 }
 
 impl State {
-    /// Asks a capture of `target` on agent seat `seat`'s output, at `size`. Refused, with what
+    /// Asks a capture of `target` on agent seat `seat`'s output, at `size`, scaled down to `most`
+    /// pixels a side at most. Refused, with what
     /// to do, for an output or a window it has not, a hidden window, and a region off its
     /// output. Its pixels come in [`State::take_captures`], at its output's newest frame. A
     /// window's capture asked while an arrangement is pending waits for it: it shows the window
@@ -425,6 +475,7 @@ impl State {
         seat: SeatId,
         target: CaptureTarget,
         size: CaptureSize,
+        most: Option<NonZeroU32>,
     ) -> Result<CaptureTicket, Error> {
         let output = match target {
             CaptureTarget::Output { output, region } => {
@@ -478,6 +529,7 @@ impl State {
             ticket,
             target,
             size,
+            most,
         };
         match output {
             Some(output) => self.queue_capture(output, false, destination),
@@ -492,8 +544,30 @@ impl State {
     }
 
     /// The agents' captures copied since the last call, or failed, with why.
-    pub(crate) fn take_captures(&mut self) -> Vec<(CaptureTicket, Result<CapturedFrame, String>)> {
+    pub(crate) fn take_captures(&mut self) -> Vec<(CaptureTicket, Result<WatchedFrame, String>)> {
         std::mem::take(&mut self.captured)
+    }
+
+    /// Where on its output `target`, of agent seat `seat`, is shown now, in its physical pixels:
+    /// what a capture of it would read. None where one would be refused or fail, saying why, and
+    /// while the layout waits to be arranged.
+    pub(crate) fn shown_at(
+        &self,
+        seat: SeatId,
+        target: CaptureTarget,
+    ) -> Option<(OutputId, PixelRect)> {
+        let index = match target {
+            CaptureTarget::Output { output, .. } => self.outputs.iter().position(|kept| {
+                kept.seat == seat && output.is_none_or(|output| output == kept.id)
+            })?,
+            CaptureTarget::Window(_) if self.layout_dirty => return None,
+            CaptureTarget::Window(window) => {
+                let surface = self.windows.get(&window)?;
+                self.output_index(self.toplevels.get(surface)?.shown_on?)?
+            }
+        };
+        let (area, _) = self.agent_area(index, target, CaptureSize::Physical).ok()?;
+        Some((self.outputs[index].id, pixel_rect(area.read)))
     }
 
     /// Drops an agent's capture that waits for its frame; nothing if it was copied already.
@@ -659,16 +733,18 @@ impl State {
                     ticket,
                     target,
                     size,
+                    most,
                 } => {
                     let copied = self
                         .agent_area(index, target, size)
+                        .map(|(area, window)| (area.within(most), window))
                         .and_then(|(area, window)| {
                             let began = Instant::now();
                             let pixels = self
                                 .read_output(index, area.read)
                                 .map_err(|e| e.to_string())?;
                             log_copy(id, area.read, began);
-                            Ok(CapturedFrame {
+                            let frame = CapturedFrame {
                                 mapping: area.mapping,
                                 window,
                                 boundary: presented.seq,
@@ -676,6 +752,11 @@ impl State {
                                 area,
                                 scale: mode.scale().get(),
                                 pixels,
+                            };
+                            let part = pixel_rect(area.read);
+                            Ok(WatchedFrame {
+                                frame,
+                                changes: self.watches.watch(id, Some(part)),
                             })
                         });
                     self.captured.push((ticket, copied));
@@ -870,7 +951,7 @@ impl FailedCopies {
 /// Fails a capture that will not be copied: an agent's with `why`, a client's as `failure`
 /// says.
 fn fail(
-    captured: &mut Vec<(CaptureTicket, Result<CapturedFrame, String>)>,
+    captured: &mut Vec<(CaptureTicket, Result<WatchedFrame, String>)>,
     destination: Destination,
     why: &str,
     failure: Failure,

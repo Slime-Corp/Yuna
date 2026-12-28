@@ -46,7 +46,7 @@ use yuna_motion::{Change, Motion, Settings};
 use yuna_render::Renderer;
 use yuna_types::{OutputId, SeatId, WindowId};
 
-use crate::capture::{CaptureTicket, CapturedFrame, FailedCopies, PendingCapture};
+use crate::capture::{CaptureTicket, FailedCopies, PendingCapture, WatchedFrame};
 use crate::clock::{Clock, ClockMode};
 use crate::compositor::Counters;
 use crate::output::{OutputMode, VirtualOutput};
@@ -190,7 +190,9 @@ pub(crate) struct State {
     /// The outputs whose clients' captures fail to be read, for what is logged of them.
     pub failed_client_copies: FailedCopies,
     /// The agents' captures copied or failed, until the compositor's user takes them.
-    pub captured: Vec<(CaptureTicket, Result<CapturedFrame, String>)>,
+    pub captured: Vec<(CaptureTicket, Result<WatchedFrame, String>)>,
+    /// Who watches what is drawn again (`changes.rs`).
+    pub watches: crate::changes::Watches,
     /// The next agent's capture's ticket: tickets increase and are never reused.
     pub next_capture_ticket: u64,
     /// The surfaces whose state Smithay has applied so far in the transaction it is applying, in its
@@ -348,6 +350,7 @@ impl State {
             pending_captures: Vec::new(),
             failed_client_copies: FailedCopies::default(),
             captured: Vec::new(),
+            watches: crate::changes::Watches::default(),
             next_capture_ticket: 1,
             applied: Vec::new(),
             applied_in_tree: Vec::new(),

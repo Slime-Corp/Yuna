@@ -103,7 +103,7 @@ impl Story {
             region: None,
         };
         self.compositor
-            .capture(self.seat, whole, CaptureSize::Physical)
+            .capture(self.seat, whole, CaptureSize::Physical, None)
             .expect("a capture is taken");
     }
 
@@ -475,7 +475,12 @@ fn a_window_is_captured_where_its_frame_was_drawn() {
     let id = story.compositor.windows()[0].id;
     story
         .compositor
-        .capture(story.seat, CaptureTarget::Window(id), CaptureSize::Physical)
+        .capture(
+            story.seat,
+            CaptureTarget::Window(id),
+            CaptureSize::Physical,
+            None,
+        )
         .expect("a capture is taken");
     story
         .compositor

@@ -884,7 +884,12 @@ fn a_windows_capture_mid_scroll_is_where_its_frame_drew_it() {
         advance_to(&mut compositor, &mut client, at);
     }
     let ticket = compositor
-        .capture(seat, CaptureTarget::Window(second), CaptureSize::Physical)
+        .capture(
+            seat,
+            CaptureTarget::Window(second),
+            CaptureSize::Physical,
+            None,
+        )
         .expect("the capture is asked");
     // Copied at the next refresh, after its frame is drawn.
     let mut captured = Vec::new();

@@ -66,6 +66,7 @@ mod traces;
 mod virtual_input;
 mod virtual_input_client;
 mod vrr;
+mod watching;
 mod window_cap;
 mod wlr_capture_client;
 mod wlr_screencopy;

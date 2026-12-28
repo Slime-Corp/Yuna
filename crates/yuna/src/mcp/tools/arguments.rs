@@ -6,6 +6,7 @@
 //! act on what is read here (`../mod.rs` names them).
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -13,7 +14,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use yuna_types::{OutputId, WindowId};
 
-use super::{DEFAULT_CLIPBOARD_BYTES, MAX_CLIPBOARD_BYTES, MAX_WINDOWS_PER_PAGE, TEXT_TYPES};
+use super::{
+    DEFAULT_CLIPBOARD_BYTES, DEFAULT_STILL_WAIT, MAX_CLIPBOARD_BYTES, MAX_WAIT,
+    MAX_WINDOWS_PER_PAGE, TEXT_TYPES,
+};
 use crate::mcp::events::Kind;
 use crate::xwayland::Selection;
 use crate::{CaptureSize, CaptureTarget, LogicalRegion};
@@ -110,6 +114,7 @@ pub enum PointerCall {
         y: f64,
         output: Option<u64>,
         capture: Option<u64>,
+        watch_ms: Option<u64>,
     },
     Press(ButtonCall),
     Release(ButtonCall),
@@ -124,6 +129,7 @@ pub enum PointerCall {
         y: Option<f64>,
         output: Option<u64>,
         capture: Option<u64>,
+        watch_ms: Option<u64>,
     },
 }
 
@@ -138,6 +144,8 @@ pub struct ButtonCall {
     pub y: Option<f64>,
     pub output: Option<u64>,
     pub capture: Option<u64>,
+    /// How long its answer waits at most for what it changes (`../watching.rs`).
+    pub watch_ms: Option<u64>,
 }
 
 /// A pointer button, by name.
@@ -195,22 +203,27 @@ pub enum KeyboardCall {
     Press {
         seat: u64,
         key: String,
+        watch_ms: Option<u64>,
     },
     Release {
         seat: u64,
         key: String,
+        watch_ms: Option<u64>,
     },
     Tap {
         seat: u64,
         keys: String,
+        watch_ms: Option<u64>,
     },
     Type {
         seat: u64,
         text: String,
+        watch_ms: Option<u64>,
     },
     Preedit {
         seat: u64,
         text: String,
+        watch_ms: Option<u64>,
     },
     Layout {
         seat: u64,
@@ -351,6 +364,12 @@ pub struct CaptureCall {
     pub region: Option<RegionArgument>,
     #[serde(default)]
     pub size: SizeArgument,
+    /// The most pixels on the image's longer side.
+    pub max_size: Option<NonZeroU32>,
+    /// How long the picture must have been still.
+    pub still_ms: Option<u64>,
+    /// How long that is waited for at most.
+    pub wait_ms: Option<u64>,
 }
 
 /// A capture's region, in whole logical units.
@@ -388,6 +407,28 @@ impl CaptureCall {
                 }),
             }),
         }
+    }
+
+    /// How long the picture must be still before it is captured, and how long that is waited for at
+    /// most, [`DEFAULT_STILL_WAIT`](super::DEFAULT_STILL_WAIT) by default; none for a capture now.
+    /// Refused for no time at all, a wait shorter than the stillness or past [`MAX_WAIT`], and a
+    /// wait for nothing.
+    pub fn stillness(&self) -> Result<Option<(Duration, Duration)>, String> {
+        let wait = self.wait_ms.map(Duration::from_millis);
+        let Some(still) = self.still_ms.map(Duration::from_millis) else {
+            return match wait {
+                None => Ok(None),
+                Some(_) => Err("wait_ms is how long still_ms waits at most: give both".to_owned()),
+            };
+        };
+        let wait = wait.unwrap_or(DEFAULT_STILL_WAIT.max(still));
+        if still.is_zero() || still > wait || wait > MAX_WAIT {
+            return Err(format!(
+                "still_ms is from 1 to wait_ms, and wait_ms at most {}",
+                MAX_WAIT.as_millis()
+            ));
+        }
+        Ok(Some((still, wait)))
     }
 
     /// The image's size.

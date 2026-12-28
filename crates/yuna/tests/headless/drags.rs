@@ -755,6 +755,8 @@ impl AgentDrag {
     /// Sends request `id`, `pointer` with `arguments`, for `seat`, without waiting.
     pub(crate) fn send_on(&mut self, seat: u64, id: u64, mut arguments: Value) {
         arguments["seat"] = json!(seat);
+        // These stories time the action itself, not what it changes (`watching.rs`).
+        arguments["watch_ms"] = json!(0);
         let params = modern(json!({"name": "pointer", "arguments": arguments}));
         self.mcp.send(&json!({
             "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params,

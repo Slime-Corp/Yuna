@@ -85,9 +85,24 @@ fn a_listings_reservation_is_its_envelope_its_id_and_1_mib() {
 }
 
 #[test]
+fn an_actions_reservation_holds_every_window_and_region_it_may_tell() {
+    let worst = ToolResult::done(widest_action());
+    assert_eq!(fits("an action", &worst, action_reservation), 0);
+    eprintln!(
+        "an action reserves {} bytes for id 1",
+        action_reservation(&json!(1))
+    );
+    fits(
+        "an action's failure",
+        &ToolResult::failed("seat 18446744073709551615 was closed"),
+        action_reservation,
+    );
+}
+
+#[test]
 fn a_captures_reservation_holds_its_image_at_its_bound() {
     let widest = widest_capture();
-    assert_eq!(text_block_cost(&widest), 355, "{widest}");
+    assert_eq!(text_block_cost(&widest), 371, "{widest}");
     let worst = ToolResult::done_with_image(widest, "A".repeat(MAX_IMAGE_BYTES));
     assert_eq!(fits("a capture", &worst, capture_reservation), 0);
     // A capture as an output gives it, smaller.
@@ -107,6 +122,7 @@ fn a_captures_reservation_holds_its_image_at_its_bound() {
             presented_at: std::time::Duration::from_secs(3_600),
         },
         3_749_000,
+        None,
     );
     let image = ToolResult::done_with_image(ordinary, "A".repeat(MAX_IMAGE_BYTES));
     fits("an ordinary capture", &image, capture_reservation);

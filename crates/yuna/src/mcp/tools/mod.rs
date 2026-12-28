@@ -39,13 +39,14 @@ pub use bounds::{
     MAX_REPLY, MAX_TEXT_REPLY, TextBudget, bounded_line, char_cost, string_cost, text_block_cost,
 };
 pub use reservations::{
-    MAX_PROMISED, capture_reservation, clipboard_reservation, closing_reservation,
-    listing_reservation, reserved_line, spawn_reservation,
+    MAX_PROMISED, action_reservation, capture_reservation, clipboard_reservation,
+    closing_reservation, listing_reservation, reserved_line, spawn_reservation,
 };
 pub use results::{
-    ClipboardData, CopiedCapture, MAX_CLOSING_PIDS, ToolResult, capture_json, clipboard_json,
-    containment_name, events_json, frames_json, log_json, log_text_budget, pointer_json,
-    program_exited_json, program_json, rest_json, seat_closed_json, window_json, workspaces_json,
+    Changed, ClipboardData, CopiedCapture, MAX_CLOSING_PIDS, ToolResult, capture_json,
+    changed_json, clipboard_json, containment_name, events_json, frames_json, log_json,
+    log_text_budget, pointer_done_json, program_exited_json, program_json, region_json, rest_json,
+    seat_closed_json, window_json, workspaces_json,
 };
 // An output's shape is the IPC socket's (ADR-0180), as a window's and a workspace's are.
 pub(crate) use crate::ipc::output_json;
@@ -54,6 +55,9 @@ pub use schemas::definitions;
 /// The longest a call may wait: under the 60 s at which Codex gives up on a call by default
 /// ([survey](../../../../../docs/survey.md#agents-and-mcp)).
 pub const MAX_WAIT: Duration = Duration::from_secs(50);
+
+/// How long a `capture` waits at most for its picture to be still, when its call does not say.
+pub const DEFAULT_STILL_WAIT: Duration = Duration::from_secs(5);
 
 /// How many calls may wait at once, `windows`', `events`', `clipboard get`'s, `rest`'s and
 /// `accessibility`'s, and programs waiting for their seat's bus, together; past it, a call that

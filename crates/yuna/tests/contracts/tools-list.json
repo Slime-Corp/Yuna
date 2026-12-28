@@ -460,10 +460,16 @@
     "title": "Accessibility tree"
   },
   {
-    "description": "Capture what one of a seat's outputs shows, as a PNG image of its newest frame: the one being drawn when a change is on its way, else the last one drawn. All of the output, its first by default, a region of it, or a window: what the output shows where the window is, what covers it included; a hidden window is refused. By default at the logical size, where a pixel is a logical unit, the units pointer takes; size physical gives every physical pixel. The result tells how the image maps to its output, logical = x + pixel × units_per_pixel, and gives a capture id: pointer takes it, with x and y in that image's pixels. One capture of a seat at a time, and in all one more than the machine encodes at once: past them, or while every encoder runs, a capture is refused until one is answered. It comes once the clock reaches the boundary its frame is presented at: on a manual clock, advance it.",
+    "description": "Capture what one of a seat's outputs shows, as a PNG image of its newest frame: the one being drawn when a change is on its way, else the last one drawn. All of the output, its first by default, a region of it, or a window: what the output shows where the window is, what covers it included; a hidden window is refused. By default at the logical size, where a pixel is a logical unit, the units pointer takes; size physical gives every physical pixel; max_size scales a larger image down, so that you need not: units_per_pixel then tells by how much, and pointer still finds its points. The result tells how the image maps to its output, logical = x + pixel × units_per_pixel, and gives a capture id: pointer takes it, with x and y in that image's pixels. still_ms waits first until what it captures was not drawn again for that long, wait_ms at most, then captures it all the same, and still says which it was. One capture of a seat at a time, and in all one more than the machine encodes at once: past them, or while every encoder runs, a capture is refused until one is answered. It comes once the clock reaches the boundary its frame is presented at: on a manual clock, advance it.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "max_size": {
+          "description": "the most pixels on the image's longer side: a larger image is scaled down to it, its shape kept",
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
         "output": {
           "description": "the output; the seat's first by default",
           "type": "integer"
@@ -510,6 +516,18 @@
           ],
           "type": "string"
         },
+        "still_ms": {
+          "description": "how long the picture must have been still first",
+          "maximum": 50000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "wait_ms": {
+          "description": "how long still_ms waits at most: 5000 by default",
+          "maximum": 50000,
+          "minimum": 1,
+          "type": "integer"
+        },
         "window": {
           "description": "a window's id, instead of an output or a region",
           "type": "integer"
@@ -524,7 +542,7 @@
     "title": "Capture"
   },
   {
-    "description": "Move, press, release, click or scroll a seat's pointer, or read where it is. x and y are logical units from the top-left corner of one of the seat's outputs, its first by default, which are a whole output's capture's pixels at the logical size; with capture, they are pixels of that capture's image, which Yuna maps to its output. press, release, click and scroll move first when x and y are given. A press focuses the window under it. Drag in several calls: press, move, release. A release waits, about 1 s at most, for the program to answer the pointer's last motion, and the calls after it wait too. The result tells where the pointer is, in the output's logical units whatever x and y were given in, the window under it and the position on its surface, and the cursor its client last asked for, before it handled this call's input; and call, this call's number, which the inputs it sent give in frames.",
+    "description": "Move, press, release, click or scroll a seat's pointer, or read where it is. x and y are logical units from the top-left corner of one of the seat's outputs, its first by default, which are a whole output's capture's pixels at the logical size; with capture, they are pixels of that capture's image, which Yuna maps to its output. press, release, click and scroll move first when x and y are given. A press or a click aimed at a capture is refused once what its image shows there was drawn again: capture again, or, to press where the pointer already is, leave x and y out. A press focuses the window under it. Drag in several calls: press, move, release. A release waits, about 1 s at most, for the program to answer the pointer's last motion, and the calls after it wait too. The result tells where the pointer is, in the output's logical units whatever x and y were given in, the window under it and the position on its surface, and the cursor its client last asked for; and call, this call's number, which the inputs it sent give in frames. It is given once nothing was drawn again for 100 ms, so that changed says what the call changed: windows_opened and windows_closed, whether the focus moved and keyboard_window, the window it is on, and regions, what was drawn again, in the outputs' logical units; anything false says that nothing changed, still false that it was still changing at watch_ms. On a manual clock it is given at once, without changed.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -571,6 +589,12 @@
           "minimum": 2,
           "type": "integer"
         },
+        "watch_ms": {
+          "description": "how long the answer waits at most for what the call changes to be still, 1000 by default; 0 answers at once, without changed",
+          "maximum": 50000,
+          "minimum": 0,
+          "type": "integer"
+        },
         "x": {
           "type": "number"
         },
@@ -588,7 +612,7 @@
     "title": "Pointer"
   },
   {
-    "description": "Press, release or tap keys on a seat's keyboard, type text, show text being composed, or change its layout, to the window its keyboard is on, or read where it is. Keys are named as XKB names them: Return, a, F5, BackSpace, Left; a name presses a key that types that keysym, alone where one does, and adds no modifier. tap takes keys joined by +, the last pressed while the others are held: ctrl+shift+t; ctrl, shift, alt, super and altgr name modifiers. type types text through the seat's layout, us unless changed, with Shift, AltGr and the layout's own switch between its layouts, any character included: one its keys do not type is committed to the text field there when it speaks text-input-v3. preedit shows text being composed in that text field, as an input method does, until the next type replaces it; empty text clears it. layout sets the seat's XKB layout, variant and options, on the evdev rules and a pc105 keyboard: fr, or us,ru with the option grp:alt_shift_toggle; every program of the seat gets the new keymap; it is refused while a key is held, and for a layout, variant or option XKB's rules do not know. The result tells the window the keyboard is on and whether a text field is enabled there; get's and layout's tell the seat's layout, variant and options too; and call, this call's number, which the inputs it sent give in frames. A click focuses a window; the keyboard follows it at the output's next refresh.",
+    "description": "Press, release or tap keys on a seat's keyboard, type text, show text being composed, or change its layout, to the window its keyboard is on, or read where it is. Keys are named as XKB names them: Return, a, F5, BackSpace, Left; a name presses a key that types that keysym, alone where one does, and adds no modifier. tap takes keys joined by +, the last pressed while the others are held: ctrl+shift+t; ctrl, shift, alt, super and altgr name modifiers. type types text through the seat's layout, us unless changed, with Shift, AltGr and the layout's own switch between its layouts, any character included: one its keys do not type is committed to the text field there when it speaks text-input-v3. preedit shows text being composed in that text field, as an input method does, until the next type replaces it; empty text clears it. layout sets the seat's XKB layout, variant and options, on the evdev rules and a pc105 keyboard: fr, or us,ru with the option grp:alt_shift_toggle; every program of the seat gets the new keymap; it is refused while a key is held, and for a layout, variant or option XKB's rules do not know. The result tells the window the keyboard is on and whether a text field is enabled there; get's and layout's tell the seat's layout, variant and options too; and call, this call's number, which the inputs it sent give in frames. A click focuses a window; the keyboard follows it at the output's next refresh. It is given once nothing was drawn again for 100 ms, so that changed says what the call changed: windows_opened and windows_closed, whether the focus moved and keyboard_window, the window it is on, and regions, what was drawn again, in the outputs' logical units; anything false says that nothing changed, still false that it was still changing at watch_ms. On a manual clock it is given at once, without changed.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -638,6 +662,12 @@
           "description": "layout: their variants, one for each layout, joined by commas; each layout's default when left out; 256 bytes at most in UTF-8",
           "maxLength": 256,
           "type": "string"
+        },
+        "watch_ms": {
+          "description": "how long the answer waits at most for what the call changes to be still, 1000 by default; 0 answers at once, without changed",
+          "maximum": 50000,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [

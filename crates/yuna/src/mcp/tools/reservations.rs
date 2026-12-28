@@ -22,16 +22,19 @@
 //! JSON written into a counter, come with calls that are rare beside the work they start.
 
 use serde_json::{Value, json};
-use yuna_types::{OutputId, SeatId, WindowId};
+use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
 
 use super::bounds::{HOW_TO_ASK_LESS, MAX_TEXT_REPLY, json_length, string_cost, text_block_cost};
 use super::results::{
-    ClipboardData, CopiedCapture, MAX_CLOSING_PIDS, MAX_COMMAND_BYTES, ToolResult, capture_json,
-    clipboard_json, command_given, reply_envelope, seat_closed_json,
+    Changed, ClipboardData, CopiedCapture, MAX_CLOSING_PIDS, MAX_COMMAND_BYTES, ToolResult,
+    capture_json, changed_json, clipboard_json, command_given, pointer_done_json, region_json,
+    reply_envelope, seat_closed_json,
 };
-use crate::CaptureMapping;
+use crate::changes::MAX_REGIONS;
+use crate::mcp::MAX_WINDOWS_TOLD;
 use crate::mcp::image::MAX_IMAGE_BYTES;
 use crate::mcp::protocol::Revision;
+use crate::{CaptureMapping, MAX_OUTPUTS, PointerDescription};
 
 /// The most bytes Yuna holds for its client's calls that wait: the reservations of the calls
 /// waiting and the answers held, 32 MiB, six captures or 31 waits of 1 MiB at once. With the
@@ -109,10 +112,51 @@ pub fn listing_reservation(id: &Value) -> usize {
 
 /// What a `capture` reserves for request `id`: the envelope with its image block, 244 bytes at
 /// Yuna 0.1.0, the id, its image's base64 at its bound, [`MAX_IMAGE_BYTES`], 5,000,000 bytes,
-/// and its JSON with every number at its widest, 355 bytes ([`widest_capture`]): 5,000,600 bytes
+/// and its JSON with every number at its widest, 371 bytes ([`widest_capture`]): 5,000,616 bytes
 /// with an id of one digit. Its failures take a sentence.
 pub fn capture_reservation(id: &Value) -> usize {
     capture_size() + json_length(id)
+}
+
+/// What a `pointer` or `keyboard` call that waits for what it changes reserves for request `id`:
+/// the envelope, the id, and its answer at its widest ([`widest_action`]).
+pub fn action_reservation(id: &Value) -> usize {
+    envelope_size() + text_block_cost(&widest_action()) + json_length(id)
+}
+
+/// An action's answer at its widest: [`MAX_WINDOWS_TOLD`] windows opened and as many closed, and
+/// [`MAX_REGIONS`] parts of each of [`MAX_OUTPUTS`] outputs, every number at its widest; and the
+/// pointer's own fields, wider than the keyboard's, its cursor's name and the buttons held at more
+/// than any program was seen to have.
+fn widest_action() -> Value {
+    let windows = vec![u64::MAX; MAX_WINDOWS_TOLD];
+    let everywhere = PixelRect {
+        x: u32::MAX,
+        y: u32::MAX,
+        width: u32::MAX,
+        height: u32::MAX,
+    };
+    let region = region_json(OutputId(u64::MAX), everywhere, 1.0);
+    let pointer = PointerDescription {
+        output: Some(OutputId(u64::MAX)),
+        x: WIDEST_F64,
+        y: WIDEST_F64,
+        window: Some(WindowId(u64::MAX)),
+        surface_position: Some((WIDEST_F64, WIDEST_F64)),
+        // `cursor-shape`'s names take 13 letters at most.
+        cursor: "c".repeat(32),
+        buttons: vec![u32::MAX; 64],
+    };
+    let mut answer = pointer_done_json(&pointer, u64::MAX);
+    answer["changed"] = changed_json(&Changed {
+        opened: windows.clone(),
+        closed: windows,
+        focus_moved: false,
+        keyboard_window: Some(WindowId(u64::MAX)),
+        regions: vec![region; MAX_REGIONS * MAX_OUTPUTS],
+        still: false,
+    });
+    answer
 }
 
 /// A capture's JSON, as `capture` answers it, every number at its widest.
@@ -130,7 +174,7 @@ fn widest_capture() -> Value {
         boundary: u64::MAX,
         presented_at: std::time::Duration::from_nanos(u64::MAX),
     };
-    capture_json(u64::MAX, &copied, usize::MAX)
+    capture_json(u64::MAX, &copied, usize::MAX, Some(false))
 }
 
 /// What a `clipboard get` that reads at most `max_bytes` of a selection offering `mime_types`

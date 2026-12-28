@@ -9,14 +9,15 @@
 use serde_json::{Value, json};
 
 use super::{
-    DEFAULT_CLIPBOARD_BYTES, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_TEXT_BYTES, MAX_FRAMES_PER_REPLY,
-    MAX_LOG_READ, MAX_RECORDS_PER_REPLY, MAX_WAIT, MAX_WINDOWS_PER_PAGE, TEXT_TYPES,
+    DEFAULT_CLIPBOARD_BYTES, DEFAULT_STILL_WAIT, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_TEXT_BYTES,
+    MAX_FRAMES_PER_REPLY, MAX_LOG_READ, MAX_RECORDS_PER_REPLY, MAX_WAIT, MAX_WINDOWS_PER_PAGE,
+    TEXT_TYPES,
 };
 use crate::command::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
 use crate::ipc::MAX_LINE;
 use crate::mcp::accessibility::MAX_NODES;
 use crate::mcp::events::Kind;
-use crate::mcp::{MAX_CLOSING_PIDS, MAX_SEATS};
+use crate::mcp::{MAX_CLOSING_PIDS, MAX_SEATS, QUIET, WATCH};
 use crate::rest::{Cause, Source};
 use crate::{CLIPBOARD_TIMEOUT, KEPT_COMMITS, KEPT_FRAMES, KEPT_INPUTS, MAX_LAYOUT_NAME};
 
@@ -47,6 +48,17 @@ pub fn definitions() -> Value {
     let hdr =
         |more: &str| json!({ "type": "boolean", "description": format!("{hdr_create}{more}") });
     let own = "; configure: the output's own by default";
+    let watch_ms = json!({ "type": "integer", "minimum": 0, "maximum": MAX_WAIT.as_millis() as u64,
+        "description": format!("how long the answer waits at most for what the call changes to be \
+            still, {} by default; 0 answers at once, without changed", WATCH.as_millis()) });
+    let changed = format!(
+        "It is given once nothing was drawn again for {} ms, so that changed says \
+        what the call changed: windows_opened and windows_closed, whether the focus moved and \
+        keyboard_window, the window it is on, and regions, what was drawn again, in the outputs' \
+        logical units; anything false says that nothing changed, still false that it was still \
+        changing at watch_ms. On a manual clock it is given at once, without changed.",
+        QUIET.as_millis()
+    );
     json!([
         {
             "name": "seat",
@@ -495,9 +507,12 @@ pub fn definitions() -> Value {
                 window: what the output shows where the window is, what covers it included; \
                 a hidden window is refused. By default at the logical size, where a pixel is \
                 a logical unit, the units pointer takes; size physical gives every physical \
-                pixel. The result tells how the image maps to its output, logical = x + pixel \
+                pixel; max_size scales a larger image down, so that you need not: \
+                units_per_pixel then tells by how much, and pointer still finds its points. The result tells how the image maps to its output, logical = x + pixel \
                 × units_per_pixel, and gives a capture id: pointer takes it, with x and y in \
-                that image's pixels. One capture of a seat at a time, and in all one more than \
+                that image's pixels. still_ms waits first until what it captures was not drawn \
+                again for that long, wait_ms at most, then captures it all the same, and still \
+                says which it was. One capture of a seat at a time, and in all one more than \
                 the machine encodes at once: past them, or while every encoder runs, a capture \
                 is refused until one is answered. It comes once the clock reaches the boundary \
                 its frame is presented at: on a manual clock, advance it.",
@@ -523,7 +538,17 @@ pub fn definitions() -> Value {
                         "additionalProperties": false
                     },
                     "size": { "type": "string", "enum": ["logical", "physical"],
-                        "description": "logical by default" }
+                        "description": "logical by default" },
+                    "max_size": { "type": "integer", "minimum": 1, "maximum": u32::MAX,
+                        "description": "the most pixels on the image's longer side: a larger image \
+                            is scaled down to it, its shape kept" },
+                    "still_ms": { "type": "integer", "minimum": 1,
+                        "maximum": MAX_WAIT.as_millis() as u64,
+                        "description": "how long the picture must have been still first" },
+                    "wait_ms": { "type": "integer", "minimum": 1,
+                        "maximum": MAX_WAIT.as_millis() as u64,
+                        "description": format!("how long still_ms waits at most: {} by default",
+                            DEFAULT_STILL_WAIT.as_millis()) }
                 },
                 "required": ["seat"],
                 "additionalProperties": false
@@ -532,19 +557,21 @@ pub fn definitions() -> Value {
         {
             "name": "pointer",
             "title": "Pointer",
-            "description": "Move, press, release, click or scroll a seat's pointer, or read \
+            "description": format!("Move, press, release, click or scroll a seat's pointer, or read \
                 where it is. x and y are logical units from the top-left corner of one of the \
                 seat's outputs, its first by default, which are a whole output's capture's \
                 pixels at the logical size; with capture, they are pixels of that capture's \
                 image, which Yuna maps to its output. press, release, click and scroll move \
-                first when x and y are given. A press focuses the window under it. Drag in \
+                first when x and y are given. A press or a click aimed at a capture is refused \
+                once what its image shows there was drawn again: capture again, or, to press \
+                where the pointer already is, leave x and y out. A press focuses the window \
+                under it. Drag in \
                 several calls: press, move, release. A release waits, about 1 s at most, for the \
                 program to answer the pointer's last motion, and the calls after it wait too. \
                 The result tells where the pointer is, \
                 in the output's logical units whatever x and y were given in, the window under \
-                it and the position on its surface, and the cursor its client last asked for, \
-                before it handled this call's input; and call, this call's number, which the \
-                inputs it sent give in frames.",
+                it and the position on its surface, and the cursor its client last asked for; \
+                and call, this call's number, which the inputs it sent give in frames. {changed}"),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -561,7 +588,8 @@ pub fn definitions() -> Value {
                         "enum": ["left", "right", "middle", "back", "forward"],
                         "description": "press, release, click: left by default" },
                     "dx": { "type": "number", "description": "scroll: wheel steps, right positive" },
-                    "dy": { "type": "number", "description": "scroll: wheel steps, down positive" }
+                    "dy": { "type": "number", "description": "scroll: wheel steps, down positive" },
+                    "watch_ms": watch_ms
                 },
                 "required": ["action", "seat"],
                 "additionalProperties": false
@@ -570,7 +598,7 @@ pub fn definitions() -> Value {
         {
             "name": "keyboard",
             "title": "Keyboard",
-            "description": "Press, release or tap keys on a seat's keyboard, type text, show \
+            "description": format!("Press, release or tap keys on a seat's keyboard, type text, show \
                 text being composed, or change its layout, to the window its keyboard is on, or \
                 read where it is. Keys are named as XKB names them: Return, a, F5, BackSpace, \
                 Left; a name presses a key that types that keysym, alone where one does, and \
@@ -588,7 +616,7 @@ pub fn definitions() -> Value {
                 the keyboard is on and whether a text field is enabled there; get's and \
                 layout's tell the seat's layout, variant and options too; and call, this call's \
                 number, which the inputs it sent give in frames. A click focuses a window; the \
-                keyboard follows it at the output's next refresh.",
+                keyboard follows it at the output's next refresh. {changed}"),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -611,7 +639,8 @@ pub fn definitions() -> Value {
                     "options": { "type": "string", "maxLength": MAX_LAYOUT_NAME,
                         "description": format!("layout: XKB's options, joined by commas, such \
                             as grp:alt_shift_toggle; none when left out; {MAX_LAYOUT_NAME} bytes \
-                            at most in UTF-8") }
+                            at most in UTF-8") },
+                    "watch_ms": watch_ms
                 },
                 "required": ["action", "seat"],
                 "additionalProperties": false

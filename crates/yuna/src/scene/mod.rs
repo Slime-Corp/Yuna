@@ -30,7 +30,7 @@ use yuna_scene::{
     Batch, Damage, Effects, Inert, Latch, NodeState, RenderList, Scene, SceneId, ViewId,
     ViewRefusal,
 };
-use yuna_types::{DeviceId, OutputId};
+use yuna_types::{DeviceId, OutputId, PixelRect};
 
 use crate::Error;
 use crate::flights::{no_room_for_a_frame, overdue_frame};
@@ -391,6 +391,25 @@ impl SceneFeed {
 }
 
 impl State {
+    /// Tells those who watch output `index` what `given`, its new frame, draws again.
+    fn note_drawn_again(&mut self, index: usize, given: &GivenFrame) {
+        if self.watches.is_empty() {
+            return;
+        }
+        let output = &self.outputs[index];
+        let whole = [PixelRect {
+            x: 0,
+            y: 0,
+            width: output.mode.width(),
+            height: output.mode.height(),
+        }];
+        let rects = match given.list.damage(1) {
+            Damage::Whole => &whole,
+            Damage::Rects(rects) => rects,
+        };
+        self.watches.drew(output.id, rects, self.clock.now());
+    }
+
     /// Draws what changed of output `index`, which shows `shown` and the X11 menus `menus`, by giving
     /// it to the GPU: see [`SceneFeed::draw_frame`].
     pub(crate) fn draw_output(
@@ -412,6 +431,9 @@ impl State {
         };
         let drawing = feed.draw_frame(self, index, shown);
         self.scene_feed = Some(feed);
+        if let Ok(Some(given)) = &drawing {
+            self.note_drawn_again(index, given);
+        }
         drawing
     }
 }

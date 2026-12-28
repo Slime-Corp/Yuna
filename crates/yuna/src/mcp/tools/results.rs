@@ -15,7 +15,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use yuna_layout::WorkspaceInfo;
 use yuna_process::Containment;
-use yuna_types::{OutputId, SeatId, WindowId};
+use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
 
 use super::arguments::Button;
 use super::bounds::{MAX_REPLY, MAX_TEXT_REPLY, TextBudget, text_block_cost, too_long};
@@ -228,6 +228,54 @@ pub fn pointer_json(pointer: &PointerDescription) -> Value {
     })
 }
 
+/// The answer of `pointer` call `number`: where the pointer is, and that number.
+pub fn pointer_done_json(pointer: &PointerDescription, number: u64) -> Value {
+    json!({ "pointer": pointer_json(pointer), "call": number })
+}
+
+/// What an action changed (`../watching.rs`).
+#[derive(Debug)]
+pub struct Changed {
+    /// The windows that opened, and those that closed, in order.
+    pub opened: Vec<u64>,
+    pub closed: Vec<u64>,
+    /// Whether the seat's keyboard is on another window, and the one it is on.
+    pub focus_moved: bool,
+    pub keyboard_window: Option<WindowId>,
+    /// What was drawn again, each from [`region_json`].
+    pub regions: Vec<Value>,
+    /// Whether nothing changed any more when it was told.
+    pub still: bool,
+}
+
+/// What an action changed, as its answer gives it: `anything` says at once whether something did.
+pub fn changed_json(changed: &Changed) -> Value {
+    let anything = changed.focus_moved
+        || !(changed.opened.is_empty() && changed.closed.is_empty() && changed.regions.is_empty());
+    json!({
+        "anything": anything,
+        "windows_opened": changed.opened,
+        "windows_closed": changed.closed,
+        "focus_moved": changed.focus_moved,
+        "keyboard_window": changed.keyboard_window.map(|window| window.0),
+        "regions": changed.regions,
+        "still": changed.still,
+    })
+}
+
+/// `rect` of `output`, in its physical pixels, `scale` for each logical unit: the whole logical
+/// units that hold it.
+pub fn region_json(output: OutputId, rect: PixelRect, scale: f64) -> Value {
+    // What rounding leaves past a whole unit is not one more.
+    let span = |start: u32, length: u32| {
+        let first = (f64::from(start) / scale + 1e-6).floor();
+        let end = (f64::from(start.saturating_add(length)) / scale - 1e-6).ceil();
+        (first as u32, (end - first) as u32)
+    };
+    let ((x, width), (y, height)) = (span(rect.x, rect.width), span(rect.y, rect.height));
+    json!({ "output": output.0, "x": x, "y": y, "width": width, "height": height })
+}
+
 /// What a capture's result tells of its frame, kept while its image is encoded.
 #[derive(Debug, Clone, Copy)]
 pub struct CopiedCapture {
@@ -249,9 +297,15 @@ impl CopiedCapture {
 }
 
 /// A capture, as `capture` gives it: its id, and how its image maps to its output.
-pub fn capture_json(id: u64, frame: &CopiedCapture, png_bytes: usize) -> Value {
+/// `still` says, for one that waited for it, whether what it shows was still.
+pub fn capture_json(
+    id: u64,
+    frame: &CopiedCapture,
+    png_bytes: usize,
+    still: Option<bool>,
+) -> Value {
     let mapping = &frame.mapping;
-    json!({
+    let mut capture = json!({
         "capture": id,
         "output": mapping.output.0,
         "window": frame.window.map(|window| window.0),
@@ -263,7 +317,11 @@ pub fn capture_json(id: u64, frame: &CopiedCapture, png_bytes: usize) -> Value {
         "presented_ns": frame.presented_at.as_nanos() as u64,
         "boundary": frame.boundary,
         "png_bytes": png_bytes,
-    })
+    });
+    if let Some(still) = still {
+        capture["still"] = json!(still);
+    }
+    capture
 }
 
 /// How a program ended, as `exit_code` and `signal`, one of them null; both null when its end is

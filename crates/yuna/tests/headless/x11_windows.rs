@@ -369,7 +369,9 @@ pub(crate) fn capture_until(
 ) -> CapturedFrame {
     let deadline = Instant::now() + PATIENCE;
     loop {
-        let ticket = compositor.capture(seat, target, size).expect("a capture");
+        let ticket = compositor
+            .capture(seat, target, size, None)
+            .expect("a capture");
         let frame = wait(compositor, "a capture", |compositor| {
             compositor
                 .take_captures()
@@ -1639,7 +1641,7 @@ fn capture_before(
     limit: Duration,
 ) -> CapturedFrame {
     let ticket = compositor
-        .capture(seat, target, CaptureSize::Physical)
+        .capture(seat, target, CaptureSize::Physical, None)
         .expect("a capture");
     let deadline = Instant::now() + PATIENCE;
     loop {

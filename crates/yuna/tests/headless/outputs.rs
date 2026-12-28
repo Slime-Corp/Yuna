@@ -331,6 +331,7 @@ fn an_output_made_smaller_places_its_windows_inside_it_and_is_captured_at_its_ne
                 region: None,
             },
             CaptureSize::Physical,
+            None,
         )
         .expect("a capture");
     run_armed_deadlines(&mut compositor);

@@ -100,6 +100,7 @@ mod seats;
 mod spawn;
 mod tools;
 mod waits;
+mod watching;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -121,10 +122,10 @@ use crate::ipc::{CallAsked, Socket};
 use crate::output::OutputMode;
 use crate::rest::{Source, Wake, insert_source};
 use crate::tasks::{Task, TaskThread};
-use crate::{CaptureMapping, Error, ServedSeat};
+use crate::{Error, ServedSeat};
 use accessibility::Accessibility;
 use asker::Asker;
-use captures::CaptureWait;
+use captures::{CaptureWait, RecentCapture};
 use client::Client;
 use clipboard::ClipboardRead;
 use events::EventLog;
@@ -136,6 +137,7 @@ use seats::{SeatClosing, SeatStage};
 use spawn::SpawnWait;
 use tools::ToolResult;
 use waits::{EventWait, RestWait, WindowWait};
+use watching::ActionWait;
 
 pub use crate::ipc::MAX_LINE;
 pub use accessibility::{
@@ -158,6 +160,7 @@ pub use tools::{
     MAX_CLOSING_PIDS, MAX_LOG_READ, MAX_PROMISED, MAX_REPLY, MAX_TEXT_REPLY, MAX_WAIT,
     MAX_WAITING_CALLS, MAX_WINDOWS_PER_PAGE,
 };
+pub use watching::{MAX_WINDOWS_TOLD, QUIET, WATCH};
 // The bounds on what an agent's seat asks are the dispatch's, whoever asks (ADR-0183); MCP's
 // schemas state them.
 pub use crate::command::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
@@ -260,6 +263,8 @@ pub struct Server {
     waits: Vec<WindowWait>,
     event_waits: Vec<EventWait>,
     rest_waits: Vec<RestWait>,
+    /// The actions whose answer waits until what they changed is still (`watching.rs`).
+    action_waits: Vec<ActionWait>,
     /// The agents' seats' events.
     event_log: EventLog,
     /// The keys of waiting calls and of closings, never reused.
@@ -270,8 +275,8 @@ pub struct Server {
     /// Where the encoders send the captures' images, by key: bounded by [`MAX_ENCODERS`], since
     /// each encoder sends one and no more run.
     encoder_results: SyncSender<(u64, Result<Encoded, String>)>,
-    /// Each seat's last captures, newest last, by id, which `pointer` takes.
-    recent_captures: HashMap<SeatId, VecDeque<(u64, CaptureMapping)>>,
+    /// Each seat's last captures, newest last, which `pointer` takes.
+    recent_captures: HashMap<SeatId, VecDeque<RecentCapture>>,
     /// The next capture's id: ids increase and are never reused.
     next_capture: u64,
     /// The encoders' threads running, those of captures cancelled included: counted when each
@@ -458,6 +463,7 @@ impl Server {
             waits: Vec::new(),
             event_waits: Vec::new(),
             rest_waits: Vec::new(),
+            action_waits: Vec::new(),
             event_log: EventLog::default(),
             next_wait: 1,
             closings: Vec::new(),
@@ -865,9 +871,9 @@ impl Server {
             "seat" => self.seat(asker, arguments),
             "outputs" => Some(self.outputs(arguments)),
             "workspaces" => Some(self.workspaces(arguments)),
-            // A release may wait for a drag.
+            // Wait for what they change to be still; a release, first, for a drag.
             "pointer" => self.pointer(asker, arguments),
-            "keyboard" => Some(self.keyboard(arguments)),
+            "keyboard" => self.keyboard(asker, arguments),
             // Waits for its seat's two buses.
             "spawn" => self.spawn(asker, arguments),
             // Walks, or waits.

@@ -2060,7 +2060,8 @@ fn an_agent_finds_a_gtk_button_by_its_name_and_presses_it_at_its_centre() {
         json!({"action": "click", "seat": SEAT, "x": x, "y": y, "output": cancel_button["output"]}),
     );
     assert_eq!(
-        clicked["json"]["pointer"]["window"], cancel_button["window"],
+        clicked["json"]["changed"]["windows_closed"],
+        json!([cancel_button["window"]]),
         "{clicked}"
     );
     wait_for("the dialog's end", || {

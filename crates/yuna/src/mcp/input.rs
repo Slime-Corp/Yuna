@@ -5,7 +5,7 @@
 //!
 //! The compositor does what each action asks; this module reads the call, finds the place it
 //! names, on one of the seat's outputs or in one of its last captures' images (`captures.rs`
-//! keeps them), and tells the result.
+//! keeps them), and tells the result, once what the action changed is still (`watching.rs`).
 //!
 //! **A release waits for a drag.** Toolkits start a drag at the first motion of a press: released
 //! in the round of that motion, a Wayland program would start none, and an X11 one would drop on a
@@ -27,6 +27,7 @@ use super::Server;
 use super::asker::Asker;
 use super::captures::RECENT_CAPTURES;
 use super::tools::{self, ButtonCall, KeyboardCall, PointerCall, ToolResult};
+use super::watching::{Acted, Watching};
 use crate::rest::Source;
 use crate::xwayland::HeldPress;
 use crate::{Error, KeyboardLayout, PointerDescription};
@@ -42,9 +43,20 @@ const SETTLED_FOR: Duration = Duration::from_millis(100);
 /// settled: a window that never accepts it costs that.
 const SETTLE_LIMIT: Duration = Duration::from_secs(1);
 
+/// What a call aims at with a point of a capture's image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Aim {
+    /// That place of the output, whatever it shows now: a motion, a scroll, the end of a drag.
+    Anywhere,
+    /// What the image shows there: a press, refused once it was drawn again.
+    AtWhatItShows,
+}
+
 /// A `release` that waits for a drag: its request, and what it releases.
 pub(super) struct HeldRelease {
     asker: Asker,
+    /// What it changes, looked at from before its motion.
+    watching: Option<Watching>,
     /// The call's number, which its motion and its release both name.
     number: u64,
     seat: SeatId,
@@ -86,6 +98,18 @@ impl Server {
             PointerCall::Release(button) => Some(button.button.code()),
             _ => None,
         };
+        // Reading changes nothing: it is answered now.
+        let watch_ms = match &call {
+            PointerCall::Get { .. } => Some(0),
+            PointerCall::Move { watch_ms, .. } | PointerCall::Scroll { watch_ms, .. } => *watch_ms,
+            PointerCall::Press(button)
+            | PointerCall::Release(button)
+            | PointerCall::Click(button) => button.watch_ms,
+        };
+        let watching = match self.watch_action(asker, seat, watch_ms) {
+            Ok(watching) => watching,
+            Err(refused) => return Some(refused),
+        };
         let (number, result) = self.numbered(|server| match call {
             PointerCall::Get { .. } => Ok(server.compositor.pointer(seat)),
             PointerCall::Move {
@@ -95,23 +119,27 @@ impl Server {
                 capture,
                 ..
             } => server
-                .place(seat, x, y, output, capture)
+                .place(seat, x, y, output, capture, Aim::Anywhere)
                 .and_then(|(output, x, y)| server.move_pointer(seat, output, x, y)),
-            PointerCall::Press(button) => server.move_first(seat, &button).and_then(|()| {
-                server.last_moves.remove(&seat);
-                server
-                    .compositor
-                    .pointer_button(seat, button.button.code(), true)
-            }),
+            PointerCall::Press(button) => server
+                .move_first(seat, &button, Aim::AtWhatItShows)
+                .and_then(|()| {
+                    server.last_moves.remove(&seat);
+                    server
+                        .compositor
+                        .pointer_button(seat, button.button.code(), true)
+                }),
             // Released below, now or once the program answered the motion.
             PointerCall::Release(button) => server
-                .move_first(seat, &button)
+                .move_first(seat, &button, Aim::Anywhere)
                 .map(|()| server.compositor.pointer(seat)),
-            PointerCall::Click(button) => server.move_first(seat, &button).and_then(|()| {
-                let code = button.button.code();
-                server.compositor.pointer_button(seat, code, true)?;
-                server.compositor.pointer_button(seat, code, false)
-            }),
+            PointerCall::Click(button) => server
+                .move_first(seat, &button, Aim::AtWhatItShows)
+                .and_then(|()| {
+                    let code = button.button.code();
+                    server.compositor.pointer_button(seat, code, true)?;
+                    server.compositor.pointer_button(seat, code, false)
+                }),
             PointerCall::Scroll {
                 dx,
                 dy,
@@ -121,13 +149,14 @@ impl Server {
                 capture,
                 ..
             } => server
-                .move_to(seat, x, y, output, capture)
+                .move_to(seat, (x, y), output, capture, Aim::Anywhere)
                 .and_then(|()| server.compositor.pointer_scroll(seat, dx, dy)),
         });
         if let (Some(button), Ok(_)) = (releases, &result) {
             let moved = self.last_moves.get(&seat).copied();
             let held = HeldRelease {
                 asker: asker.clone(),
+                watching,
                 number,
                 seat,
                 button,
@@ -140,9 +169,9 @@ impl Server {
                 self.finish_release_when_settled();
                 return None;
             }
-            return Some(self.release(&held));
+            return self.release(held).1;
         }
-        Some(pointer_result(number, result))
+        self.pointer_done(asker, seat, number, watching, result)
     }
 
     /// Releases the button of the `release` that waits, and answers it, once its wait is over (the
@@ -186,18 +215,44 @@ impl Server {
                 Err(error) => tracing::warn!(%error, "a release cannot wait for a drag"),
             }
         }
-        let result = self.release(&held);
-        self.queue_tool_reply(held.asker, result);
+        if let (asker, Some(result)) = self.release(held) {
+            self.queue_tool_reply(asker, result);
+        }
     }
 
-    /// Releases `held`'s button now.
-    fn release(&mut self, held: &HeldRelease) -> ToolResult {
+    /// Releases `held`'s button now: who asked it, and its answer, none while what it changes is
+    /// not still.
+    fn release(&mut self, held: HeldRelease) -> (Asker, Option<ToolResult>) {
         self.compositor.set_input_call(Some(held.number));
         let result = self
             .compositor
             .pointer_button(held.seat, held.button, false);
         self.compositor.set_input_call(None);
-        pointer_result(held.number, result)
+        let HeldRelease {
+            asker,
+            watching,
+            number,
+            seat,
+            ..
+        } = held;
+        let answer = self.pointer_done(&asker, seat, number, watching, result);
+        (asker, answer)
+    }
+
+    /// The answer to `asker`'s `pointer` call `number` on `seat`, which gave `result`: why it
+    /// failed; or where the pointer is, none now if it waits for what the call changes.
+    fn pointer_done(
+        &mut self,
+        asker: &Asker,
+        seat: SeatId,
+        number: u64,
+        watching: Option<Watching>,
+        result: Result<PointerDescription, Error>,
+    ) -> Option<ToolResult> {
+        match result {
+            Ok(_) => self.answer_action(asker, seat, Acted::Pointer, number, watching),
+            Err(error) => Some(ToolResult::failed(failed_call(&error, number))),
+        }
     }
 
     /// Runs `act`, the compositor's part of an input call, numbered: the inputs it sends name
@@ -225,8 +280,9 @@ impl Server {
     }
 
     /// Moves `seat`'s pointer where a button call says, when it says.
-    fn move_first(&mut self, seat: SeatId, button: &ButtonCall) -> Result<(), Error> {
-        self.move_to(seat, button.x, button.y, button.output, button.capture)
+    fn move_first(&mut self, seat: SeatId, button: &ButtonCall, aim: Aim) -> Result<(), Error> {
+        let to = (button.x, button.y);
+        self.move_to(seat, to, button.output, button.capture, aim)
     }
 
     /// Moves `seat`'s pointer to (`x`, `y`), on `output` or in `capture`'s image, when both are
@@ -234,14 +290,14 @@ impl Server {
     fn move_to(
         &mut self,
         seat: SeatId,
-        x: Option<f64>,
-        y: Option<f64>,
+        to: (Option<f64>, Option<f64>),
         output: Option<u64>,
         capture: Option<u64>,
+        aim: Aim,
     ) -> Result<(), Error> {
-        match (x, y) {
+        match to {
             (Some(x), Some(y)) => {
-                let (output, x, y) = self.place(seat, x, y, output, capture)?;
+                let (output, x, y) = self.place(seat, x, y, output, capture, aim)?;
                 self.move_pointer(seat, output, x, y).map(|_| ())
             }
             (None, None) if output.is_none() && capture.is_none() => Ok(()),
@@ -251,7 +307,8 @@ impl Server {
 
     /// The output and logical place a call's (`x`, `y`) name: on `output`, or, with `capture`,
     /// a point of that capture's image, mapped to its output. Refused for both given, a capture
-    /// not among the seat's last [`RECENT_CAPTURES`], and a point off its image.
+    /// not among the seat's last [`RECENT_CAPTURES`], a point off its image, and one aimed at what
+    /// the image shows there once that was drawn again (`watching.rs`).
     fn place(
         &self,
         seat: SeatId,
@@ -259,6 +316,7 @@ impl Server {
         y: f64,
         output: Option<u64>,
         capture: Option<u64>,
+        aim: Aim,
     ) -> Result<(Option<OutputId>, f64, f64), Error> {
         let Some(capture) = capture else {
             return Ok((output.map(OutputId), x, y));
@@ -268,30 +326,38 @@ impl Server {
                 "give a capture or an output, not both".to_owned(),
             ));
         }
-        let mapping = self
+        let recent = self
             .recent_captures
             .get(&seat)
-            .and_then(|recent| recent.iter().find(|(id, _)| *id == capture))
-            .map(|(_, mapping)| *mapping)
+            .and_then(|recent| recent.iter().find(|recent| recent.id == capture))
             .ok_or_else(|| {
                 Error::Refused(format!(
                     "no capture {capture} among seat {}'s last {RECENT_CAPTURES}: capture again",
                     seat.0
                 ))
             })?;
+        let mapping = recent.mapping;
         let (logical_x, logical_y) = mapping.to_logical(x, y).ok_or_else(|| {
             Error::Refused(format!(
                 "({x}, {y}) is off capture {capture}'s {} × {} pixels",
                 mapping.width, mapping.height
             ))
         })?;
+        if aim == Aim::AtWhatItShows {
+            self.refuse_stale(capture, recent, (x, y))?;
+        }
         Ok((Some(mapping.output), logical_x, logical_y))
     }
 
-    pub(super) fn keyboard(&mut self, arguments: Map<String, Value>) -> ToolResult {
+    /// Answers a `keyboard` call of `asker`'s; none while what it changes is not still.
+    pub(super) fn keyboard(
+        &mut self,
+        asker: &Asker,
+        arguments: Map<String, Value>,
+    ) -> Option<ToolResult> {
         let call: KeyboardCall = match tools::arguments(arguments) {
             Ok(call) => call,
-            Err(reason) => return ToolResult::failed(reason),
+            Err(reason) => return Some(ToolResult::failed(reason)),
         };
         let seat = match &call {
             KeyboardCall::Get { seat }
@@ -302,10 +368,23 @@ impl Server {
             | KeyboardCall::Preedit { seat, .. }
             | KeyboardCall::Layout { seat, .. } => *seat,
         };
+        // Neither draws anything of itself: they are answered now, with the layout.
         let tells_layout = matches!(call, KeyboardCall::Get { .. } | KeyboardCall::Layout { .. });
+        let watch_ms = match &call {
+            KeyboardCall::Get { .. } | KeyboardCall::Layout { .. } => Some(0),
+            KeyboardCall::Press { watch_ms, .. }
+            | KeyboardCall::Release { watch_ms, .. }
+            | KeyboardCall::Tap { watch_ms, .. }
+            | KeyboardCall::Type { watch_ms, .. }
+            | KeyboardCall::Preedit { watch_ms, .. } => *watch_ms,
+        };
         let seat = match self.agent_seat(seat) {
             Ok(seat) => seat,
-            Err(failed) => return failed,
+            Err(failed) => return Some(failed),
+        };
+        let watching = match self.watch_action(asker, seat, watch_ms) {
+            Ok(watching) => watching,
+            Err(refused) => return Some(refused),
         };
         let (number, result) = self.numbered(|server| match call {
             KeyboardCall::Get { .. } => Ok(()),
@@ -329,19 +408,18 @@ impl Server {
             }
         });
         if let Err(error) = result {
-            return ToolResult::failed(failed_call(&error, number));
+            return Some(ToolResult::failed(failed_call(&error, number)));
         }
-        let mut told = json!({
-            "call": number,
-            "keyboard_window": self.compositor.keyboard_window(seat).map(|window| window.0),
-            "text_field": self.compositor.text_field_enabled(seat),
-        });
-        if tells_layout && let Some(layout) = self.compositor.keyboard_layout(seat) {
+        if !tells_layout {
+            return self.answer_action(asker, seat, Acted::Keyboard, number, watching);
+        }
+        let mut told = self.acted_json(seat, Acted::Keyboard, number);
+        if let Some(layout) = self.compositor.keyboard_layout(seat) {
             told["layout"] = json!(layout.layout);
             told["variant"] = json!(layout.variant);
             told["options"] = json!(layout.options);
         }
-        ToolResult::done(told)
+        Some(ToolResult::done(told))
     }
 }
 
@@ -349,15 +427,4 @@ impl Server {
 /// failed name in `frames`, a click's press before its refused release for one.
 fn failed_call(error: &Error, number: u64) -> String {
     format!("{error} (call {number})")
-}
-
-/// The result of `pointer` call `number`: where the pointer is, or why the call failed.
-fn pointer_result(number: u64, result: Result<PointerDescription, Error>) -> ToolResult {
-    match result {
-        Ok(pointer) => ToolResult::done(json!({
-            "pointer": tools::pointer_json(&pointer),
-            "call": number,
-        })),
-        Err(error) => ToolResult::failed(failed_call(&error, number)),
-    }
 }

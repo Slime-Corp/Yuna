@@ -76,7 +76,7 @@ fn a_lone_menu_of_a_crashed_xwayland_leaves_the_output() {
     let told = seat.compositor.drawn_x11_menus(output);
     let ticket = seat
         .compositor
-        .capture(seat.seat, whole, CaptureSize::Physical)
+        .capture(seat.seat, whole, CaptureSize::Physical, None)
         .expect("a capture");
     let after = wait(&mut seat.compositor, "a capture", |compositor| {
         compositor
@@ -180,7 +180,7 @@ fn a_lone_menu_of_xwayland_crashed_while_yuna_was_busy_leaves_the_output() {
     let told = seat.compositor.drawn_x11_menus(output);
     let ticket = seat
         .compositor
-        .capture(seat.seat, whole, CaptureSize::Physical)
+        .capture(seat.seat, whole, CaptureSize::Physical, None)
         .expect("a capture");
     let after = wait(&mut seat.compositor, "a capture", |compositor| {
         compositor

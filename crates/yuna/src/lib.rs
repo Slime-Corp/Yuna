@@ -29,6 +29,7 @@
 mod activation;
 mod canary;
 mod capture;
+mod changes;
 mod clock;
 pub mod colour;
 mod command;

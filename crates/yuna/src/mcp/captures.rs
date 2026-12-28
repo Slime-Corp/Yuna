@@ -10,13 +10,14 @@
 //! A capture reserves its answer's worst line when it starts, its image's base64 at its bound
 //! (`tools::capture_reservation`), and counts among what Yuna holds for its client (`waits.rs`).
 //!
-//! Apart because a capture spans rounds: it waits for its frame, then for its encoder, then for
+//! Apart because a capture spans rounds: it waits until its picture is still, if asked
+//! (`watching.rs`), for its frame, then for its encoder, then for
 //! its frame's boundary. Its neighbours: `image.rs` makes the PNG; `input.rs` maps a point of a
 //! capture's image to its output, for `pointer`; `waits.rs` ends a capture whose frame did not
 //! come, that is cancelled, or whose seat closes.
 
-use std::num::NonZeroUsize;
-use std::time::Instant;
+use std::num::{NonZeroU32, NonZeroUsize};
+use std::time::{Duration, Instant};
 
 use calloop::RegistrationToken;
 use calloop::timer::{TimeoutAction, Timer};
@@ -27,9 +28,12 @@ use super::Server;
 use super::asker::Asker;
 use super::image::{self, Encoded, MAX_IMAGE_SIDE};
 use super::tools::{self, CaptureCall, CopiedCapture, MAX_WAIT, ToolResult};
+use super::watching::{Stillness, stillness};
+use crate::capture::WatchedFrame;
+use crate::changes::Watch;
 use crate::rest::{Source, Wake, insert_source};
 use crate::tasks::{self, Task};
-use crate::{CaptureTicket, CapturedFrame, ClockMode};
+use crate::{CaptureMapping, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, ClockMode};
 
 /// How many of a seat's captures `pointer` may name: its last ones
 /// ([ADR-0038](../../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)).
@@ -41,12 +45,24 @@ pub const RECENT_CAPTURES: usize = 16;
 /// the limit runs is refused.
 pub const MAX_ENCODERS: usize = 4;
 
+/// How long a capture's frame is waited for at least, however long its picture took to be still.
+const LEAST_FRAME_WAIT: Duration = Duration::from_secs(1);
+
 /// How many encoders may run at once on a machine of `cores` (unknown: none): the smaller of
 /// [`MAX_ENCODERS`] and the cores less one, at least one, so that a machine of two cores keeps
 /// one for the state thread (ADR-0152). Encoders run at the normal class, as their Yuna does.
 pub(super) fn encoder_limit(cores: Option<NonZeroUsize>) -> usize {
     let cores = cores.map_or(1, NonZeroUsize::get);
     cores.saturating_sub(1).clamp(1, MAX_ENCODERS)
+}
+
+/// One of a seat's last captures, which `pointer` may aim at.
+#[derive(Debug)]
+pub(super) struct RecentCapture {
+    pub(super) id: u64,
+    pub(super) mapping: CaptureMapping,
+    /// What was drawn again of what it shows, since its frame.
+    pub(super) changes: Watch,
 }
 
 /// A `capture` call, until it is answered.
@@ -57,21 +73,56 @@ pub(super) struct CaptureWait {
     /// The bytes reserved for its answer's line ([`tools::capture_reservation`]).
     pub(super) reserved: usize,
     pub(super) seat: SeatId,
-    pub(super) ticket: CaptureTicket,
+    /// For one that waited for it, whether what it captures was still in time.
+    pub(super) still: Option<bool>,
     pub(super) stage: CaptureStage,
 }
 
-/// Where a capture is: its frame waited for, its image encoded, then held until its frame's
+/// What a capture's image shows, and its size.
+#[derive(Debug, Clone, Copy)]
+struct Picture {
+    target: CaptureTarget,
+    size: CaptureSize,
+    /// The most pixels a side, past which it is scaled down.
+    most: Option<NonZeroU32>,
+}
+
+/// A capture that waits until what it captures is still, looked at when its timer rings alone.
+#[derive(Debug)]
+pub(super) struct Settling {
+    picture: Picture,
+    /// How long it must have been still.
+    still: Duration,
+    /// When the call began, and when it waits no more, on the compositor's clock.
+    began: Duration,
+    until: Duration,
+    /// Since when it is watched where it is: a window that moved changed.
+    since: Duration,
+    /// What is drawn again there; none while the layout waits to be arranged.
+    watch: Option<Watch>,
+    timer: RegistrationToken,
+}
+
+/// Where a capture is: waiting for stillness, if asked, its frame waited for, its image encoded, then held until its frame's
 /// boundary ([ADR-0034](../../../../docs/adr/0034-captures.md)).
 #[derive(Debug)]
 pub(super) enum CaptureStage {
+    /// Waiting until what it captures is still.
+    Settling(Settling),
     /// Waiting for its frame, at most [`MAX_WAIT`]: the timer that fails it.
-    Copying(RegistrationToken),
-    /// Copied: its image is made on an encoder's thread.
-    Encoding(CopiedCapture),
+    Copying {
+        ticket: CaptureTicket,
+        timer: RegistrationToken,
+    },
+    /// Copied: its image is made on an encoder's thread, while what it shows is watched.
+    Encoding {
+        copied: CopiedCapture,
+        changes: Watch,
+    },
     /// Encoded; `woken` once a timer will wake the loop at its boundary.
     Encoded {
         copied: CopiedCapture,
+        changes: Watch,
         result: Result<Encoded, String>,
         woken: bool,
     },
@@ -120,45 +171,162 @@ impl Server {
             Ok(reserved) => reserved,
             Err(refused) => return Some(refused),
         };
-        let ticket = match self.compositor.capture(seat, target, call.size()) {
-            Ok(ticket) => ticket,
-            Err(error) => return Some(ToolResult::failed(error.to_string())),
+        let stillness = match call.stillness() {
+            Ok(Some(_)) if self.compositor.clock_mode() == ClockMode::Manual => {
+                return Some(ToolResult::failed(
+                    "still_ms needs the real clock: nothing is drawn on a manual one until \
+                     `clock advance`",
+                ));
+            }
+            Ok(stillness) => stillness,
+            Err(reason) => return Some(ToolResult::failed(reason)),
         };
         let key = self.next_wait;
-        let timer = match self.arm_wait_timer(key, MAX_WAIT, Source::CaptureTimeout) {
-            Ok(timer) => timer,
+        self.next_wait += 1;
+        let picture = Picture {
+            target,
+            size: call.size(),
+            most: call.max_size,
+        };
+        let stage = match stillness {
+            Some(stillness) => self.start_settling(key, seat, picture, stillness),
+            None => self.ask_frame(key, seat, picture, MAX_WAIT),
+        };
+        match stage {
+            Ok(stage) => {
+                self.captures.push(CaptureWait {
+                    key,
+                    asker: asker.clone(),
+                    reserved,
+                    seat,
+                    still: None,
+                    stage,
+                });
+                None
+            }
+            Err(why) => Some(ToolResult::failed(why)),
+        }
+    }
+
+    /// Asks the compositor the frame of capture `key`, waited for `wait` at most.
+    fn ask_frame(
+        &mut self,
+        key: u64,
+        seat: SeatId,
+        picture: Picture,
+        wait: Duration,
+    ) -> Result<CaptureStage, String> {
+        let ticket = self
+            .compositor
+            .capture(seat, picture.target, picture.size, picture.most)
+            .map_err(|error| error.to_string())?;
+        match self.arm_wait_timer(key, wait, Source::CaptureTimeout) {
+            Ok(timer) => Ok(CaptureStage::Copying { ticket, timer }),
             Err(error) => {
                 self.compositor.cancel_capture(ticket);
-                return Some(ToolResult::failed(error.to_string()));
+                Err(error.to_string())
+            }
+        }
+    }
+
+    /// Has capture `key` wait until what it captures is `still`, for `wait` at most.
+    fn start_settling(
+        &mut self,
+        key: u64,
+        seat: SeatId,
+        picture: Picture,
+        (still, wait): (Duration, Duration),
+    ) -> Result<CaptureStage, String> {
+        let shown = self.compositor.shown_at(seat, picture.target);
+        if shown.is_none() && !self.compositor.arrangement_pending() {
+            // It cannot be captured: the compositor says why.
+            return self.ask_frame(key, seat, picture, MAX_WAIT);
+        }
+        let timer = self
+            .arm_wait_timer(key, still, Source::WaitingCall)
+            .map_err(|error| error.to_string())?;
+        let began = self.compositor.now();
+        Ok(CaptureStage::Settling(Settling {
+            picture,
+            still,
+            began,
+            until: began + wait,
+            since: began,
+            watch: shown.map(|(output, part)| self.compositor.watch_output(output, Some(part))),
+            timer,
+        }))
+    }
+
+    /// Looks at the capture at `index`, which waits for stillness and whose timer rang: asks its
+    /// frame once what it captures is still, or its time is up; else has its timer ring when that
+    /// may be.
+    pub(super) fn look_at_capture(&mut self, index: usize) {
+        let now = self.compositor.now();
+        let arranging = self.compositor.arrangement_pending();
+        let (key, seat) = (self.captures[index].key, self.captures[index].seat);
+        let CaptureStage::Settling(settling) = &mut self.captures[index].stage else {
+            return;
+        };
+        let shown = self.compositor.shown_at(seat, settling.picture.target);
+        let watched = settling.watch.as_ref();
+        let moved = shown != watched.and_then(|watch| Some((watch.output(), watch.part()?)));
+        if moved || arranging {
+            settling.since = now;
+            settling.watch =
+                shown.map(|(output, part)| self.compositor.watch_output(output, Some(part)));
+        }
+        let last = settling.watch.as_ref().and_then(Watch::last_drawn);
+        let last = last.map_or(settling.since, |last| last.max(settling.since));
+        let gone = shown.is_none() && !arranging;
+        let still = match stillness(last, settling.still, settling.until, now) {
+            // Gone: the compositor says why it cannot be captured.
+            _ if gone => false,
+            Stillness::Still => true,
+            Stillness::NotStill => false,
+            Stillness::LookAgainIn(after) => {
+                match self.arm_wait_timer(key, after, Source::WaitingCall) {
+                    Ok(timer) => {
+                        if let CaptureStage::Settling(settling) = &mut self.captures[index].stage {
+                            settling.timer = timer;
+                        }
+                        return;
+                    }
+                    Err(error) => {
+                        self.answer_capture(index, ToolResult::failed(error.to_string()));
+                        return;
+                    }
+                }
             }
         };
-        self.next_wait += 1;
-        self.captures.push(CaptureWait {
-            key,
-            asker: asker.clone(),
-            reserved,
-            seat,
-            ticket,
-            stage: CaptureStage::Copying(timer),
-        });
-        None
+        let picture = settling.picture;
+        // The whole call within [`MAX_WAIT`], or little more.
+        let waited = now.saturating_sub(settling.began);
+        let left = MAX_WAIT.saturating_sub(waited).max(LEAST_FRAME_WAIT);
+        match self.ask_frame(key, seat, picture, left) {
+            Ok(stage) => {
+                let capture = &mut self.captures[index];
+                capture.still = Some(still);
+                capture.stage = stage;
+            }
+            Err(why) => self.answer_capture(index, ToolResult::failed(why)),
+        }
     }
 
     /// Starts encoding each capture whose pixels the compositor copied, on a thread of its own;
     /// answers those it failed. Never more than [`encoder_limit`] run: `capture` saw fewer when
     /// the seat's one capture was asked, and no other has started an encoder since.
     pub(super) fn encode_copied_captures(&mut self) {
-        for (ticket, copied) in self.compositor.take_captures() {
+        for (ticket, copied) in self.compositor.take_watched_captures() {
             let Some(index) = self.captures.iter().position(|capture| {
-                capture.ticket == ticket && matches!(capture.stage, CaptureStage::Copying(_))
+                matches!(capture.stage, CaptureStage::Copying { ticket: asked, .. } if asked == ticket)
             }) else {
                 continue;
             };
-            if let CaptureStage::Copying(timer) = self.captures[index].stage {
+            if let CaptureStage::Copying { timer, .. } = self.captures[index].stage {
                 self.compositor.loop_handle().remove(timer);
             }
-            let frame = match copied {
-                Ok(frame) => frame,
+            let WatchedFrame { frame, changes } = match copied {
+                Ok(watched) => watched,
                 Err(why) => {
                     self.answer_capture(
                         index,
@@ -173,13 +341,15 @@ impl Server {
                     index,
                     ToolResult::failed(format!(
                         "the capture's image is {width} × {height} pixels, over the \
-                         {MAX_IMAGE_SIDE} an image may have on a side: capture a region, or at \
-                         the logical size"
+                         {MAX_IMAGE_SIDE} an image may have on a side: give max_size, or a region"
                     )),
                 );
                 continue;
             }
-            self.captures[index].stage = CaptureStage::Encoding(CopiedCapture::of(&frame));
+            self.captures[index].stage = CaptureStage::Encoding {
+                copied: CopiedCapture::of(&frame),
+                changes,
+            };
             self.start_encoder(index, frame);
         }
     }
@@ -244,15 +414,22 @@ impl Server {
     pub(super) fn note_encoded(&mut self, encoded: Vec<(u64, Result<Encoded, String>)>) {
         for (key, result) in encoded {
             self.encoders_running = self.encoders_running.saturating_sub(1);
-            if let Some(capture) = self.captures.iter_mut().find(|capture| capture.key == key)
-                && let CaptureStage::Encoding(copied) = capture.stage
-            {
-                capture.stage = CaptureStage::Encoded {
+            // One cancelled takes nothing.
+            let Some(index) = self.captures.iter().position(|capture| capture.key == key) else {
+                continue;
+            };
+            let capture = self.captures.remove(index);
+            let stage = match capture.stage {
+                CaptureStage::Encoding { copied, changes } => CaptureStage::Encoded {
                     copied,
+                    changes,
                     result,
                     woken: false,
-                };
-            }
+                },
+                stage => stage,
+            };
+            self.captures
+                .insert(index, CaptureWait { stage, ..capture });
         }
     }
 
@@ -283,7 +460,13 @@ impl Server {
                 continue;
             }
             let wait = self.captures.remove(index);
-            let CaptureStage::Encoded { copied, result, .. } = wait.stage else {
+            let CaptureStage::Encoded {
+                copied,
+                changes,
+                result,
+                ..
+            } = wait.stage
+            else {
                 continue;
             };
             let result = match result {
@@ -294,9 +477,13 @@ impl Server {
                     if recent.len() >= RECENT_CAPTURES {
                         recent.pop_front();
                     }
-                    recent.push_back((id, copied.mapping));
+                    recent.push_back(RecentCapture {
+                        id,
+                        mapping: copied.mapping,
+                        changes,
+                    });
                     ToolResult::done_with_image(
-                        tools::capture_json(id, &copied, encoded.png_bytes),
+                        tools::capture_json(id, &copied, encoded.png_bytes, wait.still),
                         encoded.base64,
                     )
                 }
@@ -316,9 +503,15 @@ impl Server {
     /// discarded when it comes.
     pub(super) fn drop_capture(&mut self, index: usize) -> CaptureWait {
         let capture = self.captures.remove(index);
-        if let CaptureStage::Copying(timer) = capture.stage {
-            self.compositor.loop_handle().remove(timer);
-            self.compositor.cancel_capture(capture.ticket);
+        match &capture.stage {
+            CaptureStage::Settling(settling) => {
+                self.compositor.loop_handle().remove(settling.timer);
+            }
+            CaptureStage::Copying { ticket, timer } => {
+                self.compositor.loop_handle().remove(*timer);
+                self.compositor.cancel_capture(*ticket);
+            }
+            CaptureStage::Encoding { .. } | CaptureStage::Encoded { .. } => {}
         }
         capture
     }

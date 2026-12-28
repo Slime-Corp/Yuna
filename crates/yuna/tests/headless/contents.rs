@@ -240,7 +240,7 @@ fn after_an_overdue_frame_the_output_is_drawn_again_by_itself() {
         region: None,
     };
     compositor
-        .capture(seat, whole, CaptureSize::Physical)
+        .capture(seat, whole, CaptureSize::Physical, None)
         .expect("a capture is taken");
     run_armed_deadlines(&mut compositor);
     let (_, captured) = compositor.take_captures().pop().expect("it is answered");

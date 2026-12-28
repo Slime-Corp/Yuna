@@ -226,6 +226,69 @@ fn a_capture_shows_the_frame_on_its_way_and_comes_at_its_boundary() {
     );
 }
 
+/// `max_size` scales a larger image down to it on its longer side, its shape kept, whatever the
+/// size asked; each pixel averages what it covers, and `pointer` still finds its points by the
+/// scale kept with the capture's id. A smaller image is left as it is.
+#[test]
+fn a_capture_is_no_larger_than_asked_and_still_aims() {
+    let (mut mcp, seat, _client, window) = seat_with_a_window(RED);
+    let whole = capture_reply(&mut mcp, 920, json!({"seat": seat, "size": "physical"}));
+    let (_, _, whole) = image_of(&whole);
+    for (id, size) in [(921, "logical"), (922, "physical")] {
+        // 640 × 360 units in 96 × 54 pixels: 10 physical pixels each way for one of the image.
+        let small = capture_reply(
+            &mut mcp,
+            id,
+            json!({"seat": seat, "size": size, "max_size": 96}),
+        );
+        let (width, height, pixels) = image_of(&small);
+        assert_eq!((width, height), (96, 54), "{size}");
+        let units = small["json"]["units_per_pixel"].as_f64().expect("a number");
+        assert!((units - 640.0 / 96.0).abs() < 1e-9, "{units}");
+        for (x, y) in [(0, 0), (2, 2), (3, 30), (95, 53), (46, 20)] {
+            let covered: Vec<[u8; 3]> = (0..100)
+                .map(|n| at(&whole, 960, x * 10 + n % 10, y * 10 + n / 10))
+                .collect();
+            for channel in 0..3 {
+                let sum: f64 = covered.iter().map(|p| f64::from(p[channel])).sum();
+                let given = f64::from(at(&pixels, width, x, y)[channel]);
+                assert!(
+                    (given - sum / 100.0).abs() <= 1.0,
+                    "({x}, {y}): {given}, not {}",
+                    sum / 100.0
+                );
+            }
+        }
+        let clicked = mcp.call(
+            "pointer",
+            json!({"action": "click", "seat": seat, "x": 30, "y": 15,
+                   "capture": small["json"]["capture"]}),
+        );
+        let pointer = &clicked["json"]["pointer"];
+        assert!((pointer["x"].as_f64().expect("x") - 200.0).abs() < 1e-9);
+        assert!((pointer["y"].as_f64().expect("y") - 100.0).abs() < 1e-9);
+        assert_eq!(pointer["window"], json!(window));
+    }
+
+    // A window that is not a whole number of pixels: its last one covers what is left.
+    let window_of = |id: u64, max_size: u64, mcp: &mut Mcp| {
+        let captured = capture_reply(
+            mcp,
+            id,
+            json!({"seat": seat, "window": window, "max_size": max_size}),
+        );
+        let (width, height, pixels) = image_of(&captured);
+        assert!(pixels.as_chunks::<3>().0.iter().all(|p| *p == RED_RGB));
+        (width, height)
+    };
+    assert_eq!(window_of(923, 100, &mut mcp), (91, 100));
+    assert_eq!(window_of(924, 1, &mut mcp), (1, 1));
+    assert_eq!(window_of(925, 328, &mut mcp), (296, 328));
+    assert_eq!(window_of(926, 9_000, &mut mcp), (296, 328));
+    let nothing = mcp.call("capture", json!({"seat": seat, "max_size": 0}));
+    assert_eq!(nothing["isError"], json!(true), "{nothing}");
+}
+
 /// A window's capture is its rectangle on its output; `pointer` aims through a capture's pixels,
 /// at the logical and at the physical size, and through a region's.
 #[test]

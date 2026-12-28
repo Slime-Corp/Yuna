@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io;
+use std::num::NonZeroU32;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -27,7 +28,8 @@ use yuna_types::{OutputId, PixelRect, Rect, SeatId, WindowId, WindowShell, Works
 
 use crate::Error;
 use crate::canary::ParityCanary;
-use crate::capture::{CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame};
+use crate::capture::{CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, WatchedFrame};
+use crate::changes::Watch;
 use crate::clock::{Clock, ClockMode};
 use crate::colour::SurfaceColourDescription;
 use crate::flights::HeldFrames;
@@ -1830,7 +1832,8 @@ impl Compositor {
         self.state.read_output(index, region).map(red_first)
     }
 
-    /// Asks a capture of `target` on agent seat `seat`, at `size`
+    /// Asks a capture of `target` on agent seat `seat`, at `size`, its image scaled down to `most`
+    /// pixels a side at most, if given
     /// ([ADR-0038](../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)): its
     /// output's newest frame, the one its armed refresh draws, else the one it holds, copied at
     /// once. Its pixels, or why it failed, come from [`Compositor::take_captures`]. Refused for
@@ -1840,17 +1843,49 @@ impl Compositor {
         seat: SeatId,
         target: CaptureTarget,
         size: CaptureSize,
+        most: Option<NonZeroU32>,
     ) -> Result<CaptureTicket, Error> {
         if seat == OWNER_SEAT || self.state.seat(seat).is_none() {
             return Err(Error::Refused(format!("no agent seat {}", seat.0)));
         }
-        self.state.capture(seat, target, size)
+        self.state.capture(seat, target, size, most)
     }
 
     /// The captures copied since the last call, each with its ticket, or why it failed: its
     /// output removed, or its window gone from it.
     pub fn take_captures(&mut self) -> Vec<(CaptureTicket, Result<CapturedFrame, String>)> {
+        let captured = self.state.take_captures().into_iter();
+        captured
+            .map(|(ticket, copied)| (ticket, copied.map(|watched| watched.frame)))
+            .collect()
+    }
+
+    /// As [`Compositor::take_captures`], each with the look kept on what it shows, from its frame
+    /// on.
+    pub(crate) fn take_watched_captures(
+        &mut self,
+    ) -> Vec<(CaptureTicket, Result<WatchedFrame, String>)> {
         self.state.take_captures()
+    }
+
+    /// Where on its output `target`, of agent seat `seat`, is shown now ([`State::shown_at`]).
+    pub(crate) fn shown_at(
+        &self,
+        seat: SeatId,
+        target: CaptureTarget,
+    ) -> Option<(OutputId, PixelRect)> {
+        self.state.shown_at(seat, target)
+    }
+
+    /// Watches what is drawn again of `output`, or of `part` of it, from its next frame on.
+    pub(crate) fn watch_output(&mut self, output: OutputId, part: Option<PixelRect>) -> Watch {
+        self.state.watches.watch(output, part)
+    }
+
+    /// `output`'s physical pixels per logical unit; none for an output there is no more.
+    pub(crate) fn output_scale(&self, output: OutputId) -> Option<f64> {
+        let index = self.state.output_index(output)?;
+        Some(self.state.outputs[index].mode.scale().get())
     }
 
     /// How many captures, agents' and clients', wait for their output's refresh. For tests.

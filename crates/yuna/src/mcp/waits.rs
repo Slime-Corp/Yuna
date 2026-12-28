@@ -51,6 +51,7 @@ use super::tools::{
     self, EventsCall, MAX_PROMISED, MAX_WAIT, MAX_WAITING_CALLS, MAX_WINDOWS_PER_PAGE, RestCall,
     TextBudget, ToolResult, WindowsCall, text_block_cost,
 };
+use super::watching::ActionWait;
 use crate::compositor::{Compositor, PageAsk, WindowDescription, WindowPage};
 use crate::rest::{RestCounts, Source, Wake, insert_source};
 
@@ -474,6 +475,7 @@ impl Server {
             + self.spawn_waits.len()
             + self.accessibility.calls_in_flight()
             + self.rest_waits.len()
+            + self.action_waits.len()
     }
 
     /// What Yuna holds for its client's calls now, summed over their records: each waiting
@@ -486,6 +488,7 @@ impl Server {
             .map(|wait| wait.reserved)
             .chain(self.event_waits.iter().map(|wait| wait.reserved))
             .chain(self.rest_waits.iter().map(|wait| wait.reserved))
+            .chain(self.action_waits.iter().map(ActionWait::reserved))
             .chain(self.clipboard_reads.iter().map(|read| read.reserved))
             .chain(self.spawn_waits.iter().map(|wait| wait.reserved))
             .chain(self.captures.iter().map(|capture| capture.reserved))
@@ -578,6 +581,10 @@ impl Server {
             self.answer_waited(wait.asker, wait.reserved, result);
             return;
         }
+        if let Some(index) = self.action_waits.iter().position(|wait| wait.key == key) {
+            self.look_at_action(index);
+            return;
+        }
         if let Some(index) = self.event_waits.iter().position(|wait| wait.key == key) {
             // Its timer removed itself.
             let wait = self.event_waits.remove(index);
@@ -603,11 +610,19 @@ impl Server {
             return;
         }
         if let Some(index) = self.captures.iter().position(|capture| {
-            capture.key == key && matches!(capture.stage, CaptureStage::Copying(_))
+            capture.key == key && matches!(capture.stage, CaptureStage::Settling(_))
+        }) {
+            self.look_at_capture(index);
+            return;
+        }
+        if let Some(index) = self.captures.iter().position(|capture| {
+            capture.key == key && matches!(capture.stage, CaptureStage::Copying { .. })
         }) {
             // Its timer removed itself.
             let capture = self.captures.remove(index);
-            self.compositor.cancel_capture(capture.ticket);
+            if let CaptureStage::Copying { ticket, .. } = capture.stage {
+                self.compositor.cancel_capture(ticket);
+            }
             let result = ToolResult::failed(format!(
                 "no frame came in {} s: nothing changed on the output since a refresh was armed; \
                  on a manual clock, advance it",
@@ -681,6 +696,14 @@ impl Server {
             }
             !cancelled
         });
+        self.action_waits.retain(|wait| {
+            let cancelled = wait.asker.is_of(asker);
+            if cancelled {
+                handle.remove(wait.timer);
+                tracing::debug!(?asker, "what an action changed is told to nobody");
+            }
+            !cancelled
+        });
     }
 
     /// Answers the `windows`, `events`, `rest`, `capture`, `clipboard`, `accessibility` calls and
@@ -701,6 +724,14 @@ impl Server {
             handle.remove(wait.timer);
             let result = ToolResult::failed(format!("seat {} was closed", seat.0));
             self.answer_waited(wait.asker, wait.reserved, result);
+        }
+        for wait in std::mem::take(&mut self.action_waits) {
+            // A Yuna has one agent's seat.
+            debug_assert_eq!(wait.seat, seat);
+            handle.remove(wait.timer);
+            let result = ToolResult::failed(format!("seat {} was closed", seat.0));
+            let reserved = wait.reserved();
+            self.answer_waited(wait.asker, reserved, result);
         }
         let (closed, waiting): (Vec<EventWait>, Vec<EventWait>) =
             std::mem::take(&mut self.event_waits)
