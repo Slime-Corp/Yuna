@@ -9,7 +9,7 @@ use yuna_types::{ColumnId, EPSILON, OutputId, Rect, Scale, WindowId, WorkspaceId
 
 use super::special::SpecialFade;
 use super::switch::{Slide, Switch};
-use super::{Drawn, Frame, Settings};
+use super::{Drawn, Settings};
 use crate::{Curve, CurveParams, Spring, SpringParams};
 
 /// An output's arrangement and the motions running over it.
@@ -516,28 +516,27 @@ impl OutputMotion {
         self.end = self.updated;
     }
 
-    /// What the output draws at `at`, bottom to top.
-    pub fn frame(&self, at: Duration) -> Frame {
+    /// Adds to `windows` what the output draws at `at`, bottom to top.
+    pub fn frame(&self, at: Duration, windows: &mut Vec<Drawn>) {
         let at = at.max(self.updated);
         if at >= self.end {
-            let windows = self.arranged.iter().map(at_place).collect();
-            return Frame { windows };
+            windows.extend(self.arranged.iter().map(at_place));
+            return;
         }
         let hidden = self.fading_out(at).map_or(&[][..], |fade| &fade.hidden);
-        let mut windows =
-            Vec::with_capacity(self.arranged.len() + self.sliding.len() + hidden.len());
+        windows.reserve(self.arranged.len() + self.sliding.len() + hidden.len());
         match self.switch_at(at) {
             Some(switch) => {
                 // `sliding` holds each workspace's windows together, in the stack's order.
                 let mut rest = self.sliding.as_slice();
                 for (workspace, slide) in switch.slides(at) {
                     if workspace == self.main {
-                        self.push_in_view(&mut windows, self.main_windows(), slide, at);
+                        self.push_in_view(windows, self.main_windows(), slide, at);
                     } else {
                         let count = rest.iter().take_while(|p| p.workspace == workspace).count();
                         let (own, after) = rest.split_at(count);
                         rest = after;
-                        self.push_in_view(&mut windows, own.iter(), slide, at);
+                        self.push_in_view(windows, own.iter(), slide, at);
                     }
                 }
             }
@@ -560,7 +559,6 @@ impl OutputMotion {
         }
         let pinned = self.arranged.iter().filter(|p| self.is_pinned_section(p));
         windows.extend(pinned.map(|p| self.drawn(p, 0.0, 1.0, at)));
-        Frame { windows }
     }
 
     /// The main workspace's windows arranged, but the pinned ones.

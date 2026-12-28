@@ -672,9 +672,7 @@ impl State {
             .map(|toplevel| toplevel.wl_surface().clone())
             .collect();
         for root in shown {
-            for tree in self.window_trees(&root) {
-                self.tell_preferred_scale(&tree, id);
-            }
+            self.for_each_window_tree(&root, |tree| self.tell_preferred_scale(tree, id));
         }
     }
 

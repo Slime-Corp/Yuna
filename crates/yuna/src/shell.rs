@@ -53,7 +53,7 @@ use crate::activation::TokenOrigin;
 use crate::command::refusal;
 use crate::compositor::{PageAsk, WindowDescription, WindowFrame, WindowPage};
 use crate::events::{cut, cut_in_place};
-use crate::frames::{HiddenWait, waits_for_frame};
+use crate::frames::HiddenWait;
 use crate::render::x11_surface_size;
 use crate::rest::DrawCause;
 use crate::scale::asked_fractional_scale;
@@ -1505,7 +1505,7 @@ impl State {
                 && (toplevel.refused || !arrangement_comes)
                 && toplevel.hidden_wait.is_none()
                 && !self.is_minimised(toplevel.wl_surface())
-                && waits_for_frame(&self.window_trees(toplevel.wl_surface()))
+                && self.window_waits_for_frame(toplevel.wl_surface())
         }) {
             return Err(format!(
                 "{} is hidden and waits for frame callbacks, but is not counted waiting",

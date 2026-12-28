@@ -79,7 +79,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 use std::time::Duration;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::desktop::utils::{
     OutputPresentationFeedback, SurfacePresentationFeedback,
@@ -94,15 +94,15 @@ use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_layout::Placed;
-use yuna_motion::{Change, Drawn};
-use yuna_types::{FrameId, OutputId, SeatId, WindowId};
+use yuna_motion::{Change, Drawn, Frame};
+use yuna_types::{FrameId, OutputId, Rect, SeatId, WindowId};
 
 use crate::Error;
 use crate::clock::Deadline;
 use crate::command::refusal;
 use crate::flights::Refreshed;
 use crate::output::{RefreshAt, VirtualOutput};
-use crate::popups::window_surface_trees;
+use crate::popups::for_each_window_surface;
 use crate::rest::{DrawCause, Source, Wake};
 use crate::scene::Drew;
 use crate::seats::seat_of_surface;
@@ -322,9 +322,8 @@ impl State {
                 self.arm_refresh(output);
             }
         } else if unseen {
-            let trees = self.window_trees(root);
-            discard_presentation_feedback(&trees);
-            if waits_for_frame(&trees) && !self.is_minimised(root) {
+            self.for_each_window_tree(root, discard_presentation_feedback);
+            if self.window_waits_for_frame(root) && !self.is_minimised(root) {
                 self.hidden_window_waits(root);
             }
         }
@@ -357,7 +356,7 @@ impl State {
             .toplevels
             .get(&root.id())
             .is_none_or(|toplevel| toplevel.hidden_wait.is_some());
-        if !waiting && waits_for_frame(&self.window_trees(root)) {
+        if !waiting && self.window_waits_for_frame(root) {
             self.hidden_window_waits(root);
         }
     }
@@ -453,8 +452,12 @@ impl State {
         let (Some(running), Some(index)) = (running, self.output_index(output)) else {
             return;
         };
-        let frame = self.motion.frame(output, running.sample_at);
-        self.draw_and_present(index, frame.windows, running);
+        // Taken out while the refresh reads the state.
+        let mut lists = std::mem::take(&mut self.frame_lists);
+        self.motion
+            .frame_into(output, running.sample_at, &mut lists.drawn);
+        self.draw_and_present(index, &mut lists, running);
+        self.frame_lists = lists;
         let Some(index) = self.output_index(output) else {
             return;
         };
@@ -471,26 +474,24 @@ impl State {
         }
     }
 
-    /// Draws output `index`'s frame, `drawn` as the motion gives it, if anything on it is damaged;
-    /// calls back the surfaces it shows or tells they are visible; and takes their presentation
-    /// feedback. The refresh ends with its frame (`flights.rs`), which GLES has drawn by then.
-    fn draw_and_present(&mut self, index: usize, drawn: Vec<Drawn>, running: Running) {
+    /// Draws output `index`'s frame, the one of `lists` as the motion gives it, if anything on it is
+    /// damaged; calls back the surfaces it shows or tells they are visible; and takes their
+    /// presentation feedback. The refresh ends with its frame (`flights.rs`), which GLES has drawn by
+    /// then.
+    fn draw_and_present(&mut self, index: usize, lists: &mut FrameLists, running: Running) {
         let output_id = self.outputs[index].id;
         // What waited is drawn now, or found unchanged.
         self.outputs[index].content_pending = false;
         let output_rect = self.outputs[index].rect;
-        let shown: Vec<Drawn> = drawn
-            .iter()
-            .filter(|window| window.rect.overlaps(&output_rect))
-            .copied()
-            .collect();
+        lists.show(&output_rect, &self.outputs[index].told);
+        let shown = lists.shown.as_slice();
         let menus = self.x11_shown_menus(&self.outputs[index]);
         // What this frame shows; a cause noted from here on is the next frame's.
         let causes = self.outputs[index].draw_causes.take();
         let (inputs, commits) = self.take_recorded(index);
         // From here, so that a frame's time includes the copy or import of its clients' buffers.
         let began = self.clock.real_now();
-        let drawing = self.draw_output(index, (&shown, &menus));
+        let drawing = self.draw_output(index, (shown, &menus));
         let drew = matches!(drawing, Ok(Drew::Done(_) | Drew::Given(..)));
         if drew && let Some(hook) = &mut self.draw_hook {
             hook(&mut self.clock);
@@ -499,18 +500,18 @@ impl State {
         // Readers follow the last frame given to the renderer. After a failed drawing, GLES's
         // buffer still holds the one before; Vulkan's image holds none until the next.
         if drawing.is_ok() {
-            self.outputs[index].drawn = drawn;
+            std::mem::swap(&mut self.outputs[index].drawn, &mut lists.drawn.windows);
             self.outputs[index].drawn_on = output_rect;
             self.outputs[index].sampled_at = running.sample_at;
         }
         let now = self.clock.now();
-        for window in self.called_back(index, &shown) {
+        for &window in &lists.called_back {
             if let Some(root) = self.root_of(window) {
                 self.send_frames(&root, now);
             }
         }
         for lone in &menus.lone {
-            let sent = send_frame_callbacks(std::slice::from_ref(&lone.surface), now);
+            let sent = send_frame_callbacks(&lone.surface, now);
             if sent > 0 {
                 self.counters.frame_callbacks += sent;
                 self.x11_menu_called_back(&lone.surface, now);
@@ -535,7 +536,7 @@ impl State {
             elements: shown.len(),
             began,
             on_the_loop,
-            feedback: self.take_feedback(index, &shown, &menus),
+            feedback: self.take_feedback(index, shown, &menus),
         };
         match drawing {
             Ok(Drew::Given(damaged, given)) => self.frame_given(index, refreshed, damaged, *given),
@@ -603,13 +604,7 @@ impl State {
         let output = &self.outputs[index].output;
         let mut feedback = OutputPresentationFeedback::new(output);
         let mut any = false;
-        let mut trees: Vec<WlSurface> = shown
-            .iter()
-            .filter_map(|drawn| self.root_of(drawn.window))
-            .flat_map(|root| self.window_trees(&root))
-            .collect();
-        trees.extend(menus.lone.iter().map(|lone| lone.surface.clone()));
-        for tree in &trees {
+        let mut take = |tree: &WlSurface| {
             take_presentation_feedback_surface_tree(
                 tree,
                 &mut feedback,
@@ -619,6 +614,12 @@ impl State {
                     Kind::empty()
                 },
             );
+        };
+        for root in shown.iter().filter_map(|drawn| self.root_of(drawn.window)) {
+            self.for_each_window_tree(&root, &mut take);
+        }
+        for lone in &menus.lone {
+            take(&lone.surface);
         }
         any.then_some(feedback)
     }
@@ -667,22 +668,6 @@ impl State {
         }
     }
 
-    /// The windows output `index` calls back at its refresh, at full rate: those its frame
-    /// shows, bottom to top, then those it tells they are visible that the frame does not show
-    /// yet ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
-    fn called_back(&self, index: usize, shown: &[Drawn]) -> Vec<WindowId> {
-        let on_frame: FxHashSet<WindowId> = shown.iter().map(|drawn| drawn.window).collect();
-        let not_on_frame = self.outputs[index]
-            .told
-            .iter()
-            .filter(|window| !on_frame.contains(window));
-        shown
-            .iter()
-            .map(|drawn| drawn.window)
-            .chain(not_on_frame.copied())
-            .collect()
-    }
-
     fn root_of(&self, window: WindowId) -> Option<WlSurface> {
         self.windows
             .get(&window)
@@ -692,7 +677,8 @@ impl State {
 
     /// Sends the frame callbacks the surfaces of the toplevel of `root` wait for, stamped `now`.
     fn send_frames(&mut self, root: &WlSurface, now: Duration) {
-        let sent = send_frame_callbacks(&self.window_trees(root), now);
+        let mut sent = 0;
+        self.for_each_window_tree(root, |tree| sent += send_frame_callbacks(tree, now));
         if sent > 0 {
             self.counters.frame_callbacks += sent;
             if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
@@ -845,7 +831,7 @@ impl State {
                     };
                     self.tell(&root, told);
                     self.move_to_output(&root, None);
-                    discard_presentation_feedback(&self.window_trees(&root));
+                    self.for_each_window_tree(&root, discard_presentation_feedback);
                     self.hidden_window_may_wait(&root);
                 }
             }
@@ -875,10 +861,10 @@ impl State {
             && let Some(index) = self.output_index(output)
         {
             let smithay_output = &self.outputs[index].output;
-            for tree in self.window_trees(root) {
-                with_surfaces_surface_tree(&tree, |surface, _| smithay_output.enter(surface));
-                self.tell_preferred_scale(&tree, output);
-            }
+            self.for_each_window_tree(root, |tree| {
+                with_surfaces_surface_tree(tree, |surface, _| smithay_output.enter(surface));
+                self.tell_preferred_scale(tree, output);
+            });
         }
     }
 
@@ -887,9 +873,9 @@ impl State {
     pub(crate) fn leave_output(&mut self, root: &WlSurface, output: OutputId) {
         if let Some(index) = self.output_index(output) {
             let smithay_output = &self.outputs[index].output;
-            for tree in self.window_trees(root) {
-                with_surfaces_surface_tree(&tree, |surface, _| smithay_output.leave(surface));
-            }
+            self.for_each_window_tree(root, |tree| {
+                with_surfaces_surface_tree(tree, |surface, _| smithay_output.leave(surface));
+            });
         }
     }
 
@@ -951,7 +937,7 @@ impl State {
         let menus = self
             .x11_unseen_menus()
             .into_iter()
-            .filter(|(surface, _)| waits_for_frame(std::slice::from_ref(surface)))
+            .filter(|(surface, _)| waits_for_frame(surface))
             .map(|(_, last)| hidden_frame_due(last, now));
         let due = menus.chain(self.hidden_frames.earliest()).min();
         self.clock.disarm(Deadline::HiddenFrames);
@@ -982,7 +968,7 @@ impl State {
             .map(|(surface, _)| surface)
             .collect();
         for menu in menus {
-            let sent = send_frame_callbacks(std::slice::from_ref(&menu), now);
+            let sent = send_frame_callbacks(&menu, now);
             self.counters.frame_callbacks += sent;
             self.x11_menu_called_back(&menu, now);
         }
@@ -1063,6 +1049,38 @@ impl<Window> HiddenFrames<Window> {
         let mut held: Vec<HiddenWait> = waits.collect();
         held.sort_unstable();
         held.iter().eq(self.waiting.keys())
+    }
+}
+
+/// The lists a refresh fills, kept from one to the next so that a frame allocates none.
+#[derive(Debug, Default)]
+pub(crate) struct FrameLists {
+    /// What the output draws, as the motion gives it.
+    drawn: Frame,
+    /// The windows of `drawn` that show on the output, bottom to top.
+    shown: Vec<Drawn>,
+    /// The windows the output calls back at its refresh, at full rate: those its frame shows,
+    /// bottom to top, then those it tells they are visible that the frame does not show yet
+    /// ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
+    called_back: Vec<WindowId>,
+    /// The windows of `shown`, in increasing order.
+    on_frame: Vec<WindowId>,
+}
+
+impl FrameLists {
+    /// Fills the other lists from `drawn`, for an output at `rect` that tells the windows `told`
+    /// they are visible.
+    fn show(&mut self, rect: &Rect, told: &[WindowId]) {
+        let shown = self.drawn.windows.iter().filter(|w| w.rect.overlaps(rect));
+        self.shown.clear();
+        self.shown.extend(shown);
+        self.on_frame.clear();
+        self.on_frame
+            .extend(self.shown.iter().map(|drawn| drawn.window));
+        self.called_back.clone_from(&self.on_frame);
+        self.on_frame.sort_unstable();
+        let not_on_frame = |window: &&WindowId| self.on_frame.binary_search(window).is_err();
+        self.called_back.extend(told.iter().filter(not_on_frame));
     }
 }
 
@@ -1212,32 +1230,38 @@ fn hidden_frame_due(last: Option<Duration>, now: Duration) -> Duration {
 }
 
 impl State {
-    /// The surfaces whose trees make the window whose toplevel surface is `root`: its own, its
-    /// popups', and, for an X11 window, its menus' (`xwayland/menus.rs`). They are drawn, called
-    /// back, told presented and enter outputs together.
-    pub(crate) fn window_trees(&self, root: &WlSurface) -> Vec<WlSurface> {
-        let mut trees = window_surface_trees(root);
-        trees.extend(self.x11_menus_with(root));
-        trees
+    /// Runs `visit` on each surface whose tree makes the window whose toplevel surface is `root`:
+    /// its own, its popups', and, for an X11 window, its menus' (`xwayland/menus.rs`). They are
+    /// drawn, called back, told presented and enter outputs together.
+    pub(crate) fn for_each_window_tree(&self, root: &WlSurface, mut visit: impl FnMut(&WlSurface)) {
+        for_each_window_surface(root, &mut visit);
+        self.x11_menus_with(root).for_each(visit);
+    }
+
+    /// Whether any drawn surface of the window of `root` waits for a frame callback.
+    pub(crate) fn window_waits_for_frame(&self, root: &WlSurface) -> bool {
+        let mut waits = false;
+        self.for_each_window_tree(root, |tree| waits |= waits_for_frame(tree));
+        waits
     }
 }
 
-/// Whether any drawn surface of `trees`, a window's surface trees, waits for a frame callback.
-pub(crate) fn waits_for_frame(trees: &[WlSurface]) -> bool {
+/// Whether any drawn surface of `tree` waits for a frame callback.
+pub(crate) fn waits_for_frame(tree: &WlSurface) -> bool {
     let mut waits = false;
-    for_each_drawn_surface(trees, |attributes| {
+    for_each_drawn_surface(tree, |attributes| {
         waits |= !attributes.frame_callbacks.is_empty()
     });
     waits
 }
 
-/// Sends every frame callback the drawn surfaces of `trees` wait for, with `time` in milliseconds
+/// Sends every frame callback the drawn surfaces of `tree` wait for, with `time` in milliseconds
 /// as `wl_callback.done` carries it, and returns how many were sent.
-fn send_frame_callbacks(trees: &[WlSurface], time: Duration) -> u64 {
+fn send_frame_callbacks(tree: &WlSurface, time: Duration) -> u64 {
     // wl_callback's time is milliseconds in 32 bits, which wrap, as Wayland intends.
     let millis = time.as_millis() as u32;
     let mut sent = 0;
-    for_each_drawn_surface(trees, |attributes| {
+    for_each_drawn_surface(tree, |attributes| {
         for callback in attributes.frame_callbacks.drain(..) {
             callback.done(millis);
             sent += 1;
@@ -1246,31 +1270,29 @@ fn send_frame_callbacks(trees: &[WlSurface], time: Duration) -> u64 {
     sent
 }
 
-/// Runs `f` on the current state of each surface that has a buffer, in the surface trees
-/// `trees`. A surface without one is not drawn, nor are the surfaces under it: their frame
-/// callbacks wait, as Smithay's own helpers have them wait.
-fn for_each_drawn_surface(trees: &[WlSurface], mut f: impl FnMut(&mut SurfaceAttributes)) {
-    for tree in trees {
-        // The walk holds each surface's state while it visits it: the callbacks read the state
-        // they are given, never through `with_states` again, which would wait for itself.
-        with_surface_tree_downward(
-            tree,
-            (),
-            |_, states, ()| {
-                if is_drawn(states) {
-                    TraversalAction::DoChildren(())
-                } else {
-                    TraversalAction::SkipChildren
-                }
-            },
-            |_, states, ()| {
-                if is_drawn(states) {
-                    f(states.cached_state.get::<SurfaceAttributes>().current());
-                }
-            },
-            |_, _, ()| true,
-        );
-    }
+/// Runs `f` on the current state of each surface that has a buffer, in the surface tree `tree`.
+/// A surface without one is not drawn, nor are the surfaces under it: their frame callbacks wait,
+/// as Smithay's own helpers have them wait.
+fn for_each_drawn_surface(tree: &WlSurface, mut f: impl FnMut(&mut SurfaceAttributes)) {
+    // The walk holds each surface's state while it visits it: the callbacks read the state
+    // they are given, never through `with_states` again, which would wait for itself.
+    with_surface_tree_downward(
+        tree,
+        (),
+        |_, states, ()| {
+            if is_drawn(states) {
+                TraversalAction::DoChildren(())
+            } else {
+                TraversalAction::SkipChildren
+            }
+        },
+        |_, states, ()| {
+            if is_drawn(states) {
+                f(states.cached_state.get::<SurfaceAttributes>().current());
+            }
+        },
+        |_, _, ()| true,
+    );
 }
 
 /// Whether a surface has something to draw: a buffer, its size known.
@@ -1292,17 +1314,14 @@ fn has_presentation_feedback(states: &SurfaceData) -> bool {
         .is_empty()
 }
 
-/// Tells the clients of the surfaces of `trees` that their content updates were not shown.
-pub(crate) fn discard_presentation_feedback(trees: &[WlSurface]) {
-    for tree in trees {
-        with_surfaces_surface_tree(tree, |_, states| {
-            if let Some(mut feedback) =
-                SurfacePresentationFeedback::from_states(states, Kind::empty())
-            {
-                feedback.discarded();
-            }
-        });
-    }
+/// Tells the clients of the surfaces of `tree` that their content updates were not shown.
+pub(crate) fn discard_presentation_feedback(tree: &WlSurface) {
+    with_surfaces_surface_tree(tree, |_, states| {
+        if let Some(mut feedback) = SurfacePresentationFeedback::from_states(states, Kind::empty())
+        {
+            feedback.discarded();
+        }
+    });
 }
 
 /// What the arrangement tells a window of the layout's states, read once for all windows.

@@ -579,33 +579,24 @@ impl State {
 
     /// The surfaces of the menus drawn with the X11 window of `root`, topmost first: part of its
     /// surface trees (`frames.rs`).
-    pub(crate) fn x11_menus_with(&self, root: &WlSurface) -> Vec<WlSurface> {
-        let Some(x11) = self
+    pub(crate) fn x11_menus_with(&self, root: &WlSurface) -> impl Iterator<Item = &WlSurface> {
+        let x11 = self
             .toplevels
             .get(&root.id())
-            .and_then(|toplevel| toplevel.x11())
-        else {
-            return Vec::new();
-        };
-        let Some(record) = self.x11.servers.get(&x11.server) else {
-            return Vec::new();
-        };
-        // Most windows have none: the index answers without a walk.
-        if !record.menus_with.contains_key(&x11.window) {
-            return Vec::new();
-        }
-        record
-            .shown_menus
-            .iter()
-            .rev()
-            .filter(|&&menu| {
-                record.windows.get(&menu).is_some_and(|x11_window| {
-                    matches!(x11_window.menu, Some(MenuPlace::With { parent, .. })
-                        if parent == x11.window)
-                })
+            .and_then(|toplevel| toplevel.x11());
+        x11.and_then(|x11| Some((self.x11.servers.get(&x11.server)?, x11.window)))
+            // Most windows have none: the index answers without a walk.
+            .filter(|(record, window)| record.menus_with.contains_key(window))
+            .into_iter()
+            .flat_map(|(record, window)| {
+                let menus = record.shown_menus.iter().rev().filter(move |&menu| {
+                    record.windows.get(menu).is_some_and(|x11_window| {
+                        matches!(x11_window.menu, Some(MenuPlace::With { parent, .. })
+                            if parent == window)
+                    })
+                });
+                menus.filter_map(|&menu| record.pairing.surface(menu))
             })
-            .filter_map(|&menu| record.pairing.surface(menu).cloned())
-            .collect()
     }
 
     /// A commit of `surface`, an Xwayland surface that is no managed window's: an
@@ -645,9 +636,8 @@ impl State {
                     .map(|output| output.id)
                     .collect();
                 if outputs.is_empty() {
-                    let trees = [surface.clone()];
-                    crate::frames::discard_presentation_feedback(&trees);
-                    if crate::frames::waits_for_frame(&trees) {
+                    crate::frames::discard_presentation_feedback(surface);
+                    if crate::frames::waits_for_frame(surface) {
                         let last = self
                             .x11
                             .servers

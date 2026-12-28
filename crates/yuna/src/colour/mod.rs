@@ -34,7 +34,7 @@ use yuna_surfaces::{Buffered, UpdateNumber};
 use yuna_types::{OutputId, WindowId};
 
 use crate::input::window_of_surface;
-use crate::popups::window_surface_trees;
+use crate::popups::for_each_window_surface;
 use crate::seats::seat_of_surface;
 use crate::state::State;
 use yuna_colour::description::{Description, sdr_description};
@@ -225,20 +225,20 @@ impl State {
             return Vec::new();
         };
         let mut found = Vec::new();
-        for tree in window_surface_trees(&root) {
-            let tree_role = if get_role(&tree) == Some(XDG_POPUP_ROLE) {
+        for_each_window_surface(&root, |tree| {
+            let tree_role = if get_role(tree) == Some(XDG_POPUP_ROLE) {
                 SurfaceRole::Popup
             } else {
                 SurfaceRole::Window
             };
             with_surface_tree_downward(
-                &tree,
+                tree,
                 (),
                 |_, _, _| TraversalAction::DoChildren(()),
                 |surface, _, _| {
                     // The tree's root is the window's or the popup's surface; the rest are
                     // subsurfaces.
-                    let role = if *surface == tree {
+                    let role = if surface == tree {
                         tree_role
                     } else {
                         SurfaceRole::Subsurface
@@ -257,7 +257,7 @@ impl State {
                 },
                 |_, _, _| true,
             );
-        }
+        });
         found
     }
 }

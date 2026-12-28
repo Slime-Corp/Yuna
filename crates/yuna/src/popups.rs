@@ -633,14 +633,13 @@ fn check_seat_grab_and_keyboard(
     Ok(())
 }
 
-/// The surfaces whose trees make a window: its toplevel's surface, then each of its popups',
-/// topmost first.
-pub(crate) fn window_surface_trees(toplevel: &WlSurface) -> Vec<WlSurface> {
-    std::iter::once(toplevel.clone())
-        .chain(
-            PopupManager::popups_for_surface(toplevel).map(|(popup, _)| popup.wl_surface().clone()),
-        )
-        .collect()
+/// Runs `visit` on each surface whose tree makes a window: its toplevel's surface, then each of its
+/// popups', topmost first.
+pub(crate) fn for_each_window_surface(toplevel: &WlSurface, mut visit: impl FnMut(&WlSurface)) {
+    visit(toplevel);
+    for (popup, _) in PopupManager::popups_for_surface(toplevel) {
+        visit(popup.wl_surface());
+    }
 }
 
 /// Whether the popup of `popup_surface` is in the popup tree of the toplevel whose surface is

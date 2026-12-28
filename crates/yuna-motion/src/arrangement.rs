@@ -177,9 +177,18 @@ impl Motion {
     /// of the switch's stack; then the special workspace's, shown or fading out; then the pinned
     /// windows.
     pub fn frame(&self, output: OutputId, at: Duration) -> Frame {
-        self.outputs
-            .get(&output)
-            .map_or_else(Frame::default, |motion| motion.frame(at))
+        let mut frame = Frame::default();
+        self.frame_into(output, at, &mut frame);
+        frame
+    }
+
+    /// Makes `frame` what [`Motion::frame`] gives, in the memory it has already: for a caller
+    /// that asks at each frame.
+    pub fn frame_into(&self, output: OutputId, at: Duration, frame: &mut Frame) {
+        frame.windows.clear();
+        if let Some(motion) = self.outputs.get(&output) {
+            motion.frame(at, &mut frame.windows);
+        }
     }
 
     /// When the motions of `output` end: from then on its frame is the arrangement and nothing
