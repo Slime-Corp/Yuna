@@ -145,7 +145,7 @@ fn calls_on_a_connection_are_answered_in_order() {
 
 /// A script that leaves before its answer has its call dropped, so that its place is free, whatever
 /// it did after it asked: sent nothing more, sent another line, which waits its turn, or ended its
-/// input. As many calls as may wait at once are asked after each, and none is refused.
+/// input. As many calls as may wait at once are asked after each: all come to wait.
 #[test]
 fn a_script_that_leaves_drops_its_call() {
     let yuna = Yuna::start("call-left", &[], &[]);
@@ -177,8 +177,21 @@ fn a_script_that_leaves_drops_its_call() {
         for asker in &mut asking {
             writeln!(asker.writer, "{waiting}").expect("sent");
         }
-        // Its call runs before what follows comes.
-        assert!(connect().ask(r#"{"kind":"version"}"#)["ok"].is_object());
+        // One refused asks again: Yuna may not have seen the last of those before leave. A place
+        // never given back would have it refused for good.
+        yuna.wait_for("a place for each call", || {
+            // Its call runs before what follows comes, and a refused one has its reply by then.
+            assert!(connect().ask(r#"{"kind":"version"}"#)["ok"].is_object());
+            let mut all_wait = true;
+            for asker in &mut asking {
+                if let Some(refusal) = asker.reply_come() {
+                    assert!(refusal["refused"].is_object(), "{refusal}");
+                    writeln!(asker.writer, "{waiting}").expect("sent");
+                    all_wait = false;
+                }
+            }
+            all_wait.then_some(())
+        });
         for asker in &mut asking {
             match then {
                 Then::Nothing => {}
@@ -188,14 +201,10 @@ fn a_script_that_leaves_drops_its_call() {
                 Then::InputEnded => asker.writer.shutdown(Shutdown::Write).expect("ended"),
             }
         }
-        // Served after them all: a refused call would have its reply by then.
+        // Served after them all: what would answer them has by then.
         assert!(connect().ask(r#"{"kind":"version"}"#)["ok"].is_object());
         for asker in &mut asking {
-            asker.writer.set_nonblocking(true).expect("non-blocking");
-            match asker.reader.fill_buf() {
-                Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock),
-                Ok(reply) => panic!("{}", String::from_utf8_lossy(reply)),
-            }
+            assert_eq!(asker.reply_come(), None);
         }
     }
     yuna.stop();

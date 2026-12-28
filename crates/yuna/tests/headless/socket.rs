@@ -343,6 +343,21 @@ impl Asker {
         serde_json::from_str(&line).unwrap_or_else(|_| panic!("not a JSON reply: {line:?}"))
     }
 
+    /// The reply that has come, if one has, without waiting for it.
+    fn reply_come(&mut self) -> Option<Value> {
+        self.writer.set_nonblocking(true).expect("non-blocking");
+        let come = self.reader.fill_buf().map(<[u8]>::len);
+        self.writer.set_nonblocking(false).expect("blocking");
+        match come {
+            Ok(0) => panic!("Yuna closed the connection"),
+            Ok(_) => Some(self.reply()),
+            Err(error) => {
+                assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+                None
+            }
+        }
+    }
+
     /// Whether Yuna closed the connection: nothing more comes.
     fn closed(&mut self) -> bool {
         let mut rest = Vec::new();

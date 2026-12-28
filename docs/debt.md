@@ -1266,11 +1266,6 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   the next). One run at a time, load average 50, all pass. Near 120, on
   2026-12-25, three stories of `x11_selections.rs`, drawn with Vulkan, waited in vain for Xwayland:
   not seen since. Kept: a wider bound would hide a slow end.
-- `a_script_that_leaves_drops_its_call` (`crates/yuna/tests/headless/socket/calls.rs`) failed once in the
-  whole run on 2026-12-28, a call refused while 31 others waited, and passed 260 times of 260 alone, up to
-  48 at once. Likely, not proved: each round asks its 30 calls while Yuna has not yet seen every script of
-  the round before leave. Paid by the next milestone that touches the socket: the test waits for the places
-  to be free.
 - The refusal of a message the kernel has no memory for is tested on its tries alone: no test has the
   kernel refuse one. That the seat and its programs live through it, SIGTERM sent again, was checked
   on 2026-12-27 in a copy of Yuna whose sends fail on demand. Kept: to refuse one in a test asks for
