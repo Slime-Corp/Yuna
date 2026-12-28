@@ -147,6 +147,31 @@ fn a_token_for_a_surface_without_the_keyboard_is_not_valid() {
     assert_rests(&mut compositor);
 }
 
+/// A token asked for the window that has the keyboard, whose surface is destroyed before the token
+/// is committed, is not valid, though the keyboard leaves that window at the next boundary only.
+#[test]
+fn a_token_for_a_surface_destroyed_before_its_commit_is_not_valid() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let a = open_and_commit(&mut compositor, &mut client, RED);
+    let _b = open_and_commit(&mut compositor, &mut client, BLUE);
+    let c = open_and_commit(&mut compositor, &mut client, RED);
+    advance_to(&mut compositor, &mut client, boundary(start, 1));
+    client.bind_keyboard(&mut compositor);
+    let on_c = Some(client.window(c).surface.clone());
+    assert_eq!(client.keyboard_focus().surface, on_c);
+
+    let serial = client.enter_serial();
+    let token = client.request_token_of_destroyed_window(&mut compositor, serial, c);
+    let focused = compositor.layout().focused(OWNER_SEAT);
+    assert_ne!(focused, Some(WindowId(1)), "another window takes the focus");
+    client.activate(&token, a);
+    client.roundtrip(&mut compositor);
+    assert!(compositor.is_urgent(WindowId(1)));
+    assert_eq!(compositor.layout().focused(OWNER_SEAT), focused);
+}
+
 /// An activation of a surface that is not a toplevel, here a popup, is ignored: no focus, no
 /// urgency. Its token is used all the same.
 #[test]

@@ -20,7 +20,6 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use smithay::utils::{Physical, Rectangle};
-use wayland_server::Resource;
 use yuna_types::{FrameId, OutputId, Rect, SeatId, WindowId};
 
 use crate::Error;
@@ -462,7 +461,6 @@ impl State {
                     .windows
                     .get(&window)
                     .and_then(|id| self.toplevels.get(id))
-                    .filter(|toplevel| toplevel.wl_surface().is_alive())
                     .ok_or_else(|| {
                         Error::Refused(format!("no window {} on seat {}", window.0, seat.0))
                     })?;

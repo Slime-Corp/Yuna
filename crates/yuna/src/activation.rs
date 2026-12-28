@@ -173,11 +173,10 @@ impl State {
         }
     }
 
-    /// Marks `window` urgent, unless it has its seat's focus.
+    /// Marks `window` urgent, unless it has the seat's focus.
     pub(crate) fn mark_urgent(&mut self, window: WindowId) {
-        // A window that has its seat's focus already needs no one's attention.
-        let seat = self.layout.window(window).map(|info| info.seat);
-        if seat.is_some_and(|seat| self.layout.focused(seat) == Some(window)) {
+        // A window that has the seat's focus already needs no one's attention.
+        if self.layout.focused(self.served.id()) == Some(window) {
             return;
         }
         let toplevel = self

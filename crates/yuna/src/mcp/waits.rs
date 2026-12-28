@@ -345,7 +345,7 @@ impl Server {
                     error,
                     ..
                 } => {
-                    // Dropped for every client, those of seats without a log too.
+                    // Dropped for every client, without a log too.
                     let program = self.client_programs.remove(client);
                     if self.event_log.has_seat(*seat)
                         && let (Some(program), Some(error), Some((programs, _))) =

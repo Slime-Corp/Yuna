@@ -648,8 +648,7 @@ impl Dispatch<ZwpPrimarySelectionOfferV1, SelectionOffer> for State {
     }
 }
 
-/// `ext-data-control-v1` is seen by every client but the sandboxed ones, of any seat: a device
-/// reaches its client's own seat alone.
+/// `ext-data-control-v1` is seen by every client but the sandboxed ones.
 impl GlobalDispatch<ExtDataControlManagerV1, Manager> for State {
     fn bind(
         _state: &mut State,

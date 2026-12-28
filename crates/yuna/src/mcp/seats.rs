@@ -154,7 +154,7 @@ impl Server {
         let seat = self.seat;
         if self.seat_stage != SeatStage::NotMade {
             return ToolResult::failed(format!(
-                "this Yuna serves one seat, {}, made already: another seat is another Yuna's",
+                "this Yuna serves one seat, {}, made once: another seat is another Yuna's",
                 seat.0
             ));
         }

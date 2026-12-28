@@ -323,7 +323,7 @@ fn check_agent_output(
 /// `others`, when a side passes [`MAX_OUTPUT_SIDE`], or when all of them together pass
 /// [`MAX_OUTPUT_PIXELS`] and the output adds pixels: `replaced` is the size of an output
 /// configured before its change, and a change that adds none to it, a rate alone or a smaller
-/// size, is taken even past the bound, which the owner's outputs, unbounded, may have passed.
+/// size, is taken even past the bound, which the outputs Yuna starts with, unbounded, may have passed.
 /// MCP's `seat create` checks its first output here too.
 pub(crate) fn agent_output_fits(
     size: (u32, u32),
@@ -468,7 +468,7 @@ mod tests {
         );
     }
 
-    /// Past the pixels' bound, which the owner's outputs may pass, an agent's output configured
+    /// Past the pixels' bound, which the outputs Yuna starts with may pass, an agent's output configured
     /// is taken when it adds no pixels, at its own size or a smaller one, and refused one pixel
     /// larger; its side stays bounded. An output added past the bound is refused, however small.
     #[test]

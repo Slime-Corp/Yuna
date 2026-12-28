@@ -1,11 +1,11 @@
-//! XWayland: X11 programs on Yuna, one Xwayland per seat, started on demand, behind a cookie
+//! XWayland: X11 programs on Yuna, one Xwayland, the seat's, started on demand, behind a cookie
 //! ([ADR-0066](../../../../docs/adr/0066-yunas-own-x11-window-manager-on-x11rb.md),
 //! [ADR-0067](../../../../docs/adr/0067-one-xwayland-per-seat-on-demand-behind-a-cookie.md),
 //! [ADR-0068](../../../../docs/adr/0068-x11-windows-drawn-by-yuna-through-an-area-filter.md)).
 //!
-//! When XWayland is on ([`XwaylandConfig`]), each seat that gets a Wayland socket gets an X
-//! display of its own: a number, two listening sockets, a lock and a cookie (`display.rs`). Yuna
-//! watches the sockets; nothing runs until an X11 program connects. Each seat's display then goes
+//! When XWayland is on ([`XwaylandConfig`]), the seat gets, with its Wayland socket, an X
+//! display: a number, two listening sockets, a lock and a cookie (`display.rs`). Yuna
+//! watches the sockets; nothing runs until an X11 program connects. The display then goes
 //! through three phases, all on Yuna's loop, none of them waiting:
 //!
 //! - **Watching**: the first connection starts Xwayland (`server.rs`) on the display's sockets,
@@ -36,13 +36,13 @@
 //! clipboard and primary selection between X11 and Wayland, both ways: on its thread
 //! (`bridge.rs`), Yuna's state deciding what the seat's Wayland selections are
 //! (`selections.rs`). And it carries drags between them, both ways: XDND on its thread
-//! (`xdnd.rs`), each seat's drags decided on Yuna's side (`drag_session.rs`, carried out by
+//! (`xdnd.rs`), the seat's drags decided on Yuna's side (`drag_session.rs`, carried out by
 //! `drags.rs`).
 //!
-//! A seat removed ends its Xwayland and removes its display's files; so does the compositor when
-//! it drops, which reaps each Xwayland within `REAP_BOUND` and joins its manager within its
-//! bound (`tasks.rs`). At rest, before the first connection and
-//! after Xwayland exits, Yuna holds two sockets per seat and nothing else: no process, no timer.
+//! Closing the seat ends its Xwayland and removes its display's files; so does the compositor when
+//! it drops, which reaps the Xwayland within `REAP_BOUND` and joins its manager within its bound
+//! (`tasks.rs`). At rest, before the first connection and after Xwayland exits, Yuna holds two
+//! sockets and nothing else: no process, no timer.
 
 mod answers;
 mod bridge;
@@ -203,10 +203,10 @@ pub struct XwaylandConfig {
     pub idle_seconds: u32,
     /// The folders Xwayland is looked for in, as `PATH` lists them; Yuna's own `PATH` when none.
     pub search_path: Option<OsString>,
-    /// The folder of the owner's seat's Xauthority file, made by Yuna, when the compositor does
-    /// not listen: the owner's seat then gets a display without a Wayland socket. For tests.
-    /// When it listens, the folder is beside its socket.
-    pub owner_display_folder: Option<PathBuf>,
+    /// The folder of the seat's Xauthority file, made by Yuna, when the compositor does not listen:
+    /// the seat then gets a display from the start, without a Wayland socket. For tests. When it
+    /// listens, the folder is beside its socket.
+    pub display_folder: Option<PathBuf>,
 }
 
 impl Default for XwaylandConfig {
@@ -214,7 +214,7 @@ impl Default for XwaylandConfig {
         XwaylandConfig {
             idle_seconds: IDLE_SECONDS,
             search_path: None,
-            owner_display_folder: None,
+            display_folder: None,
         }
     }
 }

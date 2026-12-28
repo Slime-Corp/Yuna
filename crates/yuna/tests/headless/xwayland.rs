@@ -47,7 +47,7 @@ fn compositor(folder: &Folder, outputs: Vec<OutputMode>, idle_seconds: u32) -> C
         listen: false,
         xwayland: Some(XwaylandConfig {
             idle_seconds,
-            owner_display_folder: Some(folder.0.join("owner.x11")),
+            display_folder: Some(folder.0.join("owner.x11")),
             ..XwaylandConfig::default()
         }),
         ..crate::checked()
@@ -630,7 +630,7 @@ fn xwayland_missing_from_path_gives_no_display() {
     let mut compositor = Compositor::new(Config {
         xwayland: Some(XwaylandConfig {
             search_path: Some(empty.into_os_string()),
-            owner_display_folder: Some(folder.0.join("owner.x11")),
+            display_folder: Some(folder.0.join("owner.x11")),
             ..XwaylandConfig::default()
         }),
         ..crate::of_an_agents_seat()
@@ -644,6 +644,28 @@ fn xwayland_missing_from_path_gives_no_display() {
     assert_eq!(compositor.x11_display(seat), None);
     assert!(!folder.0.join("owner.x11").exists());
     assert!(!folder.0.join("seat.x11").exists());
+}
+
+/// A seat has one X display: one given a display at the start is refused another with a socket, and
+/// keeps its own.
+#[test]
+fn a_seat_with_a_display_is_refused_another() {
+    let folder = Folder::new("xwayland-second");
+    let mut compositor = Compositor::new(Config {
+        xwayland: Some(XwaylandConfig {
+            display_folder: Some(folder.0.join("first.x11")),
+            ..XwaylandConfig::default()
+        }),
+        ..crate::of_an_agents_seat()
+    })
+    .expect("the compositor starts");
+    let first = display_of(&compositor, AGENT_SEAT);
+    let refused = compositor
+        .listen_for_seat(AGENT_SEAT, folder.0.join("seat"))
+        .expect_err("a second display");
+    assert!(refused.to_string().contains("an X display already"));
+    assert_eq!(display_of(&compositor, AGENT_SEAT), first);
+    assert!(!folder.0.join("seat").exists());
 }
 
 /// A display waiting for its first connection costs nothing: no process, no timer, no wake-up.

@@ -245,11 +245,16 @@ impl State {
         animations: Settings,
     ) -> Result<State, Error> {
         let seat = served.id();
-        if served != ServedSeat::Owner && seat <= OWNER_SEAT || first_id == 0 {
+        if served != ServedSeat::Owner && seat <= OWNER_SEAT {
             return Err(Error::Refused(format!(
-                "no agent's seat is numbered {}, nor an output or a window {first_id}",
+                "no agent's seat is numbered {}",
                 seat.0
             )));
+        }
+        if first_id == 0 {
+            return Err(Error::Refused(
+                "no output or window is numbered 0".to_owned(),
+            ));
         }
         let dh = &display_handle;
         let renderer = Box::new(crate::render::vulkan::open(device)?);
@@ -358,7 +363,7 @@ impl State {
             },
             xwayland_notes: Vec::new(),
             x11: {
-                // Seen by each seat's Xwayland alone (`xwayland/shell.rs`).
+                // Seen by the seat's Xwayland alone (`xwayland/shell.rs`).
                 crate::xwayland::shell_global(dh);
                 crate::xwayland::X11Windows::default()
             },

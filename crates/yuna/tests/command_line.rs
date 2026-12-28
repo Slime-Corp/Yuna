@@ -456,6 +456,17 @@ fn headless_with_an_agent_seat_offers_virtual_input() {
     stop_cleanly(&mut running, &socket_path);
 }
 
+/// An agent's seat has a `us` keyboard whatever the environment says: a layout libxkbcommon cannot
+/// load does not stop its Yuna from starting. It would stop the owner's.
+#[test]
+fn an_agents_seat_starts_whatever_the_xkb_variables_say() {
+    let arguments = ["--agent-seat", "--output", "640x480@60,1"];
+    let (mut running, _log, socket_path) = start_headless_with("agent-xkb", &arguments, |yuna| {
+        yuna.env("XKB_DEFAULT_LAYOUT", "no-such-layout");
+    });
+    stop_cleanly(&mut running, &socket_path);
+}
+
 /// A client of a socket that opens one `xdg_toplevel` and reads the size of its first configure.
 #[derive(Default)]
 struct FirstConfigure {

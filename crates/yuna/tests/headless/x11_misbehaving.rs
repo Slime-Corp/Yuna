@@ -7,8 +7,7 @@
 //!
 //! Each story runs the development shell's Xwayland for an agent's seat, whose first output is the
 //! hostile client's, and a Wayland program of that seat, the sentinel, on its second output. Each
-//! ends the same way
-//! ([`Hostile::end`]): Yuna's state is sound, the sentinel's window is where it was and gets its
+//! ends the same way ([`Hostile::end`]): Yuna's state is sound, the sentinel's window is where it was and gets its
 //! frame callbacks, and once the hostile client has gone and its windows with it, Yuna rests.
 //! They run on the real clock, as Xwayland does.
 

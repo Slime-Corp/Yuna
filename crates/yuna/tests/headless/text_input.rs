@@ -2,8 +2,7 @@
 //! ([ADR-0043](../../../../docs/adr/0043-text-input-and-the-rest-of-slimeengines-examples.md)):
 //! a field is entered with its window's keyboard and left with it; once enabled, a character
 //! outside `us` is committed to it rather than typed through a keymap of its own, text being
-//! composed shows until the next text typed, and no seat's text reaches another's field. The
-//! owner's seat has no input method: its fields are never entered, and it takes no text. Text
+//! composed shows until the next text typed. The owner's seat has no input method: its fields are never entered, and it takes no text. Text
 //! holding a NUL, and a key name holding one, are refused.
 
 use yuna::{BUTTON_LEFT, MAX_TEXT_BYTES, OWNER_SEAT};

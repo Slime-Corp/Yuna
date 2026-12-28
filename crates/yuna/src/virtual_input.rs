@@ -1,7 +1,7 @@
 //! The virtual keyboard and pointer, `zwp_virtual_keyboard_v1` and `zwlr_virtual_pointer_v1`, on
 //! Smithay's modules: input a client makes for its own seat, as sway gives it to the test drivers
 //! of the owner's other projects ([ADR-0058](../../../docs/adr/0058-what-yuna-takes-from-the-owners-other-projects.md),
-//! [ADR-0078](../../../docs/adr/0078-agents-seats-in-one-yuna-frozen-until-stage-2s-core.md),
+//! [ADR-0138](../../../docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md),
 //! [ADR-0089](../../../docs/adr/0089-yuna-for-the-owners-other-projects.md)).
 //!
 //! Only an agent's Yuna has the two globals, and its sandboxed clients do not see them: the
@@ -53,10 +53,8 @@ use crate::state::{ClientState, State};
 /// ([ADR-0131](../../../docs/adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)).
 pub const MAX_VIRTUAL_DEVICES_PER_CLIENT: usize = 8;
 
-/// The two protocols' globals, and the seat of each device that acts.
+/// The two protocols' globals, and the client of each device that acts.
 pub(crate) struct VirtualInputState {
-    /// The seat served.
-    seat: SeatId,
     _globals: Option<(VirtualKeyboardManagerState, VirtualPointerManagerState)>,
     keyboards: HashMap<VirtualKeyboardDevice, Acting>,
     pointers: HashMap<VirtualPointerDevice, Acting>,
@@ -65,18 +63,10 @@ pub(crate) struct VirtualInputState {
     modifiers: HashMap<VirtualKeyboardDevice, (u32, u32, u32)>,
 }
 
-/// A device that acts: its seat and its client, by its id and its number in the rest auditor.
+/// A device that acts: its client, by its id and its number in the rest auditor.
 struct Acting {
-    seat: SeatId,
     client: ClientId,
     number: u64,
-}
-
-impl Acting {
-    /// Its seat, and its client's number.
-    fn seat_and_client(&self) -> (SeatId, u64) {
-        (self.seat, self.number)
-    }
 }
 
 impl VirtualInputState {
@@ -90,7 +80,6 @@ impl VirtualInputState {
             )
         });
         VirtualInputState {
-            seat: served.id(),
             _globals: globals,
             keyboards: HashMap::new(),
             pointers: HashMap::new(),
@@ -108,17 +97,12 @@ impl VirtualInputState {
     /// [`MAX_VIRTUAL_DEVICES_PER_CLIENT`].
     fn acting(&self, client: Option<Client>) -> Option<Acting> {
         let client = client?;
-        let seat = self.seat;
         let number = client.get_data::<ClientState>()?.rest_number;
         if self.devices_of(&client.id()) >= MAX_VIRTUAL_DEVICES_PER_CLIENT {
-            tracing::debug!(
-                seat = seat.0,
-                "a client's virtual device past its cap does nothing"
-            );
+            tracing::debug!("a client's virtual device past its cap does nothing");
             return None;
         }
         Some(Acting {
-            seat,
             client: client.id(),
             number,
         })
@@ -127,6 +111,7 @@ impl VirtualInputState {
 
 impl VirtualKeyboardHandler for State {
     fn process_virtual_keyboard_event(&mut self, event: InputEvent<VirtualKeyboardBackend>) {
+        let seat = self.served.id();
         match event {
             InputEvent::DeviceAdded { device } => {
                 if let Some(acting) = self.virtual_input.acting(device.client()) {
@@ -138,17 +123,17 @@ impl VirtualKeyboardHandler for State {
                 let set = self.virtual_input.modifiers.remove(&device);
                 if let (Some(acting), Some(set)) = (acting, set) {
                     self.as_virtual_device(acting.number, |state| {
-                        state.release_modifiers(acting.seat, &device, set);
+                        state.release_modifiers(seat, &device, set);
                     });
                 }
             }
             InputEvent::Keyboard { event } => {
                 let device = event.device();
-                let Some((seat, number)) = self
+                let Some(number) = self
                     .virtual_input
                     .keyboards
                     .get(&device)
-                    .map(Acting::seat_and_client)
+                    .map(|acting| acting.number)
                 else {
                     return;
                 };
@@ -168,11 +153,11 @@ impl VirtualKeyboardHandler for State {
                 mods_locked,
                 group,
             }) => {
-                let Some((seat, number)) = self
+                let Some(number) = self
                     .virtual_input
                     .keyboards
                     .get(&device)
-                    .map(Acting::seat_and_client)
+                    .map(|acting| acting.number)
                 else {
                     return;
                 };
@@ -277,6 +262,7 @@ impl State {
 
 impl VirtualPointerHandler for State {
     fn process_virtual_pointer_event(&mut self, event: InputEvent<VirtualPointerBackend>) {
+        let seat = self.served.id();
         let result = match event {
             InputEvent::DeviceAdded { device } => {
                 if let Some(acting) = self.virtual_input.acting(device.client()) {
@@ -290,11 +276,11 @@ impl VirtualPointerHandler for State {
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 let device = event.device();
-                let Some((seat, number)) = self
+                let Some(number) = self
                     .virtual_input
                     .pointers
                     .get(&device)
-                    .map(Acting::seat_and_client)
+                    .map(|acting| acting.number)
                 else {
                     return;
                 };
@@ -312,11 +298,11 @@ impl VirtualPointerHandler for State {
             }
             InputEvent::PointerMotion { event } => {
                 let device = event.device();
-                let Some((seat, number)) = self
+                let Some(number) = self
                     .virtual_input
                     .pointers
                     .get(&device)
-                    .map(Acting::seat_and_client)
+                    .map(|acting| acting.number)
                 else {
                     return;
                 };
@@ -332,11 +318,11 @@ impl VirtualPointerHandler for State {
             }
             InputEvent::PointerButton { event } => {
                 let device = event.device();
-                let Some((seat, number)) = self
+                let Some(number) = self
                     .virtual_input
                     .pointers
                     .get(&device)
-                    .map(Acting::seat_and_client)
+                    .map(|acting| acting.number)
                 else {
                     return;
                 };
@@ -348,11 +334,11 @@ impl VirtualPointerHandler for State {
             }
             InputEvent::PointerAxis { event } => {
                 let device = event.device();
-                let Some((seat, number)) = self
+                let Some(number) = self
                     .virtual_input
                     .pointers
                     .get(&device)
-                    .map(Acting::seat_and_client)
+                    .map(|acting| acting.number)
                 else {
                     return;
                 };

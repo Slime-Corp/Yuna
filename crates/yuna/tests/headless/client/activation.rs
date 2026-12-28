@@ -87,6 +87,32 @@ impl Client {
         index
     }
 
+    /// Asks an activation token with the seat's `serial` for `window`'s surface, which it destroys,
+    /// its role first, before it commits the token; waits for the token.
+    pub fn request_token_of_destroyed_window(
+        &mut self,
+        compositor: &mut Compositor,
+        serial: u32,
+        window: usize,
+    ) -> String {
+        let qh = self.queue.handle();
+        let index = self.state.tokens.len();
+        self.state.tokens.push(None);
+        let token = self
+            .state
+            .activation
+            .as_ref()
+            .expect("xdg_activation_v1")
+            .get_activation_token(&qh, index);
+        token.set_serial(serial, self.state.seat.as_ref().expect("wl_seat"));
+        token.set_surface(&self.state.windows[window].surface);
+        self.close(window);
+        self.state.windows[window].surface.destroy();
+        token.commit();
+        self.roundtrip(compositor);
+        self.token(index).expect("a token").to_owned()
+    }
+
     /// The token asked `index`th, once it came.
     pub fn token(&self, index: usize) -> Option<&str> {
         self.state.tokens.get(index)?.as_deref()

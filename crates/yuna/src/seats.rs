@@ -18,7 +18,6 @@
 //! outputs and its place in the layout go once they are freed. From then on the compositor serves
 //! no seat ([`State::seat`]) and takes no client.
 
-use std::collections::BTreeSet;
 use std::net::Shutdown;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
@@ -33,7 +32,6 @@ use wayland_server::DisplayHandle;
 use wayland_server::backend::{ClientId, DisconnectReason};
 use wayland_server::protocol::wl_surface::WlSurface;
 use xkbcommon::xkb;
-use yuna_motion::Change;
 use yuna_types::SeatId;
 
 use crate::command::refusal;
@@ -502,8 +500,7 @@ impl State {
 
     /// The first step of closing agent seat `id`: releases the keys and buttons it holds, ends
     /// its drags and its popup grab, and moves its focus off every surface, so that its clients
-    /// are told.
-    /// Refused for the owner's seat, for one that is not served and for one closed already.
+    /// are told. Refused for the owner's seat, for one that is not served and for one closed already.
     pub(crate) fn release_seat(&mut self, id: SeatId) -> Result<(), Error> {
         if id == OWNER_SEAT {
             return Err(Error::Refused(
@@ -560,8 +557,6 @@ impl State {
             closed.seat.remove_keyboard();
             closed.seat.remove_pointer();
         }
-        // It shows at once, as an output removed does.
-        self.mark_layout_changed(Change::InstantFor(BTreeSet::from([id])));
         tracing::info!(seat = id.0, "the compositor serves no seat any more");
     }
 }

@@ -161,7 +161,7 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0135](0135-priority-against-a-game-amds-master-override-turned-on-at-2b-on-a-measure.md) | Priority against a game: the mechanism now, turned on at Stage 2b on a measure | Accepted; supersedes in part 0082 |
 | [0136](0136-a-client-that-stops-reading-1-mib-and-its-motion-merged.md) | A client that stops reading: 1 MiB of buffer, its pointer motion merged, never ended by motion | Accepted; superseded in part by 0223 |
 | [0137](0137-planes-yunas-own-allocator-scanout-and-the-cursor-plane-at-2b.md) | Planes: Yuna's own allocator; direct scanout and the cursor plane at Stage 2b | Accepted; supersedes in part 0082 |
-| [0138](0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md) | Agents' seats: each agent in its own Yuna, one seat per Yuna from Stage 2's core | Accepted; supersedes 0116 |
+| [0138](0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md) | Agents' seats: each agent in its own Yuna, one seat per Yuna from Stage 2's core | Accepted; supersedes 0116; superseded in part by 0234 |
 | [0139](0139-stage-2-in-three-gated-parts-2as-path-revised.md) | Stage 2 in three gated parts; 2a's path off Smithay revised | Accepted; supersedes 0081; supersedes in part 0112; superseded in part by 0230 |
 | [0140](0140-rust-1-100s-features-what-yuna-takes.md) | Rust 1.100's features: what Yuna takes | Accepted; superseded in part by 0143 |
 | [0141](0141-a-dwindle-window-that-does-not-fit-floats.md) | A dwindle window that does not fit floats | Accepted |
@@ -245,7 +245,7 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0219](0219-who-sets-a-selection-the-keyboard-or-a-later-action.md) | Who sets a selection: the client with the keyboard, or one answering a later action | Accepted |
 | [0220](0220-sensitive-protocols-hidden-from-sandboxed-programs-data-control-on-every-seat.md) | Sensitive protocols are hidden from sandboxed programs; data control is on every seat | Accepted |
 | [0221](0221-between-x11-and-wayland-text-in-its-encoding-a-clear-for-both-a-refusal-told-atoms-bounded.md) | Between X11 and Wayland: text in its encoding, a clear for both sides, a refusal told, atoms bounded | Accepted; supersedes in part 0101 |
-| [0222](0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md) | `yuna mcp`: a small front that starts a Yuna for each seat | Accepted; supersedes in part 0117, 0120 and 0184; superseded in part by 0227 |
+| [0222](0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md) | `yuna mcp`: a small front that starts a Yuna for each seat | Accepted; supersedes in part 0117, 0120 and 0184; superseded in part by 0227 and 0234 |
 | [0223](0223-the-seats-rules-a-pure-crate-and-one-input-chain.md) | The seat's rules: a pure crate, and one input chain | Accepted; supersedes in part 0136 and 0159 |
 | [0224](0224-keyboards-that-share-a-keymap-share-a-state-compiled-on-the-state-thread.md) | Keyboards that share a keymap share a state, compiled on the state thread | Accepted |
 | [0225](0225-wlcs-its-main-branch-pinned-and-patched.md) | WLCS: its main branch, pinned and patched | Superseded by 0229; supersedes in part 0149 |
@@ -257,7 +257,7 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0231](0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md) | MCP's `release` waits for an X11 program's drag to settle | Superseded by 0232 |
 | [0232](0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md) | MCP's `release` waits for a drag to settle, an X11 program's or a Wayland one's | Accepted; supersedes 0231 |
 | [0233](0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md) | Vulkan draws alone, and the processor tier's budget | Accepted; supersedes in part 0123 and 0208 |
-| [0234](0234-one-seat-per-yuna-as-built.md) | One seat per Yuna as built: chosen at the start, closed once, and what still names a seat | Accepted; supersedes in part 0227 |
+| [0234](0234-one-seat-per-yuna-as-built.md) | One seat per Yuna as built: chosen at the start, closed once, and what still names a seat | Accepted; supersedes in part 0138, 0222 and 0227 |
 | [0235](0235-on-the-processor-opaque-pixels-shown-as-they-are-are-copied-not-drawn.md) | On the processor, opaque pixels shown as they are are copied, not drawn | Accepted |
 | [0236](0236-the-scene-checked-in-the-tests-without-gles-by-places-and-by-a-copy-of-each-content.md) | The scene checked in the tests without GLES: by places, and by a copy of each content | Accepted; supersedes in part 0205 |
 | [0237](0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md) | On the processor, a frame's end is seen by the task that waits for it, and may take a minute | Accepted; supersedes in part 0226 |

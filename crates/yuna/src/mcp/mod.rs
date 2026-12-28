@@ -17,7 +17,7 @@
 //! a client gives a call. `notifications/cancelled` drops a waiting call unanswered.
 //!
 //! Everything an agent does is on its seat, which `seat create` makes live, once
-//! ([ADR-0078](../../../../docs/adr/0078-agents-seats-in-one-yuna-frozen-until-stage-2s-core.md),
+//! ([ADR-0138](../../../../docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md),
 //! [ADR-0095](../../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)):
 //! every tool names it, `clock` and `rest` unless one seat alone is live, and an id of another
 //! Yuna's output, window or program is unknown.
@@ -355,10 +355,10 @@ fn is_not_pollable(error: &calloop::Error) -> bool {
 impl Server {
     /// A server for `compositor`, which serves an agent's seat, refused otherwise. It reads the
     /// client's requests from `input` and writes replies to `output`, which it makes non-blocking
-    /// until it stops. With `children`, the read end of
-    /// a pipe that SIGCHLD writes to, in a process that is its children's subreaper, the seat
-    /// gets a Wayland socket and `spawn` starts programs, under the seat's init; their folder is
-    /// made in `XDG_RUNTIME_DIR`. Without, a seat's clients connect only through
+    /// until it stops. With `children`, the read end of a pipe that SIGCHLD writes to, in a
+    /// process that is its children's subreaper, the seat gets a Wayland socket and `spawn` starts
+    /// programs, under the seat's init; their folder is made in `XDG_RUNTIME_DIR`. Without, a
+    /// seat's clients connect only through
     /// [`Compositor::connect_client_to`], and `spawn` is refused. The server is made, and run, on
     /// the thread that lives as long as the process, Yuna's state thread: a seat's init dies
     /// with the thread that started it.

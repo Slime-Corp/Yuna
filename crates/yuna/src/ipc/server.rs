@@ -395,8 +395,7 @@ impl Server {
         connection.remove_sources(&self.handle);
     }
 
-    /// Logs the events the compositor built since the last time, in the seat's log; those of
-    /// other seats are dropped. The compositor builds them from what changed alone, so that a
+    /// Logs the events the compositor built since the last time, in the seat's log. The compositor builds them from what changed alone, so that a
     /// round in which clients only drew builds nothing.
     fn record_events(&mut self, compositor: &mut Compositor) {
         let events = compositor.take_events();

@@ -267,7 +267,8 @@ impl ImageCopyCaptureHandler for State {
         Some(buffer_constraints(&self.outputs[index].mode))
     }
 
-    /// Keeps a session of an output, within the bounds; drops any other, which stops it.
+    /// Keeps a session of an output, within the bounds; drops any other, which stops it. The output
+    /// is there: Smithay stops the session of one gone, which has no constraints.
     fn new_session(&mut self, session: Session) {
         let Some(output) = source_output(&session.source()) else {
             return;
@@ -275,10 +276,6 @@ impl ImageCopyCaptureHandler for State {
         let Some(client) = session.client() else {
             return;
         };
-        if self.output_index(output).is_none() {
-            tracing::debug!(output = output.0, "a capture of an output gone is stopped");
-            return;
-        }
         if !self.may_hold_another_capture(&client.id()) {
             tracing::debug!("a capture session past the bounds is stopped");
             return;

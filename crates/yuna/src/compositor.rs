@@ -510,8 +510,8 @@ impl Compositor {
             EventLoop::try_new().map_err(|e| Error::EventLoop(e.to_string()))?;
         let mut display: Display<State> =
             Display::new().map_err(|e| Error::EventLoop(e.to_string()))?;
-        // Before any client, so that every one gets it: those of seats' sockets, in process, and
-        // Xwaylands.
+        // Before any client, so that every one gets it: those of the sockets, in process, and
+        // Xwayland.
         display
             .handle()
             .set_default_max_buffer_size(CLIENT_BUFFER_BYTES);
@@ -595,7 +595,7 @@ impl Compositor {
                 (Some(name), _) => std::env::var_os("XDG_RUNTIME_DIR").map(|runtime| {
                     crate::xwayland::folder_beside(&PathBuf::from(runtime).join(name))
                 }),
-                (None, Some(xwayland)) => xwayland.owner_display_folder.clone(),
+                (None, Some(xwayland)) => xwayland.display_folder.clone(),
                 (None, None) => None,
             };
             if let Some(folder) = folder {
@@ -634,7 +634,8 @@ impl Compositor {
         })
     }
 
-    /// The name of its Wayland socket in `XDG_RUNTIME_DIR`, for `WAYLAND_DISPLAY`.
+    /// The name of its Wayland socket in `XDG_RUNTIME_DIR`, for `WAYLAND_DISPLAY`; none once its
+    /// seat closed.
     pub fn socket_name(&self) -> Option<&OsStr> {
         self.socket_name.as_deref()
     }
@@ -659,10 +660,10 @@ impl Compositor {
     }
 
     /// Listens on a Wayland socket at `path` for agent seat `seat`, its clients' way in. The
-    /// socket file and its lock are removed as the seat closes.
-    /// With XWayland on, the seat gets an X display too, its Xauthority file in the folder
-    /// `<path>.x11`. Refused for the owner's seat, a seat that does not exist or listens already,
-    /// and a path where a socket cannot be made.
+    /// socket file and its lock are removed as the seat closes. With XWayland on, the seat gets an X
+    /// display too, its Xauthority file in the folder `<path>.x11`. Refused for the owner's seat,
+    /// one that does not exist, one that listens or has an X display already, and a path where a
+    /// socket cannot be made.
     pub fn listen_for_seat(&mut self, seat: SeatId, path: PathBuf) -> Result<(), Error> {
         self.check_seat_may_listen(seat)?;
         let socket = ListeningSocket::bind_absolute(path.clone())
@@ -676,6 +677,12 @@ impl Compositor {
         }
         if self.sockets.contains_key(&ListeningId::Seat) {
             return Err(Error::Refused(format!("seat {} listens already", seat.0)));
+        }
+        if self.x11_display(seat).is_some() {
+            return Err(Error::Refused(format!(
+                "seat {} has an X display already",
+                seat.0
+            )));
         }
         Ok(())
     }
@@ -730,6 +737,7 @@ impl Compositor {
         if let Some(token) = self.sockets.remove(&ListeningId::Seat) {
             // Dropping the source drops its socket, which removes its file and its lock.
             self.event_loop.handle().remove(token);
+            self.socket_name = None;
         }
         let sandboxes: Vec<SandboxNumber> = self.sandbox_ends.keys().copied().collect();
         for number in sandboxes {
@@ -1398,9 +1406,9 @@ impl Compositor {
     /// limit and past [`MAX_OUTPUTS`](crate::MAX_OUTPUTS). Its global is announced at the end of
     /// the next round.
     ///
-    /// What `Command::AddOutput` does, for any seat and a whole mode, its HDR monitor included,
-    /// without the bounds an agent's seat's commands meet: for `--output`'s outputs, the
-    /// examples, MCP's `seat create`, which bounds its seat's first output itself, and the tests.
+    /// What `Command::AddOutput` does, for a whole mode, its HDR monitor included, without the
+    /// bounds an agent's seat's commands meet: for the examples, MCP's `seat create`, which bounds
+    /// its seat's first output itself, and the tests.
     pub fn add_output(&mut self, seat: SeatId, mode: OutputMode) -> Result<OutputId, Error> {
         self.state.add_output(seat, mode).map_err(output_error)
     }
@@ -1409,7 +1417,7 @@ impl Compositor {
     /// once and destroyed [`RETIRED_GLOBAL_LIFETIME`](crate::RETIRED_GLOBAL_LIFETIME) later on
     /// Yuna's clock. Refused for an output that does not exist, and for its seat's last one.
     ///
-    /// What `Command::RemoveOutput` does, for an output of any seat: for the tests.
+    /// What `Command::RemoveOutput` does, without a caller: for the tests.
     pub fn remove_output(&mut self, output: OutputId) -> Result<(), Error> {
         self.state.remove_output(output).map_err(output_error)
     }
@@ -1420,8 +1428,8 @@ impl Compositor {
     /// keeps its top-left corner; its seat's outputs on its right move with its right edge. Its
     /// clients are told at once, its windows placed again at its next refresh.
     ///
-    /// What `Command::ConfigureOutput` does, for an output of any seat and a whole mode, without
-    /// the bounds an agent's seat's commands meet: for the tests.
+    /// What `Command::ConfigureOutput` does, for a whole mode, without the bounds an agent's seat's
+    /// commands meet: for the tests.
     pub fn configure_output(&mut self, output: OutputId, mode: OutputMode) -> Result<(), Error> {
         self.state
             .configure_output(output, mode)
@@ -1588,9 +1596,8 @@ impl Compositor {
     /// [`Done::Applied`]. A refused command changes nothing and arms no refresh. A caller of a
     /// seat Yuna does not hold is refused `UnknownSeat` before anything else is checked.
     ///
-    /// On an agent's seat, whoever asks, an
-    /// output's side, all outputs' pixels together and the name of every workspace a command
-    /// names are bounded
+    /// On an agent's seat, whoever asks, an output's side, all outputs' pixels together and the name
+    /// of every workspace a command names are bounded
     /// ([ADR-0183](../../../docs/adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)):
     /// [`MAX_OUTPUT_SIDE`](crate::mcp::MAX_OUTPUT_SIDE),
     /// [`MAX_OUTPUT_PIXELS`](crate::mcp::MAX_OUTPUT_PIXELS), past which an output configured is
@@ -1675,12 +1682,11 @@ impl Compositor {
     /// seat (ADR-0169): from now on, the new xdg-shell windows of `seat`'s clients open
     /// floating when `floating`, tiled otherwise, as a window rule would; those open already stay
     /// as they are. A floating window is asked 0 × 0, chooses its own size and follows its
-    /// client's commits (`yuna-layout`'s `floating.rs`). It breaks what Yuna promises of every
+    /// client's commits (`yuna-layout`'s `floating.rs`). It breaks what Yuna promises of a
     /// seat: that its new windows tile, unless their client's sizes or parent make them float;
     /// `--floating` asks for that.
     /// And it breaks what [`Compositor::command`] holds: it takes no [`Caller`], so that it
-    /// changes any seat, where a caller reaches its own seat alone (ADR-0138, ADR-0146). Refused
-    /// for a seat that does not exist.
+    /// checks none (ADR-0138, ADR-0146). Refused for a seat that does not exist.
     #[doc(hidden)]
     pub fn set_seat_opens_floating(&mut self, seat: SeatId, floating: bool) -> Result<(), Refusal> {
         let data = self
@@ -1696,11 +1702,10 @@ impl Compositor {
     /// output to grab it, as for any floating window. A move alone: the window is not raised or
     /// focused, its client is sent no configure, and its seat's outputs show it there at their
     /// next refresh, without motion. It moves a window where no command of Yuna's can yet. It
-    /// breaks what [`Compositor::command`] holds: it takes no [`Caller`], so that it moves any
-    /// seat's window, where a caller reaches its own seat's alone (ADR-0138, ADR-0146). The
-    /// layout's own invariants hold: the move is the layout's `set_floating_rect`. Refused for an
-    /// unknown, tiled or minimised window, and one its output does not show: on a workspace not
-    /// shown, or under a fullscreen window.
+    /// breaks what [`Compositor::command`] holds: it takes no [`Caller`], so that it checks
+    /// none (ADR-0138, ADR-0146). The layout's own invariants hold: the move is the layout's
+    /// `set_floating_rect`. Refused for an unknown, tiled or minimised window, and one its output
+    /// does not show: on a workspace not shown, or under a fullscreen window.
     #[doc(hidden)]
     pub fn place_window(&mut self, window: WindowId, x: f64, y: f64) -> Result<(), Refusal> {
         self.state.place_floating_window(window, x, y)

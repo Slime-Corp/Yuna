@@ -8,7 +8,9 @@
 //!
 //! The compositor serves an agent's seat, `agent-2`, with an output of 1920 × 1080 at scale 1.
 
-use yuna::{AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, OWNER_SEAT, OutputMode};
+use yuna::{
+    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, Config, OWNER_SEAT, OutputMode, ServedSeat,
+};
 use yuna_types::{OutputId, SeatId, WindowId};
 
 use crate::client::{Client, Parent, Placement};
@@ -26,6 +28,28 @@ pub(crate) fn agent_seat() -> (Compositor, SeatId) {
         .add_output(AGENT_SEAT, mode)
         .expect("the seat's output");
     (compositor, AGENT_SEAT)
+}
+
+/// An agent's seat numbered as the owner's, or an output or a window numbered 0, is refused at the
+/// start, each by its own message.
+#[test]
+fn a_seat_or_an_id_out_of_range_is_refused_at_the_start() {
+    let refusal = |config: Config| {
+        Compositor::new(config)
+            .err()
+            .expect("the configuration is refused")
+            .to_string()
+    };
+    let owners = refusal(Config {
+        seat: ServedSeat::Agent(OWNER_SEAT),
+        ..crate::of_an_agents_seat()
+    });
+    assert!(owners.contains("no agent's seat is numbered 1"), "{owners}");
+    let zero = refusal(Config {
+        first_id: 0,
+        ..crate::of_an_agents_seat()
+    });
+    assert!(zero.contains("numbered 0"), "{zero}");
 }
 
 /// Opens a window of `input`'s client with a buffer of [`WINDOW`]'s size.

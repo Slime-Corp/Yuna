@@ -12,16 +12,15 @@
 //! (`frames.rs`), at the hidden windows' rate when the window is hidden, never while it is
 //! minimised.
 //!
-//! A popup that asks an explicit grab gets it on the seat, when the grab's serial is
-//! one that seat sent to the popup's window: the last keyboard `enter` or key press while its
-//! keyboard is on that window, a button press on that window, or the serial of the grab its
-//! parent holds. The seat's keyboard then goes to the topmost
-//! grabbing popup, and its pointer, if it has one, is grabbed so that a click outside the
-//! client's surfaces dismisses the popups, until the grab ends: when its popups are gone or
-//! dismissed, or when the focus leaves their window. A grab asked otherwise is refused by
-//! dismissing the popup, as xdg-shell allows; a popup dismissed already takes none. Between
-//! refresh boundaries the keyboard moves only within the window it is on; a move to another
-//! window waits for the next refresh (`frames.rs`).
+//! A popup that asks an explicit grab gets it on the seat, when the grab's serial is one that
+//! seat sent to the popup's window: the last keyboard `enter` or key press while its keyboard is on
+//! that window, a button press on that window, or the serial of the grab its parent holds. The
+//! seat's keyboard then goes to the topmost grabbing popup, and its pointer, if it has one, is
+//! grabbed so that a click outside the client's surfaces dismisses the popups, until the grab ends:
+//! when its popups are gone or dismissed, or when the focus leaves their window. A grab asked
+//! otherwise is refused by dismissing the popup, as xdg-shell allows; a popup dismissed already
+//! takes none. Between refresh boundaries the keyboard moves only within the window it is on; a move
+//! to another window waits for the next refresh (`frames.rs`).
 //!
 //! A popup is dismissed (`popup_done`) when its window unmaps or goes, when it commits without a
 //! buffer, and at once when it is created for a window that is not mapped or has
@@ -213,7 +212,7 @@ impl State {
             return;
         }
         let seat = self.served.id();
-        if !toplevel.is_alive() || !self.grab_serial_is_valid(seat, &toplevel, serial) {
+        if !self.grab_serial_is_valid(seat, &toplevel, serial) {
             tracing::debug!("a popup grab with a serial its seat did not send is refused");
             self.dismiss_popup(&toplevel, &popup);
             return;

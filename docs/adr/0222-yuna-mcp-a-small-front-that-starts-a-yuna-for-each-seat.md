@@ -8,7 +8,8 @@
   [0184](0184-the-ipcs-socket-one-per-seat-the-users-alone-its-bounds-mcps.md) (the socket of
   `yuna mcp`'s seats, expected at M2.12); superseded in part by
   [0227](0227-the-front-as-built-its-bounds-its-children-and-the-programs-logs.md) (a call's line
-  forwarded as it is)
+  forwarded as it is) and [0234](0234-one-seat-per-yuna-as-built.md) (a test of two `wl_seat`s in one
+  compositor)
 - Date: 2026-12-25
 
 ## Context

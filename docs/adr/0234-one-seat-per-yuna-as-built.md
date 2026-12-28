@@ -1,6 +1,10 @@
 # 0234. One seat per Yuna as built: chosen at the start, closed once, and what still names a seat
 
 - Status: Accepted; supersedes in part
+  [0138](0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md) (the owner's idle seat in an
+  agent's Yuna; the seat filter of Yuna's fork of Smithay),
+  [0222](0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md) (a test of two `wl_seat`s
+  in one compositor) and
   [0227](0227-the-front-as-built-its-bounds-its-children-and-the-programs-logs.md) (several seats in
   a server alone)
 - Date: 2026-12-28
@@ -59,7 +63,7 @@ assertions with one, but for what it said of the other seat. All were in
 | `x11_pairing::a_wayland_activation_never_uses_another_seats_token` | The same; a token's validity stays tested in `activation.rs`. |
 | `keyboard_layouts::a_change_is_the_seats_own` | One keyboard. |
 | `x11_windows::x11_windows_of_two_seats_stay_apart` | Each Xwayland is in a Yuna of its own. |
-| `captures::captures_in_flight_are_one_more_than_the_encoders` | One capture at a time. The bound is the front's, tested in `mcp/front/model.rs`. |
+| `captures::captures_in_flight_are_one_more_than_the_encoders` | One capture at a time. The bound is the front's, tested in `mcp/front/model/tests.rs`. |
 
 ## Alternatives considered
 
@@ -79,6 +83,13 @@ assertions with one, but for what it said of the other seat. All were in
 - **A layout change waits for the next refresh of the seat's own outputs.** That was always the rule,
   but an arrangement runs at any output's refresh, and in the tests the owner's idle output often gave
   one at once. The stories that relied on it now wait for the refresh; Yuna's code did not change.
+- **Three things a program or a user may see change**, all on an agent's seat but the last:
+  - an `XKB_DEFAULT_LAYOUT` that libxkbcommon cannot load no longer stops its Yuna from starting: it
+    stopped the owner's idle seat;
+  - `wl_seat` comes first among the globals, rather than nearly last;
+  - an activation token whose surface is destroyed before its commit is refused on the owner's seat
+    too, as on an agent's.
+- No test has two `wl_seat`s in one compositor any more: none can.
 - Patch 2 of Yuna's fork of Smithay has no user left for its `wl_seat` half; it goes at the next base
   ([patches](../smithay-patches.md)).
 

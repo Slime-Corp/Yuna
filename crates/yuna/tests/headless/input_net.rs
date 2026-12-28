@@ -5,8 +5,7 @@
 //! passes these tests; a story that names a milestone holds what `docs/debt.md` says is wrong
 //! today, and changes at that milestone, on purpose.
 //!
-//! One seat of an agent, `agent-2`, with one output of 1920 × 1080 at scale 1, as a Yuna has once
-//! each serves one seat alone (M2.12c). A client's events are read as lines ([`told`]), so that a
+//! One seat of an agent, `agent-2`, with one output of 1920 × 1080 at scale 1. A client's events are read as lines ([`told`]), so that a
 //! story shows the whole conversation, its order and its frames included.
 
 use std::time::Duration;

@@ -2,8 +2,7 @@
 //! draws it into, in each order the two meet, the order taken read from Yuna's counters
 //! (`xwayland/windows.rs` tests every order alone, on the struct that pairs them); the size its
 //! hints may ask, bounded by its seat's outputs as they are when it opens and as they change; the
-//! activation token its startup id names, taken for a window of the token's own seat alone, as a
-//! Wayland window's is; and the menus one Xwayland shows at once, and shows again once others go.
+//! activation token its startup id names; and the menus one Xwayland shows at once, and shows again once others go.
 //!
 //! The X11 stories run the development shell's Xwayland for an agent's seat, its output at 1.5
 //! (`x11_windows.rs`), on the real clock, but for the serial first's, on the manual clock.

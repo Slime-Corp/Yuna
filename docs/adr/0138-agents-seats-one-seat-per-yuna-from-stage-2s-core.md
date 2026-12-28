@@ -1,6 +1,8 @@
 # 0138. Agents' seats: each agent in its own Yuna, one seat per Yuna from Stage 2's core
 
-- Status: Accepted; supersedes [0116](0116-agents-seats-each-agent-in-its-own-yuna.md)
+- Status: Accepted; supersedes [0116](0116-agents-seats-each-agent-in-its-own-yuna.md); superseded
+  in part by [0234](0234-one-seat-per-yuna-as-built.md) (the owner's idle seat in an agent's Yuna;
+  the seat filter of Yuna's fork of Smithay)
 - Date: 2026-11-19
 
 ## Context

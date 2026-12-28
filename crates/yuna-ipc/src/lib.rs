@@ -400,7 +400,7 @@ pub enum Refusal {
         /// The longest side allowed, in physical pixels.
         most: u32,
     },
-    /// On an agent's seat, Yuna's outputs, every seat's, would hold more pixels together than
+    /// On an agent's seat, Yuna's outputs would hold more pixels together than
     /// the bound on an agent's outputs, the pixels of so many outputs at 3840 × 2160 (ADR-0183).
     OutputPixelsPastBound {
         /// The width asked, in physical pixels.

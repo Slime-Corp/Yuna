@@ -1,7 +1,7 @@
 //! The MCP server in the test's own process (ADR-0033): requests written to its input, its
 //! replies read from its output, each through a socket pair of its own, and the compositor's
-//! windows opened by test clients of a seat. Its compositor is `yuna mcp`'s: no output, no socket
-//! and no `wl_seat` for the owner's seat. `spawn` and the seats' sockets need a process that
+//! windows opened by test clients of a seat. Its compositor is `yuna mcp`'s: an agent's
+//! seat, without output or socket before `seat create`. `spawn` and the seats' sockets need a process that
 //! reaps its children, so they are tested on the program, in `tests/mcp.rs`.
 
 use std::io::{ErrorKind, Read, Write};

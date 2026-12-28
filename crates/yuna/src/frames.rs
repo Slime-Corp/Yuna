@@ -893,7 +893,7 @@ impl State {
     /// Gives `seat`'s keyboard to the toplevel surface `window`, or to the topmost popup of a
     /// grab on it, and the seat's selections and text fields with it: the selections first, for
     /// `wl_data_device` asks that a client be told the selection just before its keyboard
-    /// `enter`. A window whose client is gone is never given it. Every change of a keyboard
+    /// `enter`. A window whose surface is gone is never given it, whoever asks. Every change of a keyboard
     /// focus goes through here.
     pub(crate) fn give_keyboard_to(&mut self, seat: SeatId, window: Option<WlSurface>) {
         let window = window.filter(Resource::is_alive);
