@@ -117,6 +117,10 @@ wakes the loop when it sleeps by then. `input`, which draws nothing, runs as man
 own code as before; the C library's `malloc` runs some 24,000 more on the heap as Vulkan's start leaves
 it, and the count varies by up to 19,000 between two runs of one build.
 
+`motion` warms up for one cycle again, not three, and no table of Mesa's is left out of the heap's
+growth: both served GLES's fences alone. Three measures of `b3c367d` against the baseline: parity
+holds, `motion`'s heap growing 0.45 and 0.53 bytes a frame.
+
 ## The timed runs of M2.8d2 to M2.8g, M2.12a and M2.14 (2026-12-27)
 
 On the owner's go, the other sessions paused, on the high tier's desktop (Ryzen 7 7800X3D), Linux

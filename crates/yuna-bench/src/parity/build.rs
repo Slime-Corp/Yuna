@@ -170,7 +170,7 @@ pub struct SideInfo {
     pub dirty: Option<bool>,
     /// The toolchain of its shell, `rustc -V`.
     pub rustc: Option<String>,
-    /// The Mesa of its shell: the store folder its EGL vendor file is in.
+    /// The Mesa of its shell: the store folder its lavapipe is in.
     pub mesa: Option<String>,
     /// The canary it was built with.
     pub canary: Option<String>,
@@ -202,13 +202,12 @@ pub struct Built {
     pub gpu_drivers: Option<String>,
 }
 
-/// The variables of a side's shell given to its Yuna: its Mesa, through libglvnd and Vulkan's
-/// loader, its keymaps, its D-Bus daemon, and its `PATH`, where Xwayland is. A shell that lacks one,
-/// as an older side's may, gives none.
-const RUN_VARIABLES: [&str; 7] = [
+/// The variables of a side's shell given to its Yuna: its Mesa, through Vulkan's loader, its
+/// keymaps, its D-Bus daemon, and its `PATH`, where Xwayland is. A shell that lacks one, as an
+/// older side's may, gives none.
+const RUN_VARIABLES: [&str; 6] = [
     "PATH",
     "LD_LIBRARY_PATH",
-    "__EGL_VENDOR_LIBRARY_FILENAMES",
     "VK_DRIVER_FILES",
     "VK_LOADER_LAYERS_DISABLE",
     "XKB_CONFIG_ROOT",
@@ -304,7 +303,6 @@ fn build_into(
             .map(|(_, value)| value.clone())
     };
     info.mesa = variable("YUNA_LAVAPIPE_ICD")
-        .or_else(|| variable("__EGL_VENDOR_LIBRARY_FILENAMES"))
         .as_deref()
         .and_then(procfs::store_folder)
         .map(str::to_owned);

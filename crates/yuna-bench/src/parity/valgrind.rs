@@ -163,16 +163,9 @@ pub struct Allocations {
     /// among it, when it is ended by a signal before it frees anything. Not the heap's peak,
     /// `t-gmax`: Yuna's is at its start, LLVM compiling llvmpipe's shaders, and never moves after;
     /// and DHAT updates each site's own peak only when the whole heap peaks, so neither sees a
-    /// leak below that. Mesa's table of GL fences is left out (`FENCE_TABLE`).
+    /// leak below that.
     pub end_bytes: u64,
 }
-
-/// The functions both in the stack of Mesa's allocation of its table of GL fences, a set that
-/// doubles the first time more fences live at once than before and never shrinks: 352 bytes, in
-/// the longer run alone at some runs and not others, which no frame keeps (docs/measurements.md,
-/// M2.14). The fences themselves come from elsewhere and are counted: a leak of them is seen.
-/// Goes once the pinned baseline draws with Vulkan.
-const FENCE_TABLE: [&str; 2] = ["set_rehash", "_mesa_fence_sync"];
 
 /// Reads a DHAT file's JSON `text`. A call went through `binary`'s own code when a frame of its
 /// stack is in it: the frame names it, or names a Rust source file, which only the build's own
@@ -199,12 +192,6 @@ pub fn read_dhat(text: &str, binary: &Path, uncounted: &[&str]) -> Result<Alloca
         .map(|frame| is_llvm(frame) || uncounted.iter().any(|name| names(frame, name)))
         .collect();
     let whose: Vec<Whose> = frames.iter().map(|frame| whose(frame)).collect();
-    let fence_table = FENCE_TABLE.map(|name| {
-        frames
-            .iter()
-            .map(|frame| names(frame, name))
-            .collect::<Vec<bool>>()
-    });
     let mut result = Allocations {
         command: data
             .get("cmd")
@@ -238,9 +225,7 @@ pub fn read_dhat(text: &str, binary: &Path, uncounted: &[&str]) -> Result<Alloca
             result.blocks += blocks;
         }
         result.bytes += number(point, "tb");
-        if !fence_table.iter().all(|marks| through(marks)) {
-            result.end_bytes += number(point, "eb");
-        }
+        result.end_bytes += number(point, "eb");
         if through(&own) {
             result.own_blocks += blocks;
         }
@@ -490,27 +475,6 @@ totals: 1175
                 "0x8: do_alloc (/cargo/registry/25cdd57fae9f0462/hashbrown-0.17.1/src/alloc.rs:18)"]}"#;
         let read = read_dhat(text, Path::new("/w/bin/base/yuna"), &[]).unwrap();
         assert_eq!(read.code_blocks, 1_010_101);
-    }
-
-    #[test]
-    fn mesas_fence_table_is_no_growth_and_a_leaked_fence_is() {
-        let text = r#"{"dhatFileVersion": 2, "cmd": "/w/bin/base/yuna mcp",
-            "pps": [
-                {"tb": 352, "tbk": 1, "eb": 352, "fs": [1, 2, 3, 4]},
-                {"tb": 480, "tbk": 10, "eb": 96, "fs": [1, 3, 4]},
-                {"tb": 200, "tbk": 1, "eb": 200, "fs": [1, 2, 5, 4]}
-            ],
-            "ftbl": ["[root]",
-                "0x1: malloc (in /nix/store/v-valgrind/vgpreload_dhat.so)",
-                "0x2: set_rehash (in /nix/store/m-mesa/lib/libgallium.so)",
-                "0x3: _mesa_fence_sync (in /nix/store/m-mesa/lib/libgallium.so)",
-                "0x4: FenceSync (gl_bindings.rs:2158)",
-                "0x5: _mesa_other (in /nix/store/m-mesa/lib/libgallium.so)"]}"#;
-        let read = read_dhat(text, Path::new("/w/bin/base/yuna"), &[]).unwrap();
-        // The table's 352 bytes are left out; two fences kept, and another table, are not.
-        assert_eq!(read.end_bytes, 296);
-        // Its allocation still counts as one.
-        assert_eq!((read.blocks, read.bytes), (12, 1032));
     }
 
     #[test]

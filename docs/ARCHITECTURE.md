@@ -1538,14 +1538,13 @@ A run of the CI tier:
    what an advance costs alone, `idle`'s, and LLVM's, whose count at Yuna's start varies from run
    to run with where the heap's blocks land. A DHAT run ends Yuna by a signal it does not handle,
    SIGUSR1, so that it frees nothing first: the heap it still holds then, over the frames, is
-   its heap's growth, a leak among it, but for Mesa's table of GL fences, which grows once at some
-   runs and not others. A native figure is the mean of 36 runs: whether the loop sleeps before a
-   frame's end wakes it varies from run to run. Native runs send each message only once Yuna's main
-   thread sleeps, and read `rest`'s wakes, the context switches of Yuna's own threads (its main
-   thread and those it names `yuna-…`, never Mesa's), and, once Yuna is at rest (`clock now`
-   arms no deadline), its wakes over half a second of real time and its `Pss`. llvmpipe draws on Yuna's
-   thread (`LP_NUM_THREADS=0`): under valgrind, threads that wait by spinning count what the
-   scheduling gives them. LLVM, compiling llvmpipe's shaders at Yuna's start, still counts
+   its heap's growth, a leak among it. A native figure is the mean of 36 runs: whether the loop
+   sleeps before a frame's end wakes it varies from run to run. Native runs send each message only
+   once Yuna's main thread sleeps, and read `rest`'s wakes, the context switches of Yuna's own
+   threads (its main thread and those it names `yuna-…`, never Mesa's), and, once Yuna is at rest
+   (`clock now` arms no deadline), its wakes over half a second of real time and its `Pss`. llvmpipe
+   draws on Yuna's thread (`LP_NUM_THREADS=0`): under valgrind, threads that wait by spinning count
+   what the scheduling gives them. LLVM, compiling llvmpipe's shaders at Yuna's start, still counts
    differently from run to run, its hash sets keyed by address, the heap laid out after Yuna's
    hash maps, which take random keys: tens of thousands of instructions, which the total's floors
    absorb (a filled shader cache does not spare that work). A timer on real time would distort
