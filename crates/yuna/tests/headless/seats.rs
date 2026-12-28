@@ -656,6 +656,10 @@ fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
     assert_eq!(compositor.layout().seats(), [], "the layout keeps none");
     assert!(compositor.close_seat(a).is_err(), "closed already");
     assert!(compositor.connect_client_to(a).is_err(), "no seat");
+    let refused = compositor
+        .listen_for_seat(a, "never-made".into())
+        .expect_err("no seat");
+    assert!(refused.to_string().contains("no agent seat 2"), "{refused}");
     assert!(compositor.tap_keys(a, "x").is_err(), "no seat");
     settle(&mut compositor);
     crate::assert_rests(&mut compositor);
