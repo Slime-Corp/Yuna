@@ -31,7 +31,7 @@ use super::tools::{
     self, AccessibilityCall, ElementAim, KeyboardCall, PointerAction, PointerCall, Target,
     ToolResult,
 };
-use super::watching::{Acted, Action, Watching};
+use super::watching::{Acted, Action};
 use crate::rest::Source;
 use crate::xwayland::HeldPress;
 use crate::{Error, KeyboardLayout};
@@ -292,13 +292,6 @@ impl Server {
         if let (asker, Some(result)) = self.release(held) {
             self.queue_tool_reply(asker, result);
         }
-    }
-
-    /// The bytes reserved for the answer of the `release` that waits for a drag, if one waits and is
-    /// watched.
-    pub(super) fn held_reservation(&self) -> Option<usize> {
-        let held = self.held_release.as_ref()?;
-        held.action.watching.as_ref().map(Watching::reserved)
     }
 
     /// Has the `release` that waits for a drag end with its button's, if `asker`, which left, asked

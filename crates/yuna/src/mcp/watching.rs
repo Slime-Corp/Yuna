@@ -100,13 +100,6 @@ impl Watching {
     }
 }
 
-impl Watching {
-    /// The bytes reserved for the answer's line.
-    pub(super) fn reserved(&self) -> usize {
-        self.reserved
-    }
-}
-
 /// What acted, whose answer gives fields of its own.
 #[derive(Debug)]
 pub(super) enum Acted {
@@ -143,7 +136,7 @@ pub(super) struct ActionWait {
 impl ActionWait {
     /// The bytes reserved for its answer's line.
     pub(super) fn reserved(&self) -> usize {
-        self.watching.reserved()
+        self.watching.reserved
     }
 }
 

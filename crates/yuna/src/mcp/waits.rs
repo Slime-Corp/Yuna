@@ -466,8 +466,9 @@ impl Server {
     }
 
     /// The calls waiting, `windows`', `events`', `clipboard get`'s, the `spawn` starts waiting
-    /// for their seat's buses, `accessibility`'s, `rest`'s and the actions' together, a `release`
-    /// that waits for a drag included, which [`MAX_WAITING_CALLS`] bounds.
+    /// for their seat's buses, `accessibility`'s, `rest`'s and the actions' together, which
+    /// [`MAX_WAITING_CALLS`] bounds. Not a `release` that waits for a drag: every call waits behind
+    /// it, so that none is weighed against the bounds meanwhile.
     pub(super) fn waiting_calls(&self) -> usize {
         self.waits.len()
             + self.event_waits.len()
@@ -476,12 +477,12 @@ impl Server {
             + self.accessibility.calls_in_flight()
             + self.rest_waits.len()
             + self.action_waits.len()
-            + self.held_reservation().into_iter().count()
     }
 
     /// What Yuna holds for its client's calls now, summed over their records: each waiting
     /// call's reservation, the captures' and the closings that answer included, and each answer
-    /// held, by the bytes of its line.
+    /// held, by the bytes of its line. A `release` that waits for a drag is left out, as
+    /// [`Server::waiting_calls`] says.
     pub(super) fn promised_now(&self) -> Promised {
         let reservations = self
             .waits
@@ -490,7 +491,6 @@ impl Server {
             .chain(self.event_waits.iter().map(|wait| wait.reserved))
             .chain(self.rest_waits.iter().map(|wait| wait.reserved))
             .chain(self.action_waits.iter().map(ActionWait::reserved))
-            .chain(self.held_reservation())
             .chain(self.clipboard_reads.iter().map(|read| read.reserved))
             .chain(self.spawn_waits.iter().map(|wait| wait.reserved))
             .chain(self.captures.iter().map(|capture| capture.reserved))
