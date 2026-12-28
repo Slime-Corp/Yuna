@@ -386,8 +386,8 @@ fn set_selection(
     );
 }
 
-/// A data-control client, `client`, sets its seat's `selection` to `source`, or to none, whatever has the
-/// focus; an inert device's source is cancelled. False, nothing set, when the source was set
+/// A data-control client, `client`, sets its seat's `selection` to `source`, or to none, whatever
+/// has the focus; an inert device's source is cancelled. False, nothing set, when the source was set
 /// before: a protocol error.
 fn set_controlled_selection(
     state: &mut State,

@@ -770,7 +770,8 @@ than the last copy's ([ADR-0219](adr/0219-who-sets-a-selection-the-keyboard-or-a
 selection itself for two kinds of owner: an X11 program of the seat, and an agent through MCP. A
 client's devices, and a source's MIME types, are bounded (`MAX_DEVICES_PER_CLIENT`,
 `MAX_MIME_TYPES_PER_SOURCE`), and a selection replaced many times in a round is told twice, so that
-no program's copies fill another's buffer.
+no program's copies fill another's buffer. The one that copies is told each time, at once: it knows
+its own copy before its next request is answered.
 
 - **Between X11 and Wayland**, both ways
   ([ADR-0091](adr/0091-the-clipboard-between-x11-and-wayland-who-reads-and-its-bounds.md)). The
