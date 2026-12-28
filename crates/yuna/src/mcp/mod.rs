@@ -637,7 +637,9 @@ impl Server {
             self.answer_waits();
         }
         if self.accessibility.has_work() {
-            let outcome = self.accessibility.service(&self.compositor);
+            // A `release` that waits for a drag holds what comes after it.
+            let may_act = self.held_release.is_none();
+            let outcome = self.accessibility.service(&self.compositor, may_act);
             self.take_accessibility(outcome);
         }
         // What the calls changed reaches the compositor's clients now.

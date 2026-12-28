@@ -680,6 +680,16 @@ impl State {
         pointer.frame(self);
     }
 
+    /// The window that takes the pointer at (`x`, `y`) of `output`, in logical units from its
+    /// corner, itself or a popup of it; none where no window does, nor for a menu over no window.
+    pub(crate) fn window_at(&self, output: OutputId, (x, y): (f64, f64)) -> Option<WindowId> {
+        let shown = self.outputs.iter().find(|shown| shown.id == output)?;
+        let location = Point::from((shown.rect.x + x, shown.rect.y + y));
+        let hit = self.hit_test(shown.seat, location, true)?;
+        let root = window_of_surface(&hit.surface)?;
+        self.toplevels.get(&root.id())?.window
+    }
+
     /// Where `seat`'s pointer is, and what is under it.
     pub(crate) fn describe_pointer(&self, seat: SeatId) -> PointerDescription {
         let Some(data) = self.seat(seat) else {
@@ -1088,6 +1098,13 @@ impl State {
             .and_then(|data| data.keymap.as_ref())
             .zip(self.typing_start(seat))
             .ok_or_else(|| Error::Refused(format!("no agent seat {}", seat.0)))?;
+        // Whole, or not at all: Qt takes a commit at once and the keys sent before it later, so that
+        // a text sent in both ways would arrive in another order.
+        let mut probe = KeyPlanner::new(keymap, start, held);
+        let commits = text_field
+            && text.chars().any(|character| {
+                !character.is_control() && probe.chords_for(keysym_of_char(character)).is_none()
+            });
         let mut planner = KeyPlanner::new(keymap, start, held);
         let mut steps: Vec<Typed> = Vec::new();
         for character in text.chars() {
@@ -1103,13 +1120,6 @@ impl State {
                 planner.chords_for(keysym)
             };
             match chords {
-        // Whole, or not at all: Qt takes a commit at once and the keys sent before it later, so that
-        // a text sent in both ways would arrive in another order.
-        let mut probe = KeyPlanner::new(keymap, start, held);
-        let commits = text_field
-            && text.chars().any(|character| {
-                !character.is_control() && probe.chords_for(keysym_of_char(character)).is_none()
-            });
                 Some(chords) => steps.extend(chords.into_iter().map(Typed::Keys)),
                 None if text_field => match steps.last_mut() {
                     Some(Typed::Committed(committed)) => committed.push(character),

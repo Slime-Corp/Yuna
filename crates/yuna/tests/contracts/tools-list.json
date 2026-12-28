@@ -405,7 +405,7 @@
     "annotations": {
       "readOnlyHint": true
     },
-    "description": "Find nodes of the accessibility trees of a seat's programs started with spawn start and accessibility: true, a button by its name for one: each node's window, app (its process id), role and name as AT-SPI gives them, description, states, and rect, its rectangle in its output's logical units from the output's top-left corner, the units pointer takes: click its centre to press it. rect is null when Yuna cannot place the node right, and no_rect then says why (no window, its window not drawn, its toolkit's units unknown): use the keyboard then. Chromium's pages are read with accessibility: true alone, from about a second after the program starts; until then, its note in apps says so. name is a part of the node's name, compared without regard to case; role an AT-SPI role name (button, check box, text, frame, label…); states AT-SPI state names the node must all have (focused, checked, sensitive, showing…). window or pid limit the walk to that program's tree. A walk visits max_nodes nodes at most, 10000 by default, and gives 256 nodes at most, more true past them; each program has 3 s to answer, and one that does not is told so in apps, never holding the others; while it still owes those replies and sends nothing, later calls do not ask it again and tell it not answering. A reply gives apps first, then nodes, and stops before the program or the node that would take it past 1 MiB, more true then, and left_out_apps the programs left out of apps, when some are. With wait_ms, waits up to that long for a node that matches and has a rect, or whose no_rect no later walk changes (an application's root, a node without an area or whose extents its toolkit refused, its window minimised or hidden), walking again as the programs change; then it gives the last whole walk's nodes, timed_out true. A program started without accessibility is not on the bus.",
+    "description": "Find nodes of the accessibility trees of a seat's programs started with spawn start and accessibility: true, a button by its name for one: each node's window, app (its process id), role and name as AT-SPI gives them, description, states, text and value, what a text field and a slider hold (the text's first 1000 characters; null for a node that holds none), and rect, its rectangle in its output's logical units from the output's top-left corner, the units pointer takes; to press it, give pointer its name rather than its place. rect is null when Yuna cannot place the node right, and no_rect then says why (no window, its window not drawn, its toolkit's units unknown): use the keyboard then. Chromium's pages are read with accessibility: true alone, from about a second after the program starts; until then, its note in apps says so. name is a part of the node's name, compared without regard to case; role an AT-SPI role name (button, check box, text, frame, label…); states AT-SPI state names the node must all have (focused, checked, sensitive, showing…). window or pid limit the walk to that program's tree. A walk visits max_nodes nodes at most, 10000 by default, and gives 256 nodes at most, more true past them; each program has 3 s to answer, and one that does not is told so in apps, never holding the others; while it still owes those replies and sends nothing, later calls do not ask it again and tell it not answering. A reply gives apps first, then nodes, and stops before the program or the node that would take it past 1 MiB, more true then, and left_out_apps the programs left out of apps, when some are. With wait_ms, waits up to that long for a node that matches and has a rect, or whose no_rect no later walk changes (an application's root, a node without an area or whose extents its toolkit refused, its window minimised or hidden), walking again as the programs change; then it gives the last whole walk's nodes, timed_out true. A program started without accessibility is not on the bus.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -542,7 +542,7 @@
     "title": "Capture"
   },
   {
-    "description": "Move, press, release, click or scroll a seat's pointer, or read where it is. x and y are logical units from the top-left corner of one of the seat's outputs, its first by default, which are a whole output's capture's pixels at the logical size; with capture, they are pixels of that capture's image, which Yuna maps to its output. press, release, click and scroll move first when x and y are given. A press or a click aimed at a capture is refused once what its image shows there was drawn again: capture again, or, to press where the pointer already is, leave x and y out. A press focuses the window under it. Drag in several calls: press, move, release. A release waits, about 1 s at most, for the program to answer the pointer's last motion, and the calls after it wait too. The result tells where the pointer is, in the output's logical units whatever x and y were given in, the window under it and the position on its surface, and the cursor its client last asked for; and call, this call's number, which the inputs it sent give in frames. It is given once nothing was drawn again for 100 ms, so that changed says what the call changed: windows_opened and windows_closed, whether the focus moved and keyboard_window, the window it is on, and regions, what was drawn again, in the outputs' logical units; anything false says that nothing changed, still false that it was still changing at watch_ms. On a manual clock it is given at once, without changed.",
+    "description": "Move, press, release, click or scroll a seat's pointer, or read where it is. x and y are logical units from the top-left corner of one of the seat's outputs, its first by default, which are a whole output's capture's pixels at the logical size; with capture, they are pixels of that capture's image, which Yuna maps to its output. press, release, click and scroll move first when x and y are given. A press or a click aimed at a capture is refused once what its image shows there was drawn again: capture again, or, to press where the pointer already is, leave x and y out. Instead of x and y, name or role aims at the centre of an element of a program started with accessibility: true: the only one shown that has exactly this name and this role, or, among several, the only one that can take the focus. The call then waits until it is there, enabled for a press or a click, still, and under no other window, wait_ms at most; else it fails, does nothing, and says what was missing or which elements to choose between. The result tells the element. What covers it inside its own window's picture is not known. A press focuses the window under it. Drag in several calls: press, move, release. A release waits, about 1 s at most, for the program to answer the pointer's last motion, and the calls after it wait too. The result tells where the pointer is, in the output's logical units whatever x and y were given in, the window under it and the position on its surface, and the cursor its client last asked for; and call, this call's number, which the inputs it sent give in frames. It is given once nothing was drawn again for 100 ms, so that changed says what the call changed: windows_opened and windows_closed, whether the focus moved and keyboard_window, the window it is on, and regions, what was drawn again, in the outputs' logical units; anything false says that nothing changed, still false that it was still changing at watch_ms. On a manual clock it is given at once, without changed.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -580,19 +580,42 @@
           "description": "scroll: wheel steps, down positive",
           "type": "number"
         },
+        "name": {
+          "description": "an element's whole name, as accessibility gives it, instead of x and y",
+          "minLength": 1,
+          "type": "string"
+        },
         "output": {
           "description": "the output x and y are on",
           "type": "integer"
+        },
+        "pid": {
+          "description": "with name or role: only this process's elements",
+          "type": "integer"
+        },
+        "role": {
+          "description": "an element's AT-SPI role, such as button, with name or alone, instead of x and y",
+          "type": "string"
         },
         "seat": {
           "description": "the seat's handle, from `seat create`",
           "minimum": 2,
           "type": "integer"
         },
+        "wait_ms": {
+          "description": "with name or role: how long to wait for the element to be ready; 5000 by default",
+          "maximum": 50000,
+          "minimum": 1,
+          "type": "integer"
+        },
         "watch_ms": {
           "description": "how long the answer waits at most for what the call changes to be still, 1000 by default; 0 answers at once, without changed",
           "maximum": 50000,
           "minimum": 0,
+          "type": "integer"
+        },
+        "window": {
+          "description": "with name or role: only this window's elements",
           "type": "integer"
         },
         "x": {

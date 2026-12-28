@@ -31,8 +31,8 @@ mod schemas;
 use std::time::Duration;
 
 pub use arguments::{
-    AccessibilityCall, ButtonCall, CaptureCall, ClipboardCall, ClockCall, EventsCall, FramesCall,
-    KeyboardCall, OutputsCall, PointerCall, RestCall, SeatCall, SpawnCall, WindowsCall,
+    AccessibilityCall, CaptureCall, ClipboardCall, ClockCall, ElementAim, EventsCall, FramesCall,
+    KeyboardCall, OutputsCall, PointerCall, RestCall, SeatCall, SpawnCall, Target, WindowsCall,
     WorkspacesCall, advance_length, arguments, clipboard_bytes, first_text_type,
 };
 pub use bounds::{
@@ -56,7 +56,8 @@ pub use schemas::definitions;
 /// ([survey](../../../../../docs/survey.md#agents-and-mcp)).
 pub const MAX_WAIT: Duration = Duration::from_secs(50);
 
-/// How long a `capture` waits at most for its picture to be still, when its call does not say.
+/// How long a `capture` waits at most for its picture to be still, and a `pointer` action for the
+/// element it aims at to be ready, when the call does not say.
 pub const DEFAULT_STILL_WAIT: Duration = Duration::from_secs(5);
 
 /// How many calls may wait at once, `windows`', `events`', `clipboard get`'s, `rest`'s and
@@ -123,7 +124,7 @@ mod tests {
 
     use serde_json::{Map, Value, json};
 
-    use super::arguments::Button;
+    use super::arguments::PointerAct;
     use super::*;
     use crate::OutputMode;
     use crate::colour::{SurfaceColourDescription, SurfaceRole};
@@ -241,29 +242,6 @@ mod tests {
         ));
         assert!(windows.is_ok());
         assert!(matches!(
-            arguments(args(json!({
-                "action": "click", "seat": 2, "button": "right", "x": 1, "y": 2, "output": 3
-            }))),
-            Ok(PointerCall::Click(ButtonCall {
-                button: Button::Right,
-                x: Some(_),
-                ..
-            }))
-        ));
-        assert!(matches!(
-            arguments(args(
-                json!({"action": "scroll", "seat": 2, "dx": 1, "dy": -2})
-            )),
-            Ok(PointerCall::Scroll { .. })
-        ));
-        assert!(matches!(
-            arguments(args(json!({"action": "press", "seat": 2}))),
-            Ok(PointerCall::Press(ButtonCall {
-                button: Button::Left,
-                ..
-            }))
-        ));
-        assert!(matches!(
             arguments(args(json!({"action": "tap", "seat": 2, "keys": "ctrl+t"}))),
             Ok(KeyboardCall::Tap { .. })
         ));
@@ -296,6 +274,63 @@ mod tests {
                 by_ns: None
             })
         ));
+    }
+
+    /// `pointer`'s actions share one struct: each still takes its own fields alone, and a place is a
+    /// point, an element or neither, never both.
+    #[test]
+    fn pointer_reads_a_place_and_refuses_what_its_action_does_not_take() {
+        let read = |value: Value| PointerCall::read(args(value));
+        let (call, target) = read(json!({
+            "action": "click", "seat": 2, "button": "right", "x": 1, "y": 2, "output": 3
+        }))
+        .expect("a click at a point");
+        assert_eq!(call.seat(), 2);
+        assert_eq!(call.act().map(PointerAct::button_code), Some(0x111));
+        let point = Target::Point {
+            x: 1.0,
+            y: 2.0,
+            output: Some(3),
+            capture: None,
+        };
+        assert_eq!(target, point);
+        let (call, target) = read(json!({"action": "press", "seat": 2})).expect("a press");
+        assert_eq!(call.act().map(PointerAct::button_code), Some(0x110));
+        assert_eq!(target, Target::Here);
+        let (call, _) =
+            read(json!({"action": "scroll", "seat": 2, "dx": 1, "dy": -2})).expect("a scroll");
+        assert!(matches!(call, PointerCall::Scroll(act) if act.dy == Some(-2.0)));
+        let (_, target) = read(json!({
+            "action": "move", "seat": 2, "name": "Save", "role": "button", "window": 4,
+            "wait_ms": 300
+        }))
+        .expect("a move to an element");
+        let element = ElementAim {
+            name: Some("Save".to_owned()),
+            role: Some("button".to_owned()),
+            window: Some(4),
+            pid: None,
+            wait_ms: Some(300),
+        };
+        assert_eq!(target, Target::Element(element));
+        for refused in [
+            json!({"action": "get", "seat": 2, "x": 1}),
+            json!({"action": "move", "seat": 2}),
+            json!({"action": "move", "seat": 2, "x": 1}),
+            json!({"action": "move", "seat": 2, "x": 1, "y": 1, "button": "left"}),
+            json!({"action": "scroll", "seat": 2, "button": "left"}),
+            json!({"action": "click", "seat": 2, "dx": 1}),
+            json!({"action": "click", "seat": 2, "output": 1}),
+            json!({"action": "click", "seat": 2, "name": "Save", "x": 1, "y": 1}),
+            json!({"action": "click", "seat": 2, "role": "button", "capture": 1}),
+            json!({"action": "click", "seat": 2, "window": 1}),
+            json!({"action": "click", "seat": 2, "wait_ms": 1}),
+            json!({"action": "click", "seat": 2, "labels": "Save"}),
+            json!({"action": "stop", "seat": 2}),
+            json!({"action": "click", "name": "Save"}),
+        ] {
+            assert!(read(refused.clone()).is_err(), "{refused} was read");
+        }
     }
 
     /// `clock` is read through one struct for its two actions: each still takes its own fields

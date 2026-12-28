@@ -11,6 +11,7 @@
 //! - `session.rs`: Yuna's answers, on the session bus, as `org.a11y.Bus`: accessibility is on,
 //!   and where the accessibility bus is. AccessKit turns on only once it is told so.
 //! - `reader.rs`: a walk of the applications' trees for one call.
+//! - `aiming.rs`: a `pointer` action that waits for the element it aims at, on the same walks.
 //! - `flights.rs`: the walks' calls waiting on the accessibility bus, and what an application that
 //!   does not answer owes.
 //! - `names.rs`: AT-SPI's names of roles and states.
@@ -75,6 +76,7 @@
 //! `notifications/cancelled`. At rest, once every call is answered, nothing runs: no timer, no
 //! poll, in Yuna or in either daemon.
 
+mod aiming;
 mod bus;
 mod flights;
 mod names;
@@ -97,10 +99,12 @@ use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::process::{Pid, WaitStatus};
 use serde_json::{Value, json};
 use yuna_process::{End, kill, reap};
-use yuna_types::{OutputId, SeatId, WindowId};
+use yuna_types::{OutputId, Rect, SeatId, WindowId};
 
 use super::asker::Asker;
-use super::tools::{AccessibilityCall, MAX_WAIT, TextBudget, ToolResult, text_block_cost};
+use super::tools::{
+    AccessibilityCall, MAX_WAIT, PointerCall, TextBudget, ToolResult, text_block_cost,
+};
 use crate::compositor::{Compositor, OutputDescription, WindowDescription, WindowFrame};
 use crate::dbus::{
     BUS_INTERFACE, BUS_NAME, BUS_PATH, Body, Connection, Kind, Message, unix_address,
@@ -108,11 +112,13 @@ use crate::dbus::{
 use crate::events::cut;
 use crate::rest::{Source, Wake, insert_source};
 use crate::state::State;
+use aiming::Aiming;
 use bus::{BusFiles, BusKind, START_LIMIT};
 use flights::Flights;
 use reader::{AppWalk, Filter, Query, Room, Walk};
 use registry::{ACCESSIBLE, Registry};
 
+pub(super) use aiming::ReadyElement;
 pub(super) use bus::DAEMON;
 
 /// The most nodes a call visits, all applications together, and its default.
@@ -361,6 +367,19 @@ pub(super) struct Outcome {
     pub ended: Vec<(SeatId, String)>,
     /// The calls answered.
     pub answers: Vec<Answer>,
+    /// The `pointer` action whose element is ready: one a round at most.
+    pub aimed: Option<Aimed>,
+}
+
+/// A `pointer` action whose element is ready, to be done now: its request, the bytes it reserved
+/// for its answer's line, and where.
+#[derive(Debug)]
+pub(super) struct Aimed {
+    pub asker: Asker,
+    pub reserved: usize,
+    pub seat: SeatId,
+    pub action: PointerCall,
+    pub element: ReadyElement,
 }
 
 /// A call of `accessibility` answered: its request, the revision it speaks, the bytes it
@@ -372,7 +391,7 @@ pub(super) struct Answer {
     pub result: ToolResult,
 }
 
-/// A call of `accessibility` until it is answered.
+/// A call of `accessibility`, or an action of `pointer` aimed at an element, until it is answered.
 #[derive(Debug)]
 struct TreeCall {
     key: u64,
@@ -383,6 +402,8 @@ struct TreeCall {
     window: Option<WindowId>,
     pid: Option<i32>,
     filter: Filter,
+    /// The action to do on the element found; none for a call that reads the trees.
+    aiming: Option<Aiming>,
     max_nodes: usize,
     /// When a wait ends; none without one.
     wait_until: Option<Instant>,
@@ -399,6 +420,13 @@ struct TreeCall {
     /// generation. Either moving says a tree may have changed.
     seen: (u64, u64),
     timer: Option<(RegistrationToken, Instant)>,
+}
+
+impl TreeCall {
+    /// Whether its next walk is due as soon as may be, to confirm what the last found.
+    fn to_confirm(&self) -> bool {
+        self.aiming.as_ref().is_some_and(Aiming::to_confirm)
+    }
 }
 
 /// A call's walk under way: its serial, which its calls carry, so that a late reply of an earlier
@@ -689,6 +717,32 @@ impl Accessibility {
         .map_err(|error| error.error.to_string())
     }
 
+    /// Starts `action` of `pointer`, once the one element that `call` describes, its name exactly
+    /// the one given, is ready (`aiming.rs`): a failure now, or none while it waits. `reserved` is
+    /// what it reserved for its answer.
+    pub(super) fn aim(
+        &mut self,
+        asker: &Asker,
+        reserved: usize,
+        call: AccessibilityCall,
+        action: PointerCall,
+        compositor: &Compositor,
+    ) -> Option<ToolResult> {
+        let seat = SeatId(call.seat);
+        // A bus starts with a program: none would come while the action waits.
+        if !self.buses.accessibility.contains_key(&seat) {
+            return Some(ToolResult::failed(no_bus_message(seat, false)));
+        }
+        if call.wait_ms == 0 {
+            return Some(ToolResult::failed(format!(
+                "wait_ms is from 1 to {} for an element, which is looked at twice at least",
+                MAX_WAIT.as_millis()
+            )));
+        }
+        let aiming = Aiming::new(action, call.name.clone());
+        self.start_call(asker, reserved, call, Some(aiming), compositor)
+    }
+
     /// Starts a call of `accessibility`, which reserved `reserved` bytes for its answer: a
     /// failure now, or none while it walks or waits.
     pub(super) fn call(
@@ -696,6 +750,18 @@ impl Accessibility {
         asker: &Asker,
         reserved: usize,
         call: AccessibilityCall,
+        compositor: &Compositor,
+    ) -> Option<ToolResult> {
+        self.start_call(asker, reserved, call, None, compositor)
+    }
+
+    /// Starts `call`, whose nodes are told, or, with `aiming`, acted on.
+    fn start_call(
+        &mut self,
+        asker: &Asker,
+        reserved: usize,
+        call: AccessibilityCall,
+        aiming: Option<Aiming>,
         compositor: &Compositor,
     ) -> Option<ToolResult> {
         let seat = SeatId(call.seat);
@@ -792,6 +858,7 @@ impl Accessibility {
                 role: call.role,
                 states: call.states,
             },
+            aiming,
             max_nodes,
             wait_until: (!wait.is_zero()).then(|| Instant::now() + wait),
             walk: None,
@@ -906,8 +973,9 @@ impl Accessibility {
         }
     }
 
-    /// Serves what came: each bus noted, then each call, against `compositor`'s windows.
-    pub(super) fn service(&mut self, compositor: &Compositor) -> Outcome {
+    /// Serves what came: each bus noted, then each call, against `compositor`'s windows. An action
+    /// whose element is ready is given to be done only when the server `may_act`.
+    pub(super) fn service(&mut self, compositor: &Compositor, may_act: bool) -> Outcome {
         let mut outcome = Outcome::default();
         let notes = std::mem::take(&mut *self.notes.borrow_mut());
         // A timer that came has dropped itself.
@@ -944,7 +1012,7 @@ impl Accessibility {
             self.service_bus(seat, kind, &mut outcome);
         }
         if !self.calls.is_empty() {
-            self.advance_calls(compositor, &mut outcome);
+            self.advance_calls(compositor, may_act, &mut outcome);
             let seats: Vec<SeatId> = self.buses.accessibility.keys().copied().collect();
             for seat in seats {
                 self.send_walks(seat);
@@ -1366,7 +1434,7 @@ impl Accessibility {
 
     /// Moves each call on: its walk started, ended at its deadline, or ended and answered or
     /// followed by a wait; a wait ended.
-    fn advance_calls(&mut self, compositor: &Compositor, outcome: &mut Outcome) {
+    fn advance_calls(&mut self, compositor: &Compositor, may_act: bool, outcome: &mut Outcome) {
         let now = Instant::now();
         let mut windows: Option<(Vec<WindowDescription>, Vec<OutputDescription>)> = None;
         let mut index = 0;
@@ -1401,22 +1469,47 @@ impl Accessibility {
                     let frames = compositor.window_frames(seat);
                     // An arrangement waits for an output, with none: it shows nothing then.
                     let arranging = compositor.arrangement_pending() && !outputs.is_empty();
-                    let found = call_result(call, &walk, described, outputs, &frames, arranging);
-                    if found.matched || call.wait_until.is_none() {
-                        Some(ToolResult::done(found.value))
-                    } else if wait_over {
-                        // A walk the wait's end cut holds part of a tree: the last whole walk's
-                        // answer, when there was one, says more.
+                    if call.aiming.is_some() {
+                        let matches =
+                            matches_of(call, &walk, described, outputs, &frames, arranging);
                         let cut = walk.apps.iter().any(|app| app.waited_out);
-                        let mut value = match call.last_found.take() {
-                            Some(last) if cut => last,
-                            _ => found.value,
+                        let ready = match &mut call.aiming {
+                            // The wait's end cut it: what the last whole walk lacked is told.
+                            Some(aiming) if !cut => {
+                                aiming.look(&walk, &matches, outputs, |output, at| {
+                                    compositor.window_at(output, at)
+                                })
+                            }
+                            _ => None,
                         };
-                        value["timed_out"] = json!(true);
-                        Some(ToolResult::done(value))
+                        // Ready, and not to be done yet: found so again by the next walks.
+                        if let Some(element) = ready
+                            && may_act
+                            && outcome.aimed.is_none()
+                        {
+                            self.act(index, element, outcome);
+                            continue;
+                        }
+                        wait_over.then(|| not_ready(call)).flatten()
                     } else {
-                        call.last_found = Some(found.value);
-                        None
+                        let found =
+                            call_result(call, &walk, described, outputs, &frames, arranging);
+                        if found.matched || call.wait_until.is_none() {
+                            Some(ToolResult::done(found.value))
+                        } else if wait_over {
+                            // A walk the wait's end cut holds part of a tree: the last whole walk's
+                            // answer, when there was one, says more.
+                            let cut = walk.apps.iter().any(|app| app.waited_out);
+                            let mut value = match call.last_found.take() {
+                                Some(last) if cut => last,
+                                _ => found.value,
+                            };
+                            value["timed_out"] = json!(true);
+                            Some(ToolResult::done(value))
+                        } else {
+                            call.last_found = Some(found.value);
+                            None
+                        }
                     }
                 } else {
                     None
@@ -1425,12 +1518,12 @@ impl Accessibility {
                 wait_over.then(|| ToolResult::failed(no_bus_message(seat, has_bus)))
             } else if wait_over && call.last_end.is_some() {
                 let registry = &self.buses.accessibility[&seat].registry;
-                Some(timed_out_result(call, registry))
+                not_ready(call).or_else(|| Some(timed_out_result(call, registry)))
             } else {
                 let due = match call.last_end {
                     None => true,
                     Some(ended) => {
-                        let changed = call.seen != (commits, generation);
+                        let changed = call.seen != (commits, generation) || call.to_confirm();
                         (changed && now >= ended + REWALK_AFTER) || now >= ended + REWALK_INTERVAL
                     }
                 };
@@ -1476,12 +1569,29 @@ impl Accessibility {
                     });
                 }
                 None => {
-                    let changed = self.calls[index].seen != (commits, generation);
+                    let call = &self.calls[index];
+                    let changed = call.seen != (commits, generation) || call.to_confirm();
                     self.arm_timer(index, now, changed);
                     index += 1;
                 }
             }
         }
+    }
+
+    /// Takes call `index`, whose `element` is ready, out of those that wait, for its action to be
+    /// done.
+    fn act(&mut self, index: usize, element: ReadyElement, outcome: &mut Outcome) {
+        let call = self.calls.remove(index);
+        if let Some((token, _)) = call.timer {
+            self.handle.remove(token);
+        }
+        outcome.aimed = call.aiming.map(|aiming| Aimed {
+            asker: call.asker,
+            reserved: call.reserved,
+            seat: call.seat,
+            action: aiming.action,
+            element,
+        });
     }
 
     /// Arms call `index`'s one timer at the next time it has to act: its walk's deadline while
@@ -1716,39 +1826,14 @@ fn call_result(
     frames: &[WindowFrame],
     arranging: bool,
 ) -> Found {
-    let seat_windows: Vec<&WindowDescription> = windows
-        .iter()
-        .filter(|window| window.seat == call.seat)
-        .collect();
-    let windows_of = |pid: Option<i32>| -> Vec<&WindowDescription> {
-        seat_windows
-            .iter()
-            .copied()
-            .filter(|window| pid.is_some() && window.pid == pid)
-            .collect()
-    };
     let describe_app = |app: &AppWalk| {
-        let status = if let Some(failure) = &app.failed {
-            format!("failed: {failure}")
-        } else if let Some(owed) = app.not_answering {
-            not_answering_status(owed)
-        } else if app.timed_out {
-            format!("no answer within {} s", APP_DEADLINE.as_secs())
-        } else if app.waited_out || !app.is_done() {
-            // Not done when its result is made: only the wait's end cuts a walk so.
-            "cut at the wait's end".to_owned()
-        } else if app.cut {
-            "cut at max_nodes".to_owned()
-        } else {
-            "complete".to_owned()
-        };
         let mut described = json!({
             "pid": app.app.pid,
             "name": app.nodes.first().and_then(|root| root.name.as_deref()).map(clipped),
             "toolkit": app.toolkit,
-            "windows": windows_of(app.app.pid).iter().map(|window| window.id.0).collect::<Vec<u64>>(),
+            "windows": windows_of(call.seat, app.app.pid, windows).iter().map(|window| window.id.0).collect::<Vec<u64>>(),
             "nodes_visited": app.nodes.len(),
-            "status": status,
+            "status": app_status(app),
         });
         if let Some(note) = wake_note(app) {
             described["note"] = json!(note);
@@ -1765,52 +1850,12 @@ fn call_result(
     let mut nodes = Vec::new();
     let mut matched = false;
     let mut nodes_cut = false;
-    for (app_index, node_index) in walk.matches() {
-        let app = &walk.apps[app_index];
-        let node = &app.nodes[node_index];
-        let candidates = windows_of(app.app.pid);
-        let found_window = match candidates.as_slice() {
-            [only] => Ok(*only),
-            [] => Err(NoRect::Passing(NO_WINDOW.to_owned())),
-            several => {
-                // A window without a title is one whose node has no name; a title several
-                // windows share names none of them. Cut as a description cuts its title.
-                let name = walk
-                    .window_node(app_index, node_index)
-                    .and_then(|window_node| window_node.name.as_deref())
-                    .unwrap_or_default();
-                let title = cut(name);
-                let titled: Vec<&WindowDescription> = several
-                    .iter()
-                    .copied()
-                    .filter(|window| window.title.as_deref().unwrap_or_default() == title)
-                    .collect();
-                match titled.as_slice() {
-                    [only] => Ok(*only),
-                    _ => Err(NoRect::Passing(format!(
-                        "no window: its program has {} windows on the seat, and not one alone is \
-                         titled as its window's node is named",
-                        several.len()
-                    ))),
-                }
-            }
-        };
-        let window = found_window.as_ref().ok().copied();
-        if call.window.is_some() && window.map(|window| window.id) != call.window {
-            continue;
-        }
-        let rect = if node.depth == 0 {
-            Err(NoRect::Lasting(APPLICATION_ROOT.to_owned()))
-        } else {
-            found_window.and_then(|window| {
-                let place = Place {
-                    outputs,
-                    frames,
-                    arranging,
-                };
-                window_rect(walk, (app_index, node_index), window, &place)
-            })
-        };
+    for found in matches_of(call, walk, windows, outputs, frames, arranging) {
+        let Match {
+            app, window, rect, ..
+        } = found;
+        let app = &walk.apps[app];
+        let node = &app.nodes[found.node];
         matched |= !matches!(rect, Err(NoRect::Passing(_)));
         // Past the cut, the matches are still weighed for `matched`, and not given.
         if nodes_cut {
@@ -1822,12 +1867,14 @@ fn call_result(
             "role": node.role.map(names::role_name),
             "name": node.name.as_deref().map(clipped),
             "description": node.description.as_deref().map(clipped),
+            "text": node.text,
+            "value": node.value,
             "states": node.states.as_deref().map(names::state_names).unwrap_or_default(),
-            "rect": rect.as_ref().ok(),
+            "rect": rect.as_ref().ok().map(rect_json),
             "output": window.and_then(|window| window.output).map(|output: OutputId| output.0),
         });
-        if let Err(NoRect::Lasting(why) | NoRect::Passing(why)) = rect {
-            described["no_rect"] = json!(why);
+        if let Err(why) = &rect {
+            described["no_rect"] = json!(no_rect_reason(why));
         }
         let comma = usize::from(!nodes.is_empty());
         if !budget.take(text_block_cost(&described) + comma) {
@@ -1842,6 +1889,130 @@ fn call_result(
         value["left_out_apps"] = json!(left_out_apps);
     }
     Found { value, matched }
+}
+
+/// A node that matches a call: its application and itself, by index in the walk, its window, and its
+/// rectangle on its window's output, in the output's logical units from its corner.
+#[derive(Debug)]
+struct Match<'a> {
+    app: usize,
+    node: usize,
+    window: Option<&'a WindowDescription>,
+    rect: Result<Rect, NoRect>,
+}
+
+/// The nodes of `walk` that match `call`, those of its window alone when it names one, each with its
+/// window and its rectangle; `arranging` as [`call_result`] takes it.
+fn matches_of<'a>(
+    call: &TreeCall,
+    walk: &Walk,
+    windows: &'a [WindowDescription],
+    outputs: &[OutputDescription],
+    frames: &[WindowFrame],
+    arranging: bool,
+) -> Vec<Match<'a>> {
+    let place = Place {
+        outputs,
+        frames,
+        arranging,
+    };
+    let mut matches = Vec::new();
+    for (app, node) in walk.matches() {
+        let candidates = windows_of(call.seat, walk.apps[app].app.pid, windows);
+        let found_window = window_of_node(walk, (app, node), &candidates);
+        let window = found_window.as_ref().ok().copied();
+        if call.window.is_some() && window.map(|window| window.id) != call.window {
+            continue;
+        }
+        let rect = if walk.apps[app].nodes[node].depth == 0 {
+            Err(NoRect::Lasting(APPLICATION_ROOT.to_owned()))
+        } else {
+            found_window.and_then(|window| window_rect(walk, (app, node), window, &place))
+        };
+        matches.push(Match {
+            app,
+            node,
+            window,
+            rect,
+        });
+    }
+    matches
+}
+
+/// The windows of `seat` among `windows` whose process is `pid`; none when it is not known.
+fn windows_of(
+    seat: SeatId,
+    pid: Option<i32>,
+    windows: &[WindowDescription],
+) -> Vec<&WindowDescription> {
+    windows
+        .iter()
+        .filter(|window| window.seat == seat && pid.is_some() && window.pid == pid)
+        .collect()
+}
+
+/// The window of node `(application, node)` of `walk`, among `candidates`, its program's on the
+/// seat: the only one, or the only one titled as the node's window node is named.
+fn window_of_node<'a>(
+    walk: &Walk,
+    (app, node): (usize, usize),
+    candidates: &[&'a WindowDescription],
+) -> Result<&'a WindowDescription, NoRect> {
+    match candidates {
+        [only] => Ok(*only),
+        [] => Err(NoRect::Passing(NO_WINDOW.to_owned())),
+        several => {
+            // A window without a title is one whose node has no name; a title several windows
+            // share names none of them. Cut as a description cuts its title.
+            let name = walk
+                .window_node(app, node)
+                .and_then(|window_node| window_node.name.as_deref())
+                .unwrap_or_default();
+            let title = cut(name);
+            let titled: Vec<&WindowDescription> = several
+                .iter()
+                .copied()
+                .filter(|window| window.title.as_deref().unwrap_or_default() == title)
+                .collect();
+            match titled.as_slice() {
+                [only] => Ok(*only),
+                _ => Err(NoRect::Passing(format!(
+                    "no window: its program has {} windows on the seat, and not one alone is \
+                     titled as its window's node is named",
+                    several.len()
+                ))),
+            }
+        }
+    }
+}
+
+/// How the walk of `app` went, as the agent is told it.
+fn app_status(app: &AppWalk) -> String {
+    if let Some(failure) = &app.failed {
+        format!("failed: {failure}")
+    } else if let Some(owed) = app.not_answering {
+        not_answering_status(owed)
+    } else if app.timed_out {
+        format!("no answer within {} s", APP_DEADLINE.as_secs())
+    } else if app.waited_out || !app.is_done() {
+        // Not done when its result is made: only the wait's end cuts a walk so.
+        "cut at the wait's end".to_owned()
+    } else if app.cut {
+        "cut at max_nodes".to_owned()
+    } else {
+        "complete".to_owned()
+    }
+}
+
+/// A node's rectangle as the agent is told it.
+fn rect_json(rect: &Rect) -> Value {
+    json!({ "x": rect.x, "y": rect.y, "width": rect.w, "height": rect.h })
+}
+
+/// Why a node has no rectangle, as the agent is told it.
+fn no_rect_reason(why: &NoRect) -> &str {
+    let (NoRect::Lasting(why) | NoRect::Passing(why)) = why;
+    why
 }
 
 /// Why a node has no rectangle, as the agent is told it in `no_rect`, and whether a later walk
@@ -1917,7 +2088,7 @@ fn window_rect(
     (app, node): (usize, usize),
     window: &WindowDescription,
     place: &Place<'_>,
-) -> Result<Value, NoRect> {
+) -> Result<Rect, NoRect> {
     let output = place
         .outputs
         .iter()
@@ -1957,12 +2128,12 @@ fn window_rect(
     let units = placement::window_units(window_node, frame).map_err(NoRect::Passing)?;
     let documents = document_scales(nodes, node, frame.client_scale).map_err(NoRect::Passing)?;
     let placed = placement::place(extents, documents, units);
-    Ok(json!({
-        "x": drawn.x - output.rect.x + placed.x,
-        "y": drawn.y - output.rect.y + placed.y,
-        "width": placed.width,
-        "height": placed.height,
-    }))
+    Ok(Rect {
+        x: drawn.x - output.rect.x + placed.x,
+        y: drawn.y - output.rect.y + placed.y,
+        w: placed.width,
+        h: placed.height,
+    })
 }
 
 /// The scale of the web documents node `node` of `nodes` is in, itself included, against the
@@ -1988,6 +2159,13 @@ fn not_answering_status(owed: usize) -> String {
         "not answering: {owed} calls of an earlier walk still wait for its reply, so it was not \
          asked again; it is walked once it answers"
     )
+}
+
+/// What an action whose wait ended before its element was ready is told; none for a call that reads
+/// the trees.
+fn not_ready(call: &TreeCall) -> Option<ToolResult> {
+    let aiming = call.aiming.as_ref()?;
+    Some(ToolResult::failed(aiming.failure()))
 }
 
 /// What a call whose wait ended between two walks answers: its plain failure when the process it

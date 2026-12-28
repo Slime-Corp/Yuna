@@ -3,11 +3,12 @@
 //! A walk starts at each application's root and asks, of every node, its children
 //! (`GetChildren`, since `Cache.GetItems` is empty in Qt and partial in GTK 4), its role
 //! (`GetRole`) and its name (the `Name` property). A node whose role and name pass the call's
-//! filter is a candidate: its states (`GetState`), its description and its extents in window
-//! coordinates (`Component.GetExtents(1)`) are asked then. A window's own node, a child of the
-//! root, a web document and the node that holds it have their extents asked too: they give the
-//! units the window's nodes are counted in (`placement.rs`). Each application's root is also
-//! asked its toolkit's name.
+//! filter is a candidate: its states (`GetState`), its description, its extents in window
+//! coordinates (`Component.GetExtents(1)`) and its interfaces (`GetInterfaces`) are asked then, and,
+//! of one that has them, its text (`Text.GetText`, once its length is known) and its value
+//! (`Value.CurrentValue`). A window's own node, a child of the root, a web document and the node
+//! that holds it have their extents asked too: they give the units the window's nodes are counted in
+//! (`placement.rs`). Each application's root is also asked its toolkit's name.
 //!
 //! The walk only makes calls and takes their replies: its owner sends them, at most
 //! [`IN_FLIGHT_PER_APP`] in flight for one application, fewer when the application's room is
@@ -17,7 +18,7 @@
 //! node's path seen once per application, so that a tree that loops is walked once; a child on
 //! another connection, an application embedded in this one, is left to its own walk. What a
 //! walk keeps of each reply is bounded as it arrives, whatever the application sends, up to the
-//! bus's 4 MiB a message: a name, a description and a toolkit's name are cut at
+//! bus's 4 MiB a message: a name, a description, a text and a toolkit's name are cut at
 //! [`MAX_TEXT`](super::MAX_TEXT) characters, as they are given; a child whose path passes
 //! [`MAX_OBJECT_PATH`] is left out; a node's states are [`STATE_WORDS`] words.
 
@@ -25,8 +26,10 @@ use std::collections::{HashSet, VecDeque};
 
 use zbus::wire::{OwnedObjectPath, OwnedVariant, Variant};
 
-use super::registry::{ACCESSIBLE, APPLICATION, App, COMPONENT, NULL_PATH, PROPERTIES};
-use super::{clipped, names};
+use super::registry::{
+    ACCESSIBLE, APPLICATION, App, COMPONENT, NULL_PATH, PROPERTIES, TEXT, VALUE,
+};
+use super::{MAX_TEXT, clipped, names};
 use crate::dbus::{BUS_NAME, Body, Kind, Message};
 
 /// How many of one application's calls may wait for their replies at once, in flight and stuck
@@ -72,6 +75,13 @@ pub(super) enum Query {
     Description,
     States,
     Extents,
+    /// The interfaces it has, which say whether it holds a text or a value.
+    Interfaces,
+    /// How many characters its text has.
+    TextLength,
+    /// Its text's first characters, this many.
+    Text(i32),
+    Value,
     /// The application's toolkit, asked of its root.
     Toolkit,
 }
@@ -121,6 +131,10 @@ pub(super) struct Node {
     pub name: Option<String>,
     pub description: Option<String>,
     pub states: Option<Vec<u32>>,
+    /// The text it holds, a field's say; none for a node that holds none.
+    pub text: Option<String>,
+    /// The value it holds, a slider's say; none for a node that holds none.
+    pub value: Option<f64>,
     /// `(x, y, width, height)`, in its window's coordinates.
     pub extents: Option<(i32, i32, i32, i32)>,
     /// Why its toolkit gave no extents when asked: its error, or a reply of another shape, cut.
@@ -363,6 +377,39 @@ impl Walk {
                         words
                     })
             }
+            Query::Interfaces => {
+                let interfaces = reply
+                    .and_then(|reply| reply.body::<Vec<String>>("as").ok())
+                    .unwrap_or_default();
+                let has = |wanted: &str| interfaces.iter().any(|interface| interface == wanted);
+                let queue = &mut self.apps[app].queue;
+                if has(TEXT) {
+                    queue.push_back((node, Query::TextLength));
+                }
+                if has(VALUE) {
+                    queue.push_back((node, Query::Value));
+                }
+            }
+            Query::TextLength => match reply.and_then(property) {
+                Some(Variant::I32(0)) => self.apps[app].nodes[node].text = Some(String::new()),
+                // One more than is given, so that a text cut is seen to be.
+                Some(Variant::I32(length)) if length > 0 => {
+                    let asked = length.min(MAX_TEXT as i32 + 1);
+                    self.apps[app].queue.push_back((node, Query::Text(asked)));
+                }
+                _ => {}
+            },
+            Query::Text(_) => {
+                self.apps[app].nodes[node].text = reply
+                    .and_then(|reply| reply.body::<String>("s").ok())
+                    .map(|text| clipped(&text))
+            }
+            Query::Value => {
+                self.apps[app].nodes[node].value = match reply.and_then(property) {
+                    Some(Variant::F64(value)) => Some(value),
+                    _ => None,
+                }
+            }
             Query::Extents => {}
         }
         if matches!(query, Query::Children | Query::Role | Query::Name) {
@@ -422,6 +469,7 @@ impl Walk {
         if entry.candidate {
             app_walk.queue.push_back((node, Query::States));
             app_walk.queue.push_back((node, Query::Description));
+            app_walk.queue.push_back((node, Query::Interfaces));
         }
         // A window's node places its nodes; a web document and the node that holds it give the
         // document's units (`placement.rs`).
@@ -526,6 +574,19 @@ fn call_message(bus_name: &str, path: &str, query: Query) -> Option<Message> {
             "GetState",
             Body::empty(),
         )),
+        Query::Interfaces => Some(Message::method_call(
+            bus_name,
+            path,
+            ACCESSIBLE,
+            "GetInterfaces",
+            Body::empty(),
+        )),
+        Query::Text(length) => {
+            let body = Body::new("ii", &(0_i32, length)).ok()?;
+            Some(Message::method_call(bus_name, path, TEXT, "GetText", body))
+        }
+        Query::TextLength => property(TEXT, "CharacterCount"),
+        Query::Value => property(VALUE, "CurrentValue"),
         Query::Name => property(ACCESSIBLE, "Name"),
         Query::Description => property(ACCESSIBLE, "Description"),
         Query::Toolkit => property(APPLICATION, "ToolkitName"),
@@ -545,11 +606,15 @@ fn call_message(bus_name: &str, path: &str, query: Query) -> Option<Message> {
 /// A property's text, from a `Properties.Get` reply: a variant holding a string, cut as a walk
 /// gives it ([`clipped`]), so that a walk never keeps more of it.
 fn text_property(reply: &Message) -> Option<String> {
-    let value = reply.body::<OwnedVariant>("v").ok()?;
-    match &*value {
+    match property(reply)? {
         Variant::Str(text) => Some(clipped(text.as_str())),
         _ => None,
     }
+}
+
+/// A property, from a `Properties.Get` reply.
+fn property(reply: &Message) -> Option<Variant<'static>> {
+    Some(reply.body::<OwnedVariant>("v").ok()?.into())
 }
 
 #[cfg(test)]

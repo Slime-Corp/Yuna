@@ -40,6 +40,7 @@ fn tree_call(key: u64) -> TreeCall {
         window: None,
         pid: None,
         filter: Filter::default(),
+        aiming: None,
         max_nodes: MAX_NODES,
         wait_until: None,
         walk: None,
@@ -51,7 +52,7 @@ fn tree_call(key: u64) -> TreeCall {
 }
 
 /// An application embedded, its process known.
-fn app() -> registry::App {
+pub(super) fn app() -> registry::App {
     registry::App {
         bus_name: ":1.4".to_owned(),
         root: "/root".to_owned(),
@@ -516,7 +517,7 @@ impl Bus {
             .dispatch(Some(Duration::from_millis(10)))
             .expect("a round");
         if self.accessibility.has_work() {
-            let outcome = self.accessibility.service(&self.compositor);
+            let outcome = self.accessibility.service(&self.compositor, true);
             self.ended.extend(outcome.ended);
             self.answers.extend(
                 outcome
@@ -1526,7 +1527,7 @@ fn chromium_walk() -> Walk {
 
 /// Its one window, tiled on output 1 of seat 2, at x 1920: 616 × 688 drawn at (1936, 16), a
 /// 10-unit border around it in its surface.
-fn chromiums_window() -> (
+pub(super) fn chromiums_window() -> (
     Vec<WindowDescription>,
     Vec<OutputDescription>,
     Vec<WindowFrame>,

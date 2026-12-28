@@ -20,7 +20,7 @@ fn app() -> App {
     }
 }
 
-/// An application's tree, by path: children, role, name, states, extents.
+/// An application's tree, by path: children, role, name, states, extents, text and value.
 #[derive(Clone)]
 struct Fake {
     children: Vec<(&'static str, &'static str)>,
@@ -31,6 +31,8 @@ struct Fake {
     toolkit: &'static str,
     states: Vec<u32>,
     extents: Option<(i32, i32, i32, i32)>,
+    text: Option<&'static str>,
+    value: Option<f64>,
 }
 
 fn fake(children: &[(&'static str, &'static str)], role: u32, name: &'static str) -> Fake {
@@ -42,6 +44,8 @@ fn fake(children: &[(&'static str, &'static str)], role: u32, name: &'static str
         toolkit: "GTK",
         states: vec![1 << 25, 0],
         extents: None,
+        text: None,
+        value: None,
     }
 }
 
@@ -68,8 +72,34 @@ fn answer(tree: &HashMap<&str, Fake>, call: &Message) -> Message {
         }
         (Some(ACCESSIBLE), Some("GetRole")) => Body::new("u", &node.role),
         (Some(ACCESSIBLE), Some("GetState")) => Body::new("au", &node.states),
+        (Some(ACCESSIBLE), Some("GetInterfaces")) => {
+            let mut interfaces = vec![ACCESSIBLE, COMPONENT];
+            interfaces.extend(node.text.map(|_| TEXT));
+            interfaces.extend(node.value.map(|_| VALUE));
+            Body::new("as", &interfaces)
+        }
+        (Some(TEXT), Some("GetText")) => {
+            let (from, to): (i32, i32) = call.body("ii").unwrap();
+            let text = node.text.unwrap_or_default().chars();
+            let part: String = text
+                .skip(from as usize)
+                .take((to - from) as usize)
+                .collect();
+            Body::new("s", &part)
+        }
         (Some(PROPERTIES), Some("Get")) => {
             let (_, property): (String, String) = call.body("ss").unwrap();
+            let number = match property.as_str() {
+                "CharacterCount" => node
+                    .text
+                    .map(|text| Variant::from(text.chars().count() as i32)),
+                "CurrentValue" => node.value.map(Variant::from),
+                _ => None,
+            };
+            if let Some(number) = number {
+                let reply = Message::method_return(&call, Body::new("v", &number).unwrap());
+                return Message::decode(&reply.encode(9).unwrap()).unwrap();
+            }
             let text = match property.as_str() {
                 "Name" => node.name,
                 "Description" => node.description,
@@ -170,6 +200,42 @@ fn a_walk_finds_a_button_by_name_and_its_windows_extents() {
     let mut walk = Walk::new(vec![(app(), Room::Open)], filter, 100);
     run(&mut walk, &tree);
     assert!(walk.matches().is_empty());
+}
+
+/// A node that holds a text or a value has them read, an empty text and 0 told apart from none; a
+/// long text is cut as a name is, and only its first characters are asked for. A node that holds
+/// neither is not asked them.
+#[test]
+fn a_walk_reads_the_text_and_the_value_of_the_nodes_that_hold_one() {
+    let long: &'static str = Box::leak("é".repeat(5 * MAX_TEXT).into_boxed_str());
+    let texts = [Some("Zoé 🦀"), Some(""), Some(long), None, None];
+    let values = [None, None, None, Some(0.0), Some(62.5)];
+    let paths = ["/n0", "/n1", "/n2", "/n3", "/n4"];
+    let mut tree = HashMap::new();
+    tree.insert("/root", fake(&paths.map(|path| (BUS, path)), 75, "demo"));
+    for ((path, text), value) in paths.into_iter().zip(texts).zip(values) {
+        let mut node = fake(&[], 79, "field");
+        (node.text, node.value) = (text, value);
+        tree.insert(path, node);
+    }
+    let filter = Filter {
+        name: Some("field".to_owned()),
+        ..Filter::default()
+    };
+    let mut walk = Walk::new(vec![(app(), Room::Open)], filter, 100);
+    run(&mut walk, &tree);
+    assert!(walk.is_done());
+    let nodes = &walk.apps[0].nodes[1..];
+    let cut = format!("{}…", "é".repeat(MAX_TEXT));
+    let read: Vec<Option<&str>> = nodes.iter().map(|node| node.text.as_deref()).collect();
+    assert_eq!(
+        read,
+        [Some("Zoé 🦀"), Some(""), Some(cut.as_str()), None, None]
+    );
+    let read: Vec<Option<f64>> = nodes.iter().map(|node| node.value).collect();
+    assert_eq!(read, values);
+    // The root is no candidate: it is asked neither.
+    assert_eq!(walk.apps[0].nodes[0].text, None);
 }
 
 /// A tree that loops is walked once; a child on another connection, an application embedded in

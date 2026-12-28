@@ -94,10 +94,24 @@ impl Watching {
 }
 
 /// What acted, whose answer gives fields of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) enum Acted {
-    Pointer,
+    /// The pointer, on the element it aimed at, if it did.
+    Pointer {
+        element: Option<Value>,
+    },
     Keyboard,
+}
+
+/// An action done, to be answered.
+#[derive(Debug)]
+pub(super) struct Action {
+    pub(super) seat: SeatId,
+    /// The call's number.
+    pub(super) number: u64,
+    pub(super) acted: Acted,
+    /// What it changes, looked at from just before it; none when that is not told.
+    pub(super) watching: Option<Watching>,
 }
 
 /// An action whose answer waits for what it changes.
@@ -106,9 +120,8 @@ pub(super) struct ActionWait {
     pub(super) key: u64,
     pub(super) asker: Asker,
     pub(super) seat: SeatId,
-    acted: Acted,
-    /// The call's number.
     number: u64,
+    acted: Acted,
     watching: Watching,
     pub(super) timer: RegistrationToken,
 }
@@ -122,33 +135,17 @@ impl ActionWait {
 
 impl Server {
     /// Starts to watch what `asker`'s action on `seat` is about to change, for `watch_ms` at most.
-    /// None for one that is not watched: `watch_ms` 0, a manual clock, or no room for one more call
-    /// that waits. Refused past [`MAX_WAIT`], and asked for on a manual clock.
+    /// None for one that is not watched: [`Server::watch_time`] gives no time, or there is no room
+    /// for one more call that waits. Refused as it refuses.
     pub(super) fn watch_action(
         &mut self,
         asker: &Asker,
         seat: SeatId,
         watch_ms: Option<u64>,
     ) -> Result<Option<Watching>, ToolResult> {
-        let time = watch_ms.map_or(WATCH, Duration::from_millis);
-        if time > MAX_WAIT {
-            return Err(ToolResult::failed(format!(
-                "watch_ms is at most {}",
-                MAX_WAIT.as_millis()
-            )));
-        }
-        if time.is_zero() {
+        let Some(time) = self.watch_time(watch_ms)? else {
             return Ok(None);
-        }
-        if self.compositor.clock_mode() == ClockMode::Manual {
-            return match watch_ms {
-                None => Ok(None),
-                Some(_) => Err(ToolResult::failed(
-                    "watch_ms needs the real clock: nothing is drawn on a manual one until \
-                     `clock advance`",
-                )),
-            };
-        }
+        };
         let Ok(reserved) = self.reserve_waiting(tools::action_reservation(asker.id())) else {
             return Ok(None);
         };
@@ -169,18 +166,42 @@ impl Server {
         }))
     }
 
-    /// Has the answer to `asker`'s action number `number` on `seat`, done, wait until what it
-    /// changes is still: none, or the answer now for one that `watching` does not watch.
-    pub(super) fn answer_action(
-        &mut self,
-        asker: &Asker,
-        seat: SeatId,
-        acted: Acted,
-        number: u64,
-        watching: Option<Watching>,
-    ) -> Option<ToolResult> {
+    /// How long an action is watched, asked `watch_ms`: none for 0 and on a manual clock. Refused
+    /// past [`MAX_WAIT`], and asked for on a manual clock.
+    pub(super) fn watch_time(&self, watch_ms: Option<u64>) -> Result<Option<Duration>, ToolResult> {
+        let time = watch_ms.map_or(WATCH, Duration::from_millis);
+        if time > MAX_WAIT {
+            return Err(ToolResult::failed(format!(
+                "watch_ms is at most {}",
+                MAX_WAIT.as_millis()
+            )));
+        }
+        if time.is_zero() {
+            return Ok(None);
+        }
+        if self.compositor.clock_mode() == ClockMode::Manual {
+            return match watch_ms {
+                None => Ok(None),
+                Some(_) => Err(ToolResult::failed(
+                    "watch_ms needs the real clock: nothing is drawn on a manual one until \
+                     `clock advance`",
+                )),
+            };
+        }
+        Ok(Some(time))
+    }
+
+    /// Has the answer to `asker`'s `action` wait until what it changes is still: none, or the
+    /// answer now for one that is not watched.
+    pub(super) fn answer_action(&mut self, asker: &Asker, action: Action) -> Option<ToolResult> {
+        let Action {
+            seat,
+            number,
+            acted,
+            watching,
+        } = action;
         let Some(watching) = watching else {
-            return Some(ToolResult::done(self.acted_json(seat, acted, number)));
+            return Some(ToolResult::done(self.acted_json(seat, &acted, number)));
         };
         let key = self.next_wait;
         self.next_wait += 1;
@@ -201,7 +222,7 @@ impl Server {
             // It acted: it is told so, whatever the timers do.
             Err(error) => {
                 tracing::warn!(%error, "what an action changes cannot be watched");
-                Some(ToolResult::done(self.acted_json(seat, acted, number)))
+                Some(ToolResult::done(self.acted_json(seat, &acted, number)))
             }
         }
     }
@@ -230,7 +251,7 @@ impl Server {
         };
         let wait = self.action_waits.remove(index);
         self.record_events();
-        let mut answer = self.acted_json(wait.seat, wait.acted, wait.number);
+        let mut answer = self.acted_json(wait.seat, &wait.acted, wait.number);
         answer["changed"] = self.changed_json(wait.seat, &wait.watching, still);
         self.answer_waited(wait.asker, wait.watching.reserved, ToolResult::done(answer));
     }
@@ -269,9 +290,12 @@ impl Server {
     }
 
     /// The answer's own fields to action number `number` on `seat`, as they are now.
-    pub(super) fn acted_json(&self, seat: SeatId, acted: Acted, number: u64) -> Value {
+    pub(super) fn acted_json(&self, seat: SeatId, acted: &Acted, number: u64) -> Value {
         match acted {
-            Acted::Pointer => tools::pointer_done_json(&self.compositor.pointer(seat), number),
+            Acted::Pointer { element } => {
+                let pointer = self.compositor.pointer(seat);
+                tools::pointer_done_json(&pointer, number, element.as_ref())
+            }
             Acted::Keyboard => json!({
                 "call": number,
                 "keyboard_window": self.compositor.keyboard_window(seat).map(|window| window.0),

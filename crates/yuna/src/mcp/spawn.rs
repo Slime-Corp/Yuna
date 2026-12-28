@@ -161,6 +161,9 @@ impl Server {
         for answer in outcome.answers {
             self.answer_waited(answer.asker, answer.reserved, answer.result);
         }
+        if let Some(aimed) = outcome.aimed {
+            self.act_on_element(aimed);
+        }
         for seat in outcome.ready {
             let BusState::Ready {
                 accessibility,

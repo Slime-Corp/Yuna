@@ -455,9 +455,10 @@ pub fn definitions() -> Value {
             "description": "Find nodes of the accessibility trees of a seat's programs started \
                 with spawn start and accessibility: true, a button by its name for one: each \
                 node's window, app (its process id), role and name as AT-SPI gives them, \
-                description, states, and rect, its rectangle in its output's logical units from \
-                the output's top-left corner, the units pointer takes: click its centre to press \
-                it. rect is null when Yuna cannot place the node right, and no_rect then says \
+                description, states, text and value, what a text field and a slider hold (the \
+                text's first 1000 characters; null for a node that holds none), and rect, its rectangle in its output's logical units from \
+                the output's top-left corner, the units pointer takes; to press it, give \
+                pointer its name rather than its place. rect is null when Yuna cannot place the node right, and no_rect then says \
                 why (no window, its window not drawn, its toolkit's units unknown): use the \
                 keyboard then. Chromium's pages are read with accessibility: true alone, from \
                 about a second after the program starts; until then, its note in apps says so. \
@@ -564,9 +565,15 @@ pub fn definitions() -> Value {
                 image, which Yuna maps to its output. press, release, click and scroll move \
                 first when x and y are given. A press or a click aimed at a capture is refused \
                 once what its image shows there was drawn again: capture again, or, to press \
-                where the pointer already is, leave x and y out. A press focuses the window \
-                under it. Drag in \
-                several calls: press, move, release. A release waits, about 1 s at most, for the \
+                where the pointer already is, leave x and y out. Instead of x and y, name or \
+                role aims at the centre of an element of a program started with accessibility: \
+                true: the only one shown that has exactly this name and this role, or, among \
+                several, the only one that can take the focus. The call then \
+                waits until it is there, enabled for a press or a click, still, and under no \
+                other window, wait_ms at most; else it fails, does nothing, and says what was \
+                missing or which elements to choose between. The result tells the element. What \
+                covers it inside its own window's picture is not known. A press focuses the \
+                window under it. Drag in several calls: press, move, release. A release waits, about 1 s at most, for the \
                 program to answer the pointer's last motion, and the calls after it wait too. \
                 The result tells where the pointer is, \
                 in the output's logical units whatever x and y were given in, the window under \
@@ -584,6 +591,19 @@ pub fn definitions() -> Value {
                     "capture": { "type": "integer",
                         "description": "a capture's id, among the seat's last 16: x and y are \
                             pixels of its image, instead of an output's units" },
+                    "name": { "type": "string", "minLength": 1,
+                        "description": "an element's whole name, as accessibility gives it, \
+                            instead of x and y" },
+                    "role": { "type": "string",
+                        "description": "an element's AT-SPI role, such as button, with name or \
+                            alone, instead of x and y" },
+                    "window": { "type": "integer",
+                        "description": "with name or role: only this window's elements" },
+                    "pid": { "type": "integer",
+                        "description": "with name or role: only this process's elements" },
+                    "wait_ms": { "type": "integer", "minimum": 1, "maximum": MAX_WAIT.as_millis(),
+                        "description": format!("with name or role: how long to wait for the \
+                            element to be ready; {} by default", DEFAULT_STILL_WAIT.as_millis()) },
                     "button": { "type": "string",
                         "enum": ["left", "right", "middle", "back", "forward"],
                         "description": "press, release, click: left by default" },

@@ -228,9 +228,18 @@ pub fn pointer_json(pointer: &PointerDescription) -> Value {
     })
 }
 
-/// The answer of `pointer` call `number`: where the pointer is, and that number.
-pub fn pointer_done_json(pointer: &PointerDescription, number: u64) -> Value {
-    json!({ "pointer": pointer_json(pointer), "call": number })
+/// The answer of `pointer` call `number`: where the pointer is, that number, and the element the
+/// call aimed at, if it did.
+pub fn pointer_done_json(
+    pointer: &PointerDescription,
+    number: u64,
+    element: Option<&Value>,
+) -> Value {
+    let mut done = json!({ "pointer": pointer_json(pointer), "call": number });
+    if let Some(element) = element {
+        done["element"] = element.clone();
+    }
+    done
 }
 
 /// What an action changed (`../watching.rs`).

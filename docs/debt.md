@@ -708,7 +708,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - Yuna registers no event listener, so that GTK, Qt and the ATK bridge send nothing (AccessKit
   sends its events all the same): a waiting call walks the trees
   again when a client commits, an application embeds, and every second, rather than when a tree
-  changes. A walk makes three calls a node; the ATK bridge's `Collection.GetMatches`, which
+  changes. A walk makes three calls a node, and four to seven more for one that matches; the ATK bridge's `Collection.GetMatches`, which
   would search Firefox's and Chromium's large trees on their side, is not used. Kept: programs send
   nothing while none listens.
 - Yuna's registry sets no application's `Id` and sends no `ChildrenChanged`: an assistive program
@@ -737,6 +737,9 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   (`accessibility_bus`, `accessibility_daemon`, `accessibility_address`, `accessibility_start`,
   `accessibility_log`): the two buses share their sources' names (`crate::rest::Source`). Kept:
   both serve accessibility alone, and a wake names its seat.
+- What covers an element inside its own window's picture, a dialog its program draws itself or the
+  edge of a scrolled list, is not known when `pointer` aims at its name: the click goes to what is
+  drawn there. Kept: no toolkit tells it; the answer's `changed` and the next read show it.
 - A Flatpak program's connection is its D-Bus proxy's, whose process is not the program's: its
   nodes would get no window. Kept: no agent runs a Flatpak program.
 
@@ -911,6 +914,10 @@ Yuna's code were not traced, but where one is named.
 
 ## Tests and examples
 
+- The program a trace is recorded from, the tests' own binary, once ended by SIGSEGV in its `exit`,
+  after its scenario was done, on a machine under heavy load (2026-12-28, scenario `scale`): an exit
+  handler in a library already unloaded, LLVM's libraries being in the process. Yuna had no part in
+  it, and six runs of the test in a row passed. Kept: seen once.
 - `yuna-bench`'s test `jobs_run_their_batches_at_once` tells that three batches run together by
   their time, under 2 s where one after another takes 3: on a machine whose processor or disk other
   builds fill it takes 3 to 11 s, and `scripts/check.sh` fails, as on 2026-12-24. So did, once, the

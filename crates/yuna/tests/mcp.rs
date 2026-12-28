@@ -1896,8 +1896,14 @@ fn qt_variables(platform: &str) -> Vec<(&'static str, String)> {
 
 /// The QML scene of the accessibility tests: a button named "Press me" that becomes "Pressed".
 fn accessible_scene() -> String {
+    fixture("accessible.qml")
+}
+
+/// The path of the tests' fixture `name`.
+fn fixture(name: &str) -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/accessible.qml")
+        .join("tests/fixtures")
+        .join(name)
         .display()
         .to_string()
 }
@@ -2047,6 +2053,20 @@ fn an_agent_finds_a_gtk_button_by_its_name_and_presses_it_at_its_centre() {
     });
     assert!(windows_after > windows_before);
 
+    // The dialog is over the first window's label of a field: aimed at, it is not reached. The
+    // field bears the same name.
+    let covered = yuna.call(
+        "pointer",
+        json!({"action": "click", "seat": SEAT, "name": "Entry 1", "role": "label",
+               "wait_ms": 700}),
+    );
+    let over = dialog["nodes"][0]["window"].clone();
+    let why = why_failed(&covered);
+    assert!(
+        why.contains(&format!("window {over} covers its centre")),
+        "{why}"
+    );
+
     // The dialog's own button, in a window of its own that floats over the first: its rectangle
     // is placed from that window, and its click closes the dialog.
     let cancel = yuna.accessible_nodes(json!({
@@ -2090,6 +2110,205 @@ fn an_agent_finds_a_gtk_button_by_its_name_and_presses_it_at_its_centre() {
     );
     let status = yuna.close_and_wait();
     assert!(status.success(), "{status}\n{}", yuna.log());
+}
+
+/// Qt's form, `form.qml`, started with accessibility on the seat.
+fn start_form(yuna: &mut Yuna) -> Value {
+    let env = pinned_environment(yuna, &qt_variables("wayland"));
+    yuna.start_program(SEAT, &["qml", &fixture("form.qml")], &env, true)
+}
+
+/// The one node named `name` on the seat, once it is placed.
+fn node_named(yuna: &mut Yuna, name: &str) -> Value {
+    let found = yuna.accessible_nodes(json!({"seat": SEAT, "name": name, "wait_ms": 30_000}));
+    assert_eq!(found["nodes"].as_array().map(Vec::len), Some(1), "{found}");
+    found["nodes"][0].clone()
+}
+
+/// What the seat's `pointer` answers to `arguments` that aim at an element, which must be done.
+fn press_element(yuna: &mut Yuna, arguments: Value) -> Value {
+    let pressed = yuna.call("pointer", arguments);
+    assert_eq!(
+        pressed["isError"],
+        json!(false),
+        "{pressed}\n{}",
+        yuna.log()
+    );
+    pressed["json"].clone()
+}
+
+/// The words of a call that failed.
+fn why_failed(answer: &Value) -> String {
+    assert_eq!(answer["isError"], json!(true), "{answer}");
+    let text = answer["content"][0]["text"].as_str();
+    text.expect("a text block").to_owned()
+}
+
+/// An agent acts on elements by their names alone, from the program's start: each click waits
+/// until its element is there, enabled, still and uncovered; the answer tells the element and what
+/// the click changed. A button still disabled when the wait ends is not pressed, nor one whose
+/// name the call gives in part. Texts and values are read, before and after.
+#[test]
+fn an_agent_fills_a_form_by_its_elements_names() {
+    let mut yuna = Yuna::start("form");
+    let none = yuna.call(
+        "pointer",
+        json!({"action": "click", "seat": SEAT, "name": "Late"}),
+    );
+    let why = why_failed(&none);
+    assert!(why.contains("has no accessibility bus"), "{why}");
+    start_form(&mut yuna);
+    // Not there yet, then on its way: pressed once still, at its place.
+    let late = press_element(
+        &mut yuna,
+        json!({"action": "click", "seat": SEAT, "name": "Late", "role": "button",
+               "wait_ms": 40_000}),
+    );
+    assert_eq!(late["element"]["name"], json!("Late"), "{late}");
+    assert_eq!(late["element"]["role"], json!("button"), "{late}");
+    assert_eq!(late["pointer"]["window"], late["element"]["window"]);
+    assert_eq!(late["changed"]["anything"], json!(true), "{late}");
+    let answer = node_named(&mut yuna, "Answer");
+    assert_eq!(answer["text"], json!("Late at 340"), "{answer}");
+    assert_eq!(answer["value"], json!(null), "{answer}");
+    let size = node_named(&mut yuna, "Size");
+    assert_eq!(size["value"], json!(25.0), "{size}");
+
+    let send = json!({"action": "click", "seat": SEAT, "name": "Send", "wait_ms": 600});
+    let why = why_failed(&yuna.call("pointer", send.clone()));
+    assert!(why.contains("it is disabled"), "{why}");
+    let part = json!({"action": "click", "seat": SEAT, "name": "Sen", "wait_ms": 600});
+    let why = why_failed(&yuna.call("pointer", part));
+    assert!(why.contains(r#"button "Send""#), "{why}");
+    let answer = node_named(&mut yuna, "Answer");
+    assert_eq!(answer["text"], json!("Late at 340"), "nothing was pressed");
+
+    press_element(
+        &mut yuna,
+        json!({"action": "click", "seat": SEAT, "name": "City"}),
+    );
+    let typed = yuna.call(
+        "keyboard",
+        json!({"action": "type", "seat": SEAT, "text": "Zoé"}),
+    );
+    assert_eq!(typed["isError"], json!(false), "{typed}");
+    press_element(&mut yuna, send);
+    let answer = node_named(&mut yuna, "Answer");
+    assert_eq!(answer["text"], json!("Sent to Zoé"), "{answer}");
+
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
+}
+
+/// The arguments of `yuna msg call` that ask `tool` with `arguments`, as `yuna msg call --help`
+/// says them.
+fn command_line(tool: &str, arguments: &Value) -> Vec<String> {
+    let word = |value: &Value| value.as_str().map_or(value.to_string(), str::to_owned);
+    let mut line = vec![tool.to_owned()];
+    let mut command = Vec::new();
+    line.extend(arguments.get("action").map(word));
+    for (name, value) in arguments.as_object().expect("named arguments") {
+        let option = format!("--{}", name.replace('_', "-"));
+        match value {
+            _ if name == "action" => {}
+            Value::Array(words) if name == "command" => {
+                command.push("--".to_owned());
+                command.extend(words.iter().map(word));
+            }
+            Value::Object(entries) => {
+                for (key, value) in entries {
+                    line.extend([option.clone(), format!("{key}={}", word(value))]);
+                }
+            }
+            _ => line.extend([option, word(value)]),
+        }
+    }
+    line.extend(command);
+    line
+}
+
+/// One story, through whichever way `call` takes: a program opened, a button found by its name and
+/// pressed, the field it changed read, and the window captured.
+fn fill_the_form(env: &BTreeMap<String, String>, mut call: impl FnMut(&str, Value) -> Value) {
+    let command = ["qml", &fixture("form.qml")];
+    let started = call(
+        "spawn",
+        json!({"action": "start", "command": command, "env": env, "accessibility": true}),
+    );
+    let program = &started["program"];
+    assert_eq!(program["accessibility"], json!(true), "{started}");
+    let pressed = call(
+        "pointer",
+        json!({"action": "click", "name": "Late", "role": "button", "wait_ms": 25_000}),
+    );
+    assert_eq!(pressed["element"]["name"], json!("Late"), "{pressed}");
+    assert_eq!(pressed["changed"]["anything"], json!(true), "{pressed}");
+    let found = call("accessibility", json!({"name": "Answer", "role": "text"}));
+    let answer = &found["nodes"][0];
+    assert_eq!(answer["text"], json!("Late at 340"), "{found}");
+    let captured = call(
+        "capture",
+        json!({"window": answer["window"], "still_ms": 100, "max_size": 320}),
+    );
+    assert_eq!(captured["still"], json!(true), "{captured}");
+    assert_eq!(
+        captured["height"],
+        json!(320),
+        "taller than wide: {captured}"
+    );
+}
+
+#[test]
+fn a_story_passes_through_mcp() {
+    let mut yuna = Yuna::start("story-mcp");
+    let env = pinned_environment(&yuna, &qt_variables("wayland"));
+    fill_the_form(&env, |tool, mut arguments| {
+        arguments["seat"] = json!(SEAT);
+        let answer = yuna.call(tool, arguments);
+        assert_eq!(answer["isError"], json!(false), "{answer}\n{}", yuna.log());
+        answer["json"].clone()
+    });
+}
+
+#[test]
+fn the_same_story_passes_through_yuna_msg() {
+    let mut yuna = Yuna::start("story-msg");
+    let env = pinned_environment(&yuna, &qt_variables("wayland"));
+    let seats = yuna.call("seat", json!({"action": "list"}));
+    let socket = seats["json"]["seats"][0]["yuna_socket"].clone();
+    let image = yuna.folder.join("form.png");
+    fill_the_form(&env, |tool, arguments| {
+        let mut line = command_line(tool, &arguments);
+        if tool == "capture" {
+            line.extend(["--to".to_owned(), image.display().to_string()]);
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_yuna"))
+            .args(["msg", "call"])
+            .args(&line)
+            .env("YUNA_SOCKET", socket.as_str().expect("the seat's socket"))
+            .output()
+            .expect("yuna msg runs");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{line:?}: {said}");
+        serde_json::from_slice(&output.stdout).expect("JSON")
+    });
+    let png = fs::read(&image).expect("the capture's file");
+    assert!(png.starts_with(b"\x89PNG"), "{} bytes", png.len());
+}
+
+/// A press that waits for its element is answered when its seat closes, as a call that waits.
+#[test]
+fn an_element_waited_for_ends_with_its_seat() {
+    let mut yuna = Yuna::start("form-closed");
+    start_form(&mut yuna);
+    node_named(&mut yuna, "Late");
+    let waiting = yuna.send(
+        "pointer",
+        json!({"action": "click", "seat": SEAT, "name": "Never", "wait_ms": 40_000}),
+    );
+    yuna.send("seat", json!({"action": "close", "seat": SEAT}));
+    let why = why_failed(&yuna.reply_to(waiting, "the press that waits")["result"]);
+    assert!(why.contains("was closed"), "{why}");
 }
 
 /// The state letter `/proc/<pid>/stat` gives a process: `T` while it is stopped.
@@ -2223,14 +2442,17 @@ fn window_count(yuna: &mut Yuna, seat: u64) -> usize {
     listed["json"]["windows"].as_array().map_or(0, Vec::len)
 }
 
-/// Clicks the centre of `found`'s first node through `pointer`, which must land on its window,
-/// and gives that node.
+/// Clicks `found`'s first node through `pointer`, by its name and its role, which must land at the
+/// centre of the rectangle it was found at and on its window, and gives that node.
 fn click_first_node(yuna: &mut Yuna, seat: u64, found: &Value, what: &str) -> Value {
     let (node, x, y) = first_node_centre(found, what);
     let clicked = yuna.call(
         "pointer",
-        json!({"action": "click", "seat": seat, "x": x, "y": y, "output": node["output"]}),
+        json!({"action": "click", "seat": seat, "name": node["name"], "role": node["role"]}),
     );
+    assert_eq!(clicked["isError"], json!(false), "{what}: {clicked}");
+    let pointer = &clicked["json"]["pointer"];
+    assert_eq!((&pointer["x"], &pointer["y"]), (&json!(x), &json!(y)));
     assert_eq!(
         clicked["json"]["pointer"]["window"], node["window"],
         "{what}: {clicked}\n{found}"

@@ -899,6 +899,12 @@ impl Compositor {
         self.state.keyboard_window(seat)
     }
 
+    /// The window that takes the pointer at (`x`, `y`) of `output`, in logical units from its
+    /// corner, itself or a popup of it; none where no window does.
+    pub(crate) fn window_at(&self, output: OutputId, (x, y): (f64, f64)) -> Option<WindowId> {
+        self.state.window_at(output, (x, y))
+    }
+
     /// Where `seat`'s pointer is and what is under it.
     pub fn pointer(&self, seat: SeatId) -> PointerDescription {
         self.state.describe_pointer(seat)

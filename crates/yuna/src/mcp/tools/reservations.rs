@@ -31,9 +31,9 @@ use super::results::{
     reply_envelope, seat_closed_json,
 };
 use crate::changes::MAX_REGIONS;
-use crate::mcp::MAX_WINDOWS_TOLD;
 use crate::mcp::image::MAX_IMAGE_BYTES;
 use crate::mcp::protocol::Revision;
+use crate::mcp::{MAX_TEXT, MAX_WINDOWS_TOLD};
 use crate::{CaptureMapping, MAX_OUTPUTS, PointerDescription};
 
 /// The most bytes Yuna holds for its client's calls that wait: the reservations of the calls
@@ -127,7 +127,8 @@ pub fn action_reservation(id: &Value) -> usize {
 /// An action's answer at its widest: [`MAX_WINDOWS_TOLD`] windows opened and as many closed, and
 /// [`MAX_REGIONS`] parts of each of [`MAX_OUTPUTS`] outputs, every number at its widest; and the
 /// pointer's own fields, wider than the keyboard's, its cursor's name and the buttons held at more
-/// than any program was seen to have.
+/// than any program was seen to have, and the element it aimed at, named by [`MAX_TEXT`] control
+/// characters.
 fn widest_action() -> Value {
     let windows = vec![u64::MAX; MAX_WINDOWS_TOLD];
     let everywhere = PixelRect {
@@ -147,7 +148,14 @@ fn widest_action() -> Value {
         cursor: "c".repeat(32),
         buttons: vec![u32::MAX; 64],
     };
-    let mut answer = pointer_done_json(&pointer, u64::MAX);
+    let element = json!({
+        "name": format!("{}…", "\u{1}".repeat(MAX_TEXT)),
+        // AT-SPI's names take 24 letters at most.
+        "role": "r".repeat(32),
+        "window": u64::MAX,
+        "rect": { "x": WIDEST_F64, "y": WIDEST_F64, "width": WIDEST_F64, "height": WIDEST_F64 },
+    });
+    let mut answer = pointer_done_json(&pointer, u64::MAX, Some(&element));
     answer["changed"] = changed_json(&Changed {
         opened: windows.clone(),
         closed: windows,

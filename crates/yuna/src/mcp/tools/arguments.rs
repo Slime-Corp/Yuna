@@ -102,50 +102,148 @@ pub enum WorkspacesCall {
 }
 
 /// `pointer`'s arguments.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PointerCall {
-    Get {
-        seat: u64,
-    },
-    Move {
-        seat: u64,
+    Get { seat: u64 },
+    Move(PointerAct),
+    Press(PointerAct),
+    Release(PointerAct),
+    Click(PointerAct),
+    Scroll(PointerAct),
+}
+
+/// What a `pointer` action takes, whichever it is: [`PointerCall::read`] refuses what does not go
+/// with it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointerAct {
+    pub seat: u64,
+    pub button: Option<Button>,
+    pub dx: Option<f64>,
+    pub dy: Option<f64>,
+    x: Option<f64>,
+    y: Option<f64>,
+    output: Option<u64>,
+    capture: Option<u64>,
+    name: Option<String>,
+    role: Option<String>,
+    window: Option<u64>,
+    pid: Option<i32>,
+    wait_ms: Option<u64>,
+    /// How long its answer waits at most for what it changes (`../watching.rs`).
+    pub watch_ms: Option<u64>,
+}
+
+/// Where a `pointer` action takes place.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    /// Where the pointer is.
+    Here,
+    /// At a point of an output, the seat's first unless given, or of a capture's image.
+    Point {
         x: f64,
         y: f64,
         output: Option<u64>,
         capture: Option<u64>,
-        watch_ms: Option<u64>,
     },
-    Press(ButtonCall),
-    Release(ButtonCall),
-    Click(ButtonCall),
-    Scroll {
-        seat: u64,
-        #[serde(default)]
-        dx: f64,
-        #[serde(default)]
-        dy: f64,
-        x: Option<f64>,
-        y: Option<f64>,
-        output: Option<u64>,
-        capture: Option<u64>,
-        watch_ms: Option<u64>,
-    },
+    /// At the centre of an element of a program's accessibility tree, once it is ready.
+    Element(ElementAim),
 }
 
-/// A pointer's button call: press, release or click.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ButtonCall {
-    pub seat: u64,
-    #[serde(default)]
-    pub button: Button,
-    pub x: Option<f64>,
-    pub y: Option<f64>,
-    pub output: Option<u64>,
-    pub capture: Option<u64>,
-    /// How long its answer waits at most for what it changes (`../watching.rs`).
-    pub watch_ms: Option<u64>,
+/// An element a `pointer` action aims at: by its name, its role, or both.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ElementAim {
+    pub name: Option<String>,
+    pub role: Option<String>,
+    pub window: Option<u64>,
+    pub pid: Option<i32>,
+    /// How long it is waited for at most; [`DEFAULT_STILL_WAIT`] by default.
+    pub wait_ms: Option<u64>,
+}
+
+impl PointerCall {
+    /// Reads a call and where it takes place; the error says what is wrong, for the model to
+    /// correct.
+    pub fn read(arguments: Map<String, Value>) -> Result<(PointerCall, Target), String> {
+        let call: PointerCall = self::arguments(arguments)?;
+        let (act, moves, scrolls) = match &call {
+            PointerCall::Get { .. } => return Ok((call, Target::Here)),
+            PointerCall::Move(act) => (act, true, false),
+            PointerCall::Scroll(act) => (act, false, true),
+            PointerCall::Press(act) | PointerCall::Release(act) | PointerCall::Click(act) => {
+                (act, false, false)
+            }
+        };
+        if act.button.is_some() && (moves || scrolls) {
+            return Err("button is for press, release and click".to_owned());
+        }
+        if (act.dx.is_some() || act.dy.is_some()) && !scrolls {
+            return Err("dx and dy are for scroll".to_owned());
+        }
+        let target = act.target()?;
+        if moves && target == Target::Here {
+            return Err("move needs x and y, or an element's name or role".to_owned());
+        }
+        Ok((call, target))
+    }
+
+    /// What its action takes; none for `get`.
+    pub fn act(&self) -> Option<&PointerAct> {
+        match self {
+            PointerCall::Get { .. } => None,
+            PointerCall::Move(act)
+            | PointerCall::Press(act)
+            | PointerCall::Release(act)
+            | PointerCall::Click(act)
+            | PointerCall::Scroll(act) => Some(act),
+        }
+    }
+
+    /// The seat it acts on.
+    pub fn seat(&self) -> u64 {
+        match self {
+            PointerCall::Get { seat } => *seat,
+            _ => self.act().map_or(0, |act| act.seat),
+        }
+    }
+}
+
+impl PointerAct {
+    /// The code of the button it presses or releases, the left one by default.
+    pub fn button_code(&self) -> u32 {
+        self.button.unwrap_or_default().code()
+    }
+
+    /// Where it takes place: a point, an element, or neither, never both.
+    fn target(&self) -> Result<Target, String> {
+        let on_an_image = self.output.is_some() || self.capture.is_some();
+        if self.name.is_some() || self.role.is_some() {
+            if self.x.is_some() || self.y.is_some() || on_an_image {
+                return Err("give a point, or an element's name and role, not both".to_owned());
+            }
+            return Ok(Target::Element(ElementAim {
+                name: self.name.clone(),
+                role: self.role.clone(),
+                window: self.window,
+                pid: self.pid,
+                wait_ms: self.wait_ms,
+            }));
+        }
+        if self.window.is_some() || self.pid.is_some() || self.wait_ms.is_some() {
+            return Err("window, pid and wait_ms go with an element's name or role".to_owned());
+        }
+        match (self.x, self.y) {
+            (Some(x), Some(y)) => Ok(Target::Point {
+                x,
+                y,
+                output: self.output,
+                capture: self.capture,
+            }),
+            (None, None) if !on_an_image => Ok(Target::Here),
+            _ => Err("give x and y together".to_owned()),
+        }
+    }
 }
 
 /// A pointer button, by name.
