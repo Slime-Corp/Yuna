@@ -30,11 +30,11 @@ pub(crate) mod vulkan;
 pub(crate) mod watch;
 mod x11_surface;
 
-use x11_surface::{x11_menu_element, x11_window_element};
 pub(crate) use x11_surface::{
-    x11_menu_origin, x11_menu_rect, x11_offset_on, x11_surface_corner, x11_surface_origin,
-    x11_surface_size, x11_view,
+    X11Shown, x11_menu_origin, x11_menu_rect, x11_menu_shown, x11_offset_on, x11_surface_corner,
+    x11_surface_origin, x11_surface_size, x11_view, x11_window_shown,
 };
+use x11_surface::{x11_menu_element, x11_window_element};
 
 /// What draws.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -78,7 +78,7 @@ pub(crate) fn background() -> yuna_scene::Colour {
 /// A window's rectangle `rect`, in the layout's logical coordinates, in `output`'s physical
 /// pixels, each edge rounded to the nearest: a window's rectangle lies on its output's pixel
 /// grid, its edges whole pixels up to rounding. Wayland and X11 windows are cut to it.
-fn window_pixels(rect: Rect, output: &VirtualOutput) -> Rectangle<i32, Physical> {
+pub(crate) fn window_pixels(rect: Rect, output: &VirtualOutput) -> Rectangle<i32, Physical> {
     let scale = output.mode.scale().get();
     let to_physical = |x: f64, y: f64| -> Point<i32, Physical> {
         (

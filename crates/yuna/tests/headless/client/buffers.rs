@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use wayland_client::protocol::{wl_buffer, wl_shm, wl_surface};
-use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop, event_created_child};
+use wayland_client::{
+    Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
+};
 use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
@@ -177,6 +179,59 @@ impl Client {
         let buffer = self.shm_buffer(&file, (width, height), wl_shm::Format::Xrgb8888);
         surface.attach(Some(&buffer), 0, 0);
         surface.damage_buffer(0, 0, width, height);
+    }
+
+    /// Attaches a new buffer of `width` × `height` opaque pixels to `surface`, a window's or a
+    /// popup's, damaged whole: black, but a few marks of a colour of their own at its corners and
+    /// in its middle, so that a change read in part shows. The rest of its file is never written.
+    /// [`Client::damage_marked`] draws in it again.
+    pub fn attach_marked(&mut self, surface: &wl_surface::WlSurface, width: i32, height: i32) {
+        let file = memory_file(byte_count(width, height));
+        let buffer = self.shm_buffer(&file, (width, height), wl_shm::Format::Xrgb8888);
+        let marked = (buffer, file, (width, height));
+        self.state.marked.insert(surface.id(), marked);
+        self.damage_marked(surface, (0, 0, width, height));
+    }
+
+    /// Marks anew the corners and the middle of `rect`, x, y, width and height, where it lies in
+    /// the buffer last attached marked to `surface`, and attaches it again, damaged there. With no
+    /// such buffer, tells the damage alone.
+    pub fn damage_marked(&mut self, surface: &wl_surface::WlSurface, rect: (i32, i32, i32, i32)) {
+        self.mark(surface, rect);
+        surface.damage_buffer(rect.0, rect.1, rect.2, rect.3);
+    }
+
+    /// As [`Client::damage_marked`], without telling the damage.
+    pub fn mark(&mut self, surface: &wl_surface::WlSurface, (x, y, w, h): (i32, i32, i32, i32)) {
+        let state = &mut self.state;
+        let Some((buffer, file, (width, height))) = state.marked.get(&surface.id()) else {
+            return;
+        };
+        surface.attach(Some(buffer), 0, 0);
+        let cut = |start: i32, length: i32, side: i32| {
+            let end = start.saturating_add(length.max(0)).clamp(0, side);
+            start.clamp(0, side)..end
+        };
+        let (columns, rows) = (cut(x, w, *width), cut(y, h, *height));
+        if columns.is_empty() || rows.is_empty() {
+            return;
+        }
+        state.marks = state
+            .marks
+            .wrapping_mul(0x9E37_79B1)
+            .wrapping_add(0x5F_35_61);
+        let middle = |range: &std::ops::Range<i32>| range.start + range.len() as i32 / 2;
+        for (x, y) in [
+            (columns.start, rows.start),
+            (columns.end - 1, rows.start),
+            (columns.start, rows.end - 1),
+            (columns.end - 1, rows.end - 1),
+            (middle(&columns), middle(&rows)),
+        ] {
+            let at = (i64::from(y) * i64::from(*width) + i64::from(x)) * 4;
+            file.write_all_at(&state.marks.to_le_bytes(), at as u64)
+                .expect("a mark is written");
+        }
     }
 
     /// Attaches a new buffer of `width` × `height` pixels of `argb` to `surface` at `offset`, as

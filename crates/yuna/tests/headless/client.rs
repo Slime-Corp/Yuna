@@ -18,13 +18,14 @@ pub use buffers::{
     ProtocolError, memory_file, memory_file_sealed_with, sealed_memory_file, write_only,
 };
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::AsFd;
 use std::time::Duration;
 
 use rustix::fs::{MemfdFlags, memfd_create};
-use wayland_client::backend::WaylandError;
+use wayland_client::backend::{ObjectId, WaylandError};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_region, wl_registry, wl_seat,
     wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
@@ -149,6 +150,10 @@ impl Drop for Client {
 /// What the client's objects hold and received.
 #[derive(Default)]
 pub struct ClientState {
+    /// Each surface's last buffer attached marked, its file and its size, and the last mark drawn
+    /// (`buffers.rs`).
+    marked: HashMap<ObjectId, (wl_buffer::WlBuffer, File, (i32, i32))>,
+    marks: u32,
     compositor: Option<wl_compositor::WlCompositor>,
     subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     shm: Option<wl_shm::WlShm>,

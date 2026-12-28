@@ -113,6 +113,11 @@ impl Copies {
         })
     }
 
+    /// Whether `name` names shared memory.
+    pub(super) fn has(&self, name: BufferId) -> bool {
+        self.contents.contains_key(&name)
+    }
+
     /// Forgets `name`, of shared memory, which nothing draws any more.
     pub(super) fn forget(&mut self, name: BufferId) {
         self.contents.remove(&name);

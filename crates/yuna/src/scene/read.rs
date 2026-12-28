@@ -12,12 +12,11 @@ use std::collections::HashMap;
 use std::sync::PoisonError;
 
 use drm_fourcc::DrmFourcc;
-use smithay::backend::renderer::gles::GlesTexture;
 use smithay::backend::renderer::utils::{
     Buffer as HeldBuffer, CommitCounter, RendererSurfaceState, RendererSurfaceStateUserData,
     with_renderer_surface_state,
 };
-use smithay::backend::renderer::{ContextId, Renderer, buffer_dimensions, buffer_has_alpha};
+use smithay::backend::renderer::{buffer_dimensions, buffer_has_alpha};
 use smithay::desktop::PopupManager;
 use smithay::utils::{Buffer, Logical, Rectangle, Transform as ClientTransform};
 use smithay::wayland::compositor::{
@@ -41,13 +40,18 @@ use super::picture::{
     Bounds, GroupKey, Picture, Place, ShownGroup, ShownSurface, popup_place, whole_of,
 };
 use crate::output::VirtualOutput;
-use crate::render::{self, SessionRenderer};
+use crate::render;
 use crate::state::{State, client_number};
 use crate::xwayland::ShownMenus;
 
 /// What names surfaces and buffers for the scene, and follows their contents.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Reader {
+    /// The longest side of a buffer the renderer draws: a surface that holds a larger one shows
+    /// nothing.
+    longest_side: u32,
+    /// The device dmabufs are for.
+    device: DeviceId,
     /// Each surface read and not destroyed.
     surfaces: HashMap<ObjectId, ReadSurface>,
     /// Each dmabuf read and not destroyed: it keeps its name for its life, so that the surfaces
@@ -60,21 +64,8 @@ pub(super) struct Reader {
     /// The last names given: they grow and are never reused.
     last_surface: u64,
     last_buffer: u64,
-    /// Which buffers the renderer draws.
-    drawable: Drawable,
     /// The size of a buffer the last frame read shows without, larger than the renderer draws.
     too_large: Option<BufferSize>,
-}
-
-/// Which clients' buffers a renderer draws: a surface that holds another shows nothing.
-#[derive(Debug, Default)]
-enum Drawable {
-    #[default]
-    None,
-    /// Those GLES imported, in this context.
-    Imported(ContextId<GlesTexture>),
-    /// Any whose sides are no longer than this, with Vulkan; dmabufs are for `device`.
-    UpTo { longest_side: u32, device: DeviceId },
 }
 
 /// A surface as last read.
@@ -109,6 +100,20 @@ struct ReadContent {
 }
 
 impl Reader {
+    pub(super) fn new(longest_side: u32, device: DeviceId) -> Reader {
+        Reader {
+            longest_side,
+            device,
+            surfaces: HashMap::new(),
+            dmabufs: HashMap::new(),
+            copies: Copies::default(),
+            ended: Vec::new(),
+            last_surface: 0,
+            last_buffer: 0,
+            too_large: None,
+        }
+    }
+
     /// Whether every surface and dmabuf it names still exists, `is_alive` telling whether an object
     /// does: a name kept past its object's life would be kept for ever.
     pub(super) fn names_only_live(&self, is_alive: impl Fn(&ObjectId) -> bool) -> bool {
@@ -178,13 +183,6 @@ impl Reader {
         picture: &mut Picture,
         surfaces: &mut Vec<WlSurface>,
     ) {
-        self.drawable = match &state.renderer {
-            SessionRenderer::Gles(renderer) => Drawable::Imported(renderer.context_id()),
-            SessionRenderer::Vulkan(renderer) => Drawable::UpTo {
-                longest_side: renderer.longest_side(),
-                device: state.dmabuf_offer.device,
-            },
-        };
         self.too_large = None;
         for drawn in shown {
             let Some(toplevel) = state
@@ -355,7 +353,7 @@ impl Reader {
         let content = self.read_content(surface, &data, picture)?;
         let size = content.buffer.new.size;
         // The way back from the surface to the buffer. Smithay's own elements take a quarter turn
-        // the other way round, and show another part of the buffer (`check.rs`).
+        // the other way round, and show another part of the buffer (`check/mod.rs`).
         let source = view.src.to_buffer(
             f64::from(data.buffer_scale()),
             data.buffer_transform().invert(),
@@ -452,9 +450,6 @@ impl Reader {
         data: &RendererSurfaceState,
         picture: &mut Picture,
     ) -> Option<ReadContent> {
-        if let Drawable::Imported(context) = &self.drawable {
-            data.texture::<GlesTexture>(context.clone())?;
-        }
         let held = data.buffer()?;
         let now = data.current_commit();
         let object = held.id();
@@ -478,9 +473,8 @@ impl Reader {
                 self.read_buffer(surface, held, shared)?
             }
         };
-        if let Drawable::UpTo { device, .. } = self.drawable
-            && buffer.shm_format.is_none()
-        {
+        if buffer.shm_format.is_none() {
+            let device = self.device;
             self.copies.show(buffer.new.id, surface, || {
                 Some(ShownDmabuf {
                     dmabuf: get_dmabuf(held).ok()?.clone(),
@@ -539,9 +533,7 @@ impl Reader {
         let format = with_buffer_contents(held, |_, _, data| shm_format_to_fourcc(data.format))
             .ok()
             .flatten();
-        if let Drawable::UpTo { longest_side, .. } = self.drawable
-            && size.width.max(size.height) > longest_side
-        {
+        if size.width.max(size.height) > self.longest_side {
             self.too_large = Some(size);
             return None;
         }

@@ -15,7 +15,7 @@
 //! - `read.rs`: writes that picture from Yuna's state and Smithay's, and names the buffers;
 //! - `tree.rs`: changes the scene from one picture to the next, by one batch of what changed;
 //! - `copies.rs`: what the Vulkan renderer reads of the clients' buffers, copied or in place;
-//! - `check.rs`: compares the render list with Smithay's elements and with the pixels drawn.
+//! - `check/`: in the tests, compares each render list with what Smithay makes of the same frame.
 //!
 //! Each output has a root of its own in the one scene, and a view of it: a window that goes from
 //! one output to another gets new nodes there. Only what an output shows has nodes.
@@ -36,12 +36,12 @@ use yuna_scene::{
     Batch, Damage, Effects, Inert, Latch, NodeState, RenderList, Scene, SceneId, ViewId,
     ViewRefusal,
 };
-use yuna_types::OutputId;
+use yuna_types::{DeviceId, OutputId};
 
 use crate::Error;
 use crate::flights::{no_room_for_a_frame, overdue_frame};
 use crate::frames::FailedDrawings;
-use crate::render::gles::{self, WindowElement};
+use crate::render::gles;
 use crate::render::vulkan::VulkanTarget;
 use crate::render::{self, SessionRenderer, Target};
 use crate::state::State;
@@ -59,7 +59,8 @@ pub(crate) struct SceneFeed {
     effects: Effects,
     trees: FxHashMap<OutputId, OutputTree>,
     reader: Reader,
-    check: FrameCheck,
+    /// Checks each list, in the tests ([`Config::check_scene`](crate::Config::check_scene)).
+    check: Option<FrameCheck>,
     /// What every output blends into.
     target: BlendTarget,
     /// The surfaces of the picture being fed, in its order: what the check finds Smithay's
@@ -109,22 +110,24 @@ fn no_frame(id: OutputId, why: impl std::fmt::Debug) -> Error {
 }
 
 impl SceneFeed {
-    pub(crate) fn new() -> Result<SceneFeed, Error> {
-        Ok(SceneFeed {
+    /// One for a renderer that draws buffers with no side over `longest_side`, and dmabufs for
+    /// `device`. `is_checked` has its lists checked.
+    pub(crate) fn new(longest_side: u32, device: DeviceId, is_checked: bool) -> SceneFeed {
+        SceneFeed {
             // A Yuna has one scene, whose lists never leave its feed.
             scene: Scene::new(SceneId(0)),
             batch: Batch::new(),
             effects: Effects::new(),
             trees: FxHashMap::default(),
-            reader: Reader::default(),
-            check: FrameCheck::default(),
+            reader: Reader::new(longest_side, device),
+            check: is_checked.then(|| FrameCheck::new(longest_side)),
             target: BlendTarget::sdr(BlendFormat::Unorm8),
             surfaces: Vec::new(),
             past_bounds: FailedDrawings::default(),
             refused: FailedDrawings::default(),
             undrawn: FailedDrawings::default(),
             too_large: FailedDrawings::default(),
-        })
+        }
     }
 
     /// Forgets `surface`, which its client destroyed.
@@ -144,7 +147,9 @@ impl SceneFeed {
 
     /// Takes `output`, removed, out of the scene.
     pub(crate) fn output_removed(&mut self, output: OutputId) {
-        self.check.output_removed(output);
+        if let Some(check) = &mut self.check {
+            check.output_removed(output);
+        }
         if let Some(tree) = self.trees.remove(&output) {
             tree.remove(&mut self.scene, &mut self.batch, &mut self.effects);
         }
@@ -205,16 +210,23 @@ impl SceneFeed {
         let view = self
             .view_of(id)
             .ok_or_else(|| no_frame(id, "it has no view"))?;
-        let output = &mut state.outputs[index];
-        let (SessionRenderer::Vulkan(renderer), Target::Vulkan(target)) =
-            (&mut state.renderer, &mut output.target)
-        else {
+        let output = &state.outputs[index];
+        let Target::Vulkan(target) = &output.target else {
             return Err(render::foreign_target(id.0));
         };
-        if target.whole_next {
+        let whole = target.whole_next;
+        if whole {
             self.scene.draw_whole(view).map_err(|e| no_frame(id, e))?;
         }
         let latch = self.scene.latch(view, output.frame, &mut self.effects);
+        if let Ok(latch) = &latch {
+            self.check_latched(state, index, shown, latch, whole);
+        }
+        let (SessionRenderer::Vulkan(renderer), Target::Vulkan(target)) =
+            (&mut state.renderer, &mut state.outputs[index].target)
+        else {
+            return Err(render::foreign_target(id.0));
+        };
         // Before the frame is given to the GPU, which would have it wait for whoever draws in a
         // dmabuf still imported (ADR-0210).
         self.release_textures(renderer);
@@ -257,7 +269,14 @@ impl SceneFeed {
         shown: (&[Drawn], &ShownMenus),
     ) -> Result<(), Error> {
         let id = state.outputs[index].id;
-        match self.feed(state, index, shown) {
+        let fed = self.feed(state, index, shown);
+        // What the scene refuses is a bug of this feed: in the tests, it fails the test.
+        assert!(
+            self.check.is_none() || matches!(fed, Ok(Fed::Applied)),
+            "the scene refused output {}'s frame: {fed:?}",
+            id.0
+        );
+        match fed {
             Ok(Fed::Applied) => Ok(()),
             Ok(Fed::Rebuilt {
                 refusal,
@@ -322,36 +341,25 @@ impl SceneFeed {
         self.trees.get(&output).and_then(OutputTree::view)
     }
 
-    /// Feeds the scene what output `index` of `state` shows at this refresh, latches its view, and
-    /// checks the list against `elements`, Smithay's, front to back, and what drawing them gave.
-    fn check_frame(
+    /// Checks what the scene, just fed the frame of output `index` of `state`, latched for it: see
+    /// [`check`]. Nothing outside the tests. `whole` says that the output is drawn whole.
+    fn check_latched(
         &mut self,
-        state: &mut State,
+        state: &State,
         index: usize,
         shown: (&[Drawn], &ShownMenus),
-        elements: &[WindowElement],
-        drawing: &Result<Option<usize>, Error>,
+        latch: &Latch,
+        whole: bool,
     ) {
-        let (id, frame) = (state.outputs[index].id, state.outputs[index].frame);
-        let fed = self.feed(state, index, shown);
-        // What the scene refuses is a bug of this feed, and every other end of a feed is checked
-        // below: in the tests, the one place it runs, it fails the test.
-        assert!(
-            matches!(fed, Ok(Fed::Applied)),
-            "the scene refused output {}'s frame: {fed:?}",
-            id.0
-        );
+        let Some(check) = &mut self.check else {
+            return;
+        };
+        let output = &state.outputs[index];
         assert!(
             self.reader
                 .names_only_live(|object| state.display_handle.object_info(object.clone()).is_ok()),
             "a surface or a dmabuf kept its name past its life"
         );
-        let Some(tree) = self.trees.get(&id) else {
-            panic!(
-                "output {} was just fed, and has no place in the scene",
-                id.0
-            );
-        };
         assert!(
             self.trees
                 .keys()
@@ -359,11 +367,11 @@ impl SceneFeed {
                 && self.scene.view_count() == self.trees.len(),
             "an output that went kept its place in the scene"
         );
-        let latch = tree
-            .view()
-            .and_then(|view| self.scene.latch(view, frame, &mut self.effects).ok());
-        let Some(latch) = latch else {
-            panic!("output {} has no view in the scene", id.0);
+        let Some(tree) = self.trees.get(&output.id) else {
+            panic!(
+                "output {} was just fed, and has no place in the scene",
+                output.id.0
+            );
         };
         let checked = Checked {
             tree,
@@ -371,15 +379,42 @@ impl SceneFeed {
             past_bounds: tree
                 .nodes()
                 .any(|node| self.scene.node_state(node) == NodeState::Inert),
+            whole,
         };
-        self.check.check(
-            &mut state.renderer,
-            &mut state.outputs[index],
-            &checked,
-            &latch,
-            elements,
-            drawing,
-        );
+        let copies = self.reader.copies();
+        check.check((state, output), shown, &checked, copies, latch);
+    }
+
+    /// Feeds the scene what output `index` of `state` shows at this refresh, latches its view, and
+    /// checks the list, and the pixels GLES drew: `drawing` is what drawing gave, and `whole` says
+    /// that it was to be drawn whole.
+    fn check_frame(
+        &mut self,
+        state: &mut State,
+        index: usize,
+        shown: (&[Drawn], &ShownMenus),
+        (drawing, whole): (&Result<Option<usize>, Error>, bool),
+    ) {
+        let (id, frame) = (state.outputs[index].id, state.outputs[index].frame);
+        if let Err(error) = self.feed_to_draw(state, index, shown) {
+            panic!("{error}");
+        }
+        let view = self.view_of(id);
+        let latch = view.and_then(|view| self.scene.latch(view, frame, &mut self.effects).ok());
+        let Some(latch) = latch else {
+            panic!("output {} has no view in the scene", id.0);
+        };
+        self.check_latched(state, index, shown, &latch, whole);
+        let list = match &latch {
+            Latch::List(list) => Some(list),
+            _ => None,
+        };
+        // GLES draws one black.
+        let is_comparable = self.reader.too_large().is_none();
+        if let Some(check) = self.check.as_mut().filter(|_| is_comparable) {
+            let output = &mut state.outputs[index];
+            check.check_pixels(&mut state.renderer, output, list, drawing);
+        }
         if let Latch::List(list) = latch {
             self.scene.return_list(list, &mut self.effects);
         }
@@ -446,13 +481,14 @@ impl State {
                     x11: &self.x11,
                 };
                 let output = &mut self.outputs[index];
+                let whole = !output.target.holds_a_frame();
                 let elements = gles::frame_elements(renderer, windows, output, shown);
                 let drawing = match &mut output.target {
                     Target::Gles(target) => gles::draw(renderer, output.id.0, target, &elements),
                     Target::Vulkan(_) => Err(render::foreign_target(output.id.0)),
                 };
                 if let Some(feed) = feed {
-                    feed.check_frame(self, index, shown, &elements, &drawing);
+                    feed.check_frame(self, index, shown, (&drawing, whole));
                 }
                 drawing.map(|damaged| damaged.map_or(Drew::Nothing, Drew::Done))
             }

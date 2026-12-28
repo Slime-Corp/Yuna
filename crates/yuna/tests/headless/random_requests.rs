@@ -795,7 +795,7 @@ fn send(selection: &mut SelectionClient, request: &Request) -> Asked {
                 Target::Focused | Target::OtherWindow(_) => {}
             }
             // A size the configure asked may pass what `wl_shm` takes in a test's time.
-            client.attach_black(&surface, width.min(2048), height.min(2048));
+            client.attach_marked(&surface, width.min(2048), height.min(2048));
             surface.commit();
             if let Target::Popup(p) = target {
                 return Asked::PopupCommit(p);
@@ -825,7 +825,7 @@ fn send(selection: &mut SelectionClient, request: &Request) -> Asked {
                 return Asked::Other;
             };
             match buffer {
-                Buffer::New(width, height) => client.attach_black(&surface, width, height),
+                Buffer::New(width, height) => client.attach_marked(&surface, width, height),
                 Buffer::Remove => surface.attach(None, 0, 0),
                 Buffer::Keep => {}
             }
@@ -850,7 +850,7 @@ fn send(selection: &mut SelectionClient, request: &Request) -> Asked {
                 return Asked::Other;
             };
             if in_buffer {
-                surface.damage_buffer(x, y, width, height);
+                client.damage_marked(&surface, (x, y, width, height));
             } else {
                 surface.damage(x, y, width, height);
             }
@@ -1162,7 +1162,7 @@ fn sentinel(compositor: &mut Compositor, start: Duration) -> Client {
     sentinel.ack(w);
     let asked = sentinel.window(w).configures[0].clone();
     let surface = sentinel.window(w).surface.clone();
-    sentinel.attach_black(&surface, asked.width, asked.height);
+    sentinel.attach_marked(&surface, asked.width, asked.height);
     sentinel.request_frame(w);
     sentinel.commit(w);
     sentinel.roundtrip(compositor);

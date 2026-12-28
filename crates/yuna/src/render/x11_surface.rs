@@ -171,6 +171,60 @@ pub(crate) fn x11_menu_rect(
     place_at_corner(size, corner, x11_scale, output).map(|placement| placement.buffer)
 }
 
+/// An X11 surface shown on an output, in its physical pixels.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct X11Shown {
+    /// The whole surface.
+    pub whole: Rectangle<i32, Physical>,
+    /// What shows of it, in its window or on the output. Never empty.
+    pub shown: Rectangle<i32, Physical>,
+    /// The part of its buffer that the whole surface shows, in texels.
+    pub source: Rectangle<f64, Buffer>,
+}
+
+/// Where the surface of an X11 window shows on `output`, as [`x11_window_element`] says.
+pub(crate) fn x11_window_shown(
+    surface: &WlSurface,
+    geometry_offset: Point<i32, Buffer>,
+    rect: Rect,
+    x11_scale: f64,
+    output: &VirtualOutput,
+) -> Option<X11Shown> {
+    x11_shown(surface, x11_scale, |size| {
+        place(size, geometry_offset, rect, x11_scale, output)
+    })
+}
+
+/// Where the surface of an override-redirect window shows on `output`, as [`x11_menu_element`]
+/// says.
+pub(crate) fn x11_menu_shown(
+    surface: &WlSurface,
+    corner: Point<i32, Physical>,
+    x11_scale: f64,
+    output: &VirtualOutput,
+) -> Option<X11Shown> {
+    x11_shown(surface, x11_scale, |size| {
+        place_at_corner(size, corner, x11_scale, output)
+    })
+}
+
+fn x11_shown(
+    surface: &WlSurface,
+    x11_scale: f64,
+    place_it: impl Fn(Size<i32, Buffer>) -> Option<Placement>,
+) -> Option<X11Shown> {
+    let (source, size) = with_states(surface, |states| {
+        let buffer = buffer_size(states)?;
+        Some(x11_view(states, buffer, x11_scale))
+    })?;
+    let Placement { buffer, shown } = place_it(size)?;
+    Some(X11Shown {
+        whole: buffer,
+        shown,
+        source,
+    })
+}
+
 /// The top-left corner of `placement`'s whole surface, in logical coordinates.
 fn logical_corner(placement: Placement, output: &VirtualOutput) -> Point<f64, Logical> {
     let scale = output.mode.scale().get();
@@ -242,15 +296,20 @@ fn offset_pixels(
 /// buffer's, or its viewport's destination's. None when it has no buffer.
 pub(crate) fn x11_surface_size(surface: &WlSurface, x11_scale: f64) -> Option<Size<i32, Buffer>> {
     with_states(surface, |states| {
-        let buffer = states
-            .data_map
-            .get::<RendererSurfaceStateUserData>()?
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .buffer_size()?;
-        let buffer = Size::<i32, Buffer>::from((buffer.w, buffer.h));
+        let buffer = buffer_size(states)?;
         Some(viewed(states, buffer, x11_scale).map_or(buffer, |view| view.size))
     })
+}
+
+/// The size of the buffer a surface holds, in texels.
+fn buffer_size(states: &SurfaceData) -> Option<Size<i32, Buffer>> {
+    let buffer = states
+        .data_map
+        .get::<RendererSurfaceStateUserData>()?
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .buffer_size()?;
+    Some((buffer.w, buffer.h).into())
 }
 
 /// What an X11 surface whose buffer is `buffer` texels shows of it, in texels, and its size in X11

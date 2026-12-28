@@ -86,9 +86,9 @@ pub struct Config {
     /// Xwayland for it ([ADR-0067](../../../docs/adr/0067-one-xwayland-per-seat-on-demand-behind-a-cookie.md)).
     /// Off with none, as in tests; `yuna --headless` and `yuna mcp` turn it on.
     pub xwayland: Option<XwaylandConfig>,
-    /// Whether each frame of the GLES renderer also feeds Yuna's scene, and is checked against its
-    /// render list: a difference panics, saying what differs. For tests: it reads each frame back
-    /// whole. Off by default
+    /// Whether each frame's render list is checked against what Smithay makes of the same frame, and
+    /// what the scene is told changed against the clients' buffers: a difference panics, saying what
+    /// differs. For tests: it reads each buffer that changed whole. Off by default
     /// ([ADR-0205](../../../docs/adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)).
     pub check_scene: bool,
 }
@@ -520,7 +520,11 @@ impl Compositor {
         )?;
         // The Vulkan renderer draws the scene; beside GLES, it is only checked.
         if config.renderer == RendererKind::Vulkan || config.check_scene {
-            state.scene_feed = Some(SceneFeed::new()?);
+            state.scene_feed = Some(SceneFeed::new(
+                state.max_output_side,
+                state.dmabuf_offer.device,
+                config.check_scene,
+            ));
         }
         for mode in config.outputs {
             state.add_output(OWNER_SEAT, mode).map_err(output_error)?;

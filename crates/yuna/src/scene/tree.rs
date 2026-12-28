@@ -150,6 +150,11 @@ impl OutputTree {
         self.rearranged
     }
 
+    /// The picture the scene shows.
+    pub(super) fn picture(&self) -> &Picture {
+        &self.last
+    }
+
     /// Whether `node` is its background.
     pub(super) fn is_background(&self, node: NodeId) -> bool {
         self.built
