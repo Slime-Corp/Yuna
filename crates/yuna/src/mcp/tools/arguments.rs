@@ -101,23 +101,12 @@ pub enum WorkspacesCall {
     },
 }
 
-/// `pointer`'s arguments.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PointerCall {
-    Get { seat: u64 },
-    Move(PointerAct),
-    Press(PointerAct),
-    Release(PointerAct),
-    Click(PointerAct),
-    Scroll(PointerAct),
-}
-
-/// What a `pointer` action takes, whichever it is: [`PointerCall::read`] refuses what does not go
+/// `pointer`'s arguments, whichever its action: [`PointerCall::target`] refuses what does not go
 /// with it.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PointerAct {
+pub struct PointerCall {
+    pub action: PointerAction,
     pub seat: u64,
     pub button: Option<Button>,
     pub dx: Option<f64>,
@@ -133,6 +122,19 @@ pub struct PointerAct {
     wait_ms: Option<u64>,
     /// How long its answer waits at most for what it changes (`../watching.rs`).
     pub watch_ms: Option<u64>,
+}
+
+/// What a `pointer` call does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerAction {
+    #[default]
+    Get,
+    Move,
+    Press,
+    Release,
+    Click,
+    Scroll,
 }
 
 /// Where a `pointer` action takes place.
@@ -163,60 +165,49 @@ pub struct ElementAim {
 }
 
 impl PointerCall {
-    /// Reads a call and where it takes place; the error says what is wrong, for the model to
-    /// correct.
-    pub fn read(arguments: Map<String, Value>) -> Result<(PointerCall, Target), String> {
-        let call: PointerCall = self::arguments(arguments)?;
-        let (act, moves, scrolls) = match &call {
-            PointerCall::Get { .. } => return Ok((call, Target::Here)),
-            PointerCall::Move(act) => (act, true, false),
-            PointerCall::Scroll(act) => (act, false, true),
-            PointerCall::Press(act) | PointerCall::Release(act) | PointerCall::Click(act) => {
-                (act, false, false)
-            }
+    /// A call of `action` that gives nothing else.
+    #[cfg(test)]
+    pub fn of(action: PointerAction) -> PointerCall {
+        PointerCall {
+            action,
+            ..PointerCall::default()
+        }
+    }
+
+    /// Where it takes place, once what it gives goes with its action; the error says what is
+    /// wrong, for the model to correct.
+    pub fn target(&self) -> Result<Target, String> {
+        let seat_alone = || PointerCall {
+            seat: self.seat,
+            ..PointerCall::default()
         };
-        if act.button.is_some() && (moves || scrolls) {
+        if self.action == PointerAction::Get && *self != seat_alone() {
+            return Err("get takes a seat alone".to_owned());
+        }
+        let presses_or_releases = matches!(
+            self.action,
+            PointerAction::Press | PointerAction::Release | PointerAction::Click
+        );
+        if self.button.is_some() && !presses_or_releases {
             return Err("button is for press, release and click".to_owned());
         }
-        if (act.dx.is_some() || act.dy.is_some()) && !scrolls {
+        if (self.dx.is_some() || self.dy.is_some()) && self.action != PointerAction::Scroll {
             return Err("dx and dy are for scroll".to_owned());
         }
-        let target = act.target()?;
-        if moves && target == Target::Here {
+        let target = self.place()?;
+        if self.action == PointerAction::Move && target == Target::Here {
             return Err("move needs x and y, or an element's name or role".to_owned());
         }
-        Ok((call, target))
+        Ok(target)
     }
 
-    /// What its action takes; none for `get`.
-    pub fn act(&self) -> Option<&PointerAct> {
-        match self {
-            PointerCall::Get { .. } => None,
-            PointerCall::Move(act)
-            | PointerCall::Press(act)
-            | PointerCall::Release(act)
-            | PointerCall::Click(act)
-            | PointerCall::Scroll(act) => Some(act),
-        }
-    }
-
-    /// The seat it acts on.
-    pub fn seat(&self) -> u64 {
-        match self {
-            PointerCall::Get { seat } => *seat,
-            _ => self.act().map_or(0, |act| act.seat),
-        }
-    }
-}
-
-impl PointerAct {
     /// The code of the button it presses or releases, the left one by default.
     pub fn button_code(&self) -> u32 {
         self.button.unwrap_or_default().code()
     }
 
-    /// Where it takes place: a point, an element, or neither, never both.
-    fn target(&self) -> Result<Target, String> {
+    /// The place it gives: a point, an element, or neither, never both.
+    fn place(&self) -> Result<Target, String> {
         let on_an_image = self.output.is_some() || self.capture.is_some();
         if self.name.is_some() || self.role.is_some() {
             if self.x.is_some() || self.y.is_some() || on_an_image {

@@ -436,7 +436,7 @@ impl State {
         output: Option<OutputId>,
         x: f64,
         y: f64,
-    ) -> Result<PointerDescription, Error> {
+    ) -> Result<(), Error> {
         let pointer = self.agent_pointer(seat)?;
         let output = match output {
             Some(output) => output,
@@ -464,7 +464,7 @@ impl State {
         let under = self.surface_under(seat, location);
         self.record_input(seat, InputKind::Motion);
         self.move_pointer(seat, &pointer, location, under);
-        Ok(self.describe_pointer(seat))
+        Ok(())
     }
 
     /// Moves `seat`'s pointer to `location`, in the layout's logical coordinates. Refused for a
@@ -539,7 +539,7 @@ impl State {
         seat: SeatId,
         button: u32,
         pressed: bool,
-    ) -> Result<PointerDescription, Error> {
+    ) -> Result<(), Error> {
         let pointer = self.agent_pointer(seat)?;
         let held = self
             .seat(seat)
@@ -591,7 +591,7 @@ impl State {
         {
             self.drag_released(seat);
         }
-        Ok(self.describe_pointer(seat))
+        Ok(())
     }
 
     /// Before a button or a scroll of `seat`'s pointer, while windows move under it: puts its
@@ -641,12 +641,7 @@ impl State {
 
     /// Scrolls `seat`'s wheel by `dx` and `dy` steps where the pointer is: positive is right and
     /// down. Refused past [`MAX_SCROLL_STEPS`] on an axis, and for no step at all.
-    pub(crate) fn pointer_scroll(
-        &mut self,
-        seat: SeatId,
-        dx: f64,
-        dy: f64,
-    ) -> Result<PointerDescription, Error> {
+    pub(crate) fn pointer_scroll(&mut self, seat: SeatId, dx: f64, dy: f64) -> Result<(), Error> {
         let pointer = self.agent_pointer(seat)?;
         let valid = |steps: f64| steps.is_finite() && steps.abs() <= MAX_SCROLL_STEPS;
         if !valid(dx) || !valid(dy) || (dx == 0.0 && dy == 0.0) {
@@ -664,7 +659,7 @@ impl State {
             }
         }
         self.send_axis(seat, &pointer, frame);
-        Ok(self.describe_pointer(seat))
+        Ok(())
     }
 
     /// Sends `frame`, a scroll, to what `seat`'s pointer is on as drawn now.

@@ -92,13 +92,15 @@ impl Scene {
     pub(crate) fn move_to(&mut self, (x, y): (f64, f64)) -> PointerDescription {
         self.compositor
             .pointer_move(self.seat, Some(self.output), x, y)
-            .expect("a move")
+            .expect("a move");
+        self.compositor.pointer(self.seat)
     }
 
     pub(crate) fn button(&mut self, button: u32, pressed: bool) -> PointerDescription {
         self.compositor
             .pointer_button(self.seat, button, pressed)
-            .expect("a button")
+            .expect("a button");
+        self.compositor.pointer(self.seat)
     }
 
     pub(crate) fn key(&mut self, code: u32, pressed: bool) {

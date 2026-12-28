@@ -859,7 +859,7 @@ impl Compositor {
         output: Option<OutputId>,
         x: f64,
         y: f64,
-    ) -> Result<PointerDescription, Error> {
+    ) -> Result<(), Error> {
         self.state.pointer_move(seat, output, x, y)
     }
 
@@ -873,7 +873,7 @@ impl Compositor {
         seat: SeatId,
         button: u32,
         pressed: bool,
-    ) -> Result<PointerDescription, Error> {
+    ) -> Result<(), Error> {
         self.state.pointer_button(seat, button, pressed)
     }
 
@@ -885,12 +885,7 @@ impl Compositor {
 
     /// Scrolls agent seat `seat`'s wheel by `dx` and `dy` steps where its pointer is, positive
     /// right and down; at most [`MAX_SCROLL_STEPS`](crate::MAX_SCROLL_STEPS) on an axis.
-    pub fn pointer_scroll(
-        &mut self,
-        seat: SeatId,
-        dx: f64,
-        dy: f64,
-    ) -> Result<PointerDescription, Error> {
+    pub fn pointer_scroll(&mut self, seat: SeatId, dx: f64, dy: f64) -> Result<(), Error> {
         self.state.pointer_scroll(seat, dx, dy)
     }
 

@@ -143,6 +143,13 @@ struct Noted {
     ready: Vec<u64>,
 }
 
+impl Noted {
+    /// Whether nothing came.
+    fn is_empty(&self) -> bool {
+        !self.listener && !self.resumed && self.ready.is_empty()
+    }
+}
+
 /// What a source notes when its descriptor is ready.
 #[derive(Debug, Clone, Copy)]
 enum Ready {
@@ -389,6 +396,9 @@ impl Socket {
     /// none stops Yuna. Its subscribers are fed apart, once the round's events are logged
     /// ([`Socket::feed_subscribers`]).
     pub fn serve(&mut self, compositor: &mut Compositor) -> Round {
+        if self.due.is_empty() && self.left.is_empty() && self.noted.borrow().is_empty() {
+            return Round::default();
+        }
         let noted = std::mem::take(&mut *self.noted.borrow_mut());
         if noted.resumed {
             self.resume();

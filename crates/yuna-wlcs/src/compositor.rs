@@ -241,7 +241,6 @@ impl WlcsCompositor {
     pub fn move_pointer_to(&mut self, x: f64, y: f64) -> Result<(), NotDone> {
         self.compositor
             .pointer_move(self.seat, Some(self.output), x, y)
-            .map(drop)
             .map_err(|error| refused_or_fault("a pointer move Yuna refuses", error))
     }
 
@@ -264,7 +263,6 @@ impl WlcsCompositor {
         })?;
         self.compositor
             .pointer_button(self.seat, code, pressed)
-            .map(drop)
             .map_err(|error| refused_or_fault("a button Yuna refuses", error))
     }
 

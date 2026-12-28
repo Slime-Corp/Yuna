@@ -24,7 +24,7 @@ use super::reader::{AppWalk, Walk};
 use super::{Match, app_status, clipped, no_rect_reason};
 use crate::compositor::OutputDescription;
 use crate::events::cut;
-use crate::mcp::tools::PointerCall;
+use crate::mcp::tools::{PointerAction, PointerCall};
 
 /// How many elements a refusal names.
 const MAX_NAMED: usize = 8;
@@ -148,7 +148,10 @@ impl Aiming {
         outputs: &[OutputDescription],
         window_at: impl Fn(OutputId, (f64, f64)) -> Option<WindowId>,
     ) -> Result<ReadyElement, String> {
-        let presses = matches!(self.action, PointerCall::Press(_) | PointerCall::Click(_));
+        let presses = matches!(
+            self.action.action,
+            PointerAction::Press | PointerAction::Click
+        );
         if presses && !is_enabled(walk, found) {
             return Err("it is disabled".to_owned());
         }

@@ -65,10 +65,7 @@ fn look(aiming: &mut Aiming, buttons: &[Button], under: Option<u64>) -> Option<R
 }
 
 fn click(name: &str) -> Aiming {
-    Aiming::new(
-        PointerCall::Click(Default::default()),
-        Some(name.to_owned()),
-    )
+    Aiming::new(PointerCall::of(PointerAction::Click), Some(name.to_owned()))
 }
 
 /// What `aiming` says it lacks.
@@ -210,7 +207,7 @@ fn an_element_that_is_not_ready_is_waited_for_and_says_why() {
 #[test]
 fn a_move_reaches_a_disabled_element() {
     let mut aiming = Aiming::new(
-        PointerCall::Move(Default::default()),
+        PointerCall::of(PointerAction::Move),
         Some("Save".to_owned()),
     );
     let mut disabled = button("Save", 100.0);

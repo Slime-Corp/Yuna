@@ -104,10 +104,10 @@ pub(crate) fn inside(compositor: &Compositor, window: WindowId) -> (OutputId, f6
 /// Moves `seat`'s pointer inside `window` and clicks `button` there.
 pub(crate) fn click(compositor: &mut Compositor, seat: SeatId, window: WindowId, button: u32) {
     let (output, x, y) = inside(compositor, window);
-    let pointer = compositor
+    compositor
         .pointer_move(seat, Some(output), x, y)
         .expect("the pointer moves");
-    assert_eq!(pointer.window, Some(window));
+    assert_eq!(compositor.pointer(seat).window, Some(window));
     compositor
         .pointer_button(seat, button, true)
         .expect("a press");

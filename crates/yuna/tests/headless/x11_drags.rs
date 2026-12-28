@@ -3213,12 +3213,11 @@ fn the_release_that_drops_on_an_x11_window_names_no_window() {
     move_into(&mut drag, onto);
     wayland_source_told(&mut drag, source, DndAction::Copy);
     let seat = drag.seat.seat;
-    let answer = drag
-        .seat
-        .compositor
+    let compositor = &mut drag.seat.compositor;
+    compositor
         .pointer_button(seat, BUTTON_LEFT, false)
         .expect("released");
-    assert_eq!(answer.window, None);
+    assert_eq!(compositor.pointer(seat).window, None);
     drag.until("the pointer is on the X11 window", |drag| {
         (drag.seat.compositor.pointer(seat).window == Some(onto)).then_some(())
     });
