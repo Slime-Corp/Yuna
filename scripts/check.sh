@@ -10,8 +10,8 @@
 #
 # Each check is a step with a name; `scripts/check.sh only <step>` runs one, which
 # scripts/test-check.sh uses to prove that each stops what it guards against, and
-# `scripts/check.sh except <step>...` runs the others: CI runs `tests-vulkan` and `wlcs` in two jobs
-# of their own, beside the rest.
+# `scripts/check.sh except <step>...` runs the others: CI runs `wlcs` in a job of
+# its own, beside the rest.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -97,20 +97,6 @@ check_tests() {
     cargo test --workspace --locked
 }
 
-# The tests that run a whole Yuna, once more with its Vulkan renderer (ADR-0208), on Mesa's driver
-# for the CPU and without the machine's own Vulkan layers: the step above draws them with GLES, the
-# default. Yuna's other tests draw nothing, or with GLES alone (Opium's, tests/opium.rs).
-check_tests_vulkan() {
-    step "Yuna's tests, drawn with Vulkan"
-    # The programs that `yuna mcp` starts need it beside Yuna; the step above builds it too, but
-    # this one may run alone, as in CI.
-    cargo build --locked --package yuna-process --bin yuna-init
-    YUNA_TEST_RENDERER=vulkan VK_DRIVER_FILES="$YUNA_LAVAPIPE_ICD" \
-        VK_LOADER_LAYERS_DISABLE='~implicit~' \
-        cargo test --locked --package yuna --test headless --test mcp --test mcp_front \
-        --test applications --test consumers --test command_line
-}
-
 # WLCS's tests that crates/yuna-wlcs/expected.txt expects to pass, against the module built here
 # (ADR-0149): one that no longer passes, or a crash, a hang or a fault of the module in any of
 # them, stops the check. CI's `wlcs` job runs this step, then every test, a new pass included
@@ -182,7 +168,7 @@ check_script_tests() {
 }
 
 DOCUMENT_STEPS=(links lengths indexes script-tests)
-CODE_STEPS=(rules format lints map tests tests-vulkan wlcs rustdoc dependencies)
+CODE_STEPS=(rules format lints map tests wlcs rustdoc dependencies)
 
 run_step() {
     case "$1" in
@@ -191,7 +177,6 @@ run_step() {
     lints) check_lints ;;
     map) check_map ;;
     tests) check_tests ;;
-    tests-vulkan) check_tests_vulkan ;;
     wlcs) check_wlcs ;;
     rustdoc) check_rustdoc ;;
     dependencies) check_dependencies ;;

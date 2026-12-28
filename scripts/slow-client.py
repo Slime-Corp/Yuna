@@ -6,7 +6,7 @@ GPUs' render nodes (never a display):
 
     nix develop -c scripts/slow-client.py [loops]
 
-For each GPU Yuna draws on and each the slow program draws on, with each renderer: the time of
+For each GPU Yuna draws on and each the slow program draws on: the time of
 Yuna's frames, how long one held Yuna's event loop, how many times Yuna woke for a client's fence,
 and how many images the slow program showed. `loops` is the work of each of its pixels (3000 by
 default).
@@ -68,7 +68,7 @@ def frame_times(log, field):
     return sorted(int(microseconds) / 1000 for microseconds in found)
 
 
-def show(program, renderer, node, clients_node, loops):
+def show(program, node, clients_node, loops):
     """Runs the two programs, drawn on the GPU of `clients_node`, in a Yuna on that of `node`, and
     says what came of it. False when Yuna waited for no fence."""
     folder = Path(tempfile.mkdtemp(prefix="yuna-slow-"))
@@ -92,7 +92,7 @@ def show(program, renderer, node, clients_node, loops):
         slow += [f"--vulkan-device={mpvs_name(clients_node, variables)}", "--untimed"]
         slow += [f"--glsl-shaders={shader}"]
 
-        yuna = devices.Yuna(program, [f"--gpu=/dev/dri/{node}"], environment, renderer)
+        yuna = devices.Yuna(program, [f"--gpu=/dev/dri/{node}"], environment)
         started = []
         # The slow one first: mpv's shared-memory output may stop on an assertion of its own if
         # another window's opening resizes it as it draws.
@@ -115,7 +115,7 @@ def show(program, renderer, node, clients_node, loops):
         at = lambda part: times[int((len(times) - 1) * part)]
         fences = woke.get("client_fence", 0)
         print(
-            f"{renderer} on {node}, the slow program on {clients_node}: {len(times)} frames, "
+            f"on {node}, the slow program on {clients_node}: {len(times)} frames, "
             f"median {at(0.5):.1f} ms, 99 % under {at(0.99):.1f}, longest {times[-1]:.1f}; "
             f"the event loop held {frame_times(log, 'on_the_loop_us')[-1]:.1f} at most by one; "
             f"woken for {fences} fences; {trace.count('.commit()')} commits of the slow program",
@@ -141,8 +141,7 @@ def main():
     program = str(Path(os.environ.get("CARGO_TARGET_DIR", "target"), "debug", "yuna").resolve())
     # One after the other: they would slow each other down.
     waited = [
-        show(program, renderer, node, clients_node, loops)
-        for renderer in ("vulkan", "gles")
+        show(program, node, clients_node, loops)
         for clients_node in nodes
         for node in nodes
     ]

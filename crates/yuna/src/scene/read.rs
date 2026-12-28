@@ -397,7 +397,7 @@ impl Reader {
     }
 
     /// Adds an X11 window's surface at `at`, if it has a buffer: its size in X11 pixels, which
-    /// `x11_scale` divides, its buffer's scale and transform ignored, as the GLES path draws it
+    /// `x11_scale` divides, its buffer's scale and transform ignored
     /// (`render/x11_surface.rs`).
     fn read_x11(
         &mut self,

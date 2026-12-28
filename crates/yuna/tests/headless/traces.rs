@@ -172,6 +172,8 @@ fn record(scenario: &Scenario, clock: Clock) -> String {
         .args(["--exact", TRACED_PROCESS, "--nocapture", "--test-threads=1"])
         .env_clear()
         .envs(application_environment(&folder.join("home")))
+        // What the Yuna it starts draws with (`renderer.rs`).
+        .env("YUNA_LAVAPIPE_ICD", shell_variable("YUNA_LAVAPIPE_ICD"))
         // The agents' seats' keymaps, for the input scenarios.
         .env("XKB_CONFIG_ROOT", shell_variable("XKB_CONFIG_ROOT"))
         .env(RUN, format!("{}.{}", scenario.name, clock.name()))

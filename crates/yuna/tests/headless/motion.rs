@@ -19,7 +19,6 @@ use serde_json::{Value, json};
 use yuna::mcp::Server;
 use yuna::{
     BUTTON_LEFT, CaptureSize, CaptureTarget, ClockMode, Compositor, Config, OWNER_SEAT, OutputMode,
-    RendererKind,
 };
 use yuna_ipc::{Caller, Command};
 use yuna_motion::{Change, Drawn, Motion, Settings, SpringParams};
@@ -27,7 +26,6 @@ use yuna_types::{Direction, OutputId, PixelRect, Rect, SeatId, WindowId};
 
 use crate::client::{Client, Feedback, Parent, Placement, State};
 use crate::input_client::{InputClient, InputEvent};
-use crate::renderer::test_renderer;
 use crate::{
     BLUE, LEAD, OUTPUT, RED, advance_to, assert_rests, boundary, first_boundary_at_or_after, owner,
 };
@@ -1026,13 +1024,9 @@ fn the_special_workspace_fades_in_and_out() {
 }
 
 /// A window that fades with a subsurface over it is one picture (ADR-0217): mid-fade, the subsurface
-/// lets the workspace behind show through, never the part of its own window that it hides. Vulkan
-/// alone: GLES fades each surface by itself (docs/debt.md, The scene).
+/// lets the workspace behind show through, never the part of its own window that it hides.
 #[test]
 fn a_window_fading_over_its_subsurface_shows_nothing_it_hides() {
-    if test_renderer() == RendererKind::Gles {
-        return;
-    }
     let (mut compositor, mut client, _, special) = special_workspace_hidden(animations());
     client.add_subsurface(1);
     client.commit(1);

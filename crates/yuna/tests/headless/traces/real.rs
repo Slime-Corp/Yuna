@@ -63,10 +63,6 @@ impl Headless {
             // reads none of the user's settings; nothing of the traced clients' own variables.
             .env_clear()
             .env("LD_LIBRARY_PATH", shell_variable("LD_LIBRARY_PATH"))
-            .env(
-                "__EGL_VENDOR_LIBRARY_FILENAMES",
-                shell_variable("__EGL_VENDOR_LIBRARY_FILENAMES"),
-            )
             .env("XKB_CONFIG_ROOT", shell_variable("XKB_CONFIG_ROOT"))
             .env("HOME", folder.join("home"))
             .env("XDG_RUNTIME_DIR", folder.join("runtime"))
@@ -74,7 +70,7 @@ impl Headless {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(File::create(&log).expect("Yuna's log"));
-        crate::renderer::draw_with_test_renderer(&mut command);
+        crate::renderer::draw_on_the_processor(&mut command);
         dies_with_test(&mut command);
         let mut child = command.spawn().expect("the yuna binary runs");
         // Read on a thread of its own, so that a Yuna that never prints fails the scenario in

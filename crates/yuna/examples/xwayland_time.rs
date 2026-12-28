@@ -12,15 +12,14 @@
 //!    rest with one X11 window of 256 × 256 pixels shown; and Yuna's resident set (`VmRSS`)
 //!    before the first X11 program, with that window shown, and once Xwayland has ended.
 //!
-//! With `--area-filter`, it measures instead what the X11 element's area filter costs a frame
-//! ([ADR-0068](../../../docs/adr/0068-x11-windows-drawn-by-yuna-through-an-area-filter.md)), as
-//! `x11_element_drawing_time_at_4k` does on llvmpipe in the test's process: a fullscreen X11
+//! With `--area-filter`, it measures instead what the area filter of X11 windows costs a frame
+//! ([ADR-0068](../../../docs/adr/0068-x11-windows-drawn-by-yuna-through-an-area-filter.md)): a fullscreen X11
 //! window of 5760 × 3240 pixels on a 3840 × 2160 output at scale 1, beside an output at 1.5 that
 //! makes XWayland's scale 1.5; then, for the plain copy, one of 3840 × 2160 on a 3840 × 2160
 //! output at 1.5. The window is filled with another colour without pause, so that each of Yuna's
 //! frames draws it whole; for 10 s after 3 s of warm-up, it reads each frame's time on the
 //! window's output from Yuna's `frame drawn` lines (`took_us`): from the start of the drawing to
-//! the end of its wait for the renderer, as the test's figure. Then it prints what Yuna and
+//! the end of its wait for the renderer. Then it prints what Yuna and
 //! Xwayland, its client, used per frame: CPU time and GPU time, by the kernel's statistics.
 //!
 //! Beside each phase it reads what the machine's *other* programs used, every second, with the
@@ -57,6 +56,8 @@ mod load;
 mod usage;
 #[path = "../tests/common/xauthority.rs"]
 mod xauthority;
+#[path = "common/yuna_environment.rs"]
+mod yuna_environment;
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -613,18 +614,13 @@ impl Yuna {
         command
             .env_clear()
             .env("PATH", shell_variable("YUNA_XWAYLAND_PATH")?)
-            .env("LD_LIBRARY_PATH", shell_variable("LD_LIBRARY_PATH")?)
-            .env(
-                "__EGL_VENDOR_LIBRARY_FILENAMES",
-                shell_variable("__EGL_VENDOR_LIBRARY_FILENAMES")?,
-            )
-            .env("XKB_CONFIG_ROOT", shell_variable("XKB_CONFIG_ROOT")?)
             .env("HOME", run.folder().join("yuna-home"))
             .env("XDG_RUNTIME_DIR", run.folder().join("runtime"))
             .env("YUNA_LOG", "debug")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(File::create(&log).map_err(|e| format!("Yuna's log: {e}"))?);
+        yuna_environment::draw_with_the_shells_mesa(&mut command, gpu)?;
         let mut child = command
             .spawn()
             .map_err(|e| format!("yuna does not start: {e}"))?;

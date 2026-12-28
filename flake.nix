@@ -102,9 +102,14 @@
         # (crates/yuna-bench/src/parity/launch.rs): util-linux's, pinned here, never the host's.
         YUNA_UNSHARE = "${pkgs.util-linux}/bin/unshare";
 
-        # Yuna draws with EGL, loaded at run time (ADR-0022): libglvnd's dispatcher, which this
-        # file points at the shell's own Mesa only, so that Yuna never loads the host's drivers;
-        # and with Vulkan, whose loader yuna-render loads at run time too (ADR-0203).
+        # Yuna draws with Vulkan, whose loader yuna-render loads at run time (ADR-0203), on the
+        # processor unless told otherwise: Mesa's lavapipe is the only driver the loader is let
+        # load, so that no test opens a GPU, and none of the machine's layers. `--gpu` needs
+        # VK_DRIVER_FILES=$YUNA_VULKAN_DRIVERS (CONTRIBUTING.md).
+        VK_DRIVER_FILES = lavapipe;
+        VK_LOADER_LAYERS_DISABLE = "~implicit~";
+        # Beside the loader, the EGL of the clients the tests and measures run, and of Xwayland with
+        # `--gpu`: libglvnd's dispatcher, which the vendor's file points at the shell's own Mesa only.
         LD_LIBRARY_PATH = "${pkgs.libglvnd}/lib:${pkgs.vulkan-loader}/lib";
         __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
         # The keyboard's default keymap.
@@ -139,7 +144,7 @@
         YUNA_PLUTO_SOURCE = "${pluto}";
         # Yuna's own PATH in those tests: Xwayland alone, which it looks for there (ADR-0067).
         YUNA_XWAYLAND_PATH = pkgs.lib.makeBinPath [ pkgs.xwayland ];
-        # Mesa's Vulkan driver for the CPU, lavapipe, the only one Vulkan's loader is let load.
+        # Mesa's Vulkan driver for the CPU, lavapipe, which the tests give each program they start.
         YUNA_LAVAPIPE_ICD = lavapipe;
         # All of Mesa's Vulkan drivers, for an agent's run on a GPU (scripts/compare-devices.py).
         YUNA_VULKAN_DRIVERS = vulkanDrivers;
@@ -182,9 +187,9 @@
       # Yuna's package (ADR-0058, ADR-0089): `yuna`, and `yuna-init` beside it, the init of its
       # agents' seats (ADR-0175), which Yuna finds beside its own executable, the wrapped one,
       # built with the pinned toolchain from the workspace's sources; `yuna` is wrapped to draw
-      # with the package's own Mesa, through libglvnd as the shell does and through Vulkan's
-      # loader, given Mesa's driver for the CPU alone, or all of Mesa's with `--gpu`, and none of the
-      # machine's layers, and to find Xwayland: it runs the same on
+      # with the package's own Mesa, through Vulkan's loader, given Mesa's driver for the CPU alone,
+      # or all of Mesa's with `--gpu`, and none of the machine's layers, and to find Xwayland, which
+      # draws with the same Mesa's EGL, through libglvnd, with `--gpu`: it runs the same on
       # NixOS, on another distribution with Nix and in a CI on Ubuntu. Its outputs are a contract
       # (CONTRIBUTING.md). The tests run in scripts/check.sh, not here: they need the shell's
       # applications.
@@ -392,7 +397,7 @@
             YUNA_BENCH_DBUS = "${pkgs.dbus}";
             # The Mesa every compositor and client draws with: its EGL, GBM and Vulkan drivers.
             YUNA_BENCH_MESA = "${pkgs.mesa}";
-            # The shell's LD_LIBRARY_PATH, libglvnd's EGL, for the compositors: `cargo run`
+            # The shell's LD_LIBRARY_PATH, EGL's and Vulkan's loaders, for the compositors: `cargo run`
             # puts its own folders before it in the bench's.
             YUNA_BENCH_LIBRARY_PATH = shell.LD_LIBRARY_PATH;
             YUNA_BENCH_XWAYLAND = "${pkgs.xwayland}";

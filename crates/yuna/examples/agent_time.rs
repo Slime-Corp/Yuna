@@ -38,6 +38,8 @@ mod common;
 mod tool_result;
 #[path = "common/vkcube_environment.rs"]
 mod vkcube_environment;
+#[path = "common/yuna_environment.rs"]
+mod yuna_environment;
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
@@ -46,7 +48,7 @@ use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use common::{PATIENCE, Run, field, percentile, shell_variable};
+use common::{PATIENCE, Run, field, percentile};
 use serde_json::{Value, json};
 use vkcube_environment::{vkcube_home, vkcube_variables};
 
@@ -265,20 +267,16 @@ fn start_yuna(run: &Run, options: &Options) -> Result<Yuna, String> {
     if options.gpu {
         command.arg("--gpu");
     }
-    let mut child = command
+    command
         .env_clear()
-        .env("LD_LIBRARY_PATH", shell_variable("LD_LIBRARY_PATH")?)
-        .env(
-            "__EGL_VENDOR_LIBRARY_FILENAMES",
-            shell_variable("__EGL_VENDOR_LIBRARY_FILENAMES")?,
-        )
-        .env("XKB_CONFIG_ROOT", shell_variable("XKB_CONFIG_ROOT")?)
         .env("HOME", run.folder().join("yuna-home"))
         .env("XDG_RUNTIME_DIR", run.folder().join("runtime"))
         .env("YUNA_LOG", "debug")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(File::create(&log).map_err(|e| format!("Yuna's log: {e}"))?)
+        .stderr(File::create(&log).map_err(|e| format!("Yuna's log: {e}"))?);
+    yuna_environment::draw_with_the_shells_mesa(&mut command, options.gpu)?;
+    let mut child = command
         .spawn()
         .map_err(|e| format!("yuna does not start: {e}"))?;
     let stdout = child.stdout.take().ok_or("Yuna's standard output")?;

@@ -65,8 +65,6 @@ expect_stopped rules "a test naming Smithay through an alias" "name Smithay" \
     "printf 'use smithay as sm;\\n' >> crates/yuna/tests/headless/commands.rs"
 expect_stopped rules "WLCS's shim naming Smithay" "name Smithay" \
     "printf 'use smithay::utils::Rectangle;\\n' >> crates/yuna-wlcs/src/lib.rs"
-expect_stopped tests-vulkan "what Vulkan draws held against GLES's image, which it does not match" "FAILED" \
-    "rm -r crates/yuna/tests/captures/vulkan"
 expect_stopped wlcs "a WLCS test expected to pass that fails" "\\[pass\\] PrimarySelection.sink_can_listen" \
     "sed -i 's/^fail PrimarySelection.sink_can_listen$/pass PrimarySelection.sink_can_listen/' crates/yuna-wlcs/expected.txt"
 expect_stopped wlcs "WLCS's outcomes recorded for another version" "\\[version\\]" \
@@ -146,6 +144,8 @@ expect_stopped map "a Smithay entry for a file that no longer names it" "command
     "sed -i 's|^files = \\[$|&\n    \"crates/yuna/src/command.rs\",|' crates/map.toml"
 expect_stopped tests "a test that fails" "panicked.*broken|broken.*FAILED|fails \\.\\.\\. FAILED" \
     "printf '\n#[cfg(test)]\nmod broken { #[test] fn fails() { panic!(\"broken\") } }\n' >> crates/yuna/src/lib.rs"
+expect_stopped tests "an image Yuna draws otherwise than the one held" "differs from its held image" \
+    "cp crates/yuna/tests/captures/opaque_columns_at_1.png crates/yuna/tests/captures/fullscreen_at_1.png"
 expect_stopped tests "the help changed without its contract's file (ADR-0079)" "differs from the contract" \
     "sed -i 's/Yuna, a Wayland compositor for Linux\./Yuna, a compositor./' crates/yuna/src/main.rs"
 expect_stopped tests "a protocol offered that docs/protocols.md does not say (ADR-0058)" "docs/protocols.md" \

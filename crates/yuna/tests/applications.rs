@@ -107,7 +107,7 @@ use base64::decode_base64;
 use capture_image::Image;
 use dies_with_test::dies_with_test;
 use mcp_client::McpClient;
-use renderer::draw_with_test_renderer;
+use renderer::draw_on_the_processor;
 use rest::{Activity, Counters};
 use serde_json::{Value, json};
 use x11rb::connection::Connection;
@@ -1596,10 +1596,6 @@ impl Yuna {
             .env("PATH", shell_variable("YUNA_XWAYLAND_PATH"))
             .env("YUNA_DBUS_DAEMON", shell_variable("YUNA_DBUS_DAEMON"))
             .env("LD_LIBRARY_PATH", shell_variable("LD_LIBRARY_PATH"))
-            .env(
-                "__EGL_VENDOR_LIBRARY_FILENAMES",
-                shell_variable("__EGL_VENDOR_LIBRARY_FILENAMES"),
-            )
             .env("XKB_CONFIG_ROOT", shell_variable("XKB_CONFIG_ROOT"))
             .env("HOME", folder.join("yuna-home"))
             .env("XDG_RUNTIME_DIR", folder.join("runtime"))
@@ -1607,7 +1603,7 @@ impl Yuna {
             .stdin(input)
             .stdout(Stdio::piped())
             .stderr(File::create(&log).expect("Yuna's log"));
-        draw_with_test_renderer(&mut command);
+        draw_on_the_processor(&mut command);
         dies_with_test(&mut command);
         let child = command.spawn().expect("the yuna binary runs");
         Yuna {

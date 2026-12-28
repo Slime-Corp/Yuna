@@ -35,7 +35,8 @@ use crate::frame_record::{FramePage, PageLimits};
 use crate::input::PointerDescription;
 use crate::keymap::KeyboardLayout;
 use crate::output::{OutputMode, output_error};
-use crate::render::{Device, RendererKind, SessionRenderer};
+use crate::render::Device;
+use crate::render::vulkan::red_first;
 use crate::rest::{RestCounts, Source, Wake, insert_source};
 use crate::scene::SceneFeed;
 use crate::security_context::{Sandbox, SandboxNumber};
@@ -64,10 +65,7 @@ pub struct Config {
     /// Its virtual outputs, on the owner's seat, laid out left to right; their ids are 1, 2, …
     /// in this order. None for `yuna mcp`, whose outputs are agents'.
     pub outputs: Vec<OutputMode>,
-    /// What draws: GLES, or Yuna's own Vulkan renderer
-    /// ([ADR-0208](../../../docs/adr/0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md)).
-    pub renderer: RendererKind,
-    /// The device it draws on.
+    /// The device the renderer draws on.
     pub device: Device,
     /// How its time moves.
     pub clock: ClockMode,
@@ -95,11 +93,10 @@ pub struct Config {
 
 impl Default for Config {
     /// What `yuna --headless` runs, but for XWayland, which it turns on: one default output,
-    /// llvmpipe, real time, a socket, no animation.
+    /// lavapipe, real time, a socket, no animation.
     fn default() -> Config {
         Config {
             outputs: vec![OutputMode::default()],
-            renderer: RendererKind::Gles,
             device: Device::Software,
             clock: ClockMode::Real,
             listen: true,
@@ -133,7 +130,7 @@ pub struct Counters {
     pub wakeups: u64,
     /// Clients' dmabufs handed to the renderer to import, once Yuna's own checks took them.
     pub dmabuf_imports: u64,
-    /// Frames given to the GPU, with the Vulkan renderer, while a client still drew in a dmabuf they
+    /// Frames given to the GPU while a client still drew in a dmabuf they
     /// show, and which the GPU therefore started late: the client draws in the image it shows, or
     /// its commit was no longer held (`waits.rs`). A driver that notes every reading as a drawing,
     /// NVK's, has Yuna's own frame before counted too, if it is not done.
@@ -514,18 +511,15 @@ impl Compositor {
         let mut state = State::new(
             display.handle(),
             config.clock,
-            (config.renderer, &config.device),
+            &config.device,
             config.announce_owner_seat,
             config.animations,
         )?;
-        // The Vulkan renderer draws the scene; beside GLES, it is only checked.
-        if config.renderer == RendererKind::Vulkan || config.check_scene {
-            state.scene_feed = Some(SceneFeed::new(
-                state.max_output_side,
-                state.dmabuf_offer.device,
-                config.check_scene,
-            ));
-        }
+        state.scene_feed = Some(SceneFeed::new(
+            state.max_output_side,
+            state.dmabuf_offer.device,
+            config.check_scene,
+        ));
         for mode in config.outputs {
             state.add_output(OWNER_SEAT, mode).map_err(output_error)?;
         }
@@ -561,17 +555,15 @@ impl Compositor {
             },
         )
         .map_err(|e| Error::EventLoop(e.error.to_string()))?;
-        if config.renderer == RendererKind::Vulkan {
-            let (done, source) = make_ping().map_err(|e| Error::EventLoop(e.to_string()))?;
-            insert_source(
-                &handle,
-                Wake::of(Source::FrameDone),
-                source,
-                |(), &mut (), state| state.end_frames_done(),
-            )
-            .map_err(|e| Error::EventLoop(e.error.to_string()))?;
-            state.watch_frames(done)?;
-        }
+        let (done, source) = make_ping().map_err(|e| Error::EventLoop(e.to_string()))?;
+        insert_source(
+            &handle,
+            Wake::of(Source::FrameDone),
+            source,
+            |(), &mut (), state| state.end_frames_done(),
+        )
+        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+        state.watch_frames(done)?;
         let mut sockets = HashMap::new();
         let socket_name = match socket {
             Some(socket) => {
@@ -1331,15 +1323,15 @@ impl Compositor {
     }
 
     /// Whether a frame it gave to the GPU is still being drawn: the loop wakes when it ends, and may
-    /// then arm a refresh. With no deadline armed either, Yuna is at rest. Never with GLES, and on
-    /// the manual clock only one that takes more than 5 seconds, or that a test holds
+    /// then arm a refresh. With no deadline armed either, Yuna is at rest. On the
+    /// manual clock, only one that is overdue, or that a test holds
     /// ([`Compositor::hold_frames`]).
     pub fn is_drawing(&self) -> bool {
         self.state.has_frames_out()
     }
 
     /// How many frames the GPU was given and is not known done with, those of outputs that went
-    /// included: 32 at most. 0 with GLES.
+    /// included: 32 at most.
     pub fn frames_out(&self) -> usize {
         self.state.frames_out()
     }
@@ -1794,35 +1786,27 @@ impl Compositor {
 
     /// Has each frame given to the GPU from now on held in flight, or overdue, as `held` says, in place
     /// of ending when it is drawn; [`HeldFrames::Free`] ends those held, at the clock's time: a test
-    /// then chooses what happens meanwhile. No effect with GLES, which draws in the call.
+    /// then chooses what happens meanwhile.
     pub fn hold_frames(&mut self, held: HeldFrames) {
         self.state.hold_frames(held);
     }
 
-    /// The bytes the Vulkan renderer holds of what its clients show; none with GLES.
-    pub fn texture_bytes(&self) -> Option<u64> {
-        match &self.state.renderer {
-            SessionRenderer::Vulkan(renderer) => Some(renderer.memory().textures),
-            SessionRenderer::Gles(_) => None,
-        }
+    /// The bytes the renderer holds of what its clients show.
+    pub fn texture_bytes(&self) -> u64 {
+        self.state.renderer.memory().textures
     }
 
-    /// The bytes of the clients' dmabufs the Vulkan renderer holds imported; none with GLES.
-    pub fn imported_bytes(&self) -> Option<u64> {
-        match &self.state.renderer {
-            SessionRenderer::Vulkan(renderer) => Some(renderer.memory().imported),
-            SessionRenderer::Gles(_) => None,
-        }
+    /// The bytes of the clients' dmabufs the renderer holds imported.
+    pub fn imported_bytes(&self) -> u64 {
+        self.state.renderer.memory().imported
     }
 
-    /// The dmabufs the Vulkan renderer held imported when `output`'s last frame was given to the
-    /// GPU, those of other outputs included; none with GLES, or without a frame.
+    /// The dmabufs the renderer held imported when `output`'s last frame was given to the GPU, those
+    /// of other outputs included; none without a frame.
     pub fn imported_for_last_frame(&self, output: OutputId) -> Option<usize> {
         let index = self.state.output_index(output)?;
-        match &self.state.outputs[index].target {
-            crate::render::Target::Vulkan(target) => target.frame.map(|frame| frame.imported),
-            crate::render::Target::Gles(_) => None,
-        }
+        let frame = self.state.outputs[index].target.frame;
+        frame.map(|frame| frame.imported)
     }
 
     /// Sets the hook run just before the renderer imports a client's dmabuf, once Yuna's checks
@@ -1860,8 +1844,8 @@ impl Compositor {
             .output_index(output)
             .ok_or_else(|| Error::Refused(format!("no output {}", output.0)))?;
         self.state.wait_for_flight(index);
-        let virtual_output = &mut self.state.outputs[index];
-        let (width, height) = (virtual_output.mode.width(), virtual_output.mode.height());
+        let mode = self.state.outputs[index].mode;
+        let (width, height) = (mode.width(), mode.height());
         if region.width == 0 || region.height == 0 {
             return Err(Error::Refused(format!(
                 "the region {region:?} holds no pixel"
@@ -1887,7 +1871,7 @@ impl Compositor {
             (edge(region.x)?, edge(region.y)?).into(),
             (edge(region.width)?, edge(region.height)?).into(),
         );
-        self.state.renderer.read_pixels(virtual_output, region)
+        self.state.read_output(index, region).map(red_first)
     }
 
     /// Asks a capture of `target` on agent seat `seat`, at `size`

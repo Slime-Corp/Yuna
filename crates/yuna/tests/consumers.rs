@@ -47,7 +47,7 @@ use std::time::{Duration, Instant};
 use application_environment::{application_environment, shell_variable};
 use dies_with_test::dies_with_test;
 use folders::fresh_folder;
-use renderer::draw_with_test_renderer;
+use renderer::draw_on_the_processor;
 use rustix::fs::{MemfdFlags, memfd_create};
 use serde_json::Value;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -86,7 +86,7 @@ impl Yuna {
             .env("YUNA_LOG", "info")
             .stdout(Stdio::piped())
             .stderr(File::create(folder.join("yuna.log")).expect("Yuna's log"));
-        draw_with_test_renderer(&mut command);
+        draw_on_the_processor(&mut command);
         dies_with_test(&mut command);
         let mut child = command.spawn().expect("the yuna binary runs");
         let mut line = String::new();

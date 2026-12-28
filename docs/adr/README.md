@@ -146,7 +146,7 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0120](0120-the-mcp-server-a-private-yuna-on-stdio.md) | The MCP server: a private Yuna on stdio, its own MCP layer | Accepted; supersedes 0033, 0049 and 0054; superseded in part by 0222 |
 | [0121](0121-captures-what-is-seen-at-the-logical-size.md) | Captures: what is seen, at the logical size, for agents and clients | Accepted; supersedes 0034, 0038, 0054 and 0089; supersedes in part 0062 |
 | [0122](0122-real-applications-in-ci-and-rest-checked-on-the-program.md) | Real applications in CI, and rest checked on the program | Accepted; supersedes 0025, 0029, 0043 and 0050; supersedes in part 0104 |
-| [0123](0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md) | The headless backend: virtual outputs, llvmpipe by default, the dmabufs it can read | Accepted; supersedes 0022, 0029 and 0098 |
+| [0123](0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md) | The headless backend: virtual outputs, llvmpipe by default, the dmabufs it can read | Accepted; supersedes 0022, 0029 and 0098; superseded in part by 0233 |
 | [0124](0124-x11-windows-across-outputs-of-different-scales.md) | X11 windows across outputs of different scales | Accepted; supersedes 0044, 0068 and 0069 |
 | [0125](0125-the-rust-toolchain-an-exact-stable-version-a-nightly-for-fuzzing.md) | The Rust toolchain: an exact stable version, a pinned nightly for fuzzing alone | Accepted; supersedes 0016 and 0058; superseded in part by 0171 |
 | [0126](0126-yuna-and-the-owners-other-projects.md) | Yuna and the owner's other projects: their test compositor, its package, shared practices | Accepted; supersedes 0058 and 0089 |
@@ -231,7 +231,7 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0205](0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md) | The scene fed from each frame, and checked against Smithay's | Accepted; supersedes in part 0188 and 0193; superseded in part by 0208 and 0236 |
 | [0206](0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md) | The Vulkan renderer as built: opaque pieces, an area filter and a closed set of pipelines | Accepted; superseded in part by 0208, 0213 and 0217 |
 | [0207](0207-intel-and-nvidia-supported-by-design-said-unverified-until-they-run.md) | Intel and NVIDIA supported by design, said unverified until they run | Accepted; supersedes in part 0200 |
-| [0208](0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md) | Vulkan in Yuna behind a switch: one copy a surface, the loop waiting for each frame | Accepted; supersedes in part 0205 and 0206; superseded in part by 0210 and 0226 |
+| [0208](0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md) | Vulkan in Yuna behind a switch: one copy a surface, the loop waiting for each frame | Accepted; supersedes in part 0205 and 0206; superseded in part by 0210, 0226 and 0233 |
 | [0209](0209-the-budgets-of-a-frame-and-memory-on-the-new-high-tier-a-game-measured-with-the-gpu-kept-awake.md) | The budgets of a frame and memory on the new high tier, a game measured with the GPU kept awake | Accepted; supersedes 0077 |
 | [0210](0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md) | Clients' dmabufs with Vulkan: imported while shown, let go before the frame that no longer shows them | Accepted; supersedes in part 0208 |
 | [0211](0211-a-commit-waits-in-its-queue-until-its-buffer-is-drawn.md) | A commit waits in its queue until its buffer is drawn | Accepted; supersedes in part 0162 |
@@ -256,6 +256,7 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0230](0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md) | uwui hosted in Yuna once Pluto runs on it | Accepted; supersedes in part 0106, 0139 and 0226 |
 | [0231](0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md) | MCP's `release` waits for an X11 program's drag to settle | Superseded by 0232 |
 | [0232](0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md) | MCP's `release` waits for a drag to settle, an X11 program's or a Wayland one's | Accepted; supersedes 0231 |
+| [0233](0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md) | Vulkan draws alone, and the processor tier's budget | Accepted; supersedes in part 0123 and 0208 |
 | [0235](0235-on-the-processor-opaque-pixels-shown-as-they-are-are-copied-not-drawn.md) | On the processor, opaque pixels shown as they are are copied, not drawn | Accepted |
 | [0236](0236-the-scene-checked-in-the-tests-without-gles-by-places-and-by-a-copy-of-each-content.md) | The scene checked in the tests without GLES: by places, and by a copy of each content | Accepted; supersedes in part 0205 |
 | [0237](0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md) | On the processor, a frame's end is seen by the task that waits for it, and may take a minute | Accepted; supersedes in part 0226 |

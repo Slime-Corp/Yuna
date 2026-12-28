@@ -31,7 +31,7 @@ read again.
 - Smithay's `create_dmabuf` posts `invalid_dimensions` for a width or a height under 1, then goes
   on: with a height of 0, a plane's offset and stride added past `u32::MAX` panic in a debug
   build (`src/wayland/dmabuf/mod.rs`, `plane.offset + plane.stride`), which stops Yuna as any
-  panic of its state, and wrap in a release build, where EGL then refuses the buffer. Seen with
+  panic of its state, and wrap in a release build, where the driver then refuses the buffer. Seen with
   a test client, in a test not kept since it panics; its fix is a patch to the fork, not made
   yet.
 - A client that resizes its `wl_shm` pool to 0 ends Yuna, with either renderer: Smithay posts the
@@ -74,9 +74,7 @@ read again.
   are connected. Kept: MCP's `clock` refuses it, and in the tests every client is the test's own.
 - No test covers `--gpu`, its dmabuf feedback and a GPU's dmabufs: CI has no GPU, and the tests
   never use it ([ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)).
-  With Vulkan, an agent runs `scripts/compare-devices.py` when the renderer changes; with GLES they
-  were checked once, by hand, on the RX 6900 XT the machine then had
-  ([measurements](measurements.md)). Kept: GLES goes at M2.9. On
+  Kept: an agent runs `scripts/compare-devices.py` when the renderer changes. On
   llvmpipe, a GPU client's dmabufs, Mesa's Vulkan's linear copies outside its video memory
   (`dmabuf.rs`), were checked once too, by hand: `gtk4-demo` on that GPU, through `yuna mcp`. How
   fast llvmpipe reads them is not measured: radv puts them in system memory the GPU writes
@@ -95,28 +93,24 @@ read again.
   [ADR-0131](adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)'s rule.
 - On llvmpipe, `linux-dmabuf` offers no YUV format: a program that shares decoded video as YUV
   dmabufs must draw another way there. Offering them needs each plane's layout checked, as the
-  one plane of an RGB format's is. Goes with Smithay's GLES renderer at Stage 2a, M2.9 (Vulkan the
-  default), whose Vulkan renderer draws on lavapipe headless
-  ([ADR-0106](adr/0106-vulkan-alone-and-uwui-hosted-for-what-yuna-draws.md)).
+  one plane of an RGB format's is. Paid with the GPU's
+  ([below](#the-vulkan-renderer)).
 - On llvmpipe, Yuna's checks of each dmabuf cost, per plane, two maps and unmaps of its file and
-  a few seeks, at its creation; not measured. Goes with Smithay's GLES renderer, at Stage 2a, M2.9
-  (Vulkan the default).
+  a few seeks, at its creation; not measured. Kept: lavapipe maps a buffer as llvmpipe does, and a
+  client makes its buffers once.
 - Mesa 26.2's llvmpipe never frees the buffer of a plane's size it allocates for a file it
   cannot map (`dri_sw_displaytarget_from_handle`). Yuna refuses such a file before the import;
   only a client that seals its file against writing while Mesa imports it reaches that path,
-  and Yuna then refuses the buffer, but the size leaks each time. Goes with Smithay's GLES
-  renderer, at Stage 2a, M2.9 (Vulkan the default).
-- On llvmpipe, Yuna's default output, 3840 × 2160 at 240 Hz, does not hold its rate when the
-  whole output changes at each frame: with two `vkcube` covering it, a frame takes about 7 ms,
-  and Yuna draws 116 a second, keeping 8.7 to 8.8 of the desktop's 16 threads busy
-  ([measurements](measurements.md)). The bar's budget for an agent's output, full rate while
-  its programs draw, is missed there; `--gpu` holds it, as ADR-0123 foresaw. Stage 2a's renderer
-  on the processor, lavapipe, holds a budget of its own
-  ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)
-  item 26). Paid at Stage 2a, M2.9 (Vulkan the default), the processor tier's own budget
-  ([ADR-0139](adr/0139-stage-2-in-three-gated-parts-2as-path-revised.md)).
-- On llvmpipe, Smithay logs `Erroneous EGL call didn't set EGLError` once at start (seen since
-  M1.4's B1); its cause is not read.
+  and Yuna then refuses the buffer, but the size leaks each time. Not read for lavapipe, which shares
+  that code in part. Looked at again at M2.15, with Yuna's own `linux-dmabuf`.
+- On the processor, Yuna's default output, 3840 × 2160 at 240 Hz and scale 1.5, does not hold its rate
+  when all of it changes at each frame. Windows at the output's scale take 4.2 ms a frame, the period
+  4.17; clients that ignore the scale, as `vkcube` does, are resampled: 6 ms, 120 frames a second, 6.7
+  of the desktop's 16 threads busy ([measurements](measurements.md)). The bar's budget for an agent's
+  output, full rate while its programs draw, is missed there; `--gpu` holds it. Accepted: the
+  processor tier has a budget of its own
+  ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)), and an agent's
+  output rarely changes whole.
 - Every output draws one background frame when it is created, even with no client. So does
   Vulkan. Kept: a capture of an empty output needs the frame; it costs one drawing an output.
 - A panic of Yuna's state stops it through `_exit`, no destructor run
@@ -125,13 +119,10 @@ read again.
   the hook removes the X displays' locks and file sockets in `/tmp`, which name its pid. The next
   server takes the Wayland socket as stale by its lock, but the Xauthority folder of a socket
   name no later Yuna takes stays. The fatal path of `yuna --headless` has no test, its trigger
-  being an MCP tool's: it was run by hand on Smithay's own panic when libEGL is missing. Taken up
+  being an MCP tool's: it was run by hand, on a panic of Smithay's. Taken up
   with the keeper that restarts Yuna, at Stage 2b.
-- The development shell's `LD_LIBRARY_PATH` (libglvnd, for EGL) applies to every program run in
-  it. Paid at Stage 2a, M2.9 (Vulkan the default), when EGL leaves and the Vulkan loader is
-  linked.
-- Without libEGL on its library path, `yuna --headless` panics inside Smithay `8fd9fe0`
-  (`src/backend/egl/ffi.rs:154`) rather than reporting the error and exiting.
+- The development shell's `LD_LIBRARY_PATH` (Vulkan's loader, and libglvnd for EGL) applies to every
+  program run in it. Kept: the clients that the tests run need both.
 - A toplevel made again on a surface that kept its old buffer is mapped at its next commit, never
   configured; xdg-shell calls that its client's error, and wlroots refuses it. Yuna should end
   that client with a protocol error. Taken up with Yuna's own xdg-shell at Stage 2a, M2.13
@@ -662,7 +653,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   seat with no output never arranges, so its subscriber gets no state until an output comes, and
   a client that changes the layout after every refresh holds it back as long. Kept: an agent's
   seat always has an output, and the wait keeps a page from mixing a window's new workspace with
-  its old place; revisited at Stage 2a, M2.9, once the scene alone draws.
+  its old place. The scene, which alone draws since M2.9, changes neither reason.
 - An idle connection keeps its place among the socket's 64 for as long as it stays open: a
   program that leaks 64 connections locks every other one out, told `too_many_connections`, until
   it closes them or ends. `yuna msg` has no time limit on a reply: a Yuna that stops answering
@@ -743,14 +734,10 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - A fade holds one special workspace: a second shown while the first fades out replaces it at
   once, the first vanishing rather than fading out, and the new one fades in from 0. Paid at Stage
   2c, with motion's polish.
-- On llvmpipe at 1080p, motion misses more than half its frames, against 1.9 % still: Yuna's
-  main thread takes 2.7 ms a frame in motion against 1.0 ms, and clients in view draw on the
-  CPU beside llvmpipe ([measurements](measurements.md)). The cause is not isolated; the GPU at
-  4K misses none. Stage 2a's renderer on the processor, lavapipe, holds a budget of its own
-  (ADR-0082 item 26). Paid at Stage 2a, M2.9 (Vulkan the default), the processor tier.
 - A motion wholly outside an output (a column off the view widening) keeps that output
-  refreshing until it ends, drawing nothing new, about 80 refreshes at 240 Hz. Paid at Stage 2a,
-  M2.9 (Vulkan the default): the scene draws nothing, so nothing refreshes.
+  refreshing until it ends, about 80 refreshes at 240 Hz: each feeds the scene, which finds nothing to
+  draw. Accepted: it ends with the motion, and to tell sooner that nothing will enter the output
+  would mean solving each spring ahead.
 - `SpringParams::time_to_rest` and `Motion::set_settings` have no caller but tests: the 1.5 s
   refusal of [ADR-0053](adr/0053-springs-in-closed-form-keeping-their-velocity.md) comes with the
   configuration file at Stage 2b, settings changed live at Stage 2c.
@@ -899,9 +886,6 @@ Yuna's code were not traced, but where one is named.
 
 **The module and its runner.**
 
-- **Log noise.** Every compositor start logs Smithay's
-  `Erroneous EGL call didn't set EGLError` at warn, once a test. Paid with Smithay's renderer, at
-  M2.9 (Vulkan the default).
 - **A test leaving `pass` is checked by review alone.** ADR-0149 makes it a commit of its own
   that cites the owner's go or an ADR; `wlcs record --merge` names each one against the file it
   replaces, but no check compares `expected.txt` with the push before, as the parity script does
@@ -935,11 +919,12 @@ Yuna's code were not traced, but where one is named.
   the slowest runner seen, past the job's 40-minute timeout. How to keep a move's push inside it is
   put to the owner before the first move. Paid before the baseline's first move: M2.2 made none; the
   next foreseen is M2.9 (Vulkan the default).
-- The parity script's timed tier has no control for a frame's CPU time (`spin-draw` moves it 3 %
-  against 4 % in `partial`), the GPU tier's memory or the soak; inside `agent-headless` the other
-  programs' GPU load cannot be read, so a timed case on the GPU is void unless asked by hand. Paid
-  at Stage 2a, M2.9 (Vulkan the default): the tier draws with GLES until then, and M2.8e (time), first
-  named here, measured Vulkan with runs of its own ([measurements](measurements.md)).
+- The parity script's timed tier has no control for a frame's CPU time, the GPU tier's memory or the
+  soak; inside `agent-headless` the other programs' GPU load cannot be read, so a timed case on the GPU
+  is void unless asked by hand. With Vulkan, a small frame takes 45 µs to draw, and its time varies by a
+  sixth to a quarter from run to run: the script sees a loss of half, not less
+  ([measurements](measurements.md)); its instructions, counted in CI, see a hundredth. Kept: what the
+  tier alone tells, a whole 4K frame and a start, varies by under 2 %.
 - About one start in thirty of `yuna mcp` on llvmpipe at 4K takes 95 to 101 ms to `seat create`'s
   reply, against a median of 88, on a quiet machine with a full `TMPDIR`; why is not known. ADR-0100's
   budget is judged on an empty `TMPDIR` (the owner's choice, 2026-11-21), where the longest of 20
@@ -950,10 +935,6 @@ Yuna's code were not traced, but where one is named.
   that rewrite them: subsurfaces at M2.16 (the store, wired), captures at M2.10, popups at M2.13;
   X11 windows at M2.17 (the X11 manager, a task), whose manager runs inline: on a thread of its
   own, as today, its work falls in one period or the next, and two runs' counts differ.
-- The parity script's "allocations a frame through Yuna's binary" counts the blocks whose stack,
-  within DHAT's 12 frames, passes through Yuna's binary, Mesa's allocations called from Yuna
-  included; ADR-0140's target needs the innermost frame outside the allocator. Paid at
-  Stage 2a, M2.9 (Vulkan the default), whose target it is.
 - Two X11 stories absorb a race between the manager's thread and the story by retrying:
   `a_surface_committed_after_its_windows_serial_is_paired_with_it` (three tries, a 500 ms sleep)
   and the managers' burst in `x11_bounds.rs` (up to eight). Paid at Stage 2a, M2.17 (the X11 manager, a
@@ -963,21 +944,16 @@ Yuna's code were not traced, but where one is named.
   and no budget holds with programs open
   ([ADR-0100](adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)). Paid at Stage 2b, with
   the owner's runs on the laptop.
-- Yuna's own code allocates on every frame: 83 allocations and 404 KiB on a still frame, 91 and 390
-  KiB in motion, none at rest, measured by heaptrack on llvmpipe at 1080p; half are vectors rebuilt
-  in the elements' path ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). The target
-  is none on a still or a moving frame, checked by DHAT in the parity script (ADR-0143). Paid at Stage 2a,
-  M2.9 (Vulkan the default).
+- A frame of a client's makes Yuna's own code allocate nothing, once warm; a change of the layout, a
+  popup shown and an answer to an agent still allocate, some 5 blocks a frame in the parity script's
+  `motion`, whose windows are moved every few frames. The target is none on a moving frame too, counted at each push
+  ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). Paid with the layout's lists read
+  without a copy and the popups, at M2.13 (xdg-shell and popups).
 - The parity script's "context switches at rest" is not free of the machine's load, though its
   threshold rests on a spread of 0: on 2026-12-24, beside other builds, 4 runs of 17 read 3 in
   place of 2, the pinned baseline's `idle` among them, and the verdict was "worse". Repeated 7
-  times, 42 runs of 42 read 2, on both sides. Such a verdict is measured again with `--repeat`
-  before it is believed; the threshold stays. Paid at M2.9, which moves the baseline.
-- The parity script leaves one allocation out of the heap's growth a frame: Mesa's table of GL fences,
-  which grows once, by 352 bytes, in the longer run alone at some runs and not others, and had CI
-  refuse `3a5413b`, then `54f0953` twice ([measurements](measurements.md)). The owner chose so on
-  2026-12-25. Every other byte is judged, the fences themselves among them. `FENCE_TABLE`
-  (`crates/yuna-bench/src/parity/valgrind.rs`) goes at M2.9, with GLES.
+  times, 42 runs of 42 read 2, on both sides. Kept: such a verdict is measured again with `--repeat`
+  before it is believed; the threshold stays.
 
 ## XWayland
 
@@ -1085,12 +1061,6 @@ Yuna's code were not traced, but where one is named.
 - No X11 keyboard grab (`xwayland-keyboard-grab`): a virtual machine's viewer cannot take every
   key, until Stage 2c, with the keyboard shortcuts' inhibitor
   ([ADR-0066](adr/0066-yunas-own-x11-window-manager-on-x11rb.md), [ROADMAP](ROADMAP.md)).
-- On llvmpipe, Yuna's resident set grows by 37 to 50 MiB while an Xwayland with one small window
-  runs, and keeps about 20 MiB once it has ended; on the GPU, less than 1 MiB. Not live data:
-  heaptrack finds 30 KB more live heap. It is likely, by its size, the freed llvmpipe texture of
-  the X11 window's buffer, whose pages glibc keeps; why glibc keeps them when told to trim at every
-  free is open ([measurements](measurements.md#stage-2s-opening-design-2026-11-19)). Paid at Stage
-  2a, M2.9 (Vulkan the default), when that path leaves with GLES.
 - On llvmpipe, Xwayland runs without GLX: Mesa's GLX for Xwayland loads the machine's own drivers
   and opens a display node (`/dev/dri/card*`), which agents never take. X11 programs drawing
   through GLX (Wine's OpenGL among them) need `--gpu`, where Xwayland opened only the render
@@ -1200,16 +1170,6 @@ Yuna's code were not traced, but where one is named.
 - A backlog of the managers' events that comes back at least every 11 s keeps moving a stalled
   manager's watchdog, so that it is not ended; its memory stays within what Yuna may owe it. Paid at
   Stage 2a, M2.17 (the X11 manager, a task): the recovery is wrong, not the memory.
-- The area filter reads each texel 1/1024 past its centre, which holds for buffers up to about
-  8,000 texels a side (`area_filter.frag`): past it, a sampler's rounding may take a texel's
-  neighbour, a slight blur of one X11 window wider than 8,000 pixels below XWayland's scale.
-  `yuna-render` reads texels by their number and has no such limit. Paid at M2.9 (Vulkan the
-  default), where this filter goes with GLES.
-- The X11 element declares no opaque region: the damage tracker draws what lies under an opaque
-  X11 window too, the background and the windows below it, where a Wayland surface's opaque
-  region would let it skip them; a whole frame costs up to that overdraw more on each output.
-  The Vulkan renderer draws nothing there. Paid at Stage 2a, M2.9 (Vulkan the default), where this
-  element goes with GLES.
 
 ## Architecture
 
@@ -1233,9 +1193,6 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   serves, waiting up to `REAP_BOUND`, 1 s (`xwayland/mod.rs`), where it waited without end
   before M2.4b. A process left past the bound stays a zombie until Yuna ends. Paid at Stage 2a,
   M2.17 (the X11 manager, a task), where it runs inline.
-- A global, `OPENED_DISPLAYS` (`crates/yuna/src/render.rs`), keeps EGL displays alive because
-  tests run several compositors in one process; Yuna's Vulkan core needs none. Paid at Stage 2a,
-  M2.9 (Vulkan the default): it leaves with EGL.
 - wayland-rs grows a client's outgoing buffer, up to its 1 MiB, before it flushes it, and never
   shrinks it, where libwayland flushes at 4 KiB and gives the room back: a healthy client keeps the
   largest burst of events one round sent it, rounded up to a power of two. Yuna's own bursts, a
@@ -1283,9 +1240,6 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - The bench does not mark as failed a `game` run in which its client showed no frame: one of
   Mutter's three on 2026-12-23. Until it does, a run's frames are read before its figures. Before
   the rivals are next measured, at Stage 2a's exit.
-- GLES types are named by `render.rs`, `render/gles.rs`, `render/x11_surface.rs`, `dmabuf.rs` and
-  `scene/read.rs`, which asks whether GLES imported a buffer. Yuna's Vulkan renderer replaces them.
-  Paid at Stage 2a, M2.9 (Vulkan the default).
 - Two places say which output shows a window: `scale.rs` reads the last arrangement, `colour/`
   the layout as it is; between a change and the next arrangement they may differ. Stage 2's core
   gives each fact one owner, at Stage 2a, M2.19's done-when (Smithay removed). Found by the [audit
@@ -1293,10 +1247,8 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 
 ## The scene
 
-`yuna-scene`, checked against GLES in the tests
-([ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)) and drawn by the
-program with `--renderer=vulkan`
-([ADR-0208](adr/0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md)).
+`yuna-scene`, which the program draws, checked in the tests
+([ADR-0236](adr/0236-the-scene-checked-in-the-tests-without-gles-by-places-and-by-a-copy-of-each-content.md)).
 
 - A latch walks every visible node and compares each entry with its record, so that a change of
   one window among 1,500 drawn costs about 3.5 million instructions, a moving camera 6.9 million
@@ -1338,25 +1290,12 @@ program with `--renderer=vulkan`
 - Reading an output's popups allocates at each frame that shows some: Smithay lists them in a
   vector, though Yuna keeps the room of its own list. Paid at Stage 2a, M2.13 (xdg-shell and popups),
   which keeps them itself.
-- A buffer its client turned by a quarter, and cut by its window or its viewport, shows its
-  opposite part through GLES: Smithay takes the turn the other way round, for a surface's damage
-  too. The scene is fed the right part, and such a buffer's damage whole. No program is known to
-  turn its buffers here, no output being turned. Paid at M2.9 (Vulkan the default), where Smithay
-  draws no more; the damage read as given, at M2.16 (the store, wired).
-- A content told opaque within its translucent shadow leaves, at a fractional scale, see-through
-  pixels in the output's edge columns: the filter mixes the shadow in, and GLES does not blend what
-  is told opaque (alpha 159 and 223 seen, where 255 is right). `yuna-render` draws them opaque
-  ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)).
-  Paid at M2.9 (Vulkan the default), where GLES goes.
-- A window that goes from a format without alpha to one with alpha, at one size, stays opaque
-  through GLES: Smithay keeps its first texture. Vulkan is right. Paid at M2.9 (Vulkan the default),
-  where GLES goes.
+- The damage of a buffer its client turned is taken whole: Smithay reads the turn the other way round.
+  No program is known to turn its buffers here, no output being turned. Paid at M2.16 (the store,
+  wired), which reads the damage as given.
 - Beside a surface its viewport crops, or hidden behind another window, the scene may damage one
-  column of pixels too many: drawn for nothing, never wrong. The check against GLES then fails where
-  Smithay finds nothing to draw: seen in random stories, once in seventeen whole runs of the tests
-  at M2.12b (`random_requests_with_animations_from_busy_starts_keep_yuna_up`). Paid at M2.9, where
-  that check goes.
-- The scene is fed no colour description: every surface is taken as sRGB, as GLES draws it. Paid
+  column of pixels too many: drawn for nothing, never wrong. Accepted.
+- The scene is fed no colour description: every surface is taken as sRGB. Paid
   at Stage 5.
 - The scene trusts the core with the lock: a client's node the core puts under a group marked
   shown while locked shows while locked. The scene refuses only a client's node marked so itself
@@ -1397,8 +1336,9 @@ and Yuna drawing with it
 
 - The staging buffer of a large upload shrinks after a few frames that need less: a view that draws
   no more keeps it, 32 MiB for a whole 4K buffer, in each image of its canvas; so does a texture
-  forgotten while its frame was drawn, until the next one. 13.5 MiB seen at rest at M2.8c
-  ([measurements](measurements.md)). Paid at M2.9 (Vulkan the default), against the budget at rest.
+  forgotten while its frame was drawn, until the next one. 15 MiB seen at rest at 4K, once a window has closed
+  ([measurements](measurements.md)). Accepted: the budget at rest holds with it, and a buffer made for
+  each upload would cost every large frame.
 - Each image, buffer and imported dmabuf is an allocation of its own, and a device may allow no more
   than 4,096, as NVK does; Mesa's drivers for AMD, Intel and the processor set no such bound. Past
   them the renderer makes no more, and an entry without its texture is drawn black or not at all, a
@@ -1409,9 +1349,9 @@ and Yuna drawing with it
   again is what shows it once there is memory.
 - **A program that draws in the image it shows** still holds Yuna's frames, or shows an image not
   finished where the driver waits for nothing: its commit is past, so nothing is left to hold
-  ([ADR-0211](adr/0211-a-commit-waits-in-its-queue-until-its-buffer-is-drawn.md)). With Vulkan,
-  each such frame is counted (`Counters::frames_with_unfinished_images`) and the program named in the
-  log, once, and its total when it leaves; with GLES, nothing says it. Kept: the owner's
+  ([ADR-0211](adr/0211-a-commit-waits-in-its-queue-until-its-buffer-is-drawn.md)). Each
+  such frame is counted (`Counters::frames_with_unfinished_images`) and the program named in the
+  log, once, and its total when it leaves. Kept: the owner's
   choice, on 2026-12-27, not to copy such images, which would cost the GPU's time and memory for a
   case no program of M2.8e's runs met; looked at again if the log names a real program.
 - A driver that gives no fence has Yuna's frame wait, or show an image not finished, as before
@@ -1423,7 +1363,7 @@ and Yuna drawing with it
   that lasts to do so. Paid at M2.16, which sets the bound on a client's memory (ADR-0164).
 - An image not drawn shows when a synchronised subsurface removes its buffer, then commits another,
   while one under it waits: two stories of `crates/yuna/tests/headless/late_drawing.rs` that commit at
-  random find it now and then, with GLES and with Vulkan, and fail
+  random find it now and then, and fail
   ([#33](https://github.com/HoneySlatt/Yuna/issues/33)). No program known does so. Paid at M2.16, which
   replaces Smithay's queue: the owner's choice, on 2026-12-27, rather than a fix before M2.9. Until
   then, a CI job that fails on this sequence, compared with the ticket's, is run again.
@@ -1435,39 +1375,33 @@ and Yuna drawing with it
   ([measurements](measurements.md)). Timed on a loaded machine alone. Timed again at Stage
   2b, and once uwui draws in Yuna, whose work an unmapping would wait for
   ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
-- With Vulkan, `linux-dmabuf` offers no YUV format, nor a buffer whose planes lie in several files,
-  where GLES offers YUV on a GPU: a video player must convert its images itself. To be put to the owner
-  at M2.9, which removes GLES.
+- `linux-dmabuf` offers no YUV format, nor a buffer whose planes lie in several files, on a GPU as on
+  the processor: a video player must convert its images itself. GLES took YUV on a GPU until M2.9.
+  Paid at M2.15, with Yuna's own `linux-dmabuf`: a YUV image needs its matrix and range, which
+  `color-representation` gives, and a sampler of its own.
 - Smithay drops the device a client names for its buffer (`set_sampling_device`, of `linux-dmabuf`
   version 6) unless its DRM backend is built: Yuna takes each dmabuf as one of its own device, and
   the driver refuses what it cannot read. One device a Yuna today. Paid at M2.15, with Yuna's own
   `linux-dmabuf`.
 - Without memory for a frame's staging buffer, every buffer it copies is missing, not the largest
   alone. Paid at M2.10 (captures and the GPU's loss), which exhausts the memory on demand.
-- With GLES, the default, Yuna's loop waits for each frame: a slow one holds the input and the clients
-  for as long, up to 3.7 s seen once with `--gpu`
-  ([#25](https://github.com/HoneySlatt/Yuna/issues/25)). One cause is found, a wait for what clients
-  draw, and is gone but for the programs above (ADR-0210, ADR-0211); that it made the wait seen is not
-  shown. With Vulkan the loop waits for no frame
-  ([ADR-0226](adr/0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md)). Paid at M2.9, which
-  removes GLES.
 - On one GPU, Yuna's drawing starts after what clients gave the GPU before it: a frame comes as late as
   they are slow ([measurements](measurements.md)). Mesa refuses Yuna a higher priority without a
   privilege (ADR-0226). Agents' Yunas stay so, by ADR-0135; the session's is weighed at Stage 2b.
-- With Vulkan, one or two frames still hold the loop when windows open or close
+- One or two frames still hold the loop when windows open or close
   ([measurements](measurements.md)): 26 to 38 ms in the kernel's call that takes the GPU's work, when
   a program saturates the GPU; 7 to 14 ms once a Yuna, while RADV opens its shaders' cache on the disk.
   The owner accepted them on 2026-12-25, over giving the work from another thread now. Looked at
   again at Stage 2b, on a real screen ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
-- With Vulkan, the loop still waits for the copy of a capture, and the GPU makes it after every frame
+- The loop still waits for the copy of a capture, and the GPU makes it after every frame
   given before, another output's included. Paid at M2.10 (captures), which reads back off the loop.
-- With Vulkan, a client that commits a buffer again while a frame that shows it is in flight, another
+- A client that commits a buffer again while a frame that shows it is in flight, another
   shown between the two, is told it may draw in it when that frame ends, though its surface shows it:
   Smithay tells so for each commit. No program known does. Paid at M2.16, which owns the buffers.
 - After a frame that failed, the output shows nothing new until something changes or is captured:
-  nothing draws it again by itself, with GLES either; an overdue one is drawn again. No test has the
+  nothing draws it again by itself; an overdue one is drawn again. No test has the
   renderer refuse a frame in Yuna. Paid at M2.10, with the GPU lost on demand.
-- With Vulkan, no test sees six faults of Yuna's own: an overdue frame's causes lost, and what a
+- No test sees six faults of Yuna's own: an overdue frame's causes lost, and what a
   frame of the size or scale before says it holds (`Flight::superseded`), another check
   standing beside it (`crates/yuna/src/flights.rs`); a frame overdue by its 5 seconds, which the tests make so at once
   (`render/watch.rs`); a buffer too large not logged (`scene/mod.rs`); a dmabuf's memory
@@ -1479,10 +1413,6 @@ and Yuna drawing with it
 - A snapshot would freeze the name of a surface's shared memory, whose pixels go on changing under it
   (ADR-0208): the feed must then name the surface's content afresh. Nothing takes snapshots yet. Paid
   at Stage 6, with the effects.
-- With GLES, a subsurface shows the parent it hides while a special workspace fades: it fades each
-  surface alone, where Vulkan joins the window's picture
-  ([ADR-0217](adr/0217-a-group-faded-or-rounded-one-picture-an-image-only-where-its-layers-overlap.md)).
-  Paid at M2.9 (Vulkan the default), which removes it.
 - A special workspace fades window by window: a window or a popup over another lets it through while
   it fades. One group of the scene around the workspace's windows would make it one picture; it needs
   nothing more of the renderer. The owner chose that on 2026-12-25. Paid at Stage 6 (effects and
@@ -1503,18 +1433,16 @@ and Yuna drawing with it
 - A window drawn below a quarter of its size averages the middle 4 texels of each pixel's footprint
   on an axis and skips the others: thin lines may vanish. Paid at Stage 6 (effects and polish), whose
   overview is the first to draw windows that small.
-- WLCS runs with GLES alone. Paid at M2.9 (Vulkan the default).
 - No test sees a wait missing between two frames that use one image, or before one is read back, nor
   memory freed a frame early: the validation layer says nothing, and lavapipe draws right, but for a
   client's dmabuf, whose memory freed early crashes the `headless` tests two runs in five. Nor does
   one see a dmabuf not taken from its client, or not given back: the layer does not follow the
   layout of an imported image. Nor does one fail a frame half way, lose the device, hang it or
   exhaust its memory. Paid at M2.10 (captures and the GPU's loss), which loses the GPU on demand.
-- lavapipe turns a pipeline into machine code when it is first drawn with: 60 to 300 ms a pipeline on
-  a loaded machine, a few milliseconds once its cache on disk holds it
-  ([measurements](measurements.md)). An agent's Yuna given an empty cache pays it at its first frame.
-  Paid at M2.9 (Vulkan the default), against the processor tier's budget and the start's: a draw
-  ahead of the few pipelines a first frame needs, or a cache Yuna keeps.
+- lavapipe turns a pipeline into machine code when it is first drawn with, unless its cache on disk
+  holds it: an agent's Yuna given an empty cache pays 10 ms at its first frame, and at 4K 15 more when
+  its first window is resampled ([measurements](measurements.md)). Accepted: the start keeps its budget
+  with an empty cache.
 - A fill's shader keeps llvmpipe off a shortcut that reads the wrong colour (Mesa 26.3.2,
   `shaders/entry.frag`). Not reported to Mesa. Removed when a fixed Mesa is the oldest Yuna runs on.
 

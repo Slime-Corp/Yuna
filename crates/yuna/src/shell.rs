@@ -754,7 +754,7 @@ impl State {
             tracing::warn!(error = %refusal(error), window = window.0, "closing a window failed");
         }
         tracing::debug!(window = window.0, "window closed");
-        self.surfaces_gone = true;
+        self.buffers_changed = true;
         self.mark_layout_changed(Change::Animated);
     }
 

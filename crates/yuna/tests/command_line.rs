@@ -25,14 +25,13 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use folders::fresh_folder;
-use renderer::{draw_with_test_renderer, test_renderer};
+use renderer::draw_on_the_processor;
 use rustix::process::{Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit};
 use wayland_client::protocol::{
     wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
-use yuna::RendererKind;
 
 fn run_yuna(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_yuna"))
@@ -236,12 +235,7 @@ fn start_headless_with(
         .env("YUNA_LOG", "info")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if !arguments
-        .iter()
-        .any(|argument| argument.starts_with("--renderer"))
-    {
-        draw_with_test_renderer(&mut command);
-    }
+    draw_on_the_processor(&mut command);
     change(&mut command);
     let child = command.spawn().expect("the yuna binary runs");
     let mut running = Running {
@@ -367,6 +361,8 @@ fn headless_serves_its_globals_and_stops_on_sigterm() {
         .join()
         .expect("the log's reader does not panic")
         .expect("its log reads");
+    assert!(log.contains("the renderer draws through Vulkan"), "{log}");
+    assert!(log.contains("llvmpipe"), "on the processor: {log}");
     let dmabuf_offered = log.contains("linux-dmabuf offered");
     assert!(
         dmabuf_offered || log.contains("renderer imports no dmabuf"),
@@ -378,15 +374,9 @@ fn headless_serves_its_globals_and_stops_on_sigterm() {
         .lines()
         .find(|line| line.contains("the renderer's GPU priority"));
     assert!(
-        priority.is_some(),
-        "the log does not tell the GPU priority granted: {log}"
+        priority.is_some_and(|line| line.contains("Normal")),
+        "an agent's Yuna asks for no more than a normal priority: {priority:?}"
     );
-    if test_renderer() == RendererKind::Vulkan {
-        assert!(
-            priority.is_some_and(|line| line.contains("Normal")),
-            "an agent's Yuna asks for no more than a normal priority: {priority:?}"
-        );
-    }
     eprintln!("{}", priority.unwrap_or_default());
     assert_eq!(
         globals.interfaces.contains("zwp_linux_dmabuf_v1"),
@@ -396,43 +386,14 @@ fn headless_serves_its_globals_and_stops_on_sigterm() {
     );
 }
 
-/// `--renderer=vulkan` draws through Mesa's lavapipe, on the processor (ADR-0208): the log says so,
-/// dmabufs are offered as it says, and SIGTERM stops it cleanly.
-#[test]
-fn headless_draws_through_vulkan_when_asked() {
-    let lavapipe = std::env::var("YUNA_LAVAPIPE_ICD").expect("run inside `nix develop`");
-    let (mut running, log_reader, socket_path) = start_headless_with(
-        "vulkan",
-        &["--renderer=vulkan", "--output", "1920x1080@60,1"],
-        |command| {
-            command.env("VK_DRIVER_FILES", lavapipe);
-        },
-    );
-    let globals = globals_at(&socket_path);
-    assert!(globals.interfaces.contains("wl_shm"));
-    let dmabuf_offered = globals.interfaces.contains("zwp_linux_dmabuf_v1");
-    stop_cleanly(&mut running, &socket_path);
-    let log = log_reader
-        .join()
-        .expect("the log's reader does not panic")
-        .expect("its log reads");
-    assert!(log.contains("the renderer draws through Vulkan"), "{log}");
-    assert!(log.contains("llvmpipe"), "{log}");
-    assert_eq!(
-        log.contains("linux-dmabuf offered"),
-        dmabuf_offered,
-        "{log}"
-    );
-}
-
-/// `--gpu` with Vulkan draws on a GPU or not at all: where Vulkan lists none, here the shell's
+/// `--gpu` draws on a GPU or not at all: where Vulkan lists none, here the shell's
 /// lavapipe alone, it stops at once and says so, rather than draw on the processor unasked.
 #[test]
-fn vulkan_asked_for_a_gpu_never_draws_on_the_processor() {
+fn a_gpu_asked_for_is_never_replaced_by_the_processor() {
     let lavapipe = std::env::var("YUNA_LAVAPIPE_ICD").expect("run inside `nix develop`");
     let runtime_dir = fresh_folder("test-vulkan-no-gpu");
     let output = Command::new(env!("CARGO_BIN_EXE_yuna"))
-        .args(["--headless", "--renderer=vulkan", "--gpu"])
+        .args(["--headless", "--gpu"])
         .env("XDG_RUNTIME_DIR", &runtime_dir)
         .env("VK_DRIVER_FILES", lavapipe)
         .output()
@@ -443,12 +404,12 @@ fn vulkan_asked_for_a_gpu_never_draws_on_the_processor() {
     assert!(printed.contains("no GPU with a render node"), "{printed}");
 }
 
-/// Without a Vulkan driver, `--renderer=vulkan` stops at once and says what it lacks.
+/// Without a Vulkan driver, Yuna stops at once and says what it lacks: nothing else draws.
 #[test]
 fn headless_without_a_vulkan_driver_says_so() {
     let runtime_dir = fresh_folder("test-no-vulkan");
     let output = Command::new(env!("CARGO_BIN_EXE_yuna"))
-        .args(["--headless", "--renderer=vulkan"])
+        .arg("--headless")
         .env("XDG_RUNTIME_DIR", &runtime_dir)
         .env("VK_DRIVER_FILES", runtime_dir.join("none.json"))
         .output()

@@ -1,7 +1,5 @@
-//! Drawing through Vulkan: Yuna's own renderer (`yuna-render`) opened for the session, and what an
-//! output is drawn into
-//! ([ADR-0208](../../../../docs/adr/0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md)).
-//! What it draws are the scene's render lists: `scene/mod.rs` feeds the scene, latches it and draws
+//! Yuna's renderer (`yuna-render`) opened for the session, and what an output is drawn into. What it
+//! draws are the scene's render lists: `scene/mod.rs` feeds the scene, latches it and draws
 //! ([`SceneFeed::draw_frame`](crate::scene::SceneFeed::draw_frame)).
 
 use std::fs;
@@ -13,7 +11,7 @@ use yuna_colour::steps::BlendFormat;
 use yuna_render::{
     Canvas, DeviceInfo, Frame, FrameTimes, QueuePriority, RenderError, Renderer, Vulkan,
 };
-use yuna_types::{DeviceId, PixelRect};
+use yuna_types::{DeviceId, OutputId, PixelRect};
 
 use super::{Device, gpu};
 use crate::Error;
@@ -39,7 +37,7 @@ pub(crate) fn frame_bound(renderer: &Renderer) -> Duration {
 const FORMAT: BlendFormat = BlendFormat::Unorm8;
 
 /// Opens the renderer on `device`, its pipelines compiled: no frame waits for them.
-pub(super) fn open(device: &Device) -> Result<Renderer, Error> {
+pub(crate) fn open(device: &Device) -> Result<Renderer, Error> {
     let failed = |e: RenderError| Error::Renderer(format!("cannot start Vulkan: {e}"));
     let vulkan = Vulkan::load(false).map_err(failed)?;
     let devices = vulkan.devices().map_err(failed)?;
@@ -105,7 +103,7 @@ fn render_node(major: u32, minor: u32) -> PathBuf {
 /// What an output is drawn into: one image, drawn again each frame, since an output has one frame
 /// in flight at most.
 #[derive(Debug)]
-pub(crate) struct VulkanTarget {
+pub(crate) struct Target {
     pub(crate) canvas: Canvas,
     /// The output's last frame, which the image holds; none before the first, while one is drawn,
     /// and once one failed.
@@ -115,20 +113,20 @@ pub(crate) struct VulkanTarget {
     pub(crate) whole_next: bool,
 }
 
-impl VulkanTarget {
+impl Target {
     /// Makes one for an output of `mode`.
-    pub(super) fn new(renderer: &Renderer, mode: OutputMode) -> Result<VulkanTarget, Error> {
+    pub(crate) fn new(renderer: &Renderer, mode: OutputMode) -> Result<Target, Error> {
         let canvas = renderer
             .canvas((mode.width(), mode.height()), FORMAT, 1)
             .map_err(|e| Error::Renderer(format!("cannot allocate an output's image: {e}")))?;
-        Ok(VulkanTarget {
+        Ok(Target {
             canvas,
             frame: None,
             whole_next: true,
         })
     }
 
-    pub(super) fn holds_a_frame(&self) -> bool {
+    pub(crate) fn holds_a_frame(&self) -> bool {
         self.frame.is_some()
     }
 
@@ -140,25 +138,27 @@ impl VulkanTarget {
     }
 
     /// The image holds no frame any more: the next is drawn whole, unless one in flight takes its
-    /// place first ([`VulkanTarget::holds`]).
+    /// place first ([`Target::holds`]).
     pub(crate) fn draw_whole(&mut self) {
         self.frame = None;
         self.whole_next = true;
     }
 
-    /// The pixels of `region` of the last frame of output `id`.
-    pub(super) fn read_pixels(
+    /// The pixels of `region` of the last frame of output `id`, as bytes B, G, R, A, opaque, row by
+    /// row from the top.
+    pub(crate) fn read_pixels(
         &mut self,
         renderer: &mut Renderer,
-        id: u64,
+        id: OutputId,
         region: Rectangle<i32, Physical>,
     ) -> Result<Vec<u8>, Error> {
         let frame = self
             .frame
-            .ok_or_else(|| Error::Renderer(format!("output {id} holds no frame to read")))?;
+            .ok_or_else(|| Error::Renderer(format!("output {} holds no frame to read", id.0)))?;
         let side = |value: i32| {
-            u32::try_from(value)
-                .map_err(|_| Error::Renderer(format!("{region:?} is not a region of output {id}")))
+            u32::try_from(value).map_err(|_| {
+                Error::Renderer(format!("{region:?} is not a region of output {}", id.0))
+            })
         };
         let part = PixelRect {
             x: side(region.loc.x)?,
@@ -168,12 +168,19 @@ impl VulkanTarget {
         };
         let mut pixels = renderer
             .read(&mut self.canvas, &frame, part)
-            .map_err(|e| Error::Renderer(format!("cannot read output {id}: {e}")))?;
-        // As GLES gives them: red first, and opaque, which the renderer leaves unsaid.
+            .map_err(|e| Error::Renderer(format!("cannot read output {}: {e}", id.0)))?;
+        // The renderer leaves an output's alpha unsaid.
         for pixel in pixels.as_chunks_mut::<4>().0 {
-            let [blue, green, red, _] = *pixel;
-            *pixel = [red, green, blue, 255];
+            pixel[3] = 255;
         }
         Ok(pixels)
     }
+}
+
+/// `pixels`, as [`Target::read_pixels`] gives them, as bytes R, G, B, A.
+pub(crate) fn red_first(mut pixels: Vec<u8>) -> Vec<u8> {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    pixels
 }

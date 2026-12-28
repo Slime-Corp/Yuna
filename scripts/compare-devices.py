@@ -105,11 +105,11 @@ def environment_of_programs(home, node):
 class Yuna:
     """A headless Yuna, asked through its MCP server."""
 
-    def __init__(self, program, arguments, environment, renderer="vulkan"):
+    def __init__(self, program, arguments, environment):
         # A file, not a pipe: nobody reads the log before the end, and a full pipe would stop Yuna.
         self.log = tempfile.TemporaryFile()
         self.process = subprocess.Popen(
-            [program, "mcp", f"--renderer={renderer}", *arguments],
+            [program, "mcp", *arguments],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=self.log,

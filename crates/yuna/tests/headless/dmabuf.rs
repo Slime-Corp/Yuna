@@ -17,14 +17,13 @@ use rustix::fs::{SealFlags, fcntl_add_seals};
 use wayland_client::Proxy;
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::{self, Flags};
-use yuna::{Compositor, HeldFrames, RendererKind};
+use yuna::{Compositor, HeldFrames};
 use yuna_ipc::Command;
 use yuna_types::{PixelRect, WindowId};
 
 use crate::client::{
     Client, ProtocolError, memory_file, memory_file_sealed_with, sealed_memory_file, write_only,
 };
-use crate::renderer::test_renderer;
 use crate::{
     BLUE, LEAD, OUTPUT, RED, TILE, advance_to, assert_rests, boundary, manual_compositor, millis,
     open_and_commit, owner, run_armed_deadlines,
@@ -243,7 +242,7 @@ const GREEN: u32 = 0xFF_00_FF_00;
 /// `GREEN` as `read_pixels` gives it: R, G, B, A.
 const GREEN_PIXEL: [u8; 4] = [0, 255, 0, 255];
 
-/// Whether the compositor offers ARGB8888 in linear layout through `linux-dmabuf`, as llvmpipe
+/// Whether the compositor offers ARGB8888 in linear layout through `linux-dmabuf`, as lavapipe
 /// does whenever it imports dmabufs, at version 6. A renderer that imports no format gets no
 /// global: this checks that branch, which the story then takes, and returns false.
 fn offers_linear_argb8888(compositor: &Compositor, client: &Client) -> bool {
@@ -251,7 +250,7 @@ fn offers_linear_argb8888(compositor: &Compositor, client: &Client) -> bool {
     eprintln!("the software device offers {offered} dmabuf formats (fourcc and modifier pairs)");
     if offered == 0 {
         assert!(
-            test_renderer() == RendererKind::Gles || std::env::var_os("CI").is_none(),
+            std::env::var_os("CI").is_none(),
             "CI lets lavapipe import dmabufs, through /dev/udmabuf (ci.yml)"
         );
         eprintln!("no linux-dmabuf global: clients use wl_shm");
@@ -262,7 +261,7 @@ fn offers_linear_argb8888(compositor: &Compositor, client: &Client) -> bool {
     assert_eq!(client.dmabuf_version(), Some(6));
     assert!(
         client.state.dmabuf_formats.contains(&(ARGB8888, LINEAR)),
-        "llvmpipe imports ARGB8888 in linear layout"
+        "lavapipe imports ARGB8888 in linear layout"
     );
     true
 }
@@ -433,7 +432,7 @@ fn show(compositor: &mut Compositor, client: &mut Client, window: usize, buffer:
     client.roundtrip(compositor);
 }
 
-/// The Vulkan renderer holds a dmabuf imported while a surface shows it, and no longer: a driver
+/// The renderer holds a dmabuf imported while a surface shows it, and no longer: a driver
 /// may have each of Yuna's frames wait for what clients draw in all it holds (ADR-0210). A client
 /// draws in two buffers in turn; each frame is given to the GPU with the buffer it shows alone, a
 /// buffer shown again is right again, and a second window that shows it costs no second import.
@@ -444,13 +443,13 @@ fn show(compositor: &mut Compositor, client: &mut Client, window: usize, buffer:
 fn a_dmabuf_is_imported_only_while_it_is_shown() {
     let mut compositor = manual_compositor();
     let mut client = Client::connect(&mut compositor);
-    if test_renderer() == RendererKind::Gles || !offers_linear_argb8888(&compositor, &client) {
+    if !offers_linear_argb8888(&compositor, &client) {
         return;
     }
     let [green, blue] = [GREEN, BLUE].map(|colour| shared_buffer(&mut client, colour));
     client.roundtrip(&mut compositor);
     assert_eq!(compositor.counters().dmabuf_imports, 2);
-    assert_eq!(compositor.imported_bytes(), Some(0), "created, not shown");
+    assert_eq!(compositor.imported_bytes(), 0, "created, not shown");
 
     let window = client.open_window(&mut compositor);
     client.ack(window);
@@ -464,7 +463,7 @@ fn a_dmabuf_is_imported_only_while_it_is_shown() {
             Some(imported as usize)
         );
         let bytes = compositor.imported_bytes();
-        assert_eq!(bytes, Some(imported * SHARED_FILE_SIZE));
+        assert_eq!(bytes, imported * SHARED_FILE_SIZE);
     };
     for (buffer, colour) in [(&green, GREEN), (&blue, BLUE), (&green, GREEN)] {
         show(&mut compositor, &mut client, window, buffer);
@@ -487,7 +486,7 @@ fn a_dmabuf_is_imported_only_while_it_is_shown() {
     client.attach_buffer(window, &blue, SHARED_SIDE, SHARED_SIDE);
     client.commit(window);
     client.roundtrip(&mut compositor);
-    assert_eq!(compositor.imported_bytes(), Some(SHARED_FILE_SIZE));
+    assert_eq!(compositor.imported_bytes(), SHARED_FILE_SIZE);
     run_armed_deadlines(&mut compositor);
     shown(&mut compositor, BLUE, 1);
 
@@ -496,7 +495,7 @@ fn a_dmabuf_is_imported_only_while_it_is_shown() {
     client.attach_buffer(second, &other, SHARED_SIDE, SHARED_SIDE);
     client.commit(second);
     client.roundtrip(&mut compositor);
-    assert_eq!(compositor.imported_bytes(), Some(SHARED_FILE_SIZE));
+    assert_eq!(compositor.imported_bytes(), SHARED_FILE_SIZE);
     run_armed_deadlines(&mut compositor);
     shown(&mut compositor, BLUE, 2);
 
@@ -507,7 +506,7 @@ fn a_dmabuf_is_imported_only_while_it_is_shown() {
             .expect("the compositor dispatches");
         run_armed_deadlines(&mut compositor);
     }
-    assert_eq!(compositor.imported_bytes(), Some(0), "its client left");
+    assert_eq!(compositor.imported_bytes(), 0, "its client left");
     assert_rests(&mut compositor);
 }
 
@@ -517,7 +516,7 @@ fn a_dmabuf_is_imported_only_while_it_is_shown() {
 fn an_image_drawn_in_while_it_is_shown_is_counted() {
     let mut compositor = manual_compositor();
     let mut client = Client::connect(&mut compositor);
-    if test_renderer() == RendererKind::Gles || !offers_linear_argb8888(&compositor, &client) {
+    if !offers_linear_argb8888(&compositor, &client) {
         return;
     }
     let drawn_in = Rc::new(RefCell::new(0));
@@ -554,7 +553,7 @@ fn an_image_drawn_in_while_it_is_shown_is_counted() {
 fn a_hidden_window_is_let_go_before_the_frame_that_no_longer_shows_it() {
     let mut compositor = manual_compositor();
     let mut client = Client::connect(&mut compositor);
-    if test_renderer() == RendererKind::Gles || !offers_linear_argb8888(&compositor, &client) {
+    if !offers_linear_argb8888(&compositor, &client) {
         return;
     }
     for colour in [GREEN, BLUE] {
@@ -581,7 +580,7 @@ fn a_hidden_window_is_let_go_before_the_frame_that_no_longer_shows_it() {
         .expect("the window moves");
     settle(&mut compositor);
     assert_eq!(compositor.imported_for_last_frame(OUTPUT), Some(1));
-    assert_eq!(compositor.imported_bytes(), Some(SHARED_FILE_SIZE));
+    assert_eq!(compositor.imported_bytes(), SHARED_FILE_SIZE);
 
     let imports = compositor.counters().dmabuf_imports;
     compositor
@@ -594,13 +593,10 @@ fn a_hidden_window_is_let_go_before_the_frame_that_no_longer_shows_it() {
     assert_rests(&mut compositor);
 }
 
-/// With Vulkan, a dmabuf said turned or interlaced is refused: it would be drawn as if it were not.
+/// A dmabuf said turned or interlaced is refused: it would be drawn as if it were not.
 #[test]
-fn a_dmabuf_with_flags_is_refused_with_vulkan() {
+fn a_dmabuf_with_flags_is_refused() {
     let mut compositor = manual_compositor();
-    if test_renderer() == RendererKind::Gles {
-        return;
-    }
     for flags in [Flags::YInvert, Flags::Interlaced, Flags::BottomFirst] {
         let mut client = Client::connect(&mut compositor);
         if !offers_linear_argb8888(&compositor, &client) {
@@ -624,7 +620,7 @@ fn a_dmabuf_with_flags_is_refused_with_vulkan() {
 fn a_late_frame_keeps_the_dmabuf_it_reads() {
     let mut compositor = manual_compositor();
     let mut client = Client::connect(&mut compositor);
-    if test_renderer() == RendererKind::Gles || !offers_linear_argb8888(&compositor, &client) {
+    if !offers_linear_argb8888(&compositor, &client) {
         return;
     }
     let window = client.open_window(&mut compositor);
@@ -648,7 +644,7 @@ fn a_late_frame_keeps_the_dmabuf_it_reads() {
         compositor
             .dispatch(Some(Duration::ZERO))
             .expect("the compositor dispatches");
-        assert_eq!(compositor.imported_bytes(), Some(0), "{held:?}");
+        assert_eq!(compositor.imported_bytes(), 0, "{held:?}");
         client.roundtrip(&mut compositor);
         assert!(client.state.released.contains(&read), "{held:?}: never");
         run_armed_deadlines(&mut compositor);

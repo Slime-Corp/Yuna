@@ -325,7 +325,7 @@ pub(crate) struct VirtualOutput {
     /// drawn by (`rest.rs`).
     pub draw_causes: crate::rest::PendingCauses,
     /// Its frame the GPU draws, if any (`flights.rs`).
-    pub flight: Option<Box<Flight>>,
+    pub flight: Option<Flight>,
     /// Since when a refresh is asked that waits for a frame to end: armed once it has.
     pub refresh_wanted: Option<Duration>,
     /// The frame of its armed refresh, or of its last refresh while none is armed: the id taken
@@ -382,7 +382,7 @@ impl State {
             return Err(Refusal::TooManyOutputs(MAX_OUTPUTS));
         }
         self.check_renderer_limit(mode)?;
-        let target = self.renderer.target(mode).map_err(renderer_failed)?;
+        let target = Target::new(&self.renderer, mode).map_err(renderer_failed)?;
         let id = self.next_output_id();
         let right_edge = self
             .outputs
@@ -553,7 +553,7 @@ impl State {
             != (old.refresh_millihertz(), old.vrr_min_millihertz());
         // Made before anything changes: a renderer that cannot make it refuses the change.
         let target = if resized {
-            Some(self.renderer.target(mode).map_err(renderer_failed)?)
+            Some(Target::new(&self.renderer, mode).map_err(renderer_failed)?)
         } else {
             None
         };
@@ -575,7 +575,7 @@ impl State {
             let old = std::mem::replace(&mut output.target, target);
             self.flight_resized(index, old);
         } else if rescaled {
-            output.target.draw_whole(mode);
+            output.target.draw_whole();
             self.flight_rescaled(index);
         }
         if retimed {
@@ -732,7 +732,7 @@ impl State {
             feedback.discarded();
         }
         if let Some(flight) = removed.flight {
-            self.keep_flight_aside(*flight, removed.target);
+            self.keep_flight_aside(flight, removed.target);
         }
         self.display_handle
             .disable_global::<State>(removed.global.clone());

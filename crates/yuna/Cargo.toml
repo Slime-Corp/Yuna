@@ -8,9 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The protocols' server side (`wayland_frontend`), its helpers for surfaces (`desktop`), and the
-# GLES renderer on EGL (`renderer_gl`); no DRM, no input backend (ADR-0022).
-smithay = { workspace = true, features = ["wayland_frontend", "desktop", "renderer_gl"] }
+# The protocols' server side (`wayland_frontend`) and its helpers for surfaces (`desktop`); no
+# renderer (ADR-0233), no DRM, no input backend (ADR-0022).
+smithay = { workspace = true, features = ["wayland_frontend", "desktop"] }
 png.workspace = true
 # The epoll the rest auditor wraps and poll (`event`), the D-Bus socket and the IPC socket
 # (`net`), the processes Yuna starts, watches, reaps and ends (`process`), memfds and descriptors'
@@ -38,9 +38,9 @@ yuna-layout = { path = "../yuna-layout" }
 yuna-motion = { path = "../yuna-motion" }
 # The programs Yuna starts, what it reads of a process, and random bytes (ADR-0175).
 yuna-process = { path = "../yuna-process" }
-# The Vulkan renderer, behind a switch until M2.9 (ADR-0208).
+# The Vulkan renderer, which alone draws (ADR-0233).
 yuna-render = { path = "../yuna-render" }
-# The retained scene, which Vulkan draws, fed beside the GLES renderer in the tests (ADR-0205).
+# The retained scene, which the renderer draws (ADR-0205).
 yuna-scene = { path = "../yuna-scene" }
 yuna-surfaces = { path = "../yuna-surfaces" }
 yuna-types = { path = "../yuna-types" }

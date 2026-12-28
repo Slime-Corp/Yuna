@@ -7,13 +7,12 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use yuna::{ClockMode, RendererKind};
+use yuna::ClockMode;
 use yuna_types::SeatId;
 
 use crate::RED;
 use crate::client::Client;
 use crate::mcp::{Mcp, modern};
-use crate::renderer::test_renderer;
 
 /// A seat of its own, with an output small enough for llvmpipe to draw at its rate in a debug
 /// build: 640 × 480 at 60 Hz.
@@ -228,12 +227,9 @@ fn a_client_that_animates_is_named_with_its_commits_as_the_frames_cause() {
     let wakes = named["wakes"].as_u64().expect("wakes");
     eprintln!("in 2 s: {drawn} frames sent, {commits} commits, {draws} draws, {wakes} wakes");
     // Its rate follows the machine's load, a frame a second under a load of 38; each commit is a
-    // new buffer, drawn once, the last one's frame and the one before the window's on either side
-    // of it. With Vulkan, the client commits while its frame before is still drawn: two may be.
-    let out = match test_renderer() {
-        RendererKind::Gles => 1,
-        RendererKind::Vulkan => 2,
-    };
+    // new buffer, drawn once, but for up to two on either side of the window: the client commits
+    // while its frame before is still drawn.
+    let out = 2;
     assert!(commits >= 2 && draws >= 1, "{window_counts}");
     assert!(
         commits <= draws + out && draws <= commits + out && commits <= drawn + 1,

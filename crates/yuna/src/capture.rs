@@ -14,7 +14,7 @@
 //! made from them by [`CapturedFrame::image`], which an encoder runs on a thread of its own, so
 //! that no frame waits for it.
 //!
-//! The only part that reads pixels from the renderer is `SessionRenderer::read_pixels`.
+//! The only part that reads pixels from the renderer is [`Target::read_pixels`](crate::render::Target).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -119,7 +119,7 @@ pub struct CapturedFrame {
     area: Area,
     /// The output's physical pixels per logical unit.
     scale: f64,
-    /// `area.read`'s pixels, R, G, B, A, row by row from the top.
+    /// `area.read`'s pixels, B, G, R, A, row by row from the top.
     pixels: Vec<u8>,
 }
 
@@ -134,7 +134,7 @@ impl CapturedFrame {
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .flat_map(|p| [p[0], p[1], p[2]])
+                .flat_map(|&[blue, green, red, _]| [red, green, blue])
                 .collect(),
             CaptureSize::Logical => logical_image(&self.pixels, &self.area, self.scale),
         }
@@ -300,7 +300,7 @@ pub fn axis_taps(
         .collect()
 }
 
-/// The logical image of `pixels`, the R, G, B, A pixels `area.read` covers: each image pixel
+/// The logical image of `pixels`, the B, G, R, A pixels `area.read` covers: each image pixel
 /// the weighted average of the physical pixels under it, across then down.
 fn logical_image(pixels: &[u8], area: &Area, scale: f64) -> Vec<u8> {
     let (read_width, read_height) = (
@@ -358,15 +358,15 @@ fn logical_image(pixels: &[u8], area: &Area, scale: f64) -> Vec<u8> {
     image
 }
 
-/// Writes into `out` the R, G, B of one physical row of R, G, B, A, `source`, made narrow by
+/// Writes into `out` the R, G, B of one physical row of B, G, R, A, `source`, made narrow by
 /// `columns`' taps.
 fn narrow_row(source: &[u8], columns: &[(usize, Vec<f32>)], out: &mut [f32]) {
     out.fill(0.0);
     for ((first, weights), pixel) in columns.iter().zip(out.as_chunks_mut::<3>().0) {
         for (k, weight) in weights.iter().enumerate() {
-            let p = &source[(first + k) * 4..(first + k) * 4 + 3];
-            for c in 0..3 {
-                pixel[c] += weight * f32::from(p[c]);
+            let at = (first + k) * 4;
+            for (total, value) in pixel.iter_mut().zip(source[at..at + 3].iter().rev()) {
+                *total += weight * f32::from(*value);
             }
         }
     }
@@ -670,8 +670,7 @@ impl State {
                         .and_then(|(area, window)| {
                             let began = Instant::now();
                             let pixels = self
-                                .renderer
-                                .read_pixels(&mut self.outputs[index], area.read)
+                                .read_output(index, area.read)
                                 .map_err(|e| e.to_string())?;
                             log_copy(id, area.read, began);
                             Ok(CapturedFrame {
@@ -734,6 +733,19 @@ impl State {
         }
     }
 
+    /// The pixels of `region` of output `index`'s last frame, as bytes B, G, R, A, opaque, row by row
+    /// from the top.
+    pub(crate) fn read_output(
+        &mut self,
+        index: usize,
+        region: Rectangle<i32, Physical>,
+    ) -> Result<Vec<u8>, Error> {
+        let output = &mut self.outputs[index];
+        output
+            .target
+            .read_pixels(&mut self.renderer, output.id, region)
+    }
+
     /// Where in `reads` the pixels of `area` of output `index` are, read once for every
     /// client's frame of one refresh: read now and kept there unless read already.
     fn client_read(
@@ -746,10 +758,7 @@ impl State {
             return found;
         }
         let began = Instant::now();
-        let read = self
-            .renderer
-            .read_pixels(&mut self.outputs[index], area)
-            .map_err(|e| e.to_string());
+        let read = self.read_output(index, area).map_err(|e| e.to_string());
         log_copy(self.outputs[index].id, area, began);
         reads.push((area, read));
         reads.len() - 1
@@ -1081,7 +1090,8 @@ mod tests {
 
     #[test]
     fn a_logical_pixel_averages_the_physical_pixels_it_covers() {
-        // Scale 2: each logical pixel is a 2 × 2 block; here white and black columns.
+        // Scale 2: each logical pixel is a 2 × 2 block; here a white and a black column, then two
+        // red ones, each pixel B, G, R, A.
         let mode = OutputMode::new(4, 2, 60.0, 2.0).expect("a mode");
         let area = area(
             OUTPUT,
@@ -1091,7 +1101,7 @@ mod tests {
         )
         .expect("an area");
         let row = [
-            255u8, 255, 255, 255, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+            255u8, 255, 255, 255, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255,
         ];
         let pixels = [row, row].concat();
         let image = captured(pixels, area, 2.0).image();
@@ -1109,11 +1119,11 @@ mod tests {
             CaptureSize::Logical,
         )
         .expect("an area");
-        let row = [0u8, 0, 0, 255, 90, 90, 90, 255, 180, 180, 180, 255];
+        let row = [0u8, 0, 0, 255, 90, 60, 30, 255, 180, 120, 60, 255];
         let pixels = [row, row, row].concat();
         let image = captured(pixels, area, 1.5).image();
-        // (0 + 0.5 × 90) / 1.5 = 30; (0.5 × 90 + 180) / 1.5 = 150.
-        assert_eq!(image, [[30u8, 30, 30, 150, 150, 150]; 2].concat());
+        // The blue: (0 + 0.5 × 90) / 1.5 = 30; (0.5 × 90 + 180) / 1.5 = 150.
+        assert_eq!(image, [[10u8, 20, 30, 50, 100, 150]; 2].concat());
     }
 
     #[test]
@@ -1127,7 +1137,7 @@ mod tests {
         )
         .expect("an area");
         let image = captured(vec![1, 2, 3, 255, 4, 5, 6, 255], area, 1.0).image();
-        assert_eq!(image, vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(image, vec![3, 2, 1, 6, 5, 4]);
     }
 
     #[test]

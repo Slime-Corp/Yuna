@@ -3,9 +3,8 @@
 //! ([ADR-0226](../../../docs/adr/0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md),
 //! [ADR-0237](../../../docs/adr/0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md)).
 //!
-//! With GLES, a drawing is over when it returns, and its refresh ends in the same call
-//! ([`State::end_refresh`]). With Vulkan, `frames.rs` gives the frame to the GPU and the loop goes
-//! on; the frame is then *in flight*, held by its output ([`Flight`]):
+//! `frames.rs` gives a frame to the GPU and the loop goes on; the frame is then *in flight*, held by
+//! its output ([`Flight`]):
 //!
 //! - its list, so that no buffer it names is forgotten, and the dmabufs it shows, so that none goes
 //!   back to its client, which would draw in it;
@@ -51,9 +50,9 @@ use crate::clock::{ClockMode, Deadline};
 use crate::frame_record::{FrameOutcome, FrameRecord};
 use crate::frames::{Running, TakenFeedback, later};
 use crate::output::{MAX_OUTPUTS, RefreshAt};
+use crate::render::Target;
 use crate::render::vulkan::frame_bound;
 use crate::render::watch::FrameWatch;
-use crate::render::{SessionRenderer, Target};
 use crate::rest::PendingCauses;
 use crate::scene::GivenFrame;
 use crate::state::State;
@@ -100,7 +99,6 @@ pub(crate) struct Flight {
     /// What its refresh found; none once it is overdue, its refresh having failed.
     refreshed: Option<Refreshed>,
     given: GivenFrame,
-    damaged: usize,
     /// Whether its output was given another size or scale since: what it holds is no longer what
     /// its output shows.
     superseded: bool,
@@ -150,7 +148,7 @@ struct Ended {
 /// The frames given to the GPU, beside those their outputs hold.
 #[derive(Debug)]
 pub(crate) struct FramesOut {
-    /// What waits for them; none with GLES.
+    /// What waits for them; none before [`State::watch_frames`].
     watch: Option<FrameWatch>,
     held: HeldFrames,
     /// Those of outputs that went, each with the image it is drawn into.
@@ -168,12 +166,10 @@ impl FramesOut {
 }
 
 impl State {
-    /// Has frames waited for off the loop, which `done` wakes, if the renderer gives any.
+    /// Has frames waited for off the loop, which `done` wakes.
     pub(crate) fn watch_frames(&mut self, done: Ping) -> Result<(), Error> {
-        if let SessionRenderer::Vulkan(renderer) = &self.renderer {
-            let bound = frame_bound(renderer);
-            self.frames_out.watch = Some(FrameWatch::start(renderer.waiter(), bound, done)?);
-        }
+        let bound = frame_bound(&self.renderer);
+        self.frames_out.watch = Some(FrameWatch::start(self.renderer.waiter(), bound, done)?);
         Ok(())
     }
 
@@ -195,7 +191,7 @@ impl State {
         flights + self.frames_out.aside.len()
     }
 
-    /// Whether a task waits for the frames given to the GPU: none does with GLES, nor once it ended.
+    /// Whether a task waits for the frames given to the GPU: none does once it ended.
     fn frames_are_watched(&self) -> bool {
         let watch = self.frames_out.watch.as_ref();
         watch.is_some_and(FrameWatch::runs)
@@ -203,29 +199,21 @@ impl State {
 
     /// Ends the frames the GPU is done with when no task says so.
     pub(crate) fn look_at_unwatched_frames(&mut self) {
-        // Asked at each refresh armed: with GLES, there is no task and nothing to look at.
-        if self.frames_out.watch.is_some() && self.has_frames_out() && !self.frames_are_watched() {
+        if self.has_frames_out() && !self.frames_are_watched() {
             self.end_frames_done();
         }
     }
 
     /// Output `index`'s frame, `given`, is the GPU's: it ends when the GPU is done.
-    pub(crate) fn frame_given(
-        &mut self,
-        index: usize,
-        refreshed: Refreshed,
-        damaged: usize,
-        given: GivenFrame,
-    ) {
+    pub(crate) fn frame_given(&mut self, index: usize, refreshed: Refreshed, given: GivenFrame) {
         let frame = given.frame;
-        self.outputs[index].flight = Some(Box::new(Flight {
+        self.outputs[index].flight = Some(Flight {
             refreshed: Some(refreshed),
             given,
-            damaged,
             superseded: false,
             target: None,
             retimed: false,
-        }));
+        });
         let watched = self.frames_out.watch.as_ref().filter(|watch| watch.runs());
         match self.frames_out.held {
             HeldFrames::Free => {}
@@ -238,9 +226,8 @@ impl State {
             }
             HeldFrames::Overdue => return self.flight_overdue(index),
         }
-        if (watched.is_none() || self.clock.mode() == ClockMode::Manual)
-            && let SessionRenderer::Vulkan(renderer) = &self.renderer
-        {
+        if watched.is_none() || self.clock.mode() == ClockMode::Manual {
+            let renderer = &self.renderer;
             // Whether it was done in time is asked below, a wait that failed being no answer.
             let _ = renderer.wait(&frame, frame_bound(renderer));
             if renderer.is_done(&frame) != Ok(false) {
@@ -261,17 +248,16 @@ impl State {
     pub(crate) fn hold_frames(&mut self, held: HeldFrames) {
         self.frames_out.held = held;
         if held == HeldFrames::Free {
-            if let SessionRenderer::Vulkan(renderer) = &self.renderer {
-                let flights = self
-                    .outputs
-                    .iter()
-                    .filter_map(|output| output.flight.as_ref());
-                let given = flights.map(|flight| &flight.given);
-                let aside = self.frames_out.aside.iter().map(|(given, _)| given);
-                for given in given.chain(aside) {
-                    // One that fails is ended below as the renderer says.
-                    let _ = renderer.wait(&given.frame, frame_bound(renderer));
-                }
+            let bound = frame_bound(&self.renderer);
+            let flights = self
+                .outputs
+                .iter()
+                .filter_map(|output| output.flight.as_ref());
+            let given = flights.map(|flight| &flight.given);
+            let aside = self.frames_out.aside.iter().map(|(given, _)| given);
+            for given in given.chain(aside) {
+                // One that fails is ended below as the renderer says.
+                let _ = self.renderer.wait(&given.frame, bound);
             }
             self.end_frames_done();
         }
@@ -289,17 +275,15 @@ impl State {
             return;
         }
         let watched = self.frames_are_watched();
-        let SessionRenderer::Vulkan(renderer) = &self.renderer else {
-            return;
-        };
+        let renderer = &self.renderer;
+        let bound = frame_bound(renderer);
         if !watched {
             // The task ended with frames in flight, which nothing will tell done.
             let flights = self.outputs.iter().filter_map(|o| o.flight.as_ref());
             for flight in flights.filter(|flight| !flight.is_overdue()) {
-                let _ = renderer.wait(&flight.given.frame, frame_bound(renderer));
+                let _ = renderer.wait(&flight.given.frame, bound);
             }
         }
-        let bound = frame_bound(renderer);
         // A device lost is done too: it draws nothing more.
         let is_done = |given: &GivenFrame| renderer.is_done(&given.frame) != Ok(false);
         let aside = self
@@ -340,11 +324,8 @@ impl State {
 
     /// Whether output `index` has a frame in flight that the GPU is done with, or lost.
     fn is_flight_done(&self, index: usize) -> bool {
-        let SessionRenderer::Vulkan(renderer) = &self.renderer else {
-            return false;
-        };
         let flight = self.outputs[index].flight.as_ref();
-        flight.is_some_and(|flight| renderer.is_done(&flight.given.frame) != Ok(false))
+        flight.is_some_and(|flight| self.renderer.is_done(&flight.given.frame) != Ok(false))
     }
 
     /// Output `index`'s frame is overdue: its refresh has failed, and its next ones wait for it no
@@ -365,11 +346,9 @@ impl State {
     /// Waits for output `index`'s frame in flight, if any, and ends it: for a caller of the
     /// library's that reads its pixels.
     pub(crate) fn wait_for_flight(&mut self, index: usize) {
-        if let (SessionRenderer::Vulkan(renderer), Some(flight)) =
-            (&self.renderer, &self.outputs[index].flight)
-        {
-            let frame = flight.given.frame;
-            let _ = renderer.wait(&frame, frame_bound(renderer));
+        if let Some(flight) = &self.outputs[index].flight {
+            let bound = frame_bound(&self.renderer);
+            let _ = self.renderer.wait(&flight.given.frame, bound);
             self.end_frames_done();
         }
     }
@@ -434,13 +413,12 @@ impl State {
         let Flight {
             refreshed,
             given,
-            damaged,
             superseded,
             target,
             retimed,
-        } = *flight;
+        } = flight;
         let id = self.outputs[index].id;
-        let frame = given.frame;
+        let (frame, damaged) = (given.frame, given.damaged);
         let Some(refreshed) = refreshed else {
             // Overdue: whatever changed since, the output is drawn again, whole.
             self.take_back(given);
@@ -455,8 +433,8 @@ impl State {
         };
         match ended {
             Ok(ended) => {
-                if !superseded && let Target::Vulkan(target) = &mut self.outputs[index].target {
-                    target.holds(frame);
+                if !superseded {
+                    self.outputs[index].target.holds(frame);
                 }
                 self.frame_drawn(index, refreshed, damaged, &ended, retimed);
             }
@@ -479,15 +457,13 @@ impl State {
         target: Option<&Target>,
     ) -> Result<Ended, RenderError> {
         let real = self.clock.real_now();
-        let (SessionRenderer::Vulkan(renderer), Target::Vulkan(target)) = (
-            &mut self.renderer,
-            target.unwrap_or(&self.outputs[index].target),
-        ) else {
-            return Err(RenderError::Foreign);
-        };
-        renderer.is_done(frame)?;
+        let target = target.unwrap_or(&self.outputs[index].target);
+        self.renderer.is_done(frame)?;
         // A clock that cannot be read costs the frame nothing but its times.
-        let times = renderer.gpu_times(&target.canvas, frame).unwrap_or(None);
+        let times = self
+            .renderer
+            .gpu_times(&target.canvas, frame)
+            .unwrap_or(None);
         let gpu = times.and_then(|times| times.span);
         let given = refreshed.began.saturating_add(refreshed.on_the_loop);
         let seen = || {
@@ -504,22 +480,6 @@ impl State {
             real,
             gpu,
         })
-    }
-
-    /// Output `index`'s frame was drawn in the call that gave it, as GLES draws, `at` on Yuna's clock.
-    pub(crate) fn frame_drawn_now(
-        &mut self,
-        index: usize,
-        refreshed: Refreshed,
-        damaged: usize,
-        at: Duration,
-    ) {
-        let ended = Ended {
-            at,
-            real: refreshed.began.saturating_add(refreshed.on_the_loop),
-            gpu: None,
-        };
-        self.frame_drawn(index, refreshed, damaged, &ended, false);
     }
 
     /// Output `index`'s frame was drawn, `ended` saying when: it is counted, its lead learns from

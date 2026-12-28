@@ -18,11 +18,10 @@ limits are in its code's documentation, linked from here; why each decision was 
 - **The headless compositor**, the `yuna` crate's library, on Smithay. In front: the Wayland
   protocols, and for each seat [XWayland](#xwayland) with Yuna's own X11 window manager. Behind:
   the layout and the motion. Underneath: virtual [outputs](#outputs), refreshed by one
-  [clock](#time-and-deadlines) and drawn by Smithay's GLES renderer, on Mesa's llvmpipe or, with
-  `--gpu`, on a GPU's render node: the one `--gpu=NODE` names, else the primary GPU
-  ([ADR-0201](adr/0201-the-gpu-that-gpu-draws-on-the-one-named-else-the-primary.md)). With
-  `--renderer=vulkan`, Yuna's own renderer draws, on Mesa's lavapipe or on the same GPU
-  ([Drawn through Vulkan](#drawn-through-vulkan)).
+  [clock](#time-and-deadlines) and [drawn through Vulkan](#drawn-through-vulkan) by Yuna's own
+  renderer, on the processor with Mesa's lavapipe or, with `--gpu`, on a GPU's render node: the one
+  `--gpu=NODE` names, else the primary GPU
+  ([ADR-0201](adr/0201-the-gpu-that-gpu-draws-on-the-one-named-else-the-primary.md)).
 - **[The MCP server](#the-mcp-server)** around the compositor, for agents: seats, programs,
   input, captures, events, the clipboard and each seat's [accessibility buses](#accessibility);
   in front of it, a small process with no compositor, *the front*, which starts one for each seat.
@@ -123,9 +122,8 @@ One Cargo workspace; its crates live in `crates/`.
   wire format for D-Bus; `serde` and `serde_json` for MCP; `png` for captures; `tracing` for the
   logs. Its tests and measuring examples add proptest,
   the Wayland client crates, and `yuna-bench`'s readers of `/proc` and the DRM statistics.
-- At run time Yuna needs libxkbcommon, linked; libglvnd's EGL and Mesa, loaded, or with
-  `--renderer=vulkan` Vulkan's loader, `libvulkan.so.1`, and Mesa's lavapipe, or with `--gpu` the
-  GPU's Vulkan driver; Xwayland, found on `PATH`; and `dbus-daemon` for the seats' accessibility
+- At run time Yuna needs libxkbcommon, linked; Vulkan's loader, `libvulkan.so.1`, and Mesa's
+  lavapipe, or with `--gpu` the GPU's Vulkan driver, loaded; Xwayland, which draws with EGL on a GPU, found on `PATH`; and `dbus-daemon` for the seats' accessibility
   and session buses, named by `YUNA_DBUS_DAEMON`, else found on `PATH`. The development shell and
   Yuna's package give them all (`flake.nix`).
 - The rules: `yuna-types`, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-scene` and `yuna-surfaces` hold no
@@ -256,8 +254,8 @@ wires the crate behind a switch.
 | [`frame_record.rs`](../crates/yuna/src/frame_record.rs) | each seat's record of its frames, inputs and commits: three rings, written in place |
 | [`waits.rs`](../crates/yuna/src/waits.rs) | the commits that wait for their buffer to be drawn; the number of a surface's commits, for [the boundary](#the-boundary) |
 | [`fences.rs`](../crates/yuna/src/fences.rs) | the fences those commits wait for: a dma-buf's, taken from the kernel, all watched as one source |
-| [`render.rs`](../crates/yuna/src/render.rs), `render/` | the session's renderer and what each output is drawn into: Smithay's GLES (`render/gles.rs`), with Yuna's element for X11 surfaces (`render/x11_surface.rs`), or `yuna-render` (`render/vulkan.rs`) |
-| [`scene/`](../crates/yuna/src/scene/mod.rs) | feeds `yuna-scene` what each frame shows, then draws its render list through Vulkan ([Drawn through Vulkan](#drawn-through-vulkan)) or, in the tests, checks it against GLES's frame ([The scene, fed and checked](#the-scene-fed-and-checked)) |
+| [`render.rs`](../crates/yuna/src/render.rs), `render/` | the session's renderer, `yuna-render`, and what each output is drawn into (`render/vulkan.rs`); the GPU chosen (`render/gpu.rs`); where X11 surfaces lie (`render/x11_surface.rs`) |
+| [`scene/`](../crates/yuna/src/scene/mod.rs) | feeds `yuna-scene` what each frame shows, then draws its render list ([Drawn through Vulkan](#drawn-through-vulkan)); in the tests, checks it ([The scene, fed and checked](#the-scene-fed-and-checked)) |
 | [`scale.rs`](../crates/yuna/src/scale.rs) | the scale each surface is told |
 | [`dmabuf.rs`](../crates/yuna/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`shell.rs`](../crates/yuna/src/shell.rs) | `xdg-shell` and `xdg-decoration` in front of the layout; `Toplevel`, the record both shells' windows share |
@@ -361,8 +359,7 @@ step; in short:
      told their sizes and states. Each seat's keyboard focus changes window only here.
   2. The motion gives the frame at the time it is shown. The output is drawn if anything on it is
      damaged, and keeps what it drew, which captures cut.
-  3. Frame callbacks go out: once the frame is drawn with GLES, once it is given to the GPU with
-     Vulkan. Presentation feedback is held until the boundary the frame is shown
+  3. Frame callbacks go out once the frame is given to the GPU. Presentation feedback is held until the boundary the frame is shown
      at, through the output's presentation deadline.
   4. While the motion runs, the next refresh is armed.
 - **A frame's identity**
@@ -405,8 +402,8 @@ step; in short:
 
 The scene is fed at each refresh of an output
 ([`scene/`](../crates/yuna/src/scene/mod.rs),
-[ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)) when Vulkan
-draws, from its lists, and with `Config::check_scene`, which the tests turn on whichever draws:
+[ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)), and checked
+with `Config::check_scene`, which the tests turn on:
 
 1. `read.rs` writes the frame as a *picture*, plain values (`picture.rs`): a group for each window,
    popup and X11 menu, back to front, and their surfaces, each with its place, its buffer and what
@@ -414,22 +411,20 @@ draws, from its lists, and with `Config::check_scene`, which the tests turn on w
    one name of its own, whichever buffer it holds, while their size and format stay.
 2. `tree.rs` compares the picture with the output's last one and gives the scene one batch of what
    changed. A batch refused costs this output its nodes, and the picture is fed again whole.
-3. The output's view latches a render list, which Vulkan draws.
+3. The output's view latches a render list, which is drawn.
 4. In the tests, `check/` compares it with the elements Smithay makes of the same surfaces, one by
    one; its damage with what then shows elsewhere than at the output's last frame; and what each
    client told of its changes with its whole buffer
    ([ADR-0236](adr/0236-the-scene-checked-in-the-tests-without-gles-by-places-and-by-a-copy-of-each-content.md)).
-   With GLES, the pixels too. A difference panics: the test fails.
+   A difference panics: the test fails.
 
-Only `read.rs`, `copies.rs` and `check/` name Smithay. The program drawing with GLES leaves
-`check_scene` off: it makes no scene and pays nothing.
+Only `read.rs`, `copies.rs` and `check/` name Smithay.
 
 ### Drawn through Vulkan
 
-`--renderer=vulkan` ([ADR-0208](adr/0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md))
-has `yuna-render` draw, on Mesa's lavapipe, or on a GPU with `--gpu`. GLES is the default until
-M2.9. At a refresh,
-`SceneFeed::draw_frame`:
+`yuna-render` alone draws ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md),
+[ADR-0208](adr/0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md)),
+on Mesa's lavapipe, or on a GPU with `--gpu`. At a refresh, `SceneFeed::draw_frame`:
 
 1. feeds the scene and latches the output's view. Nothing changed, nothing is drawn;
 2. forgets the textures of what nothing shows any more, before the frame is given to the GPU: a
@@ -457,7 +452,7 @@ A frame that lacked a client's pixels has the next one drawn whole. One not done
 on a GPU, 60 on the processor (`frame_bound`), is *overdue*: its refresh has failed, the next ones
 arrange and call back but draw nothing, and the output is drawn again once it is done. After one that failed, the image holds none until
 the next change or an agent's capture. Captures
-read the image back, as with GLES (`SessionRenderer::read_pixels`).
+read the image back (`Target::read_pixels`).
 
 No test draws on a GPU: `scripts/compare-devices.py`, which an agent runs when the renderer changes,
 draws the renderer's tests and real programs on one, and compares them with lavapipe's.
@@ -673,8 +668,8 @@ Clients' buffers come through `wl_shm` or `linux-dmabuf`
 ([`dmabuf.rs`](../crates/yuna/src/dmabuf.rs),
 [ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)).
 `linux-dmabuf` is offered only when the renderer imports a format, with feedback that names one main
-device: the render node with `--gpu`; on the processor, no device (`dev_t` 0), since llvmpipe and
-lavapipe read a buffer through a mapping of its file. Mesa's clients on the processor
+device: the render node with `--gpu`; on the processor, no device (`dev_t` 0), since
+lavapipe reads a buffer through a mapping of its file. Mesa's clients on the processor
 then draw through `wl_shm`, and a GPU client shares buffers the processor can map, or has its buffer
 refused. lavapipe imports only where Yuna may open `/dev/udmabuf`; elsewhere, and on a device without
 Vulkan's extensions for it, clients share memory.
@@ -682,7 +677,7 @@ Vulkan's extensions for it, clients share memory.
 Each dmabuf is checked and imported when its client creates its buffer, so that the client
 learns at once whether it can be used. Yuna takes only buffers that cannot make it fault when it
 draws: each plane in a file that can never shrink, and on the processor, laid out row by row within
-its file and mapping as llvmpipe maps it; with Vulkan, neither turned nor interlaced, and as large
+its file and mapping as llvmpipe maps it; neither turned nor interlaced, and as large
 as the driver lays it out. Anything else is refused: `failed`, or for `create_immed` the protocol's
 error, which ends that client alone. The module says why each check exists.
 
@@ -950,7 +945,7 @@ before the request returns.
 A capture copies an output's *newest frame*
 ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)): the frame its armed refresh
 draws, if one is armed, else the frame its buffer holds. Nothing is drawn for a capture.
-[`capture.rs`](../crates/yuna/src/capture.rs) holds the rules; `SessionRenderer::read_pixels` is the only
+[`capture.rs`](../crates/yuna/src/capture.rs) holds the rules; `Target::read_pixels` is the only
 place pixels are read back, on the state thread ([debt](debt.md#captures)).
 
 - **An agent's capture**, MCP's `capture`: the pixels of the whole output, a region in logical
@@ -1329,9 +1324,7 @@ and each test file's documentation says what the file covers.
   holds the others. Each test is a short story with exact figures, most on the default output,
   3840 × 2160 at 240 Hz and scale 1.5. Each starts from `checked()`, the default configuration with
   the scene fed and checked at every frame
-  ([above](#the-scene-fed-and-checked)); WLCS's compositor does too. With
-  `YUNA_TEST_RENDERER=vulkan`, Vulkan draws these stories and those of the program instead of GLES,
-  the scene then drawn, not checked: `scripts/check.sh` runs both.
+  ([above](#the-scene-fed-and-checked)); WLCS's compositor does too.
 - **Robustness**: `misbehaving.rs` and `x11_misbehaving.rs` run hostile clients beside a
   well-behaved *sentinel*. Each story checks that Yuna's state stays sound
   (`Compositor::check_windows`, `Compositor::check_popups_and_keyboard`), that the sentinel is
@@ -1389,8 +1382,8 @@ and each test file's documentation says what the file covers.
   channel. A failure says how far each class moved, so that a change made on purpose, such as a
   new blending, can be told from a regression. Yuna draws no cursor and no border. An X11 window
   is captured below XWayland's scale (the area filter) and at it (copied); not above it, and not
-  its menus. Vulkan is held to the same images but for two, in `tests/captures/vulkan/`: it
-  averages every window drawn smaller, GLES X11's alone.
+  its menus. Smithay's GLES
+  renderer, which Yuna no longer has, drew twelve of the fourteen images.
 
 To add a test:
 
@@ -1647,8 +1640,8 @@ beside another of the script's, after reading the machine's load for 3 s:
   every thread of Yuna's process, llvmpipe's included, from each thread's `schedstat`. Every
   run reads the shaders of a shader cache the whole parity run shares: LLVM compiles the same
   shaders differently from start to start, and about one run in ten then drew 20 % faster with
-  40 % less of the processor. On llvmpipe, `full-4k`'s figures are *recorded*: ADR-0139 judges
-  the processor tier on its own budget, which no ROADMAP row or ADR sets yet.
+  40 % less of the processor. On the processor, `full-4k`'s figures are judged on the processor
+  tier's own budget ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)).
 - **Starts** ([`start.rs`](../crates/yuna-bench/src/parity/start.rs)): `start-1080p` (1920 ×
   1080 at 60 Hz) and `start-4k` (the seats' default, 3840 × 2160 at 240 Hz and scale 1.5). `yuna
   mcp` starts alone in the run's namespaces, on the real clock, *cold*: a new home, so an empty
@@ -1684,7 +1677,8 @@ above `ln(1 + T)`, otherwise more pairs, a batch at a time, up to a cap, then *i
 which never passes. Frames take 10 pairs at least and 30 at most; starts 20 and 60. `T` is each
 figure's `relative` in the thresholds file, twice the widest standard deviation of `ln(head /
 base)` the tree against itself gave, so that the self control passes on its least pairs; the
-classes are the file's too, `full-4k`'s recorded and the longest starts' budgets.
+classes are the file's too, `full-4k`'s and the longest starts' budgets: the head's longest quiet run
+is held to them.
 
 **Disturbed runs.** The machine is read each second of each run (`machine.rs`). A run is
 *disturbed* when the other programs used more than ADR-0115's limits, 2 cores or 10 % of the

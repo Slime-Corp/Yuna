@@ -117,7 +117,7 @@ impl WlrFrame {
 }
 
 impl State {
-    /// Copies `pixels`, the frame's region of its output as R, G, B, A rows, into its buffer
+    /// Copies `pixels`, the frame's region of its output as B, G, R, A rows, into its buffer
     /// and tells the client it is ready, presented at `presented_at`; its manager records the
     /// output's `drawn_frames`. A buffer that no longer holds the frame fails it.
     pub(crate) fn finish_wlr_frame(

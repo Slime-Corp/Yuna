@@ -3,11 +3,10 @@
 //! checked against what Smithay makes of it, and its pixels are read.
 
 use wayland_client::protocol::wl_output::Transform as Turn;
-use yuna::{Compositor, RendererKind};
+use yuna::Compositor;
 use yuna_types::{OutputId, PixelRect};
 
 use crate::client::Client;
-use crate::renderer::test_renderer;
 use crate::{
     BLUE, RED, TILE, advance_to, boundary, manual_compositor, on_output, run_armed_deadlines,
 };
@@ -153,10 +152,6 @@ fn a_part_of_a_buffer_turned_each_way_is_the_scenes() {
                 f64::from(geometry.1 + y) / f64::from(twice.1),
             )
         };
-        // GLES shows the opposite part of a buffer turned by a quarter (docs/debt.md).
-        if swaps_sides(turn) && test_renderer() == RendererKind::Gles {
-            continue;
-        }
         for at in MIDDLES {
             let expected = quarter_at(shown, on_surface(at));
             assert_eq!(colour_at(&mut compositor, at), expected, "{turn:?}, {at:?}");

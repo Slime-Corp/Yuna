@@ -34,8 +34,7 @@
 //! On the owner's machine, agents run it inside `agent-headless`, which stops every process of
 //! its run.
 //!
-//! Options: `--vulkan` has Yuna draw with its Vulkan renderer, on the shell's lavapipe, rather than
-//! GLES; `--gpu` draws on the GPU's render node (never in the tests); `--client-vulkan
+//! Options: `--gpu` draws on the GPU's render node (never in the tests); `--client-vulkan
 //! <icd.json>` gives `vkcube` that Vulkan driver rather than lavapipe, such as the shell's Mesa's
 //! `radeon_icd.x86_64.json`, beside `$YUNA_LAVAPIPE_ICD`; `--windows <n>`; `--output <mode>`, as
 //! Yuna takes it; `--seconds <s>`, the measured window, 10 by default. The figures go to
@@ -51,6 +50,8 @@ mod common;
 mod usage;
 #[path = "common/vkcube.rs"]
 mod vkcube;
+#[path = "common/yuna_environment.rs"]
+mod yuna_environment;
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -59,7 +60,7 @@ use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use common::{PATIENCE, Run, field, percentile, shell_variable};
+use common::{PATIENCE, Run, field, percentile};
 use rustix::process::{Pid, Signal, kill_process};
 use usage::{Usage, WARM_UP, print_usage};
 use vkcube::{Clients, vkcube_command};
@@ -67,7 +68,6 @@ use yuna::OutputMode;
 
 /// What the command line asks for.
 struct Options {
-    vulkan: bool,
     gpu: bool,
     client_vulkan: Option<String>,
     windows: u32,
@@ -97,7 +97,6 @@ fn main() -> ExitCode {
 
 fn read_options(arguments: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut options = Options {
-        vulkan: false,
         gpu: false,
         client_vulkan: None,
         windows: 2,
@@ -113,7 +112,6 @@ fn read_options(arguments: impl Iterator<Item = String>) -> Result<Options, Stri
                 .ok_or_else(|| format!("{argument} needs a value"))
         };
         match argument.as_str() {
-            "--vulkan" => options.vulkan = true,
             "--gpu" => options.gpu = true,
             "--client-vulkan" => options.client_vulkan = Some(value()?),
             "--output" => {
@@ -210,20 +208,10 @@ fn start_yuna(run: &Run, options: &Options) -> Result<Yuna, String> {
     }
     command
         .env_clear()
-        .env("LD_LIBRARY_PATH", shell_variable("LD_LIBRARY_PATH")?)
-        .env(
-            "__EGL_VENDOR_LIBRARY_FILENAMES",
-            shell_variable("__EGL_VENDOR_LIBRARY_FILENAMES")?,
-        )
-        .env("XKB_CONFIG_ROOT", shell_variable("XKB_CONFIG_ROOT")?)
         .env("HOME", run.folder().join("yuna-home"))
         .env("XDG_RUNTIME_DIR", run.folder().join("runtime"))
         .env("YUNA_LOG", "debug");
-    if options.vulkan {
-        command
-            .arg("--renderer=vulkan")
-            .env("VK_DRIVER_FILES", shell_variable("YUNA_LAVAPIPE_ICD")?);
-    }
+    yuna_environment::draw_with_the_shells_mesa(&mut command, options.gpu)?;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -404,10 +392,10 @@ fn report(
     let commits = after.commits - before.commits;
     println!(
         "Yuna on {}, {} vkcube on {}, window{} on {}, {:.1} s measured after {} s of warm-up",
-        match (options.gpu, options.vulkan) {
-            (true, _) => "the GPU (--gpu)",
-            (false, true) => "lavapipe (--vulkan)",
-            (false, false) => "llvmpipe",
+        if options.gpu {
+            "the GPU (--gpu)"
+        } else {
+            "lavapipe"
         },
         options.windows,
         options.client_vulkan.as_deref().unwrap_or("lavapipe"),

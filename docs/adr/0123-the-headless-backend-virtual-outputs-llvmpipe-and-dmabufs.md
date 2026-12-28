@@ -2,7 +2,9 @@
 
 - Status: Accepted; supersedes [0022](0022-the-headless-backend-in-yuna.md),
   [0029](0029-the-rest-of-animated-applications.md) (what CI tests of dmabufs) and
-  [0098](0098-on-llvmpipe-dmabufs-offered-for-no-device-and-checked-as-llvmpipe-maps-them.md)
+  [0098](0098-on-llvmpipe-dmabufs-offered-for-no-device-and-checked-as-llvmpipe-maps-them.md);
+  superseded in part by [0233](0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)
+  (what draws, and what gives it)
 - Date: 2026-11-18
 
 ## Context

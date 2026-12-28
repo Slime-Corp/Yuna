@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use folders::fresh_folder;
-use renderer::draw_with_test_renderer;
+use renderer::draw_on_the_processor;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 use yuna_bench::procfs::Proc;
@@ -61,7 +61,7 @@ impl Front {
         }
         let mut command = Command::new(env!("CARGO_BIN_EXE_yuna"));
         command.args(["mcp", "--output", "640x480@60,1"]);
-        draw_with_test_renderer(&mut command);
+        draw_on_the_processor(&mut command);
         let mut child = command
             .args(options)
             .env("XDG_RUNTIME_DIR", folder.join("runtime"))
@@ -588,7 +588,7 @@ fn requests_past_the_replies_that_wait_are_all_answered() {
             let replies = folder.join("replies");
             let mut command = Command::new(env!("CARGO_BIN_EXE_yuna"));
             command.arg("mcp").args(options);
-            draw_with_test_renderer(&mut command);
+            draw_on_the_processor(&mut command);
             let mut child = command
                 .env("XDG_RUNTIME_DIR", &folder)
                 .env("TMPDIR", &folder)
@@ -675,13 +675,8 @@ fn requests_piped_whole_are_answered_before_the_end() {
 fn a_yuna_that_cannot_start_is_told_why() {
     let mut front = Front::start_with("no-gpu", &["--gpu=/dev/null"], &[]);
     let refused = front.refused("seat", json!({"action": "create"}));
-    // With a GPU, GLES names the file that is none; without one, as in CI, and with Vulkan, the
-    // renderer says that there is none.
     assert!(refused.contains("could not start"), "{refused}");
-    assert!(
-        refused.contains("/dev/null") || refused.contains("no GPU"),
-        "{refused}"
-    );
+    assert!(refused.contains("no GPU"), "{refused}");
     assert_eq!(
         front.done("seat", json!({"action": "list"})),
         json!({"seats": []})

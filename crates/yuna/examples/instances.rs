@@ -70,6 +70,8 @@ mod common;
 mod load;
 #[path = "common/tool_result.rs"]
 mod tool_result;
+#[path = "common/yuna_environment.rs"]
+mod yuna_environment;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -874,10 +876,10 @@ fn client_environment(home: &Path) -> Result<Value, String> {
 
 /// The store folder of the shell's Mesa, which Yuna and its clients draw with.
 fn shell_mesa() -> Result<String, String> {
-    let egl = shell_variable("__EGL_VENDOR_LIBRARY_FILENAMES")?;
-    procfs::store_folder(&egl)
+    let driver = shell_variable("YUNA_LAVAPIPE_ICD")?;
+    procfs::store_folder(&driver)
         .map(str::to_owned)
-        .ok_or_else(|| format!("__EGL_VENDOR_LIBRARY_FILENAMES is not in the Nix store: {egl}"))
+        .ok_or_else(|| format!("YUNA_LAVAPIPE_ICD is not in the Nix store: {driver}"))
 }
 
 /// How many processes but `ours` map files of `mesa`, a store folder. Each takes a share of the
@@ -1102,18 +1104,13 @@ impl Yuna {
         command
             .env_clear()
             .env("PATH", shell_variable("YUNA_XWAYLAND_PATH")?)
-            .env("LD_LIBRARY_PATH", shell_variable("LD_LIBRARY_PATH")?)
-            .env(
-                "__EGL_VENDOR_LIBRARY_FILENAMES",
-                shell_variable("__EGL_VENDOR_LIBRARY_FILENAMES")?,
-            )
-            .env("XKB_CONFIG_ROOT", shell_variable("XKB_CONFIG_ROOT")?)
             .env("HOME", run.folder().join(home))
             .env("XDG_RUNTIME_DIR", run.folder().join("runtime"))
             .env("YUNA_LOG", "debug")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(File::create(&log).map_err(|e| format!("Yuna's log: {e}"))?);
+        yuna_environment::draw_with_the_shells_mesa(&mut command, options.gpu)?;
         let spawned_at = SystemTime::now();
         let spawned = Instant::now();
         let mut child = command

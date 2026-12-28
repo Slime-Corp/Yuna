@@ -30,11 +30,11 @@ The shell gives:
 - `YUNA_UNSHARE`, the absolute path of util-linux's `unshare`, which the Opium test uses to put
   Opium in a network namespace, never the host's;
 - `YUNA_DEV_SHELL`, which `scripts/check.sh` requires;
-- what Yuna draws with, loaded at run time: `LD_LIBRARY_PATH` names libglvnd's EGL and
-  Vulkan's loader, and
-  `__EGL_VENDOR_LIBRARY_FILENAMES` the shell's own Mesa, so that Yuna and its tests draw on that
-  Mesa's llvmpipe, never on the host's drivers
-  ([ADR-0123](docs/adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md));
+- what Yuna draws with, loaded at run time: `LD_LIBRARY_PATH` names Vulkan's loader, and
+  `VK_DRIVER_FILES` the shell's own lavapipe alone, so that Yuna and its tests draw on the processor,
+  never with the host's drivers nor on a GPU
+  ([ADR-0233](docs/adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)); beside them,
+  libglvnd's EGL, and in `__EGL_VENDOR_LIBRARY_FILENAMES` the same Mesa's, for the tests' clients;
 - `XKB_CONFIG_ROOT`, where the keyboard's default keymap comes from;
 - the applications the tests run in Yuna, kept off the shell's own `PATH`: Alacritty, GTK 4's
   `gtk4-demo`, GTK 3's `gtk3-demo`, Qt's `qml`, `vkcube`, mpv, Wine and D-Bus's `dbus-send`, in
@@ -254,13 +254,10 @@ seat's handle, which `clock` and `rest` may leave out while one seat alone is li
 and ends its seats and their programs then.
 
 `yuna --headless` prints `WAYLAND_DISPLAY=<socket>`; a client started with that variable connects
-to it. It draws on llvmpipe; `--gpu` draws on the primary GPU's render node instead, and
+to it. It draws on the processor; `--gpu` draws on the primary GPU's render node instead, and
 `--gpu=/dev/dri/renderD128` on that node's GPU; the log's `the renderer's GPU` line names the node.
-`--renderer=vulkan` draws with Yuna's own renderer in place of GLES
-([ADR-0208](docs/adr/0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md)),
-which `yuna mcp` takes too: in the shell, `VK_DRIVER_FILES=$YUNA_LAVAPIPE_ICD` keeps it to the
-shell's driver for the processor, and `VK_DRIVER_FILES=$YUNA_VULKAN_DRIVERS` gives it the shell's
-drivers for `--gpu`, as the package does; without it, Vulkan looks at the machine's.
+In the shell, `--gpu` needs `VK_DRIVER_FILES=$YUNA_VULKAN_DRIVERS` before the command, all of its
+Mesa's drivers; the package's `yuna` takes them by itself.
 `nix develop -c scripts/compare-devices.py` compares what each of the machine's GPUs draws with what
 the processor does: run it when the renderer changes. A render node's name, such as `renderD128`,
 keeps it to that GPU. `nix develop -c scripts/slow-client.py` times Yuna's frames beside a program
@@ -369,19 +366,17 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
 4. `map`, `scripts/crate-map.py`: the crate map, `crates/map.toml`, against the code
    ([ADR-0151](docs/adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md));
 5. `tests`, the build and the tests;
-6. `tests-vulkan`, the tests that run a whole Yuna, drawn once more with Vulkan
-   (`YUNA_TEST_RENDERER=vulkan`);
-7. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
+6. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
    module built here ([ADR-0149](docs/adr/0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md));
-8. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
-9. `dependencies`, `cargo deny`: licences compatible with GPL-3.0-or-later; every RustSec advisory
+7. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
+8. `dependencies`, `cargo deny`: licences compatible with GPL-3.0-or-later; every RustSec advisory
    and every yanked crate, on any dependency, direct or not; the sources of the dependencies. It
    reads the advisory database from the network;
-10. `links`, between the tracked Markdown files, offline, anchors included;
-11. `lengths`, of `AGENTS.md` (1,500 words at most) and `docs/PLAN.md` (2,000), read at every
+9. `links`, between the tracked Markdown files, offline, anchors included;
+10. `lengths`, of `AGENTS.md` (1,500 words at most) and `docs/PLAN.md` (2,000), read at every
     session;
-12. `indexes`: the ADRs' index written from the ADRs, and the changelog's fragments' form;
-13. `script-tests`: the tests of those scripts and of the crate map's, and of the path filters of
+11. `indexes`: the ADRs' index written from the ADRs, and the changelog's fragments' form;
+12. `script-tests`: the tests of those scripts and of the crate map's, and of the path filters of
     SlimeEngine's and Opium's jobs.
 
 `scripts/test-check.sh` proves that each step stops what it guards against
@@ -511,7 +506,7 @@ twice the threshold of the total's instructions), `allocate` (an allocation each
 (64 bytes kept every 16 frames, 4 bytes a frame), `memory` (1 MiB kept), `wake` (a timer each
 second), `frame-wake` (a wake and a context switch more each frame), `round` (instructions each
 round of the event loop), `layout` (work in `Layout::focus`) and `motion` (work in an animated
-`Motion::update`); and for the timed tier, `spin-draw` (28 µs of the processor's time inside each
+`Motion::update`); and for the timed tier, `spin-draw` (50 µs of the processor's time inside each
 frame's drawing) and `start` (24 ms of sleep as Yuna starts). They are the `parity-canary`
 features of `yuna`, `yuna-layout` and `yuna-motion`, off in every shipped build; `YUNA_PARITY_CANARY` turns
 Yuna's on, read once at its start.
@@ -609,9 +604,8 @@ baseline does.
 ## Continuous integration
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `scripts/check.sh` in the same shell, on
-each push to `main`, each pull request, and every Monday, in three jobs: `vulkan` runs the step
-`tests-vulkan`, `wlcs` the step `wlcs`, then every test of [WLCS](#wlcs), and `check` every other
-step, which leaves it room under its 20 minutes; beside them, the `package` job builds Yuna's
+each push to `main`, each pull request, and every Monday, in two jobs: `wlcs` runs the
+step `wlcs`, then every test of [WLCS](#wlcs), and `check` every other step, which leaves it room under its 20 minutes; beside them, the `package` job builds Yuna's
 package, and the `parity` job runs [the parity script](#the-parity-script), HEAD against the pinned
 baseline, with the whole history checked out.
 [`.github/workflows/wlcs-record.yml`](.github/workflows/wlcs-record.yml) records WLCS's outcomes
@@ -739,12 +733,11 @@ an `added-` fragment; one renamed or removed raises the revision too.
 Stage 2a's parity net holds files the same way, though they are not contracts
 ([ADR-0139](docs/adr/0139-stage-2-in-three-gated-parts-2as-path-revised.md)).
 `crates/yuna/tests/headless/captures_held.rs` compares captures of fourteen scenes with the PNGs in
-`crates/yuna/tests/captures/`, and in its `vulkan/` where Vulkan draws otherwise: a change to what
+`crates/yuna/tests/captures/`: a change to what
 Yuna draws fails it, saying for each class of pixel how many changed and by how much, and writing
 the image captured and a difference image to a temporary folder it names. A change made on purpose,
 a Mesa update or a blending an ADR decided, is looked at in those images, then rewritten with
-`YUNA_WRITE_CAPTURES=1 cargo test -p yuna --test headless captures_held`, then once more with
-`YUNA_TEST_RENDERER=vulkan` and `VK_DRIVER_FILES=$YUNA_LAVAPIPE_ICD`, the new PNGs in the diff. The
+`YUNA_WRITE_CAPTURES=1 cargo test -p yuna --test headless captures_held`, the new PNGs in the diff. The
 protocol traces in `crates/yuna/tests/traces/` work the same way: a change of protocol behaviour
 fails `cargo test -p yuna --test headless traces::` with a diff whose hunks name their client and
 object, and a change made on purpose is rewritten with `YUNA_WRITE_TRACES=1` and read in the diff. A

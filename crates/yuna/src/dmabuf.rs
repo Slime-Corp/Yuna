@@ -1,11 +1,9 @@
 //! `linux-dmabuf`: clients' buffers in GPU memory, imported where the renderer can import them.
-//! Mesa's EGL and Vulkan on the processor, llvmpipe and lavapipe, fall back on `wl_shm` when the
-//! compositor names no GPU: on the processor, Mesa's clients there never send a dmabuf.
+//! On the processor, Yuna draws with lavapipe, Mesa's Vulkan over its rasteriser llvmpipe, which maps
+//! each plane's file. Clients that draw there too, with Mesa's EGL or Vulkan, fall back on `wl_shm`
+//! when the compositor names no GPU: they never send a dmabuf.
 //!
-//! What is said here of llvmpipe holds for lavapipe too, its Vulkan side, with which the Vulkan
-//! renderer draws: both map each plane's file.
-//!
-//! The global offers the formats the renderer imports (`SessionRenderer::dmabuf_formats`), each a
+//! The global offers the formats the renderer imports (`Renderer::dmabuf_formats`), each a
 //! fourcc code and a modifier, with default feedback, which Smithay offers as version 6: one
 //! tranche of the formats, for the feedback's main device. With `--gpu`, that device is the
 //! render node. On the software device, llvmpipe, it is no device, `dev_t` 0: llvmpipe reads a
@@ -30,11 +28,10 @@
 //! dma-buf or a file sealed against shrinking: any other fails, since a file shrunk under the
 //! renderer would kill Yuna at drawing. On llvmpipe, a buffer must also lie in its file row by
 //! row, and each plane's file map as llvmpipe maps it, checked before the import and the mapping
-//! again after it: Mesa's GLES takes a file it cannot map so through a path that reads address zero
-//! at drawing. A buffer that fails later, at drawing, is left out of that frame, which is logged.
+//! again after it. A buffer that fails later, at drawing, is left out of that frame, which is logged.
 //!
-//! GLES keeps a buffer imported as long as its client keeps it. The Vulkan renderer lets it go once
-//! its client has its answer, and imports it again while a surface shows it (`scene/read.rs`,
+//! The renderer lets a buffer go once its client has its answer, and imports it again while a surface
+//! shows it (`scene/read.rs`,
 //! [ADR-0210](../../../docs/adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).
 
 #![expect(
@@ -56,11 +53,9 @@ use smithay::wayland::dmabuf::{
 };
 use wayland_server::DisplayHandle;
 use wayland_server::protocol::wl_buffer::WlBuffer;
-use yuna_render::DmabufPlane;
+use yuna_render::{DmabufPlane, Renderer};
 use yuna_types::DeviceId;
 
-use crate::Error;
-use crate::render::{Device, SessionRenderer};
 use crate::state::State;
 
 /// What the `linux-dmabuf` global offers, and how the renderer reads the buffers it takes.
@@ -99,7 +94,7 @@ fn device_number(device: DeviceId) -> u64 {
     }
 }
 
-/// `dmabuf`, for `device`, as the Vulkan renderer takes it.
+/// `dmabuf`, for `device`, as the renderer takes it.
 pub(crate) fn described(dmabuf: &Dmabuf, device: DeviceId) -> yuna_render::Dmabuf<'_> {
     // Smithay takes sizes above 0 alone.
     let side = |value: i32| u32::try_from(value).unwrap_or(0);
@@ -120,6 +115,17 @@ pub(crate) fn described(dmabuf: &Dmabuf, device: DeviceId) -> yuna_render::Dmabu
     }
 }
 
+/// Has `renderer` import `dmabuf`, new and for `device`, and let it go, or says why it cannot.
+fn try_import(renderer: &Renderer, dmabuf: &Dmabuf, device: DeviceId) -> Result<(), String> {
+    // A flag asks for an image turned upside down or interlaced, which it does not draw.
+    if !dmabuf.flags().is_empty() {
+        return Err("the renderer draws no turned nor interlaced dmabuf".to_owned());
+    }
+    renderer
+        .check_dmabuf(&described(dmabuf, device))
+        .map_err(|error| error.to_string())
+}
+
 /// The bytes the planes of `buffer` take, if it is a dmabuf: each plane's rows over the buffer's
 /// height, at least what a plane of fewer rows takes.
 pub(crate) fn plane_bytes(buffer: &WlBuffer) -> Option<u64> {
@@ -133,15 +139,13 @@ pub(crate) fn plane_bytes(buffer: &WlBuffer) -> Option<u64> {
     )
 }
 
-/// Creates the `linux-dmabuf` global for `renderer`, on the device `asked`, and returns what it
-/// offers.
+/// Creates the `linux-dmabuf` global for `renderer`, and returns what it offers.
 pub(crate) fn create_global(
     display: &DisplayHandle,
     dmabuf_state: &mut DmabufState,
-    renderer: &SessionRenderer,
-    asked: &Device,
-) -> Result<Offer, Error> {
-    let device = renderer.device(asked)?;
+    renderer: &Renderer,
+) -> Offer {
+    let device = renderer.device();
     let planes_mapped = device == DeviceId::Processor;
     let imported = renderer.dmabuf_formats();
     let left_out = imported.len();
@@ -157,7 +161,7 @@ pub(crate) fn create_global(
         tracing::info!(
             "the renderer imports no dmabuf Yuna can offer: no linux-dmabuf global, clients use wl_shm"
         );
-        return Ok(offer);
+        return offer;
     }
     match DmabufFeedbackBuilder::new(device_number(device), formats.clone()).build() {
         Ok(feedback) => {
@@ -173,7 +177,7 @@ pub(crate) fn create_global(
         }
     }
     tracing::info!(formats = count, left_out, ?device, "linux-dmabuf offered");
-    Ok(offer)
+    offer
 }
 
 /// The formats of `imported` the global offers: on a device whose planes the processor maps, only
@@ -384,22 +388,17 @@ impl DmabufHandler for State {
         if let Some(hook) = &mut self.dmabuf_import_hook {
             hook();
         }
-        match self.renderer.try_dmabuf(&dmabuf, device) {
-            // Its client may have sealed a plane's file against writing while Mesa imported it,
-            // which sends Mesa down the path that reads address zero at drawing. A seal is never
+        match try_import(&self.renderer, &dmabuf, device) {
+            // Its client may have sealed a plane's file against writing while Mesa imported it. A seal is never
             // taken off, nor a descriptor's mode changed, and the file never shrinks: whatever
             // its client does, a file that maps now mapped when Mesa mapped it.
             Ok(()) if planes_mapped && !dmabuf.handles().all(maps_as_llvmpipe_maps_it) => {
                 tracing::debug!("a client's dmabuf stopped mapping while it was imported");
-                // Its texture goes with the dmabuf, dropped at the end of this call.
-                self.surfaces_gone = true;
                 notifier.failed();
             }
             Ok(()) => {
                 if notifier.successful::<State>().is_err() {
                     tracing::debug!("a client left before its dmabuf's buffer was created");
-                    // Its texture goes with the dmabuf, dropped at the end of this call.
-                    self.surfaces_gone = true;
                 }
             }
             Err(error) => {

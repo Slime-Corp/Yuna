@@ -53,7 +53,7 @@ pub const MAX_CAPTURE_SESSIONS_PER_CLIENT: usize = 4;
 pub const MAX_CAPTURE_SESSIONS: usize = 16;
 
 /// The `wl_shm` formats a client's buffer may have: those every compositor's `wl_shm` takes,
-/// and Yuna's offers alone, B, G, R, A in memory; the renderer's R, G, B, A are swapped into it.
+/// and Yuna's offers alone, B, G, R, A in memory, as the renderer gives its pixels.
 pub(crate) const FORMATS: [Format; 2] = [Format::Argb8888, Format::Xrgb8888];
 
 /// The three protocol states, kept by [`State`].
@@ -113,7 +113,7 @@ impl ClientFrame {
 }
 
 impl State {
-    /// Copies an output's whole frame, `pixels` of R, G, B, A at `width` × `height`, into the
+    /// Copies an output's whole frame, `pixels` of B, G, R, A at `width` × `height`, into the
     /// buffer of a client's frame, in the buffer's format, and tells the client it is ready,
     /// presented at `presented_at`; its session records the output's `drawn_frames`. A buffer
     /// that no longer holds the frame fails it.
@@ -176,7 +176,7 @@ fn buffer_constraints(mode: &OutputMode) -> BufferConstraints {
     }
 }
 
-/// Copies `pixels`, R, G, B, A rows of `width` × `height`, into the client's `wl_shm` `buffer`,
+/// Copies `pixels`, B, G, R, A rows of `width` × `height`, into the client's `wl_shm` `buffer`,
 /// in its format, one of [`FORMATS`]; false, with nothing written, when the buffer is not
 /// `wl_shm`, is smaller, has another format, or its pool no longer holds it.
 pub(crate) fn copy_into_shm(buffer: &WlBuffer, pixels: &[u8], (width, height): (u32, u32)) -> bool {
@@ -190,14 +190,7 @@ pub(crate) fn copy_into_shm(buffer: &WlBuffer, pixels: &[u8], (width, height): (
         if !fits || !FORMATS.contains(&data.format) {
             return false;
         }
-        let mut converted = vec![0u8; row];
         for (y, source) in pixels.chunks_exact(row).take(height as usize).enumerate() {
-            converted.copy_from_slice(source);
-            converted
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .for_each(|p| p.swap(0, 2));
             // SAFETY: Smithay gives `memory` as the client's pool, `length` bytes long, mapped
             // while this closure runs, and turns a SIGBUS while it is written into an error;
             // the row written, `row` bytes at `offset + y × stride`, lies within it, checked
@@ -205,7 +198,7 @@ pub(crate) fn copy_into_shm(buffer: &WlBuffer, pixels: &[u8], (width, height): (
             // spoils only its own buffer.
             unsafe {
                 std::ptr::copy_nonoverlapping(
-                    converted.as_ptr(),
+                    source.as_ptr(),
                     memory.add(offset + y * stride),
                     row,
                 );

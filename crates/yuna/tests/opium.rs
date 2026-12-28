@@ -437,10 +437,6 @@ impl Yuna {
             .env("PATH", shell_variable("YUNA_XWAYLAND_PATH"))
             .env("YUNA_DBUS_DAEMON", shell_variable("YUNA_DBUS_DAEMON"))
             .env("LD_LIBRARY_PATH", shell_variable("LD_LIBRARY_PATH"))
-            .env(
-                "__EGL_VENDOR_LIBRARY_FILENAMES",
-                shell_variable("__EGL_VENDOR_LIBRARY_FILENAMES"),
-            )
             .env("XKB_CONFIG_ROOT", shell_variable("XKB_CONFIG_ROOT"))
             .env("HOME", folder.join("yuna-home"))
             .env("XDG_RUNTIME_DIR", folder.join("runtime"))

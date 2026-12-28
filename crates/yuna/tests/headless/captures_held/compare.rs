@@ -7,11 +7,9 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter};
 use std::path::Path;
 
-/// How far a blended pixel's channel may stray. Measured on 2026-11-19: llvmpipe draws every
-/// scene the same at each run, no pixel differing, over 9 runs with 0, 1, 4 and its default
-/// threads and with 128-bit vectors; the same GLES path on a GPU's driver, radeonsi, differs from
-/// llvmpipe by 1 at most on blended and filtered pixels. The bound keeps one level above that for
-/// another API's arithmetic.
+/// How far a blended pixel's channel may stray. Two devices round a
+/// blend one level apart at most, measured between llvmpipe and a GPU on 2026-11-19; the bound keeps
+/// one level above that for another API's arithmetic, since GLES drew most of the images held.
 pub const BLENDED_TOLERANCE: u8 = 2;
 
 /// How far a filtered pixel's channel may stray: as a blended one's, on the same measures.

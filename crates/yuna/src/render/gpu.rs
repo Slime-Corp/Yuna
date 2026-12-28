@@ -21,7 +21,7 @@ pub(super) enum Chosen {
     First,
 }
 
-/// The index, among `nodes`, the render nodes of the GPUs EGL or Vulkan lists in its order, of the
+/// The index, among `nodes`, the render nodes of the GPUs Vulkan lists in its order, of the
 /// GPU to draw on, and how it was chosen. `asked` is `--gpu=NODE`'s node; the primary GPU is read
 /// from `sys_class_drm`. Refused, with a reason that names every node, when `nodes` is empty or none
 /// of them is `asked`.

@@ -48,7 +48,6 @@
 
 mod contents;
 mod elements;
-mod pixels;
 mod places;
 
 use std::collections::HashMap;
@@ -63,15 +62,12 @@ use yuna_types::OutputId;
 
 use super::copies::Copies;
 use super::tree::OutputTree;
-use crate::Error;
 use crate::output::{OutputMode, VirtualOutput, to_i32};
-use crate::render::SessionRenderer;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
 use contents::Contents;
 use elements::NoDrawing;
-use pixels::Pixels;
 use places::{
     Showing, ToldOpaque, changed_outside, check_places, drawn_in_sight, drawn_on, same_showing,
     showing,
@@ -90,7 +86,6 @@ pub(super) struct FrameCheck {
     /// The nodes of each output's last list.
     listed: HashMap<OutputId, Vec<NodeId>>,
     contents: Contents,
-    pixels: Pixels,
 }
 
 /// What Smithay made of an output's last frame.
@@ -124,14 +119,12 @@ impl FrameCheck {
             last: HashMap::new(),
             listed: HashMap::new(),
             contents: Contents::default(),
-            pixels: Pixels::default(),
         }
     }
 
     pub(super) fn output_removed(&mut self, output: OutputId) {
         self.last.remove(&output);
         self.listed.remove(&output);
-        self.pixels.forget(output);
     }
 
     /// Checks `latch`, what the view of `checked`'s tree gave for `output`, which shows `shown`,
@@ -162,7 +155,6 @@ impl FrameCheck {
             corner.x.abs() >= far || corner.y.abs() >= far
         });
         if is_far || checked.past_bounds {
-            self.pixels.forget(output.id);
             return;
         }
         let elements = elements::elements(&mut self.renderer, state, output, shown);
@@ -214,24 +206,6 @@ impl FrameCheck {
                 told_opaque,
             },
         );
-    }
-
-    /// Checks the pixels GLES drew on `output`: `drawing` is what drawing gave.
-    pub(super) fn check_pixels(
-        &mut self,
-        renderer: &mut SessionRenderer,
-        output: &mut VirtualOutput,
-        list: Option<&RenderList>,
-        drawing: &Result<Option<usize>, Error>,
-    ) {
-        match drawing {
-            Ok(Some(_)) if self.last.contains_key(&output.id) => {
-                self.pixels.check(renderer, output, list);
-            }
-            Ok(_) => {}
-            // The buffer may hold part of the frame: the next one has nothing to be compared with.
-            Err(_) => self.pixels.forget(output.id),
-        }
     }
 
     /// Whether `list`, the new list of `output`, lacks a node its last one drew. It is the last one

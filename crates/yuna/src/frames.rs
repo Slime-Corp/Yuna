@@ -42,8 +42,7 @@
 //!    with animations off, or at rest, that is the arrangement. The output is drawn if anything on
 //!    it is damaged, and keeps what it drew, which captures cut.
 //! 3. The windows it shows, and those it tells they are visible, get their frame callbacks: once
-//!    drawn with GLES, once given to the GPU with Vulkan. The
-//!    presentation feedback of those it shows is taken and held until the boundary the frame is
+//!    its frame is given to the GPU. The presentation feedback of those it shows is taken and held until the boundary the frame is
 //!    presented at: the one it aimed at if its drawing ended by then, else the first after. It is
 //!    sent at that boundary, through a deadline of its own. The captures that waited for the
 //!    refresh are copied once it is drawn (`capture.rs`).
@@ -105,7 +104,6 @@ use crate::flights::Refreshed;
 use crate::output::{RefreshAt, VirtualOutput};
 use crate::popups::for_each_window_surface;
 use crate::rest::{DrawCause, Source, Wake};
-use crate::scene::Drew;
 use crate::seats::seat_of_surface;
 use crate::shell::Told;
 use crate::state::State;
@@ -477,8 +475,7 @@ impl State {
 
     /// Draws output `index`'s frame, the one of `lists` as the motion gives it, if anything on it is
     /// damaged; calls back the surfaces it shows or tells they are visible; and takes their
-    /// presentation feedback. The refresh ends with its frame (`flights.rs`), which GLES has drawn by
-    /// then.
+    /// presentation feedback. The refresh ends with its frame (`flights.rs`).
     fn draw_and_present(&mut self, index: usize, lists: &mut FrameLists, running: Running) {
         let output_id = self.outputs[index].id;
         // What waited is drawn now, or found unchanged.
@@ -493,13 +490,13 @@ impl State {
         // From here, so that a frame's time includes the copy or import of its clients' buffers.
         let began = self.clock.real_now();
         let drawing = self.draw_output(index, (shown, &menus));
-        let drew = matches!(drawing, Ok(Drew::Done(_) | Drew::Given(..)));
+        let drew = matches!(drawing, Ok(Some(_)));
         if drew && let Some(hook) = &mut self.draw_hook {
             hook(&mut self.clock);
         }
         let on_the_loop = self.clock.real_now().saturating_sub(began);
-        // Readers follow the last frame given to the renderer. After a failed drawing, GLES's
-        // buffer still holds the one before; Vulkan's image holds none until the next.
+        // Readers follow the last frame given to the renderer. After a failed drawing, the
+        // image holds none until the next.
         if drawing.is_ok() {
             std::mem::swap(&mut self.outputs[index].drawn, &mut lists.drawn.windows);
             self.outputs[index].drawn_on = output_rect;
@@ -540,9 +537,8 @@ impl State {
             feedback: self.take_feedback(index, shown, &menus),
         };
         match drawing {
-            Ok(Drew::Given(damaged, given)) => self.frame_given(index, refreshed, damaged, *given),
-            Ok(Drew::Done(damaged)) => self.frame_drawn_now(index, refreshed, damaged, now),
-            Ok(Drew::Nothing) => {
+            Ok(Some(given)) => self.frame_given(index, refreshed, given),
+            Ok(None) => {
                 let output = &mut self.outputs[index];
                 if let Some(failed) = output.failed_drawings.drew() {
                     tracing::info!(output = output.id.0, failed, "frames are drawn again");

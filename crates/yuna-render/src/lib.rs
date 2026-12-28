@@ -11,7 +11,7 @@
 //! ([ADR-0159](../../../docs/adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md)):
 //! it owns `ash`, Vulkan's binding, and no type of it crosses this interface
 //! ([ADR-0203](../../../docs/adr/0203-the-vulkan-binding-ash.md)). It knows no Wayland object, no
-//! compositor and no display. Yuna draws with it when asked, `--renderer=vulkan`.
+//! compositor and no display. It alone draws Yuna's frames (ADR-0233).
 //!
 //! # The parts
 //!

@@ -9,6 +9,100 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.9 — Vulkan alone (2026-12-28)
+
+On the high tier's desktop (Ryzen 7 7800X3D), Linux 7.3.9, Mesa 26.3.2, rustc 1.100.1, release builds
+of the commit that removes GLES, all on the processor. The base is the pinned baseline, `2546881`,
+which draws with GLES on llvmpipe; the head draws with Vulkan on lavapipe.
+
+### The timed tier
+
+186 runs (seed `1798436706412818846`), the machine quiet: the other programs used 0.03 cores on
+average; three pairs were disturbed and replaced. **Parity holds.**
+
+| Figure | GLES | Vulkan | Change, 95 % bounds |
+|---|---:|---:|---|
+| partial: a frame's drawing time, µs | 142 | 47 | −68.9 % (−71.9 to −65.5) |
+| partial: CPU time a frame, µs | 620 | 129 | −79.8 % (−81.2 to −78.3) |
+| scaled: a frame's drawing time, µs | 185 | 40 | −77.5 % (−79.8 to −74.9) |
+| scaled: CPU time a frame, µs | 1,277 | 120 | −90.5 % (−91.0 to −90.0) |
+| full-4k: a frame's drawing time, µs | 4,894 | 4,186 | −14.9 % (−15.7 to −14.1) |
+| full-4k: CPU time a frame, µs | 55,997 | 4,304 | −92.3 % (−92.4 to −92.3) |
+| start-1080p: `seat create`'s reply, ms | 67.70 | 58.70 | −13.3 % (−13.8 to −12.8) |
+| start-1080p: first frame, ms | 98.62 | 90.27 | −8.4 % (−8.9 to −8.0) |
+| start-4k: `seat create`'s reply, ms | 74.48 | 56.74 | −23.6 % (−24.0 to −23.2) |
+| start-4k: first frame, ms | 93.13 | 81.14 | −12.3 % (−12.7 to −11.9) |
+
+- **The processor tier's budget**
+  ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)) is set from
+  these: 8 and 9 ms for `full-4k`, 0.1 and 0.3 ms for `partial`.
+- **ADR-0100's budgets**, the longest of 20 starts on an empty cache: the reply 59.6 ms at 1080p and
+  60.1 at 4K, within 100; the first frame 91.0 and 85.5 ms, within 150.
+- **The tree against itself**, 20 to 30 pairs, spreads more on small frames than GLES did: σ of
+  ln(head / base) is 26.7 and 17.0 % for the drawing of `partial` and `scaled`, some 45 µs each, and 11.8
+  and 12.2 % for their processor time; 1.6 and 2.0 % for `full-4k`. By GLES's thresholds the control
+  called `scaled`'s drawing worse, by 6.45 %, 5 µs.
+
+@SOAK@
+
+### Whole frames, motion and first frames
+
+- **`examples/frame_time.rs`**, two `vkcube` that fill the output, each frame drawn whole:
+
+  | Output | drawing, median | processor time a frame | frames a second |
+  |---|---:|---:|---:|
+  | 3840 × 2160 at 240 Hz, scale 1.5, two runs | 6.0, 9.4 ms | 55.6 ms | 120, 80 |
+  | 1920 × 1080 at 60 Hz, scale 1, two runs | 1.85, 1.97 ms | 2.0, 2.1 ms | 60 |
+
+  At 4K, `vkcube` ignores the scale: each pixel is resampled, which the budget leaves out, and
+  240 Hz is not held. At 1080p a frame cost 15 to 17 ms of processor with GLES.
+- **`examples/motion_time.rs`** at 1920 × 1080: at 240 Hz, 10,000 frames, none missed still, 256 missed
+  in motion (2.6 %), median 1.7 ms; at 60 Hz, 3,000 frames, 15 and 36 missed, median 1.9 ms, 25.8 ms at
+  the longest.
+- **The first frames**, on an empty cache of shaders then a full one: the background, 16 to 18 then 7 ms at
+  1080p, 24.5 then 14 ms at 4K; the first window, 5 ms at 1080p either way; at 4K, 19 ms for Alacritty
+  either way, 33 then 17.5 ms for `vkcube`, resampled.
+- **An agent's calls**, `examples/agent_time.rs` at 4K and 240 Hz: 30 µs, median; a capture 96 ms, 22 of
+  them the copy and 62 the PNG.
+
+### Memory at rest
+
+`Pss` in MiB, its anonymous part in brackets, one Yuna at rest:
+
+| Output | | GLES | Vulkan |
+|---|---|---:|---:|
+| 1920 × 1080 | no program | 62.6 (40.2) | 64.5 (28.0) |
+| | one Alacritty | | 73.3 |
+| | closed | | 68.8 |
+| 3840 × 2160, scale 1.5 | no program | 86.7 (64.2) | 88.4 (28.1) |
+| | one Alacritty | 115.2 | 131.6 |
+| | closed | 103.5 | 104.2 |
+
+- ADR-0100's budgets hold: 125 MiB at 1080p, 45 of them anonymous; 70 anonymous at 4K.
+- Lavapipe keeps images in shared memory: 7.9 MiB at 1080p, 31.6 at 4K, 77.2 there with a window,
+  a second image of the output and the window's own among them.
+- **An X11 window costs what a Wayland one does**: at 4K, Yuna's resident set goes from 122.6 to
+  168.9 MiB with a window of 256 × 256, then 138.7 once Xwayland has ended. The 16 MiB kept are the
+  staging buffer ([debt](debt.md#the-vulkan-renderer)), after a Wayland window too; what was put on
+  Xwayland's account before was not its own.
+
+### What a frame counts
+
+Instructions a frame, every thread, as the parity script's CI tier counts them, llvmpipe's threads
+off:
+
+| Scenario | GLES | Vulkan |
+|---|---:|---:|
+| partial | 458,342 | 229,557 |
+| scaled | 587,564 | 230,143 |
+| many | 459,518 | 231,503 |
+| full | 80,610,000 | 2,700,000 |
+| motion | 73,480,000 | 1,980,000 |
+| input, no frame drawn | 654,974 | 670,386 |
+| idle | 49,285 | 50,127 |
+
+A frame costs one context switch more, its end told by a fence.
+
 ## The timed runs of M2.8d2 to M2.8g, M2.12a and M2.14 (2026-12-27)
 
 On the owner's go, the other sessions paused, on the high tier's desktop (Ryzen 7 7800X3D), Linux

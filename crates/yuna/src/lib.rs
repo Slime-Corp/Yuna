@@ -5,7 +5,7 @@
 //!
 //! A [`Compositor`] holds Smithay's protocol state, the layout model ([`yuna_layout`]), the
 //! motion that turns the layout's jumps into frames ([`yuna_motion`]), virtual outputs drawn
-//! offscreen by one GLES renderer, and a [`Clock`] that owns the frame loop's deadlines. Frames
+//! offscreen by one Vulkan renderer, and a [`Clock`] that owns the frame loop's deadlines. Frames
 //! follow damage: a commit of a shown surface, or a change of the layout, arms its output's next
 //! refresh, drawn ahead of its boundary; while a motion runs, each frame arms the next; at rest
 //! nothing is armed
@@ -102,7 +102,7 @@ pub use input::{
 pub use keymap::{KeyboardLayout, MAX_LAYOUT_NAME};
 pub use output::{InvalidOutput, MAX_OUTPUTS, OutputMode, RETIRED_GLOBAL_LIFETIME, RefreshAt};
 pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
-pub use render::{Device, RendererKind};
+pub use render::Device;
 pub use screencopy::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
 pub use seats::{AGENT_KEYBOARD_LAYOUT, MAX_CLIENTS_PER_SEAT};
 pub use security_context::MAX_SANDBOXES_PER_SEAT;

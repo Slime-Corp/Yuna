@@ -5,13 +5,10 @@
 use std::time::Duration;
 
 use wayland_client::protocol::wl_shm::Format;
-use yuna::{
-    CaptureSize, CaptureTarget, ClockMode, Compositor, Config, HeldFrames, OutputMode, RendererKind,
-};
+use yuna::{CaptureSize, CaptureTarget, ClockMode, Compositor, Config, HeldFrames, OutputMode};
 use yuna_types::{OutputId, PixelRect};
 
 use crate::client::{Client, pixel_file};
-use crate::renderer::test_renderer;
 use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
 
 const OUTPUT: OutputId = OutputId(1);
@@ -124,12 +121,9 @@ fn an_output_configured_there_and_back_shows_its_window_again() {
 }
 
 /// A surface goes from a format without alpha to one with alpha, at one size: what is behind shows
-/// through. Vulkan alone: GLES keeps the window opaque (docs/debt.md, The scene).
+/// through.
 #[test]
 fn a_window_that_gains_alpha_shows_what_is_behind() {
-    if test_renderer() == RendererKind::Gles {
-        return;
-    }
     let (mut compositor, mut client, window) = window_on_a_small_output();
     let surface = client.window(window).surface.clone();
     let size = (SIDE as i32, SIDE as i32);
@@ -150,15 +144,12 @@ fn a_window_that_gains_alpha_shows_what_is_behind() {
     assert_eq!(seen_through, background[..3]);
 }
 
-/// The Vulkan renderer holds one copy of what each surface shows, and none of what nothing shows:
+/// The renderer holds one copy of what each surface shows, and none of what nothing shows:
 /// after each new size of a window, a subsurface emptied, one destroyed, and its client gone.
 #[test]
 fn copies_of_what_nothing_shows_are_let_go() {
-    if test_renderer() == RendererKind::Gles {
-        return;
-    }
     let (mut compositor, mut client, window) = window_on_a_small_output();
-    let held = |compositor: &Compositor| compositor.texture_bytes().expect("drawn with Vulkan");
+    let held = |compositor: &Compositor| compositor.texture_bytes();
     for width in 60..80 {
         client.attach(window, width, SIDE as i32, RED);
         commit_and_draw(&mut compositor, &mut client, window);
@@ -201,9 +192,6 @@ fn copies_of_what_nothing_shows_are_let_go() {
 /// anything, then rests; an agent's capture shows it.
 #[test]
 fn after_an_overdue_frame_the_output_is_drawn_again_by_itself() {
-    if test_renderer() == RendererKind::Gles {
-        return;
-    }
     let mut compositor = Compositor::new(Config {
         outputs: Vec::new(),
         clock: ClockMode::Manual,

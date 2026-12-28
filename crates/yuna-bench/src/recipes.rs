@@ -367,7 +367,7 @@ pub const RECIPES: [Recipe; 9] = [
         name: "yuna",
         backend: "yuna-headless",
         pace: Pace::ModeRate,
-        renderer: "gles2 (Smithay's GLES renderer on the render node, --gpu)",
+        renderer: "vulkan (Yuna's own, on the render node, --gpu)",
         // Its `frame drawn` lines need its debug logging, which would weigh on its costs.
         frames: Frames::Capture,
         ready: Ready::Line("WAYLAND_DISPLAY="),

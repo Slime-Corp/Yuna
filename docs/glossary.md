@@ -240,8 +240,9 @@ Terms Yuna uses in a sense of its own, or that a newcomer may not know.
 - **Latch**: the instant a scene view takes the scene as it is and makes its render list; the
   view finds its damage there, by comparing the new list with its last
   ([ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md)).
-- **lavapipe**: Mesa's Vulkan driver that draws on the CPU; the applications' tests give it to
-  every Vulkan client.
+- **lavapipe**: Mesa's Vulkan driver that draws on the CPU: what the headless mode draws with unless
+  it is given a GPU ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)).
+  The applications' tests give it to every Vulkan client too.
 - **Late member** (Stage 2a): a window that was not ready at a *transaction*'s deadline: it is
   left out of later transactions at once, until it commits an update tagged with one
   ([ADR-0165](adr/0165-transactions-across-windows-one-in-flight-200-ms-a-late-member-left-out.md)).
@@ -252,8 +253,8 @@ Terms Yuna uses in a sense of its own, or that a newcomer may not know.
   drawing of the last half second, at least 2 ms, plus 1 ms, at most one period
   ([ADR-0118](adr/0118-frames-presentation-times-and-the-clock.md)). An output is **idle** when the
   boundary after its last refresh has passed; it then draws a commit at once.
-- **llvmpipe**: Mesa's OpenGL driver that draws on the CPU; the headless mode's default
-  ([ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)).
+- **llvmpipe**: Mesa's rasteriser that draws on the CPU, under its OpenGL and under
+  lavapipe, whose device it names.
 - **Lockstep client** (parity): the parity script's Wayland client, `yuna-bench client lockstep`,
   whose windows commit only when the script tells them, then make a round trip, so that two
   builds of Yuna are given the same work frame by frame.
@@ -379,8 +380,7 @@ Terms Yuna uses in a sense of its own, or that a newcomer may not know.
   beside the clipboard, from X11.
 - **Processor tier**: the tier of machines that draw on the processor, through lavapipe: CI and
   an agent's Yuna without a GPU. It has a budget of its own and draws only what changed
-  ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)
-  item 26).
+  ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)).
 - **Program** (MCP): a process an agent started through `spawn`, with its log; what it starts in
   turn, its **tree**, stays under its *guardian*, a **subreaper**, in its *seat's init*, and ends
   with its seat and with Yuna.

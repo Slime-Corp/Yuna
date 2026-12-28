@@ -41,7 +41,7 @@ use namespaces::{REQUIRE_NAMESPACES, unshare_works};
 
 use application_environment::{application_environment, shell_variable};
 use folders::fresh_folder;
-use renderer::draw_with_test_renderer;
+use renderer::draw_on_the_processor;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 use yuna_bench::procfs::Proc;
@@ -189,7 +189,7 @@ impl Yuna {
         // The server itself, without the front that `yuna mcp` is, which has its own tests
         // (`mcp_front.rs`): what a seat's Yuna runs (ADR-0222).
         command.args(["mcp", "--seat-server", "--output", "1920x1080@60,1"]);
-        draw_with_test_renderer(&mut command);
+        draw_on_the_processor(&mut command);
         let mut child = command
             .args(options)
             .process_group(0)

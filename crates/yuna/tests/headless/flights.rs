@@ -5,13 +5,12 @@ use std::time::{Duration, Instant};
 
 use yuna::{
     CaptureSize, CaptureTarget, ClockMode, Compositor, Config, FrameOutcome, FrameRecord,
-    HeldFrames, MAX_OUTPUTS, OutputMode, PageLimits, RendererKind,
+    HeldFrames, MAX_OUTPUTS, OutputMode, PageLimits,
 };
 use yuna_ipc::{Caller, Command};
 use yuna_types::{OutputId, PixelRect, SeatId};
 
 use crate::client::{Client, Feedback};
-use crate::renderer::test_renderer;
 use crate::x11_pairing::map_with_minimum;
 use crate::x11_windows::{X11Seat, off, pump, rest};
 use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
@@ -43,11 +42,7 @@ fn mode(width: u32, height: u32, rate: f64, scale: f64) -> OutputMode {
 }
 
 impl Story {
-    /// None with GLES, which draws in the call.
-    fn new(clock: ClockMode) -> Option<Story> {
-        if test_renderer() == RendererKind::Gles {
-            return None;
-        }
+    fn new(clock: ClockMode) -> Story {
         let mut compositor = Compositor::new(Config {
             outputs: Vec::new(),
             clock,
@@ -62,13 +57,13 @@ impl Story {
         let mut client = Client::connect_to(&mut compositor, seat);
         let window = client.open_window(&mut compositor);
         client.ack(window);
-        Some(Story {
+        Story {
             compositor,
             seat,
             output,
             client,
             window,
-        })
+        }
     }
 
     /// Commits the window filled with `colour`, without letting Yuna read it.
@@ -166,9 +161,7 @@ fn rgba(argb: u32) -> Vec<u8> {
 /// given is answered before it ends.
 #[test]
 fn a_client_is_answered_while_a_frame_is_drawn() {
-    let Some(mut story) = Story::new(ClockMode::Real) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Real);
     let until = Instant::now() + PATIENCE;
     let mut colours = [RED, BLUE].into_iter().cycle();
     loop {
@@ -196,9 +189,7 @@ fn a_client_is_answered_while_a_frame_is_drawn() {
 /// shows; each is told presented, in order, or discarded for a newer; and Yuna then rests.
 #[test]
 fn what_changes_while_a_frame_is_drawn_shows_in_the_next() {
-    let Some(mut story) = Story::new(ClockMode::Real) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Real);
     let colours = [RED, GREEN, BLUE, RED, GREEN, BLUE];
     for colour in colours {
         story.commit(colour);
@@ -231,9 +222,7 @@ fn what_changes_while_a_frame_is_drawn_shows_in_the_next() {
 /// something newer waits, it shows the newer.
 #[test]
 fn a_capture_asked_while_a_frame_is_drawn_shows_the_newest() {
-    let Some(mut story) = Story::new(ClockMode::Manual) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Manual);
     story.frame_in_flight(RED);
     let drawn = story.compositor.counters().frames_drawn;
     story.capture();
@@ -256,9 +245,7 @@ fn a_capture_asked_while_a_frame_is_drawn_shows_the_newest() {
 /// feedback is told, and the output then shows the window in its new mode, drawn whole.
 #[test]
 fn an_output_resized_while_its_frame_is_drawn_shows_its_new_mode() {
-    let Some(mut story) = Story::new(ClockMode::Manual) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Manual);
     for mode in [mode(1920, 1080, 60.0, 1.0), mode(1920, 1080, 60.0, 1.5)] {
         story.frame_in_flight(BLUE);
         story
@@ -302,9 +289,7 @@ fn an_output_resized_while_its_frame_is_drawn_shows_its_new_mode() {
 /// promised, and refreshes go on counting from there.
 #[test]
 fn a_frame_drawn_as_the_rate_changes_keeps_its_refresh() {
-    let Some(mut story) = Story::new(ClockMode::Manual) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Manual);
     for rate in [144.0, 60.0] {
         story.frame_in_flight(BLUE);
         story
@@ -335,9 +320,7 @@ fn a_frame_drawn_as_the_rate_changes_keeps_its_refresh() {
 /// one a period of the new rate after it at the soonest (ADR-0226).
 #[test]
 fn a_frame_drawn_as_the_rate_changes_is_presented_where_it_aimed() {
-    let Some(mut story) = Story::new(ClockMode::Manual) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Manual);
     story.frame_in_flight(RED);
     story.let_it_end();
     for rate in [144.0, 60.0, 240.0, 30.0] {
@@ -378,9 +361,7 @@ fn a_frame_drawn_as_the_rate_changes_is_presented_where_it_aimed() {
 /// and arms the refresh that waited as of then.
 #[test]
 fn a_frame_ends_when_the_gpu_says() {
-    let Some(mut story) = Story::new(ClockMode::Real) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Real);
     let draw = |story: &mut Story, colour| {
         story.commit(colour);
         story.client.roundtrip(&mut story.compositor);
@@ -421,9 +402,7 @@ fn a_frame_ends_when_the_gpu_says() {
 /// A refresh asked long before the end of the frame it waits for is armed as of that end, not before.
 #[test]
 fn a_refresh_that_waited_is_armed_as_of_the_end_it_waited_for() {
-    let Some(mut story) = Story::new(ClockMode::Manual) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Manual);
     let before = story.last_frame();
     story.frame_in_flight(BLUE);
     story.commit(RED);
@@ -444,9 +423,6 @@ fn a_refresh_that_waited_is_armed_as_of_the_end_it_waited_for() {
 /// frame, fails none, and the picture at rest is the arrangement.
 #[test]
 fn a_refresh_armed_by_the_one_before_waits_for_its_frame() {
-    if test_renderer() == RendererKind::Gles {
-        return;
-    }
     let small = mode(1280, 720, 60.0, 1.5);
     let mut seat = X11Seat::new("armed-by-itself", &[small], ClockMode::Manual, off());
     let client = seat.client();
@@ -481,9 +457,7 @@ fn a_refresh_armed_by_the_one_before_waits_for_its_frame() {
 /// size moves its own output meanwhile.
 #[test]
 fn a_window_is_captured_where_its_frame_was_drawn() {
-    let Some(mut story) = Story::new(ClockMode::Manual) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Manual);
     let full_hd = mode(1920, 1080, 60.0, 1.0);
     let right = story
         .compositor
@@ -524,9 +498,7 @@ fn a_window_is_captured_where_its_frame_was_drawn() {
 /// are called back and none is drawn; the output is drawn once the GPU has ended some.
 #[test]
 fn a_gpu_that_ends_nothing_holds_a_bounded_number_of_frames() {
-    let Some(mut story) = Story::new(ClockMode::Manual) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Manual);
     let small = || mode(64, 64, 60.0, 1.0);
     story
         .compositor
@@ -570,9 +542,7 @@ fn a_gpu_that_ends_nothing_holds_a_bounded_number_of_frames() {
 /// goes on, and once the client left nothing of what the frame held is kept.
 #[test]
 fn an_output_removed_while_its_frame_is_drawn_leaves_nothing() {
-    let Some(mut story) = Story::new(ClockMode::Manual) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Manual);
     story
         .compositor
         .add_output(story.seat, mode(1920, 1080, 60.0, 1.0))
@@ -593,7 +563,7 @@ fn an_output_removed_while_its_frame_is_drawn_leaves_nothing() {
             .expect("the compositor dispatches");
         run_armed_deadlines(&mut story.compositor);
     }
-    assert_eq!(story.compositor.texture_bytes(), Some(0));
+    assert_eq!(story.compositor.texture_bytes(), 0);
     assert_rests(&mut story.compositor);
 }
 
@@ -601,9 +571,7 @@ fn an_output_removed_while_its_frame_is_drawn_leaves_nothing() {
 /// told presented, and a seat closed under a third leaves nothing.
 #[test]
 fn each_output_has_a_frame_of_its_own_in_flight() {
-    let Some(mut story) = Story::new(ClockMode::Manual) else {
-        return;
-    };
+    let mut story = Story::new(ClockMode::Manual);
     let other = story.compositor.add_seat().expect("another seat");
     story
         .compositor

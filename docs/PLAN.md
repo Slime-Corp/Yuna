@@ -14,8 +14,6 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 - **Done**: M2.1 to M2.5 (2026-11-21 to 2026-12-12); M2.6 on 2026-12-13 (ADR-0161 to ADR-0167);
   M2.6b, M2.6c, M2.18a on 2026-12-13 (ADR-0168, 0169, 0180 to 0185, 0174 to 0177); M2.18b, M2.18c,
   M2.18d, M2.7a, M2.7b on 2026-12-14 (0178, 0179, 0186 to 0190, 0193 to 0199).
-  Their timed runs, left to the owner's go, were made on 2026-12-23: parity holds, the latch meets
-  its 417 µs ([measurements](measurements.md)).
 - **A new high tier** from 2026-12-18: a Ryzen 7 7800X3D and an RX 9070 XT
   ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). The
   rivals were measured again there by 2026-12-25, and the budgets set anew
@@ -24,8 +22,8 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 - **M2.7c** and **M2.8a** to **M2.8c** done on 2026-12-24 (ADR-0202 to ADR-0208), **M2.8d** on
   2026-12-25 (ADR-0210), **M2.8d2** to **M2.8f**, **M2.12a**, **M2.12b** and **M2.14** the same day
   (ADR-0211, 0217, 0219 to 0221, 0226, 0227, 0229). Waiting for the owner: M2.8b's frame on the
-  laptop ([owner runs](owner-runs.md)). **M2.8g** done on 2026-12-27, when
-  the timed parity run held and ten Yunas met their budgets; then #39 (ADR-0232). Next: **M2.9**.
+  laptop ([owner runs](owner-runs.md)). **M2.8g** done on 2026-12-27, then
+  #39 (ADR-0232); **M2.9** on 2026-12-28 (ADR-0233, 0236). Under way: **M2.12c**. Next: **M2.10**.
 - **A design session on Yuna's uses** was held on 2026-12-25, building nothing: its facts are in the
   [survey](survey.md#the-uses-of-a-desktop-read-on-2026-12-25). Decided: the parts and repositories
   (ADR-0212); colour
@@ -95,10 +93,10 @@ milestone that replaces its module. A new dependency is put to the owner at its 
   [measurements](measurements.md)). *Done when* ADR-0133's pixel test and
   [ADR-0134](adr/0134-blending-gamma-2-2-everywhere-its-precision-set-by-the-content.md)'s ramp test
   pass on lavapipe, and an `A2B10G10R10` composition is timed per tier.
-- **M2.8c The renderer in Yuna, behind a switch.** Done: `--renderer=vulkan`, GLES the default;
-  clients' shared memory drawn, its damaged regions alone uploaded; captures
+- **M2.8c The renderer in Yuna, behind a switch.** Done: clients' shared memory drawn, its damaged
+  regions alone uploaded; captures
   ([ADR-0208](adr/0208-vulkan-in-yuna-behind-a-switch-one-copy-a-surface-the-loop-waiting-for-each-frame.md)).
-  *Done when* every headless test passes on both renderers, those of GPU buffers set apart.
+  *Done when* every headless test passes on both renderers.
 - **M2.8d The GPU's buffers.** Done: dmabufs imported while shown, each one's device named, `--gpu`
   with Vulkan
   ([ADR-0210](adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).
@@ -120,8 +118,10 @@ milestone that replaces its module. A new dependency is put to the owner at its 
 - **M2.8g Steady tests.** Done: the causes of the tests that failed now and then under load, and #20;
   the rest is [debt](debt.md). *Done when* each has its cause fixed, or its ticket says
   why not.
-- **M2.9 Vulkan the default.** GLES, EGL and their globals removed. *Done when* the processor
-  tier meets its budget, Yuna's own code allocates nothing a frame, and the start budget holds.
+- **M2.9 Vulkan alone.** Done: GLES, EGL and their globals removed; the processor tier's budget
+  ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md),
+  [measurements](measurements.md)). *Done when* that tier meets its budget, Yuna's own code
+  allocates nothing a frame, and the start budget holds.
 - **M2.10 Captures and the GPU's loss.** Readback off the loop; `wlr-screencopy` with dmabufs and
   damage; a captured window neither faded nor rounded (ADR-0218); the GPU lost on demand; amdgpu's
   hang of another device, an owner's run. *Done when* a capturing agent loses no frame against
@@ -147,7 +147,7 @@ milestone that replaces its module. A new dependency is put to the owner at its 
 - **M2.14 Selections and text.** Done, in Yuna's own code: the selections, data control hidden from
   sandboxes, the X11 bridge, text input (ADR-0219 to ADR-0221); D-Bus fuzzed weekly
   ([`fuzz/`](../fuzz/Cargo.toml)). *Done when* their stories and the D-Bus fuzz target run.
-- **M2.15 The other protocols.** `linux-dmabuf` with a scanout tranche, `linux-drm-syncobj`,
+- **M2.15 The other protocols.** `linux-dmabuf` with YUV and a scanout tranche, `linux-drm-syncobj`,
   presentation, viewporter, fractional scale, activation, the captures' protocols; per-client
   budgets. *Done when* the damage flood scenario passes.
 - **M2.16 The store, wired behind a switch.** Both stores built and tested in CI. *Done when*
@@ -172,7 +172,7 @@ milestone that replaces its module. A new dependency is put to the owner at its 
 | Stage | Goal | Status |
 |---|---|---|
 | [1](history.md#stage-1--the-headless-core--01) | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.8g, M2.12a, M2.12b, M2.14, M2.18a to M2.18d done |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.9, M2.12a, M2.12b, M2.14, M2.18a to M2.18d done |
 | 2b, 2c | A desktop to log in to; the features | After 2a's gate |
 
 ## Ideas

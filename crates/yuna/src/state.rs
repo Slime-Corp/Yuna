@@ -12,7 +12,6 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use rustc_hash::FxHashMap;
-use smithay::backend::renderer::Renderer;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::PopupManager;
 use smithay::input::pointer::CursorImageStatus;
@@ -44,13 +43,14 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_layout::Layout;
 use yuna_motion::{Change, Motion, Settings};
+use yuna_render::Renderer;
 use yuna_types::{OutputId, SeatId, WindowId};
 
 use crate::capture::{CaptureTicket, CapturedFrame, FailedCopies, PendingCapture};
 use crate::clock::{Clock, ClockMode};
 use crate::compositor::Counters;
 use crate::output::{OutputMode, VirtualOutput};
-use crate::render::{Device, RendererKind, SessionRenderer};
+use crate::render::Device;
 use crate::rest::DrawCause;
 use crate::screencopy::ScreencopyState;
 use crate::seats::{SeatData, seat_id};
@@ -90,7 +90,7 @@ pub(crate) struct State {
     pub display_handle: DisplayHandle,
     pub clock: Clock,
     pub layout: Layout,
-    pub renderer: SessionRenderer,
+    pub renderer: Box<Renderer>,
     /// The largest side an output may have: the longest the renderer draws.
     pub max_output_side: u32,
     pub outputs: Vec<VirtualOutput>,
@@ -129,12 +129,9 @@ pub(crate) struct State {
     /// The motion of every output's arrangement: what each frame draws, and which windows are
     /// told they are visible (`frames.rs`).
     pub motion: Motion,
-    /// Whether a window closed, a surface or a dmabuf's buffer was destroyed, or a dmabuf was
-    /// imported for a client that left or then refused, since the last round: their textures
-    /// wait to be freed.
-    pub surfaces_gone: bool,
-    /// Whether a commit changed a surface's buffer since the last round: the one it showed goes back
-    /// to its client.
+    /// Whether a window closed, a surface or a dmabuf's buffer was destroyed, a commit changed a
+    /// surface's buffer or a frame ended since the last round: the textures of what nothing shows
+    /// any more wait to be freed, and dmabufs to go back to their clients.
     pub buffers_changed: bool,
     pub counters: Counters,
     pub draw_hook: Option<DrawHook>,
@@ -223,8 +220,8 @@ pub(crate) struct State {
     pub xwayland_notes: Vec<crate::xwayland::Note>,
     /// Every Xwayland's X11 windows, and the commands for their managers (`xwayland/windows.rs`).
     pub x11: crate::xwayland::X11Windows,
-    /// The scene: what the Vulkan renderer draws; beside GLES, fed and checked against it in the
-    /// tests alone ([`Config::check_scene`](crate::Config::check_scene)).
+    /// The scene, whose lists the renderer draws; none while it is out, reading the state
+    /// (`scene/mod.rs`).
     pub scene_feed: Option<crate::scene::SceneFeed>,
     /// The lists each refresh fills anew (`frames.rs`).
     pub frame_lists: crate::frames::FrameLists,
@@ -236,17 +233,18 @@ pub(crate) struct State {
 
 impl State {
     /// The state of a compositor whose owner's seat announces a `wl_seat` when
-    /// `announce_owner_seat`, drawn by `renderer` on `device`, and whose layout's changes move as
-    /// `animations` says.
+    /// `announce_owner_seat`, drawn on `device`, and whose layout's changes move as `animations`
+    /// says.
     pub(crate) fn new(
         display_handle: DisplayHandle,
         clock_mode: ClockMode,
-        (renderer, device): (RendererKind, &Device),
+        device: &Device,
         announce_owner_seat: bool,
         animations: Settings,
     ) -> Result<State, Error> {
         let dh = &display_handle;
-        let (renderer, max_output_side) = SessionRenderer::open(renderer, device)?;
+        let renderer = Box::new(crate::render::vulkan::open(device)?);
+        let max_output_side = renderer.longest_side();
         let mut layout = Layout::new(yuna_layout::Options::default())
             .map_err(|e| Error::Layout(refusal(e).to_string()))?;
         layout
@@ -255,7 +253,7 @@ impl State {
         let mut seat_state = SeatState::new();
         let owner = SeatData::owner(&mut seat_state, dh, announce_owner_seat)?;
         let mut dmabuf_state = DmabufState::new();
-        let dmabuf_offer = crate::dmabuf::create_global(dh, &mut dmabuf_state, &renderer, device)?;
+        let dmabuf_offer = crate::dmabuf::create_global(dh, &mut dmabuf_state, &renderer);
         let clock = Clock::new(clock_mode);
         let mut rest = crate::rest::RestAudit::new(clock.now());
         rest.add_seat(OWNER_SEAT);
@@ -280,7 +278,6 @@ impl State {
             events: crate::events::EventMarks::default(),
             layout_change: Change::Animated,
             motion: Motion::new(animations),
-            surfaces_gone: false,
             buffers_changed: false,
             counters: Counters::default(),
             draw_hook: None,
@@ -385,28 +382,17 @@ impl State {
 
     /// Frees the renderer's textures of the surfaces and dmabufs that went since the last round,
     /// without drawing. A frame frees them too, but nothing draws for a hidden window that closes,
-    /// and its textures would stay in memory at rest. With Vulkan, also lets go of each dmabuf a
+    /// and its textures would stay in memory at rest. Also lets go of each dmabuf a
     /// commit of this round gives back to its client, before the client is told: a frame of another
     /// output, or a capture, could else wait for what it draws there (ADR-0210).
     pub(crate) fn release_textures(&mut self) {
-        let gone = std::mem::take(&mut self.surfaces_gone);
-        let committed = std::mem::take(&mut self.buffers_changed);
-        if !gone && !committed {
+        if !std::mem::take(&mut self.buffers_changed) {
             return;
         }
-        match &mut self.renderer {
-            SessionRenderer::Gles(renderer) => {
-                if gone && let Err(error) = renderer.cleanup_texture_cache() {
-                    tracing::warn!(%error, "the textures of closed windows could not be freed");
-                }
-            }
-            SessionRenderer::Vulkan(renderer) => {
-                if let Some(feed) = &mut self.scene_feed {
-                    feed.release_textures(renderer);
-                }
-                renderer.collect();
-            }
+        if let Some(feed) = &mut self.scene_feed {
+            feed.release_textures(&mut self.renderer);
         }
+        self.renderer.collect();
     }
 }
 
@@ -591,7 +577,7 @@ impl CompositorHandler for State {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
-        self.surfaces_gone = true;
+        self.buffers_changed = true;
         self.waits_surface_destroyed(surface);
         if let Some(parent) = get_parent(surface) {
             self.subsurface_gone(surface, &parent);
@@ -660,7 +646,6 @@ impl State {
                     && let Some(feed) = &mut self.scene_feed
                 {
                     feed.surface_emptied(surface);
-                    self.surfaces_gone = true;
                 }
             },
             |_, _, _| true,
@@ -753,7 +738,7 @@ impl BufferHandler for State {
         // A dmabuf was imported when its buffer was created (`dmabuf.rs`): its texture goes with
         // it, even if nothing draws again.
         if get_dmabuf(buffer).is_ok() {
-            self.surfaces_gone = true;
+            self.buffers_changed = true;
         }
         if let Some(feed) = &mut self.scene_feed {
             feed.buffer_destroyed(buffer);

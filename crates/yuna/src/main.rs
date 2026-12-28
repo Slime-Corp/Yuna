@@ -55,10 +55,7 @@ use rustix::process::Signal;
 use tracing::Level;
 use yuna::ipc;
 use yuna::mcp::{Server, Stop};
-use yuna::{
-    ClockMode, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, RendererKind,
-    XwaylandConfig,
-};
+use yuna::{ClockMode, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, XwaylandConfig};
 use yuna_motion::Settings;
 use yuna_process::Interruption;
 use yuna_types::SeatId;
@@ -80,10 +77,10 @@ use yuna_types::SeatId;
 const HELP: &str = "\
 Yuna, a Wayland compositor for Linux.
 
-Usage: yuna --headless [--agent-seat [--floating]] [--gpu[=NODE]] [--renderer=NAME]
+Usage: yuna --headless [--agent-seat [--floating]] [--gpu[=NODE]]
                        [--animations | --reduced-motion] [--output MODE]... [--rest-audit]
-       yuna mcp [--gpu[=NODE]] [--renderer=NAME] [--animations | --reduced-motion]
-                [--output MODE] [--manual-clock] [--rest-audit]
+       yuna mcp [--gpu[=NODE]] [--animations | --reduced-motion] [--output MODE]
+                [--manual-clock] [--rest-audit]
        yuna msg [--json] VERB [ARGUMENTS]
        yuna -h | --help
        yuna -V | --version
@@ -134,13 +131,10 @@ Options:
                      windows floating, at the size their clients choose and follow, larger
                      than an output if they ask, rather than tiled. X11 windows still tile.
       --gpu[=NODE]   Draw on a GPU's render node rather than on the processor, through
-                     Mesa's llvmpipe, or its lavapipe with --renderer=vulkan: NODE's,
-                     such as /dev/dri/renderD128 or a link to it in /dev/dri/by-path, or
-                     without NODE the primary GPU, the one the firmware showed the boot on,
-                     else the first. The log names the node drawn on.
-      --renderer=NAME
-                     What draws: gles, the default, or vulkan, Yuna's own renderer, which
-                     is to replace it.
+                     Mesa's lavapipe: NODE's, such as /dev/dri/renderD128 or a link to it
+                     in /dev/dri/by-path, or without NODE the primary GPU, the one the
+                     firmware showed the boot on, else the first. The log names the node
+                     drawn on.
       --animations   Move windows, the view and workspaces on springs, and fade the special
                      workspace, rather than show each change at once, as without it.
       --reduced-motion
@@ -213,8 +207,6 @@ enum Request {
 /// What `--headless` and `mcp` run.
 #[derive(Debug, PartialEq)]
 struct Headless {
-    /// `--renderer`: GLES without it (ADR-0208).
-    renderer: RendererKind,
     /// The processor, or a GPU with `--gpu` (ADR-0201).
     device: Device,
     outputs: Vec<OutputMode>,
@@ -280,7 +272,6 @@ fn read_request(arguments: impl IntoIterator<Item = OsString>) -> Request {
 fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
     let invalid = |reason: String| (Request::Invalid(reason), Logging::default());
     let mut headless = mcp;
-    let mut renderer = None;
     let mut device = Device::Software;
     let mut manual_clock = false;
     let mut animations = false;
@@ -325,19 +316,6 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
                     }
                     Some(node) => Device::Gpu(Some(PathBuf::from(node))),
                 };
-            }
-            Some(flag) if flag.starts_with("--renderer=") => {
-                if renderer.is_some() {
-                    return invalid("--renderer is given twice".to_owned());
-                }
-                renderer = match flag.strip_prefix("--renderer=") {
-                    Some("gles") => Some(RendererKind::Gles),
-                    Some("vulkan") => Some(RendererKind::Vulkan),
-                    _ => return invalid(format!("{flag}: expected gles or vulkan")),
-                };
-            }
-            Some("--renderer") => {
-                return invalid("--renderer needs a name: --renderer=vulkan".to_owned());
             }
             Some("--animations") if !animations && !reduced_motion => animations = true,
             Some("--reduced-motion") if !animations && !reduced_motion => reduced_motion = true,
@@ -389,12 +367,11 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
     }
     if !headless {
         return invalid(
-            "--agent-seat, --floating, --gpu, --renderer, --animations, --reduced-motion, \
-             --output and --rest-audit need --headless"
+            "--agent-seat, --floating, --gpu, --animations, --reduced-motion, --output \
+             and --rest-audit need --headless"
                 .to_owned(),
         );
     }
-    let renderer = renderer.unwrap_or_default();
     if floating && !agent_seat {
         return invalid("--floating needs --headless --agent-seat".to_owned());
     }
@@ -408,7 +385,6 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
         outputs.push(OutputMode::default());
     }
     let headless = Headless {
-        renderer,
         device,
         outputs,
         manual_clock,
@@ -536,7 +512,6 @@ fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
 /// mcp`. Returns it with the seat it serves and the socket's name; reports why it cannot.
 fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString), ExitCode> {
     let config = Config {
-        renderer: headless.renderer,
         device: headless.device.clone(),
         animations: animations_of(&headless),
         outputs: if headless.agent_seat {
@@ -717,7 +692,6 @@ fn start_seat_server(
     let seat_output = headless.outputs.first().copied().unwrap_or_default();
     let config = Config {
         outputs: Vec::new(),
-        renderer: headless.renderer,
         device: headless.device.clone(),
         clock: if headless.manual_clock {
             ClockMode::Manual
@@ -840,7 +814,6 @@ mod tests {
         assert_eq!(
             request(&["--headless"]),
             Request::Headless(Headless {
-                renderer: RendererKind::Gles,
                 device: Device::Software,
                 outputs: vec![mode(3840, 2160, 240.0, 1.5)],
                 manual_clock: false,
@@ -864,7 +837,6 @@ mod tests {
                 "2560x1440@144,1.25",
             ]),
             Request::Headless(Headless {
-                renderer: RendererKind::Gles,
                 device: Device::Gpu(None),
                 outputs: vec![mode(1920, 1080, 60.0, 1.0), mode(2560, 1440, 144.0, 1.25)],
                 manual_clock: false,
@@ -881,7 +853,6 @@ mod tests {
         assert_eq!(
             request(&["--headless", "--agent-seat"]),
             Request::Headless(Headless {
-                renderer: RendererKind::Gles,
                 device: Device::Software,
                 outputs: vec![mode(3840, 2160, 240.0, 1.5)],
                 manual_clock: false,
@@ -907,7 +878,6 @@ mod tests {
         assert_eq!(
             request(&["--headless", "--agent-seat", "--floating"]),
             Request::Headless(Headless {
-                renderer: RendererKind::Gles,
                 device: Device::Software,
                 outputs: vec![mode(3840, 2160, 240.0, 1.5)],
                 manual_clock: false,
@@ -932,7 +902,6 @@ mod tests {
         assert_eq!(
             request(&["mcp"]),
             Request::Mcp(Headless {
-                renderer: RendererKind::Gles,
                 device: Device::Software,
                 outputs: vec![mode(3840, 2160, 240.0, 1.5)],
                 manual_clock: false,
@@ -951,7 +920,6 @@ mod tests {
                 "--gpu"
             ]),
             Request::Mcp(Headless {
-                renderer: RendererKind::Gles,
                 device: Device::Gpu(None),
                 outputs: vec![mode(1920, 1080, 60.0, 1.0)],
                 manual_clock: true,
@@ -1023,7 +991,6 @@ mod tests {
             assert_eq!(
                 request(&["--headless", "--output", text]),
                 Request::Headless(Headless {
-                    renderer: RendererKind::Gles,
                     device: Device::Software,
                     outputs: vec![expected],
                     manual_clock: false,
@@ -1038,7 +1005,6 @@ mod tests {
         assert_eq!(
             request(&["mcp", "--output", "1920x1080@240,1,hdr,vrr=48"]),
             Request::Mcp(Headless {
-                renderer: RendererKind::Gles,
                 device: Device::Software,
                 outputs: vec![vrr_hdr],
                 manual_clock: false,
@@ -1091,7 +1057,6 @@ mod tests {
             (&["mcp", "--animations"], true),
         ] {
             let expected = Headless {
-                renderer: RendererKind::Gles,
                 device: Device::Software,
                 outputs: vec![mode(3840, 2160, 240.0, 1.5)],
                 manual_clock: false,
@@ -1205,44 +1170,6 @@ mod tests {
     }
 
     #[test]
-    fn the_renderer_is_named_once_and_each_takes_a_gpu() {
-        for (arguments, expected) in [
-            (
-                &["--headless", "--renderer=vulkan"][..],
-                RendererKind::Vulkan,
-            ),
-            (
-                &["--headless", "--renderer=gles", "--gpu"],
-                RendererKind::Gles,
-            ),
-            (&["mcp", "--renderer=vulkan"], RendererKind::Vulkan),
-            (
-                &["--headless", "--renderer=vulkan", "--gpu"],
-                RendererKind::Vulkan,
-            ),
-            (
-                &["mcp", "--gpu=/dev/dri/renderD128", "--renderer=vulkan"],
-                RendererKind::Vulkan,
-            ),
-        ] {
-            let (Request::Headless(headless) | Request::Mcp(headless)) = request(arguments) else {
-                panic!("{arguments:?} was refused");
-            };
-            assert_eq!(headless.renderer, expected, "{arguments:?}");
-        }
-        for bad in [
-            &["--renderer=vulkan"][..],
-            &["--headless", "--renderer"],
-            &["--headless", "--renderer", "vulkan"],
-            &["--headless", "--renderer="],
-            &["--headless", "--renderer=opengl"],
-            &["--headless", "--renderer=vulkan", "--renderer=vulkan"],
-        ] {
-            assert!(matches!(request(bad), Request::Invalid(_)), "{bad:?}");
-        }
-    }
-
-    #[test]
     fn gpu_takes_a_render_node_after_an_equals_sign() {
         let node = |path: &str| Device::Gpu(Some(PathBuf::from(path)));
         let Request::Headless(headless) = request(&["--headless", "--gpu=/dev/dri/renderD128"])
@@ -1255,7 +1182,7 @@ mod tests {
             panic!("mcp's --gpu=NODE refused");
         };
         assert_eq!(mcp.device, node(link));
-        // Checked at start, against the nodes EGL lists, not here: Yuna opens no file to parse.
+        // Checked at start, against the nodes Vulkan lists, not here: Yuna opens no file to parse.
         let Request::Headless(headless) = request(&["--headless", "--gpu=renderD128"]) else {
             panic!("a relative node refused while parsing");
         };

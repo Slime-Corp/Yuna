@@ -13,8 +13,8 @@
 //! A Wayland scene is a manual-clock compositor with animations off and one output, on the
 //! owner's seat, with a test client's windows on it.
 //!
-//! The scenes at 1.25 and 1.5 pin how today's GLES path places what does not fall on whole
-//! pixels, so that a new scene or renderer must place it the same way
+//! The scenes at 1.25 and 1.5 pin how Yuna places what does not fall on whole
+//! pixels, so that a change of the scene or of the renderer must place it the same way
 //! ([ADR-0187](../../../../../docs/adr/0187-coordinate-spaces-a-windows-corner-snapped-once-the-scale-in-120ths.md)):
 //!
 //! - [`subsurfaces_side_by_side`]: subsurfaces of 37 × 29 units at odd offsets, two side by side
@@ -177,9 +177,9 @@ impl Scene {
         )
     }
 
-    /// Where today's GLES path draws a surface `at` units from the top-left corner of the
+    /// Where Yuna draws a surface `at` units from the top-left corner of the
     /// window at `window`, and `size` units large, in the output's pixels: x, y, width, height.
-    /// Smithay's surface element puts each edge at the window's corner, a whole pixel, plus its
+    /// Each edge is at the window's corner, a whole pixel, plus its
     /// distance from it × the scale, rounded to the nearest, halves up (ADR-0187).
     fn surface_pixels(
         &self,
@@ -330,7 +330,7 @@ const SUBSURFACE_SIZE: (i32, i32) = (37, 29);
 /// touching it, at (13, 40). Each is drawn as a client following its output's scale draws it: a
 /// buffer of its size × the scale, rounded, and a viewport to its size.
 ///
-/// Today's GLES path puts each edge at the window's corner plus its offset × the scale, rounded
+/// Each edge is at the window's corner plus its offset × the scale, rounded
 /// ([`Scene::surface_pixels`]): two neighbours share the edge between them, with no seam and no
 /// overlap, and a subsurface whose edges do not lie its buffer's size apart is resampled, its
 /// pixels filtered. At 1.25 the window's corner is (20, 20): the first subsurface spans x 36 to
@@ -375,11 +375,11 @@ const SHADOW: (i32, i32, i32, i32) = (13, 7, 11, 9);
 /// A window in the first column whose surface is larger than its window geometry: [`SHADOW`]
 /// around a geometry of the column's size, which starts 13 and 7 units into the surface. It is
 /// drawn as a client following its output's scale draws it, a buffer of its 160 × 164 units ×
-/// the scale and a viewport, which today's path copies pixel for pixel: the margin, in
+/// the scale and a viewport, which Yuna copies pixel for pixel: the margin, in
 /// [`MARGIN`], on every buffer pixel not wholly inside the geometry, the pattern on the others.
 ///
-/// Today's GLES path puts the surface at the column's corner less the geometry's offset rounded
-/// up, then cuts it to the column (`render::window_elements`). At 1.25 the offset is 16.25 by
+/// The surface is at the column's corner less the geometry's offset rounded
+/// up, then cuts it to the column (`scene/picture.rs`). At 1.25 the offset is 16.25 by
 /// 8.75 pixels, rounded up to 17 by 9, and the surface's corner is at (3, 11): the column starts
 /// at the buffer's first column and row wholly inside the geometry, and shows no margin on its
 /// left and top edges; it ends at the buffer's column 187 and row 194, and shows on its right

@@ -55,7 +55,9 @@
 //! The figures go to `docs/measurements.md` with the machine, its
 //! load and the commit.
 //!
-//! Options: `--gpu` draws on the GPU's render node (never in the tests); `--client-vulkan
+//! Options: `--gpu` draws on the GPU's render node (never in the tests), with
+//! `VK_DRIVER_FILES=$YUNA_VULKAN_DRIVERS` before the command: the shell names the processor's driver
+//! alone; `--client-vulkan
 //! <icd.json>` gives `vkcube` that Vulkan driver rather than lavapipe (lavapipe's own file there
 //! still draws on the processor: no pass mark); `--output
 //! WIDTHxHEIGHT@RATE,SCALE`, a fixed rate; `--frames <n>`, each phase's frames;
@@ -289,7 +291,6 @@ impl Driver {
     fn start(options: &Options) -> Result<Driver, String> {
         let compositor = Compositor::new(Config {
             outputs: vec![options.mode],
-            renderer: yuna::RendererKind::Gles,
             device: if options.gpu {
                 Device::Gpu(None)
             } else {

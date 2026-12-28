@@ -90,7 +90,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use client::{Client, Feedback, Kind, Mode, State};
-use renderer::test_renderer;
 use yuna::{ClockMode, Compositor, Config, Counters, Error, OWNER_SEAT, OutputMode};
 use yuna_ipc::{Caller, Command};
 use yuna_types::{OutputId, PixelRect, Tiling, WindowId};
@@ -145,11 +144,10 @@ pub(crate) fn in_its_own_process(story: &str, variables: &[(&str, &str)]) -> boo
     false
 }
 
-/// The configuration the stories start from: the default one, drawn by the tests' renderer, and with GLES
-/// each frame checked against Yuna's scene (ADR-0205).
+/// The configuration the stories start from: the default one, each frame checked
+/// against Yuna's scene (ADR-0205).
 fn checked() -> Config {
     Config {
-        renderer: test_renderer(),
         check_scene: true,
         ..Config::default()
     }
@@ -1088,14 +1086,10 @@ fn a_new_subsurface_enters_its_output_while_the_layout_waits() {
     assert_eq!(client.subsurface(sub).enters, 1);
 }
 
-/// A compositor started on one thread while another thread drops the last one starts. Smithay
-/// shares one EGL display per device among compositors, and terminated it when the last one
-/// went, even while another thread was initialising it again: tests run compositors on several
-/// threads at once. Each thread in turn drops its compositor while the other starts one; a
-/// compositor that fails to start, or a panic in Smithay, which unwraps in that window
-/// (`EGLDisplay::new`), is recorded, so that the other thread is never left waiting. Before the
-/// fix, the race showed in 9 runs of 20 on two cores, as on CI's runners, and in none of 20 on
-/// sixteen.
+/// A compositor starts on one thread while another thread drops the last one: each has its own
+/// Vulkan instance and device, but the loader and the driver are the process's. The two threads swap
+/// their parts at each round; a compositor that fails to start, or panics, is recorded, so that the
+/// other thread is never left waiting.
 #[test]
 fn a_compositor_starts_while_another_thread_drops_the_last_one() {
     let mode = OutputMode::new(64, 64, 60.0, 1.0).expect("a valid mode");
