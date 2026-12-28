@@ -15,20 +15,40 @@ On the high tier's desktop (Ryzen 7 7800X3D), Linux 7.3.9, Mesa 26.3.2, rustc 1.
 
 ### Parity
 
-The parity script's CI tier, the scenarios `idle`, `partial`, `motion` and `input`, 320 runs (seed
-`1798467019380581404`), against `main` before the milestone, `b360ef7`. **Parity holds**: no figure is worse, none
-void. `full`, `scaled`, `many` and the layout's, motion's and latch's operations were compared on the commit before
-the last changes to the pointer's calls, `bc5990e` (908 runs, seed `1798465083486487409`): none was worse.
+The parity script's CI tier, 908 runs (seed `1798471174044876068`), against `main` before the milestone, `b360ef7`.
+**Parity holds**: no figure is worse, none void.
 
 | Scenario | Yuna's own instructions a frame, base → head | Every thread's | `Pss_Anon`, KiB |
 |---|---:|---:|---:|
-| idle | 34,622 → 34,845 (+0.64 %) | +0.59 % | 27,796 → 27,978 |
-| partial | 108,011 → 108,371 (+0.33 %) | +0.19 % | 27,880 → 28,102 |
-| motion | 101,230 → 101,377 (+0.15 %) | −0.09 % | 28,602 → 28,811 |
-| input | 471,995 → 472,609 (+0.13 %) | −0.34 % | 27,834 → 28,005 |
+| idle | 34,630 → 34,861 (+0.67 %) | +0.60 % | 27,801 → 27,888 |
+| partial | 108,050 → 108,369 (+0.30 %) | −0.02 % | 27,884 → 27,747 |
+| full | 162,601 → 162,920 (+0.20 %) | +0.14 % | 27,891 → 27,694 |
+| motion | 101,123 → 101,388 (+0.26 %) | −0.05 % | 28,612 → 28,558 |
+| scaled | 108,070 → 108,417 (+0.32 %) | +0.39 % | 27,884 → 27,778 |
+| many | 110,364 → 110,605 (+0.22 %) | −0.72 % | 28,256 → 28,332 |
+| input | 472,016 → 472,620 (+0.13 %) | −0.95 % | 27,836 → 27,924 |
 
 `input` allocates 910 times a frame, for 918. The first comparison found it worse, +2.58 % and 926 allocations: a
 pointer's call described the pointer twice.
+
+### What a call costs
+
+Release builds, the machine quiet (other programs under 0.3 cores), each figure a median and the longest.
+
+| | median | longest |
+|---|---:|---:|
+| `pointer move` with `watch_ms` 0, through MCP, of 200 | 0.05 ms | 0.16 ms |
+| the same by default, nothing drawn: `QUIET`, of 30 | 100.3 ms | 100.4 ms |
+| a `yuna msg call`, its process included, of 30 | 1.3 ms | 4.1 ms |
+| `yuna --headless --agent-seat`, to the line that gives its socket, of 20 | 33 ms | 35 ms |
+| a seat's first `spawn start`, in a control group, of 10 | 15.1 ms | 19.7 ms |
+| the next ones, of 190 | 1.7 ms | 21.7 ms |
+| the first, without systemd, of 10 | 5.1 ms | 7.9 ms |
+| the next ones, of 190 | 1.5 ms | 11.2 ms |
+
+One connection held to a seat's socket answers 29,000 and 51,000 `pointer move` a second, one after another, in two
+runs. Asked 240 a second for 10 s, as a driver of motion would, it answers 0.13 ms after each is due, in the median of both runs;
+the 99th percentile was 0.6 and 3.0 ms, the longest 3 and 12 ms, the script's own waking included.
 
 ## M2.12c — One seat per Yuna (2026-12-28)
 
