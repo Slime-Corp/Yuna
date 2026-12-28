@@ -9,6 +9,26 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## The field watch's raises (2026-12-28)
+
+The parity script's CI tier, 1,122 runs (seed `1798485465528733201`), on GitHub's runner (AMD EPYC 7763): rustc
+1.100.1 → 1.101.0, Mesa 26.3.2 → 26.3.3. The base is the pinned baseline, `0f65ea4`, older than M2.20 too.
+
+| Scenario | Yuna's own instructions a frame, base → head | Every thread's | `Pss_Anon`, KiB |
+|---|---:|---:|---:|
+| idle | 34,654 → 33,344 (−3.78 %) | −2.27 % | 27,979 → 27,500 |
+| partial | 108,151 → 106,804 (−1.25 %) | −0.25 % | 28,013 → 27,540 |
+| full | 162,740 → 161,208 (−0.94 %) | −0.07 % | 28,011 → 27,516 |
+| motion | 101,273 → 99,631 (−1.62 %) | −0.42 % | 28,767 → 28,091 |
+| scaled | 108,207 → 106,845 (−1.26 %) | −0.90 % | 28,002 → 27,522 |
+| many | 110,373 → 109,111 (−1.14 %) | +0.03 % | 28,412 → 27,920 |
+| input | 473,602 → 452,121 (−4.54 %) | −2.60 % | 28,031 → 27,543 |
+
+No frame allocates more. **Fifteen counts of the scene's latch are worse**, by 0.12 to 0.27 % for 0.10 % allowed: from
+3,494,511 to 3,500,514 instructions for a commit among 1,500 windows. Counted apart on the high tier's desktop, Rust's raise
+alone gives the same figures to the instruction, and those of the crates and nixpkgs change none. The baseline moves
+to the three raises ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)).
+
 ## M2.20 — The agents' tools for scripts (2026-12-28)
 
 On the high tier's desktop (Ryzen 7 7800X3D), Linux 7.3.9, Mesa 26.3.2, rustc 1.100.1, lavapipe.
