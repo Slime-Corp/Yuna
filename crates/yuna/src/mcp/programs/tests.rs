@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 
-use super::folder::{HOMES_FOLDER, PROGRAMS_FOLDER};
+use super::folder::{HOMES_FOLDER, PROGRAMS_FOLDER, random_number};
 use super::homes::{add_home_variables, needs_home};
 use super::*;
 
@@ -633,6 +633,15 @@ fn only_yuna_mcps_folders_are_swept() {
         "yuna-mcp-homes-12",
     ] {
         assert!(!PROGRAMS_FOLDER.names(other), "{other}");
+    }
+}
+
+/// Of 200 numbers of 64 bits drawn at random, about half have fewer than 20 digits.
+#[test]
+fn a_folders_random_number_always_has_20_digits() {
+    for _ in 0..200 {
+        let number = random_number().expect("the kernel's random source");
+        assert_eq!(number.to_string().len(), 20, "{number}");
     }
 }
 

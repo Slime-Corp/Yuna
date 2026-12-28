@@ -67,6 +67,9 @@ pub(super) const HOMES_FOLDER: FolderKind = FolderKind {
     inner: &[],
 };
 
+/// The least number of 20 digits, as many as the largest `u64` has.
+const LEAST_RANDOM: u64 = 10_000_000_000_000_000_000;
+
 /// What holds a `yuna mcp`'s folder while it lives: the folder itself, open and locked, and its
 /// [`LOCK_FILE`], locked. Dropped, both locks go, as they do at any end of the process.
 #[derive(Debug)]
@@ -353,11 +356,13 @@ fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
     .map_err(io::Error::from)
 }
 
-/// A number no other process can foresee, from the kernel's random source.
-fn random_number() -> io::Result<u64> {
+/// A number no other process can foresee, from the kernel's random source, always of 20 digits: a
+/// path that ends with it is then written the same way at each start, so that a start allocates the
+/// same, which the parity script's count of Yuna's allocations rests on.
+pub(super) fn random_number() -> io::Result<u64> {
     let mut bytes = [0; 8];
     yuna_process::fill_random(&mut bytes)?;
-    Ok(u64::from_ne_bytes(bytes))
+    Ok(LEAST_RANDOM + u64::from_ne_bytes(bytes) % (u64::MAX - LEAST_RANDOM))
 }
 
 /// Removes `folder`, the programs' folder, warning when a process under Yuna outlives it. A
