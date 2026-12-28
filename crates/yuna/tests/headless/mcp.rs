@@ -2662,7 +2662,11 @@ fn an_output_past_its_side_or_the_pixels_of_16_4k_outputs_is_refused() {
         json!({"action": "create", "width": side + 1, "height": 1}),
     );
     refused_for(&wide, u64::from(side));
-    assert_eq!(mcp.server.compositor().seats().len(), 1, "a seat was made");
+    assert_eq!(
+        mcp.server.compositor().seats().count(),
+        1,
+        "a seat was made"
+    );
     // At the side's bound: a square of 8,192 pixels, 67,108,864 of them.
     let created = mcp.call(
         "seat",

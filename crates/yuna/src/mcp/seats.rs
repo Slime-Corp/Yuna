@@ -123,7 +123,6 @@ impl Server {
                 let seats: Vec<Value> = self
                     .compositor
                     .seats()
-                    .into_iter()
                     .filter(|&seat| seat != OWNER_SEAT)
                     .map(|seat| self.seat_json(seat))
                     .collect();
@@ -139,11 +138,7 @@ impl Server {
     /// Creates a seat, its output and, with programs, its socket; nothing is left of it when a
     /// step fails.
     fn create_seat(&mut self, mode: OutputMode) -> ToolResult {
-        let has_agent_seat = self
-            .compositor
-            .seats()
-            .iter()
-            .any(|&seat| seat != OWNER_SEAT);
+        let has_agent_seat = self.compositor.seats().any(|seat| seat != OWNER_SEAT);
         if self.compositor.clock_mode() == ClockMode::Manual && has_agent_seat {
             return ToolResult::failed(
                 "a Yuna on a manual clock holds one seat, whose agent steps its clock: close \

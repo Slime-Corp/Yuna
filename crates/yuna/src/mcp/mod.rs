@@ -943,7 +943,7 @@ impl Server {
     /// The agent seat `seat`, while it exists; a failure that says so otherwise.
     fn agent_seat(&self, seat: u64) -> Result<SeatId, ToolResult> {
         let id = SeatId(seat);
-        if id != OWNER_SEAT && self.compositor.seats().contains(&id) {
+        if id != OWNER_SEAT && self.compositor.seats().any(|seat| seat == id) {
             Ok(id)
         } else {
             Err(ToolResult::failed(format!(

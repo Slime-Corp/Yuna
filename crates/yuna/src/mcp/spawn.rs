@@ -61,7 +61,7 @@ impl Server {
         } = &call
         {
             let seat = SeatId(*seat);
-            if seat != OWNER_SEAT && self.compositor.seats().contains(&seat) {
+            if seat != OWNER_SEAT && self.compositor.seats().any(|id| id == seat) {
                 return self.start_accessible(id, revision, seat, call);
             }
         }
@@ -251,7 +251,7 @@ impl Server {
             | SpawnCall::Slow { seat, .. } => *seat,
         };
         let seat = SeatId(seat);
-        if seat == OWNER_SEAT || !self.compositor.seats().contains(&seat) {
+        if seat == OWNER_SEAT || !self.compositor.seats().any(|id| id == seat) {
             return ToolResult::failed(format!(
                 "no seat {}: create one with `seat create`",
                 seat.0

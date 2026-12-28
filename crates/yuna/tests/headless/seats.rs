@@ -668,7 +668,7 @@ fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
         "{events:?}"
     );
 
-    assert_eq!(compositor.seats(), [OWNER_SEAT, b]);
+    assert_eq!(compositor.seats().collect::<Vec<_>>(), [OWNER_SEAT, b]);
     assert_eq!(windows_of(&compositor, a), Vec::new());
     assert_eq!(windows_of(&compositor, b).len(), 1);
     assert!(compositor.outputs().iter().all(|&id| id != output));

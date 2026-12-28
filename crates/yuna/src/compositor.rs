@@ -680,8 +680,8 @@ impl Compositor {
     }
 
     /// Every seat, the owner's first.
-    pub fn seats(&self) -> Vec<SeatId> {
-        self.state.seat_ids()
+    pub fn seats(&self) -> impl Iterator<Item = SeatId> + '_ {
+        self.state.seats.iter().map(|seat| seat.id)
     }
 
     /// Listens on a Wayland socket at `path` for agent seat `seat`: every client that connects
