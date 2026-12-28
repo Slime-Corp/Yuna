@@ -922,10 +922,11 @@ Yuna's code were not traced, but where one is named.
 
 ## Tests and examples
 
-- The program a trace is recorded from, the tests' own binary, once ended by SIGSEGV in its `exit`,
-  after its scenario was done, on a machine under heavy load (2026-12-28, scenario `scale`): an exit
-  handler in a library already unloaded, LLVM's libraries being in the process. Yuna had no part in
-  it, and six runs of the test in a row passed. Kept: seen once.
+- The program a trace is recorded from, the tests' own binary, twice ended by SIGSEGV in its `exit`,
+  after its scenario was done, on a machine under heavy load (2026-12-28, scenarios `scale` and
+  `input`): an exit handler in a library already unloaded, LLVM's libraries being in the process.
+  `yuna` itself was not seen to, and six runs of the test in a row passed each time. Which library
+  leaves its handler is not known. Looked into if it comes a third time, or once in CI.
 - `yuna-bench`'s test `jobs_run_their_batches_at_once` tells that three batches run together by
   their time, under 2 s where one after another takes 3: on a machine whose processor or disk other
   builds fill it takes 3 to 11 s, and `scripts/check.sh` fails, as on 2026-12-24. So did, once, the
