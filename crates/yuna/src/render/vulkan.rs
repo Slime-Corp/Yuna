@@ -19,9 +19,21 @@ use super::{Device, gpu};
 use crate::Error;
 use crate::output::OutputMode;
 
-/// How long a frame may be drawn before it is overdue (`flights.rs`), and how long the manual clock, or
-/// a caller of the library's that reads pixels, waits for one.
-pub(crate) const FRAME_BOUND: Duration = Duration::from_secs(5);
+/// How long a frame given to a GPU may be drawn before it is overdue (`flights.rs`), and how long the
+/// manual clock, or a caller of the library's that reads pixels, waits for one.
+const GPU_FRAME_BOUND: Duration = Duration::from_secs(5);
+
+/// The same on the processor, which never hangs as a GPU may, but is slow: lavapipe compiles each
+/// pipeline as it is first drawn with, which a loaded machine has lasted over 5 s.
+const PROCESSOR_FRAME_BOUND: Duration = Duration::from_secs(60);
+
+/// How long a frame of `renderer`'s may be drawn before it is overdue.
+pub(crate) fn frame_bound(renderer: &Renderer) -> Duration {
+    match renderer.device() {
+        DeviceId::Processor => PROCESSOR_FRAME_BOUND,
+        DeviceId::Gpu { .. } => GPU_FRAME_BOUND,
+    }
+}
 
 /// The format an output is drawn in: 8 bits a colour, blue first in memory.
 const FORMAT: BlendFormat = BlendFormat::Unorm8;

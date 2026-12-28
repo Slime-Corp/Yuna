@@ -12,7 +12,6 @@ use yuna_render::{Frame, FrameWaiter, RenderError};
 
 use crate::Error;
 use crate::flights::MOST_FRAMES_OUT;
-use crate::render::vulkan::FRAME_BOUND;
 use crate::tasks::{Task, TaskThread, spawn};
 
 /// How long the task waits for the GPU before it looks whether it is asked to stop: ten looks a
@@ -62,14 +61,19 @@ impl Shared {
 }
 
 impl FrameWatch {
-    /// Starts the task, which pings `done` each time a frame ends, or is overdue.
-    pub(crate) fn start(waiter: FrameWaiter, done: Ping) -> Result<FrameWatch, Error> {
+    /// Starts the task, which pings `done` each time a frame ends, or is overdue, `bound` after it was
+    /// given.
+    pub(crate) fn start(
+        waiter: FrameWaiter,
+        bound: Duration,
+        done: Ping,
+    ) -> Result<FrameWatch, Error> {
         let shared = Arc::new(Shared {
             asked: Mutex::default(),
             changed: Condvar::new(),
         });
         let task = Arc::clone(&shared);
-        let thread = spawn(Task::GpuWatch, move || watch(&task, &waiter, &done))
+        let thread = spawn(Task::GpuWatch, move || watch(&task, &waiter, bound, &done))
             .map_err(|e| Error::Renderer(format!("no thread to wait for the GPU on: {e}")))?;
         Ok(FrameWatch {
             shared,
@@ -77,8 +81,8 @@ impl FrameWatch {
         })
     }
 
-    /// Has the loop woken once the GPU is done with `frame`, the last given to it, or
-    /// [`FRAME_BOUND`] from now.
+    /// Has the loop woken once the GPU is done with `frame`, the last given to it, or when it is
+    /// overdue.
     pub(crate) fn add(&self, frame: Frame) {
         self.shared.lock().frames.push_back((frame, Instant::now()));
         self.shared.changed.notify_one();
@@ -123,10 +127,10 @@ impl Drop for TellTheEnd<'_> {
 }
 
 /// The task: waits for each frame asked, in turn, and pings `done` after it, and for each overdue.
-fn watch(shared: &Shared, waiter: &FrameWaiter, done: &Ping) {
+fn watch(shared: &Shared, waiter: &FrameWaiter, bound: Duration, done: &Ping) {
     let _end = TellTheEnd { shared, done };
     while let Some(frame) = next(shared) {
-        if !wait(shared, waiter, &frame, done) {
+        if !wait(shared, waiter, (&frame, bound), done) {
             return;
         }
         let now = Instant::now();
@@ -161,7 +165,12 @@ fn next(shared: &Shared) -> Option<Frame> {
 
 /// Waits until the GPU is done with `frame`, or lost; `false` once asked to stop. Meanwhile, pings
 /// `done` for each frame overdue since its last look.
-fn wait(shared: &Shared, waiter: &FrameWaiter, frame: &Frame, done: &Ping) -> bool {
+fn wait(
+    shared: &Shared,
+    waiter: &FrameWaiter,
+    (frame, bound): (&Frame, Duration),
+    done: &Ping,
+) -> bool {
     loop {
         match waiter.wait(frame, SLICE) {
             Ok(()) | Err(RenderError::DeviceLost) => return true,
@@ -170,7 +179,7 @@ fn wait(shared: &Shared, waiter: &FrameWaiter, frame: &Frame, done: &Ping) -> bo
                 if asked.stop {
                     return false;
                 }
-                let is_overdue = |(_, given): &&(Frame, Instant)| given.elapsed() >= FRAME_BOUND;
+                let is_overdue = |(_, given): &&(Frame, Instant)| given.elapsed() >= bound;
                 let overdue = asked.frames.iter().take_while(is_overdue).count();
                 if overdue > asked.told_overdue {
                     asked.told_overdue = overdue;

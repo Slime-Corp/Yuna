@@ -448,7 +448,7 @@ list back, records the frame, copies its captures, holds its feedback until its 
 refresh asked meanwhile. On the manual clock, the loop waits for the frame in the call that drew it.
 
 A frame that lacked a client's pixels has the next one drawn whole. One not done after 5 seconds
-(`FRAME_BOUND`) is *overdue*: its refresh has failed, the next ones arrange and call back but draw nothing,
+on a GPU, 60 on the processor (`frame_bound`), is *overdue*: its refresh has failed, the next ones arrange and call back but draw nothing,
 and the output is drawn again once it is done. After one that failed, the image holds none until
 the next change or an agent's capture. Captures
 read the image back, as with GLES (`SessionRenderer::read_pixels`).

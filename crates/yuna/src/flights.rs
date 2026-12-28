@@ -23,7 +23,7 @@
 //! On the manual clock, a frame is waited for in the call that drew it, so that a test and an agent
 //! see each frame end at the time it was drawn.
 //!
-//! A frame still not done after [`FRAME_BOUND`] is *overdue*: its refresh has failed, and the ones that
+//! A frame still not done after [`frame_bound`] is *overdue*: its refresh has failed, and the ones that
 //! follow arrange the windows, call their clients back and fail to draw, so that a GPU that hangs
 //! holds the picture alone. The GPU keeps what it may still use; once it is done, the output is
 //! drawn again.
@@ -50,7 +50,7 @@ use crate::clock::{ClockMode, Deadline};
 use crate::frame_record::{FrameOutcome, FrameRecord};
 use crate::frames::{Running, TakenFeedback, later};
 use crate::output::{MAX_OUTPUTS, RefreshAt};
-use crate::render::vulkan::FRAME_BOUND;
+use crate::render::vulkan::frame_bound;
 use crate::render::watch::FrameWatch;
 use crate::render::{SessionRenderer, Target};
 use crate::rest::PendingCauses;
@@ -170,7 +170,8 @@ impl State {
     /// Has frames waited for off the loop, which `done` wakes, if the renderer gives any.
     pub(crate) fn watch_frames(&mut self, done: Ping) -> Result<(), Error> {
         if let SessionRenderer::Vulkan(renderer) = &self.renderer {
-            self.frames_out.watch = Some(FrameWatch::start(renderer.waiter(), done)?);
+            let bound = frame_bound(renderer);
+            self.frames_out.watch = Some(FrameWatch::start(renderer.waiter(), bound, done)?);
         }
         Ok(())
     }
@@ -240,7 +241,7 @@ impl State {
             && let SessionRenderer::Vulkan(renderer) = &self.renderer
         {
             // Whether it was done in time is asked below, a wait that failed being no answer.
-            let _ = renderer.wait(&frame, FRAME_BOUND);
+            let _ = renderer.wait(&frame, frame_bound(renderer));
             if renderer.is_done(&frame) != Ok(false) {
                 self.end_flight(index);
                 return;
@@ -268,7 +269,7 @@ impl State {
                 let aside = self.frames_out.aside.iter().map(|(given, _)| given);
                 for given in given.chain(aside) {
                     // One that fails is ended below as the renderer says.
-                    let _ = renderer.wait(&given.frame, FRAME_BOUND);
+                    let _ = renderer.wait(&given.frame, frame_bound(renderer));
                 }
             }
             self.end_frames_done();
@@ -294,9 +295,10 @@ impl State {
             // The task ended with frames in flight, which nothing will tell done.
             let flights = self.outputs.iter().filter_map(|o| o.flight.as_ref());
             for flight in flights.filter(|flight| !flight.is_overdue()) {
-                let _ = renderer.wait(&flight.given.frame, FRAME_BOUND);
+                let _ = renderer.wait(&flight.given.frame, frame_bound(renderer));
             }
         }
+        let bound = frame_bound(renderer);
         // A device lost is done too: it draws nothing more.
         let is_done = |given: &GivenFrame| renderer.is_done(&given.frame) != Ok(false);
         let aside = self
@@ -328,7 +330,7 @@ impl State {
             let flight = self.outputs[index].flight.as_ref();
             if flight
                 .and_then(|flight| flight.refreshed.as_ref())
-                .is_some_and(|refreshed| real.saturating_sub(refreshed.began) >= FRAME_BOUND)
+                .is_some_and(|refreshed| real.saturating_sub(refreshed.began) >= bound)
             {
                 self.flight_overdue(index);
             }
@@ -366,7 +368,7 @@ impl State {
             (&self.renderer, &self.outputs[index].flight)
         {
             let frame = flight.given.frame;
-            let _ = renderer.wait(&frame, FRAME_BOUND);
+            let _ = renderer.wait(&frame, frame_bound(renderer));
             self.end_frames_done();
         }
     }
