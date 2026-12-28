@@ -1539,11 +1539,11 @@ A run of the CI tier:
    to run with where the heap's blocks land. A DHAT run ends Yuna by a signal it does not handle,
    SIGUSR1, so that it frees nothing first: the heap it still holds then, over the frames, is
    its heap's growth, a leak among it, but for Mesa's table of GL fences, which grows once at some
-   runs and not others. A native figure is the mean of 9 runs: whether the loop sleeps before a
+   runs and not others. A native figure is the mean of 36 runs: whether the loop sleeps before a
    frame's end wakes it varies from run to run. Native runs send each message only once Yuna's main
    thread sleeps, and read `rest`'s wakes, the context switches of Yuna's own threads (its main
    thread and those it names `yuna-…`, never Mesa's), and, once Yuna is at rest (`clock now`
-   arms no deadline), its wakes over 2 s of real time and its `Pss`. llvmpipe draws on Yuna's
+   arms no deadline), its wakes over half a second of real time and its `Pss`. llvmpipe draws on Yuna's
    thread (`LP_NUM_THREADS=0`): under valgrind, threads that wait by spinning count what the
    scheduling gives them. LLVM, compiling llvmpipe's shaders at Yuna's start, still counts
    differently from run to run, its hash sets keyed by address, the heap laid out after Yuna's

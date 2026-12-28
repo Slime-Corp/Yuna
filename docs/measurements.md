@@ -47,9 +47,10 @@ average; three pairs were disturbed and replaced. **Parity holds.**
   for the processor time. `spin-draw`, 30 µs a frame, was *worse* on all four figures in 40 pairs: +17.5
   and +20.7 % to draw, some 20 µs of it passing while lavapipe's threads draw; +31 and +33 % of the
   processor.
-- **Context switches a frame** differ by up to 0.45 between two runs of one build, `many`'s; two means
-  of 9 runs, drawn from 10 runs of each scenario, by more than 0.2 once in 500 at most.
-
+- **Context switches a frame** differ by up to 0.45 between two runs of one build, `many`'s; on GitHub's
+  runner, two means of 9 runs by 0.23, `partial`'s. The five scenarios that draw put the standard
+  deviation of a run there at some 0.23. The script takes 36: on four busy cores of the desktop, where
+  it was 0.04 to 0.26, two means were 0.04 apart at most.
 - **The soak**, ten Yunas of each at rest for 10 minutes: no growth, not a KiB between the 21 readings.
   The ten hold 277 MiB of anonymous memory, where GLES's hold 482.
 - **`full-4k` held to its budget**, the longest of the head's 10 runs: 4.7 ms to draw, within 8, and
@@ -111,7 +112,10 @@ off:
 | input, no frame drawn | 654,974 | 670,386 |
 | idle | 49,285 | 50,127 |
 
-A frame costs one context switch more, its end told by a fence.
+A frame costs 0.8 context switches more, 2.8 in place of 2.0, `motion` 1.2: a fence tells its end, which
+wakes the loop when it sleeps by then. `input`, which draws nothing, runs as many instructions in Yuna's
+own code as before; the C library's `malloc` runs some 24,000 more on the heap as Vulkan's start leaves
+it, and the count varies by up to 19,000 between two runs of one build.
 
 ## The timed runs of M2.8d2 to M2.8g, M2.12a and M2.14 (2026-12-27)
 

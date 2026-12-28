@@ -48,8 +48,8 @@ the *processor tier*, the machines that draw without a GPU: CI's, and an agent's
   ([ADR-0142](0142-parity-a-pinned-baseline-figures-in-classes-three-verdicts.md)): against GLES, a
   frame that lost most of its gain would still pass. The owner's go, 2026-12-28.
 - **Where Vulkan varies more, the script measures more, and its thresholds stay.** A frame's context
-  switches are the mean of 9 runs, not one; a small frame's times are judged over 100 to 200 pairs, not
-  10 to 30.
+  switches are the mean of 36 short runs, not one; a small frame's times are judged over 100 to 200
+  pairs, not 10 to 30.
 - **Outside that budget**: a window whose client ignores the output's scale. Each of its pixels is
   resampled, 55 ms of the processor for a whole 4K frame, shared among the processor's threads.
 

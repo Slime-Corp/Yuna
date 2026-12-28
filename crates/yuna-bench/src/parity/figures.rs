@@ -167,10 +167,11 @@ pub struct Finished {
 }
 
 /// How many native runs a measurement of the CI tier takes the mean of. Whether Yuna's loop sleeps
-/// before a frame's end wakes it depends on the moment: a frame's context switches vary by up to
-/// 0.45 between two runs of one build. The means of 9 runs stay within the 0.2 that the thresholds
-/// allow.
-pub const NATIVE_RUNS: u32 = 9;
+/// before a frame's end wakes it depends on the moment, the more so on the four busy cores of CI's
+/// machines: a frame's context switches there have a standard deviation of some 0.23 from run to run
+/// of one build. The difference of two means of 36 runs has one of 0.055, against the 0.2 that the
+/// thresholds allow; that of two means of 9 passed it at the first try.
+pub const NATIVE_RUNS: u32 = 36;
 
 /// How a figure's value comes from the runs.
 #[derive(Debug, Clone, Copy, PartialEq)]

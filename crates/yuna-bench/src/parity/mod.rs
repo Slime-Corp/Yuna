@@ -2051,8 +2051,8 @@ mod tests {
         };
         let options = read(&["--scenario", "partial", "--repeat", "2"]).unwrap();
         let jobs = plan(&options, &[&built, &built], 42);
-        // 2 sides × 2 repeats × 2 scenarios (idle and partial) × 4 runs under valgrind and 9 native.
-        assert_eq!(jobs.len(), 104);
+        // 2 sides × 2 repeats × 2 scenarios (idle and partial) × 4 runs under valgrind and 36 native.
+        assert_eq!(jobs.len(), 320);
         assert_eq!(plan(&options, &[&built, &built], 42), jobs);
         assert_ne!(plan(&options, &[&built, &built], 43), jobs);
         let labels: std::collections::BTreeSet<String> = jobs.iter().map(Job::label).collect();
@@ -2062,7 +2062,7 @@ mod tests {
         // A side that failed to build runs nothing.
         let mut failed = built.clone();
         failed.info.error = Some("cargo failed".to_owned());
-        assert_eq!(plan(&options, &[&failed, &built], 42).len(), 52);
+        assert_eq!(plan(&options, &[&failed, &built], 42).len(), 160);
     }
     #[test]
     fn the_latchs_cases_run_under_callgrind_and_dhat_twice_each() {

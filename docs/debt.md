@@ -958,8 +958,8 @@ Yuna's code were not traced, but where one is named.
 - The parity script's "context switches at rest" is not free of the machine's load, though its
   threshold rests on a spread of 0: on 2026-12-24, beside other builds, 4 runs of 17 read 3 in
   place of 2, the pinned baseline's `idle` among them, and the verdict was "worse". Repeated 7
-  times, 42 runs of 42 read 2, on both sides. The figure is the mean of 9 runs since M2.9, so that
-  5 of them must read 3 for that verdict. Kept: it is measured again before it is believed.
+  times, 42 runs of 42 read 2, on both sides. The figure is the mean of 36 runs since M2.9, so that
+  half of them must read 3 for that verdict. Kept: it is measured again before it is believed.
 
 ## XWayland
 

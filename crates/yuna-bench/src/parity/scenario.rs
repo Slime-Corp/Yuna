@@ -50,8 +50,9 @@ use crate::procfs::{self, Proc};
 /// One refresh at 240 Hz, the rate of every scenario's output, in nanoseconds, rounded up so that
 /// an advance never stops short of a boundary.
 pub const PERIOD_NS: u64 = 4_166_667;
-/// The real time over which a native run counts Yuna's wakes once at rest.
-pub const REST_WINDOW: Duration = Duration::from_secs(2);
+/// The real time over which a native run counts Yuna's wakes once at rest: short, for a figure is the
+/// mean of many such runs ([`super::figures::NATIVE_RUNS`]), 18 s of rest together.
+pub const REST_WINDOW: Duration = Duration::from_millis(500);
 /// llvmpipe's rasterizing threads: none, so that it draws on the thread that asks. valgrind runs
 /// one thread at a time, and a thread that waits for another by spinning counts instructions that
 /// depend on when it is switched out; and Yuna's main thread then never sleeps waiting for them.

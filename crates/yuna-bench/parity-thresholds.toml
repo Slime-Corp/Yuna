@@ -227,15 +227,15 @@ group = "*"
 class = "parity"
 relative = 0
 absolute = 0.2
-basis = "the means of 9 runs, whose range is 0.45 in many, the widest: a frame's end wakes the loop, asleep by then or not; two means of one build are further apart once in 500"
+basis = "the means of 36 runs, whose σ is 0.23 on CI's machines: a frame's end wakes the loop, asleep by then or not; the difference of two means has a σ of 0.055"
 
 [[threshold]]
 figure = "wakes at rest"
 group = "*"
 class = "parity"
 relative = 0
-absolute = 0.05
-basis = "none at rest: a single wake in one of the 9 runs, 0.11, is one too many"
+absolute = 0.02
+basis = "none at rest: a single wake in one of the 36 runs, 0.028, is one too many"
 
 [[threshold]]
 figure = "context switches at rest"
