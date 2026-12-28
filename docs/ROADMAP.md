@@ -1,8 +1,8 @@
 # Roadmap
 
 Yuna's direction: what it is, its quality bar, its decisions, and its stages in order. The current
-work is in [`PLAN.md`](PLAN.md); the decisions and why, in [`adr/`](adr/README.md); the facts behind
-them, in [`survey.md`](survey.md). Update this file when a stage is reshaped, a budget changes or an
+work is in [`PLAN.md`](PLAN.md); the rules in force and why, in [`rules/`](rules/README.md), and in
+[`adr/`](adr/README.md) for the topics without a page yet; the facts behind them, in [`survey.md`](survey.md). Update this file when a stage is reshaped, a budget changes or an
 open decision is taken.
 
 ## 1. Vision
@@ -45,7 +45,7 @@ GPL-3.0-or-later ([ADR-0114](adr/0114-gpl-3-0-or-later-public-the-logo-apart.md)
    ([ADR-0060](adr/0060-development-first-agents-in-their-own-yuna.md)).
 5. **The owner's session is sacred**: an agent never reaches the owner's seat, and a crash brings
    Yuna back within a second, losing only what [ADR-0080](adr/0080-what-survives-a-failure-and-yunas-own-panics.md) says.
-6. **Measured, not claimed**: every budget has its measure, kept in `docs/measurements.md`.
+6. **Measured, not claimed**: every budget has its measure and its latest figure, in [`budgets.md`](budgets.md).
 
 ## 3. Quality bar
 
@@ -83,30 +83,7 @@ On each criterion, the best rival measured is the bar, and Yuna beats it
 
 ### Budgets
 
-A budget set from the rivals is a comparison measured the same day and the figure it gave, checked
-until the rivals are measured again at the next stage's end
-([ADR-0072](adr/0072-budgets-set-against-the-peers-the-same-day.md)). A budget missed is debt
-until it is met.
-
-| Budget | Figure | Measured by |
-|---|---|---|
-| At rest | 0 frames, 0 own wake-ups a second, 0 % of a core | every thread's context switches over 10 s, headless and on the desktop |
-| Motion | at 3840 × 2160, 240 Hz and scale 1.5, scrolling, moving columns, switching workspaces and fading the special workspace miss no more frames than the same output redrawn whole without motion, over 10,000 frames or more ([ADR-0127](adr/0127-motions-budget-no-frame-lost-to-motion.md)) | `examples/motion_time.rs`, headless on the GPU, its still baseline measured in the same run; on a real display, the owner's tour at Stage 2's exit, how it judges its misses still open (ADR-0127) |
-| Input to present | at a fixed rate, no commit presented after the first boundary it could reach, and end to end at the 99th percentile against gamescope and KWin; under VRR or tearing, one frame, 4.17 ms on the high tier ([ADR-0076](adr/0076-input-to-present-read-by-mode.md)) | input given through the compositor, presentation feedback and the frame log read |
-| A frame's cost | in a fullscreen game, CPU and GPU time a frame at most the best peer's at equal work, the same day: 157 µs and 77 µs, Umbriel's, the GPU kept awake ([ADR-0209](adr/0209-the-budgets-of-a-frame-and-memory-on-the-new-high-tier-a-game-measured-with-the-gpu-kept-awake.md)) | the kernel's DRM usage statistics and each thread's CPU time; the renderer's timers for each effect from Stage 6 ([ADR-0030](adr/0030-a-frames-gpu-time-from-the-kernel.md)) |
-| A frame without a GPU | on the processor, at the output's scale: a whole 4K frame drawn in 8 ms, 9 ms of processor; 64 × 64 pixels in 0.1 ms, 0.3 ms of processor ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)) | the parity script's timed tier |
-| Power | below dwl's and mango's, at rest and in motion, on the high tier and the laptop | the GPU's sensor on the desktop; the battery on the laptop |
-| Memory | at rest, each at most the best peer's at equal work, the same day: the process's own 99.7 MiB with 15 windows and 0.0021 MiB a window; its GPU's 132 MiB and 2.06 MiB a window ([ADR-0209](adr/0209-the-budgets-of-a-frame-and-memory-on-the-new-high-tier-a-game-measured-with-the-gpu-kept-awake.md)); the process's growth a window missed, debt | the process's `Pss_Anon` + `Pss_File`, and the kernel's DRM resident memory, at rest with 1, 15 and 150 windows |
-| Start | from launch to the first frame, set from the rivals' at Stage 2 | the log's times |
-| A crash | back within 1 s, no black screen; the windows of applications that reconnect kept; the others that restore their session, or whose command is known, started again in place; every X11 program and game ended ([ADR-0080](adr/0080-what-survives-a-failure-and-yunas-own-panics.md)) | a test that kills Yuna and counts, by kind, what survives and what starts again |
-| VRR flicker | none on the desktop; in games, measured on the owner's monitor | a light sensor on the screen |
-| HDR | the output's luminance and colours as the colour description says, against KWin on the same content | captures of the output buffer in CI; the owner's monitor by eye and by sensor |
-| The laptop | every feature, effects lighter, no missed frame at its refresh rate | the same measures on the laptop |
-| A capture | no frame of a game lost and its direct scanout kept while captured, the capture lowering its own rate rather than cost one; the capture's GPU time | presentation feedback with and without a capture running |
-| Colour accuracy | set from KWin's at Stage 5 | captures of the output buffer against the colours asked; the owner's monitors by eye, by probe once the owner has one |
-| A tablet | set from KWin's, once a tablet is at hand | input to present of the pen; pressure and tilt passed on |
-| `yuna mcp` | its seat's first frame within 100 ms of its start on the GPU, 150 ms on lavapipe, its `seat create` answered within 100 ms; at rest, one seat at 1080p and no program, its own memory at most 102.5 MiB on the GPU and 125 MiB on lavapipe, of which anonymous at most 25 and 45 MiB, its GPU's 30 MiB; at the default 4K output, anonymous at most 25 and 70 MiB, its GPU's 55 MiB; ten together grow nothing in 5 minutes ([ADR-0100](adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)) | `examples/instances.rs`: the log's times; `Pss_Anon` + `Pss_File` with no other process on its Mesa, `Pss_Anon`; the kernel's DRM resident memory |
-| An agent's output | on a GPU, full rate while its programs draw; without one, the frame's budget above; nothing at rest; no input of an agent reaching the owner's seat | presentation feedback; a test that tries |
+Each budget, how it is measured and its latest figure: [`budgets.md`](budgets.md). The owner decides them.
 
 ### Architecture and stability scenarios
 

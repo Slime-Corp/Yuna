@@ -90,6 +90,7 @@ run and test Yuna; `yuna-render` also needs glslang to build, and its tests what
 ## Commands
 
 ```sh
+nix develop -c scripts/check.sh --fast    # before each commit: a minute, and it says what it skipped
 nix develop -c scripts/check.sh           # every check; what CI runs
 nix develop -c cargo run -- --help        # Yuna's options
 nix develop -c cargo run -- --headless --output 1920x1080@60,1   # Yuna without a screen
@@ -376,13 +377,17 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
    and every yanked crate, on any dependency, direct or not; the sources of the dependencies. It
    reads the advisory database from the network;
 9. `links`, between the tracked Markdown files, offline, anchors included;
-10. `lengths`, of `AGENTS.md` and `docs/PLAN.md` (1,500 words at most each), read at every
+10. `lengths`, of `AGENTS.md` (120 lines, 1,500 words) and `docs/PLAN.md` (1,500 words), read at every
     session;
-11. `indexes`: the ADRs' index written from the ADRs, the changelog's fragments' form, and the
+11. `indexes`: the ADRs those of their index and no more, the changelog's fragments' form, and the
     pages of rules': a page names only files and names that exist (`scripts/rules.py`, which also
     lists the pages that concern the files given to it);
 12. `script-tests`: the tests of those scripts and of the crate map's, and of the path filters of
     SlimeEngine's and Opium's jobs.
+
+`scripts/check.sh --fast` runs the documents' steps, `rules` and `format`, then clippy over the workspace alone and the
+crates' unit tests (`cargo test --lib --bins`), without the tests of `crates/*/tests`. It ends by naming what it left out.
+It is for the work under way, never enough for a push to `main` ([the rule](docs/rules/checks.md)).
 
 `scripts/test-check.sh` proves that each step stops what it guards against
 ([ADR-0126](docs/adr/0126-yuna-and-the-owners-other-projects.md)): it clones the last
@@ -391,8 +396,9 @@ warning, one in the canaries' code, an `unsafe` block without its comment, a wro
 in the crate map, `unsafe` or a `static` it does not list, a `thread_local!`, a thread started
 outside `tasks::spawn`, a failing test, a
 contract or a protocol changed without its file, a broken link, a licence refused, `AGENTS.md` too
-long, an ADR off the index, a fragment misnamed, SlimeEngine's or Opium's job leaving out the
-drawing path), and expects the step that guards against it to fail, for that reason. Run it after
+long, an ADR added, a fragment misnamed, SlimeEngine's or Opium's job leaving out the
+drawing path), and expects the step that guards against it to fail, for that reason; then does the same with the fast
+checks, and that they name what they leave out. Run it after
 changing `check.sh` or a check, and before a release; it takes about as long as `check.sh` twice,
 building in `target/test-check`.
 
@@ -468,7 +474,7 @@ holds the change, with the classes and thresholds it needs; the move is a later 
 adds a `[[move]]` at the end of
 [`crates/yuna-bench/parity-baseline.toml`](crates/yuna-bench/parity-baseline.toml) and sets its
 `commit` to the new baseline, naming the figures moved as the report names them (or a kind of
-figure alone, for every scenario), why, and the ADR or the owner's go that allows it. Push the
+figure alone, for every scenario), why, and the decision or the owner's go that allows it. Push the
 change and its move together: the change alone is judged against the old baseline. Open them first
 as a pull request, whose run checks the move on CI's runner; once green, push the same commits to
 `main`: no later push can correct a move that failed there. Nothing else
@@ -606,8 +612,8 @@ nix develop .#wlcs -c cargo run -p yuna-bench -- wlcs record --merge runner.json
 The desktop's run, at twice its processors, provokes the races a quiet machine hides. A test whose
 outcome varies is written `flaky`, a debt item each ([debt](docs/debt.md#wlcs)). A crash, a hang
 or a fault of the module writes nothing: fix it first. A test that moves from `pass` to anything
-else is a loss of parity: its commit cites the owner's go or an ADR, as a move of the parity
-baseline does.
+else is a loss of parity: its commit cites the owner's go or a decision, as a move of the
+parity baseline does.
 
 ## Continuous integration
 
@@ -619,7 +625,7 @@ baseline, with the whole history checked out.
 [`.github/workflows/wlcs-record.yml`](.github/workflows/wlcs-record.yml) records WLCS's outcomes
 on GitHub's runner, on demand and on a pull request that changes the module. A change of Markdown files alone skips them:
 [`.github/workflows/docs.yml`](.github/workflows/docs.yml) runs `scripts/check.sh docs`: their
-links, the length of those read at every session, the ADRs' index, the changelog's fragments and
+links, the length of those read at every session, the pages of rules, the changelog's fragments and
 the tests of the scripts that check them, with lychee, git and python3 alone, in a minute or two. `scripts/check.sh docs` runs the same locally.
 [`.github/workflows/slimeengine.yml`](.github/workflows/slimeengine.yml) runs SlimeEngine's
 `window`, `editor` and `interface` examples in Yuna every Thursday, on demand, and on a push that
@@ -648,7 +654,7 @@ GitHub's cache, keyed on `flake.lock`, the toolchain and the script.
 ## Dependencies
 
 A new dependency is asked of the owner first, with its reason, an alternative weighed and its
-licence. Why each crate is there, and which of its features, is the comment beside it in the
+licence, which must be compatible with GPL-3.0-or-later. Why each crate is there, and which of its features, is the comment beside it in the
 manifests, the root `Cargo.toml`'s `[workspace.dependencies]` and each crate's own: their one
 home. The owner's decisions:
 
@@ -756,18 +762,61 @@ answer it does not wait for yet, or `traces/normalise.rs` needs a table entry, c
 XML, for the value that changes. During Stage 2a a step that fails either is reverted, not
 rewritten.
 
+## The code
+
+- It reads plainly to someone who has never seen it: names that say what things are, one job for each function, the
+  obvious solution over the clever one. Comments say why, not what. No commented-out code.
+- An abstraction needs a concrete benefit: reuse, isolating an unstable dependency, protecting an invariant, or a test
+  boundary. No extension point for what may come.
+- Search for an existing helper before writing one: one way to do a thing. Nothing of the standard library is written
+  again without a measurement.
+- Dead code and unused parameters are deleted.
+- Every `unsafe` block says why it is sound, in a `// SAFETY:` comment.
+- A bug is fixed at its cause, with the test that failed first; then the same bug is looked for elsewhere.
+- Edge cases are thought through and tested: empty, huge, malformed, concurrent, interrupted.
+- The user's data is never lost: versioned formats, atomic writes, a backup before a destructive step.
+- niri's and jay's code is read as a reference, never copied, and jay's is GPL-3.0-only
+  ([ADR-0113](docs/adr/0113-our-own-code-niri-jay-and-smithay-as-references.md)).
+- A check is never weakened to make it pass: no skipped test, no raised budget, no silenced lint, without the owner's
+  go.
+
+## The documents
+
+Documentation is part of every change: anyone must be able to understand Yuna from the repository alone.
+
+- Everything in the repository is in English.
+- It is written for a newcomer: plain words, short sentences, the essential first, as short as complete. A term that
+  Yuna coins is explained where it is used.
+- It describes the code as it is now, its limits and its debt stated plainly. Wrong documentation is worse than none: a
+  change that leaves a document wrong is not finished.
+- It never refers to a conversation that the reader cannot see.
+- Each fact has one home, and the other documents link to it:
+  - the code's documentation: contracts, limits, figures;
+  - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): flows across parts;
+  - [`docs/rules/`](docs/rules/README.md): what holds today on a topic, and what was refused. For a topic without a page,
+    the [older records](docs/adr/README.md) that its table names;
+  - [`docs/ROADMAP.md`](docs/ROADMAP.md): the direction, the stages, the quality bar;
+  - [`docs/PLAN.md`](docs/PLAN.md) and [`docs/plan/`](docs/plan/README.md): what is being done, and what comes next;
+  - [`docs/debt.md`](docs/debt.md): what is known to fall short;
+  - [`docs/budgets.md`](docs/budgets.md): the budgets, each with its latest figure;
+    [`docs/measurements.md`](docs/measurements.md): the runs behind them;
+  - [`docs/survey.md`](docs/survey.md): facts of the field, with their sources and dates;
+  - [`changelog.d/`](changelog.d/README.md): a fragment for each change that users see, gathered into `CHANGELOG.md` at a
+    release.
+
 ## From outside the project
 
 ([ADR-0085](docs/adr/0085-outside-contributions-issues-now-pull-requests-from-0-1.md))
 
 - **Issues** are welcome now: bugs, with the steps and the test data that show them; protocols an
   application needs; ideas.
-- **Pull requests** are taken from 0.1 on. Open an issue first for a change that touches an ADR,
-  a [contract](#contracts) or a dependency.
+- **Pull requests** are taken from 0.1 on. Open an issue first for a change that touches a decision (a
+  [page of rules](docs/rules/README.md), or an [older record](docs/adr/README.md) that still rules), a
+  [contract](#contracts) or a dependency.
 - A pull request passes `scripts/check.sh` and meets the definition of done in
   [`AGENTS.md`](AGENTS.md#definition-of-done): its tests and its documents come with it.
 - A reviewing agent prepares the review; the owner decides.
-- An ADR you propose is numbered `NNNN`; it takes its number when merged.
+- A decision you propose is written on its topic's page of rules, with what you refused and why.
 - Pull requests are squashed. The commit's message is written as the repository's are, and holds
   no AI attribution; you stay its author.
 - While Stage 2a replaces the core ([ROADMAP](docs/ROADMAP.md)), the code it is replacing takes
@@ -779,6 +828,10 @@ rewritten.
 
 1. Pick the current milestone in [`docs/PLAN.md`](docs/PLAN.md).
 2. Make the change, with its tests and its documentation.
-3. Run `scripts/check.sh`; measure what the milestone touches.
+3. Run `scripts/check.sh --fast` before each commit, and `scripts/check.sh` before you push the whole, with [the parity
+   script](#the-parity-script) for a step of Stage 2a; measure what the milestone touches. A few tests time Yuna on the
+   wall clock, and fail on a loaded machine: look for the test's name in [`docs/debt.md`](docs/debt.md), and if it is
+   there, run it again alone, once the machine is quiet. It must pass there. Its bound is never widened for it.
 4. A change to a [contract](#contracts) adds its changelog fragment.
-5. Commit one logical change at a time, in English, the subject in the imperative.
+5. Commit one logical change at a time, in English, the subject in the imperative. Each commit passes the fast checks,
+   and what you push passes them all.

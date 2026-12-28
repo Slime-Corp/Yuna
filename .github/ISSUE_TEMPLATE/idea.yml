@@ -5,8 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Yuna's direction is in docs/ROADMAP.md and its decisions in docs/adr/. An idea that changes
-        a decision says which ADR, and what would make it worth changing.
+        Yuna's direction is in docs/ROADMAP.md and its decisions in docs/rules/, and in docs/adr/ for
+        the older ones. An idea that changes a decision says which, and what would make it worth
+        changing.
   - type: textarea
     id: idea
     attributes:
@@ -17,5 +18,5 @@ body:
   - type: input
     id: adr
     attributes:
-      label: ADR it touches
-      description: Its number, if any.
+      label: Decision it touches
+      description: Its page, or its ADR's number, if any.

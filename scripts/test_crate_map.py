@@ -306,7 +306,7 @@ class UnsafeCodeCounts(CrateMapTest):
 
     def test_more_than_its_entry(self):
         self.unsafe.append([("crates/yuna/src/fatal.rs", 300, 310)])
-        self.assertFound("crates/yuna/src/fatal.rs holds 3 `unsafe`, its entry 2: a module's `unsafe` grows only by an ADR")
+        self.assertFound("crates/yuna/src/fatal.rs holds 3 `unsafe`, its entry 2: a module's `unsafe` grows only by a page of docs/rules/")
 
     def test_fewer_than_its_entry(self):
         self.unsafe.remove([("crates/yuna/src/fatal.rs", 260, 280)])

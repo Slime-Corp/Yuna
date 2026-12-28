@@ -10,9 +10,9 @@ tests drive it.
 
 ## State
 
-Stage 1, the headless core, is done and released as 0.1 ([ROADMAP](docs/ROADMAP.md),
-[history](docs/history.md)); Stage 2, the desktop, has its design and starts with Yuna's own
-base, headless ([PLAN](docs/PLAN.md)).
+Stage 1, the headless core, is done and released as 0.1 ([CHANGELOG](CHANGELOG.md)); Stage 2, the
+desktop, starts with Yuna's own base, headless, in progress ([ROADMAP](docs/ROADMAP.md),
+[PLAN](docs/PLAN.md)).
 Yuna runs without a screen: virtual outputs drawn offscreen, windows placed by its layout model,
 frames that follow damage, animations, emulated VRR and HDR outputs, and X11 programs through
 Xwayland. Real applications (Alacritty, GTK 4, Qt 6, Vulkan, mpv, Wine) run in it in CI, and it
@@ -89,8 +89,8 @@ What lives without Yuna has a repository of its own:
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): what Yuna is, its quality bar and its stages.
 - [`docs/PLAN.md`](docs/PLAN.md): the work in progress.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the code is organised.
-- [`docs/rules/`](docs/rules): what holds today, a page for each topic.
-- [`docs/adr/`](docs/adr/README.md): the older decisions and why.
+- [`docs/rules/`](docs/rules/README.md): the rules in force, a page for each topic.
+- [`docs/adr/`](docs/adr/README.md): the older decisions, which still rule the topics without a page.
 - [`docs/survey.md`](docs/survey.md): the facts of the field behind them, with sources.
 - [`AGENTS.md`](AGENTS.md): the rules for agents working here.
 

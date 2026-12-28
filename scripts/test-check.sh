@@ -31,6 +31,11 @@ if [ -z "$known" ] || [ "$known" != "$listed" ]; then
     failures+=("a step outside check.sh's lists")
 fi
 
+# One step of check.sh, or its fast checks for `--fast`.
+run_check() {
+    if [ "$1" = --fast ]; then scripts/check.sh --fast; else scripts/check.sh only "$1"; fi
+}
+
 # expect_stopped <step> <what is broken> <a pattern its failure prints> <command that breaks the
 # clone>: the step must fail, and for this reason, its output holding the pattern (grep -E), so
 # that a step failing for another, a network down for instance, is not taken for a stop.
@@ -39,7 +44,7 @@ expect_stopped() {
     if ! (cd "$scratch" && eval "$breaking"); then
         echo "NOT BROKEN: the command that breaks the clone for $what failed"
         failures+=("$what (not broken)")
-    elif (cd "$scratch" && scripts/check.sh only "$step") >"$work/log" 2>&1; then
+    elif (cd "$scratch" && run_check "$step") >"$work/log" 2>&1; then
         echo "NOT STOPPED: $what passes the step $step"
         failures+=("$what ($step)")
     elif ! grep -Eq -- "$reason" "$work/log"; then
@@ -158,8 +163,13 @@ expect_stopped links "a broken link between Markdown files" "nowhere.md" \
     "printf '\n[Nowhere](docs/nowhere.md)\n' >> README.md"
 expect_stopped lengths "AGENTS.md past its length" "too long" \
     "printf 'word %.0s' \$(seq 2000) >> AGENTS.md"
-expect_stopped indexes "an ADR missing from the index" "index is not the one the ADRs give" \
+expect_stopped lengths "AGENTS.md past its lines" "too long" \
+    "printf 'word\n%.0s' \$(seq 120) >> AGENTS.md"
+expect_stopped indexes "an ADR added" "no ADR is added any more" \
     "printf '# 9999. A decision\n\n- Status: Accepted\n- Date: 2026-11-17\n' > docs/adr/9999-a-decision.md"
+expect_stopped indexes "an ADR added under a number already taken, and to the index" "no ADR is added any more" \
+    "printf '# 0237. A decision\n' > docs/adr/0237-a-decision.md
+    printf '| [0237](0237-a-decision.md) | A decision | Accepted |\n' >> docs/adr/README.md"
 expect_stopped indexes "a changelog fragment badly named" "something.md" \
     "printf -- '- Something.\n' > changelog.d/something.md"
 # The name is made here: written whole in this file, it would exist.
@@ -169,6 +179,29 @@ expect_stopped script-tests "SlimeEngine's job leaving out the drawing path" "fi
     "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna/src/render.rs\"|' .github/workflows/slimeengine.yml"
 expect_stopped script-tests "Opium's job leaving out the drawing path" "files the job needs" \
     "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna/src/render.rs\"|' .github/workflows/opium.yml"
+
+# The fast checks run what they say, and name every step that they leave out, whole or in part. The
+# code that breaks the clone is formatted, or they would stop at the format before the check meant.
+expect_stopped --fast "a document too long, with the fast checks" "too long" \
+    "printf 'word\n%.0s' \$(seq 120) >> AGENTS.md"
+expect_stopped --fast "code not formatted, with the fast checks" "Diff in" \
+    "printf 'fn  badly_formatted( ){}\n' >> crates/yuna-layout/src/lib.rs"
+expect_stopped --fast "a warning, with the fast checks" "unused variable" \
+    "printf '\n/// Unused.\npub fn warns() {\n    let unused = 1;\n}\n' >> crates/yuna-layout/src/lib.rs"
+expect_stopped --fast "a unit test that fails, with the fast checks" "panicked.*broken|broken.*FAILED|fails \\.\\.\\. FAILED" \
+    "printf '\n#[cfg(test)]\nmod broken {\n    #[test]\n    fn fails() {\n        panic!(\"broken\")\n    }\n}\n' >> crates/yuna-layout/src/lib.rs"
+if ! (cd "$scratch" && scripts/check.sh --fast) >"$work/log" 2>&1; then
+    echo "NOT PASSED: the fast checks fail on the clone as it is:"
+    tail -n 20 "$work/log"
+    failures+=("the fast checks (on the clone as it is)")
+fi
+for name in $(sed -n 's/^CODE_STEPS=(\(.*\))$/\1/p' "$root/scripts/check.sh"); do
+    if ! grep -q "^FAST_CODE_STEPS=(.*\b$name\b.*)" "$root/scripts/check.sh" &&
+        ! grep -Eq "^(Not run|Run in part): .*\b$name\b" "$work/log"; then
+        echo "NOT SAID: the fast checks leave out the step $name without saying so"
+        failures+=("$name (left out by the fast checks, unsaid)")
+    fi
+done
 
 if [ ${#failures[@]} -gt 0 ]; then
     printf '\nChecks that stopped nothing:\n'

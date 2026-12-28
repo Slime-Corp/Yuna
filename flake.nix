@@ -75,7 +75,7 @@
           pkgs.cargo-deny
           # Links between the Markdown files.
           pkgs.lychee
-          # Writes the ADRs' index and checks the changelog's fragments (scripts/).
+          # Checks the pages of rules and the changelog's fragments (scripts/).
           pkgs.python3
           # Lists the Markdown files the link check reads.
           pkgs.git

@@ -56,15 +56,16 @@ with the side it no longer needs. The parity script keeps what guards a budget i
 
 They take the shape of the owner's other projects, step by step:
 
-- **Pages of rules**, `docs/rules/<topic>.md`: what holds today, in the present, each rule naming the check that
-  holds it. The milestone that touches a topic writes its page. The first is [the agents' tools](../rules/agents-tools.md);
-  the core comes next. `scripts/rules.py <path>` lists the pages that concern a file.
-- **No new ADR.** Those there stay as they are, an archive. A decision is written on its
-  topic's page, with what was refused.
+- **Pages of rules**: [`docs/rules/`](../rules/README.md) says what one is and lists them. The milestone that touches a
+  topic writes its page, and takes its row out of the [table of the ADRs that still rule](../adr/README.md#topics-without-a-page).
+  The core comes next.
+- **No new ADR.** Those there stay as they are, an archive. A decision is written on its topic's page, with what was
+  refused.
 - **`ARCHITECTURE.md`** comes down to some 3,000 words, a crate at a time, as each crate is made.
-- **`debt.md`** is sorted: paid, tied to a milestone, or dropped.
-- **The budgets** go to a file of their own, each with its latest figure; `measurements.md` keeps its calibrations.
-  Git keeps the rest.
+- **`debt.md`**, read on 2026-12-28: every item says, itself or by its section, what pays it or why it is kept. The milestone that pays one removes it.
+- **The budgets** are in [`budgets.md`](../budgets.md), each with its latest figure. `measurements.md` comes down to its
+  calibrations and to what the code cites at Stage 2a's exit, when the rivals and the timed runs are measured again: until
+  then the milestones compare with it. Git keeps the rest.
 - An ADR's link to a heading that leaves names a commit first, so that none breaks.
 
 Refused: everything written again at once, since the milestones to come change the core; and nothing changed.

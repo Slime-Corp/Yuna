@@ -18,9 +18,9 @@ It fails, each problem naming the crate, the file or the entry and what to do, w
 - a file names `unsafe_code` in an attribute other than an `expect` (an `allow`, a `warn`), the
   `forbid` at a pure crate's root apart; holds an `expect` of it without its entry; holds
   `unsafe` code without its own `expect`; or an entry's file holds none;
-- a file holds another count of `unsafe` than its entry gives: more needs an ADR first, fewer
+- a file holds another count of `unsafe` than its entry gives: more needs a page of rules that names it, fewer
   lowers the entry, so that the list stays exact (review, not the script, keeps it shrinking: an
-  entry added needs an ADR); or an entry names a file in
+  entry added needs its page); or an entry names a file in
   the `src/` of a crate not allowed `unsafe` code there;
 - a pure crate's root (levels 0 and 1) lacks `#![forbid(unsafe_code)]` among its file's own
   attributes: one inside an inline module covers that module alone;
@@ -722,8 +722,8 @@ def unsafe_attribute_problems(crate_map, crates, codes):
                 if path not in crate_map.unsafe_code:
                     problems.append(
                         f"{path}:{line} expects `unsafe_code`, but {MAP_FILE} has no entry for it: "
-                        "list it under [unsafe-code] with its count (in `yuna`, once an "
-                        "ADR names it, ADR-0151), or remove the `expect`"
+                        "list it under [unsafe-code] with its count (in `yuna`, once a "
+                        "page of docs/rules/ names it, ADR-0151), or remove the `expect`"
                     )
             elif not (name == "forbid" and of_file and path in pure_roots):
                 problems.append(
@@ -747,8 +747,8 @@ def unsafe_count_problems(crate_map, crates, codes, counts):
         if path not in crate_map.unsafe_code:
             problems.append(
                 f"{path} holds {found} `unsafe` without an entry under [unsafe-code] in {MAP_FILE}: "
-                "remove the code, or list the module with its count (in `yuna`, once an "
-                "ADR names it, ADR-0151)"
+                "remove the code, or list the module with its count (in `yuna`, once a "
+                "page of docs/rules/ names it, ADR-0151)"
             )
         if not expects_unsafe_code(codes.get(path, "")):
             problems.append(
@@ -772,7 +772,7 @@ def unsafe_count_problems(crate_map, crates, codes, counts):
         elif found > count:
             problems.append(
                 f"{path} holds {found} `unsafe`, its entry {count}: a module's `unsafe` grows only by "
-                "an ADR that names it (ADR-0151); then raise its count"
+                "a page of docs/rules/ that names it (ADR-0151); then raise its count"
             )
         elif found < count:
             problems.append(
@@ -804,7 +804,7 @@ def global_problems(crate_map, crates, codes):
                 problems.append(
                     f"{path}:{line}: `{declared}` is a global {MAP_FILE} does not list: pass the state "
                     f'down instead; a global of one of ADR-0151\'s kinds is listed under [globals."{path}"], '
-                    "in `yuna` once an ADR names it"
+                    "in `yuna` once a page of docs/rules/ names it"
                 )
     for path, name in sorted(crate_map.globals - found):
         problems.append(

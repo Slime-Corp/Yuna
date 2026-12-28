@@ -26,6 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MOST_WORDS = 1000
+NO_PAGE = "no page concerns them: docs/adr/README.md, *Topics without a page*, names the ADRs that may still rule them"
 CODE = re.compile(r"`([^`\n]+)`")
 # A name that only code gives: `Surface::has_room`, `MAX_WAITS`, `has_room()`, `DrawList`.
 NAME = re.compile(r"^(?:\w+(?:::|\.))*(\w+)(?:\(\))?$")
@@ -147,7 +148,7 @@ def main():
             if not (ROOT / path).exists():
                 print(f"{written}: no such file yet", file=sys.stderr)
             asked.append(path)
-        print("\n".join(concerning(ROOT, asked)) or "no page concerns them")
+        print("\n".join(concerning(ROOT, asked)) or NO_PAGE)
         return
     files = tracked(ROOT)
     words = words_of(ROOT, files)

@@ -12,6 +12,10 @@
 # scripts/test-check.sh uses to prove that each stops what it guards against, and
 # `scripts/check.sh except <step>...` runs the others: CI runs `wlcs` in a job of
 # its own, beside the rest.
+#
+# `scripts/check.sh --fast` runs, before each commit, what takes about a minute, and ends by naming
+# what it left out: it is never enough to push to `main` nor to say that the work is done
+# (docs/rules/checks.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -71,11 +75,15 @@ check_format() {
     cargo fmt --manifest-path fuzz/Cargo.toml --check
 }
 
+lint_workspace() {
+    step "Lints, warnings as errors"
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+}
+
 # Twice: the second with the parity script's canaries, code that only their feature compiles
 # (ADR-0142's controls), so that it is linted too.
 check_lints() {
-    step "Lints, warnings as errors"
-    cargo clippy --workspace --all-targets --locked -- -D warnings
+    lint_workspace
     cargo clippy --workspace --all-targets --locked \
         --features yuna/parity-canary,yuna-layout/parity-canary,yuna-motion/parity-canary \
         -- -D warnings
@@ -100,6 +108,13 @@ check_map() {
 check_tests() {
     step "Build and tests"
     cargo test --workspace --locked
+}
+
+# The tests inside the crates' own sources, for `--fast`: those that start Yuna, its clients or real
+# applications are in `crates/*/tests`, and take minutes.
+test_units() {
+    step "The crates' unit tests"
+    cargo test --workspace --lib --bins --locked
 }
 
 # WLCS's tests that crates/yuna-wlcs/expected.txt expects to pass, against the module built here
@@ -138,15 +153,16 @@ check_links() {
 }
 
 # Every agent reads these files at each session's start, so their length is paid every time. The
-# limits are the owner's project method's: AGENTS.md and the PLAN under 1,500 words each.
+# limits are the owner's project method's.
 check_lengths() {
     step "Lengths of the files read at every session"
-    local too_long=0 file_and_limit file limit words
-    for file_and_limit in "AGENTS.md 1500" "docs/PLAN.md 1500"; do
-        read -r file limit <<<"$file_and_limit"
+    local too_long=0 limits file most_lines most_words lines words
+    for limits in "AGENTS.md 120 1500" "docs/PLAN.md - 1500"; do
+        read -r file most_lines most_words <<<"$limits"
+        lines=$(wc -l <"$file")
         words=$(wc -w <"$file")
-        echo "$file: $words words, limit $limit"
-        if [ "$words" -gt "$limit" ]; then
+        echo "$file: $lines lines, limit $most_lines; $words words, limit $most_words"
+        if [ "$words" -gt "$most_words" ] || { [ "$most_lines" != - ] && [ "$lines" -gt "$most_lines" ]; }; then
             echo "$file is too long: move what is not a rule or a status to its home"
             too_long=1
         fi
@@ -154,14 +170,23 @@ check_lengths() {
     [ "$too_long" -eq 0 ]
 }
 
-# The ADRs' index is written from the ADRs, each changelog fragment has its form
-# (docs/adr/README.md, changelog.d/README.md), and each page of rules its own, naming only what
-# exists. The scripts and their tests run with python3, on
+# The ADRs are those of their index, no more: a decision goes on its topic's page of rules
+# (docs/rules/README.md). Each changelog fragment has its form (changelog.d/README.md), and each page
+# of rules its own, naming only what exists. The scripts and their tests run with python3, on
 # its standard library alone, isolated from the environment (-I) and writing no bytecode into the
 # tree (-B).
+ADRS=237
 check_indexes() {
-    step "ADRs' index, changelog fragments and pages of rules"
-    python3 -I scripts/adr-index.py
+    step "ADRs, changelog fragments and pages of rules"
+    local indexed held
+    indexed=$(sed -n 's/^| \[[0-9]\{4\}\](\([^)]*\)) |.*/\1/p' docs/adr/README.md | sort)
+    held=$(find docs/adr -mindepth 1 ! -name README.md -printf '%P\n' | sort)
+    if [ "$held" != "$indexed" ] || [ "$(wc -l <<<"$indexed")" -ne "$ADRS" ]; then
+        echo "docs/adr holds other files than the $ADRS ADRs of its index: no ADR is added any more; write the decision"
+        echo "on its topic's page, docs/rules/"
+        diff <(echo "$indexed") <(echo "$held") || true
+        return 1
+    fi
     python3 -I scripts/changelog.py
     python3 -I scripts/rules.py
 }
@@ -174,8 +199,29 @@ check_script_tests() {
     python3 -I -B -m unittest discover --start-directory scripts --pattern 'test_*.py'
 }
 
+# The documents' steps, then the code's: some whole, the lints and the tests in part, the others not at
+# all, which its last lines say.
+fast_checks() {
+    local name not_run=()
+    for name in "${DOCUMENT_STEPS[@]}" "${FAST_CODE_STEPS[@]}"; do run_step "$name"; done
+    lint_workspace
+    test_units
+    for name in "${CODE_STEPS[@]}"; do
+        case " ${FAST_CODE_STEPS[*]} lints tests " in
+        *" $name "*) ;;
+        *) not_run+=("$name") ;;
+        esac
+    done
+    step "The fast checks passed, which is not the whole check"
+    echo "Not run: ${not_run[*]}."
+    echo "Run in part: lints, without the canaries' code nor the fuzz target; tests, the unit tests alone."
+    echo "Before a push to main, and to say that the work is done: scripts/check.sh"
+}
+
 DOCUMENT_STEPS=(links lengths indexes script-tests)
 CODE_STEPS=(rules format lints map tests wlcs rustdoc dependencies)
+# Those of the code's steps that `--fast` runs whole.
+FAST_CODE_STEPS=(rules format)
 
 run_step() {
     case "$1" in
@@ -211,6 +257,11 @@ docs)
     for name in "${DOCUMENT_STEPS[@]}"; do run_step "$name"; done
     step "The documents' checks passed"
     ;;
+--fast)
+    [ $# -eq 1 ] || { echo "usage: scripts/check.sh --fast" >&2; exit 2; }
+    require_shell
+    fast_checks
+    ;;
 only)
     [ $# -eq 2 ] || { echo "usage: scripts/check.sh only <step>" >&2; exit 2; }
     case " ${DOCUMENT_STEPS[*]} " in
@@ -243,7 +294,7 @@ except)
     step "All checks passed"
     ;;
 *)
-    echo "usage: scripts/check.sh [docs | only <step> | except <step>...]" >&2
+    echo "usage: scripts/check.sh [--fast | docs | only <step> | except <step>...]" >&2
     exit 2
     ;;
 esac

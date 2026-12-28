@@ -16,9 +16,9 @@
 #   [unsafe-code] gives its file and its count of `unsafe` as rustc names them. A global is listed
 #   under [globals."<file>"] by name, with its kind and why.
 # - In `yuna`, the transitional crate, the modules with `unsafe` code, the globals and the files
-#   naming Smithay only shrink: an entry is added, or a count raised, only by an ADR that names
-#   it. The script keeps the lists exact, and asks for an entry to be lowered or removed in the
-#   change that removes its code; review, not the script, refuses an entry added without its ADR.
+#   naming Smithay only shrink: an entry is added, or a count raised, only by a page of
+#   docs/rules/ that names it. The script keeps the lists exact, and asks for an entry to be lowered or removed in the
+#   change that removes its code; review, not the script, refuses an entry added without its page.
 # - Files are named from the repository's root.
 
 # Outside the map: the rivals' bench and the parity script measure Yuna from outside. A crate
