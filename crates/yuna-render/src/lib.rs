@@ -17,13 +17,17 @@
 //!
 //! - [`Vulkan`]: the loader, the devices it lists, and in the tests the validation layer.
 //! - [`Renderer`]: one device opened. [`Renderer::draw`] draws a list and gives it to the GPU
-//!   without waiting; [`Renderer::read`] reads a frame's pixels.
+//!   without waiting; [`Renderer::read`] reads a frame's pixels, and waits.
 //! - [`Canvas`]: the images one view is drawn into in turn, at most [`CANVAS_IMAGES`]. It knows how
 //!   old each is, so that only the list's damage is drawn again.
 //! - [`ClientBuffers`]: what the caller gives of the clients' memory: pixels to copy, or a dmabuf
 //!   ([`Dmabuf`]) read where it lies.
 //! - [`PipelineCompiler`]: the pipelines, compiled on a thread of the caller's.
-//! - [`FrameWaiter`]: what waits for frames on a thread of the caller's, while the renderer's draws.
+//! - [`Readback`] and [`DmabufTarget`]: what a frame's pixels are copied into, for the processor or
+//!   for a client, without the renderer's thread waiting ([`Renderer::copy`],
+//!   [`Renderer::copy_to_dmabuf`]).
+//! - [`GpuWaiter`]: what waits for frames and copies, and makes readbacks, on a thread of the
+//!   caller's, while the renderer's draws.
 //!
 //! # A frame
 //!
@@ -92,7 +96,8 @@
 //!   a driver may have every frame wait for what a client draws in any buffer still imported.
 //! - A dmabuf's file never shrinks, and its client is not told to draw in it again before the
 //!   frames that read it are done.
-//! - A [`Frame`] is asked about to the renderer that drew it, no other.
+//! - A [`Frame`] or a [`Submission`] is asked about to the renderer that gave it, no other.
+//! - A dmabuf a frame is copied into is its client's again once the copy is done, not before.
 //! - **No two contents of one name of copied pixels share a generation**: a texture is found by the
 //!   name and tells by the generation alone whether it is up to date. A dmabuf's means nothing here.
 //! - A list goes back to its scene only once its frame is done, or the device lost, which reads
@@ -106,7 +111,8 @@
 //! pixels ([`Frame::missing`]), leaves nothing stale: the canvas's next frame is drawn whole. An
 //! entry without its pixels is black where it is opaque, and nothing elsewhere. Where there is no
 //! memory for the image of a group drawn apart, its layers show through one another
-//! ([`Frame::layered`]). After
+//! ([`Frame::layered`]); where there is none for all the clients' pixels to copy, the largest
+//! buffers are missing, as few as can be. After
 //! [`RenderError::DeviceLost`] the renderer draws nothing more, and no frame still out ends: its
 //! caller gives their lists back and opens another. When the
 //! GPU hangs, what it may still read is left allocated, never freed under it, and a renderer or a
@@ -148,6 +154,7 @@
 
 mod canvas;
 mod clock;
+mod copies;
 mod dmabuf;
 mod error;
 mod gpu;
@@ -159,10 +166,13 @@ mod textures;
 mod vulkan;
 
 pub use canvas::{CANVAS_IMAGES, Canvas};
+pub use copies::{DmabufTarget, Readback};
 pub use dmabuf::{Dmabuf, DmabufPlane};
 pub use error::RenderError;
+#[doc(hidden)]
+pub use gpu::Fault;
 pub use gpu::{FrameTimes, QueuePriority};
 pub use pipelines::PipelineCompiler;
-pub use renderer::{Frame, FrameWaiter, GpuMemory, GpuTimes, Renderer};
+pub use renderer::{Frame, GpuMemory, GpuTimes, GpuWaiter, Renderer, Submission};
 pub use textures::{BufferInfo, BufferPixels, ClientBuffers};
 pub use vulkan::{DeviceInfo, DeviceKind, Vulkan};

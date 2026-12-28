@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use calloop::ping::Ping;
-use yuna_render::{Frame, FrameWaiter, RenderError};
+use yuna_render::{Frame, GpuWaiter, RenderError};
 
 use crate::Error;
 use crate::flights::MOST_FRAMES_OUT;
@@ -23,7 +23,7 @@ pub(crate) struct FrameWatch {
     shared: Arc<Shared>,
     /// What the task waits with, held here too: it keeps the device open, and the last to let it go
     /// unloads its driver, which only the loop's thread may do.
-    waiter: Arc<FrameWaiter>,
+    waiter: Arc<GpuWaiter>,
     /// None once stopped.
     thread: Option<TaskThread>,
 }
@@ -67,7 +67,7 @@ impl FrameWatch {
     /// Starts the task, which pings `done` each time a frame ends, or is overdue, `bound` after it was
     /// given.
     pub(crate) fn start(
-        waiter: FrameWaiter,
+        waiter: GpuWaiter,
         bound: Duration,
         done: Ping,
     ) -> Result<FrameWatch, Error> {
@@ -144,7 +144,7 @@ impl Drop for TellTheEnd<'_> {
 }
 
 /// The task: waits for each frame asked, in turn, and pings `done` after it, and for each overdue.
-fn watch(shared: &Shared, waiter: &FrameWaiter, bound: Duration, done: &Ping) {
+fn watch(shared: &Shared, waiter: &GpuWaiter, bound: Duration, done: &Ping) {
     let _end = TellTheEnd { shared, done };
     while let Some(frame) = next(shared) {
         if !wait(shared, waiter, (&frame, bound), done) {
@@ -184,12 +184,12 @@ fn next(shared: &Shared) -> Option<Frame> {
 /// `done` for each frame overdue since its last look.
 fn wait(
     shared: &Shared,
-    waiter: &FrameWaiter,
+    waiter: &GpuWaiter,
     (frame, bound): (&Frame, Duration),
     done: &Ping,
 ) -> bool {
     loop {
-        match waiter.wait(frame, SLICE) {
+        match waiter.wait(frame.submission(), SLICE) {
             Ok(()) | Err(RenderError::DeviceLost) => return true,
             Err(error) => {
                 let mut asked = shared.lock();

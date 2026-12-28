@@ -290,7 +290,7 @@ fn a_frame_is_timed_on_the_systems_clock_and_waited_for_from_another_thread() {
         .draw(&list, &mut canvas, &mut stage.buffers)
         .expect("a frame");
     let waiter = renderer.waiter();
-    std::thread::spawn(move || waiter.wait(&frame, PATIENCE))
+    std::thread::spawn(move || waiter.wait(frame.submission(), PATIENCE))
         .join()
         .expect("the thread that waits")
         .expect("the frame done");

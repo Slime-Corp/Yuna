@@ -45,6 +45,9 @@ const FORMATS: [DrmFourcc; 10] = [
     DrmFourcc::Xbgr16161616f,
 ];
 
+/// Those a frame is copied into: a canvas's own, in 8 bits, its fourth byte meaning nothing.
+const COPIED_INTO: [DrmFourcc; 1] = [DrmFourcc::Xrgb8888];
+
 const DMA_BUF: vk::ExternalMemoryHandleTypeFlags = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
 
 /// A client's image in memory a device reads where it lies, as its client describes it: nothing of
@@ -75,7 +78,33 @@ pub struct DmabufPlane<'a> {
 /// What a device imports, and the calls it takes.
 pub(crate) struct Importer {
     calls: khr::external_memory_fd::Device,
-    formats: Vec<Importable>,
+    /// What its frames read.
+    read: Vec<Importable>,
+    /// What a frame is copied into.
+    copied_into: Vec<Importable>,
+}
+
+/// What a client's buffer is imported for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImportedTo {
+    /// For frames to show it.
+    Read,
+    /// For a frame's pixels to be copied into it.
+    CopyInto,
+}
+
+impl ImportedTo {
+    /// What its image is made for, and what its format must allow, on a device that copies from
+    /// clients' textures or not ([`Gpu::copies`]).
+    fn uses(self, copies: bool) -> (vk::ImageUsageFlags, vk::FormatFeatureFlags) {
+        match self {
+            ImportedTo::Read => texture_uses(copies),
+            ImportedTo::CopyInto => (
+                vk::ImageUsageFlags::TRANSFER_DST,
+                vk::FormatFeatureFlags::TRANSFER_DST,
+            ),
+        }
+    }
 }
 
 /// A format and a modifier a device imports.
@@ -96,59 +125,45 @@ impl Importer {
     }
 
     /// What `device`, `physical` opened with [`EXTENSIONS`], imports to draw, and to copy from if it
-    /// `copies` ([`Gpu::copies`]).
+    /// `copies` ([`Gpu::copies`]); and what it imports to copy into.
     pub(crate) fn new(
         vulkan: &Instance,
         physical: vk::PhysicalDevice,
         device: &ash::Device,
         copies: bool,
     ) -> Importer {
-        let (usage, wanted) = texture_uses(copies);
-        let mut formats = Vec::new();
-        for code in FORMATS {
-            let Some((format, _)) = texture_format(code) else {
-                continue;
-            };
-            for modifier in modifiers(vulkan, physical, format) {
-                if !modifier
-                    .drm_format_modifier_tiling_features
-                    .contains(wanted)
-                {
-                    continue;
-                }
-                let modifier_code = modifier.drm_format_modifier;
-                if let Some(longest) =
-                    longest_sides(vulkan, physical, (format, usage), modifier_code)
-                {
-                    formats.push(Importable {
-                        format: DrmFormat {
-                            code,
-                            modifier: DrmModifier::from(modifier_code),
-                        },
-                        planes: modifier.drm_format_modifier_plane_count,
-                        longest,
-                    });
-                }
-            }
-        }
+        let known = |to: ImportedTo, codes| importable(vulkan, physical, codes, to.uses(copies));
         Importer {
             calls: khr::external_memory_fd::Device::new(&vulkan.instance, device),
-            formats,
+            read: known(ImportedTo::Read, &FORMATS),
+            copied_into: known(ImportedTo::CopyInto, &COPIED_INTO),
         }
     }
 
-    pub(crate) fn formats(&self) -> impl Iterator<Item = DrmFormat> + '_ {
-        self.formats.iter().map(|importable| importable.format)
+    pub(crate) fn formats(&self, to: ImportedTo) -> impl Iterator<Item = DrmFormat> + '_ {
+        self.known(to).iter().map(|importable| importable.format)
     }
 
-    /// Makes an image of `buffer`'s own memory on `gpu`, for its frames to read.
-    pub(crate) fn import(&self, gpu: &Arc<Gpu>, buffer: &Dmabuf<'_>) -> Result<Image, RenderError> {
+    fn known(&self, to: ImportedTo) -> &[Importable] {
+        match to {
+            ImportedTo::Read => &self.read,
+            ImportedTo::CopyInto => &self.copied_into,
+        }
+    }
+
+    /// Makes an image of `buffer`'s own memory on `gpu`, for what `to` says.
+    pub(crate) fn import(
+        &self,
+        gpu: &Arc<Gpu>,
+        buffer: &Dmabuf<'_>,
+        to: ImportedTo,
+    ) -> Result<Image, RenderError> {
         let refused = |why| Err(RenderError::Refused(why));
         if buffer.device != gpu.id {
             return refused("it is for another device");
         }
         let known = |known: &&Importable| known.format == buffer.format;
-        let Some(importable) = self.formats.iter().find(known) else {
+        let Some(importable) = self.known(to).iter().find(known) else {
             return refused("the device does not import its format and modifier");
         };
         let Some((format, has_alpha)) = texture_format(buffer.format.code) else {
@@ -182,7 +197,7 @@ impl Importer {
             .drm_format_modifier(buffer.format.modifier.into())
             .plane_layouts(&layouts);
         let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(DMA_BUF);
-        let (usage, _) = texture_uses(gpu.copies);
+        let (usage, _) = to.uses(gpu.copies);
         let info = Image::info(buffer.size, format, usage)
             .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
             .push_next(&mut modifier)
@@ -230,6 +245,42 @@ impl Importer {
             },
         )
     }
+}
+
+/// The formats of `codes`, each with its modifiers, that `physical` imports for `usage`, where a
+/// format allows what is `wanted`.
+fn importable(
+    vulkan: &Instance,
+    physical: vk::PhysicalDevice,
+    codes: &[DrmFourcc],
+    (usage, wanted): (vk::ImageUsageFlags, vk::FormatFeatureFlags),
+) -> Vec<Importable> {
+    let mut formats = Vec::new();
+    for &code in codes {
+        let Some((format, _)) = texture_format(code) else {
+            continue;
+        };
+        for modifier in modifiers(vulkan, physical, format) {
+            if !modifier
+                .drm_format_modifier_tiling_features
+                .contains(wanted)
+            {
+                continue;
+            }
+            let modifier_code = modifier.drm_format_modifier;
+            if let Some(longest) = longest_sides(vulkan, physical, (format, usage), modifier_code) {
+                formats.push(Importable {
+                    format: DrmFormat {
+                        code,
+                        modifier: DrmModifier::from(modifier_code),
+                    },
+                    planes: modifier.drm_format_modifier_plane_count,
+                    longest,
+                });
+            }
+        }
+    }
+    formats
 }
 
 /// The modifiers `physical` knows for `format`.

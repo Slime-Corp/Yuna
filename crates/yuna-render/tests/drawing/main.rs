@@ -9,7 +9,9 @@
 mod blending;
 mod canvas;
 mod common;
+mod copies;
 mod damage;
+mod faults;
 mod frames;
 mod groups;
 mod in_place;

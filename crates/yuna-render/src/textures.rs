@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use yuna_scene::{Content, Entry, Owner, RenderList, Upload};
 use yuna_types::{BufferId, BufferRect};
 
-use crate::dmabuf::Dmabuf;
+use crate::dmabuf::{Dmabuf, ImportedTo};
 use crate::error::RenderError;
 use crate::gpu::{Gpu, Image, Use, texture_uses};
 use crate::pipelines::Pipelines;
@@ -311,7 +311,7 @@ impl Textures {
             .importer
             .as_ref()
             .ok_or(RenderError::Refused("the device imports none"))?
-            .import(&self.gpu, dmabuf)
+            .import(&self.gpu, dmabuf, ImportedTo::Read)
     }
 
     /// Lays this frame's copies out one after the other, and gives their bytes.
@@ -322,6 +322,33 @@ impl Textures {
             offset += copy.bytes();
         }
         offset
+    }
+
+    /// Gives up this frame's largest copy, for want of memory: its texture holds nothing. `false`
+    /// when there is none.
+    pub(crate) fn drop_largest_copy(&mut self) -> bool {
+        let sizes = self.copies.iter().map(Copy::bytes).enumerate();
+        let Some((at, _)) = sizes.max_by_key(|&(_, bytes)| bytes) else {
+            return false;
+        };
+        let dropped = self.copies.swap_remove(at);
+        let texture = self.by_buffer.get_mut(&dropped.buffer);
+        if let Some(copied) = texture.and_then(Texture::copied) {
+            copied.held = None;
+            copied.copy = None;
+        }
+        self.copy_moved_to(at);
+        true
+    }
+
+    /// Notes that the copy at `at`, if any, comes from another place of the frame's copies.
+    fn copy_moved_to(&mut self, at: usize) {
+        if let Some(moved) = self.copies.get(at)
+            && let Some(moved) = self.by_buffer.get_mut(&moved.buffer)
+            && let Some(moved) = moved.copied()
+        {
+            moved.copy = Some(at);
+        }
     }
 
     /// Copies the clients' pixels to `staging`, laid out by [`Textures::lay_out`]; one that cannot
@@ -571,12 +598,7 @@ impl Textures {
                 // Only between two frames, when its copy was made, or within one that finds the
                 // buffer changed size, before anything was copied.
                 self.copies.swap_remove(at);
-                if let Some(moved) = self.copies.get(at)
-                    && let Some(moved) = self.by_buffer.get_mut(&moved.buffer)
-                    && let Some(moved) = moved.copied()
-                {
-                    moved.copy = Some(at);
-                }
+                self.copy_moved_to(at);
             }
             self.retired.push(texture);
         }

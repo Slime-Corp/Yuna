@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::sync::OnceLock;
@@ -290,6 +290,16 @@ impl SharedMemory {
             .seek(SeekFrom::Start(0))
             .expect("the file's start");
         self.file.write_all(bytes).expect("the bytes written");
+    }
+
+    /// Its bytes, as its client reads them.
+    pub fn read(&mut self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.file
+            .seek(SeekFrom::Start(0))
+            .expect("the file's start");
+        self.file.read_to_end(&mut bytes).expect("its bytes");
+        bytes
     }
 
     /// What its client gives of it.

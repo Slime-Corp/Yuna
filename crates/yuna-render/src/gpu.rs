@@ -9,7 +9,7 @@
 use std::ffi::CStr;
 use std::ptr::NonNull;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use ash::{khr, vk};
@@ -53,6 +53,8 @@ pub(crate) struct Gpu {
     most_pieces: u32,
     /// The bytes of the largest buffer the device makes.
     largest_buffer: u64,
+    /// What fails on demand.
+    pub(crate) faults: Faults,
 }
 
 /// How the GPU weighs a queue's work against what every other program gives it.
@@ -73,6 +75,81 @@ pub enum FrameTimes {
     /// It does not: for a device on the processor, where each time noted touches every tile of the
     /// image, however small the change drawn. What waits for a frame tells when it ended.
     Unknown,
+}
+
+/// What a test has the renderer fail at ([`Renderer::fail`](crate::Renderer::fail)): what a sound
+/// device never does on demand.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// The device is lost, for good, once its work is over.
+    DeviceLost,
+    /// The next submission is refused.
+    Submission,
+    /// No memory for a buffer of more bytes than this, on its way to the GPU or back.
+    NoTransferMemoryPast(u64),
+    /// Whether there is no memory for another image to draw into.
+    NoTargetMemory(bool),
+}
+
+/// The faults asked for ([`Fault`]).
+pub(crate) struct Faults {
+    lost: AtomicBool,
+    submission: AtomicBool,
+    transfers_past: AtomicU64,
+    targets: AtomicBool,
+}
+
+impl Faults {
+    fn none() -> Faults {
+        Faults {
+            lost: AtomicBool::new(false),
+            submission: AtomicBool::new(false),
+            transfers_past: AtomicU64::new(u64::MAX),
+            targets: AtomicBool::new(false),
+        }
+    }
+
+    /// Fails as `fault` says. A device lost has no work left: its caller waited for it.
+    pub(crate) fn ask(&self, fault: Fault) {
+        match fault {
+            Fault::DeviceLost => self.lost.store(true, Ordering::Release),
+            Fault::Submission => self.submission.store(true, Ordering::Release),
+            Fault::NoTransferMemoryPast(bytes) => {
+                self.transfers_past.store(bytes, Ordering::Release);
+            }
+            Fault::NoTargetMemory(none) => self.targets.store(none, Ordering::Release),
+        }
+    }
+
+    fn device(&self) -> Result<(), RenderError> {
+        if self.lost.load(Ordering::Acquire) {
+            return Err(RenderError::DeviceLost);
+        }
+        Ok(())
+    }
+
+    /// Whether a submission goes to the GPU.
+    pub(crate) fn submission(&self) -> Result<(), RenderError> {
+        self.device()?;
+        if self.submission.swap(false, Ordering::AcqRel) {
+            return Err(RenderError::at("submit a frame")(vk::Result::ERROR_UNKNOWN));
+        }
+        Ok(())
+    }
+
+    fn memory(&self, held: Use, bytes: u64) -> Result<(), RenderError> {
+        self.device()?;
+        let none = match held {
+            Use::Transfer => bytes > self.transfers_past.load(Ordering::Acquire),
+            Use::Target => self.targets.load(Ordering::Acquire),
+            Use::Texture | Use::Imported => false,
+        };
+        if none {
+            return Err(RenderError::OutOfMemory);
+        }
+        Ok(())
+    }
 }
 
 /// What a client's texture is read by, on a device that copies from them or not
@@ -224,6 +301,7 @@ impl Gpu {
             pieces: AtomicU32::new(0),
             most_pieces: limits.max_memory_allocation_count,
             largest_buffer: properties13.max_buffer_size,
+            faults: Faults::none(),
             vulkan,
         })
     }
@@ -267,6 +345,7 @@ impl Gpu {
 
     /// The submissions done.
     pub(crate) fn done(&self) -> Result<u64, RenderError> {
+        self.faults.device()?;
         // SAFETY: the timeline is the device's, both alive.
         unsafe { self.device.get_semaphore_counter_value(self.timeline) }
             .map_err(RenderError::at("read the timeline"))
@@ -279,6 +358,7 @@ impl Gpu {
             .semaphores(&semaphores)
             .values(&values);
         let timeout = u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX);
+        self.faults.device()?;
         // SAFETY: the timeline is the device's, both alive; `info` lives for the call.
         unsafe { self.device.wait_semaphores(&info, timeout) }
             .map_err(RenderError::at("wait for the GPU"))
@@ -307,6 +387,7 @@ impl Gpu {
         held: Use,
         info: vk::MemoryAllocateInfo<'_>,
     ) -> Result<Memory, RenderError> {
+        self.faults.memory(held, needs.size)?;
         let types = self.memory_types.memory_types_as_slice();
         let fits = |flags: vk::MemoryPropertyFlags| {
             (0u32..).zip(types).find(|(index, kind)| {
@@ -419,6 +500,7 @@ impl Drop for Memory {
 pub(crate) struct Image {
     pub(crate) handle: vk::Image,
     pub(crate) format: vk::Format,
+    /// Null for an image only copied into.
     pub(crate) view: vk::ImageView,
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -488,6 +570,9 @@ impl Image {
         memory: impl FnOnce(vk::Image, vk::MemoryRequirements) -> Result<Memory, RenderError>,
     ) -> Result<Image, RenderError> {
         let device = &gpu.device;
+        let viewed = info
+            .usage
+            .intersects(vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::COLOR_ATTACHMENT);
         // SAFETY: the device is alive, `info` lives for the call, the format and its uses were
         // checked supported (`Gpu::supports`, `Importer`) and the size is within the device's
         // limits.
@@ -518,11 +603,15 @@ impl Image {
             .subresource_range(WHOLE_IMAGE);
         // SAFETY: the memory is new, of the size and a type the image asked for, and made for this
         // image alone where it is a client's; the view is of the
-        // image, once bound, in its own format, and `info` lives for the call.
+        // image, once bound, in its own format, for a use that takes one, and `info` lives for the
+        // call.
         let view = unsafe {
             device
                 .bind_image_memory(handle, memory.handle, 0)
-                .and_then(|()| device.create_image_view(&info, None))
+                .and_then(|()| match viewed {
+                    true => device.create_image_view(&info, None),
+                    false => Ok(vk::ImageView::null()),
+                })
         };
         match view {
             Ok(view) => Ok(Image {
@@ -550,8 +639,9 @@ impl Image {
 impl Drop for Image {
     fn drop(&mut self) {
         let device = &self.memory.gpu.device;
-        // SAFETY: the owner drops an image once the GPU is done with it; the view goes before its
-        // image, the image before its memory, a field dropped after this.
+        // SAFETY: the owner drops an image once the GPU is done with it; the view, or none, which
+        // Vulkan ignores, goes before its image, the image before its memory, a field dropped after
+        // this.
         unsafe {
             device.destroy_image_view(self.view, None);
             device.destroy_image(self.handle, None);

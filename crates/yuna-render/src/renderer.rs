@@ -14,11 +14,14 @@ use yuna_colour::steps::{AffineFilter, BlendFormat, BlendTarget, FinalSteps};
 use yuna_scene::{Content, Owner, RenderList};
 use yuna_types::{BufferId, DeviceId, FrameId, PixelRect};
 
-use crate::canvas::{Blended, Canvas, Commands, Pictures, TIMES};
+use crate::canvas::{Blended, Canvas, Pictures, TIMES};
 use crate::clock::Calibration;
-use crate::dmabuf::Dmabuf;
+use crate::copies::{DmabufTarget, Readback};
+use crate::dmabuf::{Dmabuf, ImportedTo};
 use crate::error::RenderError;
-use crate::gpu::{FrameTimes, Gpu, HostBuffer, Image, LAST_WAIT, QueuePriority, Use, WHOLE_IMAGE};
+use crate::gpu::{
+    Fault, FrameTimes, Gpu, HostBuffer, Image, LAST_WAIT, QueuePriority, Use, WHOLE_IMAGE,
+};
 use crate::pipelines::{PipelineCompiler, Pipelines, STAGES, Set, picture_format, target_format};
 use crate::plan::{
     Constants, Contents, Draw, Join, Offset, Picture, Plan, Source, Step, constants, to_clip,
@@ -72,22 +75,42 @@ pub struct Frame {
     submission: u64,
 }
 
-/// Waits for a renderer's frames from another thread than the one that draws
-/// ([`Renderer::waiter`]). It keeps the device open while it lives.
-pub struct FrameWaiter {
-    gpu: Arc<Gpu>,
-}
-
-impl fmt::Debug for FrameWaiter {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FrameWaiter").finish_non_exhaustive()
+impl Frame {
+    /// What was given to the GPU for it, to wait for ([`GpuWaiter::wait`]).
+    pub fn submission(&self) -> Submission {
+        Submission(self.submission)
     }
 }
 
-impl FrameWaiter {
-    /// Waits until the GPU is done with `frame`, one of its renderer's, `timeout` at most.
-    pub fn wait(&self, frame: &Frame, timeout: Duration) -> Result<(), RenderError> {
-        self.gpu.wait(frame.submission, timeout)
+/// Work given to the GPU by one renderer: a frame, or a copy of one. Those given later are greater,
+/// and done later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Submission(pub(crate) u64);
+
+/// What another thread than the one that draws does with a renderer's device
+/// ([`Renderer::waiter`]): it waits for what was given to it, and makes memory to copy frames to. It
+/// keeps the device open while it lives.
+#[derive(Clone)]
+pub struct GpuWaiter {
+    gpu: Arc<Gpu>,
+}
+
+impl fmt::Debug for GpuWaiter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GpuWaiter").finish_non_exhaustive()
+    }
+}
+
+impl GpuWaiter {
+    /// Waits until the GPU is done with `submission`, one of its renderer's, `timeout` at most.
+    pub fn wait(&self, submission: Submission, timeout: Duration) -> Result<(), RenderError> {
+        self.gpu.wait(submission.0, timeout)
+    }
+
+    /// Makes memory for the pixels of a frame, `bytes` of it, to copy them to
+    /// ([`Renderer::copy`]). The system may clear it first: milliseconds for a whole output.
+    pub fn readback(&self, bytes: usize) -> Result<Readback, RenderError> {
+        Readback::new(&self.gpu, bytes)
     }
 }
 
@@ -191,9 +214,10 @@ impl Renderer {
         self.gpu.priority
     }
 
-    /// What waits for its frames on a thread of the caller's, while this one draws others.
-    pub fn waiter(&self) -> FrameWaiter {
-        FrameWaiter {
+    /// What waits for its frames and its copies on a thread of the caller's, while this one draws
+    /// others.
+    pub fn waiter(&self) -> GpuWaiter {
+        GpuWaiter {
             gpu: Arc::clone(&self.gpu),
         }
     }
@@ -201,8 +225,19 @@ impl Renderer {
     /// The formats and modifiers of the dmabufs it imports; none on a device that cannot. All are
     /// as good: a pixel is read whole from each.
     pub fn dmabuf_formats(&self) -> Vec<DrmFormat> {
+        self.formats(ImportedTo::Read)
+    }
+
+    /// The formats and modifiers of the dmabufs it copies frames of 8 bits into
+    /// ([`Renderer::dmabuf_target`]); none on a device that cannot. The fourth byte of a pixel
+    /// copied means nothing.
+    pub fn dmabuf_copy_formats(&self) -> Vec<DrmFormat> {
+        self.formats(ImportedTo::CopyInto)
+    }
+
+    fn formats(&self, to: ImportedTo) -> Vec<DrmFormat> {
         let importer = self.gpu.importer.as_ref();
-        importer.map_or_else(Vec::new, |importer| importer.formats().collect())
+        importer.map_or_else(Vec::new, |importer| importer.formats(to).collect())
     }
 
     /// Whether it can read `dmabuf`, found by importing it, and letting it go at once: its client
@@ -375,10 +410,17 @@ impl Renderer {
             }
         }
         let submission = *submitted + 1;
-        let copied = textures.lay_out();
-        // Without a buffer for them, the textures hold nothing, and their entries are missing.
-        let staging = image.staging.of_size(gpu, copied).unwrap_or_default();
-        let staging = staging.map(|staging| {
+        // Without memory for them all, the largest go first: their textures hold nothing, and their
+        // entries are missing.
+        let made = loop {
+            let staging = image.staging.of_size(gpu, textures.lay_out());
+            match staging.map(|staging| staging.is_some()) {
+                Ok(made) => break made,
+                Err(RenderError::OutOfMemory) if textures.drop_largest_copy() => {}
+                Err(_) => break false,
+            }
+        };
+        let staging = image.staging.held().filter(|_| made).map(|staging| {
             textures.fill(Some(staging.bytes_mut()), buffers);
             staging.handle
         });
@@ -530,16 +572,55 @@ impl Renderer {
         }))
     }
 
-    /// Reads back the pixels `part` of `frame`, drawn into `canvas`: row after row from the top, 4
-    /// bytes a pixel, blue first in 8 bits, and in 10 a 32-bit number with red lowest. Every pixel is
-    /// opaque, whatever its alpha says: a pixel copied keeps what its client left there. Waits for
-    /// the frame, then for the copy.
-    pub fn read(
+    /// Copies the pixels `part` of `frame`, drawn into `canvas`, to `into`, without waiting: they are
+    /// there once the GPU is done with what this gives. The canvas may be drawn into meanwhile: the
+    /// GPU copies first.
+    ///
+    /// [`RenderError::Redrawn`] when the image was drawn into since, [`RenderError::BadSize`] when
+    /// `into` does not hold as much, [`RenderError::Busy`] while its last copy is not done.
+    pub fn copy(
         &mut self,
         canvas: &mut Canvas,
         frame: &Frame,
         part: PixelRect,
-    ) -> Result<Vec<u8>, RenderError> {
+        into: &mut Readback,
+    ) -> Result<Submission, RenderError> {
+        self.copy_with(canvas, frame, part, |gpu, image, submission| {
+            into.record(gpu, image, part, submission)
+        })
+    }
+
+    /// Takes `dmabuf`, a client's, for frames to be copied into it
+    /// ([`Renderer::copy_to_dmabuf`]); refused unless its format is one of
+    /// [`Renderer::dmabuf_copy_formats`]. Its caller answers for the file as for one it draws
+    /// ([`Renderer::check_dmabuf`]).
+    pub fn dmabuf_target(&self, dmabuf: &Dmabuf<'_>) -> Result<DmabufTarget, RenderError> {
+        DmabufTarget::new(&self.gpu, dmabuf)
+    }
+
+    /// Copies the pixels `part` of `frame`, drawn into `canvas`, to `into`, whose size is `part`'s,
+    /// as [`Renderer::copy`] does. Once done, the buffer is its client's again.
+    pub fn copy_to_dmabuf(
+        &mut self,
+        canvas: &mut Canvas,
+        frame: &Frame,
+        part: PixelRect,
+        into: &mut DmabufTarget,
+    ) -> Result<Submission, RenderError> {
+        self.copy_with(canvas, frame, part, |gpu, image, submission| {
+            into.record(gpu, image, part, submission)
+        })
+    }
+
+    /// Has `copy` give the GPU, as the submission it is told, a copy of `part` of the image of
+    /// `frame`.
+    fn copy_with(
+        &mut self,
+        canvas: &mut Canvas,
+        frame: &Frame,
+        part: PixelRect,
+        copy: impl FnOnce(&Arc<Gpu>, &Image, u64) -> Result<(), RenderError>,
+    ) -> Result<Submission, RenderError> {
         if !Arc::ptr_eq(&self.gpu, &canvas.gpu) {
             return Err(RenderError::Foreign);
         }
@@ -559,67 +640,39 @@ impl Renderer {
         }
         let image = canvas
             .images
-            .get_mut(frame.image)
+            .get(frame.image)
             .filter(|image| image.used == frame.submission)
             .ok_or(RenderError::Redrawn)?;
-        self.gpu.wait(frame.submission, LAST_WAIT)?;
-        let bytes = part.width as usize * part.height as usize * PIXEL;
-        let usage = vk::BufferUsageFlags::TRANSFER_DST;
-        let buffer = HostBuffer::new(&self.gpu, bytes, usage, true)?;
-        let commands = Commands::new(&self.gpu)?;
-        let recording = commands.begin()?;
-        let region = [vk::BufferImageCopy::default()
-            .image_subresource(vk::ImageSubresourceLayers {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                mip_level: 0,
-                base_array_layer: 0,
-                layer_count: 1,
-            })
-            // Within the image's sides, far below 31 bits.
-            .image_offset(vk::Offset3D {
-                x: part.x as i32,
-                y: part.y as i32,
-                z: 0,
-            })
-            .image_extent(vk::Extent3D {
-                width: part.width,
-                height: part.height,
-                depth: 1,
-            })];
-        let to_host = [vk::BufferMemoryBarrier2::default()
-            .src_stage_mask(vk::PipelineStageFlags2::COPY)
-            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-            .dst_stage_mask(vk::PipelineStageFlags2::HOST)
-            .dst_access_mask(vk::AccessFlags2::HOST_READ)
-            .buffer(buffer.handle)
-            .size(vk::WHOLE_SIZE)];
-        let to_host = vk::DependencyInfo::default().buffer_memory_barriers(&to_host);
-        // SAFETY: the commands are being recorded; the image, left laid out to be copied from by its
-        // frame, holds `part`, and the buffer its bytes; both live until the wait below is over, or
-        // are left allocated.
-        unsafe {
-            self.gpu.device.cmd_copy_image_to_buffer(
-                recording,
-                image.image.handle,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                buffer.handle,
-                &region,
-            );
-            self.gpu.device.cmd_pipeline_barrier2(recording, &to_host);
-        }
         let submission = self.submitted + 1;
-        commands.submit(submission)?;
+        copy(&self.gpu, &image.image, submission)?;
         self.submitted = submission;
-        if let Err(error) = self.gpu.wait(submission, LAST_WAIT) {
-            if error != RenderError::DeviceLost {
-                // The GPU hangs with them: left allocated, never freed under it, and the canvas
-                // waits for it before it goes.
-                image.used = submission;
-                std::mem::forget((buffer, commands));
-            }
-            return Err(error);
+        canvas.copied = submission;
+        Ok(Submission(submission))
+    }
+
+    /// Reads back the pixels `part` of `frame`, drawn into `canvas`, as [`Readback::pixels`] gives
+    /// them. Waits for the frame, then for the copy.
+    pub fn read(
+        &mut self,
+        canvas: &mut Canvas,
+        frame: &Frame,
+        part: PixelRect,
+    ) -> Result<Vec<u8>, RenderError> {
+        let bytes = part.width as usize * part.height as usize * PIXEL;
+        let mut readback = Readback::new(&self.gpu, bytes)?;
+        let copy = self.copy(canvas, frame, part, &mut readback)?;
+        self.gpu.wait(copy.0, LAST_WAIT)?;
+        Ok(readback.pixels()?.to_vec())
+    }
+
+    /// Fails as `fault` says, from now on: for tests, which no sound device fails when asked.
+    #[doc(hidden)]
+    pub fn fail(&self, fault: Fault) {
+        if fault == Fault::DeviceLost {
+            // What a lost device used may be freed at once: nothing of this one's is left in use.
+            let _ = self.gpu.wait(self.submitted, LAST_WAIT);
         }
-        Ok(buffer.bytes().to_vec())
+        self.gpu.faults.ask(fault);
     }
 
     /// Lets the texture of `buffer` go: at once if the GPU is done with it, else at a later call of

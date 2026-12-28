@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use yuna_colour::steps::BlendFormat;
+use yuna_render::Fault;
 use yuna_scene::{JoinedGroup, NodeId, Owner, RenderList, ZOrder};
 use yuna_types::{BufferRect, Rect, Transform};
 
@@ -310,5 +311,32 @@ fn pictures_images_come_and_go_with_frames_in_flight() {
         renderer.wait(&frame, PATIENCE).expect("in time");
         stage.give_back(list);
     }
+    assert_valid();
+}
+
+/// Where the image finds no memory, the layers show through one another, for the frames that lack
+/// it alone.
+#[test]
+fn a_group_without_memory_for_its_image_shows_its_layers_until_there_is() {
+    let mut stage = Stage::new((40, 20), 120);
+    stage.fill(Rect::new(0.0, 0.0, 40.0, 20.0), RED);
+    let root = stage.root;
+    let place = Rect::new(4.0, 4.0, 32.0, 12.0);
+    let window = window(&mut stage, root, place, 1, false);
+    stage.batch.set_opacity(window.group, 0.5);
+    let mut renderer = renderer(&[BlendFormat::Unorm8]);
+    let mut canvas = renderer
+        .canvas((40, 20), BlendFormat::Unorm8, 1)
+        .expect("a canvas");
+    let list = stage.latch().expect("a list");
+    renderer.fail(Fault::NoTargetMemory(true));
+    let (frame, image) = draw(&mut renderer, &mut canvas, &list, &mut stage.buffers);
+    assert!(frame.layered);
+    let [_, green, blue, _] = image.at(8, 10);
+    assert!(green > 0 && blue > green, "blue over green: {green} {blue}");
+    renderer.fail(Fault::NoTargetMemory(false));
+    let (frame, image) = draw(&mut renderer, &mut canvas, &list, &mut stage.buffers);
+    assert!(!frame.layered);
+    assert_eq!(image.departs_from(&list, &stage.buffers), None);
     assert_valid();
 }

@@ -40,6 +40,9 @@ pub struct Canvas {
     pub(crate) pictures: Pictures,
     /// The view whose lists it holds.
     pub(crate) view: Option<(SceneId, ViewId)>,
+    /// The last submission that copies from one of its images: it holds no image back from another
+    /// frame, which the GPU draws after it.
+    pub(crate) copied: u64,
 }
 
 /// One image of a canvas, and what the frame drawn into it holds until it is done.
@@ -47,7 +50,7 @@ pub(crate) struct CanvasImage {
     pub(crate) image: Image,
     /// The number of the list it holds; none when its pixels are not known.
     pub(crate) drawn: Option<u64>,
-    /// The last submission that draws or reads it.
+    /// The last submission that draws into it.
     pub(crate) used: u64,
     pub(crate) commands: Commands,
     /// The frame's rectangles.
@@ -257,6 +260,7 @@ impl Canvas {
             blended: None,
             pictures: Pictures::default(),
             view: None,
+            copied: 0,
         })
     }
 
@@ -306,7 +310,7 @@ fn target(
 }
 
 impl Canvas {
-    /// The last submission that uses anything of it.
+    /// The last submission that draws into it.
     pub(crate) fn last_used(&self) -> u64 {
         self.images
             .iter()
@@ -318,7 +322,7 @@ impl Canvas {
 
 impl Drop for Canvas {
     fn drop(&mut self) {
-        if !self.gpu.finished_with(self.last_used()) {
+        if !self.gpu.finished_with(self.last_used().max(self.copied)) {
             // The GPU hangs with them: left allocated, never freed under it.
             std::mem::forget(std::mem::take(&mut self.images));
             std::mem::forget(self.blended.take());
@@ -388,6 +392,7 @@ impl Commands {
 
     /// Ends the recording and submits it as the timeline's `number`.
     pub(crate) fn submit(&self, number: u64) -> Result<(), RenderError> {
+        self.gpu.faults.submission()?;
         let device = &self.gpu.device;
         let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(self.buffer)];
         let signals = [vk::SemaphoreSubmitInfo::default()
@@ -458,6 +463,11 @@ impl FrameBuffer {
             }
         }
         Ok(self.buffer.as_mut().filter(|_| size > 0))
+    }
+
+    /// The buffer [`FrameBuffer::of_size`] made last, if any.
+    pub(crate) fn held(&mut self) -> Option<&mut HostBuffer> {
+        self.buffer.as_mut()
     }
 }
 

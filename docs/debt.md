@@ -1425,8 +1425,6 @@ and Yuna drawing with it
   version 6) unless its DRM backend is built: Yuna takes each dmabuf as one of its own device, and
   the driver refuses what it cannot read. One device a Yuna today. Paid at M2.15, with Yuna's own
   `linux-dmabuf`.
-- Without memory for a frame's staging buffer, every buffer it copies is missing, not the largest
-  alone. Paid at M2.10 (captures and the GPU's loss), which exhausts the memory on demand.
 - On one GPU, Yuna's drawing starts after what clients gave the GPU before it: a frame comes as late as
   they are slow ([measurements](measurements.md)). Mesa refuses Yuna a higher priority without a
   privilege (ADR-0226). Agents' Yunas stay so, by ADR-0135; the session's is weighed at Stage 2b.
@@ -1470,8 +1468,6 @@ and Yuna drawing with it
   scene still counts its root's opacity and radius, which
   [ADR-0218](adr/0218-a-captured-window-shows-neither-its-fade-nor-its-rounded-corners.md) leaves
   out. Paid at M2.10 (captures and the GPU's loss).
-- No test makes an image for a group fail: the plan without one is tested, the frame that falls back
-  on it is not. Paid at M2.10, with the frames that fail on demand.
 - A window drawn below a quarter of its size averages the middle 4 texels of each pixel's footprint
   on an axis and skips the others: thin lines may vanish. Paid at Stage 6 (effects and polish), whose
   overview is the first to draw windows that small.
