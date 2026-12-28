@@ -776,7 +776,9 @@ impl Server {
                     client.queue_or_hold(line);
                 }
             }
-            Asker::Script(connection) => self.answer_script(connection, result),
+            Asker::Script(connection) => {
+                self.send_to_script(connection, &tools::reserved_script_line(result, reserved));
+            }
         }
     }
 

@@ -11,7 +11,8 @@
 //! whose reservation would pass it is refused at once (`Server::reserve`). A seat's closing is
 //! never refused, and counts in the sum beside them.
 //!
-//! An answer is checked against its reservation when it is made ([`reserved_line`]): one past it,
+//! An answer is checked against its reservation when it is made ([`reserved_line`], a script's
+//! [`reserved_script_line`]): one past it,
 //! a `windows` wait with `colour` whose one window passes 1 MiB (`docs/debt.md`), is replaced by a
 //! failure that fits and says how to ask less. The tests build each kind's worst answer and check
 //! that its line fits its reservation.
@@ -298,6 +299,21 @@ pub fn reserved_line(result: ToolResult, id: Value, revision: Revision, reserved
     }
     line.shrink_to_fit();
     line
+}
+
+/// [`reserved_line`] for a script's call, whose answer has no id nor revision.
+pub fn reserved_script_line(result: ToolResult, reserved: usize) -> String {
+    let line = result.into_script_line();
+    let length = line.len() + 1;
+    if length <= reserved {
+        return line;
+    }
+    tracing::warn!(
+        bytes = length,
+        reserved,
+        "an answer to a script passes what its call reserved: replaced by a failure"
+    );
+    ToolResult::failed(past_reservation(length, reserved)).into_script_line()
 }
 
 /// What an answer that would take `length` bytes, past the `reserved` its call reserved, is

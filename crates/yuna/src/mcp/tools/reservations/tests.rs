@@ -347,6 +347,22 @@ fn an_answer_within_its_reservation_is_kept_and_one_past_it_replaced() {
     }
 }
 
+/// A script's answer is held to its call's reservation as MCP's is: its line is its own.
+#[test]
+fn a_scripts_answer_past_its_reservation_is_replaced() {
+    let answer = ToolResult::done(json!({ "windows": [1, 2, 3] }));
+    let line = answer.clone().into_script_line();
+    let exact = line.len() + 1;
+    assert_eq!(reserved_script_line(answer.clone(), exact), line);
+    let replaced = reserved_script_line(answer, exact - 1);
+    let reply: Value = serde_json::from_str(&replaced).expect("a JSON line");
+    assert_eq!(reply["refused"]["reason"], "call_failed", "{reply}");
+    assert!(replaced.contains(HOW_TO_ASK_LESS), "{replaced}");
+    let smallest = clipboard_reservation(&Value::Null, &["a".to_owned()], 1);
+    let failure = ToolResult::failed(past_reservation(usize::MAX, usize::MAX));
+    assert!(failure.into_script_line().len() < smallest);
+}
+
 /// The failure that replaces an answer past its reservation takes 408 bytes beside its id at
 /// Yuna 0.1.0, and fits every kind's reservation, the smallest a `clipboard get` of a few bytes.
 #[test]

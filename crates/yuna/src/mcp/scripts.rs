@@ -106,17 +106,20 @@ impl Server {
             Ok(None) => {}
             Err(UnknownTool) => {
                 let refused = call_refused_reply(&CallRefusal::UnknownTool(call.tool));
-                if let Some(scripts) = &mut self.scripts {
-                    scripts.answer(connection, &refused.to_string());
-                }
+                self.send_to_script(connection, &refused.to_string());
             }
         }
     }
 
     /// Answers the call of the script on `connection` with `result`, if it is still there.
     pub(super) fn answer_script(&mut self, connection: u64, result: ToolResult) {
+        self.send_to_script(connection, &result.into_script_line());
+    }
+
+    /// Answers the call of the script on `connection` with `line`, if it is still there.
+    pub(super) fn send_to_script(&mut self, connection: u64, line: &str) {
         if let Some(scripts) = &mut self.scripts {
-            scripts.answer(connection, &result.into_script_line());
+            scripts.answer(connection, line);
         }
     }
 

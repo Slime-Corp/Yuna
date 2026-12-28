@@ -40,7 +40,8 @@ pub use bounds::{
 };
 pub use reservations::{
     MAX_PROMISED, action_reservation, capture_reservation, clipboard_reservation,
-    closing_reservation, listing_reservation, reserved_line, spawn_reservation,
+    closing_reservation, listing_reservation, reserved_line, reserved_script_line,
+    spawn_reservation,
 };
 pub use results::{
     Changed, ClipboardData, CopiedCapture, MAX_CLOSING_PIDS, ToolResult, capture_json,
