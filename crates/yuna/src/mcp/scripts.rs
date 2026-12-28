@@ -56,12 +56,13 @@ impl Server {
             return;
         };
         let round = scripts.serve(&mut self.compositor);
+        // First, as one that left may have asked a call in this same round.
+        self.script_calls.extend(round.calls);
         for connection in round.left {
             self.script_calls
                 .retain(|waiting| waiting.connection != connection);
             self.cancel(&Asker::Script(connection));
         }
-        self.script_calls.extend(round.calls);
         while self.held_release.is_none()
             && let Some(asked) = self.script_calls.pop_front()
         {
