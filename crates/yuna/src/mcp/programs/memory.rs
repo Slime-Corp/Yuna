@@ -372,6 +372,17 @@ mod tests {
         )
         .expect("events");
         assert_eq!(reached_around(&seat), 3);
+
+        // Killed, a program is told of a bound reached since it started alone.
+        let own = program_folder(&seat, 1);
+        fs::create_dir_all(&own).expect("folders");
+        fs::write(own.join("memory.events"), "oom 0\noom_kill 1\n").expect("events");
+        let group = SeatGroup::Given(Scope {
+            folder: seat,
+            bound: None,
+        });
+        assert_eq!(group.bound_reached(1, 2), Some(true));
+        assert_eq!(group.bound_reached(1, 3), Some(false), "before it started");
         fs::remove_dir_all(&slice).expect("removed");
     }
 }
