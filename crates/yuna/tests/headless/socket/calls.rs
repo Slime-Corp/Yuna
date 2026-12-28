@@ -143,8 +143,9 @@ fn calls_on_a_connection_are_answered_in_order() {
     yuna.stop();
 }
 
-/// A script that leaves before its answer has its call dropped, so that its place is free: twice
-/// as many calls as may wait at once are asked by scripts that leave, and none is refused.
+/// A script that leaves before its answer has its call dropped, so that its place is free, whatever
+/// it did after it asked: sent nothing more, sent another line, which waits its turn, or ended its
+/// input. As many calls as may wait at once are asked after each, and none is refused.
 #[test]
 fn a_script_that_leaves_drops_its_call() {
     let yuna = Yuna::start("call-left", &[], &[]);
@@ -161,10 +162,31 @@ fn a_script_that_leaves_drops_its_call() {
     };
     // Each reserves its answer's longest line, some 1 MiB: a little less than may wait at once.
     let at_once = yuna::mcp::MAX_PROMISED / (1 << 20) - 2;
-    for _ in 0..2 {
+    enum Then {
+        Nothing,
+        AnotherLine,
+        InputEnded,
+    }
+    for then in [
+        Then::Nothing,
+        Then::AnotherLine,
+        Then::InputEnded,
+        Then::Nothing,
+    ] {
         let mut asking: Vec<Asker> = (0..at_once).map(|_| connect()).collect();
         for asker in &mut asking {
             writeln!(asker.writer, "{waiting}").expect("sent");
+        }
+        // Its call runs before what follows comes.
+        assert!(connect().ask(r#"{"kind":"version"}"#)["ok"].is_object());
+        for asker in &mut asking {
+            match then {
+                Then::Nothing => {}
+                Then::AnotherLine => {
+                    writeln!(asker.writer, r#"{{"kind":"version"}}"#).expect("sent");
+                }
+                Then::InputEnded => asker.writer.shutdown(Shutdown::Write).expect("ended"),
+            }
         }
         // Served after them all: a refused call would have its reply by then.
         assert!(connect().ask(r#"{"kind":"version"}"#)["ok"].is_object());

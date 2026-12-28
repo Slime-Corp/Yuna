@@ -75,10 +75,9 @@
 //!
 //! A subscriber whose cursor the log dropped is sent, once its socket drains, `missed` with the
 //! exact count, then its state again. It is never closed for being slow: while it does not read,
-//! nothing is built for it, and it holds one message at most beyond its socket's buffer. A
-//! subscriber's read source stays only to see its peer gone: once its peer hangs up it is closed;
-//! once the peer sends more or ends its input, or its socket cannot be polled, the source goes,
-//! and a peer gone later is found when a write fails.
+//! nothing is built for it, and it holds one message at most beyond its socket's buffer. Nothing
+//! more of a subscriber is read, and its peer gone closes it, whatever it sent since; so it is with
+//! a connection whose call is not answered, which is then dropped.
 //!
 //! **Its file.** [`Socket::listen_beside`] is called once the seat's Wayland socket is bound, so that
 //! this Yuna holds `wayland-N.lock`: a socket file a killed Yuna left at `yuna-N` is then its to
@@ -168,8 +167,8 @@ struct Connection {
     /// Its peer's process, as the kernel gave it when it connected: none outside Yuna's PID
     /// namespace.
     pid: Option<i32>,
-    /// The source that wakes the loop when it can be read: there while its requests are read.
-    read_source: Option<RegistrationToken>,
+    /// The source that wakes the loop for its peer, and what it wakes it for.
+    read_source: Option<(RegistrationToken, PeerWatch)>,
     /// The source that wakes the loop when it can take more: there while a reply waits.
     write_source: Option<RegistrationToken>,
     reader: LineReader,
@@ -185,9 +184,18 @@ struct Connection {
     subscription: Option<Subscription>,
     /// Whether a tool's call it asked is not answered yet: nothing more of it is read until then.
     calling: bool,
-    /// Whether its read source stays while it subscribes or waits for a call, to see its peer
-    /// gone.
-    watches_hangup: bool,
+    /// Whether it sent more since it subscribed or asked its call, which is not read yet, or never:
+    /// watched still, it would wake the loop each round.
+    sent_more: bool,
+}
+
+/// What of a connection's peer wakes the loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PeerWatch {
+    /// It sent something, ended its input or left.
+    Input,
+    /// It left, which the kernel tells whatever a source asks.
+    Leaving,
 }
 
 /// A tool's call that a connection asks, for the server of its agent's seat to run.
@@ -642,7 +650,7 @@ impl Socket {
             input_cut: false,
             subscription: None,
             calling: false,
-            watches_hangup: true,
+            sent_more: false,
         };
         match connection.watch(&self.handle, self.seat, &self.noted) {
             Ok(()) => {
@@ -677,7 +685,7 @@ impl Socket {
         let runs_calls = self.runs_calls;
         let connection = &mut self.connections[index];
         if connection.subscribes() || connection.calling {
-            return connection.look_for_hangup(&self.handle);
+            return connection.look_for_hangup(&self.handle, seat, &self.noted);
         }
         if connection.may_read()
             && connection
@@ -713,8 +721,7 @@ impl Socket {
                     }
                     Answer::Call(call) => {
                         connection.calling = true;
-                        // An input ended already has no source left to see the peer gone by.
-                        connection.watches_hangup = !connection.input_ended;
+                        connection.sent_more = false;
                         calls.push(CallAsked {
                             connection: connection.key,
                             call,
@@ -741,8 +748,7 @@ impl Socket {
             connection.lines.clear();
             connection.input_cut = false;
             connection.subscription = Some(Subscription::new(kinds));
-            // An input ended already has no source left to see the peer gone by.
-            connection.watches_hangup = !connection.input_ended;
+            connection.sent_more = false;
             tracing::debug!(
                 pid = connection.pid,
                 connection = connection.key,
@@ -946,21 +952,27 @@ impl Connection {
             && !self.calling
     }
 
-    /// The read source of a subscriber, or of a connection whose call is not answered, woke the
-    /// loop, or its write source: closes it if its peer hung up; stops watching its input for good if the peer sent more, which is never read, ended
-    /// its input while it still reads, or if its socket cannot be polled. Nothing is read of it.
-    fn look_for_hangup(&mut self, handle: &LoopHandle<'static, State>) -> Served {
+    /// A source of a subscriber's, or of a connection's whose call is not answered, woke the loop:
+    /// closes it if its peer left; from then on watches for that alone if the peer sent more, or
+    /// ended its input while it still reads. Nothing is read of it.
+    fn look_for_hangup(
+        &mut self,
+        handle: &LoopHandle<'static, State>,
+        seat: SeatId,
+        noted: &Rc<RefCell<Noted>>,
+    ) -> Served {
         match hangup_seen(poll_now(&self.stream)) {
             Looked::Gone => return Served::Close,
-            Looked::Quiet => {}
-            Looked::StopWatching => {
-                self.watches_hangup = false;
-                if let Some(source) = self.read_source.take() {
-                    handle.remove(source);
-                }
+            Looked::Quiet => return Served::Open,
+            Looked::SentMore => self.sent_more = true,
+        }
+        match self.watch(handle, seat, noted) {
+            Ok(()) => Served::Open,
+            Err(error) => {
+                tracing::warn!(%error, pid = self.pid, "a connection to the IPC socket fails");
+                Served::Close
             }
         }
-        Served::Open
     }
 
     /// Reads what it sent, once, into its lines. At its end, or a failure, its read source goes:
@@ -1003,7 +1015,7 @@ impl Connection {
     /// Stops reading it for good.
     fn end_input(&mut self, handle: &LoopHandle<'static, State>) {
         self.input_ended = true;
-        if let Some(source) = self.read_source.take() {
+        if let Some((source, _)) = self.read_source.take() {
             handle.remove(source);
         }
     }
@@ -1025,9 +1037,8 @@ impl Connection {
 
     /// Watches it for what it waits for, through a source of `seat`'s that notes it in `noted`:
     /// to be read while nothing of it waits, or, subscribed or its call not answered, for its
-    /// peer gone; to be written
-    /// while a reply waits, or a subscriber's next page is due. Fails when the loop refuses a
-    /// source, and the connection is then closed.
+    /// peer gone; to be written while a reply waits, or a subscriber's next page is due. Fails when
+    /// the loop refuses a source, and the connection is then closed.
     fn watch(
         &mut self,
         handle: &LoopHandle<'static, State>,
@@ -1035,39 +1046,58 @@ impl Connection {
         noted: &Rc<RefCell<Noted>>,
     ) -> Result<(), Error> {
         let ready = Ready::Connection(self.key);
-        let hangup = self.watches_hangup && (self.calling || self.subscribes());
+        let reads = if self.may_read() {
+            Some(PeerWatch::Input)
+        } else if self.calling || self.subscribes() {
+            // Its input is watched as long as it is quiet: a call answered at once then keeps its
+            // source.
+            let quiet = !self.input_ended && !self.sent_more;
+            Some(if quiet {
+                PeerWatch::Input
+            } else {
+                PeerWatch::Leaving
+            })
+        } else {
+            None
+        };
+        match (reads, self.read_source.take()) {
+            (Some(wanted), Some((source, kept))) if wanted == kept => {
+                self.read_source = Some((source, kept));
+            }
+            (wanted, other) => {
+                if let Some((source, _)) = other {
+                    handle.remove(source);
+                }
+                if let Some(wanted) = wanted {
+                    let interest = match wanted {
+                        PeerWatch::Input => Interest::READ,
+                        PeerWatch::Leaving => Interest::EMPTY,
+                    };
+                    let source = watch(handle, seat, &self.stream, interest, noted, ready)?;
+                    self.read_source = Some((source, wanted));
+                }
+            }
+        }
         let due = self
             .subscription
             .as_ref()
             .is_some_and(|subscription| subscription.due_next_round);
-        let wanted = [
-            (
-                self.may_read() || hangup,
-                Interest::READ,
-                &mut self.read_source,
-            ),
-            (
-                !self.queue.is_empty() || due,
-                Interest::WRITE,
-                &mut self.write_source,
-            ),
-        ];
-        for (wanted, interest, source) in wanted {
-            match (wanted, source.take()) {
-                (true, None) => {
-                    *source = Some(watch(handle, seat, &self.stream, interest, noted, ready)?);
-                }
-                (true, Some(kept)) => *source = Some(kept),
-                (false, Some(gone)) => handle.remove(gone),
-                (false, None) => {}
+        match (!self.queue.is_empty() || due, self.write_source.take()) {
+            (true, None) => {
+                let source = watch(handle, seat, &self.stream, Interest::WRITE, noted, ready)?;
+                self.write_source = Some(source);
             }
+            (true, Some(kept)) => self.write_source = Some(kept),
+            (false, Some(gone)) => handle.remove(gone),
+            (false, None) => {}
         }
         Ok(())
     }
 
     /// Takes its sources out of the loop; dropped, it closes.
     fn remove_sources(self, handle: &LoopHandle<'static, State>) {
-        for source in [self.read_source, self.write_source].into_iter().flatten() {
+        let read_source = self.read_source.map(|(source, _)| source);
+        for source in [read_source, self.write_source].into_iter().flatten() {
             handle.remove(source);
         }
     }
@@ -1086,27 +1116,27 @@ fn poll_now(stream: &OwnedFd) -> rustix::io::Result<PollFlags> {
     }
 }
 
-/// What a subscriber's socket, polled, says of its peer.
+/// What the socket of a subscriber, or of a connection whose call is not answered, polled, says of
+/// its peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Looked {
-    /// It hung up, or the socket failed: the subscriber is closed.
+    /// It hung up, or the socket failed: the connection is closed.
     Gone,
     /// Nothing came.
     Quiet,
-    /// It sent more, or ended its input, or the poll failed: its input is no longer watched, and
-    /// a peer gone is found when a write fails. Watching on would wake the loop each round.
-    StopWatching,
+    /// It sent more, or ended its input; or the poll failed, and the input's state is not known.
+    SentMore,
 }
 
-/// What `polled`, a subscriber's socket polled for input, says of its peer.
+/// What `polled`, a socket polled for input, says of its peer.
 fn hangup_seen(polled: rustix::io::Result<PollFlags>) -> Looked {
     match polled {
         Ok(revents) if revents.intersects(PollFlags::HUP | PollFlags::ERR) => Looked::Gone,
-        Ok(revents) if revents.contains(PollFlags::IN) => Looked::StopWatching,
+        Ok(revents) if revents.contains(PollFlags::IN) => Looked::SentMore,
         Ok(_) => Looked::Quiet,
         Err(error) => {
-            tracing::debug!(%error, "a subscriber's socket cannot be polled: its input is no longer watched");
-            Looked::StopWatching
+            tracing::debug!(%error, "a connection's socket cannot be polled: its input is no longer watched");
+            Looked::SentMore
         }
     }
 }
@@ -1470,23 +1500,23 @@ mod tests {
     }
 
     /// A subscriber's socket that hung up or failed closes it; one whose peer sent more, or
-    /// whose poll failed, is no longer watched, a write finding its peer gone; one quiet is kept.
+    /// whose poll failed, is watched for its peer's leaving alone; one quiet is kept.
     #[test]
-    fn a_subscribers_poll_closes_keeps_or_stops_watching() {
+    fn a_subscribers_poll_closes_keeps_or_watches_its_leaving_alone() {
         assert_eq!(hangup_seen(Ok(PollFlags::HUP)), Looked::Gone);
         assert_eq!(
             hangup_seen(Ok(PollFlags::IN | PollFlags::HUP)),
             Looked::Gone
         );
         assert_eq!(hangup_seen(Ok(PollFlags::ERR)), Looked::Gone);
-        assert_eq!(hangup_seen(Ok(PollFlags::IN)), Looked::StopWatching);
+        assert_eq!(hangup_seen(Ok(PollFlags::IN)), Looked::SentMore);
         assert_eq!(hangup_seen(Ok(PollFlags::empty())), Looked::Quiet);
-        assert_eq!(hangup_seen(Err(Errno::NOMEM)), Looked::StopWatching);
+        assert_eq!(hangup_seen(Err(Errno::NOMEM)), Looked::SentMore);
         let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
         let ours = OwnedFd::from(ours);
         assert_eq!(hangup_seen(poll_now(&ours)), Looked::Quiet);
         std::io::Write::write_all(&mut &theirs, b"more\n").expect("written");
-        assert_eq!(hangup_seen(poll_now(&ours)), Looked::StopWatching);
+        assert_eq!(hangup_seen(poll_now(&ours)), Looked::SentMore);
         drop(theirs);
         assert_eq!(hangup_seen(poll_now(&ours)), Looked::Gone);
     }

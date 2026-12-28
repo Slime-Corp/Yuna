@@ -1405,9 +1405,8 @@ fn a_page_waits_for_the_arrangement_pending() {
 }
 
 /// A subscriber is one-way: a request it sends after `subscribe` gets no answer, and its stream
-/// goes on, a window opening told. Having sent more, it is no longer watched for its peer gone:
-/// once it leaves, the next write to it fails and closes it. A subscriber that sent nothing more
-/// is closed as soon as its peer hangs up, no write needed. Once the last has left, the compositor
+/// goes on, a window opening told. Whether it sent more or nothing, it is closed as soon as its
+/// peer leaves, no write needed. Once the last has left, the compositor
 /// builds no event: a title changed reads no window for them
 /// (`Compositor::windows_described_for_events`, which counts since watching began).
 #[test]
@@ -1428,19 +1427,13 @@ fn a_subscriber_answers_nothing_more_and_its_leaving_stops_the_events() {
             && message["app_id"] == "org.example.After"),
         "the stream goes on: {read:?}"
     );
+    assert!(bench.compositor.windows_described_for_events() > 0);
     drop(talkative);
-    bench.settle();
-    assert!(
-        bench.compositor.windows_described_for_events() > 0,
-        "still watched: its peer gone is found at the next write"
-    );
-    client.set_title(window, "written to a peer gone");
-    client.roundtrip(&mut bench.compositor);
     bench.settle();
     assert_eq!(
         bench.compositor.windows_described_for_events(),
         0,
-        "the write failed, the last subscriber is closed, the events unwatched"
+        "the last subscriber is closed, the events unwatched"
     );
     client.set_title(window, "unwatched");
     client.roundtrip(&mut bench.compositor);
