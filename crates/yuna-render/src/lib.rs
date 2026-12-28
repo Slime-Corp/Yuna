@@ -38,8 +38,11 @@
 //! the image's age, each entry takes the rectangles where it shows, less what the opaque pieces in
 //! front hide. The clients' pixels it needs and lacks are copied to a staging buffer, then to the
 //! buffers' textures; a dmabuf is imported once, taken from its client before the drawing and given
-//! back after. The rectangles are drawn back to front. A group the list says is drawn apart is first drawn into
-//! an image of its own, which is then drawn as one entry is. A view with final steps is drawn into
+//! back after. The rectangles are drawn back to front. On the processor, those that show a buffer's
+//! texels as they are, opaque, are copied from its texture before
+//! ([ADR-0235](../../../docs/adr/0235-on-the-processor-opaque-pixels-shown-as-they-are-are-copied-not-drawn.md)).
+//! A group the list says is drawn apart is first drawn into an image of its own, which is then drawn
+//! as one entry is. A view with final steps is drawn into
 //! an intermediate image, which one more pass takes through them to the canvas.
 //!
 //! # What it promises
@@ -54,7 +57,7 @@
 //!   what one of its entries hides of another never shows. Where each pixel shows one of its entries
 //!   alone, that entry is drawn with the group's opacity and corners, and takes no image; elsewhere
 //!   its entries are drawn apart, where they show inside the damage.
-//! - **Every pixel is opaque**: what no entry covers is black.
+//! - **Every pixel is opaque**, whatever its alpha says when read back: what no entry covers is black.
 //! - **Blended in gamma 2.2 as it is encoded**, in 8 bits or 10, with no conversion (ADR-0213). A
 //!   buffer shown pixel for pixel keeps its exact codes when its bits, the blend's and the output's
 //!   are as many; blended in 10 bits for an output of 8, a pixel may move by one level.

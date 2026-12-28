@@ -14,7 +14,7 @@ use yuna_types::{BufferId, BufferRect};
 
 use crate::dmabuf::Dmabuf;
 use crate::error::RenderError;
-use crate::gpu::{Gpu, Image, Use};
+use crate::gpu::{Gpu, Image, Use, texture_uses};
 use crate::pipelines::Pipelines;
 
 /// The bytes of a pixel, in every format a client's buffer is copied in.
@@ -276,7 +276,9 @@ impl Textures {
                 return Err(RenderError::Refused("it has another size than its name"));
             }
         };
-        let set = self.sets.take(pipelines, &image)?;
+        let set = self
+            .sets
+            .take(pipelines, &image, self.gpu.texture_layout())?;
         Ok(Texture {
             image,
             set,
@@ -294,13 +296,12 @@ impl Textures {
         let (format, has_alpha) = texture_format(format)
             .filter(|&(format, _)| format != vk::Format::R16G16B16A16_SFLOAT)
             .ok_or(RenderError::Refused("its format is not copied"))?;
-        let wanted = vk::FormatFeatureFlags::SAMPLED_IMAGE
-            | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR
-            | vk::FormatFeatureFlags::TRANSFER_DST;
+        let (usage, wanted) = texture_uses(self.gpu.copies);
+        let wanted = wanted | vk::FormatFeatureFlags::TRANSFER_DST;
         if !self.gpu.supports(format, wanted) {
             return Err(RenderError::Refused("the device does not read its format"));
         }
-        let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
+        let usage = usage | vk::ImageUsageFlags::TRANSFER_DST;
         Image::new(&self.gpu, size, (format, has_alpha), usage, Use::Texture)
     }
 
@@ -349,12 +350,31 @@ impl Textures {
         buffer: BufferId,
         submission: u64,
     ) -> Option<vk::DescriptorSet> {
+        self.used(buffer, submission).map(|texture| texture.set)
+    }
+
+    /// The image of that texture, to copy from into one of `format`; none too when its texels are of
+    /// another format, which a copy would not convert.
+    pub(crate) fn use_image(
+        &mut self,
+        buffer: BufferId,
+        format: vk::Format,
+        submission: u64,
+    ) -> Option<vk::Image> {
+        self.used(buffer, submission)
+            .map(|texture| &texture.image)
+            .filter(|image| image.format == format)
+            .map(|image| image.handle)
+    }
+
+    /// The texture that holds `buffer`'s content, kept until `submission` is done.
+    fn used(&mut self, buffer: BufferId, submission: u64) -> Option<&Texture> {
         let texture = self.by_buffer.get_mut(&buffer)?;
         if let Pixels::Copied(copied) = &texture.pixels {
             copied.held?;
         }
         texture.used = submission;
-        Some(texture.set)
+        Some(texture)
     }
 
     /// Records in `commands`, for `submission`, that the device takes the dmabufs this frame reads
@@ -370,13 +390,14 @@ impl Textures {
                 texture.used = submission;
             }
         }
+        let (layout, (_, access)) = (self.gpu.texture_layout(), self.gpu.texture_reads());
         self.hand_over(commands, barriers, |barrier, ours| {
             barrier
-                .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                .dst_access_mask(access)
                 .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
                 .dst_queue_family_index(ours)
                 .old_layout(vk::ImageLayout::GENERAL)
-                .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                .new_layout(layout)
         });
     }
 
@@ -386,11 +407,12 @@ impl Textures {
         commands: vk::CommandBuffer,
         barriers: &mut Vec<vk::ImageMemoryBarrier2<'static>>,
     ) {
+        let layout = self.gpu.texture_layout();
         self.hand_over(commands, barriers, |barrier, ours| {
             barrier
                 .src_queue_family_index(ours)
                 .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
-                .old_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                .old_layout(layout)
                 .new_layout(vk::ImageLayout::GENERAL)
         });
     }
@@ -404,14 +426,15 @@ impl Textures {
         to: impl Fn(vk::ImageMemoryBarrier2<'static>, u32) -> vk::ImageMemoryBarrier2<'static>,
     ) {
         barriers.clear();
+        let (stages, _) = self.gpu.texture_reads();
         for texture in self
             .in_place
             .iter()
             .filter_map(|buffer| self.by_buffer.get(buffer))
         {
             let barrier = vk::ImageMemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                .src_stage_mask(stages)
+                .dst_stage_mask(stages)
                 .image(texture.image.handle)
                 .subresource_range(crate::gpu::WHOLE_IMAGE);
             barriers.push(to(barrier, self.gpu.queue_family));
@@ -454,16 +477,17 @@ impl Textures {
             }
         };
         barriers.clear();
+        let (layout, (stages, access)) = (gpu.texture_layout(), gpu.texture_reads());
         each(&mut |_, image, copied| {
             let from = if copied.written {
-                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
+                layout
             } else {
                 vk::ImageLayout::UNDEFINED
             };
             // The frames before may still read it: the copy waits for them.
             barriers.push(
                 vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .src_stage_mask(stages)
                     .dst_stage_mask(vk::PipelineStageFlags2::COPY)
                     .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
                     .old_layout(from)
@@ -516,10 +540,10 @@ impl Textures {
             *barrier = barrier
                 .src_stage_mask(vk::PipelineStageFlags2::COPY)
                 .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                .dst_stage_mask(stages)
+                .dst_access_mask(access)
                 .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+                .new_layout(layout);
         }
         let info = vk::DependencyInfo::default().image_memory_barriers(barriers);
         // SAFETY: as above.
@@ -620,11 +644,12 @@ impl Sets {
         }
     }
 
-    /// A set that names `image`, read by a shader.
+    /// A set that names `image`, laid out as `layout` when a shader reads it.
     pub(crate) fn take(
         &mut self,
         pipelines: &Pipelines,
         image: &Image,
+        layout: vk::ImageLayout,
     ) -> Result<vk::DescriptorSet, RenderError> {
         let set = match self.free.pop() {
             Some(set) => set,
@@ -632,7 +657,7 @@ impl Sets {
         };
         let images = [vk::DescriptorImageInfo::default()
             .image_view(image.view)
-            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            .image_layout(layout)];
         let write = vk::WriteDescriptorSet::default()
             .dst_set(set)
             .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)

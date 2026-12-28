@@ -65,7 +65,7 @@ fn the_final_steps_apply_in_their_order() {
             let size = (48, 40);
             let mut stage = Stage::with(size, 120, Transform::Normal, format);
             let buffer: Buffer = noise(size, 21, all(size));
-            stage.surface(Rect::new(0.0, 0.0, 48.0, 40.0), 1, buffer);
+            stage.opaque_surface(Rect::new(0.0, 0.0, 48.0, 40.0), 1, buffer);
             stage.configure(|config| config.steps = steps);
             let list = stage.latch().expect("a list");
             let mut canvas = renderer.canvas(size, output, 1).expect("a canvas");

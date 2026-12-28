@@ -23,7 +23,7 @@ use crate::output::OutputMode;
 /// a caller of the library's that reads pixels, waits for one.
 pub(crate) const FRAME_BOUND: Duration = Duration::from_secs(5);
 
-/// The format an output is drawn in: 8 bits a colour, red first in memory.
+/// The format an output is drawn in: 8 bits a colour, blue first in memory.
 const FORMAT: BlendFormat = BlendFormat::Unorm8;
 
 /// Opens the renderer on `device`, its pipelines compiled: no frame waits for them.
@@ -154,8 +154,14 @@ impl VulkanTarget {
             width: side(region.size.w)?,
             height: side(region.size.h)?,
         };
-        renderer
+        let mut pixels = renderer
             .read(&mut self.canvas, &frame, part)
-            .map_err(|e| Error::Renderer(format!("cannot read output {id}: {e}")))
+            .map_err(|e| Error::Renderer(format!("cannot read output {id}: {e}")))?;
+        // As GLES gives them: red first, and opaque, which the renderer leaves unsaid.
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let [blue, green, red, _] = *pixel;
+            *pixel = [red, green, blue, 255];
+        }
+        Ok(pixels)
     }
 }

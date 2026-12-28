@@ -3,55 +3,153 @@
 
 use drm_fourcc::DrmFourcc;
 use yuna_colour::steps::BlendFormat;
-use yuna_types::{BufferRect, BufferSourceRect, Rect, Transform};
+use yuna_render::Renderer;
+use yuna_scene::{Owner, ZOrder};
+use yuna_types::{BufferRect, BufferSourceRect, Point, Rect, Transform};
 
 use crate::common::{Buffer, Stage, all, noise, renderer};
 
+/// Told opaque or not: the first is copied, on the processor, where it is not turned.
 #[test]
 fn a_buffer_shown_pixel_for_pixel_is_copied_exactly_turned_each_way() {
     let mut renderer = renderer(&[BlendFormat::Unorm8]);
-    for scale in [120, 150, 180] {
-        for transform in Transform::ALL {
-            let size = (40, 24);
-            let mut stage = Stage::new((90, 90), scale);
-            let (across, down) = if transform.swaps_axes() {
-                (24.0, 40.0)
-            } else {
-                (40.0, 24.0)
-            };
-            let units = f64::from(scale) / 120.0;
-            let place = Rect::new(12.0, 8.0, across / units, down / units);
-            let node = stage.surface(place, 1, noise(size, 7, all(size)));
-            stage.batch.set_buffer_transform(node, transform);
-            let list = stage.latch().expect("a list");
-            let mut canvas = renderer
-                .canvas((90, 90), BlendFormat::Unorm8, 1)
-                .expect("a canvas");
-            let (_, image) =
-                crate::common::draw(&mut renderer, &mut canvas, &list, &mut stage.buffers);
-            let entry = &list.entries()[0];
-            let buffer = stage.buffers.held.values().next().expect("the buffer");
-            for y in 0..90 {
-                for x in 0..90 {
-                    let inside = (entry.visible.x..entry.visible.x + entry.visible.width)
-                        .contains(&x)
-                        && (entry.visible.y..entry.visible.y + entry.visible.height).contains(&y);
-                    let expected = if inside {
-                        let at = (f64::from(x) + 0.5, f64::from(y) + 0.5);
-                        let (u, v) = entry.buffer_point(at.0, at.1).expect("a point");
-                        buffer.at(u as u32, v as u32)
-                    } else {
-                        [0, 0, 0, 255]
-                    };
-                    assert_eq!(
-                        image.at(x, y),
-                        expected,
-                        "at ({x}, {y}), {transform:?}, scale {scale}"
-                    );
-                }
+    for (size, told) in [((40, 24), false), ((40, 24), true), ((24, 24), true)] {
+        for scale in [120, 150, 180] {
+            for transform in Transform::ALL {
+                shows_each_texel(&mut renderer, size, (scale, transform), told);
             }
         }
     }
+    crate::common::assert_valid();
+}
+
+/// Draws a buffer of `size` texels, turned by `transform`, a texel a pixel at `scale`, `told` opaque or
+/// not, and compares each pixel with its texel.
+fn shows_each_texel(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    (scale, transform): (u16, Transform),
+    told: bool,
+) {
+    let mut stage = Stage::new((90, 90), scale);
+    let (across, down) = if transform.swaps_axes() {
+        (size.1, size.0)
+    } else {
+        size
+    };
+    let units = f64::from(scale) / 120.0;
+    let place = Rect::new(
+        12.0,
+        8.0,
+        f64::from(across) / units,
+        f64::from(down) / units,
+    );
+    let texels = noise(size, 7, all(size));
+    let node = if told {
+        stage.opaque_surface(place, 1, texels)
+    } else {
+        stage.surface(place, 1, texels)
+    };
+    stage.batch.set_buffer_transform(node, transform);
+    let list = stage.latch().expect("a list");
+    let mut canvas = renderer
+        .canvas((90, 90), BlendFormat::Unorm8, 1)
+        .expect("a canvas");
+    let (_, image) = crate::common::draw(renderer, &mut canvas, &list, &mut stage.buffers);
+    let entry = &list.entries()[0];
+    let buffer = stage.buffers.held.values().next().expect("the buffer");
+    for y in 0..90 {
+        for x in 0..90 {
+            let inside = (entry.visible.x..entry.visible.x + entry.visible.width).contains(&x)
+                && (entry.visible.y..entry.visible.y + entry.visible.height).contains(&y);
+            let expected = if inside {
+                let at = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+                let (u, v) = entry.buffer_point(at.0, at.1).expect("a point");
+                buffer.at(u as u32, v as u32)
+            } else {
+                [0, 0, 0, 255]
+            };
+            assert_eq!(
+                image.at(x, y),
+                expected,
+                "at ({x}, {y}), {transform:?}, scale {scale}, {size:?}, opaque: {told}"
+            );
+        }
+    }
+}
+
+/// Past the rectangles a region is cut into, what lies behind an opaque window is drawn there too,
+/// and must not show: neither where it is copied as it is, nor where it is drawn. In two groups side
+/// by side, rounded or not, whose hidden parts are then counted together, and few windows or many, so
+/// that the bound is met within a group, or by the two.
+#[test]
+fn windows_shown_as_they_are_hide_what_lies_behind_however_many_they_are() {
+    let mut renderer = renderer(&[BlendFormat::Unorm8]);
+    for rounded in [false, true] {
+        for rows in [2, 8, 15] {
+            hides_what_lies_behind(&mut renderer, rounded, rows);
+        }
+    }
+}
+
+fn hides_what_lies_behind(renderer: &mut Renderer, rounded: bool, rows: u32) {
+    let (view, small) = ((120, 90), (3, 2));
+    let mut stage = Stage::new(view, 120);
+    let behind = noise(view, 5, all(view));
+    stage.opaque_surface(Rect::new(0.0, 0.0, 120.0, 90.0), 1, behind);
+    let groups = [0.0, 60.0].map(|left| {
+        let group = stage.scene.new_node_id(Owner::Yuna);
+        let root = stage.root;
+        stage.batch.create_group(group, Some(root), ZOrder::Top);
+        stage.place(group, Rect::new(left, 0.0, 60.0, 90.0));
+        if rounded {
+            stage.batch.set_corner_radius(group, 8.0);
+        }
+        group
+    });
+    for number in 0..20 * rows {
+        let (column, row) = (number % 20, number / 20);
+        // Its place is its group's.
+        let place = Rect::new(
+            f64::from(column % 10) * 6.0 + 1.0,
+            f64::from(row) * 6.0 + 1.0,
+            f64::from(small.0),
+            f64::from(small.1),
+        );
+        let buffer = noise(small, number, all(small));
+        let node = stage.opaque_surface(place, u64::from(number) + 2, buffer);
+        let group = groups[(column / 10) as usize];
+        stage.batch.move_node(node, Some(group), ZOrder::Top);
+    }
+    assert_matches(
+        &mut stage,
+        renderer,
+        &format!("{rows} rows, rounded: {rounded}"),
+    );
+}
+
+/// A frame with nothing to draw but what it copies still has black where a window was.
+#[test]
+fn a_window_that_moved_leaves_black_behind_it() {
+    let mut renderer = renderer(&[BlendFormat::Unorm8]);
+    let mut stage = Stage::new((40, 20), 120);
+    let size = (10, 10);
+    let window = noise(size, 9, all(size));
+    let node = stage.opaque_surface(Rect::new(2.0, 2.0, 10.0, 10.0), 1, window.clone());
+    let mut canvas = renderer
+        .canvas((40, 20), BlendFormat::Unorm8, 1)
+        .expect("a canvas");
+    let mut frame = |stage: &mut Stage| {
+        let list = stage.latch().expect("a list");
+        let image = crate::common::draw(&mut renderer, &mut canvas, &list, &mut stage.buffers).1;
+        stage.give_back(list);
+        image
+    };
+    assert_eq!(frame(&mut stage).at(4, 5), window.at(2, 3));
+    stage.batch.set_position(node, Point { x: 25.0, y: 2.0 });
+    let moved = frame(&mut stage);
+    assert_eq!(moved.at(4, 5), [0, 0, 0, 255]);
+    assert_eq!(moved.at(27, 5), window.at(2, 3));
     crate::common::assert_valid();
 }
 

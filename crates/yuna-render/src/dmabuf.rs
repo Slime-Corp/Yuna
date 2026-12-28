@@ -16,7 +16,7 @@ use drm_fourcc::{DrmFormat, DrmFourcc, DrmModifier};
 use yuna_types::DeviceId;
 
 use crate::error::RenderError;
-use crate::gpu::{Gpu, Image, Use};
+use crate::gpu::{Gpu, Image, Use, texture_uses};
 use crate::textures::{PIXEL, texture_format};
 use crate::vulkan::{Instance, has_extension};
 
@@ -95,20 +95,21 @@ impl Importer {
             .all(|name| has_extension(extensions, name))
     }
 
-    /// What `device`, `physical` opened with [`EXTENSIONS`], imports.
+    /// What `device`, `physical` opened with [`EXTENSIONS`], imports to draw, and to copy from if it
+    /// `copies` ([`Gpu::copies`]).
     pub(crate) fn new(
         vulkan: &Instance,
         physical: vk::PhysicalDevice,
         device: &ash::Device,
+        copies: bool,
     ) -> Importer {
+        let (usage, wanted) = texture_uses(copies);
         let mut formats = Vec::new();
         for code in FORMATS {
             let Some((format, _)) = texture_format(code) else {
                 continue;
             };
             for modifier in modifiers(vulkan, physical, format) {
-                let wanted = vk::FormatFeatureFlags::SAMPLED_IMAGE
-                    | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR;
                 if !modifier
                     .drm_format_modifier_tiling_features
                     .contains(wanted)
@@ -116,7 +117,9 @@ impl Importer {
                     continue;
                 }
                 let modifier_code = modifier.drm_format_modifier;
-                if let Some(longest) = longest_sides(vulkan, physical, format, modifier_code) {
+                if let Some(longest) =
+                    longest_sides(vulkan, physical, (format, usage), modifier_code)
+                {
                     formats.push(Importable {
                         format: DrmFormat {
                             code,
@@ -138,7 +141,7 @@ impl Importer {
         self.formats.iter().map(|importable| importable.format)
     }
 
-    /// Makes an image of `buffer`'s own memory on `gpu`, for shaders to read.
+    /// Makes an image of `buffer`'s own memory on `gpu`, for its frames to read.
     pub(crate) fn import(&self, gpu: &Arc<Gpu>, buffer: &Dmabuf<'_>) -> Result<Image, RenderError> {
         let refused = |why| Err(RenderError::Refused(why));
         if buffer.device != gpu.id {
@@ -179,7 +182,8 @@ impl Importer {
             .drm_format_modifier(buffer.format.modifier.into())
             .plane_layouts(&layouts);
         let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(DMA_BUF);
-        let info = Image::info(buffer.size, format, vk::ImageUsageFlags::SAMPLED)
+        let (usage, _) = texture_uses(gpu.copies);
+        let info = Image::info(buffer.size, format, usage)
             .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
             .push_next(&mut modifier)
             .push_next(&mut external);
@@ -260,12 +264,12 @@ fn modifiers(
     found
 }
 
-/// The widest and tallest image of `format` and `modifier` that `physical` imports to be read by
-/// shaders; none if it imports none.
+/// The widest and tallest image of `format` and `modifier` that `physical` imports for `usage`; none
+/// if it imports none.
 fn longest_sides(
     vulkan: &Instance,
     physical: vk::PhysicalDevice,
-    format: vk::Format,
+    (format, usage): (vk::Format, vk::ImageUsageFlags),
     modifier: u64,
 ) -> Option<(u32, u32)> {
     let mut of_modifier = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
@@ -276,7 +280,7 @@ fn longest_sides(
         .format(format)
         .ty(vk::ImageType::TYPE_2D)
         .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
-        .usage(vk::ImageUsageFlags::SAMPLED)
+        .usage(usage)
         .push_next(&mut of_modifier)
         .push_next(&mut external);
     let mut shared = vk::ExternalImageFormatProperties::default();

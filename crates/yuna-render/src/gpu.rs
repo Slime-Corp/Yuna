@@ -38,6 +38,10 @@ pub(crate) struct Gpu {
     pub(crate) clock: Option<DeviceClock>,
     /// The queue's priority, as the driver granted it.
     pub(crate) priority: QueuePriority,
+    /// Whether what a buffer shows opaque, a texel a pixel, is copied from its texture rather than
+    /// drawn: on the processor, where a copy reads and writes memory, and a draw runs a shader for
+    /// each pixel, tile by tile.
+    pub(crate) copies: bool,
     /// What imports clients' dmabufs; none on a device that cannot.
     pub(crate) importer: Option<Importer>,
     physical: vk::PhysicalDevice,
@@ -69,6 +73,23 @@ pub enum FrameTimes {
     /// It does not: for a device on the processor, where each time noted touches every tile of the
     /// image, however small the change drawn. What waits for a frame tells when it ended.
     Unknown,
+}
+
+/// What a client's texture is read by, on a device that copies from them or not
+/// ([`Gpu::copies`]): what its image is made for, and what its format must allow.
+pub(crate) fn texture_uses(copies: bool) -> (vk::ImageUsageFlags, vk::FormatFeatureFlags) {
+    let shader = (
+        vk::ImageUsageFlags::SAMPLED,
+        vk::FormatFeatureFlags::SAMPLED_IMAGE | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR,
+    );
+    if copies {
+        (
+            shader.0 | vk::ImageUsageFlags::TRANSFER_SRC,
+            shader.1 | vk::FormatFeatureFlags::TRANSFER_SRC,
+        )
+    } else {
+        shader
+    }
 }
 
 /// What a piece of memory holds: how it is counted.
@@ -180,9 +201,11 @@ impl Gpu {
         let clock = timed
             .then(|| DeviceClock::new(&vulkan, physical, &device, ticks, calibrated))
             .flatten();
-        let importer = imports.then(|| Importer::new(&vulkan, physical, &device));
+        let copies = id == DeviceId::Processor;
+        let importer = imports.then(|| Importer::new(&vulkan, physical, &device, copies));
         Ok(Gpu {
             id,
+            copies,
             importer,
             device,
             queue,
@@ -214,6 +237,32 @@ impl Gpu {
                 .get_physical_device_format_properties(self.physical, format)
         };
         properties.optimal_tiling_features.contains(wanted)
+    }
+
+    /// How a client's texture is laid out while frames read it: for the one use they make of it, or
+    /// for both a shader's and a copy's.
+    pub(crate) fn texture_layout(&self) -> vk::ImageLayout {
+        if self.copies {
+            vk::ImageLayout::GENERAL
+        } else {
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
+        }
+    }
+
+    /// The stages of a frame that read a client's texture, and how they do.
+    pub(crate) fn texture_reads(&self) -> (vk::PipelineStageFlags2, vk::AccessFlags2) {
+        let shader = (
+            vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
+        if self.copies {
+            (
+                shader.0 | vk::PipelineStageFlags2::COPY,
+                shader.1 | vk::AccessFlags2::TRANSFER_READ,
+            )
+        } else {
+            shader
+        }
     }
 
     /// The submissions done.
@@ -369,6 +418,7 @@ impl Drop for Memory {
 /// is done with it.
 pub(crate) struct Image {
     pub(crate) handle: vk::Image,
+    pub(crate) format: vk::Format,
     pub(crate) view: vk::ImageView,
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -477,6 +527,7 @@ impl Image {
         match view {
             Ok(view) => Ok(Image {
                 handle,
+                format,
                 view,
                 width,
                 height,

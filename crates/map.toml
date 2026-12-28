@@ -132,7 +132,7 @@ tracing-subscriber = { owner = "yuna" }
 "crates/yuna-render/src/dmabuf.rs" = { count = 3 }
 "crates/yuna-render/src/gpu.rs" = { count = 25 }
 "crates/yuna-render/src/pipelines.rs" = { count = 9 }
-"crates/yuna-render/src/renderer.rs" = { count = 8 }
+"crates/yuna-render/src/renderer.rs" = { count = 9 }
 "crates/yuna-render/src/textures.rs" = { count = 8 }
 "crates/yuna-render/src/vulkan.rs" = { count = 12 }
 "crates/yuna-render/tests/drawing/common.rs" = { count = 5 }

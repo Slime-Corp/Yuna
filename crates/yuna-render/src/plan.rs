@@ -158,7 +158,13 @@ pub(crate) struct Draw {
     origin: Origin,
     /// Its rectangles, in [`Plan::rects`]: they never overlap.
     pub(crate) rects: Range<u32>,
+    /// What takes a pixel of the view's own image to the texel it shows, when each shows one, opaque
+    /// and as it is ([`Plan::copied`]).
+    copied: Option<Offset>,
 }
+
+/// From a pixel to a texel, along x and y.
+pub(crate) type Offset = [i32; 2];
 
 /// A group's entries drawn apart into an image, which its own draws then join to what lies behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +211,11 @@ pub(crate) struct Plan {
     pub(crate) black: Range<u32>,
     /// What the image of each depth is for.
     pub(crate) pictures: [PictureSizes; JOINED_DEPTH],
+    /// Whether the device copies what is shown as it is, rather than draw it.
+    pub(crate) copies: bool,
+    /// Whether nothing is drawn behind what hides it: then what is copied may be so before anything
+    /// is drawn.
+    exact: bool,
     /// Whether groups may be drawn apart.
     apart: bool,
     /// Regions to work in.
@@ -224,6 +235,14 @@ struct Level<'a> {
 }
 
 impl Plan {
+    /// An empty one, for a device that copies what is shown as it is, or draws it.
+    pub(crate) fn new(copies: bool) -> Plan {
+        Plan {
+            copies,
+            ..Plan::default()
+        }
+    }
+
     /// Decides what to draw of `list` into an image that is right but for `damage`.
     ///
     /// Front to back, each entry's opaque pieces ([`RenderList::opaque_pieces`]) replace what is
@@ -241,6 +260,7 @@ impl Plan {
         self.steps.clear();
         self.rects.clear();
         self.apart = apart;
+        self.exact = true;
         self.pictures = [PictureSizes::default(); JOINED_DEPTH];
         if apart {
             self.size_pictures(list.groups(), 0);
@@ -260,6 +280,12 @@ impl Plan {
         self.rects.extend(left.rects().iter().map(instance));
         self.black = start..self.next_rect();
         self.spare.push(left);
+    }
+
+    /// What takes a pixel of `draw`'s rectangles to the texel of its buffer to copy there, before
+    /// anything is drawn; none when it must be drawn.
+    pub(crate) fn copied(&self, draw: &Draw) -> Option<Offset> {
+        draw.copied.filter(|_| self.exact)
     }
 
     /// The places in the list of the entries drawn.
@@ -321,6 +347,9 @@ impl Plan {
             return;
         };
         let weighed = !level.weight.is_none();
+        let copied = (self.copies && level.depth == 0 && !weighed)
+            .then(|| copy_offset(entry))
+            .flatten();
         let start = self.next_rect();
         for piece in level.list.opaque_pieces(index) {
             let Some(piece) = intersection(piece, entry.visible) else {
@@ -331,7 +360,7 @@ impl Plan {
                 // What is drawn behind it would show through.
                 left.subtract_exactly(piece);
             } else {
-                left.subtract(piece);
+                self.exact &= left.subtract(piece);
             }
         }
         let source = Source::Entry(index);
@@ -340,13 +369,13 @@ impl Plan {
             None => Join::Blend,
             Some(_) => Join::Rounded,
         };
-        self.push_draw(level, source, (join, true), start);
+        self.push_draw(level, source, (join, true), start, copied);
         let start = self.next_rect();
         self.push_inside(left, entry.visible, level.origin);
         let rounded = level.weight.corners.is_some()
             || Corners::of(entry.destination, entry.corner_radius).is_some();
         let join = if rounded { Join::Rounded } else { Join::Blend };
-        self.push_draw(level, source, (join, false), start);
+        self.push_draw(level, source, (join, false), start, None);
     }
 
     /// Plans `group`, one of `level`'s, and the groups it holds, `held`, in `left`, and takes from
@@ -490,7 +519,7 @@ impl Plan {
             Some(_) => Join::Rounded,
             None => Join::Blend,
         };
-        self.push_draw(level, source, (join, false), start);
+        self.push_draw(level, source, (join, false), start, None);
     }
 
     /// Makes `left`, in `place`, the rectangles `parts` hold, none sharing a pixel: unless that cuts
@@ -505,6 +534,8 @@ impl Plan {
         }
         if exactly || kept.rects().len() <= REGION_RECTS.max(left.rects().len()) {
             std::mem::swap(left, &mut kept);
+        } else {
+            self.exact = false;
         }
         self.spare.push(kept);
     }
@@ -520,13 +551,14 @@ impl Plan {
     }
 
     /// Pushes the draw of `source` at `level`, joined as said and solid or not, in the rectangles
-    /// from `start`.
+    /// from `start`, copied from there if it can be.
     fn push_draw(
         &mut self,
         level: &Level<'_>,
         source: Source,
         (join, solid): (Join, bool),
         start: u32,
+        copied: Option<Offset>,
     ) {
         let rects = start..self.next_rect();
         if !rects.is_empty() {
@@ -537,6 +569,7 @@ impl Plan {
                 weight: level.weight,
                 origin: level.origin,
                 rects,
+                copied,
             }));
         }
     }
@@ -837,6 +870,24 @@ fn shown(entry: &Entry) -> Option<Shown> {
         bounds,
         texel,
     })
+}
+
+/// What takes a pixel of the view to the texel of `entry`'s buffer it shows, when each shows one as it
+/// is; none when it is a fill, scaled, turned, or not wholly in its buffer.
+fn copy_offset(entry: &Entry) -> Option<Offset> {
+    let shown = shown(entry)?;
+    let upright = shown.contents == Contents::Copy && shown.stride == [1.0, 0.0, 0.0, 1.0];
+    let sides = [entry.visible.width, entry.visible.height];
+    let along = |axis: usize| {
+        let (texel, side) = (shown.texel[axis], f64::from(sides[axis]));
+        let inside = texel >= shown.bounds[axis] && texel + side <= shown.bounds[axis + 2];
+        // Whole, and within two images' sides, far below 31 bits.
+        (inside && texel.fract() == 0.0).then(|| (texel - shown.pixel[axis]) as i32)
+    };
+    if !upright {
+        return None;
+    }
+    Some([along(0)?, along(1)?])
 }
 
 /// 2 over each side of `size`: what takes a pixel to Vulkan's clip space, from -1 to 1.

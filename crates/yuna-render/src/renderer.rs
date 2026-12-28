@@ -21,7 +21,7 @@ use crate::error::RenderError;
 use crate::gpu::{FrameTimes, Gpu, HostBuffer, Image, LAST_WAIT, QueuePriority, Use, WHOLE_IMAGE};
 use crate::pipelines::{PipelineCompiler, Pipelines, STAGES, Set, picture_format, target_format};
 use crate::plan::{
-    Constants, Contents, Draw, Join, Picture, Plan, Source, Step, constants, to_clip,
+    Constants, Contents, Draw, Join, Offset, Picture, Plan, Source, Step, constants, to_clip,
 };
 use crate::region::intersection;
 use crate::textures::{ClientBuffers, PIXEL, Textures};
@@ -34,6 +34,8 @@ pub struct Renderer {
     held: Option<Held>,
     plan: Plan,
     barriers: Vec<vk::ImageMemoryBarrier2<'static>>,
+    /// Those of one of a frame's copies into its image.
+    regions: Vec<vk::ImageCopy>,
     /// The submissions made.
     submitted: u64,
     /// The device's clock against the system's, as last read; none before, or on a device that
@@ -154,9 +156,10 @@ impl Renderer {
                 pipelines: Arc::new(Pipelines::new(&gpu, formats)?),
                 textures: Textures::new(&gpu),
             }),
+            plan: Plan::new(gpu.copies),
             gpu,
-            plan: Plan::default(),
             barriers: Vec::new(),
+            regions: Vec::new(),
             submitted: 0,
             calibration: None,
         })
@@ -296,6 +299,7 @@ impl Renderer {
             held,
             plan,
             barriers,
+            regions,
             submitted,
             calibration: _,
         } = self;
@@ -412,18 +416,22 @@ impl Renderer {
                 pictures,
                 sets: (blend_set, picture_set),
                 textures: &mut *textures,
+                regions,
                 submission,
                 missing: 0,
             };
-            frame.record(Target {
+            let target = Target {
                 image: into,
                 size,
                 before,
-            });
+            };
+            // The last pass reads the alpha of what is blended, which a copy leaves as it is.
+            let mut written = frame.record(target, blended.is_none());
             let missing = frame.missing;
             if let Some(blended) = &blended {
                 recorder.to_read(
                     blended.image.handle,
+                    written,
                     vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
                 );
                 recorder.begin(&Target {
@@ -439,9 +447,14 @@ impl Renderer {
                     last_rects.clone(),
                 );
                 recorder.end();
+                written = Written::Drawn;
             }
             textures.give_back(recorder.commands, barriers);
-            recorder.to_read(image.image.handle, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+            recorder.to_read(
+                image.image.handle,
+                written,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            );
             recorder.time(2);
             image.commands.submit(submission)?;
             Ok(missing)
@@ -518,8 +531,9 @@ impl Renderer {
     }
 
     /// Reads back the pixels `part` of `frame`, drawn into `canvas`: row after row from the top, 4
-    /// bytes a pixel, red first in 8 bits, and in 10 a 32-bit number with red lowest. Waits for the
-    /// frame, then for the copy.
+    /// bytes a pixel, blue first in 8 bits, and in 10 a 32-bit number with red lowest. Every pixel is
+    /// opaque, whatever its alpha says: a pixel copied keeps what its client left there. Waits for
+    /// the frame, then for the copy.
     pub fn read(
         &mut self,
         canvas: &mut Canvas,
@@ -721,8 +735,37 @@ enum Before {
     Copied(Option<u64>),
     /// Drawn into by this frame, in the area given alone, which goes on.
     Drawn(PixelRect),
+    /// Copied into by this frame, which draws the rest.
+    Filled,
     /// Read as a picture: what of it is drawn into, cleared first.
     Joined(PixelRect),
+}
+
+/// How a frame last wrote to an image.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// By a pass.
+    Drawn,
+    /// By copies alone.
+    Copied,
+}
+
+impl Written {
+    /// The stage that wrote, how it did, and how the image is then laid out.
+    fn by(self) -> (vk::PipelineStageFlags2, vk::AccessFlags2, vk::ImageLayout) {
+        match self {
+            Written::Drawn => (
+                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            ),
+            Written::Copied => (
+                vk::PipelineStageFlags2::COPY,
+                vk::AccessFlags2::TRANSFER_WRITE,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            ),
+        }
+    }
 }
 
 /// Records one frame's commands.
@@ -775,6 +818,47 @@ impl Recorder<'_> {
         unsafe { self.gpu.device.cmd_pipeline_barrier2(self.commands, &info) };
     }
 
+    /// Has copies into `image` wait for what read it last, over the list it holds, if known: it is
+    /// then kept.
+    fn begin_copies(&self, image: vk::Image, held: Option<u64>) {
+        let (stage, access, layout) = Written::Copied.by();
+        self.barrier(
+            vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(
+                    vk::PipelineStageFlags2::COPY
+                        | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                )
+                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                .dst_stage_mask(stage)
+                .dst_access_mask(access)
+                .old_layout(held.map_or(vk::ImageLayout::UNDEFINED, |_| {
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL
+                }))
+                .new_layout(layout)
+                .image(image),
+        );
+    }
+
+    /// Copies `regions` of a client's texture `from` into `into`, which [`Recorder::begin_copies`]
+    /// readied.
+    fn copy(&self, from: vk::Image, into: vk::Image, regions: &[vk::ImageCopy]) {
+        if regions.is_empty() {
+            return;
+        }
+        // SAFETY: as `Recorder` says; both images are laid out as said, of one format, each region
+        // lies within both (`Plan::copied`), and none overlaps another where it is written.
+        unsafe {
+            self.gpu.device.cmd_copy_image(
+                self.commands,
+                from,
+                self.gpu.texture_layout(),
+                into,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                regions,
+            );
+        }
+    }
+
     /// Starts drawing into `target`, over what it holds if that is known, and gives the area drawn
     /// into.
     fn begin(&self, target: &Target<'_>) -> PixelRect {
@@ -796,6 +880,10 @@ impl Recorder<'_> {
             vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
             vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
         );
+        let filled = (
+            vk::PipelineStageFlags2::COPY,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+        );
         // Without a list, every pixel is drawn: nothing to keep.
         let kept = |list: Option<u64>| match list {
             Some(_) => vk::AttachmentLoadOp::LOAD,
@@ -805,7 +893,12 @@ impl Recorder<'_> {
             Before::Read(list) => (read, kept(list), whole),
             Before::Copied(list) => (copied, kept(list), whole),
             Before::Drawn(area) => (drawn, vk::AttachmentLoadOp::LOAD, area),
+            Before::Filled => (filled, vk::AttachmentLoadOp::LOAD, whole),
             Before::Joined(area) => (read, vk::AttachmentLoadOp::CLEAR, area),
+        };
+        let wrote = match target.before {
+            Before::Filled => vk::AccessFlags2::TRANSFER_WRITE,
+            _ => vk::AccessFlags2::empty(),
         };
         let layout = if load == vk::AttachmentLoadOp::LOAD {
             layout
@@ -815,7 +908,7 @@ impl Recorder<'_> {
         self.barrier(
             vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(stage | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE | wrote)
                 .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                 .dst_access_mask(
                     vk::AccessFlags2::COLOR_ATTACHMENT_READ
@@ -870,8 +963,9 @@ impl Recorder<'_> {
         unsafe { self.gpu.device.cmd_end_rendering(self.commands) };
     }
 
-    /// Has what reads `image` next, laid out as `layout`, wait for what was drawn into it.
-    fn to_read(&self, image: vk::Image, layout: vk::ImageLayout) {
+    /// Has what reads `image` next, laid out as `layout`, wait for what was `written` into it.
+    fn to_read(&self, image: vk::Image, written: Written, layout: vk::ImageLayout) {
+        let (from, wrote, held) = written.by();
         let (stage, access) = if layout == vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL {
             (
                 vk::PipelineStageFlags2::FRAGMENT_SHADER,
@@ -885,11 +979,11 @@ impl Recorder<'_> {
         };
         self.barrier(
             vk::ImageMemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                .src_stage_mask(from)
+                .src_access_mask(wrote)
                 .dst_stage_mask(stage)
                 .dst_access_mask(access)
-                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .old_layout(held)
                 .new_layout(layout)
                 .image(image),
         );
@@ -938,16 +1032,84 @@ struct Entries<'a> {
     /// The pipelines of the target, and of the pictures.
     sets: (&'a Set, &'a Set),
     textures: &'a mut Textures,
+    regions: &'a mut Vec<vk::ImageCopy>,
     submission: u64,
     /// The draws that lacked their buffer.
     missing: usize,
 }
 
 impl Entries<'_> {
-    /// Records the whole plan, back to front over black, into `target`.
-    fn record(&mut self, target: Target<'_>) {
-        let steps = 0..self.plan.steps.len();
-        self.steps(steps, target, self.sets.0, self.plan.black.clone());
+    /// Records the whole plan, back to front over black, into `target`: what can be copied is first,
+    /// if `copying`, then the rest is drawn. Gives how the target was written to last.
+    fn record(&mut self, mut target: Target<'_>, copying: bool) -> Written {
+        let steps = self.plan.steps.len();
+        if copying && self.plan.copies {
+            let copied = self.copy(&target);
+            if copied > 0 {
+                if copied == steps && self.plan.black.is_empty() {
+                    return Written::Copied;
+                }
+                target.before = Before::Filled;
+            }
+        }
+        self.steps(0..steps, target, self.sets.0, self.plan.black.clone());
+        Written::Drawn
+    }
+
+    /// Copies into `target` each draw that can be, and gives how many were.
+    fn copy(&mut self, target: &Target<'_>) -> usize {
+        let layers = vk::ImageSubresourceLayers::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .layer_count(1);
+        let mut copied = 0;
+        let plan = self.plan;
+        for step in &plan.steps {
+            let Step::Draw(draw) = step else { continue };
+            let Some((from, [x, y])) = self.copied(draw, target.image.format) else {
+                continue;
+            };
+            if copied == 0 {
+                let (Before::Copied(held) | Before::Read(held)) = target.before else {
+                    return 0;
+                };
+                self.recorder.begin_copies(target.image.handle, held);
+            }
+            copied += 1;
+            let rects = draw.rects.start as usize..draw.rects.end as usize;
+            self.regions.clear();
+            for &[left, top, width, height] in plan.rects.get(rects).unwrap_or(&[]) {
+                let (left, top) = (i32::from(left), i32::from(top));
+                let at = |x: i32, y: i32| vk::Offset3D { x, y, z: 0 };
+                self.regions.push(
+                    vk::ImageCopy::default()
+                        .src_subresource(layers)
+                        .src_offset(at(left + x, top + y))
+                        .dst_subresource(layers)
+                        .dst_offset(at(left, top))
+                        .extent(vk::Extent3D {
+                            width: width.into(),
+                            height: height.into(),
+                            depth: 1,
+                        }),
+                );
+            }
+            self.recorder.copy(from, target.image.handle, self.regions);
+        }
+        copied
+    }
+
+    /// The image `draw` is copied from into one of `format`, and what takes its pixels to the texels
+    /// there; none when it is drawn, or lacks its buffer.
+    fn copied(&mut self, draw: &Draw, format: vk::Format) -> Option<(vk::Image, Offset)> {
+        let offset = self.plan.copied(draw)?;
+        let Source::Entry(entry) = draw.source else {
+            return None;
+        };
+        let Content::Buffer { buffer, .. } = self.list.entries().get(entry)?.content else {
+            return None;
+        };
+        let image = self.textures.use_image(buffer, format, self.submission)?;
+        Some((image, offset))
     }
 
     /// Records `steps`, back to front over `black`, into `target`, of `set`'s format.
@@ -967,6 +1129,7 @@ impl Entries<'_> {
         if let Some(picture) = first {
             self.picture(picture);
         }
+        let filled = matches!(target.before, Before::Filled);
         target.before = Before::Drawn(self.recorder.begin(&target));
         let [x, y] = to_clip(target.size);
         let replace = set.entry(Contents::Fill, Join::Replace);
@@ -991,6 +1154,8 @@ impl Entries<'_> {
                     }
                     content = Some(picture.content.clone());
                 }
+                Some(Step::Draw(draw))
+                    if filled && self.copied(draw, target.image.format).is_some() => {}
                 Some(Step::Draw(draw)) => self.draw(draw, target.size, set),
                 None => {}
             }
@@ -1014,6 +1179,7 @@ impl Entries<'_> {
         self.steps(picture.content.clone(), target, self.sets.1, 0..0);
         self.recorder.to_read(
             image.image.handle,
+            Written::Drawn,
             vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         );
     }

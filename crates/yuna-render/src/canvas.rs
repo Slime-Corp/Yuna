@@ -81,7 +81,7 @@ impl Blended {
         )?;
         let mut sets = Sets::new(gpu, 1);
         Ok(Blended {
-            set: sets.take(pipelines, &image)?,
+            set: sets.take(pipelines, &image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?,
             image,
             format,
             _sets: sets,
@@ -197,7 +197,7 @@ impl PictureImage {
         )?;
         let mut sets = Sets::new(gpu, 1);
         Ok(PictureImage {
-            set: sets.take(pipelines, &image)?,
+            set: sets.take(pipelines, &image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?,
             image,
             size,
             format,
@@ -227,6 +227,11 @@ impl Canvas {
         format: BlendFormat,
         images: usize,
     ) -> Result<Canvas, RenderError> {
+        let copied_into = if gpu.copies {
+            vk::ImageUsageFlags::TRANSFER_DST
+        } else {
+            vk::ImageUsageFlags::empty()
+        };
         let images = (0..images.clamp(1, CANVAS_IMAGES))
             .map(|_| {
                 Ok(CanvasImage {
@@ -234,7 +239,7 @@ impl Canvas {
                         gpu,
                         size,
                         target_format(format),
-                        vk::ImageUsageFlags::TRANSFER_SRC,
+                        vk::ImageUsageFlags::TRANSFER_SRC | copied_into,
                     )?,
                     drawn: None,
                     used: 0,
@@ -292,7 +297,8 @@ fn target(
     let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | also;
     let wanted = vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND
         | vk::FormatFeatureFlags::SAMPLED_IMAGE
-        | vk::FormatFeatureFlags::TRANSFER_SRC;
+        | vk::FormatFeatureFlags::TRANSFER_SRC
+        | vk::FormatFeatureFlags::TRANSFER_DST;
     if !gpu.supports(format, wanted) {
         return Err(RenderError::Lacking("blending in the format asked for"));
     }

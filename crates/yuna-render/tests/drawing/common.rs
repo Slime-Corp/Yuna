@@ -534,6 +534,14 @@ impl Stage {
         node
     }
 
+    /// The same, its client saying that all of it is opaque.
+    pub fn opaque_surface(&mut self, place: Rect, id: u64, buffer: Buffer) -> NodeId {
+        let node = self.surface(place, id, buffer);
+        self.batch
+            .set_opaque_region(node, &[Rect::new(0.0, 0.0, place.w, place.h)]);
+        node
+    }
+
     /// Commits `buffer` as `id` to `node`, `damage` of it changed.
     pub fn attach(&mut self, node: NodeId, id: u64, buffer: Buffer, damage: &[BufferRect]) {
         let (width, height) = (buffer.width, buffer.height);
@@ -620,7 +628,9 @@ pub fn read(renderer: &mut Renderer, canvas: &mut Canvas, frame: &Frame) -> Imag
                 let level = |shift: u32| (bits >> shift & 0x3FF) as u16;
                 [level(0), level(10), level(20), (bits >> 30) as u16]
             } else {
-                bytes.map(u16::from)
+                // Its alpha says nothing: every pixel of a canvas is opaque.
+                let [blue, green, red, _] = bytes.map(u16::from);
+                [red, green, blue, 255]
             }
         })
         .collect();

@@ -118,12 +118,15 @@ impl Region {
         self.rects.extend_from_slice(&self.spare[from..]);
     }
 
-    /// Takes `rect` away, unless that would cut the region into more than [`REGION_RECTS`].
-    pub(crate) fn subtract(&mut self, rect: PixelRect) {
+    /// Takes `rect` away, unless that would cut the region into more than [`REGION_RECTS`]: gives
+    /// whether it did.
+    pub(crate) fn subtract(&mut self, rect: PixelRect) -> bool {
         self.cut(rect);
-        if self.spare.len() <= REGION_RECTS.max(self.rects.len()) {
+        let taken = self.spare.len() <= REGION_RECTS.max(self.rects.len());
+        if taken {
             std::mem::swap(&mut self.rects, &mut self.spare);
         }
+        taken
     }
 
     /// Takes `rect` away, into however many rectangles that cuts the region.

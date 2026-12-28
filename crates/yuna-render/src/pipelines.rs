@@ -18,10 +18,12 @@ const FILL_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fill.frag.spv
 const BUFFER_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/buffer.frag.spv"));
 const FINAL_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/final.frag.spv"));
 
-/// Vulkan's name of a format Yuna draws into; none for the float format, Stage 5's.
+/// Vulkan's name of a format Yuna draws into; none for the float format, Stage 5's. In 8 bits, in the
+/// order of `wl_shm`'s two formats that every client may use, blue first, so that a buffer may be
+/// copied into it as it is, and it into a client's.
 pub(crate) fn target_format(format: BlendFormat) -> Option<vk::Format> {
     match format {
-        BlendFormat::Unorm8 => Some(vk::Format::R8G8B8A8_UNORM),
+        BlendFormat::Unorm8 => Some(vk::Format::B8G8R8A8_UNORM),
         BlendFormat::Unorm10 => Some(vk::Format::A2B10G10R10_UNORM_PACK32),
         BlendFormat::Float16 => None,
     }
@@ -31,7 +33,7 @@ pub(crate) fn target_format(format: BlendFormat) -> Option<vk::Format> {
 /// leave 2 to alpha, too few for what a picture lets through, so its pictures are in 16-bit floats.
 pub(crate) fn picture_format(format: BlendFormat) -> Option<vk::Format> {
     match format {
-        BlendFormat::Unorm8 => Some(vk::Format::R8G8B8A8_UNORM),
+        BlendFormat::Unorm8 => Some(vk::Format::B8G8R8A8_UNORM),
         BlendFormat::Unorm10 => Some(vk::Format::R16G16B16A16_SFLOAT),
         BlendFormat::Float16 => None,
     }
