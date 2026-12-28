@@ -244,7 +244,7 @@ wires the crate behind a switch.
 
 | Module | Its job |
 |---|---|
-| [`compositor.rs`](../crates/yuna/src/compositor.rs) | `Compositor`, the public face: the event loop, the display and `State`; a round; seats and outputs added and removed |
+| [`compositor.rs`](../crates/yuna/src/compositor.rs) | `Compositor`, the public face: the event loop, the display and `State`; a round; its one seat closed, outputs added and removed |
 | [`command.rs`](../crates/yuna/src/command.rs) | `yuna-ipc`'s commands turned into the layout's operations for their caller's seat, or, to close a window, a request to its client |
 | [`state.rs`](../crates/yuna/src/state.rs) | `State`, and the handlers that are not the shell's: surfaces, shared memory, outputs, presentation time, cursors |
 | [`clock.rs`](../crates/yuna/src/clock.rs) | the clock and its deadlines |
@@ -262,7 +262,7 @@ wires the crate behind a switch.
 | [`popups.rs`](../crates/yuna/src/popups.rs) | `xdg_popup`: placement, grabs, dismissal |
 | [`activation.rs`](../crates/yuna/src/activation.rs) | `xdg-activation-v1`: tokens, activation, urgent windows |
 | [`dialog.rs`](../crates/yuna/src/dialog.rs) | `xdg-dialog-v1`: the modal hint, read and not used yet |
-| [`seats.rs`](../crates/yuna/src/seats.rs) | the seats, the owner's and each agent's |
+| [`seats.rs`](../crates/yuna/src/seats.rs) | the seat served, the owner's or an agent's, and its clients |
 | [`input.rs`](../crates/yuna/src/input.rs) | pointer and keyboard input on an agent's seat, and drag and drop |
 | [`keymap.rs`](../crates/yuna/src/keymap.rs) | an agent's seat's keymap, and which keys type each keysym |
 | [`text_input.rs`](../crates/yuna/src/text_input.rs) | `text-input-v3`, Yuna as the input method of agents' seats |
@@ -298,8 +298,8 @@ serves what came; tests call `dispatch` themselves, and `Compositor::advance` on
    in `yuna --headless` the IPC socket's connections, or in a seat's Yuna the MCP server's pipes
    and timers. Every source is inserted through the
    [rest auditor](#the-rest-auditor), which counts what woke Yuna.
-2. The seats' sockets that paused on a failed `accept` listen again once their pause ends. The
-   X11 window managers' events are handled, in a slice of the round (`MANAGER_SLICE`).
+2. The sockets that paused on a failed `accept` listen again once their pause ends. The
+   X11 window manager's events are handled, in a slice of the round (`MANAGER_SLICE`).
 3. The clients' requests are read: Smithay dispatches them to Yuna's handlers.
 4. The clock's deadlines due by now run.
 5. The round ends (`Compositor::flush`): the clients the display ended are freed, Yuna's writes
@@ -356,7 +356,7 @@ step; in short:
   whose last frame the GPU still draws waits for its end ([below](#drawn-through-vulkan)).
 - **At the refresh**:
   1. If the layout changed, the motion takes it and every output is arranged again. Windows are
-     told their sizes and states. Each seat's keyboard focus changes window only here.
+     told their sizes and states. The seat's keyboard focus changes window only here.
   2. The motion gives the frame at the time it is shown. The output is drawn if anything on it is
      damaged, and keeps what it drew, which captures cut.
   3. Frame callbacks go out once the frame is given to the GPU. Presentation feedback is held until the boundary the frame is shown
@@ -558,8 +558,8 @@ socket's subscribers today, Hollow later ([ADR-0153](adr/0153-one-event-stream-m
    kept as the compositor told it and written to JSON once, when a reader first reads it, an
    output added or changed carrying its description as it was then. Each reader holds a cursor in
    it. MCP's server holds one ([The MCP server](#the-mcp-server)); the IPC socket's server one,
-   emptied when its
-   last subscriber leaves, its numbering kept ([The IPC socket](#the-ipc-socket)).
+   emptied when its last subscriber leaves, its numbering kept
+   ([The IPC socket](#the-ipc-socket)).
 
 The stream folds into the reads
 ([ADR-0182](adr/0182-the-ipcs-events-the-seats-log-read-by-a-cursor-the-state-first.md)): a window
@@ -579,10 +579,10 @@ window told unresponsive, then responsive, is a story of `x11_windows.rs`.
 Popups ([`popups.rs`](../crates/yuna/src/popups.rs)) are not windows of the layout: Smithay's
 `PopupManager` keeps each window's popups in a tree on its toplevel's surface. A popup is placed
 by its positioner within the output its window is shown on, drawn just above its window, called
-back with it, and dismissed with it. An explicit grab is granted only with
-a serial the seat sent to the window. Between refreshes,
-the keyboard moves only within the window it is on. A popup past a bound (`MAX_POPUPS_PER_WINDOW`,
-`MAX_POPUP_DEPTH`), or with a nonsense positioner, is dismissed at once.
+back with it, and dismissed with it. An explicit grab is granted only with a serial the seat sent
+to the window. Between refreshes, the keyboard moves only within the window it is on. A popup past
+a bound (`MAX_POPUPS_PER_WINDOW`, `MAX_POPUP_DEPTH`), or with a nonsense positioner, is dismissed
+at once.
 
 ### Activation and dialogs
 
@@ -601,19 +601,18 @@ parent through `xdg_toplevel.set_parent`; the modal hint is read, and nothing us
 
 Virtual outputs ([`output.rs`](../crates/yuna/src/output.rs),
 [ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)) have any size,
-rate and scale, and no monitor. A compositor keeps `MAX_OUTPUTS` at most. A caller
-adds, changes and removes them by commands
-([A command](#a-command)); `Compositor::add_output`, `configure_output` and `remove_output` do
-the same with a whole mode, for `--output`'s outputs, MCP's `seat create`, the
-examples and the tests.
+rate and scale, and no monitor. A compositor keeps `MAX_OUTPUTS` at most. A caller adds, changes and
+removes them by commands ([A command](#a-command)); `Compositor::add_output`, `configure_output` and
+`remove_output` do the same with a whole mode, for MCP's `seat create`, the examples and the tests.
+`--output`'s outputs are in the `Config` it starts with.
 
 On an agent's seat, through MCP or any other caller, the dispatch bounds what its commands ask
-([ADR-0183](adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)): an
-output's side to `MAX_OUTPUT_SIDE`, and all of Yuna's outputs to
-`MAX_OUTPUT_PIXELS` together, the pixels of 16 outputs at 3840 × 2160. The owner's outputs are
-bounded by the count and the renderer's limit alone, and may pass the pixels' bound: past it, an
-agent's output configured is refused only when it gains pixels, so that a change of rate or a
-smaller size is still taken. MCP's `seat create` bounds its seat's first output with the same
+([ADR-0183](adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)): an output's
+side to `MAX_OUTPUT_SIDE`, and all of Yuna's outputs to `MAX_OUTPUT_PIXELS` together, the pixels of
+16 outputs at 3840 × 2160. The owner's outputs, and `--output`'s on any seat, are bounded by the
+count and the renderer's limit alone. On an agent's seat, `--output`'s may then pass the pixels'
+bound: past it, an output configured is refused only when it gains pixels, so that a change of rate
+or a smaller size is still taken. MCP's `seat create` bounds its seat's first output with the same
 check.
 
 - **Added** (`Command::AddOutput`): to the right of every output. Its first frame is armed,
@@ -759,16 +758,15 @@ Yuna's socket or bus.
 ### Selections
 
 The seat has a clipboard and a primary selection, which follow its keyboard focus.
-[`selection/`](../crates/yuna/src/selection/mod.rs) keeps who owns
-each, and gives its protocols one part each: the requests and offers of `wl_data_device`,
-`primary-selection` and `ext-data-control` (`protocol.rs`), a drag's data (`drag.rs`), and Yuna's
-own writes (`writes.rs`). Between Wayland clients, Yuna passes the reader's pipe to the source and
-never touches the data. The client with the keyboard may set a selection, and another only in
-answer to a key or click it was sent, no older than the last copy's
-([ADR-0219](adr/0219-who-sets-a-selection-the-keyboard-or-a-later-action.md),
-[`sent_actions.rs`](../crates/yuna/src/sent_actions.rs)); one refused is told. Yuna
-holds a seat's selection itself for two kinds of owner: an X11 program of the seat, and an agent
-through MCP. A client's devices, and a source's MIME types, are bounded (`MAX_DEVICES_PER_CLIENT`,
+[`selection/`](../crates/yuna/src/selection/mod.rs) keeps who owns each, and gives its protocols one
+part each: the requests and offers of `wl_data_device`, `primary-selection` and `ext-data-control`
+(`protocol.rs`), a drag's data (`drag.rs`), and Yuna's own writes (`writes.rs`). Between Wayland
+clients, Yuna passes the reader's pipe to the source and never touches the data. The client with the
+keyboard may set a selection, and another only in answer to a key or click it was sent, no older
+than the last copy's ([ADR-0219](adr/0219-who-sets-a-selection-the-keyboard-or-a-later-action.md),
+[`sent_actions.rs`](../crates/yuna/src/sent_actions.rs)); one refused is told. Yuna holds a seat's
+selection itself for two kinds of owner: an X11 program of the seat, and an agent through MCP. A
+client's devices, and a source's MIME types, are bounded (`MAX_DEVICES_PER_CLIENT`,
 `MAX_MIME_TYPES_PER_SOURCE`), and a selection replaced many times in a round is told twice, so that
 no program's copies fill another's buffer.
 
@@ -798,9 +796,8 @@ A drag starts from a button an agent's pointer holds: it is accepted only with t
 pointer's grab, from the client that was sent the press. The grab is Smithay's, behind a thin
 adapter in `input.rs`; what the drag offers, and what its target answers, is Yuna's
 (`selection/drag.rs`). It offers its source to the surfaces of its seat that the pointer crosses,
-and drops where the button is released. The
-owner's seat has no pointer headless, so its clients start no drag. The drag's icon is not drawn
-([debt](debt.md)). `input.rs` gives the rules.
+and drops where the button is released. The owner's seat has no pointer headless, so its clients
+start no drag. The drag's icon is not drawn ([debt](debt.md)). `input.rs` gives the rules.
 
 A drag enters the window under the pointer as it starts. A program starts it at a motion, and an
 agent may ask for the release at once: MCP's `release` alone waits, for the program to start its drag

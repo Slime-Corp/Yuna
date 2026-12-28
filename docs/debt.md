@@ -1109,8 +1109,7 @@ Yuna's code were not traced, but where one is named.
 - `_NET_STARTUP_ID` is read when a window asks to be mapped, not when it changes later; X11's
   startup notification messages (`_NET_STARTUP_INFO`) are not read. X11 keeps its clients apart
   in nothing: another X11 client of the seat can read a window's startup id and use its token
-  first. Seats stay apart: a token activates its own seat's windows alone. Startup messages are
-  read at Stage 2c, with the launcher.
+  first. Startup messages are read at Stage 2c, with the launcher.
 - `WM_TAKE_FOCUS` is sent with `CurrentTime`, not the time of the event that moved the focus, as
   ICCCM asks: a client that checks it may refuse the focus. Paid at Stage 2b, with real input
   timestamps from libinput.
@@ -1230,7 +1229,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - Some tests of `mcp.rs` time Yuna on the wall clock, and miss their bound on a machine short of
   processor or of memory. `a_slowed_program_runs_half_the_time_and_its_stops_wake_nothing` read 0.39
   and 0.64 of the time for 0.4 to 0.6, load average 45 to 70, on 2026-12-25. On 2026-12-27, eight
-  runs of the file at once, load average near 100: `closing_a_seat_ends_its_processes_and_no_other_seats`
+  runs of the file at once, load average near 100: `closing_a_seat_ends_its_processes_and_no_other_yunas`
   and the two tests of a panic, up to 4 s: they wait for the X displays' files too (the entry after
   the next). One run at a time, load average 50, all pass. Near 120, on
   2026-12-25, three stories of `x11_selections.rs`, drawn with Vulkan, waited in vain for Xwayland:
