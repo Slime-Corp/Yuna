@@ -11,22 +11,22 @@ measured on one is never compared with a time measured on the other.
 
 ## M2.12c — One seat per Yuna (2026-12-28)
 
-The parity script's CI tier, 418 runs (seed `1798445122127280743`), on the high tier's desktop (Ryzen 7
-7800X3D), Linux 7.3.9, Mesa 26.3.2, rustc 1.100.1, llvmpipe, against the pinned baseline `2546881`; tests
-ran beside it, which its counted figures do not feel. **Parity holds**: no figure is worse, none void.
+The parity script's CI tier, 530 runs (seed `1798447043611537242`), on the high tier's desktop (Ryzen 7
+7800X3D), Linux 7.3.9, Mesa 26.3.2, rustc 1.100.1, lavapipe. The base is the pinned baseline, `0f65ea4`,
+M2.9's code: the difference is this milestone's alone. Tests ran beside it, which its counted figures do
+not feel. **Parity holds**: no figure is worse, none void.
 
-| Scenario | Yuna's own instructions a frame, base → head | Its allocations a frame, base → head |
-|---|---:|---:|
-| idle | 34,710 → 34,611 (−0.28 %) | 84 → 82 |
-| partial | 112,604 → 109,106 (−3.11 %) | 46 → 36 |
-| full | 145,703 → 142,364 (−2.29 %) | 65 → 55 |
-| motion | 110,124 → 103,993 (−5.57 %) | 53 → 41 |
-| scaled | 112,694 → 109,152 (−3.14 %) | 46 → 36 |
-| many | 114,895 → 111,364 (−3.07 %) | 46 → 36 |
-| input | 473,853 → 472,411 (−0.30 %) | 934 → 918 |
+| Scenario | Yuna's own instructions a frame, base → head | Every thread's | `Pss_Anon`, KiB |
+|---|---:|---:|---:|
+| idle | 34,623 → 34,610 (−0.04 %) | −0.39 % | 28,107 → 27,832 |
+| partial | 108,150 → 108,013 (−0.13 %) | −0.75 % | 28,038 → 27,900 |
+| full | 162,576 → 162,617 (+0.02 %) | +0.07 % | 27,865 → 27,833 |
+| motion | 101,342 → 101,131 (−0.21 %) | −0.03 % | 28,960 → 28,601 |
+| scaled | 108,168 → 108,015 (−0.14 %) | −0.21 % | 28,253 → 27,889 |
+| many | 110,405 → 110,198 (−0.19 %) | +0.07 % | 28,447 → 28,316 |
+| input | 473,554 → 471,991 (−0.33 %) | −1.18 % | 28,094 → 27,904 |
 
-The baseline is older than Stage 2a's steps, so these gains are theirs together: the milestone's own share
-was not isolated. No timed run was made: nothing here was meant to change a time.
+No frame allocates more. No timed run was made: nothing here was meant to change a time.
 
 ## M2.9 — Vulkan alone (2026-12-28)
 
