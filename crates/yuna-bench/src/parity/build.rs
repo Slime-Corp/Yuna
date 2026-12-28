@@ -199,12 +199,15 @@ pub struct Built {
     pub run_environment: Vec<(String, String)>,
 }
 
-/// The variables of a side's shell given to its Yuna: its Mesa through libglvnd, its keymaps,
-/// its D-Bus daemon, and its `PATH`, where Xwayland is.
-const RUN_VARIABLES: [&str; 5] = [
+/// The variables of a side's shell given to its Yuna: its Mesa, through libglvnd and Vulkan's
+/// loader, its keymaps, its D-Bus daemon, and its `PATH`, where Xwayland is. A shell that lacks one,
+/// as an older side's may, gives none.
+const RUN_VARIABLES: [&str; 7] = [
     "PATH",
     "LD_LIBRARY_PATH",
     "__EGL_VENDOR_LIBRARY_FILENAMES",
+    "VK_DRIVER_FILES",
+    "VK_LOADER_LAYERS_DISABLE",
     "XKB_CONFIG_ROOT",
     "YUNA_DBUS_DAEMON",
 ];
@@ -296,7 +299,8 @@ fn build_into(
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.clone())
     };
-    info.mesa = variable("__EGL_VENDOR_LIBRARY_FILENAMES")
+    info.mesa = variable("YUNA_LAVAPIPE_ICD")
+        .or_else(|| variable("__EGL_VENDOR_LIBRARY_FILENAMES"))
         .as_deref()
         .and_then(procfs::store_folder)
         .map(str::to_owned);

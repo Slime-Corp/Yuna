@@ -376,6 +376,28 @@ pub const LATCH_STRIP_OVER_FIFTEEN: Kind = Kind {
     },
 };
 
+/// Every scenario's figures that came with Vulkan drawing by default, after format 1: what Yuna's
+/// own code allocates, the drivers' apart, and the shared memory that holds lavapipe's images.
+pub const VULKAN_KINDS: [Kind; 2] = [
+    Kind {
+        name: "allocations a frame, yuna's code",
+        unit: "blocks",
+        from: From::Difference {
+            tool: Tool::Dhat,
+            reading: "blocks_code",
+            less_idle: true,
+        },
+    },
+    Kind {
+        name: "Pss_Shmem",
+        unit: "KiB",
+        from: From::Native {
+            reading: "pss_shmem_kib",
+            per_period: false,
+        },
+    },
+];
+
 /// The latch's kinds of figure: a case's two, and ADR-0189's two checks.
 pub const LATCH_KINDS: [Kind; 4] = [
     LATCH,
@@ -571,9 +593,13 @@ pub fn kind_names() -> Vec<&'static str> {
 }
 
 /// The kinds of figure that came after the first thresholds file, of format 1: the GPU tier's,
-/// the timed tier's and the latch's. A file from before one lacks its entries.
+/// the timed tier's, the latch's and those that came with Vulkan. A file from before one lacks its entries.
 pub fn later_kinds() -> impl Iterator<Item = &'static Kind> {
-    GPU_KINDS.iter().chain(&TIMED_KINDS).chain(&LATCH_KINDS)
+    GPU_KINDS
+        .iter()
+        .chain(&TIMED_KINDS)
+        .chain(&LATCH_KINDS)
+        .chain(&VULKAN_KINDS)
 }
 
 /// Every figure of the GPU tier's runs `finished` on the builds `built` (base then head), judged
@@ -630,6 +656,7 @@ pub fn judge_all(finished: &[Finished], built: &[&Built; 2], judging: Judging) -
         let idle_unequal = equal_work(finished, "idle");
         let mut kinds: Vec<(String, Kind, Option<String>)> = KINDS
             .iter()
+            .chain(&VULKAN_KINDS)
             .map(|kind| (kind.name.to_owned(), *kind, None))
             .collect();
         for source in wake_sources(finished, scenario.name) {

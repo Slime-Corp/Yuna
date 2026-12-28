@@ -968,8 +968,8 @@ fn thresholds_of(
 }
 
 /// The entries the head may not loosen: the base's, and for the later kinds the base's file
-/// lacks ([`figures::later_kinds`]: the GPU tier's, the timed tier's and the latch's), a base from
-/// before them, the push before's (`before`), else the script's own: so that no later kind is
+/// lacks ([`figures::later_kinds`]: the GPU tier's, the timed tier's, the latch's and Vulkan's), a base
+/// from before them, the push before's (`before`), else the script's own: so that no later kind is
 /// loosened unseen. Gives them, and the kinds filled.
 fn base_reference(
     base: Option<thresholds::Thresholds>,

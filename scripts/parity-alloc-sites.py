@@ -31,7 +31,7 @@ def frame_name(frame):
     """A frame's function, without its address, line, generic arguments or module path."""
     text = frame.split(": ", 1)[-1]
     text = re.sub(r"\(in [^)]*/([^/)]+)\)", r"(in \1)", text)
-    text = re.sub(r":\d+\)", ")", text)
+    text = re.sub(r"\((?:[^()]*/)?([^()/]+):\d+\)", r"(\1)", text)
     while True:
         cut = re.sub(r"<[^<>]*>", "", text)
         if cut == text:

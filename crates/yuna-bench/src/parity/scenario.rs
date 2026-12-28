@@ -402,11 +402,13 @@ pub struct Outcome {
 ///
 /// - callgrind: `instructions` (every traced Yuna process) and `instructions_yuna` (in the
 ///   build's `yuna` binary);
-/// - DHAT: `blocks`, `blocks_own` (through the binary's own code), `bytes`, `end_bytes` (what
-///   the heap held when Yuna was stopped);
+/// - DHAT: `blocks`, `blocks_own` (through the binary's own code), `blocks_code` (asked for by
+///   Yuna's own code, `valgrind.rs`), `bytes`, `end_bytes` (what the heap held when Yuna was
+///   stopped);
 /// - native: over the measured periods, `wakes` and `wakes:<source>` from `rest`, `switches`
 ///   (voluntary context switches of Yuna's own threads); at rest, over [`REST_WINDOW`],
-///   `rest_wakes` and `rest_switches`; after it, `pss_anon_kib` and `pss_file_kib`;
+///   `rest_wakes` and `rest_switches`; after it, `pss_anon_kib`, `pss_file_kib` and
+///   `pss_shmem_kib`;
 /// - GPU: the native ones, and after them `gpu_resident_kib` and `gpu_shared_kib`, the kernel's
 ///   DRM memory of Yuna's clients;
 /// - timed: over the measured periods, `cpu_ns` (every thread of Yuna's), `own_cpu_ns` and
@@ -536,6 +538,7 @@ fn read_valgrind(
                 }
                 add("blocks", read.blocks);
                 add("blocks_own", read.own_blocks);
+                add("blocks_code", read.code_blocks);
                 add("bytes", read.bytes);
                 add("end_bytes", read.end_bytes);
             }
@@ -1067,9 +1070,10 @@ impl Run {
             "rest_switches".to_owned(),
             switches_after.saturating_sub(switches_before) as f64,
         );
-        let (anon, file) = memory(&Proc::system(), root, &yuna);
+        let [anon, file, shmem] = memory(&Proc::system(), root, &yuna);
         readings.insert("pss_anon_kib".to_owned(), anon as f64);
         readings.insert("pss_file_kib".to_owned(), file as f64);
+        readings.insert("pss_shmem_kib".to_owned(), shmem as f64);
         if instrument == Instrument::Gpu {
             let (resident, shared) = gpu_memory(&Proc::system(), root, &yuna)?;
             readings.insert("gpu_resident_kib".to_owned(), resident as f64);
@@ -1096,7 +1100,8 @@ impl Run {
 
     /// `Pss_Anon` and `Pss_File` of the run's Yuna, in KiB.
     pub(super) fn memory(&self) -> (u64, u64) {
-        memory(&Proc::system(), self.namespace.id(), &self.yuna)
+        let [anon, file, _] = memory(&Proc::system(), self.namespace.id(), &self.yuna);
+        (anon, file)
     }
 
     /// Ends Yuna by closing its input, and waits for it: the launcher then ends the client, which
@@ -1404,18 +1409,19 @@ fn gpu_memory(proc: &Proc, root: u32, yuna: &Path) -> Result<(u64, u64), String>
     Ok((resident, sum("shared-").unwrap_or(0)))
 }
 
-/// `Pss_Anon` and `Pss_File`, in KiB, of every Yuna process under `root`.
-fn memory(proc: &Proc, root: u32, yuna: &Path) -> (u64, u64) {
-    yuna_processes(proc, root, yuna)
-        .into_iter()
-        .filter_map(|pid| proc.smaps_rollup(pid))
-        .map(|rollup| {
-            (
-                procfs::parse_kib(&rollup, "Pss_Anon").unwrap_or(0),
-                procfs::parse_kib(&rollup, "Pss_File").unwrap_or(0),
-            )
-        })
-        .fold((0, 0), |(a, f), (anon, file)| (a + anon, f + file))
+/// `Pss_Anon`, `Pss_File` and `Pss_Shmem`, in KiB, of every Yuna process under `root`. The last
+/// holds lavapipe's images, and the clients' buffers Yuna maps.
+fn memory(proc: &Proc, root: u32, yuna: &Path) -> [u64; 3] {
+    let mut sums = [0; 3];
+    for pid in yuna_processes(proc, root, yuna) {
+        let Some(rollup) = proc.smaps_rollup(pid) else {
+            continue;
+        };
+        for (sum, key) in sums.iter_mut().zip(["Pss_Anon", "Pss_File", "Pss_Shmem"]) {
+            *sum += procfs::parse_kib(&rollup, key).unwrap_or(0);
+        }
+    }
+    sums
 }
 
 #[cfg(test)]

@@ -134,6 +134,12 @@ absolute = 1
 basis = "floor about 3 × 0.31 blocks, motion's range"
 
 [[threshold]]
+figure = "allocations a frame, yuna's code"
+group = "*"
+class = "recorded"
+basis = "M2.9's budget is none; judged once the baseline draws with Vulkan"
+
+[[threshold]]
 figure = "heap growth a frame"
 group = "*"
 class = "parity"
@@ -154,6 +160,12 @@ figure = "Pss_File"
 group = "*"
 class = "recorded"
 basis = "never judged: the page cache's share moves with other programs"
+
+[[threshold]]
+figure = "Pss_Shmem"
+group = "*"
+class = "recorded"
+basis = "lavapipe's images and the clients' buffers mapped: no spread measured yet"
 
 [[threshold]]
 figure = "wakes a frame"

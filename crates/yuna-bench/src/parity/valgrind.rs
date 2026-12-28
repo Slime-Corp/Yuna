@@ -57,6 +57,10 @@ pub fn command(valgrind: &Path, tool: Tool, folder: &Path) -> Vec<String> {
         Tool::Callgrind => format!("--callgrind-out-file={folder}/callgrind.%p"),
         Tool::Dhat => format!("--dhat-out-file={folder}/dhat.%p.json"),
     });
+    if tool == Tool::Dhat {
+        // Whole paths, which say whose code a frame is in ([`Whose`]).
+        arguments.push("--fullpath-after=".to_owned());
+    }
     arguments
 }
 
@@ -153,6 +157,8 @@ pub struct Allocations {
     pub bytes: u64,
     /// Blocks allocated by a call that went through the measured binary's own code.
     pub own_blocks: u64,
+    /// Blocks that Yuna's own code asked for, and no library it calls: see [`Whose`].
+    pub code_blocks: u64,
     /// The bytes the heap still held when the process ended (DHAT's `eb`): what it kept, a leak
     /// among it, when it is ended by a signal before it frees anything. Not the heap's peak,
     /// `t-gmax`: Yuna's is at its start, LLVM compiling llvmpipe's shaders, and never moves after;
@@ -192,6 +198,7 @@ pub fn read_dhat(text: &str, binary: &Path, uncounted: &[&str]) -> Result<Alloca
         .iter()
         .map(|frame| is_llvm(frame) || uncounted.iter().any(|name| names(frame, name)))
         .collect();
+    let whose: Vec<Whose> = frames.iter().map(|frame| whose(frame)).collect();
     let fence_table = FENCE_TABLE.map(|name| {
         frames
             .iter()
@@ -237,6 +244,15 @@ pub fn read_dhat(text: &str, binary: &Path, uncounted: &[&str]) -> Result<Alloca
         if through(&own) {
             result.own_blocks += blocks;
         }
+        let stack = point.get("fs").and_then(Value::as_array);
+        let asked_by = stack.into_iter().flatten().find_map(|index| {
+            let whose = whose.get(index.as_u64()? as usize)?;
+            (*whose != Whose::Containers).then_some(*whose)
+        });
+        // One whose every frame is a container's was cut before the code that asked: it is counted.
+        if asked_by.is_none_or(|whose| whose == Whose::Yuna) {
+            result.code_blocks += blocks;
+        }
     }
     Ok(result)
 }
@@ -269,6 +285,54 @@ fn is_rust_source(frame: &str) -> bool {
     location
         .rsplit_once(':')
         .is_some_and(|(file, line)| file.ends_with(".rs") && line.parse::<u32>().is_ok())
+}
+
+/// Whose code a frame of DHAT's is in, by the whole path of its source file. A block is asked for by
+/// the first frame, from the allocation outward, that is no container's: a vector Yuna grows is
+/// Yuna's, one Smithay grows is not, though Yuna called it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// The allocator's, the standard library's, or a container's that its caller fills.
+    Containers,
+    /// Yuna's: a source file that is no dependency's, or a place of the binary with none.
+    Yuna,
+    /// Another library's.
+    Library,
+}
+
+/// The crates whose collections stand in for the standard library's.
+const CONTAINERS: [&str; 4] = [
+    "/hashbrown-",
+    "/indexmap-",
+    "/smallvec-",
+    "/allocator-api2-",
+];
+
+fn whose(frame: &str) -> Whose {
+    if frame == "[root]" || frame.contains("/vgpreload_") {
+        return Whose::Containers;
+    }
+    if !is_rust_source(frame) {
+        let is_library = frame.contains(".so");
+        return if is_library {
+            Whose::Library
+        } else {
+            Whose::Yuna
+        };
+    }
+    let is_in = |folder: &str| frame.contains(folder);
+    if is_in("/rustc/") || is_in("/lib/rustlib/") {
+        Whose::Containers
+    } else if is_in("/registry/src/") || is_in("/git/checkouts/") {
+        let is_container = CONTAINERS.iter().any(|name| is_in(name));
+        if is_container {
+            Whose::Containers
+        } else {
+            Whose::Library
+        }
+    } else {
+        Whose::Yuna
+    }
 }
 
 /// The files `tool` wrote into `folder`, one per process.
@@ -397,6 +461,28 @@ totals: 1175
         assert_eq!(read.end_bytes, 4072);
         assert!(read_dhat("{}", Path::new("/y"), &[]).is_err());
         assert!(read_dhat("not json", Path::new("/y"), &[]).is_err());
+    }
+
+    #[test]
+    fn a_block_is_whose_code_asked_for_it() {
+        let text = r#"{"dhatFileVersion": 2, "cmd": "/w/bin/base/yuna mcp",
+            "pps": [
+                {"tb": 8, "tbk": 1, "eb": 0, "fs": [1, 2, 3, 4]},
+                {"tb": 8, "tbk": 10, "eb": 0, "fs": [1, 2, 5, 4]},
+                {"tb": 8, "tbk": 100, "eb": 0, "fs": [1, 6, 3, 4]},
+                {"tb": 8, "tbk": 1000, "eb": 0, "fs": [1, 7, 4]},
+                {"tb": 8, "tbk": 10000, "eb": 0, "fs": [1, 2]}
+            ],
+            "ftbl": ["[root]",
+                "0x1: malloc (in /nix/store/v-valgrind/libexec/valgrind/vgpreload_dhat-amd64-linux.so)",
+                "0x2: grow (/nix/store/r-rust/lib/rustlib/src/rust/library/alloc/src/raw_vec/mod.rs:9)",
+                "0x3: frame_into (/w/base/tree/crates/yuna-motion/src/arrangement.rs:7)",
+                "0x4: main (/w/base/tree/crates/yuna/src/main.rs:3)",
+                "0x5: update (/h/.cargo/git/checkouts/smithay-a74b/ded8143/src/desktop/space.rs:7)",
+                "0x6: insert (/h/.cargo/registry/src/index.crates.io-1949/hashbrown-0.17.0/src/map.rs:5)",
+                "0x7: lp_scene_new (in /nix/store/m-mesa/lib/libgallium-26.3.0.so)"]}"#;
+        let read = read_dhat(text, Path::new("/w/bin/base/yuna"), &[]).unwrap();
+        assert_eq!(read.code_blocks, 10_101);
     }
 
     #[test]
