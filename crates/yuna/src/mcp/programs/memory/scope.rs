@@ -2,8 +2,11 @@
 //! run already, which the seat's init joins and Yuna divides.
 //!
 //! Only systemd may make a group where Yuna runs: the tree of groups has one writer. It gives a
-//! scope to divide (`Delegate`), in the slice Yuna itself is in, so that what bounds Yuna and its
-//! programs together still does. The scope ends with its last process, whatever became of Yuna.
+//! scope to divide (`Delegate`), in the slice Yuna itself is in, so that what bounds that slice
+//! bounds the programs too. The groups Yuna is in below its slice, a service's or a scope's, do not
+//! hold it: the least memory they and the slice allow is written on the scope (`MemoryMax`), so
+//! that a program is never let past it. Yuna and its programs may then take that much each, where
+//! their group held them together. The scope ends with its last process, whatever became of Yuna.
 //!
 //! This waits, once for each seat's init, as the init's own start does: 8 to 22 ms where systemd
 //! answers, [`ANSWER_BOUND`] at most. Every failure is a reason, for which the caller holds the
@@ -43,7 +46,8 @@ pub(super) fn ask(first: i32, init: i32) -> Result<PathBuf, String> {
     if init != first {
         processes.push(init);
     }
-    talk.start_scope(&name, &processes, slice_of(&own_group))?;
+    let bound = least_bound(Path::new(GROUPS), &own_group);
+    talk.start_scope(&name, &processes, slice_of(&own_group), bound)?;
     let group = own_group_of(first).ok_or("its init is in no group")?;
     if group.file_name().is_none_or(|last| last != name.as_str()) {
         return Err(format!(
@@ -63,6 +67,18 @@ fn own_group(process: &str) -> Option<PathBuf> {
     let groups = fs::read_to_string(format!("/proc/{process}/cgroup")).ok()?;
     let path = groups.lines().find_map(|line| line.strip_prefix("0::"))?;
     Some(PathBuf::from(path))
+}
+
+/// The least memory that `group` and those it is in may take, in bytes, of the groups shown in
+/// `groups`; none when none is bound.
+fn least_bound(groups: &Path, group: &Path) -> Option<u64> {
+    let group = group.strip_prefix("/").unwrap_or(group);
+    let bound = |one: &Path| {
+        // Absent where memory is not counted, and `max` where it is and has no bound.
+        let bound = fs::read_to_string(groups.join(one).join("memory.max")).ok()?;
+        bound.trim().parse().ok()
+    };
+    group.ancestors().filter_map(bound).min()
 }
 
 /// The slice of the user's systemd that `group` is in, the deepest; none outside their systemd,
@@ -150,12 +166,14 @@ impl Talk {
         }
     }
 
-    /// Has systemd start the scope `name` in `slice`, with `processes`, and waits until it has.
+    /// Has systemd start the scope `name` in `slice`, with `processes`, held to `bound` bytes of
+    /// memory together if given, and waits until it has.
     fn start_scope(
         &mut self,
         name: &str,
         processes: &[i32],
         slice: Option<&str>,
+        bound: Option<u64>,
     ) -> Result<(), String> {
         let ended = format!(
             "type='signal',sender='{SYSTEMD}',path='{SYSTEMD_PATH}',interface='{MANAGER}',\
@@ -174,6 +192,9 @@ impl Talk {
         ];
         if let Some(slice) = slice {
             properties.push(Property("Slice", Variant::from(slice)));
+        }
+        if let Some(bound) = bound {
+            properties.push(Property("MemoryMax", Variant::from(bound)));
         }
         let none: [(&str, Vec<Property<'_>>); 0] = [];
         let asked = body("ssa(sv)a(sa(sv))", &(name, "fail", properties, none))?;
@@ -295,5 +316,22 @@ mod tests {
         // A session of the system's: its slices are not the user's systemd's.
         assert_eq!(slice("/user.slice/user-1000.slice/session-3.scope"), None);
         assert_eq!(slice("/"), None);
+    }
+
+    #[test]
+    fn the_least_bound_of_the_groups_above_counts() {
+        let groups = std::env::temp_dir().join(format!("yuna-groups-{}", std::process::id()));
+        let yuna = groups.join("user.slice/app.slice/yuna.service");
+        fs::create_dir_all(&yuna).expect("folders");
+        let least = || least_bound(&groups, Path::new("/user.slice/app.slice/yuna.service"));
+        assert_eq!(least(), None, "memory is not counted");
+        fs::write(yuna.join("memory.max"), "max\n").expect("a bound");
+        assert_eq!(least(), None);
+        fs::write(groups.join("user.slice/memory.max"), "5000\n").expect("a bound");
+        assert_eq!(least(), Some(5000));
+        fs::write(yuna.join("memory.max"), "300\n").expect("a bound");
+        fs::write(groups.join("user.slice/app.slice/memory.max"), "4000\n").expect("a bound");
+        assert_eq!(least(), Some(300));
+        fs::remove_dir_all(&groups).expect("removed");
     }
 }

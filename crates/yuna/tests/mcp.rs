@@ -6494,6 +6494,61 @@ fn a_program_past_its_memory_bound_ends_whole_and_alone() {
     wait_for("the seat's group gone", || (!scope.exists()).then_some(()));
 }
 
+/// A bound on the memory of the group Yuna runs in, a service's or a scope's, holds its programs
+/// too, though theirs is another group: written on it, and one program past it ends, whatever
+/// bound its start asked.
+#[test]
+fn the_bound_of_yunas_own_group_holds_its_programs() {
+    let run = std::env::var_os("PATH").and_then(|path| {
+        let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        let named = folders.iter().map(|folder| folder.join("systemd-run"));
+        named.into_iter().find(|program| program.is_file())
+    });
+    let (Some(bus), Some(run)) = (users_bus(), run) else {
+        eprintln!("skipped: no systemd of the user's answers here, or no systemd-run");
+        return;
+    };
+    let folder = test_folder("memory-outer");
+    let runtime = std::env::var("XDG_RUNTIME_DIR").expect("the systemd's");
+    let bound = 200 << 20;
+    let mut command = Command::new(in_path("env"));
+    command.arg(format!("XDG_RUNTIME_DIR={runtime}")).arg(run);
+    command.args(["--user", "--scope", "--quiet", "--collect", "-p"]);
+    command.args([
+        &format!("MemoryMax={bound}"),
+        "-p",
+        "MemorySwapMax=0",
+        "env",
+    ]);
+    command.arg(format!(
+        "XDG_RUNTIME_DIR={}",
+        folder.join("runtime").display()
+    ));
+    command.arg(env!("CARGO_BIN_EXE_yuna"));
+    let bus = [("DBUS_SESSION_BUS_ADDRESS", bus.as_str())];
+    let mut yuna = Yuna::run_command(command, folder, &bus, &[]);
+    yuna.call("seat", json!({"action": "create"}));
+    let quiet = start_bound(&mut yuna, "sleep 1000", Some(4096));
+    assert_eq!(quiet["memory"]["held_by"], json!("group"), "{}", yuna.log());
+    let group = fs::read_to_string(format!("/proc/{}/cgroup", quiet["pid"])).expect("its group");
+    let group = PathBuf::from(format!(
+        "/sys/fs/cgroup{}",
+        group.trim().trim_start_matches("0::")
+    ));
+    let scope = group.parent().expect("the seat's own group");
+    let held = fs::read_to_string(scope.join("memory.max")).expect("a bound");
+    assert_eq!(held.trim(), bound.to_string());
+
+    let hold = "x=$(head -c 400000000 /dev/zero | tr '\\0' a); sleep 1000";
+    let greedy = start_bound(&mut yuna, hold, Some(4096));
+    let ended = ended_program(&mut yuna, &greedy["id"]);
+    assert_eq!(ended["signal"], json!(9), "{ended}");
+    let listed = yuna.call("spawn", json!({"action": "list", "seat": SEAT}));
+    let quiet = &listed["json"]["programs"][0];
+    assert_eq!(quiet["state"], json!("running"), "{listed}");
+    yuna.close_and_wait();
+}
+
 /// Without a systemd to ask, the kernel bounds each process of a program alone, and Yuna says so:
 /// one that asks more gets no more memory, and its neighbours go on.
 #[test]
