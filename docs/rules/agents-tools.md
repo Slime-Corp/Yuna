@@ -23,7 +23,7 @@ Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/s
   most (`WATCH`): the windows opened and closed, the focus, the regions drawn. A program slower than 100 ms to answer is not
   seen: the agent waits for it with `windows` or `events`. `watch_ms` changes the bound, 0 answers at once. An action by
   place is never refused for want of room to wait, only not watched; one by name, which must wait, is. On a manual clock,
-  nothing passes between two calls: it answers at once, and a `watch_ms` given is refused.
+  nothing passes between two calls: it answers at once, and a `watch_ms` but 0 is refused.
 - **A press aimed at a stale capture is refused.** What counts is whether the pixel was drawn again since, not whether it
   differs. Refused: comparing the pixels, which holds each capture's image and misses a button replaced by its like. The
   cost: a window that draws itself whole at each blink of a caret, as Qt Quick's do, and GTK 4's drawn by cairo, refused all 30
@@ -50,8 +50,8 @@ Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/s
 ## The memory of a program
 
 - **Each program has a bound**, 4 GiB or half the machine's memory if that is less, unless its start gives one; 0 lifts it, for
-  a program that reserves far more than it uses. Such a program has no group: it counts in Yuna's own, and only the machine's
-  memory, or that group's bound, stops it.
+  a program that reserves far more than it uses. Such a program has no group of its own: a bound of Yuna's own stops it, if
+  there is one, or the machine's memory.
 - **A control group holds it where systemd gives one, a limit on each process elsewhere, and Yuna says which (owner).** The group
   counts all that the program started, and ends it whole and alone. Refused: the limit for each process everywhere, which several
   processes pass together; the group or nothing, which leaves containers without a bound; Yuna reading the memory now and then,
@@ -59,7 +59,7 @@ Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/s
   systemd answers.
 - **The init and the guardians are in no program's group**, so that a program's end is told however it ends.
 - **The group is made in Yuna's own slice, with the least bound of the groups Yuna is in**: a service or a scope that bounds
-  Yuna no longer holds the programs, so its bound is written on each seat's, and told if it ends one. Checked by
+  Yuna no longer holds the programs, so its bound is written on each seat's, and told if it ends one, as a slice's is. Checked by
   `the_bound_of_yunas_own_group_holds_its_programs`. systemd removes the group with the seat's last process, however Yuna ended.
 - **Swap is not given.** With it, a leak would fill the disk's before it ends.
 

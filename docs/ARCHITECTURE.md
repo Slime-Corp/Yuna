@@ -1251,9 +1251,8 @@ Every seat has a socket for programs: `yuna --headless` serves `yuna-N` beside i
 
   A subscriber whose cursor the log dropped is sent `missed` with the exact count once its socket
   drains, then the state again. It is never closed for being slow: while it does not read,
-  nothing is built for it, and it holds one message beyond its socket's buffer at most. Its read
-  source stays to see its peer hang up, until the peer sends more or ends its input; a peer gone
-  then is found when a write fails. When the last subscriber leaves, the server ends its watch,
+  nothing is built for it, and it holds one message beyond its socket's buffer at most. Its peer
+  gone closes it, whatever it sent since. When the last subscriber leaves, the server ends its watch,
   and nothing is marked or built, and empties its log, its numbering kept: no cursor reads it any
   more, a new subscriber's starting at its state. The stream folds into the reads, the whole of
   `workspaces` included but for the order of its lists, which no event tells: the oracle on the
