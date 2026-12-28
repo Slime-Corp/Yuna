@@ -62,6 +62,8 @@ pub struct ProgramMemory {
     /// Whether it was ended for its bound, or for the one its seat's programs share; none where
     /// nothing tells.
     pub bound_reached: Option<bool>,
+    /// How often the groups around its own had reached a bound of theirs when it started.
+    pub(super) shared_before: u64,
 }
 
 impl ProgramMemory {
@@ -69,7 +71,7 @@ impl ProgramMemory {
     /// ended.
     pub(super) fn look(&mut self, group: &SeatGroup, id: u64) {
         if self.held_by == Some(HeldBy::Group) && self.bound_reached != Some(true) {
-            self.bound_reached = group.bound_reached(id);
+            self.bound_reached = group.bound_reached(id, self.shared_before);
         }
     }
 }
@@ -97,8 +99,15 @@ pub(super) fn bound_mb(asked: Option<u32>) -> Result<Option<u32>, String> {
 #[derive(Debug)]
 pub(super) enum Hold {
     Unbound,
-    EachProcess { bound_mb: u32 },
-    Group { bound_mb: u32, processes: File },
+    EachProcess {
+        bound_mb: u32,
+    },
+    Group {
+        bound_mb: u32,
+        processes: File,
+        /// [`ProgramMemory::shared_before`].
+        shared_before: u64,
+    },
 }
 
 impl Hold {
@@ -118,10 +127,15 @@ impl Hold {
             Hold::EachProcess { bound_mb } => (Some(*bound_mb), Some(HeldBy::Process), None),
             Hold::Group { bound_mb, .. } => (Some(*bound_mb), Some(HeldBy::Group), Some(false)),
         };
+        let shared_before = match self {
+            Hold::Group { shared_before, .. } => *shared_before,
+            _ => 0,
+        };
         ProgramMemory {
             bound_mb,
             held_by,
             bound_reached,
+            shared_before,
         }
     }
 }
@@ -169,6 +183,7 @@ impl SeatGroup {
             Ok(processes) => Hold::Group {
                 bound_mb,
                 processes,
+                shared_before: reached_around(&scope.folder),
             },
             Err(error) => {
                 tracing::warn!(
@@ -208,16 +223,15 @@ impl SeatGroup {
         }
     }
 
-    /// Whether program `id`'s group was ended for its bound, or for the seat's; none where nothing
-    /// tells.
-    pub(super) fn bound_reached(&self, id: u64) -> Option<bool> {
+    /// Whether program `id`'s group was ended for its bound, or for one of the groups it is in,
+    /// which had been reached `shared_before` times when it started; none where nothing tells.
+    pub(super) fn bound_reached(&self, id: u64, shared_before: u64) -> Option<bool> {
         let SeatGroup::Given(scope) = self else {
             return None;
         };
         let own = program_folder(&scope.folder, id).join("memory.events");
-        // The seat's own alone: `memory.events` counts its programs' too.
-        let seats = fs::read_to_string(scope.folder.join("memory.events.local"));
-        reached_in(&fs::read_to_string(own).ok()?, &seats.unwrap_or_default())
+        let shared = reached_around(&scope.folder) > shared_before;
+        reached_in(&fs::read_to_string(own).ok()?, shared)
     }
 
     /// Removes program `id`'s group, if it has one, its whole tree ended.
@@ -229,24 +243,37 @@ impl SeatGroup {
     }
 }
 
-/// Whether a program was ended for a bound on its memory, by the `memory.events` of its group,
-/// `own`, and those of its seat's: its bound was reached with nothing to reclaim (`oom`); or the
-/// seat's was, and the kernel chose this program (`oom_kill`), which a shortage of the whole
-/// machine counts too.
-fn reached_in(own: &str, seats: &str) -> Option<bool> {
-    let count = |events: &str, name: &str| {
-        let counted = |line: &str| {
-            line.strip_prefix(name)?
-                .strip_prefix(' ')?
-                .trim()
-                .parse()
-                .ok()
-        };
-        events.lines().find_map(counted)
+/// The count that `events`, a group's `memory.events`, gives as `name`.
+fn count(events: &str, name: &str) -> Option<u64> {
+    let counted = |line: &str| {
+        line.strip_prefix(name)?
+            .strip_prefix(' ')?
+            .trim()
+            .parse()
+            .ok()
     };
-    let reached: u64 = count(own, "oom")?;
+    events.lines().find_map(counted)
+}
+
+/// How often `seat`, a seat's group, and each group it is in, reached a bound of its own with nothing
+/// to reclaim: the seat's, or that of a slice Yuna is in too, whichever is met first.
+fn reached_around(seat: &Path) -> u64 {
+    let reached = |group: &Path| {
+        // A group's own alone: `memory.events` counts those in it too.
+        let events = fs::read_to_string(group.join("memory.events.local")).ok()?;
+        count(&events, "oom")
+    };
+    seat.ancestors().filter_map(reached).sum()
+}
+
+/// Whether a program was ended for a bound on its memory, by the `memory.events` of its group,
+/// `own`: its bound was reached with nothing to reclaim (`oom`); or one of the groups around was
+/// meanwhile, `shared`, and the kernel chose this program (`oom_kill`), which a shortage of the
+/// whole machine counts too.
+fn reached_in(own: &str, shared: bool) -> Option<bool> {
+    let reached = count(own, "oom")? > 0;
     let killed = count(own, "oom_kill").unwrap_or(0) > 0;
-    Some(reached > 0 || (killed && count(seats, "oom").unwrap_or(0) > 0))
+    Some(reached || (killed && shared))
 }
 
 /// Makes `folder`, a seat's group, ready to hold a group for each program: a group with processes
@@ -315,16 +342,36 @@ mod tests {
         let events = |oom, killed| {
             format!("low 0\nhigh 0\nmax 12\noom {oom}\noom_kill {killed}\noom_group_kill 0\n")
         };
-        let own = |oom, killed| reached_in(&events(oom, killed), &events(0, 0));
+        let own = |oom, killed| reached_in(&events(oom, killed), false);
         assert_eq!(own(1, 3), Some(true));
         assert_eq!(own(0, 1), Some(false), "the whole machine's");
         assert_eq!(own(0, 0), Some(false));
-        // The bound its seat's programs share.
-        let shared = events(1, 0);
-        assert_eq!(reached_in(&events(0, 2), &shared), Some(true));
-        assert_eq!(reached_in(&events(0, 0), &shared), Some(false), "another's");
-        assert_eq!(reached_in(&events(0, 1), ""), Some(false));
-        assert_eq!(reached_in("", &shared), None);
-        assert_eq!(reached_in("oom many\n", &shared), None);
+        // A bound its seat's programs share.
+        assert_eq!(reached_in(&events(0, 2), true), Some(true));
+        assert_eq!(reached_in(&events(0, 0), true), Some(false), "another's");
+        assert_eq!(reached_in("", true), None);
+        assert_eq!(reached_in("oom many\n", true), None);
+    }
+
+    /// The bound of a slice that holds both Yuna and the seat's group is met before the seat's.
+    #[test]
+    fn a_bound_reached_around_the_seats_group_is_counted() {
+        let slice = std::env::temp_dir().join(format!("yuna-around-{}.slice", std::process::id()));
+        let seat = slice.join("yuna-seat-1.scope");
+        fs::create_dir_all(&seat).expect("folders");
+        assert_eq!(reached_around(&seat), 0, "memory is not counted");
+        fs::write(
+            slice.join("memory.events.local"),
+            "max 9\noom 2\noom_kill 0\n",
+        )
+        .expect("events");
+        assert_eq!(reached_around(&seat), 2);
+        fs::write(
+            seat.join("memory.events.local"),
+            "max 3\noom 1\noom_kill 1\n",
+        )
+        .expect("events");
+        assert_eq!(reached_around(&seat), 3);
+        fs::remove_dir_all(&slice).expect("removed");
     }
 }

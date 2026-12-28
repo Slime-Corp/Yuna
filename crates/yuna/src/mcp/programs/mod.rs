@@ -190,6 +190,7 @@ impl Program {
                 bound_mb: Some(u32::MAX),
                 held_by: Some(HeldBy::Process),
                 bound_reached: None,
+                shared_before: 0,
             },
             end: None,
             log,
