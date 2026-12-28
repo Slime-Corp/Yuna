@@ -21,8 +21,8 @@ use rustix::pipe::{PipeFlags, pipe_with};
 use rustix::time::Timespec;
 use wayland_client::backend::ObjectId;
 use wayland_client::protocol::{
-    wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, wl_keyboard, wl_pointer,
-    wl_registry, wl_seat, wl_surface,
+    wl_callback, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
+    wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_surface,
 };
 use wayland_client::{
     Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
@@ -230,6 +230,8 @@ pub struct SelectionState {
     /// Every offer the client was given, in order; events name them by index.
     pub offers: Vec<Offer>,
     pub events: Vec<SelectionEvent>,
+    /// How many of `events` had come at each answer to [`SelectionClient::sync`].
+    pub events_at_syncs: Vec<usize>,
     pub sources: Vec<Source>,
 }
 
@@ -344,6 +346,15 @@ impl SelectionClient {
         self.client.try_roundtrip(compositor)?;
         self.queue.dispatch_pending(&mut self.state)?;
         Ok(())
+    }
+
+    /// Asks to be told once every request before is handled: how many events came before the answer
+    /// goes to `events_at_syncs`.
+    pub fn sync(&mut self) {
+        self.client
+            .connection()
+            .display()
+            .sync(&self.queue.handle(), ());
     }
 
     /// Reads and handles the events the compositor sent, without sending anything or waiting:
@@ -626,6 +637,19 @@ impl SelectionClient {
             OfferProxy::Primary(offer) => offer.destroy(),
             OfferProxy::Control(offer) => offer.destroy(),
         }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for SelectionState {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        state.events_at_syncs.push(state.events.len());
     }
 }
 

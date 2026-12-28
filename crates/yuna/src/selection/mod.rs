@@ -78,6 +78,8 @@ struct Replaced {
     selection: Selection,
     /// It was replaced again since: they are told what it is at the round's end.
     again: bool,
+    /// The client that made the last of these changes, told of it at once.
+    told: Option<ClientId>,
 }
 
 /// A seat's selections, and the devices told of them.
@@ -221,6 +223,15 @@ impl SeatSelections {
             if device.follows_focus() == following_focus {
                 device.tell(display, selection, owner);
             }
+        }
+    }
+
+    /// Tells `client` that the seat's `selection` changed: its data-control devices, and with the
+    /// focus the others.
+    fn tell_change(&self, display: &DisplayHandle, client: &ClientId, selection: Selection) {
+        self.tell(display, client, selection, false);
+        if self.has_focus(client) {
+            self.tell(display, client, selection, true);
         }
     }
 }
@@ -387,13 +398,13 @@ impl State {
             mime_types: mime_types.into(),
         };
         self.note_answer(seat, selection, None);
-        self.replace_selection(seat, selection, Some(owner));
+        self.replace_selection(seat, selection, Some(owner), None);
     }
 
     /// Empties `seat`'s `selection`, whoever owns it, for X11's side: its owner went, or offers
     /// no MIME type. A client's selection is cancelled. X11 already knows.
     pub(crate) fn clear_selection_from_x11(&mut self, seat: SeatId, selection: Selection) {
-        self.replace_selection(seat, selection, None);
+        self.replace_selection(seat, selection, None, None);
     }
 
     /// Makes `text` `seat`'s `selection`, held by Yuna for an agent, offered as
@@ -406,7 +417,7 @@ impl State {
         text: Arc<[u8]>,
     ) {
         self.note_answer(seat, selection, None);
-        self.set_selection_on_wayland(seat, selection, Some(SelectionOwner::Agent(text)));
+        self.set_selection_on_wayland(seat, selection, Some(SelectionOwner::Agent(text)), None);
     }
 
     /// Empties `seat`'s `selection` for an agent, whoever owns it: a client's is cancelled, and
@@ -414,23 +425,24 @@ impl State {
     /// Wayland; an X11 owner loses it in X11 too.
     pub(crate) fn clear_selection_for_agent(&mut self, seat: SeatId, selection: Selection) {
         self.note_answer(seat, selection, None);
-        self.set_selection_on_wayland(seat, selection, None);
+        self.set_selection_on_wayland(seat, selection, None, None);
     }
 
     /// Wayland's side sets `seat`'s `selection`, a client or an agent, or clears it, or its
     /// source is gone: X11 is told at the round's end, and an X11 owner whose selection is
-    /// cleared loses it.
+    /// cleared loses it. `by` is the client that asked it, if one did.
     fn set_selection_on_wayland(
         &mut self,
         seat: SeatId,
         selection: Selection,
         owner: Option<SelectionOwner>,
+        by: Option<&ClientId>,
     ) {
         let cleared = match self.selection_owner(seat, selection) {
             Some(SelectionOwner::X11 { offer, .. }) if owner.is_none() => Some(*offer),
             _ => None,
         };
-        if !self.replace_selection(seat, selection, owner) {
+        if !self.replace_selection(seat, selection, owner, by) {
             return;
         }
         if let Some(offer) = cleared {
@@ -444,13 +456,17 @@ impl State {
 
     /// Gives `seat`'s `selection` to `owner`, or to none: the client whose source it replaces is
     /// told it is cancelled, and the client with the focus and the data-control clients are told
-    /// the new one, at once the first time in a round, then at its end. False when nothing changes, and no one is told anything: the same source set
-    /// again, or an empty selection cleared.
+    /// the new one, at once the first time in a round, then at its end. `by`, the client that asked
+    /// it, is told at once each time: it takes its next request's answer, `wl_display.sync`'s too, as
+    /// saying that it knows what its copy did. Those it is told in excess fill its own buffer alone.
+    /// False when nothing changes, and no one is told anything: the same source set again, or an
+    /// empty selection cleared.
     fn replace_selection(
         &mut self,
         seat: SeatId,
         selection: Selection,
         owner: Option<SelectionOwner>,
+        by: Option<&ClientId>,
     ) -> bool {
         let Some(selections) = self.seat_selections(seat) else {
             return false;
@@ -472,14 +488,23 @@ impl State {
             .iter_mut()
             .find(|r| r.seat == seat && r.selection == selection)
         {
-            Some(replaced) => replaced.again = true,
+            Some(replaced) => {
+                replaced.again = true;
+                replaced.told = by.cloned();
+                if let Some(selections) = self.selections.seats.get(&seat)
+                    && let Some(by) = by
+                {
+                    selections.tell_change(&self.display_handle, by, selection);
+                }
+            }
             None => {
                 replaced.push(Replaced {
                     seat,
                     selection,
                     again: false,
+                    told: None,
                 });
-                self.tell_selection(seat, selection);
+                self.tell_selection(seat, selection, None);
             }
         }
         true
@@ -487,26 +512,25 @@ impl State {
 
     /// At the round's end, tells the selections replaced more than once in it, as they are now.
     /// A client that sets one after another has the others told twice a round at most: they read
-    /// between two rounds, and it fills no buffer of theirs.
+    /// between two rounds, and it fills no buffer of theirs. It knows the last one already.
     pub(crate) fn tell_selections_replaced_again(&mut self) {
         for replaced in std::mem::take(&mut self.selections.replaced) {
             if replaced.again {
-                self.tell_selection(replaced.seat, replaced.selection);
+                self.tell_selection(replaced.seat, replaced.selection, replaced.told.as_ref());
             }
         }
     }
 
-    /// Tells `seat`'s `selection` to the client with the focus and to the data-control clients.
-    fn tell_selection(&self, seat: SeatId, selection: Selection) {
-        let display = &self.display_handle;
+    /// Tells `seat`'s `selection` to the client with the focus and to the data-control clients,
+    /// but to `told`, which knows it.
+    fn tell_selection(&self, seat: SeatId, selection: Selection, told: Option<&ClientId>) {
         let Some(selections) = self.selections.seats.get(&seat) else {
             return;
         };
         for client in selections.devices.keys() {
-            selections.tell(display, client, selection, false);
-        }
-        if let Some(focused) = &selections.focused {
-            selections.tell(display, &focused.id(), selection, true);
+            if Some(client) != told {
+                selections.tell_change(&self.display_handle, client, selection);
+            }
         }
     }
 
@@ -603,7 +627,7 @@ impl State {
     /// Xwayland is gone: X11 is not told.
     pub(crate) fn forget_seat_selections(&mut self, seat: SeatId) {
         for selection in Selection::BOTH {
-            self.replace_selection(seat, selection, None);
+            self.replace_selection(seat, selection, None, None);
         }
         self.selections.seats.remove(&seat);
         self.selections.writes.forget_seat(seat);

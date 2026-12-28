@@ -43,7 +43,8 @@ use crate::xwayland::Selection;
 /// offers a few, an office suite some thirty of 20 to 250 bytes. Every one is sent to each
 /// device told of the selection: one past either bound is left out. A client with as many devices
 /// as it may have ([`MAX_DEVICES_PER_CLIENT`]), told both selections twice, as often as a round
-/// tells them, is so sent 640 KiB at most, within the 1 MiB its buffer holds.
+/// tells what others copy, is so sent 640 KiB at most, within the 1 MiB its buffer holds. Its own
+/// copies, told at once each, may pass it: that ends it alone.
 pub(super) const MAX_MIME_TYPES_PER_SOURCE: usize = 256;
 pub(super) const MAX_MIME_TYPES_BYTES_PER_SOURCE: usize = 16 * 1024;
 
@@ -323,10 +324,10 @@ fn remove_device(state: &mut State, client: &ClientId, seat: &DeviceSeat, device
     }
 }
 
-/// A source destroyed, by its client or with it: a selection it was empties.
-fn source_destroyed(state: &mut State, source: &ClientSource) {
+/// A source of `client` destroyed, by it or with it: a selection it was empties.
+fn source_destroyed(state: &mut State, client: &ClientId, source: &ClientSource) {
     if let Some((seat, selection)) = selection_of(state, source) {
-        state.set_selection_on_wayland(seat, selection, None);
+        state.set_selection_on_wayland(seat, selection, None, Some(client));
     }
 }
 
@@ -377,14 +378,20 @@ fn set_selection(
         return;
     }
     state.note_answer(seat, selection, Some(action));
-    state.set_selection_on_wayland(seat, selection, source.map(SelectionOwner::Client));
+    state.set_selection_on_wayland(
+        seat,
+        selection,
+        source.map(SelectionOwner::Client),
+        Some(&client.id()),
+    );
 }
 
-/// A data-control client sets its seat's `selection` to `source`, or to none, whatever has the
+/// A data-control client, `client`, sets its seat's `selection` to `source`, or to none, whatever has the
 /// focus; an inert device's source is cancelled. False, nothing set, when the source was set
 /// before: a protocol error.
 fn set_controlled_selection(
     state: &mut State,
+    client: &Client,
     seat: &DeviceSeat,
     selection: Selection,
     source: Option<ClientSource>,
@@ -401,7 +408,12 @@ fn set_controlled_selection(
         return false;
     }
     state.note_answer(seat, selection, None);
-    state.set_selection_on_wayland(seat, selection, source.map(SelectionOwner::Client));
+    state.set_selection_on_wayland(
+        seat,
+        selection,
+        source.map(SelectionOwner::Client),
+        Some(&client.id()),
+    );
     true
 }
 
@@ -472,8 +484,8 @@ impl Dispatch<WlDataSource, Offers> for State {
         }
     }
 
-    fn destroyed(state: &mut State, _client: ClientId, source: &WlDataSource, _offers: &Offers) {
-        source_destroyed(state, &ClientSource::Data(source.clone()));
+    fn destroyed(state: &mut State, client: ClientId, source: &WlDataSource, _offers: &Offers) {
+        source_destroyed(state, &client, &ClientSource::Data(source.clone()));
     }
 }
 
@@ -598,11 +610,11 @@ impl Dispatch<ZwpPrimarySelectionSourceV1, Offers> for State {
 
     fn destroyed(
         state: &mut State,
-        _client: ClientId,
+        client: ClientId,
         source: &ZwpPrimarySelectionSourceV1,
         _offers: &Offers,
     ) {
-        source_destroyed(state, &ClientSource::Primary(source.clone()));
+        source_destroyed(state, &client, &ClientSource::Primary(source.clone()));
     }
 }
 
@@ -714,18 +726,18 @@ impl Dispatch<ExtDataControlSourceV1, Offers> for State {
 
     fn destroyed(
         state: &mut State,
-        _client: ClientId,
+        client: ClientId,
         source: &ExtDataControlSourceV1,
         _offers: &Offers,
     ) {
-        source_destroyed(state, &ClientSource::Control(source.clone()));
+        source_destroyed(state, &client, &ClientSource::Control(source.clone()));
     }
 }
 
 impl Dispatch<ExtDataControlDeviceV1, DeviceSeat> for State {
     fn request(
         state: &mut State,
-        _client: &Client,
+        client: &Client,
         device: &ExtDataControlDeviceV1,
         request: ext_data_control_device_v1::Request,
         seat: &DeviceSeat,
@@ -742,7 +754,7 @@ impl Dispatch<ExtDataControlDeviceV1, DeviceSeat> for State {
             _ => return,
         };
         let source = source.map(ClientSource::Control);
-        if !set_controlled_selection(state, seat, selection, source) {
+        if !set_controlled_selection(state, client, seat, selection, source) {
             device.post_error(
                 ext_data_control_device_v1::Error::UsedSource,
                 "a source is set as a selection once only",
