@@ -404,7 +404,8 @@ building in `target/test-check`.
 
 Every cargo command of the check passes `--locked`: `Cargo.lock` changes only on purpose.
 `fuzz/Cargo.lock` follows it: once Yuna's dependencies change,
-`cargo metadata --manifest-path fuzz/Cargo.toml --offline >/dev/null` updates it.
+`cp Cargo.lock fuzz/ && cargo metadata --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null`
+updates it.
 
 A new crate goes in `crates/` and its `Cargo.toml` holds the two lines `[lints]` and `workspace = true`, so
 that the workspace's lints (the `// SAFETY:` comment, documentation) reach it; the check refuses it
