@@ -170,10 +170,12 @@ impl Aiming {
         if presses && !is_enabled(walk, found) {
             return Err("it is disabled".to_owned());
         }
-        let rect = found
-            .rect
-            .as_ref()
-            .map_err(|why| format!("where it is, is not known: {}", no_rect_reason(why)))?;
+        let rect = found.rect.as_ref().map_err(|why| {
+            format!(
+                "where it is, is not known: {}. Else give x and y",
+                no_rect_reason(why)
+            )
+        })?;
         // A node with a rectangle has a window, on an output.
         let (window, output) = found
             .window

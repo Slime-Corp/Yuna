@@ -36,8 +36,9 @@ use crate::dbus::{BUS_NAME, Body, Kind, Message};
 /// together, every walk's (`flights.rs`).
 pub(super) const IN_FLIGHT_PER_APP: usize = 32;
 
-/// How deep a walk goes below an application's root.
-pub(super) const MAX_DEPTH: usize = 64;
+/// How deep a walk goes below an application's root: far past what toolkits nest, web pages
+/// included. A branch cut there is told ([`AppWalk::left_out`]).
+pub(super) const MAX_DEPTH: usize = 256;
 
 /// The longest object path a walk keeps, in bytes: a child named by a longer one is left out.
 /// GTK 4's and Qt's paths take tens of bytes; D-Bus bounds them by a message alone, 4 MiB,
@@ -193,6 +194,9 @@ pub(super) struct AppWalk {
     pub cut: bool,
     /// Its walk was cut at its call's wait's end, calls still to ask or in flight.
     pub waited_out: bool,
+    /// Something of its tree was left out, which may hold what the walk looks for: a branch past [`MAX_DEPTH`], a child whose path passes [`MAX_OBJECT_PATH`], a node that did
+    /// not give its children, or the name or the role that the filter asks.
+    pub left_out: bool,
 }
 
 impl AppWalk {
@@ -249,6 +253,7 @@ impl Walk {
                 timed_out: false,
                 cut: false,
                 waited_out: false,
+                left_out: false,
                 app,
             };
             let root = app_walk.app.root.clone();
@@ -400,16 +405,27 @@ impl Walk {
         match query {
             Query::Toolkit => app_walk.toolkit = reply.and_then(text_property),
             Query::Children => {
-                let children = reply
+                match reply
                     .and_then(|reply| reply.body::<Vec<(String, OwnedObjectPath)>>("a(so)").ok())
-                    .unwrap_or_default();
-                self.add_children(app, node, children);
+                {
+                    Some(children) => self.add_children(app, node, children),
+                    None => app_walk.left_out = true,
+                }
             }
             Query::Role => {
-                self.apps[app].nodes[node].role =
-                    reply.and_then(|reply| reply.body::<u32>("u").ok())
+                let role = reply.and_then(|reply| reply.body::<u32>("u").ok());
+                app_walk.nodes[node].role = role;
+                if role.is_none() && self.filter.role.is_some() {
+                    app_walk.left_out = true;
+                }
             }
-            Query::Name => self.apps[app].nodes[node].name = reply.and_then(text_property),
+            Query::Name => {
+                let name = reply.and_then(text_property);
+                if name.is_none() && self.filter.name.is_some() {
+                    app_walk.left_out = true;
+                }
+                app_walk.nodes[node].name = name;
+            }
             Query::Description => {
                 self.apps[app].nodes[node].description = reply.and_then(text_property)
             }
@@ -466,6 +482,7 @@ impl Walk {
     fn add_children(&mut self, app: usize, node: usize, children: Vec<(String, OwnedObjectPath)>) {
         let depth = self.apps[app].nodes[node].depth + 1;
         if depth > MAX_DEPTH {
+            self.apps[app].left_out |= !children.is_empty();
             return;
         }
         // The window's node of every node below a child of the root.
@@ -475,8 +492,9 @@ impl Walk {
             self.apps[app].nodes[node].top.or(Some(node))
         };
         for (name, path) in children {
-            let app_walk = &self.apps[app];
+            let app_walk = &mut self.apps[app];
             if path.as_str().len() > MAX_OBJECT_PATH {
+                app_walk.left_out = true;
                 continue;
             }
             let path = path.as_str().to_owned();

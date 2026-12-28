@@ -833,7 +833,7 @@ fn a_program_on_the_bus_speaks_for_its_own_connection_alone() {
 
 /// A toolkit that gives the bus's reserved path as a node's child costs that node alone: Yuna
 /// never sends a call there, for which the bus would disconnect it and end the seat's bus; the
-/// application's other nodes are walked, and the bus stays.
+/// application's other nodes are walked, and the bus stays. The walk says that it read the tree in part.
 #[test]
 fn a_node_at_the_buss_reserved_path_costs_that_node_alone() {
     let mut bus = Bus::ready("local");
@@ -851,7 +851,8 @@ fn a_node_at_the_buss_reserved_path_costs_that_node_alone() {
     assert_eq!(found["isError"], json!(false), "{found}");
     let found = text_json(&found);
     assert_eq!(found["nodes"][0]["name"], json!("Press me"), "{found}");
-    assert_eq!(found["apps"][0]["status"], json!("complete"), "{found}");
+    let status = found["apps"][0]["status"].as_str().expect("a status");
+    assert!(status.starts_with("read in part"), "{found}");
     assert!(bus.ended.is_empty(), "{:?}", bus.ended);
     assert_eq!(bus.accessibility.daemon_pids(bus.seat), daemon);
     assert!(toolkit.gone.is_none(), "{:?}", toolkit.gone);

@@ -191,7 +191,8 @@ fn elements_the_call_does_not_tell_apart_are_told() {
 fn nothing_is_done_while_a_tree_was_not_read_whole() {
     let one = [button("Save", 100.0)];
     type Part = fn(&mut AppWalk);
-    let parts: [(&str, Part); 4] = [
+    let parts: [(&str, Part); 5] = [
+        ("read in part", |app| app.left_out = true),
         ("cut at max_nodes", |app| app.cut = true),
         ("no answer within", |app| app.timed_out = true),
         ("failed: gone", |app| app.failed = Some("gone".to_owned())),

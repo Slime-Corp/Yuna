@@ -1929,7 +1929,9 @@ fn matches_of<'a>(
         let candidates = windows_of(call.seat, walk.apps[app].app.pid, windows);
         let found_window = window_of_node(walk, (app, node), &candidates);
         let window = found_window.as_ref().ok().copied();
-        if call.window.is_some() && window.map(|window| window.id) != call.window {
+        // An action is told of one whose window is not known, rather than that there is none.
+        let unknown = window.is_none() && call.aiming.is_some();
+        if call.window.is_some() && window.map(|window| window.id) != call.window && !unknown {
             continue;
         }
         let rect = if walk.apps[app].nodes[node].depth == 0 {
@@ -2007,6 +2009,8 @@ fn app_status(app: &AppWalk) -> String {
         "cut at the wait's end".to_owned()
     } else if app.cut {
         "cut at max_nodes".to_owned()
+    } else if app.left_out {
+        "read in part: some of its nodes are too deep or gave no answer".to_owned()
     } else {
         "complete".to_owned()
     }

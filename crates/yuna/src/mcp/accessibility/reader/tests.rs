@@ -270,9 +270,9 @@ fn a_walk_is_bounded_by_loops_other_connections_and_its_budget() {
     assert_eq!(walk.apps[0].nodes.len(), 2);
     assert!(walk.apps[0].cut);
 
-    // The depth: a chain of 70 levels stops at 64 below the root.
+    // The depth: a chain past the bound stops there.
     let mut deep = HashMap::new();
-    let paths: Vec<&'static str> = (0..=70)
+    let paths: Vec<&'static str> = (0..=MAX_DEPTH + 6)
         .map(|n| &*Box::leak(format!("/n{n}").into_boxed_str()))
         .collect();
     deep.insert("/root", fake(&[(BUS, paths[0])], 75, "deep"));
@@ -285,6 +285,38 @@ fn a_walk_is_bounded_by_loops_other_connections_and_its_budget() {
         walk.apps[0].nodes.iter().map(|n| n.depth).max(),
         Some(MAX_DEPTH)
     );
+    assert!(walk.apps[0].left_out, "a branch below is told");
+}
+
+/// A node that gives no children, or not the name asked, may hide what the walk looks for: it is
+/// told as left out. A role that no filter asks hides nothing.
+#[test]
+fn a_node_that_gives_no_answer_is_told_as_left_out() {
+    let mut tree = HashMap::new();
+    tree.insert("/root", fake(&[(BUS, "/a"), (BUS, "/b")], 75, "demo"));
+    tree.insert("/a", fake(&[], 43, "Save"));
+    tree.insert("/b", fake(&[], 43, "Save"));
+    let left_out = |refused: Query| {
+        let filter = Filter {
+            name: Some("Save".to_owned()),
+            whole_name: true,
+            ..Filter::default()
+        };
+        let mut walk = Walk::new(vec![(app(), Room::Open)], filter, 100);
+        while let Some((node, query, message)) = walk.next_call(0) {
+            if query == refused && message.path.as_deref() == Some("/b") {
+                walk.take_unsent(0, node, query);
+            } else {
+                walk.take_reply(0, node, query, &answer(&tree, &message));
+            }
+        }
+        assert!(walk.is_done());
+        walk.apps[0].left_out
+    };
+    assert!(left_out(Query::Children));
+    assert!(left_out(Query::Name));
+    assert!(!left_out(Query::Role));
+    assert!(!left_out(Query::States));
 }
 
 /// An application whose root cannot be read fails alone; one that stops answering is cut at the
@@ -465,6 +497,7 @@ fn a_walk_leaves_out_a_child_whose_path_passes_its_bound() {
     run(&mut walk, &tree);
     let paths: Vec<&str> = walk.apps[0].nodes.iter().map(|n| n.path.as_str()).collect();
     assert_eq!(paths, ["/root", at]);
+    assert!(walk.apps[0].left_out);
 }
 
 /// A node's states are kept as AT-SPI's state set, [`STATE_WORDS`] words, whatever a program
