@@ -153,6 +153,8 @@ fn a_seats_socket_closes_its_257th_connection_and_serves_the_others() {
     compositor
         .listen_for_seat(seat, path.clone())
         .expect("the seat listens");
+    let twice = compositor.listen_for_seat(seat, folder.0.join("second"));
+    assert!(twice.is_err(), "a seat has one socket");
     let mut clients: Vec<UnixStream> = (0..MAX_CLIENTS_PER_SEAT)
         .map(|_| connect_through(&mut compositor, &path))
         .collect();

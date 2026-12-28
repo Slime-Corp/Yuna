@@ -1145,6 +1145,8 @@ fn the_seat_through_mcp_from_its_creation_to_its_closing() {
         json!(true),
         "a seat is made once: {again}"
     );
+    let reason = again["content"][0]["text"].as_str().expect("a reason");
+    assert!(reason.contains("another Yuna's"), "{reason}");
 }
 
 /// `outputs configure` gives an output another mode, each value left out its own, and answers

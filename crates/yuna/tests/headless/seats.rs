@@ -653,6 +653,7 @@ fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
 
     assert_eq!(windows_of(&compositor, a), Vec::new());
     assert_eq!(compositor.outputs(), Vec::new());
+    assert_eq!(compositor.layout().seats(), [], "the layout keeps none");
     assert!(compositor.close_seat(a).is_err(), "closed already");
     assert!(compositor.connect_client_to(a).is_err(), "no seat");
     assert!(compositor.tap_keys(a, "x").is_err(), "no seat");
