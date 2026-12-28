@@ -435,7 +435,7 @@ impl Seat {
             receive_by(socket.as_fd(), &mut buffer, deadline).map_err(|error| {
                 ending_first(io::Error::new(error.kind(), format!("its start: {error}")))
             })?;
-        let message = protocol::decode(&buffer[..length], &descriptors).map_err(&ending_first)?;
+        let message = protocol::decode(&buffer[..length], &descriptors).map_err(ending_first)?;
         let pid_one = match (message, wanted) {
             (
                 Message::Ready {
@@ -455,7 +455,7 @@ impl Seat {
                     ))
                 })?;
                 let pid = pid_of_pidfd(pidfd.as_fd())
-                    .map_err(&ending_first)?
+                    .map_err(ending_first)?
                     .ok_or_else(|| {
                         ending_first(io::Error::new(
                             io::ErrorKind::UnexpectedEof,

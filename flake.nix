@@ -304,7 +304,7 @@
           shell
           // {
             packages = [
-              pkgs.rust-bin.nightly."2026-12-12".minimal
+              pkgs.rust-bin.nightly."2026-12-28".minimal
               pkgs.cargo-fuzz
             ]
             ++ builtins.filter (package: package != toolchain) shell.packages;
