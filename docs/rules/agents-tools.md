@@ -26,8 +26,8 @@ Concerns: `crates/yuna/src/mcp`, `crates/yuna/src/ipc/socket.rs`, `crates/yuna/s
   nothing passes between two calls: it answers at once.
 - **A press aimed at a stale capture is refused.** What counts is whether the pixel was drawn again since, not whether it
   differs. Refused: comparing the pixels, which holds each capture's image and misses a button replaced by its like. The
-  cost: a window that draws itself whole at each blink of a caret, as Qt Quick's do, and GTK 4's drawn by cairo, refused 34
-  clicks of 34. So the refusal gives the call that works there: the same place without `capture`, or the name. A
+  cost: a window that draws itself whole at each blink of a caret, as Qt Quick's do, and GTK 4's drawn by cairo, refused all 30
+  clicks made 0.7 s after their captures or later. So the refusal gives the call that works there: the same place without `capture`, or the name. A
   move, a scroll and a release are not held to it: a release ends what its press began. What a program committed and Yuna has
   not drawn yet is not seen. Checked by `a_press_on_a_stale_capture_is_refused`.
 - **An element is aimed at by its exact name.** Never by a part of it: while a window loads, `Delete all` may be there before
