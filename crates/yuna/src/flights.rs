@@ -12,8 +12,9 @@
 //! - the presentation feedback taken for it.
 //!
 //! A task waits for the GPU ([`FrameWatch`]) and wakes the loop, which ends the frame
-//! ([`State::end_frames_done`]): when it was drawn, by the GPU's own clock, says the refresh it is
-//! presented at and how early the output's next deadline is.
+//! ([`State::end_frames_done`]): when it was drawn, by the GPU's own clock, or on the processor by
+//! when that task saw it end, says the refresh it is presented at and how early the output's next
+//! deadline is.
 //!
 //! An output has one frame in flight at most. What asks for a refresh meanwhile is noted
 //! ([`VirtualOutput::refresh_wanted`](crate::output::VirtualOutput)), and that refresh is armed when
@@ -223,12 +224,18 @@ impl State {
             target: None,
             retimed: false,
         }));
+        let watched = self.frames_out.watch.as_ref().filter(|watch| watch.runs());
         match self.frames_out.held {
             HeldFrames::Free => {}
-            HeldFrames::InFlight => return,
+            HeldFrames::InFlight => {
+                // The loop alone learns its end late: the task sees it when it comes.
+                if let Some(watch) = watched {
+                    watch.add(frame);
+                }
+                return;
+            }
             HeldFrames::Overdue => return self.flight_overdue(index),
         }
-        let watched = self.frames_out.watch.as_ref().filter(|watch| watch.runs());
         if (watched.is_none() || self.clock.mode() == ClockMode::Manual)
             && let SessionRenderer::Vulkan(renderer) = &self.renderer
         {
@@ -292,25 +299,18 @@ impl State {
         }
         // A device lost is done too: it draws nothing more.
         let is_done = |given: &GivenFrame| renderer.is_done(&given.frame) != Ok(false);
-        let aside = std::mem::take(&mut self.frames_out.aside);
-        let (done, still): (Vec<_>, Vec<_>) =
-            aside.into_iter().partition(|(given, _)| is_done(given));
-        let ended: Vec<OutputId> = self
-            .outputs
-            .iter()
-            .filter(|output| {
-                let flight = output.flight.as_ref();
-                flight.is_some_and(|flight| is_done(&flight.given))
-            })
-            .map(|output| output.id)
-            .collect();
-        self.frames_out.aside = still;
-        let room = !done.is_empty() || !ended.is_empty();
-        for (given, _image) in done {
+        let aside = self
+            .frames_out
+            .aside
+            .extract_if(.., |(given, _)| is_done(given));
+        let aside: Vec<_> = aside.collect();
+        let mut room = !aside.is_empty();
+        for (given, _image) in aside {
             self.take_back(given);
         }
-        for id in ended {
-            if let Some(index) = self.output_index(id) {
+        for index in 0..self.outputs.len() {
+            if self.is_flight_done(index) {
+                room = true;
                 self.end_flight(index);
             }
         }
@@ -333,6 +333,15 @@ impl State {
                 self.flight_overdue(index);
             }
         }
+    }
+
+    /// Whether output `index` has a frame in flight that the GPU is done with, or lost.
+    fn is_flight_done(&self, index: usize) -> bool {
+        let SessionRenderer::Vulkan(renderer) = &self.renderer else {
+            return false;
+        };
+        let flight = self.outputs[index].flight.as_ref();
+        flight.is_some_and(|flight| renderer.is_done(&flight.given.frame) != Ok(false))
     }
 
     /// Output `index`'s frame is overdue: its refresh has failed, and its next ones wait for it no
@@ -456,8 +465,9 @@ impl State {
         self.arm_refresh_if_wanted(id, since);
     }
 
-    /// When `frame`, of output `index` and done, was drawn: by the GPU's clock on the real clock, so
-    /// that the loop's own delays count for nothing, or now. Fails if the GPU was lost.
+    /// When `frame`, of output `index` and done, was drawn: by the GPU's clock on the real clock, or
+    /// where it tells none, as on the processor, when the task that waits for it saw it end, so that
+    /// the loop's own delays count for nothing; else now. Fails if the GPU was lost.
     fn when_ended(
         &mut self,
         index: usize,
@@ -477,10 +487,12 @@ impl State {
         let times = renderer.gpu_times(&target.canvas, frame).unwrap_or(None);
         let gpu = times.and_then(|times| times.span);
         let given = refreshed.began.saturating_add(refreshed.on_the_loop);
-        let real = match &gpu {
-            Some(span) => span.end.clamp(given.min(real), real),
-            None => real,
+        let seen = || {
+            let at = self.frames_out.watch.as_ref()?.ended_at(frame)?;
+            Some(real.saturating_sub(at.elapsed()))
         };
+        let end = gpu.as_ref().map(|span| span.end).or_else(seen);
+        let real = end.map_or(real, |end| end.clamp(given.min(real), real));
         Ok(Ended {
             at: match self.clock.mode() {
                 ClockMode::Real => real,

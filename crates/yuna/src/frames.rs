@@ -14,7 +14,8 @@
 //! whose time minus the lead is not yet past, and, while its motion runs, after the boundary its
 //! last frame sampled (step 2 below). The lead is the longest drawing of the last
 //! [`DRAWING_WINDOW`], each at least [`DRAWING_FLOOR`], plus [`LEAD_MARGIN`], at most one period;
-//! a drawing is timed from its deadline to its end, which the GPU's own clock gives with Vulkan.
+//! a drawing is timed from its deadline to its end, which with Vulkan the GPU's own clock gives, or on the
+//! processor the task that waits for it (`flights.rs`).
 //!
 //! With Vulkan, the refresh gives its frame to the GPU and the loop goes on: what follows the
 //! drawing below waits for the GPU's end (`flights.rs`). An output whose frame is still being drawn

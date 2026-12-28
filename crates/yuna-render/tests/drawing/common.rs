@@ -22,7 +22,7 @@ use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl, opcode};
 use yuna_colour::steps::{BlendFormat, BlendTarget, FinalSteps};
 use yuna_render::{
     BufferInfo, BufferPixels, Canvas, ClientBuffers, DeviceInfo, Dmabuf, DmabufPlane, Frame,
-    QueuePriority, Renderer, Vulkan,
+    FrameTimes, QueuePriority, Renderer, Vulkan,
 };
 use yuna_scene::{
     Batch, BufferSize, Colour, Content, Effects, Entry, Filter, JoinedGroup, Latch, NewBuffer,
@@ -83,7 +83,7 @@ pub fn renderer_of(formats: &[BlendFormat], priority: QueuePriority) -> Renderer
         None => device.id == DeviceId::Processor,
     };
     let device = devices.iter().find(wanted).expect("the device");
-    Renderer::open(vulkan(), device, formats, priority).expect("a renderer")
+    Renderer::open(vulkan(), device, formats, priority, FrameTimes::Noted).expect("a renderer")
 }
 
 /// Fails if the validation layer found a fault in anything the tests asked of Vulkan so far.

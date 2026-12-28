@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use smithay::utils::{Physical, Rectangle};
 use yuna_colour::steps::BlendFormat;
-use yuna_render::{Canvas, DeviceInfo, Frame, QueuePriority, RenderError, Renderer, Vulkan};
+use yuna_render::{
+    Canvas, DeviceInfo, Frame, FrameTimes, QueuePriority, RenderError, Renderer, Vulkan,
+};
 use yuna_types::{DeviceId, PixelRect};
 
 use super::{Device, gpu};
@@ -42,8 +44,13 @@ pub(super) fn open(device: &Device) -> Result<Renderer, Error> {
             })?,
         Device::Gpu(asked) => find_gpu(&devices, asked.as_deref())?,
     };
+    // On the processor, what waits for a frame says when it ended (`flights.rs`).
+    let times = match device.id {
+        DeviceId::Processor => FrameTimes::Unknown,
+        DeviceId::Gpu { .. } => FrameTimes::Noted,
+    };
     let renderer =
-        Renderer::open(&vulkan, device, &[FORMAT], QueuePriority::Normal).map_err(failed)?;
+        Renderer::open(&vulkan, device, &[FORMAT], QueuePriority::Normal, times).map_err(failed)?;
     if let Some(compiler) = renderer.compiler() {
         compiler.run().map_err(failed)?;
     }

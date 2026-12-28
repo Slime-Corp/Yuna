@@ -115,6 +115,7 @@ fn the_steps_of_stage_5_are_refused_and_the_next_frame_is_whole() {
             &crate::common::vulkan().devices().expect("devices")[0],
             &[BlendFormat::Float16],
             yuna_render::QueuePriority::Normal,
+            yuna_render::FrameTimes::Unknown,
         )
         .err(),
         Some(RenderError::Unsupported("16-bit floats"))

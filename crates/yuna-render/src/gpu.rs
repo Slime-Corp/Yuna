@@ -34,7 +34,7 @@ pub(crate) struct Gpu {
     /// Counts the submissions done: the n-th sets it to n.
     pub(crate) timeline: vk::Semaphore,
     pub(crate) longest_side: u32,
-    /// The queue's clock; none when it tells no time.
+    /// The queue's clock; none when it tells no time, or is not asked any.
     pub(crate) clock: Option<DeviceClock>,
     /// The queue's priority, as the driver granted it.
     pub(crate) priority: QueuePriority,
@@ -61,6 +61,16 @@ pub enum QueuePriority {
     High,
 }
 
+/// Whether the GPU notes when it draws each frame ([`Renderer::gpu_times`](crate::Renderer::gpu_times)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameTimes {
+    /// It does, on its own clock, which costs it next to nothing.
+    Noted,
+    /// It does not: for a device on the processor, where each time noted touches every tile of the
+    /// image, however small the change drawn. What waits for a frame tells when it ended.
+    Unknown,
+}
+
 /// What a piece of memory holds: how it is counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Use {
@@ -76,11 +86,12 @@ pub(crate) enum Use {
 
 impl Gpu {
     /// Opens `device`, on its first queue that draws, of `priority` if the driver grants it, else
-    /// a normal one.
+    /// a normal one, with a clock if its frames' times are to be noted.
     pub(crate) fn open(
         vulkan: Arc<Instance>,
         device: &DeviceInfo,
         priority: QueuePriority,
+        times: FrameTimes,
     ) -> Result<Gpu, RenderError> {
         let id = device.id;
         let physical = *vulkan
@@ -121,7 +132,8 @@ impl Gpu {
 
         let available = vulkan.extensions(physical)?;
         let imports = Importer::is_possible(&available);
-        let calibrated = has_extension(&available, DeviceClock::EXTENSION);
+        let timed = times == FrameTimes::Noted;
+        let calibrated = timed && has_extension(&available, DeviceClock::EXTENSION);
         let mut extensions = Vec::new();
         if imports {
             extensions.extend(dmabuf::EXTENSIONS);
@@ -165,7 +177,9 @@ impl Gpu {
             }
         };
         let ticks = (family.timestamp_valid_bits, limits.timestamp_period);
-        let clock = DeviceClock::new(&vulkan, physical, &device, ticks, calibrated);
+        let clock = timed
+            .then(|| DeviceClock::new(&vulkan, physical, &device, ticks, calibrated))
+            .flatten();
         let importer = imports.then(|| Importer::new(&vulkan, physical, &device));
         Ok(Gpu {
             id,

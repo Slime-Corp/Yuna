@@ -70,8 +70,9 @@
 //! - **What it asks of the driver without a promise is told.** A queue ahead of other programs'
 //!   ([`QueuePriority::High`]) is a driver's to refuse; the renderer then opens on a normal one,
 //!   and says which it has ([`Renderer::priority`]).
-//! - **A frame's times are the GPU's own** ([`Renderer::gpu_times`]), told on the system's
-//!   `CLOCK_MONOTONIC` where the driver reads both clocks together, as Mesa's do.
+//! - **A frame's times are the GPU's own** ([`Renderer::gpu_times`]), where it is asked to note
+//!   them ([`FrameTimes`]), told on the system's `CLOCK_MONOTONIC` where the driver reads both
+//!   clocks together, as Mesa's do.
 //! - **Its memory on the device is counted** ([`Renderer::memory`]), and each client's
 //!   ([`Renderer::memory_of`]).
 //!
@@ -157,7 +158,7 @@ mod vulkan;
 pub use canvas::{CANVAS_IMAGES, Canvas};
 pub use dmabuf::{Dmabuf, DmabufPlane};
 pub use error::RenderError;
-pub use gpu::QueuePriority;
+pub use gpu::{FrameTimes, QueuePriority};
 pub use pipelines::PipelineCompiler;
 pub use renderer::{Frame, FrameWaiter, GpuMemory, GpuTimes, Renderer};
 pub use textures::{BufferInfo, BufferPixels, ClientBuffers};

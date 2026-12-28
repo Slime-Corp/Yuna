@@ -18,7 +18,7 @@ use crate::canvas::{Blended, Canvas, Commands, Pictures, TIMES};
 use crate::clock::Calibration;
 use crate::dmabuf::Dmabuf;
 use crate::error::RenderError;
-use crate::gpu::{Gpu, HostBuffer, Image, LAST_WAIT, QueuePriority, Use, WHOLE_IMAGE};
+use crate::gpu::{FrameTimes, Gpu, HostBuffer, Image, LAST_WAIT, QueuePriority, Use, WHOLE_IMAGE};
 use crate::pipelines::{PipelineCompiler, Pipelines, STAGES, Set, picture_format, target_format};
 use crate::plan::{
     Constants, Contents, Draw, Join, Picture, Plan, Source, Step, constants, to_clip,
@@ -132,12 +132,14 @@ impl fmt::Debug for Renderer {
 impl Renderer {
     /// Opens `device`, to blend and to draw into images of `formats`: `Unorm8`, `Unorm10` or both.
     /// Its queue has `priority` if the driver grants it, else a normal one
-    /// ([`Renderer::priority`]). Its pipelines are not compiled yet ([`Renderer::compiler`]).
+    /// ([`Renderer::priority`]), and notes its frames' times if `times` says so. Its pipelines are not
+    /// compiled yet ([`Renderer::compiler`]).
     pub fn open(
         vulkan: &Vulkan,
         device: &DeviceInfo,
         formats: &[BlendFormat],
         priority: QueuePriority,
+        times: FrameTimes,
     ) -> Result<Renderer, RenderError> {
         if formats
             .iter()
@@ -145,7 +147,8 @@ impl Renderer {
         {
             return Err(RenderError::Unsupported("16-bit floats"));
         }
-        let gpu = Arc::new(Gpu::open(Arc::clone(&vulkan.shared), device, priority)?);
+        let gpu = Gpu::open(Arc::clone(&vulkan.shared), device, priority, times)?;
+        let gpu = Arc::new(gpu);
         Ok(Renderer {
             held: Some(Held {
                 pipelines: Arc::new(Pipelines::new(&gpu, formats)?),
@@ -473,7 +476,8 @@ impl Renderer {
     }
 
     /// How long the GPU took for `frame`, drawn into `canvas`, and when; none before it is done,
-    /// once its image was used again, or on a device that tells no time.
+    /// once its image was used again, on a device that tells no time, or where none is noted
+    /// ([`FrameTimes`]).
     pub fn gpu_times(
         &mut self,
         canvas: &Canvas,
@@ -735,6 +739,9 @@ struct Recorder<'a> {
 /// lets it go. What a call points at lives for the call.
 impl Recorder<'_> {
     fn start(&self) {
+        if self.gpu.clock.is_none() {
+            return;
+        }
         // SAFETY: as `Recorder` says; the pool holds `TIMES` times, read before the frame began.
         unsafe {
             self.gpu

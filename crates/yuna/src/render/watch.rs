@@ -11,6 +11,7 @@ use calloop::ping::Ping;
 use yuna_render::{Frame, FrameWaiter, RenderError};
 
 use crate::Error;
+use crate::flights::MOST_FRAMES_OUT;
 use crate::render::vulkan::FRAME_BOUND;
 use crate::tasks::{Task, TaskThread, spawn};
 
@@ -45,6 +46,9 @@ struct Asked {
     frames: VecDeque<(Frame, Instant)>,
     /// How many of them, from the first, the loop was woken for because they are overdue.
     told_overdue: usize,
+    /// When the last frames ended that the loop has not asked about, [`MOST_FRAMES_OUT`] at most:
+    /// the loop may find one done before the task does, and asks about it no more.
+    ended_at: VecDeque<(Frame, Instant)>,
     stop: bool,
     /// The task takes no frame any more, asked to stop or not.
     ended: bool,
@@ -78,6 +82,14 @@ impl FrameWatch {
     pub(crate) fn add(&self, frame: Frame) {
         self.shared.lock().frames.push_back((frame, Instant::now()));
         self.shared.changed.notify_one();
+    }
+
+    /// When `frame`, which is done, ended, as the task saw; none if it has not seen it yet. Asked once
+    /// a frame.
+    pub(crate) fn ended_at(&self, frame: &Frame) -> Option<Instant> {
+        let ended = &mut self.shared.lock().ended_at;
+        let found = ended.iter().position(|(ended, _)| ended == frame)?;
+        ended.remove(found).map(|(_, at)| at)
     }
 
     /// Whether the task runs: a frame given to one that ended would never be told done.
@@ -117,8 +129,13 @@ fn watch(shared: &Shared, waiter: &FrameWaiter, done: &Ping) {
         if !wait(shared, waiter, &frame, done) {
             return;
         }
+        let now = Instant::now();
         let mut asked = shared.lock();
         asked.frames.pop_front();
+        if asked.ended_at.len() == MOST_FRAMES_OUT {
+            asked.ended_at.pop_front();
+        }
+        asked.ended_at.push_back((frame, now));
         asked.told_overdue = asked.told_overdue.saturating_sub(1);
         drop(asked);
         done.ping();
