@@ -4,8 +4,8 @@
 //! or a change while a key is held, is refused with nothing changed; and a virtual keyboard's
 //! keymap gives way to the seat's new one again.
 //!
-//! The compositor is `seats.rs`'s: the owner's seat with its 4K output, and two agents' seats,
-//! `agent-2` and `agent-3`, each with an output of 1920 × 1080 at scale 1.
+//! The compositor is `seats.rs`'s: an agent's seat, `agent-2`, with an output of 1920 × 1080
+//! at scale 1.
 
 use serde_json::{Value, json};
 use x11rb::protocol::Event;
@@ -17,7 +17,7 @@ use yuna_types::SeatId;
 
 use crate::input_client::{InputClient, InputEvent};
 use crate::mcp::Mcp;
-use crate::seats::{click, open, settle, two_seats, windows_of};
+use crate::seats::{agent_seat, open, settle};
 use crate::virtual_input_client::VirtualDriver;
 use crate::x11_client::{PATIENCE, WindowSpec, X11Client, step};
 use crate::x11_windows::{TILE, X11Seat, at_1, button_press_at, click_at, off, open_drawn, wait};
@@ -43,7 +43,7 @@ fn layout(layout: &str, variant: &str, options: &str) -> KeyboardLayout {
 
 /// Agent seat A with a client whose window has its keyboard, its events read.
 fn focused_client() -> (Compositor, SeatId, InputClient) {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut client = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
@@ -443,32 +443,6 @@ fn caps_lock_on_or_shift_held_still_type_as_written() {
         "a through a keymap of its own, then the seat's"
     );
     compositor.key(a, "Shift_L", false).expect("Shift released");
-}
-
-/// Another seat's keyboard keeps its layout: a change is the seat's own.
-#[test]
-fn a_change_is_the_seats_own() {
-    let (mut compositor, a, b) = two_seats();
-    let mut on_b = InputClient::connect(&mut compositor, b, "agent-3");
-    open(&mut on_b, &mut compositor);
-    settle(&mut compositor);
-    on_b.roundtrip(&mut compositor);
-    on_b.take_events();
-    compositor
-        .set_keyboard_layout(a, layout("fr", "", ""))
-        .expect("the layout changes");
-    on_b.roundtrip(&mut compositor);
-    assert_eq!(keymaps(&on_b.take_events()), 0);
-    assert_eq!(
-        compositor.keyboard_layout(b),
-        Some(KeyboardLayout::agents_default())
-    );
-    let window = windows_of(&compositor, b)[0];
-    click(&mut compositor, b, window, yuna::BUTTON_LEFT);
-    settle(&mut compositor);
-    compositor.type_text(b, "a").expect("text typed");
-    on_b.roundtrip(&mut compositor);
-    assert_eq!(presses(&on_b.take_events()), [KEY_A]);
 }
 
 /// The first keysym X11 maps `keycode` to, in the core keyboard mapping.

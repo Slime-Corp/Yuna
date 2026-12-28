@@ -117,16 +117,16 @@ fn draws_again(seat: &mut X11Seat, client: X11Client, window: Window) -> X11Clie
     client
 }
 
-/// Wayland clients of the owner's seat, which has no output here, open windows of 1 × 1 pixel
-/// until the layout holds [`MAX_WINDOWS`], `held` of them open already. Each client opens
+/// Wayland clients open windows of 1 × 1 pixel, on a workspace hidden once they are open, until the layout holds [`MAX_WINDOWS`], `held` of them open already. Each client opens
 /// [`MAX_WINDOWS_PER_CLIENT`] at most; their windows stay while they live. Each round trip has
 /// Yuna handle every request sent before it, so that the windows are open once it returns.
 fn fill_the_layout(seat: &mut X11Seat, held: usize) -> Vec<Client> {
+    seat.show_workspace("two");
     let mut clients = Vec::new();
     let mut left = MAX_WINDOWS - held;
     while left > 0 {
         let count = left.min(MAX_WINDOWS_PER_CLIENT);
-        let mut client = Client::connect(&mut seat.compositor);
+        let mut client = Client::connect_to(&mut seat.compositor, seat.seat);
         let windows: Vec<usize> = (0..count)
             .map(|_| {
                 let window = client.create_window();
@@ -144,6 +144,7 @@ fn fill_the_layout(seat: &mut X11Seat, held: usize) -> Vec<Client> {
         clients.push(client);
         left -= count;
     }
+    seat.show_workspace("one");
     assert_eq!(seat.compositor.windows().len(), MAX_WINDOWS);
     clients
 }

@@ -56,15 +56,6 @@ impl VirtualDriver {
         VirtualDriver::bind(Client::connect_to(compositor, seat), compositor)
     }
 
-    /// As [`VirtualDriver::connect`], for a spy shown every seat's globals
-    /// (`Client::connect_seeing_every_seat`).
-    pub fn connect_spy(compositor: &mut Compositor, seat: SeatId) -> VirtualDriver {
-        VirtualDriver::bind(
-            Client::connect_seeing_every_seat(compositor, seat),
-            compositor,
-        )
-    }
-
     /// As [`VirtualDriver::connect`], to the Yuna process whose socket is at `path`, a driver of
     /// the seat it serves.
     pub fn connect_to_process(path: &Path) -> VirtualDriver {

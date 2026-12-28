@@ -14,7 +14,7 @@ use yuna_types::{OutputId, SeatId, WindowId};
 use crate::RED;
 use crate::client::Client;
 use crate::mcp::{Mcp, modern};
-use crate::seats::{inside, settle, two_seats, windows_of};
+use crate::seats::{agent_seat, inside, settle, windows_of};
 use crate::selection_client::{DragEvent, SelectionClient, SourceDragEvent};
 use crate::x11_client::PATIENCE;
 
@@ -48,7 +48,7 @@ pub fn open(compositor: &mut Compositor, client: &mut Client) {
 impl Drag {
     /// Starts a drag on a seat, once `target`, connected to it, opened its window there.
     fn start(target: impl FnOnce(&mut Compositor, SeatId)) -> Drag {
-        let (mut compositor, seat, _) = two_seats();
+        let (mut compositor, seat) = agent_seat();
         let mut source = SelectionClient::connect_to(&mut compositor, seat);
         source.take_pointer(&mut compositor);
         open(&mut compositor, &mut source.client);
@@ -236,7 +236,7 @@ struct Pressed {
 impl Pressed {
     /// The first program's data device at `version`.
     fn at(version: u32) -> Pressed {
-        let (mut compositor, seat, _) = two_seats();
+        let (mut compositor, seat) = agent_seat();
         let mut pressed = SelectionClient::connect_at(&mut compositor, seat, version);
         pressed.take_pointer(&mut compositor);
         open(&mut compositor, &mut pressed.client);
@@ -493,6 +493,10 @@ fn a_drag_ends_when_its_source_goes() {
         target.set_actions(offer, DndAction::Copy, DndAction::Copy);
         target.accept(offer, serial, Some(TEXT));
         target.roundtrip(&mut drag.compositor);
+        // The refresh that follows the press gives the source's window the keyboard, and tells
+        // the pointer's place again.
+        settle(&mut drag.compositor);
+        target.roundtrip(&mut drag.compositor);
         target.state.drags.clear();
         match leaves {
             SourceLeaves::Destroyed => drag.source.destroy_source(drag.dragged),
@@ -613,7 +617,7 @@ fn a_target_that_breaks_the_protocol_leaves_alone() {
 /// its own window, the drag enters that one.
 #[test]
 fn a_drag_enters_the_window_under_the_pointer_as_it_starts() {
-    let (mut compositor, seat, _) = two_seats();
+    let (mut compositor, seat) = agent_seat();
     let mut source = SelectionClient::connect_to(&mut compositor, seat);
     source.take_pointer(&mut compositor);
     open(&mut compositor, &mut source.client);
@@ -780,7 +784,7 @@ impl AgentDrag {
 
 /// A Wayland window of [`AgentDrag`]'s program, and another beside it: their middles.
 fn agent_over_two_windows() -> (AgentDrag, Spot, Spot) {
-    let (mut compositor, seat, _) = two_seats();
+    let (mut compositor, seat) = agent_seat();
     let mut wl = SelectionClient::connect_to(&mut compositor, seat);
     wl.take_pointer(&mut compositor);
     open(&mut compositor, &mut wl.client);
@@ -969,7 +973,7 @@ fn an_agents_release_on_a_wayland_window_waits_only_where_a_drag_may_start() {
     agent.send(4, "release", None);
     assert_eq!(agent.mcp.replies().len(), 2, "no motion since the press");
 
-    let (mut compositor, seat, _) = two_seats();
+    let (mut compositor, seat) = agent_seat();
     let mut plain = Client::connect_to(&mut compositor, seat);
     open(&mut compositor, &mut plain);
     let wl = SelectionClient::connect_to(&mut compositor, seat);

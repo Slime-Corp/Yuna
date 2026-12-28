@@ -9,7 +9,10 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use yuna::{ClientKey, ClockMode, Compositor, Config, Device, Error, OutputMode, Waker};
+use yuna::{
+    AGENT_SEAT, ClientKey, ClockMode, Compositor, Config, Device, Error, OutputMode, ServedSeat,
+    Waker,
+};
 use yuna_types::{OutputId, SeatId};
 
 /// The output's width, in physical pixels and logical units alike, at scale 1.
@@ -74,14 +77,15 @@ impl WlcsCompositor {
     /// output, 1920 × 1080 at 60 Hz and scale 1, which must be at the logical origin. Returns
     /// once its globals are announced and its first frame drawn.
     pub fn start() -> Result<WlcsCompositor, String> {
+        let mode = OutputMode::new(OUTPUT_WIDTH, OUTPUT_HEIGHT, OUTPUT_RATE, 1.0)
+            .map_err(|error| format!("no output mode: {error}"))?;
+        let refresh = mode.period();
         let mut config = Config {
-            outputs: Vec::new(),
+            seat: ServedSeat::Agent(AGENT_SEAT),
+            outputs: vec![mode],
             device: Device::Software,
             clock: ClockMode::Real,
             listen: false,
-            // An agent seat's clients are shown no other seat's `wl_seat`, whatever this says;
-            // `yuna mcp` announces none either.
-            announce_owner_seat: false,
             xwayland: None,
             // Each frame WLCS brings about is one more for the scene to be checked on.
             check_scene: true,
@@ -92,15 +96,8 @@ impl WlcsCompositor {
         config.animations.off = true;
         let mut compositor =
             Compositor::new(config).map_err(|error| format!("Yuna did not start: {error}"))?;
-        let seat = compositor
-            .add_seat()
-            .map_err(|error| format!("no agent seat: {error}"))?;
-        let mode = OutputMode::new(OUTPUT_WIDTH, OUTPUT_HEIGHT, OUTPUT_RATE, 1.0)
-            .map_err(|error| format!("no output mode: {error}"))?;
-        let refresh = mode.period();
-        let output = compositor
-            .add_output(seat, mode)
-            .map_err(|error| format!("no output: {error}"))?;
+        let seat = compositor.seat().id();
+        let output = *compositor.outputs().first().ok_or("no output")?;
         compositor
             .set_seat_opens_floating(seat, true)
             .map_err(|refusal| format!("the seat's windows cannot float: {refusal}"))?;

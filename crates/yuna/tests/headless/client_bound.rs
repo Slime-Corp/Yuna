@@ -17,23 +17,15 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use yuna::{ClockMode, Compositor, Config, Error, MAX_CLIENTS_PER_SEAT};
+use yuna::{AGENT_SEAT, ClockMode, Compositor, Error, MAX_CLIENTS_PER_SEAT};
 use yuna_types::SeatId;
 
-use crate::in_its_own_process;
 use crate::x11_windows::{Folder, X11Seat, at_1, off};
+use crate::{agents_compositor, in_its_own_process};
 
 /// A compositor on the manual clock, without output or socket, and an agent's seat in it.
 fn compositor_with_a_seat() -> (Compositor, SeatId) {
-    let mut compositor = Compositor::new(Config {
-        outputs: Vec::new(),
-        clock: ClockMode::Manual,
-        listen: false,
-        ..crate::checked()
-    })
-    .expect("the compositor starts");
-    let seat = compositor.add_seat().expect("a seat");
-    (compositor, seat)
+    (agents_compositor(), AGENT_SEAT)
 }
 
 /// One round of the compositor's loop, without waiting.
@@ -101,8 +93,7 @@ fn raw_sync(compositor: &mut Compositor, stream: &mut UnixStream, callback: u32)
 }
 
 /// An in-process client past the bound is refused with an error that names the seat and the
-/// bound, through either way to connect one, and nothing is inserted; another seat is not
-/// bound by it. Once a client has left and the display has freed it, one more connects.
+/// bound, and nothing is inserted. Once a client has left and the display has freed it, one more connects.
 #[test]
 fn a_seats_257th_client_in_process_is_refused_until_one_leaves() {
     if !in_its_own_process(
@@ -124,15 +115,8 @@ fn a_seats_257th_client_in_process_is_refused_until_one_leaves() {
             && reason.contains(&MAX_CLIENTS_PER_SEAT.to_string()),
         "{reason}"
     );
-    assert!(matches!(
-        compositor.connect_client_seeing_every_seat(seat),
-        Err(Error::Refused(_))
-    ));
     round(&mut compositor);
     assert_eq!(compositor.client_pids(seat).len(), MAX_CLIENTS_PER_SEAT);
-    let _owners = compositor
-        .connect_client()
-        .expect("the owner's seat has its own bound");
 
     let gone = clients.pop().expect("a client");
     leave(gone);

@@ -6,8 +6,8 @@
 //!   agent's client, starts a Yuna for each seat, and passes it that seat's calls;
 //! - the rest, what each of those Yunas runs: [`Server`], a headless compositor that reads and
 //!   answers MCP's lines on the socket the front gave it. The tests of one server and the parity
-//!   script run it alone, by `yuna mcp --seat-server`, on their own pipes: it then serves several
-//!   seats, and MCP's whole protocol, itself.
+//!   script run it alone, by `yuna mcp --seat-server`, on their own pipes: it then serves MCP's
+//!   whole protocol itself, for its one seat.
 //!
 //! What follows is of [`Server`]. Everything runs in the compositor's event loop, on its thread:
 //! the client's input and output, the programs' output and exits, the calls that wait. Their
@@ -115,9 +115,8 @@ use crate::compositor::Compositor;
 use crate::ipc::lines::{LineReader, LineTooLong, OutputQueue};
 use crate::output::OutputMode;
 use crate::rest::{Source, Wake, insert_source};
-use crate::state::OWNER_SEAT;
 use crate::tasks::{Task, TaskThread};
-use crate::{CaptureMapping, CapturedFrame, Error};
+use crate::{CaptureMapping, CapturedFrame, Error, ServedSeat};
 use accessibility::Accessibility;
 use captures::CaptureWait;
 use clipboard::ClipboardRead;
@@ -126,7 +125,7 @@ use image::Encoded;
 use input::HeldRelease;
 use programs::Programs;
 use protocol::{Call, ClientLog, Message, Revision, RpcError, Session};
-use seats::SeatClosing;
+use seats::{SeatClosing, SeatStage};
 use spawn::SpawnWait;
 use tools::ToolResult;
 use waits::{EventWait, RestWait, WindowWait};
@@ -137,7 +136,7 @@ pub use accessibility::{
 };
 pub use captures::{MAX_ENCODERS, RECENT_CAPTURES};
 pub use events::{MAX_EVENTS, MAX_EVENTS_PER_REPLY};
-pub use front::{IDS_APART, MAX_SEATS, run_front};
+pub use front::{IDS_APART, MAX_SEATS, first_id, run_front};
 pub use image::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE};
 #[cfg(debug_assertions)]
 pub use programs::SEATS_IN_TREE_MODE;
@@ -226,6 +225,10 @@ struct Events {
 /// The MCP server around its compositor.
 pub struct Server {
     compositor: Compositor,
+    /// The seat its compositor serves, an agent's.
+    seat: SeatId,
+    /// Whether its agent has made that seat, and closed it.
+    seat_stage: SeatStage,
     session: Session,
     input: OwnedFd,
     input_source: RegistrationToken,
@@ -353,7 +356,7 @@ fn is_not_pollable(error: &calloop::Error) -> bool {
 }
 
 impl Server {
-    /// A server for `compositor`, reading the client's requests from `input` and writing replies
+    /// A server for `compositor`, which serves an agent's seat, refused otherwise, reading the client's requests from `input` and writing replies
     /// to `output`, which it makes non-blocking until it stops. With `children`, the read end of
     /// a pipe that SIGCHLD writes to, in a process that is its children's subreaper, each seat
     /// gets a Wayland socket and `spawn` starts programs, under each seat's init; their folder is
@@ -367,6 +370,11 @@ impl Server {
         output: OwnedFd,
         children: Option<OwnedFd>,
     ) -> Result<Server, Error> {
+        let ServedSeat::Agent(seat) = compositor.seat() else {
+            return Err(Error::Refused(
+                "the MCP server serves an agent's seat, not the owner's".to_owned(),
+            ));
+        };
         compositor.watch_client_arrivals();
         compositor.watch_events();
         let failed = |what: &str, error: &dyn std::fmt::Display| {
@@ -436,11 +444,19 @@ impl Server {
             },
         )
         .map_err(|e| failed("event loop", &e.error))?;
+        // A compositor handed over with an output has its seat made already.
+        let seat_stage = if compositor.outputs().is_empty() {
+            SeatStage::NotMade
+        } else {
+            SeatStage::Live
+        };
         // Last, so that a server that fails to start leaves its caller's output as it was.
         rustix::fs::fcntl_setfl(&output, output_flags | OFlags::NONBLOCK)
             .map_err(|e| failed("output", &e))?;
         Ok(Server {
             compositor,
+            seat,
+            seat_stage,
             session: Session::default(),
             input,
             input_source,
@@ -497,21 +513,20 @@ impl Server {
         self.compositor.set_default_output(mode);
     }
 
-    /// Has it serve seat `seat` alone, behind the front that started this Yuna
+    /// Has it answer the front that started this Yuna
     /// ([ADR-0222](../../../../docs/adr/0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md)):
-    /// its first seat takes that handle; its outputs, windows, programs and captures are counted
-    /// from the seat's own start, so that an id given with another seat is refused; and the front
-    /// has chosen each request's revision, and logged the client. Before any call is answered.
-    pub fn serve_front(&mut self, seat: SeatId) -> Result<(), Error> {
-        let first = front::first_id(seat);
-        self.compositor.start_ids_at(seat, first)?;
+    /// its programs and captures are counted from its seat's own start, [`first_id`], as its
+    /// compositor's outputs and windows are ([`Config::first_id`](crate::Config::first_id)), so
+    /// that an id given with another seat is refused; and the front has chosen each request's
+    /// revision, and logged the client. Before any call is answered.
+    pub fn serve_front(&mut self) {
+        let first = first_id(self.seat);
         if let Some((programs, _)) = &mut self.programs {
             programs.start_ids_at(first);
         }
         self.next_capture = first;
         self.session = Session::behind_front();
         self.client_log = ClientLog::silent();
-        Ok(())
     }
 
     /// The compositor it serves.
@@ -940,16 +955,14 @@ impl Server {
         }
     }
 
-    /// The agent seat `seat`, while it exists; a failure that says so otherwise.
+    /// The seat of handle `seat`: this Yuna's, while it is live; a failure that says so
+    /// otherwise.
     fn agent_seat(&self, seat: u64) -> Result<SeatId, ToolResult> {
-        let id = SeatId(seat);
-        if id != OWNER_SEAT && self.compositor.seats().any(|seat| seat == id) {
-            Ok(id)
-        } else {
-            Err(ToolResult::failed(format!(
-                "no seat {seat}: create one with `seat create`"
-            )))
-        }
+        self.live_seat()
+            .filter(|live| live.0 == seat)
+            .ok_or_else(|| {
+                ToolResult::failed(format!("no seat {seat}: create one with `seat create`"))
+            })
     }
 
     /// Writes what waits, the answers held as room comes, watches the output while some is

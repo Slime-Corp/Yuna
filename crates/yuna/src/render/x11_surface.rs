@@ -383,6 +383,7 @@ mod tests {
     use crate::clock::ClockMode;
     use crate::output::OutputMode;
     use crate::render::Device;
+    use crate::seats::ServedSeat;
     use crate::state::{OWNER_SEAT, State};
 
     /// The outputs of a compositor, and the display its globals live on, dropped after it.
@@ -399,7 +400,7 @@ mod tests {
                 display.handle(),
                 ClockMode::Manual,
                 &Device::Software,
-                false,
+                (ServedSeat::Owner, 1),
                 Settings::default(),
             )
             .expect("lavapipe's renderer");

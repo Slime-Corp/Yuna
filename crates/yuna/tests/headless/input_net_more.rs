@@ -8,12 +8,10 @@ use std::time::Duration;
 
 use wayland_client::protocol::{wl_pointer, wl_seat};
 use yuna::{
-    BUTTON_LEFT, ClockMode, Compositor, Config, InputKind, KeyboardLayout, MAX_HELD_KEYS,
-    OWNER_SEAT, OutputMode, PageLimits,
+    BUTTON_LEFT, InputKind, KeyboardLayout, MAX_HELD_KEYS, OWNER_SEAT, OutputMode, PageLimits,
 };
 use yuna_types::WindowId;
 
-use crate::BLUE;
 use crate::client::{Parent, Placement};
 use crate::input_client::{InputClient, InputEvent, Shape};
 use crate::input_net::{
@@ -21,6 +19,7 @@ use crate::input_net::{
 };
 use crate::seats::{open, settle, windows_of};
 use crate::virtual_input_client::{KEYMAP_FORMAT_XKB_V1, VirtualDriver};
+use crate::{BLUE, manual_compositor};
 
 const KEY_LEFT_CTRL: u32 = 29;
 /// XKB's masks of the modifiers.
@@ -179,26 +178,12 @@ fn a_drags_source_sets_the_cursor() {
 
 // The pointer, and a button held.
 
-/// A pointer that never moved is nowhere: a window put over the layout's corner, where `yuna mcp`,
-/// which has no output of the owner's, has its first agent's output, is entered at the first
-/// move alone.
+/// A pointer that never moved is nowhere: a window put over the layout's corner, where the seat's
+/// first output is, is entered at the first move alone.
 #[test]
 fn a_pointer_that_never_moved_is_nowhere() {
-    let mut compositor = Compositor::new(Config {
-        clock: ClockMode::Manual,
-        listen: false,
-        outputs: Vec::new(),
-        ..crate::checked()
-    })
-    .expect("the compositor starts");
-    let seat = compositor.add_seat().expect("a seat");
-    let mode = OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode");
-    let output = compositor.add_output(seat, mode).expect("an output");
-    let mut scene = Scene {
-        compositor,
-        seat,
-        output,
-    };
+    let mut scene = Scene::new();
+    let seat = scene.seat;
     let (mut program, window) = scene.floating_program();
     scene
         .compositor
@@ -615,9 +600,10 @@ fn a_driver_that_breaks_the_devices_protocols_is_told_how() {
     let missing = wl_seat::Error::MissingCapability as u32;
     assert_eq!((error.interface.as_str(), error.code), ("wl_seat", missing));
 
-    let mut program = InputClient::connect(&mut scene.compositor, OWNER_SEAT, "seat0");
+    let mut owners = manual_compositor();
+    let mut program = InputClient::connect(&mut owners, OWNER_SEAT, "seat0");
     program.take_pointer("seat0");
-    let error = program.client.protocol_error(&mut scene.compositor);
+    let error = program.client.protocol_error(&mut owners);
     assert_eq!((error.interface.as_str(), error.code), ("wl_seat", missing));
 }
 

@@ -34,7 +34,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use xkbcommon::xkb;
-use yuna::{ClockMode, Compositor, Config, KeyboardLayout};
+use yuna::{AGENT_SEAT, ClockMode, Compositor, Config, KeyboardLayout, ServedSeat};
 use yuna_bench::machine::MachineWatch;
 use yuna_bench::sandbox::RENDER_NODE;
 
@@ -98,13 +98,14 @@ fn layout(name: &str, options: &str) -> KeyboardLayout {
 
 fn measure(changes: usize) -> Result<(), String> {
     let mut compositor = Compositor::new(Config {
+        seat: ServedSeat::Agent(AGENT_SEAT),
         outputs: Vec::new(),
         clock: ClockMode::Manual,
         listen: false,
         ..Config::default()
     })
     .map_err(|e| e.to_string())?;
-    let seat = compositor.add_seat().map_err(|e| e.to_string())?;
+    let seat = AGENT_SEAT;
     let profile = if cfg!(debug_assertions) {
         "debug"
     } else {

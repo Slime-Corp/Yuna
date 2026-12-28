@@ -39,6 +39,7 @@ use crate::render::Device;
 use crate::render::vulkan::red_first;
 use crate::rest::{RestCounts, Source, Wake, insert_source};
 use crate::scene::SceneFeed;
+use crate::seats::ServedSeat;
 use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
 use crate::state::{Access, ListeningId, OWNER_SEAT, State};
@@ -62,20 +63,25 @@ pub const SOCKET_PAUSE: Duration = Duration::from_millis(100);
 /// How to start a compositor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// Its virtual outputs, on the owner's seat, laid out left to right; their ids are 1, 2, …
-    /// in this order. None for `yuna mcp`, whose outputs are agents'.
+    /// The seat it serves
+    /// ([ADR-0138](../../../docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)).
+    pub seat: ServedSeat,
+    /// The id of its first output, and of its first window; those after count up from it. 1 but
+    /// for the Yunas that one front serves, whose ids it sets apart
+    /// ([ADR-0222](../../../docs/adr/0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md)).
+    pub first_id: u64,
+    /// Its virtual outputs, laid out left to right, numbered in this order. None for `yuna mcp`,
+    /// whose seat gets its first output from `seat create`.
     pub outputs: Vec<OutputMode>,
     /// The device the renderer draws on.
     pub device: Device,
     /// How its time moves.
     pub clock: ClockMode,
-    /// Whether it listens on a Wayland socket in `XDG_RUNTIME_DIR`, for the owner's seat.
-    /// Without one, the owner's clients come only through [`Compositor::connect_client`].
+    /// Whether it listens on a Wayland socket in `XDG_RUNTIME_DIR`, `wayland-1` to `wayland-32`,
+    /// the first free. Without one, its clients come only through
+    /// [`Compositor::connect_client_to`], and for an agent's seat
+    /// [`Compositor::listen_for_seat`].
     pub listen: bool,
-    /// Whether the owner's seat is announced as a `wl_seat` global. `yuna mcp` announces none,
-    /// so that an agent's programs see only agents' seats
-    /// ([ADR-0078](../../../docs/adr/0078-agents-seats-in-one-yuna-frozen-until-stage-2s-core.md)).
-    pub announce_owner_seat: bool,
     /// How the layout's changes move on screen. Off by default, as in both headless modes: an
     /// operation shows its result at once; `--animations` turns them on
     /// ([ADR-0055](../../../docs/adr/0055-what-moves-first-and-animations-off-headless.md)).
@@ -92,15 +98,16 @@ pub struct Config {
 }
 
 impl Default for Config {
-    /// What `yuna --headless` runs, but for XWayland, which it turns on: one default output,
-    /// lavapipe, real time, a socket, no animation.
+    /// What `yuna --headless` runs, but for XWayland, which it turns on: the owner's seat, one
+    /// default output, lavapipe, real time, a socket, no animation.
     fn default() -> Config {
         Config {
+            seat: ServedSeat::Owner,
+            first_id: 1,
             outputs: vec![OutputMode::default()],
             device: Device::Software,
             clock: ClockMode::Real,
             listen: true,
-            announce_owner_seat: true,
             animations: Settings {
                 off: true,
                 ..Settings::default()
@@ -489,9 +496,10 @@ pub struct Compositor {
 
 impl Compositor {
     /// Starts a compositor: its renderer, its globals, its outputs, and its socket if
-    /// `config.listen`. Each output's first frame is armed. With XWayland on, the owner's seat
-    /// gets an X display when it has a socket, or a folder for its Xauthority file.
+    /// `config.listen`. Each output's first frame is armed. With XWayland on, its seat gets an X
+    /// display when it has a socket, or a folder for its Xauthority file.
     pub fn new(config: Config) -> Result<Compositor, Error> {
+        let seat = config.seat.id();
         // The socket first, so that a missing XDG_RUNTIME_DIR is refused before the renderer
         // starts.
         let socket = if config.listen {
@@ -512,7 +520,7 @@ impl Compositor {
             display.handle(),
             config.clock,
             &config.device,
-            config.announce_owner_seat,
+            (config.seat, config.first_id),
             config.animations,
         )?;
         state.scene_feed = Some(SceneFeed::new(
@@ -521,7 +529,7 @@ impl Compositor {
             config.check_scene,
         ));
         for mode in config.outputs {
-            state.add_output(OWNER_SEAT, mode).map_err(output_error)?;
+            state.add_output(seat, mode).map_err(output_error)?;
         }
         let handle = event_loop.handle();
         // The display is read after each dispatch, outside the event loop's callbacks, so that it
@@ -571,9 +579,9 @@ impl Compositor {
                     .socket_name()
                     .map(OsStr::to_os_string)
                     .ok_or_else(|| Error::Socket("the socket has no name".to_owned()))?;
-                let token = insert_seat_socket(&handle, OWNER_SEAT, socket)?;
-                sockets.insert(ListeningId::Seat(OWNER_SEAT), token);
-                tracing::info!(socket = ?name, "listening");
+                let token = insert_seat_socket(&handle, seat, socket)?;
+                sockets.insert(ListeningId::Seat(seat), token);
+                tracing::info!(socket = ?name, seat = seat.0, "listening");
                 Some(name)
             }
             None => None,
@@ -592,7 +600,7 @@ impl Compositor {
                 (None, None) => None,
             };
             if let Some(folder) = folder {
-                xwayland.add_seat(OWNER_SEAT, &folder, &handle);
+                xwayland.add_seat(seat, &folder, &handle);
             }
         }
         let canary = ParityCanary::from_environment();
@@ -662,21 +670,9 @@ impl Compositor {
         self.state.add_agent_seat()
     }
 
-    /// Has this Yuna's ids start apart from those of the other Yunas one front serves: its first
-    /// agent seat is `seat`, its first output and its first window are numbered `first`
-    /// ([ADR-0222](../../../docs/adr/0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md)).
-    /// Refused once it has an agent's seat, an output or a window: an id is never reused.
-    pub fn start_ids_at(&mut self, seat: SeatId, first: u64) -> Result<(), Error> {
-        let fresh = self.state.outputs.is_empty()
-            && self.state.windows.is_empty()
-            && self.state.seats.len() == 1;
-        if !fresh || seat <= OWNER_SEAT || first == 0 {
-            return Err(Error::Refused(
-                "a Yuna's ids start where they are told before anything is made".to_owned(),
-            ));
-        }
-        self.state.start_ids_at(seat, first);
-        Ok(())
+    /// The seat it serves, closed or not.
+    pub fn seat(&self) -> ServedSeat {
+        self.state.served
     }
 
     /// Every seat, the owner's first.
@@ -694,24 +690,6 @@ impl Compositor {
         let socket = ListeningSocket::bind_absolute(path.clone())
             .map_err(|e| Error::Socket(format!("{}: {e}", path.display())))?;
         self.serve_seat_socket(seat, socket, &path)
-    }
-
-    /// Listens for agent seat `seat` on a Wayland socket of its own in `XDG_RUNTIME_DIR`, named
-    /// as the owner's would be, `wayland-1` to `wayland-32`, the first free: what `yuna
-    /// --headless --agent-seat` serves. Returns its name, for `WAYLAND_DISPLAY`. Refused as
-    /// [`Compositor::listen_for_seat`] is, and when `XDG_RUNTIME_DIR` is not set.
-    pub fn listen_for_seat_in_runtime_dir(&mut self, seat: SeatId) -> Result<OsString, Error> {
-        self.check_seat_may_listen(seat)?;
-        let socket = ListeningSocket::bind_auto("wayland", 1..33).map_err(socket_error)?;
-        let name = socket
-            .socket_name()
-            .map(OsStr::to_os_string)
-            .ok_or_else(|| Error::Socket("the socket has no name".to_owned()))?;
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-        let path = runtime.unwrap_or_default().join(&name);
-        self.serve_seat_socket(seat, socket, &path)?;
-        tracing::info!(socket = ?name, seat = seat.0, "listening for an agent's seat");
-        Ok(name)
     }
 
     fn check_seat_may_listen(&self, seat: SeatId) -> Result<(), Error> {

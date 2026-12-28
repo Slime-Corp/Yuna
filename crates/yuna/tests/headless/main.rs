@@ -90,7 +90,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use client::{Client, Feedback, Kind, Mode, State};
-use yuna::{ClockMode, Compositor, Config, Counters, Error, OWNER_SEAT, OutputMode};
+use yuna::{
+    AGENT_SEAT, ClockMode, Compositor, Config, Counters, Error, OWNER_SEAT, OutputMode, ServedSeat,
+};
 use yuna_ipc::{Caller, Command};
 use yuna_types::{OutputId, PixelRect, Tiling, WindowId};
 
@@ -160,6 +162,23 @@ fn manual_compositor() -> Compositor {
         ..checked()
     })
     .expect("the compositor starts")
+}
+
+/// The configuration of a story on an agent's seat: that seat, without output yet, as `yuna mcp`
+/// starts, on the manual clock.
+fn of_an_agents_seat() -> Config {
+    Config {
+        seat: ServedSeat::Agent(AGENT_SEAT),
+        outputs: Vec::new(),
+        clock: ClockMode::Manual,
+        listen: false,
+        ..checked()
+    }
+}
+
+/// A compositor of an agent's seat, [`AGENT_SEAT`], without output yet.
+fn agents_compositor() -> Compositor {
+    Compositor::new(of_an_agents_seat()).expect("the compositor starts")
 }
 
 /// Refresh boundary `k` of an output created at `start`, at 240 Hz.

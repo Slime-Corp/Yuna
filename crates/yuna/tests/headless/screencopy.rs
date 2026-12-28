@@ -10,15 +10,15 @@
 use std::time::Duration;
 
 use yuna::{
-    ClockMode, Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT,
-    OWNER_SEAT, OutputMode,
+    AGENT_SEAT, ClockMode, Compositor, Config, MAX_CAPTURE_SESSIONS,
+    MAX_CAPTURE_SESSIONS_PER_CLIENT, OWNER_SEAT, OutputMode,
 };
 use yuna_types::{OutputId, PixelRect};
 
 use crate::capture_client::{CaptureClient, FailureReason, Format};
 use crate::client::Client;
 use crate::on_output;
-use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
+use crate::{BLUE, RED, agents_compositor, assert_rests, run_armed_deadlines};
 
 pub(crate) fn small_output() -> OutputMode {
     OutputMode::new(640, 360, 60.0, 1.0).expect("a mode")
@@ -170,38 +170,24 @@ fn a_first_frame_is_the_one_on_its_way() {
     assert_eq!(capture.pixel(frame, 100, 100), [255, 0, 0, 255]);
 }
 
-/// A client captures only its own seat's outputs: a session of another seat's is stopped, the
-/// owner's client's of an agent's output and an agent's client's of the owner's alike. Such a
-/// client is never shown another seat's `wl_output` (ADR-0042): these are spies, made to check
-/// the layer below.
+/// An agent's seat's client captures the output of its seat, as the owner's does.
 #[test]
-fn a_session_of_another_seats_output_is_stopped() {
-    let (mut compositor, _client) = compositor_with_a_window(RED);
-    let agent = compositor.add_seat().expect("a seat");
-    let agent_output = compositor
-        .add_output(agent, small_output())
+fn an_agents_client_captures_its_seats_output() {
+    let mut compositor = agents_compositor();
+    let output = compositor
+        .add_output(AGENT_SEAT, small_output())
         .expect("an output");
     run_armed_deadlines(&mut compositor);
-    let agent_name = format!("HEADLESS-{}", agent_output.0);
 
-    let mut owner = CaptureClient::connect_spy(&mut compositor, OWNER_SEAT);
-    let stopped = owner.start_session(&agent_name);
-    let kept = owner.start_session("HEADLESS-1");
-    owner.roundtrip(&mut compositor);
-    assert!(owner.session(stopped).stopped);
-    assert!(!owner.session(kept).stopped);
-
-    let mut theirs = CaptureClient::connect_spy(&mut compositor, agent);
-    let stopped = theirs.start_session("HEADLESS-1");
-    let own = theirs.start_session(&agent_name);
-    theirs.roundtrip(&mut compositor);
-    assert!(theirs.session(stopped).stopped);
-    assert!(!theirs.session(own).stopped);
-    let frame = theirs.capture(own, Format::Argb8888, 640, 360);
-    theirs.roundtrip(&mut compositor);
+    let mut capture = CaptureClient::connect(&mut compositor, AGENT_SEAT);
+    let session = capture.start_session(&format!("HEADLESS-{}", output.0));
+    capture.roundtrip(&mut compositor);
+    assert!(!capture.session(session).stopped);
+    let frame = capture.capture(session, Format::Argb8888, 640, 360);
+    capture.roundtrip(&mut compositor);
     run_armed_deadlines(&mut compositor);
-    theirs.roundtrip(&mut compositor);
-    assert!(theirs.frame(frame).ready);
+    capture.roundtrip(&mut compositor);
+    assert!(capture.frame(frame).ready);
 }
 
 /// A buffer narrower or shorter than the output fails its frame as not fitting the constraints;

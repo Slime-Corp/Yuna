@@ -3,31 +3,25 @@
 //! floating, the placement of a floating window, and a key pressed by its code; and, on such a
 //! seat, the size the command `SetFloatingSize` gives a floating window (ADR-0183).
 //!
-//! The stories run on the manual clock, the owner's default output first: 2560 logical units
-//! wide, so that an agent's output added after it starts at x = 2560.
+//! The stories run on the manual clock, an agent's seat on one output.
 
 use std::time::{Duration, Instant};
 
 use wayland_client::Proxy;
 use yuna::rest::Source;
-use yuna::{Compositor, OutputMode, Waker};
+use yuna::{Compositor, Waker};
 use yuna_ipc::{Caller, Command, Refusal};
 use yuna_types::{Rect, SeatId, WindowId};
 
 use crate::client::Client;
 use crate::input_client::InputClient;
+use crate::seats::agent_seat;
 use crate::{BLUE, RED, assert_rests, manual_compositor, run_armed_deadlines};
-
-/// Where an agent's output starts: right of the owner's, 3840 pixels at scale 1.5.
-const AGENT_OUTPUT_X: f64 = 2560.0;
 
 /// A compositor with an agent's seat and its output, 1920 × 1080 at 60 Hz and scale 1, as the
 /// shim runs, every deadline its start armed run.
 fn with_agent_seat() -> (Compositor, SeatId) {
-    let mut compositor = manual_compositor();
-    let seat = compositor.add_seat().expect("a seat");
-    let mode = OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode");
-    compositor.add_output(seat, mode).expect("an output");
+    let (mut compositor, seat) = agent_seat();
     run_armed_deadlines(&mut compositor);
     (compositor, seat)
 }
@@ -154,7 +148,7 @@ fn a_floating_seats_windows_open_floating_at_their_clients_size() {
     map(&mut compositor, &mut client, w, (300, 200));
     let description = compositor.windows()[0].clone();
     assert!(description.floating);
-    let x = AGENT_OUTPUT_X + (1920.0 - 300.0) / 2.0;
+    let x = (1920.0 - 300.0) / 2.0;
     let y = (1080.0 - 200.0) / 2.0;
     assert_eq!(description.place, Some(Rect::new(x, y, 300.0, 200.0)));
 
@@ -251,7 +245,7 @@ fn a_floating_window_placed_moves_with_no_configure() {
         .expect("the window is placed");
     run_armed_deadlines(&mut compositor);
     client.roundtrip(&mut compositor);
-    let placed = Rect::new(AGENT_OUTPUT_X + 100.0, 50.0, 300.0, 200.0);
+    let placed = Rect::new(100.0, 50.0, 300.0, 200.0);
     assert_eq!(place(&compositor, window), placed);
     let drawn = compositor.windows()[0].rect;
     assert_eq!(
@@ -267,12 +261,15 @@ fn a_floating_window_placed_moves_with_no_configure() {
         .place_window(window, -10_000.0, 0.0)
         .expect("the window is placed");
     run_armed_deadlines(&mut compositor);
-    let fitted = Rect::new(AGENT_OUTPUT_X - 225.0, 0.0, 300.0, 200.0);
+    let fitted = Rect::new(-225.0, 0.0, 300.0, 200.0);
     assert_eq!(place(&compositor, window), fitted);
 
-    let mut owner = Client::connect(&mut compositor);
-    let t = owner.open_window(&mut compositor);
-    map(&mut compositor, &mut owner, t, (300, 200));
+    compositor
+        .set_seat_opens_floating(seat, false)
+        .expect("the seat opens windows tiled");
+    let mut other = Client::connect_to(&mut compositor, seat);
+    let t = other.open_window(&mut compositor);
+    map(&mut compositor, &mut other, t, (300, 200));
     let tiled = compositor.windows()[1].id;
     assert!(!compositor.windows()[1].floating);
     let tiled_place = place(&compositor, tiled);
@@ -291,7 +288,7 @@ fn a_floating_window_placed_moves_with_no_configure() {
     );
     run_armed_deadlines(&mut compositor);
     client.roundtrip(&mut compositor);
-    owner.roundtrip(&mut compositor);
+    other.roundtrip(&mut compositor);
     assert_eq!(place(&compositor, window), fitted);
     assert_eq!(place(&compositor, tiled), tiled_place);
     assert_rests(&mut compositor);
@@ -320,7 +317,7 @@ fn a_floating_window_given_a_size_is_asked_it_once_then_follows_its_client() {
     let w = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, w, (320, 240));
     let window = compositor.windows()[0].id;
-    let x = AGENT_OUTPUT_X + (1920.0 - 320.0) / 2.0;
+    let x = (1920.0 - 320.0) / 2.0;
     let y = (1080.0 - 240.0) / 2.0;
     assert_eq!(place(&compositor, window), Rect::new(x, y, 320.0, 240.0));
     let told = client.window(w).configures.len();
@@ -380,12 +377,7 @@ fn a_floating_window_given_the_size_it_is_asked_already_is_told_it_and_its_answe
     let described = compositor.windows()[0].clone();
     let window = described.id;
     assert!(described.floating, "a window of a fixed size floats");
-    let at = Rect::new(
-        AGENT_OUTPUT_X + (1920.0 - 640.0) / 2.0,
-        (1080.0 - 480.0) / 2.0,
-        640.0,
-        480.0,
-    );
+    let at = Rect::new((1920.0 - 640.0) / 2.0, (1080.0 - 480.0) / 2.0, 640.0, 480.0);
     assert_eq!(place(&compositor, window), at);
     let told = client.window(w).configures.len();
     assert_eq!(sizes_since(&client, w, told - 1), vec![(640, 480)]);

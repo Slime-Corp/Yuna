@@ -12,15 +12,15 @@ use std::time::Duration;
 use wayland_client::WEnum;
 
 use yuna::{
-    ClockMode, Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT,
-    OWNER_SEAT,
+    AGENT_SEAT, ClockMode, Compositor, Config, MAX_CAPTURE_SESSIONS,
+    MAX_CAPTURE_SESSIONS_PER_CLIENT, OWNER_SEAT,
 };
 use yuna_types::OutputId;
 
 use crate::capture_client::CaptureClient;
 use crate::screencopy::{compositor_with_a_window, output_pixel, small_output};
 use crate::wlr_capture_client::{Format, WlrCaptureClient};
-use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
+use crate::{BLUE, RED, agents_compositor, assert_rests, run_armed_deadlines};
 
 const WHOLE: (u32, u32) = (640, 360);
 /// Red, as a buffer of either format holds it: B, G, R, A.
@@ -165,33 +165,23 @@ fn content_drawn_between_two_copies_is_the_next_copy() {
     assert_eq!(capture.pixel(second, 100, 100), [255, 0, 0, 255]);
 }
 
-/// A client copies only its own seat's outputs: a frame of another seat's fails at once. Such a
-/// client is never shown another seat's `wl_output` (ADR-0042): these are spies.
+/// An agent's seat's client copies a frame of its seat's output, as the owner's does.
 #[test]
-fn a_frame_of_another_seats_output_fails() {
-    let (mut compositor, _client) = compositor_with_a_window(RED);
-    let agent = compositor.add_seat().expect("a seat");
-    let agent_output = compositor
-        .add_output(agent, small_output())
+fn an_agents_client_copies_its_seats_output() {
+    let mut compositor = agents_compositor();
+    let output = compositor
+        .add_output(AGENT_SEAT, small_output())
         .expect("an output");
     run_armed_deadlines(&mut compositor);
-    let agent_name = format!("HEADLESS-{}", agent_output.0);
 
-    let mut owner = WlrCaptureClient::connect_spy(&mut compositor, OWNER_SEAT);
-    let failed = owner.frame(&agent_name, None);
-    owner.roundtrip(&mut compositor);
-    assert!(owner.events(failed).failed);
-
-    let mut theirs = WlrCaptureClient::connect_spy(&mut compositor, agent);
-    let failed = theirs.frame("HEADLESS-1", None);
-    let own = theirs.frame(&agent_name, None);
-    theirs.roundtrip(&mut compositor);
-    assert!(theirs.events(failed).failed);
-    theirs.copy(own, Format::Xrgb8888, WHOLE, false);
-    theirs.roundtrip(&mut compositor);
+    let mut capture = WlrCaptureClient::connect(&mut compositor, AGENT_SEAT);
+    let frame = capture.frame(&format!("HEADLESS-{}", output.0), None);
+    capture.roundtrip(&mut compositor);
+    capture.copy(frame, Format::Xrgb8888, WHOLE, false);
+    capture.roundtrip(&mut compositor);
     run_armed_deadlines(&mut compositor);
-    theirs.roundtrip(&mut compositor);
-    assert!(theirs.events(own).ready());
+    capture.roundtrip(&mut compositor);
+    assert!(capture.events(frame).ready());
 }
 
 /// A buffer of another size is the client's protocol error, as the protocol says; so is a

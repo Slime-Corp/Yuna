@@ -76,6 +76,30 @@ const REFUSALS_TOLD_EVERY: Duration = Duration::from_secs(1);
 const REPEAT_DELAY_MS: i32 = 600;
 const REPEAT_RATE: i32 = 25;
 
+/// The seat a compositor serves, from its start to its end
+/// ([ADR-0138](../../../docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServedSeat {
+    /// The owner's, [`OWNER_SEAT`]: a keyboard of the machine's layout, which takes no input
+    /// headless.
+    #[default]
+    Owner,
+    /// An agent's, of this id, above the owner's: [`AGENT_SEAT`](crate::AGENT_SEAT) where nothing
+    /// numbers the agents' seats. It has a keyboard of [`AGENT_KEYBOARD_LAYOUT`], a pointer and an
+    /// input method, and its clients may make virtual ones.
+    Agent(SeatId),
+}
+
+impl ServedSeat {
+    /// Its id.
+    pub fn id(self) -> SeatId {
+        match self {
+            ServedSeat::Owner => OWNER_SEAT,
+            ServedSeat::Agent(id) => id,
+        }
+    }
+}
+
 /// A seat's id, kept in its Smithay seat's data, so that a `wl_seat` leads back to it.
 struct SeatTag(SeatId);
 
@@ -131,19 +155,14 @@ pub(crate) struct SeatData {
 }
 
 impl SeatData {
-    /// The owner's seat: a keyboard of the machine's layout, and a `wl_seat` global if
-    /// `announced`.
+    /// The owner's seat: its `wl_seat` global, named `seat0`, and a keyboard of the machine's
+    /// layout.
     pub(crate) fn owner(
         seat_state: &mut SeatState<State>,
         display: &DisplayHandle,
-        announced: bool,
     ) -> Result<SeatData, Error> {
-        let mut seat = if announced {
-            seat_state
-                .new_wl_seat_with_filter(display, "seat0", |client| belongs_to(client, OWNER_SEAT))
-        } else {
-            seat_state.new_seat("seat0")
-        };
+        let mut seat = seat_state
+            .new_wl_seat_with_filter(display, "seat0", |client| belongs_to(client, OWNER_SEAT));
         // The default keymap, from XKB_CONFIG_ROOT and the XKB_DEFAULT_* variables.
         let keyboard = seat
             .add_keyboard(XkbConfig::default(), REPEAT_DELAY_MS, REPEAT_RATE)
@@ -778,14 +797,13 @@ mod tests {
         let mut compositor = Compositor::new(Config {
             outputs: Vec::new(),
             listen: false,
-            announce_owner_seat: false,
+            seat: ServedSeat::Agent(crate::AGENT_SEAT),
             ..Config::default()
         })
         .expect("the compositor starts");
-        let seat = compositor.add_seat().expect("a seat");
         let path = folder.0.join("seat");
         compositor
-            .listen_for_seat(seat, path.clone())
+            .listen_for_seat(crate::AGENT_SEAT, path.clone())
             .expect("the seat listens");
         compositor.watch_client_arrivals();
         (compositor, path)

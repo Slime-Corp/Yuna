@@ -25,9 +25,9 @@ use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{Atom, ConfigureWindowAux, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
 use yuna::{
-    BUTTON_LEFT, CaptureSize, CaptureTarget, CapturedFrame, ClockMode, Compositor, Config,
-    MAX_WINDOWS_PER_CLIENT, OutputMode, WindowDescription, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT,
-    X11Display, XwaylandConfig, axis_taps,
+    AGENT_SEAT, BUTTON_LEFT, CaptureSize, CaptureTarget, CapturedFrame, ClockMode, Compositor,
+    Config, MAX_WINDOWS_PER_CLIENT, OutputMode, WindowDescription, X11_PING_TIMEOUT,
+    X11_SYNC_TIMEOUT, X11Display, XwaylandConfig, axis_taps,
 };
 use yuna_ipc::{Caller, Command, Event as Told};
 use yuna_motion::{Change, Motion, Settings};
@@ -103,15 +103,13 @@ impl X11Seat {
     ) -> X11Seat {
         let folder = Folder::new(story);
         let mut compositor = Compositor::new(Config {
-            outputs: Vec::new(),
             clock,
-            listen: false,
             animations,
             xwayland: Some(XwaylandConfig::default()),
-            ..crate::checked()
+            ..crate::of_an_agents_seat()
         })
         .expect("the compositor starts");
-        let seat = compositor.add_seat().expect("a seat");
+        let seat = AGENT_SEAT;
         let outputs = modes
             .iter()
             .map(|&mode| compositor.add_output(seat, mode).expect("an output"))
@@ -153,6 +151,17 @@ impl X11Seat {
         self.compositor
             .command(Caller::on_seat(seat), Command::FocusOutput(output))
             .expect("the output takes the focus");
+    }
+
+    /// Shows workspace `name`, made if it is not, where the next windows open.
+    pub(crate) fn show_workspace(&mut self, name: &str) {
+        let seat = self.seat;
+        self.compositor
+            .command(
+                Caller::on_seat(seat),
+                Command::FocusWorkspace(name.to_owned()),
+            )
+            .expect("the workspace is shown");
     }
 
     /// Moves `seat`'s focused window to a workspace of `output`'s own.
@@ -1400,63 +1409,6 @@ fn the_x11_cap_counts_x11_clients_not_xwayland() {
     seat.compositor
         .check_windows()
         .expect("the layout and the shells agree");
-}
-
-#[test]
-fn x11_windows_of_two_seats_stay_apart() {
-    let folder = Folder::new("two-seats");
-    let mut compositor = Compositor::new(Config {
-        outputs: Vec::new(),
-        clock: ClockMode::Real,
-        listen: false,
-        xwayland: Some(XwaylandConfig::default()),
-        ..crate::checked()
-    })
-    .expect("the compositor starts");
-    let mut seats = Vec::new();
-    for name in ["a", "b"] {
-        let seat = compositor.add_seat().expect("a seat");
-        let output = compositor.add_output(seat, at_1()).expect("an output");
-        compositor
-            .listen_for_seat(seat, folder.0.join(name))
-            .expect("the seat listens");
-        let display = compositor.x11_display(seat).expect("a display");
-        let client = connect(&mut compositor, &display);
-        let (client, window, described, _) =
-            open_drawn(&mut compositor, client, &WindowSpec::named(name));
-        assert_eq!(described.seat, seat);
-        assert_eq!(described.output, Some(output));
-        seats.push((seat, output, client, window));
-    }
-    let [
-        (seat_a, output_a, client_a, window_a),
-        (_, _, client_b, window_b),
-    ] = <[_; 2]>::try_from(seats).unwrap_or_else(|_| unreachable!("two seats"));
-    // Each Xwayland lists its own seat's window alone.
-    let (client_a, listed) = step(&mut compositor, client_a, |client| client.client_list());
-    assert_eq!(listed, vec![window_a]);
-    let (client_b, listed) = step(&mut compositor, client_b, |client| client.client_list());
-    assert_eq!(listed, vec![window_b]);
-
-    // A click on seat a's window reaches it, and nothing of it seat b's.
-    compositor
-        .pointer_move(seat_a, Some(output_a), TILE.x + 10.0, TILE.y + 10.0)
-        .expect("the pointer moves");
-    compositor
-        .pointer_button(seat_a, BUTTON_LEFT, true)
-        .expect("pressed");
-    compositor
-        .pointer_button(seat_a, BUTTON_LEFT, false)
-        .expect("released");
-    let (_, at) = button_press_at(&mut compositor, client_a, window_a);
-    assert_eq!(at, (10, 10));
-    let (_, events) = step(&mut compositor, client_b, |client| client.take_events());
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, Event::ButtonPress(_) | Event::KeyPress(_))),
-        "seat b's client got another seat's input"
-    );
 }
 
 #[test]

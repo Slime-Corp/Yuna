@@ -318,6 +318,7 @@ fn a_rest_call_waits_as_the_others_do() {
 
     // What they reserve, 1 MiB each, fills the 32 MiB that may be before 64 wait: those past
     // it are refused, and the next `rest` or `windows` too.
+    let mut mcp = Mcp::new(ClockMode::Real);
     let seat = small_seat(&mut mcp);
     for id in 0..yuna::mcp::MAX_WAITING_CALLS as u64 {
         send_rest(

@@ -53,15 +53,18 @@ use crate::output::{OutputMode, VirtualOutput};
 use crate::render::Device;
 use crate::rest::DrawCause;
 use crate::screencopy::ScreencopyState;
-use crate::seats::{SeatData, seat_id};
+use crate::seats::{SeatData, ServedSeat, seat_id};
 use crate::security_context::{SandboxNumber, Sandboxes};
 use crate::selection::Selections;
 use crate::shell::Toplevel;
 use crate::{ClientArrival, ClientProcess, Error};
 
-/// The owner's seat, which always exists; agents' seats come after it, from 2
-/// ([ADR-0078](../../../docs/adr/0078-agents-seats-in-one-yuna-frozen-until-stage-2s-core.md)).
+/// The owner's seat's id, in every Yuna; an agent's is above it.
 pub const OWNER_SEAT: SeatId = SeatId(1);
+
+/// The agent's seat's id in a Yuna that no front numbers: `yuna --headless --agent-seat`'s, and
+/// the first seat's of `yuna mcp`.
+pub const AGENT_SEAT: SeatId = SeatId(2);
 
 /// A hook run when a frame's drawing has ended, before Yuna reads the time it ended at.
 pub(crate) type DrawHook = Box<dyn FnMut(&mut Clock)>;
@@ -163,6 +166,8 @@ pub(crate) struct State {
     /// Every seat, the owner's first (`seats.rs`).
     pub seats: Vec<SeatData>,
     /// The next agent seat's id: ids increase and are never reused.
+    /// The seat it serves, closed or not.
+    pub served: ServedSeat,
     pub next_seat_id: u64,
     _output_manager_state: OutputManagerState,
     _presentation_state: PresentationState,
@@ -232,32 +237,42 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// The state of a compositor whose owner's seat announces a `wl_seat` when
-    /// `announce_owner_seat`, drawn on `device`, and whose layout's changes move as `animations`
-    /// says.
+    /// The state of a compositor that serves `served`, its outputs and windows numbered from
+    /// `first_id`, drawn on `device`, and whose layout's changes move as `animations` says. Refused
+    /// for an agent's seat with the owner's id or below, and for a `first_id` of 0.
     pub(crate) fn new(
         display_handle: DisplayHandle,
         clock_mode: ClockMode,
         device: &Device,
-        announce_owner_seat: bool,
+        (served, first_id): (ServedSeat, u64),
         animations: Settings,
     ) -> Result<State, Error> {
+        let seat = served.id();
+        if served != ServedSeat::Owner && seat <= OWNER_SEAT || first_id == 0 {
+            return Err(Error::Refused(format!(
+                "no agent's seat is numbered {}, nor an output or a window {first_id}",
+                seat.0
+            )));
+        }
         let dh = &display_handle;
         let renderer = Box::new(crate::render::vulkan::open(device)?);
         let max_output_side = renderer.longest_side();
         let mut layout = Layout::new(yuna_layout::Options::default())
             .map_err(|e| Error::Layout(refusal(e).to_string()))?;
         layout
-            .add_seat(OWNER_SEAT)
+            .add_seat(seat)
             .map_err(|e| Error::Layout(refusal(e).to_string()))?;
         let mut seat_state = SeatState::new();
-        let owner = SeatData::owner(&mut seat_state, dh, announce_owner_seat)?;
+        let data = match served {
+            ServedSeat::Owner => SeatData::owner(&mut seat_state, dh)?,
+            ServedSeat::Agent(id) => SeatData::agent(id, &mut seat_state, dh)?,
+        };
         let mut dmabuf_state = DmabufState::new();
         let dmabuf_offer = crate::dmabuf::create_global(dh, &mut dmabuf_state, &renderer);
         let clock = Clock::new(clock_mode);
         let mut rest = crate::rest::RestAudit::new(clock.now());
-        rest.add_seat(OWNER_SEAT);
-        Ok(State {
+        rest.add_seat(seat);
+        let mut state = State {
             display_handle: display_handle.clone(),
             rest,
             clock,
@@ -265,7 +280,7 @@ impl State {
             renderer,
             max_output_side,
             outputs: Vec::new(),
-            next_output_id: 1,
+            next_output_id: first_id,
             default_output: OutputMode::default(),
             retired_globals: Vec::new(),
             toplevels: HashMap::new(),
@@ -273,7 +288,7 @@ impl State {
             window_ids: BTreeSet::new(),
             hidden_frames: crate::frames::HiddenFrames::default(),
             window_counts: HashMap::new(),
-            next_window_id: 1,
+            next_window_id: first_id,
             layout_dirty: false,
             events: crate::events::EventMarks::default(),
             layout_change: Change::Animated,
@@ -306,8 +321,9 @@ impl State {
             _xdg_decoration_state: XdgDecorationState::new::<State>(dh),
             shm_state: ShmState::new::<State>(dh, Vec::new()),
             seat_state,
-            seats: vec![owner],
-            next_seat_id: OWNER_SEAT.0 + 1,
+            seats: vec![data],
+            served,
+            next_seat_id: seat.0 + 1,
             _output_manager_state: OutputManagerState::new_with_xdg_output::<State>(dh),
             _presentation_state: PresentationState::new::<State>(dh, Monotonic::ID as u32),
             _cursor_shape_state: CursorShapeManagerState::new::<State>(dh),
@@ -354,21 +370,17 @@ impl State {
             frame_lists: crate::frames::FrameLists::default(),
             frames_out: crate::flights::FramesOut::new(),
             waits: crate::waits::Waits::new().map_err(|e| Error::EventLoop(e.to_string()))?,
-        })
+        };
+        if served != ServedSeat::Owner {
+            state.act_as_input_method(seat);
+        }
+        Ok(state)
     }
 
     /// The id the next output added gets: ids increase and are never reused. An output takes it
     /// ([`State::take_output_id`]) once the layout holds it, so that one refused spends none.
     pub(crate) fn next_output_id(&self) -> OutputId {
         OutputId(self.next_output_id)
-    }
-
-    /// Has the ids of this Yuna start apart from another's: its first agent seat is `seat`, its
-    /// first output and window `first`. Before any is made (`Compositor::start_ids_at`).
-    pub(crate) fn start_ids_at(&mut self, seat: SeatId, first: u64) {
-        self.next_seat_id = seat.0;
-        self.next_output_id = first;
-        self.next_window_id = first;
     }
 
     /// Takes [`State::next_output_id`]: an output was made with it.

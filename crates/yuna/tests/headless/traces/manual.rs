@@ -10,7 +10,9 @@
 
 use std::time::Duration;
 
-use yuna::{BUTTON_LEFT, ClockMode, Compositor, Config, OWNER_SEAT, OutputMode};
+use yuna::{
+    AGENT_SEAT, BUTTON_LEFT, ClockMode, Compositor, Config, OWNER_SEAT, OutputMode, ServedSeat,
+};
 
 use super::mark_client;
 use super::output_client::OutputsClient;
@@ -27,12 +29,13 @@ use crate::{BLUE, RED, TILE, advance_to, boundary, open_and_commit, run_armed_de
 const GREEN: u32 = 0xFF_00_FF_00;
 const TEXT: &str = "text/plain;charset=utf-8";
 
-/// A compositor on the manual clock whose outputs, `outputs` on the owner's seat, are created at
+/// A compositor on the manual clock that serves `seat`, whose `outputs` are created at
 /// the next whole millisecond, the scenario's start; and that start. The clock is moved there
 /// before any output exists, so no refresh runs on the way. An output a scenario adds before it
 /// moves the clock is created at the start too.
-fn start_compositor(outputs: &[OutputMode]) -> (Compositor, Duration) {
+fn start_compositor(seat: ServedSeat, outputs: &[OutputMode]) -> (Compositor, Duration) {
     let mut compositor = Compositor::new(Config {
+        seat,
         outputs: Vec::new(),
         clock: ClockMode::Manual,
         listen: false,
@@ -46,7 +49,7 @@ fn start_compositor(outputs: &[OutputMode]) -> (Compositor, Duration) {
         .expect("the manual clock moves");
     for mode in outputs {
         compositor
-            .add_output(OWNER_SEAT, *mode)
+            .add_output(seat.id(), *mode)
             .expect("an output is added");
     }
     let start = compositor.now();
@@ -86,7 +89,7 @@ fn redraw(compositor: &mut Compositor, client: &mut Client, window: usize, colou
 /// fullscreen and to leave it, each answered at the next boundary and drawn at the size told.
 /// It closes.
 pub fn window() {
-    let (mut compositor, start) = start_compositor(&[OutputMode::default()]);
+    let (mut compositor, start) = start_compositor(ServedSeat::Owner, &[OutputMode::default()]);
     mark_client("window");
     let mut client = Client::connect(&mut compositor);
     let w = open_and_commit(&mut compositor, &mut client, RED);
@@ -125,7 +128,7 @@ pub fn window() {
 /// with token 7, and is drawn there at boundary 3. A second grabbing menu ends the first's grab,
 /// which is dismissed; the client destroys both, and the keyboard comes back to the window.
 pub fn popups() {
-    let (mut compositor, start) = start_compositor(&[OutputMode::default()]);
+    let (mut compositor, start) = start_compositor(ServedSeat::Owner, &[OutputMode::default()]);
     mark_client("menus");
     let mut client = Client::connect(&mut compositor);
     let w = open_and_commit(&mut compositor, &mut client, RED);
@@ -175,8 +178,8 @@ pub fn popups() {
 /// A are pressed and released there; the pointer moves to the second window, leaving the first,
 /// then off every window. Each step comes 5 ms after the last.
 pub fn input() {
-    let (mut compositor, start) = start_compositor(&[]);
-    let seat = compositor.add_seat().expect("a seat");
+    let seat = AGENT_SEAT;
+    let (mut compositor, start) = start_compositor(ServedSeat::Agent(seat), &[]);
     compositor
         .add_output(seat, full_hd())
         .expect("the seat's output");
@@ -287,7 +290,7 @@ fn redraw_input(compositor: &mut Compositor, input: &mut InputClient, window: us
 /// committed, then a second at (100, 40); the window commits with a frame callback and feedback
 /// after each, drawn at the next boundary. It closes.
 pub fn subsurfaces() {
-    let (mut compositor, start) = start_compositor(&[OutputMode::default()]);
+    let (mut compositor, start) = start_compositor(ServedSeat::Owner, &[OutputMode::default()]);
     mark_client("subsurfaces");
     let mut client = Client::connect(&mut compositor);
     let w = open_and_commit(&mut compositor, &mut client, RED);
@@ -314,7 +317,7 @@ pub fn subsurfaces() {
 /// destination of the tile, 1256 × 1408, drawn at boundary 1; then a source cut from it, drawn
 /// at boundary 2.
 pub fn scale() {
-    let (mut compositor, start) = start_compositor(&[OutputMode::default()]);
+    let (mut compositor, start) = start_compositor(ServedSeat::Owner, &[OutputMode::default()]);
     mark_client("scale");
     let mut client = Client::connect(&mut compositor);
     let w = client.create_window();
@@ -344,7 +347,7 @@ pub fn scale() {
 /// client binds it as it is announced; once the outputs' refreshes armed have run, it is removed,
 /// and the client lets go of it.
 pub fn outputs() {
-    let (mut compositor, _) = start_compositor(&[OutputMode::default()]);
+    let (mut compositor, _) = start_compositor(ServedSeat::Owner, &[OutputMode::default()]);
     mark_client("outputs");
     let mut outputs = OutputsClient::connect(&mut compositor);
     let added = compositor
@@ -366,7 +369,7 @@ pub fn outputs() {
 /// of XRGB8888, which comes at once. Its next frame waits for new content: the window commits,
 /// and the frame comes at the refresh that draws it.
 pub fn capture() {
-    let (mut compositor, start) = start_compositor(&[small_output()]);
+    let (mut compositor, start) = start_compositor(ServedSeat::Owner, &[small_output()]);
     mark_client("window");
     let mut client = Client::connect(&mut compositor);
     let w = client.open_window(&mut compositor);
@@ -402,7 +405,7 @@ pub fn capture() {
 /// its keyboard `enter` serial; client B's window opens and takes the focus, is offered the
 /// clipboard and asks for it into a pipe; A is sent the pipe, writes `Yuna` and closes it.
 pub fn clipboard() {
-    let (mut compositor, start) = start_compositor(&[OutputMode::default()]);
+    let (mut compositor, start) = start_compositor(ServedSeat::Owner, &[OutputMode::default()]);
     mark_client("a");
     let mut a = SelectionClient::connect(&mut compositor);
     mark_client("b");

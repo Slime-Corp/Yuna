@@ -231,16 +231,6 @@ impl Client {
         (key, Client::connect_through(compositor, stream))
     }
 
-    /// Connects as a client of `seat` that is shown every seat's and every output's globals,
-    /// which no real client is (`Compositor::connect_client_seeing_every_seat`): a spy, for
-    /// tests of what holding another seat's globals gives.
-    pub fn connect_seeing_every_seat(compositor: &mut Compositor, seat: SeatId) -> Client {
-        let stream = compositor
-            .connect_client_seeing_every_seat(seat)
-            .expect("a client connects");
-        Client::connect_through(compositor, stream)
-    }
-
     /// Connects through `stream`, already connected to a socket `compositor` serves.
     pub fn connect_through(
         compositor: &mut Compositor,
@@ -470,12 +460,6 @@ impl Client {
     pub fn bind_output(&mut self, name: u32) {
         let output = self.registry.bind(name, 4, &self.queue.handle(), name);
         self.state.outputs.push((name, output));
-    }
-
-    /// Binds `wl_seat` by its registry `name`, as [`Client::bind_output`] does an output.
-    pub fn bind_seat(&mut self, name: u32) {
-        let seat: wl_seat::WlSeat = self.registry.bind(name, 1, &self.queue.handle(), ());
-        self.state.seat = Some(seat);
     }
 
     /// The registry name of the output that called itself `name`.

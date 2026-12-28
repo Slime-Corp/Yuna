@@ -5,11 +5,13 @@
 use std::time::Duration;
 
 use wayland_client::protocol::wl_shm::Format;
-use yuna::{CaptureSize, CaptureTarget, ClockMode, Compositor, Config, HeldFrames, OutputMode};
+use yuna::{
+    AGENT_SEAT, CaptureSize, CaptureTarget, ClockMode, Compositor, Config, HeldFrames, OutputMode,
+};
 use yuna_types::{OutputId, PixelRect};
 
 use crate::client::{Client, pixel_file};
-use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
+use crate::{BLUE, RED, agents_compositor, assert_rests, run_armed_deadlines};
 
 const OUTPUT: OutputId = OutputId(1);
 /// The window's corner on the output: the layout's gap, at scale 1.
@@ -192,14 +194,8 @@ fn copies_of_what_nothing_shows_are_let_go() {
 /// anything, then rests; an agent's capture shows it.
 #[test]
 fn after_an_overdue_frame_the_output_is_drawn_again_by_itself() {
-    let mut compositor = Compositor::new(Config {
-        outputs: Vec::new(),
-        clock: ClockMode::Manual,
-        listen: false,
-        ..crate::checked()
-    })
-    .expect("the compositor starts");
-    let seat = compositor.add_seat().expect("an agent's seat");
+    let mut compositor = agents_compositor();
+    let seat = AGENT_SEAT;
     let output = compositor
         .add_output(seat, mode(640, 480))
         .expect("the seat's output");

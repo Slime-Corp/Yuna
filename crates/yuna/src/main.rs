@@ -55,7 +55,10 @@ use rustix::process::Signal;
 use tracing::Level;
 use yuna::ipc;
 use yuna::mcp::{Server, Stop};
-use yuna::{ClockMode, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, XwaylandConfig};
+use yuna::{
+    AGENT_SEAT, ClockMode, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, ServedSeat,
+    XwaylandConfig,
+};
 use yuna_motion::Settings;
 use yuna_process::Interruption;
 use yuna_types::SeatId;
@@ -506,55 +509,38 @@ fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
     }
 }
 
-/// Starts the compositor `yuna --headless` asks for, listening on a socket in `XDG_RUNTIME_DIR`
-/// for the owner's seat, its outputs on it, or with `--agent-seat` for an agent's seat, its
-/// outputs on that seat and the owner's seat without output, socket or `wl_seat`, as in `yuna
-/// mcp`. Returns it with the seat it serves and the socket's name; reports why it cannot.
+/// Starts the compositor `yuna --headless` asks for, listening on a socket in `XDG_RUNTIME_DIR`:
+/// it serves the owner's seat, or with `--agent-seat` an agent's. Returns it with its seat and the
+/// socket's name; reports why it cannot.
 fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString), ExitCode> {
     let config = Config {
         device: headless.device.clone(),
         animations: animations_of(&headless),
-        outputs: if headless.agent_seat {
-            Vec::new()
+        seat: if headless.agent_seat {
+            ServedSeat::Agent(AGENT_SEAT)
         } else {
-            headless.outputs.clone()
+            ServedSeat::Owner
         },
+        first_id: 1,
+        outputs: headless.outputs.clone(),
         clock: ClockMode::Real,
-        listen: !headless.agent_seat,
-        announce_owner_seat: !headless.agent_seat,
+        listen: true,
         xwayland: Some(XwaylandConfig::default()),
         check_scene: false,
     };
     let mut compositor = start(config)?;
-    if !headless.agent_seat {
-        let socket = compositor.socket_name().map(OsStr::to_os_string);
-        return match socket {
-            Some(socket) => Ok((compositor, OWNER_SEAT, socket)),
-            None => {
-                print_error("yuna: the compositor has no socket\n");
-                Err(ExitCode::FAILURE)
-            }
-        };
+    // Before its socket is read, so that no window opens before the seat floats them.
+    let seat = compositor.seat().id();
+    if headless.floating
+        && let Err(refusal) = compositor.set_seat_opens_floating(seat, true)
+    {
+        print_error(&format!("yuna: {refusal}\n"));
+        return Err(ExitCode::FAILURE);
     }
-    let serve = |compositor: &mut Compositor| -> Result<(SeatId, OsString), Error> {
-        let seat = compositor.add_seat()?;
-        // Before the socket listens, so that no window opens before the seat floats them.
-        if headless.floating {
-            compositor
-                .set_seat_opens_floating(seat, true)
-                .map_err(|refusal| Error::Refused(refusal.to_string()))?;
-        }
-        for mode in &headless.outputs {
-            compositor.add_output(seat, *mode)?;
-        }
-        let socket = compositor.listen_for_seat_in_runtime_dir(seat)?;
-        Ok((seat, socket))
-    };
-    match serve(&mut compositor) {
-        Ok((seat, socket)) => Ok((compositor, seat, socket)),
-        Err(Error::InvalidOutput(reason)) => Err(usage_error(&reason.to_string())),
-        Err(error) => {
-            print_error(&format!("yuna: {error}\n"));
+    match compositor.socket_name().map(OsStr::to_os_string) {
+        Some(socket) => Ok((compositor, seat, socket)),
+        None => {
+            print_error("yuna: the compositor has no socket\n");
             Err(ExitCode::FAILURE)
         }
     }
@@ -687,10 +673,12 @@ fn start_seat_server(
         .map_err(|e| failed("adopt its children's children", e.into()))?;
     let (input, output) =
         standard_streams().map_err(|e| failed("use standard input and output", e))?;
-    // No output, no socket and no `wl_seat` for the owner's seat: everything is on the seats
-    // agents create (ADR-0078, ADR-0037).
     let seat_output = headless.outputs.first().copied().unwrap_or_default();
+    let seat = how.seat.unwrap_or(AGENT_SEAT);
     let config = Config {
+        seat: ServedSeat::Agent(seat),
+        first_id: yuna::mcp::first_id(seat),
+        // `seat create` gives its seat its output and its socket.
         outputs: Vec::new(),
         device: headless.device.clone(),
         clock: if headless.manual_clock {
@@ -699,9 +687,8 @@ fn start_seat_server(
             ClockMode::Real
         },
         listen: false,
-        announce_owner_seat: false,
         animations: animations_of(&headless),
-        // Each seat `seat create` makes gets a display with its socket.
+        // The seat gets a display with its socket.
         xwayland: Some(XwaylandConfig::default()),
         check_scene: false,
     };
@@ -714,8 +701,8 @@ fn start_seat_server(
     }
     let mut server = Server::new(compositor, input, output, Some(children))?;
     server.set_seat_output(seat_output);
-    if let Some(seat) = how.seat {
-        server.serve_front(seat)?;
+    if how.seat.is_some() {
+        server.serve_front();
     }
     Ok((server, stop))
 }

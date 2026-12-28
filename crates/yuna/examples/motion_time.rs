@@ -96,7 +96,7 @@ use tracing::level_filters::LevelFilter;
 use tracing_subscriber::fmt::MakeWriter;
 use usage::{Usage, WARM_UP, print_usage};
 use vkcube::{Clients, vkcube_command};
-use yuna::{ClockMode, Compositor, Config, Device, OWNER_SEAT, OutputMode};
+use yuna::{ClockMode, Compositor, Config, Device, OWNER_SEAT, OutputMode, ServedSeat};
 use yuna_ipc::{Caller, Command};
 use yuna_layout::{Layout, LayoutError};
 use yuna_motion::Settings;
@@ -298,7 +298,8 @@ impl Driver {
             },
             clock: ClockMode::Real,
             listen: false,
-            announce_owner_seat: true,
+            seat: ServedSeat::Owner,
+            first_id: 1,
             animations: Settings {
                 off: false,
                 reduced_motion: options.reduced_motion,

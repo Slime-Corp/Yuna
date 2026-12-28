@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use wayland_client::protocol::wl_surface::WlSurface;
 use yuna::{
-    BUTTON_LEFT, BUTTON_RIGHT, CLIENT_BUFFER_BYTES, Compositor, OutputMode, PointerDescription,
+    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, CLIENT_BUFFER_BYTES, Compositor, OutputMode,
+    PointerDescription,
 };
 use yuna_ipc::Event;
 use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
@@ -24,7 +25,7 @@ use crate::input_client::{DragSource, InputClient, InputEvent, Shape};
 use crate::seats::{inside, open, settle, windows_of};
 use crate::selection_client::{DragEvent, SelectionClient};
 use crate::virtual_input_client::VirtualDriver;
-use crate::{RED, manual_compositor};
+use crate::{RED, agents_compositor};
 
 pub(crate) const SEAT: &str = "agent-2";
 pub(crate) const EXTENT: (u32, u32) = (1920, 1080);
@@ -51,9 +52,8 @@ pub(crate) struct Scene {
 
 impl Scene {
     pub(crate) fn new() -> Scene {
-        let mut compositor = manual_compositor();
-        let seat = compositor.add_seat().expect("a seat");
-        assert_eq!(seat, SeatId(2));
+        let mut compositor = agents_compositor();
+        let seat = AGENT_SEAT;
         let mode = OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode");
         let output = compositor.add_output(seat, mode).expect("an output");
         Scene {
@@ -494,8 +494,9 @@ fn a_window_that_goes_keeps_the_button_held_on_it() {
     settle(&mut scene.compositor);
     scene.forget(&mut [&mut first, &mut second]);
     first.client.close(0);
-    scene.lines(&mut first);
+    first.roundtrip(&mut scene.compositor);
     settle(&mut scene.compositor);
+    scene.lines(&mut first);
     assert_eq!(
         scene.lines(&mut second),
         ["keyboard on window 0 holding [30]", "modifiers 0"]

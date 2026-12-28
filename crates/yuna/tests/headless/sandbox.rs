@@ -18,10 +18,10 @@ use wayland_protocols::wp::security_context::v1::client::{
 use yuna::{Compositor, MAX_SANDBOXES_PER_SEAT, OWNER_SEAT};
 use yuna_types::SeatId;
 
-use crate::assert_rests;
 use crate::client::{Client, ProtocolError};
 use crate::protocols::hidden_from_sandboxes;
-use crate::seats::{settle, two_seats};
+use crate::seats::{agent_seat, settle};
+use crate::{assert_rests, manual_compositor};
 
 /// A sandbox engine: a client that makes security contexts, and an event queue for them.
 struct Engine {
@@ -137,7 +137,7 @@ fn globals(client: &Client) -> Vec<String> {
     names
 }
 
-/// On the owner's seat and on an agent's, a sandboxed program sees what any client of the seat
+/// On the owner's seat as on an agent's, a sandboxed program sees what any client of the seat
 /// sees, but the globals `docs/protocols.md` says are hidden from it. Its sandbox outlives the client that made it, and stops with
 /// the pipe it lives by: no program connects any more, and the one connected stays.
 #[test]
@@ -145,8 +145,11 @@ fn a_sandboxed_program_never_sees_the_sensitive_globals() {
     let hidden = hidden_from_sandboxes();
     assert!(!hidden.is_empty());
     for agent in [false, true] {
-        let (mut compositor, agent_seat, _) = two_seats();
-        let seat = if agent { agent_seat } else { OWNER_SEAT };
+        let (mut compositor, seat) = if agent {
+            agent_seat()
+        } else {
+            (manual_compositor(), OWNER_SEAT)
+        };
         let mut engine = Engine::connect(&mut compositor, seat);
         let seen_outside = globals(&engine.client);
         let (address, alive) = engine.sandbox(&mut compositor);
@@ -178,7 +181,7 @@ fn a_sandboxed_program_never_sees_the_sensitive_globals() {
 /// protocol's errors: each ends its engine alone.
 #[test]
 fn an_engine_that_breaks_the_protocol_leaves_alone() {
-    let (mut compositor, seat, _) = two_seats();
+    let (mut compositor, seat) = agent_seat();
     let mut other = Client::connect_to(&mut compositor, seat);
     let manager = "wp_security_context_manager_v1".to_owned();
     let context_name = "wp_security_context_v1".to_owned();
@@ -215,7 +218,7 @@ fn an_engine_that_breaks_the_protocol_leaves_alone() {
 /// its socket closed, its engine served on; one that ends, or is left unfinished, makes room.
 #[test]
 fn a_seats_sandboxes_are_bounded() {
-    let (mut compositor, seat, _) = two_seats();
+    let (mut compositor, seat) = agent_seat();
     let mut engine = Engine::connect(&mut compositor, seat);
     let unfinished = SandboxSocket::new();
     let unfinished = engine.context(&unfinished.listener, &unfinished.close);
@@ -243,14 +246,15 @@ fn a_seats_sandboxes_are_bounded() {
 /// again: Yuna then rests, rather than try for ever.
 #[test]
 fn a_sandbox_ends_with_its_seat_or_its_socket() {
-    let (mut compositor, seat, other_seat) = two_seats();
+    let (mut compositor, seat) = agent_seat();
     let mut engine = Engine::connect(&mut compositor, seat);
     let (address, _alive) = engine.sandbox(&mut compositor);
     connect(&mut compositor, &address);
     compositor.remove_seat(seat).expect("the seat closes");
     assert!(is_refused(&address));
 
-    let mut engine = Engine::connect(&mut compositor, other_seat);
+    let (mut compositor, seat) = agent_seat();
+    let mut engine = Engine::connect(&mut compositor, seat);
     let socket = SandboxSocket::new();
     engine.context(&socket.listener, &socket.close).commit();
     engine.client.roundtrip(&mut compositor);
@@ -265,7 +269,7 @@ fn a_sandbox_ends_with_its_seat_or_its_socket() {
 /// program would wait for ever.
 #[test]
 fn a_sandbox_is_served_in_the_round_of_its_commit() {
-    let (mut compositor, seat, _) = two_seats();
+    let (mut compositor, seat) = agent_seat();
     let mut engine = Engine::connect(&mut compositor, seat);
     settle(&mut compositor);
     let socket = SandboxSocket::new();

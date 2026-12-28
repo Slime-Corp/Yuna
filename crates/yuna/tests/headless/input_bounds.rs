@@ -7,8 +7,8 @@
 //! holding about 1,018 keys made every client its seat's keyboard entered unable to read it, and
 //! the display ended them.
 //!
-//! The compositor is `seats.rs`'s: the owner's seat with its 4K output, and two agents' seats,
-//! `agent-2` and `agent-3`, each with an output of 1920 × 1080 at scale 1.
+//! The compositor is `seats.rs`'s: an agent's seat, `agent-2`, with an output of 1920 × 1080
+//! at scale 1.
 
 use xkbcommon::xkb;
 use yuna::{BUTTON_LEFT, Compositor, MAX_HELD_BUTTONS, MAX_HELD_KEYS};
@@ -16,7 +16,7 @@ use yuna_ipc::Event;
 use yuna_types::SeatId;
 
 use crate::input_client::{InputClient, InputEvent};
-use crate::seats::{open, settle, two_seats, windows_of};
+use crate::seats::{agent_seat, open, settle, windows_of};
 use crate::virtual_input_client::VirtualDriver;
 
 /// [`MAX_HELD_KEYS`] as evdev's codes count: the stories press the codes from 1 to it.
@@ -57,7 +57,7 @@ fn buttons(events: &[InputEvent]) -> Vec<(u32, bool)> {
 
 /// A seat with a client's window, focused, and a driver of that seat.
 fn a_window_and_a_driver() -> (Compositor, SeatId, InputClient, VirtualDriver) {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut client = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
@@ -85,7 +85,7 @@ fn exchange(
 #[test]
 fn a_virtual_keyboard_holding_many_keys() {
     const HELD: u32 = 1_100;
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut first = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut first, &mut compositor);
     settle(&mut compositor);

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{DispatchError, Proxy};
-use yuna::{BUTTON_LEFT, BUTTON_RIGHT, ClockMode, Compositor, Config, KeyboardLayout, OutputMode};
+use yuna::{AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, Config, KeyboardLayout, OutputMode};
 use yuna_types::{OutputId, SeatId};
 
 use crate::client::{Parent, Placement};
@@ -121,13 +121,11 @@ struct Told {
 impl Scene {
     fn new() -> Scene {
         let mut compositor = Compositor::new(Config {
-            clock: ClockMode::Manual,
-            listen: false,
-            ..Config::default()
+            check_scene: false,
+            ..crate::of_an_agents_seat()
         })
         .expect("the compositor starts");
-        let seat = compositor.add_seat().expect("a seat");
-        assert_eq!(seat, SeatId(2));
+        let seat = AGENT_SEAT;
         let output = compositor
             .add_output(seat, mode(0))
             .expect("the seat's output");
@@ -149,6 +147,8 @@ impl Scene {
         };
         // A window to start from, as most of what the devices do needs one.
         scene.open_window(0);
+        // Its first image is read before the refresh that shows it.
+        scene.check();
         scene.settle();
         scene.check();
         scene

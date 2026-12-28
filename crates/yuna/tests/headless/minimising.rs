@@ -6,11 +6,12 @@
 
 use std::time::Duration;
 
-use yuna::{Compositor, OWNER_SEAT, OutputMode, WindowDescription};
+use yuna::{Compositor, OWNER_SEAT, WindowDescription};
 use yuna_ipc::{Caller, Command, Done, Refusal};
 use yuna_types::{SeatId, WindowId};
 
 use crate::client::{Client, State};
+use crate::seats::agent_seat;
 use crate::{
     BLUE, RED, TILE, advance_to, boundary, manual_compositor, open_and_commit, run_armed_deadlines,
     tiled_and,
@@ -18,10 +19,7 @@ use crate::{
 
 /// A compositor with an agent's seat, its one output 1920 × 1080 at 60 Hz and scale 1, at rest.
 fn with_agent_seat() -> (Compositor, SeatId) {
-    let mut compositor = manual_compositor();
-    let seat = compositor.add_seat().expect("a seat");
-    let mode = OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode");
-    compositor.add_output(seat, mode).expect("an output");
+    let (mut compositor, seat) = agent_seat();
     run_armed_deadlines(&mut compositor);
     (compositor, seat)
 }
@@ -423,26 +421,10 @@ fn minimise_with_no_window_minimises_the_focused_one_and_refusals_arm_nothing() 
     assert_eq!(compositor.next_deadline(), None, "minimised already");
     assert_eq!(compositor.counters().configures, counters.configures);
 
-    let mut owners = Client::connect(&mut compositor);
-    let owners_window = owners.open_window(&mut compositor);
-    map(&mut compositor, &mut owners, owners_window);
-    let owners_id = compositor
-        .windows()
-        .into_iter()
-        .find(|description| description.seat == OWNER_SEAT)
-        .expect("the owner's window")
-        .id;
     let unknown = WindowId(99);
-    for window in [owners_id, unknown] {
-        assert_eq!(
-            compositor.command(caller, Command::Minimise(Some(window))),
-            Err(Refusal::WindowNotOnSeat(window, seat))
-        );
-        assert_eq!(
-            compositor.next_deadline(),
-            None,
-            "{window:?}: nothing armed"
-        );
-    }
-    assert!(!compositor.layout().is_minimised(owners_id));
+    assert_eq!(
+        compositor.command(caller, Command::Minimise(Some(unknown))),
+        Err(Refusal::WindowNotOnSeat(unknown, seat))
+    );
+    assert_eq!(compositor.next_deadline(), None, "nothing armed");
 }

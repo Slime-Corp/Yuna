@@ -19,10 +19,11 @@ use std::process::ChildStdout;
 use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, TestRunner};
 use socket_contract::assert_message_held;
-use yuna::{ClockMode, Compositor, Config, MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT, OutputMode};
+use yuna::{AGENT_SEAT, Compositor, MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT, OutputMode};
 use yuna_types::SeatId;
 
 use super::*;
+use crate::agents_compositor;
 
 /// The output of a bench's seat: small, so that llvmpipe draws it fast.
 fn small_output() -> OutputMode {
@@ -42,14 +43,8 @@ struct Bench {
 impl Bench {
     fn new(name: &str) -> Bench {
         let folder = fresh_folder(&format!("subscribe-{name}"));
-        let mut compositor = Compositor::new(Config {
-            outputs: Vec::new(),
-            clock: ClockMode::Manual,
-            listen: false,
-            ..crate::checked()
-        })
-        .expect("the compositor starts");
-        let seat = compositor.add_seat().expect("an agent's seat");
+        let mut compositor = agents_compositor();
+        let seat = AGENT_SEAT;
         compositor
             .add_output(seat, small_output())
             .expect("its output");
@@ -1488,7 +1483,7 @@ fn a_subscriber_answers_nothing_more_and_its_leaving_stops_the_events() {
 #[test]
 fn a_subscriber_leaving_while_a_copy_of_its_socket_lives_is_closed_at_once() {
     let mut bench = Bench::new("left-with-a-copy");
-    let mut client = Client::connect(&mut bench.compositor);
+    let mut client = Client::connect_to(&mut bench.compositor, bench.seat);
     let window = bench.open(&mut client, "org.example.Copy", "copy");
     let subscriber = Subscriber::new(&mut bench);
     let copy = subscriber.wire.stream.try_clone().expect("a copy");

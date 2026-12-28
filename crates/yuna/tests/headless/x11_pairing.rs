@@ -15,14 +15,11 @@ use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
 use yuna::{ClockMode, Compositor, MAX_MENUS_PER_CLIENT, MAX_MENUS_PER_XWAYLAND, OutputMode};
-use yuna_types::{OutputId, SeatId, WindowId};
+use yuna_types::OutputId;
 
-use crate::client::Client;
-use crate::seats::{two_seats, windows_of};
 use crate::x11_client::{PATIENCE, WindowSpec, X11Client, step};
 use crate::x11_drags::RENAMES;
 use crate::x11_windows::{TILE, X11Seat, at_1_5, off, open_drawn, pump, wait, window_titled};
-use crate::{BLUE, RED};
 
 /// Runs the compositor's loop for `how_long`.
 fn pump_for(compositor: &mut Compositor, how_long: Duration) {
@@ -436,114 +433,6 @@ fn a_minimum_size_follows_the_outputs_left() {
         Some(&at_smaller),
         "its minimum bounded by the output left"
     );
-}
-
-/// A Wayland program of `seat` with two windows, the second focused, its keyboard in it, and the
-/// token it asked as a launcher does, valid: with its keyboard's `enter` serial, for its focused
-/// window.
-struct Launcher {
-    client: Client,
-    /// Its first window, not focused: its index among the program's windows, and its id.
-    first: (usize, WindowId),
-    /// Its second window, focused.
-    second: WindowId,
-    token: String,
-}
-
-impl Launcher {
-    fn on(compositor: &mut Compositor, seat: SeatId) -> Launcher {
-        let mut client = Client::connect_to(compositor, seat);
-        let mut open = |compositor: &mut Compositor, colour| {
-            let window = client.open_window(compositor);
-            client.ack(window);
-            client.attach(window, 400, 300, colour);
-            client.commit(window);
-            client.roundtrip(compositor);
-            window
-        };
-        let first = open(compositor, RED);
-        let second = open(compositor, BLUE);
-        let (first_id, second_id) =
-            wait(
-                compositor,
-                "both windows open",
-                |compositor| match windows_of(compositor, seat)[..] {
-                    [first, second] => Some((first, second)),
-                    _ => None,
-                },
-            );
-        wait(compositor, "the second has the keyboard", |compositor| {
-            (compositor.keyboard_window(seat) == Some(second_id)).then_some(())
-        });
-        client.bind_keyboard(compositor);
-        let token = client.request_token(compositor, Some(client.enter_serial()), Some(second));
-        Launcher {
-            client,
-            first: (first, first_id),
-            second: second_id,
-            token,
-        }
-    }
-
-    /// Activates its first window with its token: still unused and valid, it moves the seat's
-    /// focus there.
-    fn activates_its_first_window(&mut self, compositor: &mut Compositor, seat: SeatId) {
-        assert_eq!(compositor.layout().focused(seat), Some(self.second));
-        self.client.activate(&self.token, self.first.0);
-        self.client.roundtrip(compositor);
-        assert_eq!(
-            compositor.layout().focused(seat),
-            Some(self.first.1),
-            "the launcher's token was used up by another seat's window"
-        );
-    }
-}
-
-/// A launcher of one agent's seat asks a token; an X11 window of another agent's seat names it
-/// in its `_NET_STARTUP_ID`, as a program that read the launcher's environment could. The token
-/// stays the launcher's seat's: the other seat's window opens without using it up, and the
-/// launcher activates its own window with it afterwards.
-#[test]
-fn an_x11_windows_startup_id_never_uses_another_seats_token() {
-    let mut seat = X11Seat::new("token-x11", &[at_1_5()], ClockMode::Real, off());
-    let x11_seat = seat.seat;
-    let launcher_seat = seat.compositor.add_seat().expect("a second seat");
-    seat.compositor
-        .add_output(launcher_seat, at_1_5())
-        .expect("its output");
-    // Xwayland runs before the token is asked: the token's 10 s on the real clock are the
-    // window's opening alone.
-    let client = seat.client();
-    let mut launcher = Launcher::on(&mut seat.compositor, launcher_seat);
-    let spec = WindowSpec {
-        startup_id: Some(launcher.token.clone()),
-        ..WindowSpec::named("other-seat")
-    };
-    let (client, _, opened, _) = open_drawn(&mut seat.compositor, client, &spec);
-    assert_eq!(opened.seat, x11_seat);
-    launcher.activates_its_first_window(&mut seat.compositor, launcher_seat);
-    drop(client);
-}
-
-/// The same on Wayland's path: a client of another agent's seat asks, with the launcher's
-/// token, that its own window be activated. The token stays the launcher's seat's.
-#[test]
-fn a_wayland_activation_never_uses_another_seats_token() {
-    let (mut compositor, launcher_seat, other_seat) = two_seats();
-    let mut launcher = Launcher::on(&mut compositor, launcher_seat);
-    let mut other = Client::connect_to(&mut compositor, other_seat);
-    let window = other.open_window(&mut compositor);
-    other.ack(window);
-    other.attach(window, 400, 300, RED);
-    other.commit(window);
-    other.roundtrip(&mut compositor);
-    let opened = wait(&mut compositor, "its window opens", |compositor| {
-        windows_of(compositor, other_seat).first().copied()
-    });
-    other.activate(&launcher.token, window);
-    other.roundtrip(&mut compositor);
-    assert_eq!(compositor.layout().focused(other_seat), Some(opened));
-    launcher.activates_its_first_window(&mut compositor, launcher_seat);
 }
 
 /// Maps [`MAX_MENUS_PER_CLIENT`] small override-redirect windows of a new connection to the

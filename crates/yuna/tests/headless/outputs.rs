@@ -5,16 +5,16 @@
 use std::time::Duration;
 
 use yuna::{
-    CaptureSize, CaptureTarget, ClockMode, Compositor, Config, Error, MAX_OUTPUTS, OWNER_SEAT,
-    OutputMode, RETIRED_GLOBAL_LIFETIME,
+    AGENT_SEAT, CaptureSize, CaptureTarget, ClockMode, Compositor, Config, Error, MAX_OUTPUTS,
+    OWNER_SEAT, OutputMode, RETIRED_GLOBAL_LIFETIME,
 };
 use yuna_ipc::Command;
 use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::client::{Client, Feedback, Kind};
 use crate::{
-    BLUE, LEAD, OUTPUT, RED, advance_to, manual_compositor, open_and_commit, owner,
-    run_armed_deadlines,
+    BLUE, LEAD, OUTPUT, RED, advance_to, agents_compositor, manual_compositor, open_and_commit,
+    owner, run_armed_deadlines,
 };
 
 /// 1 s / 60, to the nanosecond below.
@@ -262,8 +262,8 @@ fn places_on(compositor: &Compositor, output: OutputId) -> Vec<(f64, f64, f64, f
 /// they now are.
 #[test]
 fn an_output_made_smaller_places_its_windows_inside_it_and_is_captured_at_its_new_size() {
-    let mut compositor = manual_compositor();
-    let seat = compositor.add_seat().expect("an agent's seat");
+    let mut compositor = agents_compositor();
+    let seat = AGENT_SEAT;
     let output = compositor
         .add_output(seat, full_hd())
         .expect("an output is added");
@@ -276,7 +276,7 @@ fn an_output_made_smaller_places_its_windows_inside_it_and_is_captured_at_its_ne
         places_on(&compositor, output),
         vec![(16.0, 16.0, 936.0, 1048.0), (968.0, 16.0, 936.0, 1048.0)]
     );
-    let global = client.output_named("HEADLESS-2").expect("its output");
+    let global = client.output_named("HEADLESS-1").expect("its output");
     assert_eq!(
         client.state.output_modes,
         vec![(global, (1920, 1080, 60_000))]
@@ -294,7 +294,7 @@ fn an_output_made_smaller_places_its_windows_inside_it_and_is_captured_at_its_ne
             (global, (1280, 720, 60_000))
         ]
     );
-    let description = &compositor.output_descriptions()[1];
+    let description = &compositor.output_descriptions()[0];
     assert_eq!((description.rect.w, description.rect.h), (1280.0, 720.0));
 
     run_armed_deadlines(&mut compositor);

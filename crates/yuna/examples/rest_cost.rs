@@ -40,7 +40,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use yuna::rest::Source;
-use yuna::{ClockMode, Compositor, Config, OutputMode};
+use yuna::{AGENT_SEAT, ClockMode, Compositor, Config, OutputMode, ServedSeat};
 use yuna_types::SeatId;
 
 /// The client counts measured.
@@ -70,19 +70,16 @@ fn main() -> std::process::ExitCode {
 /// rounds.
 fn measure(count: usize, rounds: usize) -> Result<(), String> {
     let failed = |what: &str, error: &dyn std::fmt::Display| format!("{what}: {error}");
+    let mode = OutputMode::new(640, 480, 60.0, 1.0).map_err(|e| failed("a mode", &e))?;
     let mut compositor = Compositor::new(Config {
-        outputs: Vec::new(),
+        seat: ServedSeat::Agent(AGENT_SEAT),
+        outputs: vec![mode],
         clock: ClockMode::Manual,
         listen: false,
-        announce_owner_seat: false,
         ..Config::default()
     })
     .map_err(|e| failed("the compositor", &e))?;
-    let seat = compositor.add_seat().map_err(|e| failed("a seat", &e))?;
-    let mode = OutputMode::new(640, 480, 60.0, 1.0).map_err(|e| failed("a mode", &e))?;
-    compositor
-        .add_output(seat, mode)
-        .map_err(|e| failed("an output", &e))?;
+    let seat = AGENT_SEAT;
     let mut clients = Vec::with_capacity(count);
     for _ in 0..count {
         clients.push(RawClient::connect(&mut compositor, seat)?);

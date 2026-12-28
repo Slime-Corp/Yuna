@@ -5,8 +5,9 @@
 //! a request, menus far off every output, and random sequences of all of them. None takes Yuna
 //! down or stalls it.
 //!
-//! Each story runs the development shell's Xwayland for one agent's seat, the hostile client's,
-//! and a Wayland program, the sentinel, on another agent's seat. Each ends the same way
+//! Each story runs the development shell's Xwayland for an agent's seat, whose first output is the
+//! hostile client's, and a Wayland program of that seat, the sentinel, on its second output. Each
+//! ends the same way
 //! ([`Hostile::end`]): Yuna's state is sound, the sentinel's window is where it was and gets its
 //! frame callbacks, and once the hostile client has gone and its windows with it, Yuna rests.
 //! They run on the real clock, as Xwayland does.
@@ -30,8 +31,8 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::wrapper::ConnectionExt as _;
 use yuna::{
-    ClockMode, Compositor, Config, Counters, MAX_MENUS_PER_CLIENT, MAX_WINDOWS_PER_CLIENT,
-    OutputMode, X11Display, XwaylandConfig,
+    AGENT_SEAT, ClockMode, Compositor, Config, Counters, MAX_MENUS_PER_CLIENT,
+    MAX_WINDOWS_PER_CLIENT, OutputMode, X11Display, XwaylandConfig,
 };
 use yuna_ipc::{Caller, Command, MAX_EVENT_TEXT};
 use yuna_types::{OutputId, Rect, SeatId, WindowId};
@@ -40,45 +41,47 @@ use crate::client::Client;
 use crate::x11_client::{Image, PATIENCE, WindowSpec, X11Client, connect, step, step_pumping};
 use crate::x11_windows::{Folder, at_1, at_1_5, pump, wait, window_titled};
 
-/// A hostile client's seat beside a sentinel's.
+/// A hostile client beside a sentinel, on one seat, each on an output of its own.
 struct Hostile {
     compositor: Compositor,
-    /// The hostile client's seat, which has an X display.
+    /// The seat, which has an X display.
     seat: SeatId,
+    /// The output the hostile client's windows open on.
     output: OutputId,
     display: X11Display,
     sentinel: Client,
     sentinel_window: usize,
     sentinel_id: WindowId,
-    /// The sentinel's place, output and focus, as they must stay.
-    sentinel_seen: (Option<Rect>, Option<OutputId>, bool),
+    /// The sentinel's place and output, as they must stay.
+    sentinel_seen: (Option<Rect>, Option<OutputId>),
     _folder: Folder,
 }
 
 impl Hostile {
-    /// A compositor whose first agent seat, of an output of `mode`, has an X display, and whose
-    /// second has the sentinel's window drawn.
+    /// A compositor of an agent's seat that has an X display, an output of `mode`, focused, and
+    /// another with the sentinel's window drawn.
     fn new(story: &str, mode: OutputMode) -> Hostile {
         let folder = Folder::new(story);
         let mut compositor = Compositor::new(Config {
-            outputs: Vec::new(),
             clock: ClockMode::Real,
-            listen: false,
             xwayland: Some(XwaylandConfig::default()),
-            ..crate::checked()
+            ..crate::of_an_agents_seat()
         })
         .expect("the compositor starts");
-        let seat = compositor.add_seat().expect("a seat");
+        let seat = AGENT_SEAT;
         let output = compositor.add_output(seat, mode).expect("an output");
+        let sentinels_output = compositor.add_output(seat, at_1()).expect("the sentinel's");
         compositor
             .listen_for_seat(seat, folder.0.join("hostile"))
             .expect("the seat listens");
         let display = compositor.x11_display(seat).expect("the seat's display");
-        let other = compositor.add_seat().expect("another seat");
-        compositor
-            .add_output(other, at_1())
-            .expect("the other seat's output");
-        let mut sentinel = Client::connect_to(&mut compositor, other);
+        let focus = |compositor: &mut Compositor, output| {
+            compositor
+                .command(Caller::on_seat(seat), Command::FocusOutput(output))
+                .expect("the output takes the focus");
+        };
+        focus(&mut compositor, sentinels_output);
+        let mut sentinel = Client::connect_to(&mut compositor, seat);
         let sentinel_window = sentinel.open_window(&mut compositor);
         sentinel.ack(sentinel_window);
         let configure = sentinel
@@ -99,8 +102,10 @@ impl Hostile {
             compositor
                 .windows()
                 .into_iter()
-                .find(|window| window.seat == other && window.rect.is_some())
+                .find(|window| window.rect.is_some())
         });
+        assert_eq!(described.output, Some(sentinels_output));
+        focus(&mut compositor, output);
         Hostile {
             compositor,
             seat,
@@ -109,7 +114,7 @@ impl Hostile {
             sentinel,
             sentinel_window,
             sentinel_id: described.id,
-            sentinel_seen: (described.place, described.output, described.focused),
+            sentinel_seen: (described.place, described.output),
             _folder: folder,
         }
     }
@@ -126,17 +131,17 @@ impl Hostile {
         }
     }
 
-    /// The windows of the hostile client's seat.
+    /// The windows open, less the sentinel's.
     fn hostile_windows(&self) -> usize {
         self.compositor
             .windows()
             .iter()
-            .filter(|window| window.seat == self.seat)
+            .filter(|window| window.id != self.sentinel_id)
             .count()
     }
 
-    /// Yuna's state is sound, and the sentinel is untouched: its place, its output and its
-    /// focus are as they were, and it gets the frame callback it asks.
+    /// Yuna's state is sound, and the sentinel is untouched: its place and its output are as they
+    /// were, and it gets the frame callback it asks.
     fn others_untouched(&mut self) {
         assert_sound(&self.compositor);
         let described = self
@@ -146,7 +151,7 @@ impl Hostile {
             .find(|window| window.id == self.sentinel_id)
             .expect("the sentinel's window stays");
         assert_eq!(
-            (described.place, described.output, described.focused),
+            (described.place, described.output),
             self.sentinel_seen,
             "the sentinel's window is untouched"
         );
@@ -493,7 +498,7 @@ fn messages_and_states_naming_atoms_never_interned_change_nothing() {
     let listed = hostile.compositor.windows();
     let window = listed
         .iter()
-        .find(|listed| listed.seat == hostile.seat)
+        .find(|listed| listed.id != hostile.sentinel_id)
         .expect("the window stays");
     assert!(!window.fullscreen, "no message made it fullscreen");
     hostile.end(vec![client]);
@@ -573,7 +578,7 @@ fn made_up_events_of_every_type_leave_the_manager_serving() {
             .compositor
             .windows()
             .iter()
-            .any(|window| window.seat == hostile.seat && window.title.as_deref() == Some("target")),
+            .any(|window| window.title.as_deref() == Some("target")),
         "a made-up DestroyNotify closed the window"
     );
     let (client, _, _) = open_window(&mut hostile.compositor, client, &WindowSpec::named("after"));
@@ -801,7 +806,7 @@ fn run_until(what: &str, target: usize, mut round_and_count: impl FnMut() -> usi
 /// A refresh period of the sentinel's output, at 60 Hz.
 const SENTINEL_PERIOD: Duration = Duration::from_micros(16_667);
 
-/// The sentinel's window animating on another seat while a flood is taken, a frame asked at each
+/// The sentinel's window animating on its output while a flood is taken, a frame asked at each
 /// callback, and what Yuna's loop did for it, round by round.
 struct Animation {
     window: usize,
@@ -1536,7 +1541,7 @@ fn run_case(hostile: &mut Hostile, ops: &[Op]) -> Result<(), TestCaseError> {
         prop_assert_eq!(hostile.compositor.check_popups_and_keyboard(), Ok(()));
     }
     drop(client);
-    let seat = hostile.seat;
+    let sentinel = hostile.sentinel_id;
     let output = hostile.output;
     wait(
         &mut hostile.compositor,
@@ -1545,7 +1550,7 @@ fn run_case(hostile: &mut Hostile, ops: &[Op]) -> Result<(), TestCaseError> {
             let windows = compositor
                 .windows()
                 .iter()
-                .filter(|window| window.seat == seat)
+                .filter(|window| window.id != sentinel)
                 .count();
             (windows == 0 && compositor.drawn_x11_menus(output).is_empty()).then_some(())
         },

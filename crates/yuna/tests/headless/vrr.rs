@@ -7,10 +7,11 @@
 
 use std::time::Duration;
 
-use yuna::{ClockMode, Compositor, Config, OutputMode};
+use yuna::{AGENT_SEAT, ClockMode, Compositor, Config, OutputMode};
 
 use crate::client::{Client, Feedback};
 use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
+use yuna_types::OutputId;
 
 /// 1/240 s, the range's shortest refresh, to the nanosecond below.
 const SHORTEST: Duration = Duration::from_nanos(4_166_666);
@@ -537,7 +538,11 @@ fn a_refresh_aimed_again_keeps_its_frame_id() {
         .frames(OWNER_SEAT, output, before - 1, limits)
         .expect("the owner's output");
     assert_ne!(earlier.frames[0].id, frame.id);
-    // Another seat's read of the owner's output is refused.
-    let agent = compositor.add_seat().expect("an agent's seat");
-    assert!(compositor.frames(agent, output, 0, limits).is_err());
+    // A read by a seat Yuna does not serve, or of an output it does not have, is refused.
+    assert!(compositor.frames(AGENT_SEAT, output, 0, limits).is_err());
+    assert!(
+        compositor
+            .frames(OWNER_SEAT, OutputId(99), 0, limits)
+            .is_err()
+    );
 }

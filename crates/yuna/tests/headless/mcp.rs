@@ -37,11 +37,8 @@ pub struct Mcp {
 impl Mcp {
     pub fn new(clock: ClockMode) -> Mcp {
         let compositor = Compositor::new(Config {
-            outputs: Vec::new(),
             clock,
-            listen: false,
-            announce_owner_seat: false,
-            ..crate::checked()
+            ..crate::of_an_agents_seat()
         })
         .expect("the compositor starts");
         Mcp::serving(compositor)
@@ -667,12 +664,22 @@ fn start_copier(mcp: &mut Mcp, seat: u64) -> (SelectionClient, usize) {
     (copier, source)
 }
 
+/// Ends every call of `sent`: the seat's by its closing, every one cancelled.
+fn close_and_cancel(mcp: &mut Mcp, seat: u64, sent: &[u64]) {
+    let closed = mcp.call("seat", json!({"action": "close", "seat": seat}));
+    assert_eq!(closed["isError"], json!(false), "{closed}");
+    for &id in sent {
+        mcp.send(&cancellation(id));
+    }
+    mcp.replies();
+}
+
 /// Random sequences of calls that wait, started, answered by a window, a frame or the program
 /// that copied, timed out, cancelled, refused at their start by their arguments or by a bound,
 /// and failed by their seat's closing: what Yuna holds for its client, summed over the calls'
 /// records, never passes 32 MiB, and comes back to 0 once every call has ended (ADR-0179). A call
-/// refused leaves nothing; one ended by any path gives its reservation back with its record. A
-/// seat's closing here waits for nothing, since `spawn` needs a process that reaps its children:
+/// refused leaves nothing; one ended by any path gives its reservation back with its record. Once
+/// its seat is closed, a sequence goes on with another server. A seat's closing here waits for nothing, since `spawn` needs a process that reaps its children:
 /// `tests/mcp.rs` shows one that waits counted and given back.
 #[test]
 fn calls_ended_by_any_path_give_back_what_they_reserved() {
@@ -760,8 +767,10 @@ fn calls_ended_by_any_path_give_back_what_they_reserved() {
                         }
                     }
                     CallStep::Close => {
-                        let closed = mcp.call("seat", json!({"action": "close", "seat": seat}));
-                        assert_eq!(closed["isError"], json!(false), "{closed}");
+                        close_and_cancel(&mut mcp, seat, &sent);
+                        assert_eq!(mcp.server.promised(), 0, "after {step:?} of {steps:?}");
+                        mcp = Mcp::new(ClockMode::Manual);
+                        sent.clear();
                         seat = small_seat(&mut mcp);
                         client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
                         (copier, source) = start_copier(&mut mcp, seat);
@@ -805,13 +814,7 @@ fn calls_ended_by_any_path_give_back_what_they_reserved() {
                 );
             }
             assert!(mcp.server.promised() <= MAX_PROMISED);
-            // Every call ends: the seat's with it, every one cancelled.
-            let closed = mcp.call("seat", json!({"action": "close", "seat": seat}));
-            assert_eq!(closed["isError"], json!(false), "{closed}");
-            for &id in &sent {
-                mcp.send(&cancellation(id));
-            }
-            mcp.replies();
+            close_and_cancel(&mut mcp, seat, &sent);
             assert_eq!(mcp.server.promised(), 0, "{most} at most, after {steps:?}");
             Ok(())
         })
@@ -973,37 +976,37 @@ fn closing_the_input_stops_the_server_after_its_last_replies() {
     assert_eq!(server.finish(), Stop::InputClosed);
 }
 
-/// Two seats through MCP alone, on a real clock: each lists its own outputs and windows, an id
-/// of the other's is unknown, the pointer and the keyboard reach a seat's own client, a window
-/// moves to a workspace, and a closed seat's handle fails plainly. A manual-clock Yuna holds one
-/// seat.
+/// The seat through MCP alone: it is made once, live, and closed for good; it lists its outputs and
+/// its windows, an id it has not is unknown, as is another seat, the pointer and the keyboard reach
+/// its client, a window moves to a workspace, and once closed its handle fails plainly.
 #[test]
-fn seats_through_mcp_keep_to_their_own() {
-    let mut manual = Mcp::new(ClockMode::Manual);
-    manual.seat();
-    let second = manual.call("seat", json!({"action": "create"}));
-    assert_eq!(second["isError"], json!(true));
-
+fn the_seat_through_mcp_from_its_creation_to_its_closing() {
     let mut mcp = Mcp::new(ClockMode::Real);
-    let a = mcp.seat();
+    let early = mcp.call("keyboard", json!({"action": "get", "seat": 2}));
+    assert_eq!(early["isError"], json!(true), "not made yet: {early}");
+    let none = mcp.call("seat", json!({"action": "list"}));
+    assert_eq!(none["json"]["seats"], json!([]), "{none}");
     let created = mcp.call(
         "seat",
         json!({"action": "create", "width": 1280, "height": 720, "rate": 60, "scale": 1}),
     );
-    let b = created["json"]["seat"].as_u64().expect("a handle");
-    assert_eq!((a, b), (2, 3));
+    let a = created["json"]["seat"].as_u64().expect("a handle");
+    assert_eq!(a, 2);
     assert_eq!(
         created["json"]["socket"],
         Value::Null,
         "no reaper, no socket"
     );
-    let output_b = created["json"]["outputs"][0]["id"].clone();
     assert_eq!(
         created["json"]["outputs"][0]["logical"],
-        json!({"x": 2560.0, "y": 0.0, "width": 1280.0, "height": 720.0})
+        json!({"x": 0.0, "y": 0.0, "width": 1280.0, "height": 720.0})
     );
+    let second = mcp.call("seat", json!({"action": "create"}));
+    assert_eq!(second["isError"], json!(true), "{second}");
+    let reason = second["content"][0]["text"].as_str().expect("a reason");
+    assert!(reason.contains("another Yuna's"), "{reason}");
     let listed = mcp.call("seat", json!({"action": "list"}));
-    assert_eq!(listed["json"]["seats"].as_array().map(Vec::len), Some(2));
+    assert_eq!(listed["json"]["seats"].as_array().map(Vec::len), Some(1));
     let outputs_a = mcp.call("outputs", json!({"action": "list", "seat": a}));
     assert_eq!(
         outputs_a["json"]["outputs"].as_array().map(Vec::len),
@@ -1011,10 +1014,13 @@ fn seats_through_mcp_keep_to_their_own() {
     );
     let theirs = mcp.call(
         "outputs",
-        json!({"action": "remove", "seat": a, "output": output_b}),
+        json!({"action": "remove", "seat": a, "output": 99}),
     );
     assert_eq!(theirs["isError"], json!(true));
-    assert!(mcp.call("pointer", json!({"action": "get", "seat": 1}))["isError"] == json!(true));
+    for other in [1, a + 1] {
+        let refused = mcp.call("pointer", json!({"action": "get", "seat": other}));
+        assert_eq!(refused["isError"], json!(true), "seat {other}: {refused}");
+    }
 
     let mut client =
         crate::input_client::InputClient::connect(mcp.server.compositor(), SeatId(a), "agent-2");
@@ -1028,8 +1034,6 @@ fn seats_through_mcp_keep_to_their_own() {
     let found = mcp.call("windows", json!({"seat": a, "wait_ms": 5_000}));
     let id = found["json"]["windows"][0]["id"].clone();
     assert_eq!(found["json"]["windows"][0]["seat"], json!(a));
-    let none = mcp.call("windows", json!({"seat": b}));
-    assert_eq!(none["json"]["windows"], json!([]));
 
     let clicked = mcp.call(
         "pointer",
@@ -1047,10 +1051,6 @@ fn seats_through_mcp_keep_to_their_own() {
         json!({"action": "type", "seat": a, "text": "hé"}),
     );
     assert_eq!(typed["json"]["keyboard_window"], id, "{typed}");
-    client.roundtrip(mcp.server.compositor());
-    assert_eq!(client.state.typed, "hé");
-    let on_b = mcp.call("keyboard", json!({"action": "tap", "seat": b, "keys": "a"}));
-    assert_eq!(on_b["json"]["keyboard_window"], Value::Null);
     client.roundtrip(mcp.server.compositor());
     assert_eq!(client.state.typed, "hé");
     assert_eq!(typed["json"]["text_field"], json!(false));
@@ -1100,7 +1100,7 @@ fn seats_through_mcp_keep_to_their_own() {
     assert_eq!(web["windows"], json!([id]));
     let not_ours = mcp.call(
         "workspaces",
-        json!({"action": "move_window", "seat": b, "window": id, "workspace": "x"}),
+        json!({"action": "move_window", "seat": a, "window": 99, "workspace": "x"}),
     );
     assert_eq!(not_ours["isError"], json!(true));
 
@@ -1136,6 +1136,14 @@ fn seats_through_mcp_keep_to_their_own() {
     let text = stale["content"][0]["text"].as_str().expect("a reason");
     assert!(text.contains("no seat 2"), "{text}");
     assert_eq!(mcp.server.compositor().windows(), Vec::new());
+    let none = mcp.call("seat", json!({"action": "list"}));
+    assert_eq!(none["json"]["seats"], json!([]), "{none}");
+    let again = mcp.call("seat", json!({"action": "create"}));
+    assert_eq!(
+        again["isError"],
+        json!(true),
+        "a seat is made once: {again}"
+    );
 }
 
 /// `outputs configure` gives an output another mode, each value left out its own, and answers
@@ -1968,37 +1976,28 @@ fn events_tell_a_windows_state_and_its_workspace_by_id_as_windows_gives_them() {
     );
 }
 
-/// Each seat numbers its own events from 1: the first event of a seat made after another is
-/// `seq` 1 too, and a cursor past a seat's newest event, one another seat's log could take, is
-/// refused there, naming that seat's newest.
+/// A seat numbers its events from 1, and a cursor past its newest event, one another seat's log
+/// could take, is refused, naming its newest; its newest reads on: nothing after it.
 #[test]
-fn each_seat_numbers_its_own_events() {
+fn a_seat_numbers_its_events_from_1_and_refuses_a_cursor_past_its_newest() {
     let mut mcp = Mcp::new(ClockMode::Real);
-    let a = mcp.seat();
-    // A second output on seat a: its log holds more events than b's will.
+    let seat = mcp.seat();
+    // A second output: the log holds more than the seat's making tells.
     let added = mcp.call(
         "outputs",
-        json!({"action": "create", "seat": a, "width": 64, "height": 64, "rate": 60,
+        json!({"action": "create", "seat": seat, "width": 64, "height": 64, "rate": 60,
                "scale": 1}),
     );
     assert_eq!(added["isError"], json!(false), "{added}");
-    let b = mcp.seat();
-    let seq_of_first = |mcp: &mut Mcp, seat: u64| -> u64 {
-        let all = events(mcp, json!({"seat": seat, "after": 0}));
-        seqs(&all)[0]
-    };
-    assert_eq!(seq_of_first(&mut mcp, a), 1);
-    assert_eq!(seq_of_first(&mut mcp, b), 1);
-    let newest_a = cursor(&mut mcp, a);
-    let newest_b = cursor(&mut mcp, b);
-    assert!(newest_a > newest_b, "a {newest_a}, b {newest_b}");
-    let refused = mcp.call("events", json!({"seat": b, "after": newest_a}));
+    let newest = cursor(&mut mcp, seat);
+    let all = events(&mut mcp, json!({"seat": seat, "after": 0}));
+    assert_eq!(seqs(&all), (1..=newest).collect::<Vec<u64>>());
+    let refused = mcp.call("events", json!({"seat": seat, "after": newest + 1}));
     assert_eq!(refused["isError"], json!(true), "{refused}");
     let text = refused["content"][0]["text"].as_str().unwrap_or_default();
-    assert!(text.contains(&format!("{newest_b}")), "{refused}");
-    // The same cursor reads on seat a: nothing after its newest.
-    let on_a = events(&mut mcp, json!({"seat": a, "after": newest_a}));
-    assert_eq!(on_a["events"], json!([]), "{on_a}");
+    assert!(text.contains(&format!("{newest}")), "{refused}");
+    let after = events(&mut mcp, json!({"seat": seat, "after": newest}));
+    assert_eq!(after["events"], json!([]), "{after}");
 }
 
 /// Without `after`, `events` gives no past event: it waits from now, and is answered once a
@@ -2662,11 +2661,8 @@ fn an_output_past_its_side_or_the_pixels_of_16_4k_outputs_is_refused() {
         json!({"action": "create", "width": side + 1, "height": 1}),
     );
     refused_for(&wide, u64::from(side));
-    assert_eq!(
-        mcp.server.compositor().seats().count(),
-        1,
-        "a seat was made"
-    );
+    let listed = mcp.call("seat", json!({"action": "list"}));
+    assert_eq!(listed["json"]["seats"], json!([]), "a seat was made");
     // At the side's bound: a square of 8,192 pixels, 67,108,864 of them.
     let created = mcp.call(
         "seat",

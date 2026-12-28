@@ -14,7 +14,7 @@ use std::fs;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -25,14 +25,14 @@ use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
 use x11rb::rust_connection::{DefaultStream, RustConnection};
 use yuna::rest::Source;
 use yuna::{
-    ClockMode, Compositor, Config, FIRST_PAUSE, IDLE_SECONDS, MAX_DISPLAYS, OWNER_SEAT, OutputMode,
-    X11Display, XwaylandConfig,
+    AGENT_SEAT, ClockMode, Compositor, Config, FIRST_PAUSE, IDLE_SECONDS, MAX_DISPLAYS, OWNER_SEAT,
+    OutputMode, ServedSeat, X11Display, XwaylandConfig,
 };
 use yuna_types::SeatId;
 
 use crate::x11_client::xauthority::entry_fields;
 use crate::x11_windows::Folder;
-use crate::{assert_rests, run_armed_deadlines};
+use crate::{agents_compositor, assert_rests, run_armed_deadlines};
 
 /// How long a story waits for Xwayland: a start takes a fraction of a second, longer while every
 /// test runs at once.
@@ -356,76 +356,70 @@ fn a_client_without_the_cookie_is_refused() {
     serve(&mut compositor, client).expect("the seat's cookie is let in");
 }
 
-/// Two agents' seats, each with its socket, get a display each, with a cookie each: a seat's
-/// cookie opens its own display, never the other's.
+/// Two Yunas, each of an agent's seat with its socket, get a display each, with a cookie each: a
+/// seat's cookie opens its own display, never the other's. One's seat closed takes its Xwayland
+/// and its files with it; the other's stays.
 #[test]
 fn a_seat_s_cookie_does_not_open_another_seat_s_display() {
+    struct Of {
+        compositor: Compositor,
+        seat: SeatId,
+        number: u32,
+        cookie: Vec<u8>,
+        xauthority: PathBuf,
+    }
     let folder = Folder::new("xwayland-two-seats");
-    let mut compositor = Compositor::new(Config {
-        outputs: Vec::new(),
-        clock: ClockMode::Manual,
-        listen: false,
-        xwayland: Some(XwaylandConfig::default()),
-        ..crate::checked()
-    })
-    .expect("the compositor starts");
-    assert_eq!(compositor.x11_display(OWNER_SEAT), None);
-    let mut seats = Vec::new();
-    for _ in 0..2 {
-        let seat = compositor.add_seat().expect("a seat");
+    let yuna = |seat: SeatId| {
+        let mut compositor = Compositor::new(Config {
+            seat: ServedSeat::Agent(seat),
+            outputs: vec![OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode")],
+            xwayland: Some(XwaylandConfig::default()),
+            ..crate::of_an_agents_seat()
+        })
+        .expect("the compositor starts");
+        assert_eq!(compositor.x11_display(OWNER_SEAT), None);
         compositor
-            .add_output(
-                seat,
-                OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode"),
-            )
-            .expect("an output");
-        let socket = folder.0.join(format!("seat-{}", seat.0));
-        compositor
-            .listen_for_seat(seat, socket.clone())
+            .listen_for_seat(seat, folder.0.join(format!("seat-{}", seat.0)))
             .expect("the seat listens");
         let display = display_of(&compositor, seat);
-        assert_eq!(
-            display.xauthority,
-            folder.0.join(format!("seat-{}.x11/Xauthority", seat.0))
-        );
-        seats.push((seat, display.number, checked_cookie_of(&display)));
-    }
-    let [(a, number_a, cookie_a), (b, number_b, cookie_b)] = &seats[..] else {
-        unreachable!("two seats");
+        let xauthority = folder.0.join(format!("seat-{}.x11/Xauthority", seat.0));
+        assert_eq!(display.xauthority, xauthority);
+        Of {
+            compositor,
+            seat,
+            number: display.number,
+            cookie: checked_cookie_of(&display),
+            xauthority,
+        }
     };
-    assert_ne!(number_a, number_b);
-    assert_ne!(cookie_a, cookie_b);
-    let (number_a, number_b) = (*number_a, *number_b);
-    let crossed = {
-        let (cookie_a, cookie_b) = (cookie_a.clone(), cookie_b.clone());
-        thread::spawn(move || {
-            let refused = |number: u32, cookie: &[u8]| match connect(number, Some(cookie)) {
-                Err(ConnectError::SetupFailed(_) | ConnectError::SetupAuthenticate(_)) => Ok(()),
-                Err(error) => Err(format!(":{number} failed otherwise: {error}")),
-                Ok(_) => Err(format!(":{number} let another seat's cookie in")),
-            };
-            refused(number_a, &cookie_b)?;
-            refused(number_b, &cookie_a)
-        })
-    };
-    serve(&mut compositor, crossed).expect("each display refuses the other's cookie");
-    for (number, cookie) in [(number_a, cookie_a), (number_b, cookie_b)] {
-        let client = answered_client(number, cookie.clone());
-        serve(&mut compositor, client).expect("each display lets its own cookie in");
+    let mut a = yuna(AGENT_SEAT);
+    let mut b = yuna(SeatId(AGENT_SEAT.0 + 1));
+    assert_ne!(a.number, b.number);
+    assert_ne!(a.cookie, b.cookie);
+    let (cookie_a, cookie_b) = (a.cookie.clone(), b.cookie.clone());
+    for (own, other) in [(&mut a, cookie_b), (&mut b, cookie_a)] {
+        let number = own.number;
+        let crossed = thread::spawn(move || match connect(number, Some(&other)) {
+            Err(ConnectError::SetupFailed(_) | ConnectError::SetupAuthenticate(_)) => Ok(()),
+            Err(error) => Err(format!(":{number} failed otherwise: {error}")),
+            Ok(_) => Err(format!(":{number} let another seat's cookie in")),
+        });
+        serve(&mut own.compositor, crossed).expect("the display refuses the other's cookie");
+        let client = answered_client(number, own.cookie.clone());
+        serve(&mut own.compositor, client).expect("the display lets its own cookie in");
     }
-    let server_a = server_of(&compositor, *a).expect("seat a's Xwayland");
-    let server_b = server_of(&compositor, *b).expect("seat b's Xwayland");
-    assert_ne!(server_a, server_b, "one Xwayland per seat");
+    let server_a = server_of(&a.compositor, a.seat).expect("a's Xwayland");
+    let server_b = server_of(&b.compositor, b.seat).expect("b's Xwayland");
+    assert_ne!(server_a, server_b, "one Xwayland per Yuna");
 
-    // A seat removed takes its Xwayland and its files with it; the other's stays.
-    let removed_xauthority = folder.0.join(format!("seat-{}.x11/Xauthority", a.0));
-    compositor.remove_seat(*a).expect("seat a is removed");
-    dispatch_until(&mut compositor, "seat a's Xwayland is reaped", |_| {
+    a.compositor.remove_seat(a.seat).expect("a's seat closes");
+    dispatch_until(&mut a.compositor, "a's Xwayland is reaped", |_| {
         !exists(server_a)
     });
-    assert_eq!(compositor.x11_display(*a), None);
-    assert!(!removed_xauthority.exists());
-    assert_eq!(server_of(&compositor, *b), Some(server_b));
+    assert_eq!(a.compositor.x11_display(a.seat), None);
+    assert!(!a.xauthority.exists());
+    assert!(b.xauthority.exists());
+    assert_eq!(server_of(&b.compositor, b.seat), Some(server_b));
 }
 
 /// With a delay of 1 s, Xwayland ends 1 s after its last X11 client left, its manager still
@@ -615,14 +609,8 @@ fn a_display_whose_abstract_name_is_taken_is_skipped() {
 #[test]
 fn no_xwayland_when_it_is_off() {
     let folder = Folder::new("xwayland-off");
-    let mut compositor = Compositor::new(Config {
-        outputs: Vec::new(),
-        clock: ClockMode::Manual,
-        listen: false,
-        ..crate::checked()
-    })
-    .expect("the compositor starts");
-    let seat = compositor.add_seat().expect("a seat");
+    let mut compositor = agents_compositor();
+    let seat = AGENT_SEAT;
     let socket = folder.0.join("seat");
     compositor
         .listen_for_seat(seat, socket.clone())
@@ -640,18 +628,15 @@ fn xwayland_missing_from_path_gives_no_display() {
     let empty = folder.0.join("bin");
     fs::create_dir(&empty).expect("an empty folder");
     let mut compositor = Compositor::new(Config {
-        outputs: Vec::new(),
-        clock: ClockMode::Manual,
-        listen: false,
         xwayland: Some(XwaylandConfig {
             search_path: Some(empty.into_os_string()),
             owner_display_folder: Some(folder.0.join("owner.x11")),
             ..XwaylandConfig::default()
         }),
-        ..crate::checked()
+        ..crate::of_an_agents_seat()
     })
     .expect("the compositor starts without Xwayland");
-    let seat = compositor.add_seat().expect("a seat");
+    let seat = AGENT_SEAT;
     compositor
         .listen_for_seat(seat, folder.0.join("seat"))
         .expect("the seat listens");

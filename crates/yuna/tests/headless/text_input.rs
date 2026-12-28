@@ -8,10 +8,10 @@
 
 use yuna::{BUTTON_LEFT, MAX_TEXT_BYTES, OWNER_SEAT};
 
-use crate::RED;
 use crate::client::{Parent, Placement};
 use crate::input_client::{InputClient, InputEvent, TextEvent};
-use crate::seats::{click, inside, open, settle, two_seats, windows_of};
+use crate::seats::{agent_seat, click, inside, open, settle, windows_of};
+use crate::{RED, manual_compositor};
 
 /// The keymaps among `events`: one for each run typed through an injected keymap, and one for
 /// the seat's keymap given back after it.
@@ -24,7 +24,7 @@ fn keymaps(events: &[InputEvent]) -> usize {
 
 /// A client of seat A, its window open and focused, its text field entered.
 fn focused_field() -> (yuna::Compositor, yuna_types::SeatId, InputClient) {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut client = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
@@ -178,43 +178,51 @@ fn the_field_is_left_with_the_keyboard_and_entered_again_with_it() {
     assert!(compositor.text_field_enabled(a));
 }
 
-/// No text crosses seats: a client of B that holds a field of A's `wl_seat` is never entered and
-/// gets nothing of A's text; a client of the owner's seat, which has no input method, is never
-/// entered either.
+/// Text reaches the field of the window that has the keyboard alone: a client without it, its
+/// field enabled all the same, is never entered and gets nothing.
 #[test]
-fn no_seats_text_reaches_another_seats_field() {
-    let (mut compositor, a, b) = two_seats();
+fn no_text_reaches_the_field_of_a_client_without_the_keyboard() {
+    let (mut compositor, a) = agent_seat();
+    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
+    open(&mut other, &mut compositor);
     let mut own = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut own, &mut compositor);
-    let mut spy = InputClient::connect_spy(&mut compositor, b, "agent-2");
-    open(&mut spy, &mut compositor);
-    let mut owners = InputClient::connect(&mut compositor, OWNER_SEAT, "seat0");
-    open(&mut owners, &mut compositor);
     settle(&mut compositor);
-    for client in [&mut own, &mut spy, &mut owners] {
+    for client in [&mut own, &mut other] {
+        client.roundtrip(&mut compositor);
+        client.enable_text_field(true);
         client.roundtrip(&mut compositor);
     }
-    own.enable_text_field(true);
-    spy.enable_text_field(true);
-    owners.enable_text_field(true);
-    own.roundtrip(&mut compositor);
-    spy.roundtrip(&mut compositor);
-    owners.roundtrip(&mut compositor);
 
     compositor.type_text(a, "日本").expect("text typed");
     compositor.compose_text(a, "にほ").expect("text composed");
-    for client in [&mut own, &mut spy, &mut owners] {
+    for client in [&mut own, &mut other] {
         client.roundtrip(&mut compositor);
     }
     assert_eq!(own.state.received, "日本");
     assert!(
-        spy.state.text_events.is_empty(),
+        other.state.text_events.is_empty(),
         "{:?}",
-        spy.state.text_events
+        other.state.text_events
     );
-    assert!(owners.state.text_events.is_empty());
-    assert!(!compositor.text_field_enabled(b));
-    assert!(compositor.compose_text(b, "x").is_err());
+}
+
+/// A field of the owner's seat, which has no input method, is never entered, even enabled with
+/// the keyboard.
+#[test]
+fn a_field_of_the_owners_seat_is_never_entered() {
+    let mut compositor = manual_compositor();
+    let mut client = InputClient::connect(&mut compositor, OWNER_SEAT, "seat0");
+    open(&mut client, &mut compositor);
+    settle(&mut compositor);
+    client.roundtrip(&mut compositor);
+    client.enable_text_field(true);
+    client.roundtrip(&mut compositor);
+    settle(&mut compositor);
+    client.roundtrip(&mut compositor);
+    assert!(compositor.keyboard_window(OWNER_SEAT).is_some());
+    assert!(client.state.text_events.is_empty());
+    assert!(!compositor.text_field_enabled(OWNER_SEAT));
 }
 
 /// Text that holds a NUL character, which no Wayland string can carry, is refused, whether
@@ -301,7 +309,7 @@ fn a_field_whose_client_died_blocks_no_other() {
 /// it has.
 #[test]
 fn the_owners_seat_takes_no_text_composed() {
-    let (mut compositor, _, _) = two_seats();
+    let mut compositor = manual_compositor();
     let refused = compositor.compose_text(OWNER_SEAT, "x");
     assert!(
         refused

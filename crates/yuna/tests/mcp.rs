@@ -96,6 +96,18 @@ impl Yuna {
         yuna
     }
 
+    /// Starts `yuna mcp` as [`Yuna::start`] does, its seat's output of 1920 × 1080 at `scale`, in a
+    /// folder named after both.
+    fn start_at_scale(name: &str, scale: f64) -> Yuna {
+        let mut yuna = Yuna::start_without_seat(&format!("{name}-{scale}"));
+        let created = yuna.call(
+            "seat",
+            json!({"action": "create", "width": 1920, "height": 1080, "scale": scale}),
+        );
+        assert_eq!(created["json"]["seat"], json!(SEAT), "{created}");
+        yuna
+    }
+
     /// Starts `yuna mcp` with no seat.
     fn start_without_seat(name: &str) -> Yuna {
         Yuna::start_with(name, None)
@@ -941,22 +953,21 @@ fn printed(log: &std::path::Path, name: &str) -> i32 {
 /// its program's guardian adopted. A daemon that also empties its environment is ended too: it
 /// never left its seat's init
 /// ([ADR-0174](../../../docs/adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)).
-/// Another seat's programs run on, and `spawn stop` refuses another seat's program. A program
-/// of that seat that asks to join the closed seat's program's process group is refused, each
-/// program in its guardian's own session: it stays its own seat's, runs on when the other
-/// closes, and ends when its own does. The seat's socket goes. In both containments, the pids
-/// the programs print read as Yuna sees them.
+/// Another Yuna's programs run on, and `spawn stop` refuses a program the seat never started. A
+/// program of that other Yuna that asks to join the closed seat's program's process group is
+/// refused, each program in its guardian's own session: it stays its own seat's, runs on when the
+/// first closes, and ends when its own does. The seat's socket goes. In both containments, the
+/// pids the programs print read as Yuna sees them.
 #[test]
-fn closing_a_seat_ends_its_processes_and_no_other_seats() {
+fn closing_a_seat_ends_its_processes_and_no_other_yunas() {
     for &mode in Mode::ALL {
-        closing_a_seat_ends_its_processes_and_no_other_seats_in(mode);
+        closing_a_seat_ends_its_processes_and_no_other_yunas_in(mode);
     }
 }
 
-fn closing_a_seat_ends_its_processes_and_no_other_seats_in(mode: Mode) {
+fn closing_a_seat_ends_its_processes_and_no_other_yunas_in(mode: Mode) {
     let mut yuna = Yuna::start_contained("close", mode);
-    let other = yuna.call("seat", json!({"action": "create"}));
-    assert_eq!(other["json"]["seat"], json!(3), "{other}");
+    let mut other = Yuna::start_contained("close-beside", mode);
     let socket_2 = PathBuf::from(
         yuna.call("seat", json!({"action": "list"}))["json"]["seats"][0]["socket"]
             .as_str()
@@ -1008,23 +1019,19 @@ fn closing_a_seat_ends_its_processes_and_no_other_seats_in(mode: Mode) {
     wait_for("the daemons' adoption by the program's guardian", || {
         (parent_of(daemon) == Some(guardian) && parent_of(escaped) == Some(guardian)).then_some(())
     });
-    let neighbour = yuna.call(
-        "spawn",
-        json!({"action": "start", "seat": 3, "command": ["sleep", "600"]}),
-    );
-    let neighbour_id = neighbour["json"]["program"]["id"].clone();
-    let neighbour = neighbour["json"]["program"]["pid"].as_i64().expect("a pid") as i32;
+    let neighbour = other.start_program(SEAT, &["sleep", "600"], &BTreeMap::new(), false);
+    let neighbour = neighbour["pid"].as_i64().expect("a pid") as i32;
     let not_ours = yuna.call(
         "spawn",
-        json!({"action": "stop", "seat": SEAT, "program": neighbour_id}),
+        json!({"action": "stop", "seat": SEAT, "program": 99}),
     );
-    assert_eq!(not_ours["isError"], json!(true), "another seat's program");
-    // A process of seat 3 asks to join the process group seat 2's program leads, by its pid as
-    // Yuna sees it: refused, as each program runs in its guardian's own session, and the group
-    // is not even in seat 3's PID namespace in namespace mode.
-    let joiner = yuna.call(
+    assert_eq!(not_ours["isError"], json!(true), "no program of the seat");
+    // A process of the other Yuna asks to join the process group this seat's program leads, by its
+    // pid as Yuna sees it: refused, as each program runs in its guardian's own session, and the
+    // group is not even in the other's PID namespace in namespace mode.
+    let joiner = other.call(
         "spawn",
-        json!({"action": "start", "seat": 3, "command": ["python3", "-c", format!(
+        json!({"action": "start", "seat": SEAT, "command": ["python3", "-c", format!(
             "import os, time\ntry:\n    os.setpgid(0, {shell})\n    print('joined=%d' % os.getpid(), flush=True)\nexcept OSError:\n    print('refused=%d' % os.getpid(), flush=True)\ntime.sleep(600)"
         )]}),
     );
@@ -1047,10 +1054,10 @@ fn closing_a_seat_ends_its_processes_and_no_other_seats_in(mode: Mode) {
     });
     assert_eq!(
         answer, "refused",
-        "a process of seat 3 joined seat 2's group"
+        "a process of the other Yuna joined this seat's group"
     );
-    let joiner_root = seat_root(yuna_pid, joiner_pid);
-    assert_ne!(joiner_root, root, "seat 3's init is its own");
+    let joiner_root = seat_root(other.child.id() as i32, joiner_pid);
+    assert_ne!(joiner_root, root, "the other seat's init is its own");
     let joiner = as_yuna_sees(joiner_root, printed_pid);
     assert_eq!(
         joiner, joiner_pid,
@@ -1086,10 +1093,10 @@ fn closing_a_seat_ends_its_processes_and_no_other_seats_in(mode: Mode) {
     let gone = yuna.call("spawn", json!({"action": "list", "seat": SEAT}));
     assert_eq!(gone["isError"], json!(true));
     let seats = yuna.call("seat", json!({"action": "list"}));
-    assert_eq!(seats["json"]["seats"][0]["seat"], json!(3));
+    assert_eq!(seats["json"]["seats"], json!([]), "{seats}");
 
-    // Seat 3 closed in turn ends the joiner with it.
-    let closed = yuna.call("seat", json!({"action": "close", "seat": 3}));
+    // The other Yuna's seat closed in turn ends the joiner with it.
+    let closed = other.call("seat", json!({"action": "close", "seat": SEAT}));
     let ended = &closed["json"]["ended"];
     assert!(
         ended.as_array().is_some_and(|ended| {
@@ -1099,8 +1106,10 @@ fn closing_a_seat_ends_its_processes_and_no_other_seats_in(mode: Mode) {
     );
     assert!(!alive(joiner) && !alive(neighbour), "{closed}");
 
-    let status = yuna.close_and_wait();
-    assert!(status.success(), "{status}\n{}", yuna.log());
+    for mut yuna in [yuna, other] {
+        let status = yuna.close_and_wait();
+        assert!(status.success(), "{status}\n{}", yuna.log());
+    }
 }
 
 /// Whether a Wayland server answers on `stream`: a `wl_display.sync` written by hand, object 1,
@@ -2187,14 +2196,8 @@ fn an_agent_finds_a_qt_button_and_reads_its_new_name_once_pressed() {
 /// pixels, X11's divided by its device pixel ratio, 1.5, which are Yuna's logical units.
 #[test]
 fn an_agent_finds_and_presses_a_qt_button_on_x11_at_one_and_a_half() {
-    let mut yuna = Yuna::start("a11y-x11");
-    let created = yuna.call(
-        "seat",
-        json!({"action": "create", "width": 1920, "height": 1080, "scale": 1.5}),
-    );
-    let seat = created["json"]["seat"]
-        .as_u64()
-        .unwrap_or_else(|| panic!("{created}"));
+    let mut yuna = Yuna::start_at_scale("a11y-x11", 1.5);
+    let seat = SEAT;
     let env = pinned_environment(&yuna, &qt_variables("xcb"));
     let scene = accessible_scene();
     let qml = yuna.start_program(seat, &["qml", &scene], &env, true);
@@ -2210,18 +2213,8 @@ fn an_agent_finds_and_presses_a_qt_button_on_x11_at_one_and_a_half() {
     assert!(status.success(), "{status}\n{}", yuna.log());
 }
 
-/// Creates a seat of one 1920 × 1080 output at scale 1.5 beside [`SEAT`], at scale 1, and gives
-/// both: the scales a node's rectangle is checked at (ADR-0195).
-fn seats_at_one_and_one_and_a_half(yuna: &mut Yuna) -> [u64; 2] {
-    let created = yuna.call(
-        "seat",
-        json!({"action": "create", "width": 1920, "height": 1080, "scale": 1.5}),
-    );
-    let half = created["json"]["seat"]
-        .as_u64()
-        .unwrap_or_else(|| panic!("{created}"));
-    [SEAT, half]
-}
+/// The scales a node's rectangle is checked at (ADR-0195), each by a Yuna of its own.
+const SCALES: [f64; 2] = [1.0, 1.5];
 
 /// The number of windows on `seat`.
 fn window_count(yuna: &mut Yuna, seat: u64) -> usize {
@@ -2250,23 +2243,23 @@ fn click_first_node(yuna: &mut Yuna, seat: u64, found: &Value, what: &str) -> Va
 /// GTK 3 counts from its surface, past the shadow it keeps while tiled; on X11, in X11 pixels,
 /// 1.5 times Yuna's units at 1.5. A click beside the button opens nothing.
 fn gtk_3s_button_is_clicked_right(backend: &str) {
-    let mut yuna = Yuna::start(&format!("a11y-gtk3-{backend}"));
-    let env = pinned_environment(&yuna, &[("GDK_BACKEND", backend.to_owned())]);
-    for seat in seats_at_one_and_one_and_a_half(&mut yuna) {
-        let demo = yuna.start_program(seat, &["gtk3-demo", "--run=dialog"], &env, true);
+    for scale in SCALES {
+        let mut yuna = Yuna::start_at_scale(&format!("a11y-gtk3-{backend}"), scale);
+        let env = pinned_environment(&yuna, &[("GDK_BACKEND", backend.to_owned())]);
+        let demo = yuna.start_program(SEAT, &["gtk3-demo", "--run=dialog"], &env, true);
         let found = yuna.accessible_nodes(json!({
-            "seat": seat, "pid": demo["pid"], "role": "button", "name": "Message Dialog",
+            "seat": SEAT, "pid": demo["pid"], "role": "button", "name": "Message Dialog",
             "wait_ms": 40_000
         }));
-        let before = window_count(&mut yuna, seat);
-        let button = click_first_node(&mut yuna, seat, &found, "GTK 3's button");
-        eprintln!("GTK 3's button on {backend}, seat {seat}: {button}");
+        let before = window_count(&mut yuna, SEAT);
+        let button = click_first_node(&mut yuna, SEAT, &found, "GTK 3's button");
+        eprintln!("GTK 3's button on {backend}, scale {scale}: {button}");
         wait_for("the message dialog", || {
-            (window_count(&mut yuna, seat) > before).then_some(())
+            (window_count(&mut yuna, SEAT) > before).then_some(())
         });
+        let status = yuna.close_and_wait();
+        assert!(status.success(), "{status}\n{}", yuna.log());
     }
-    let status = yuna.close_and_wait();
-    assert!(status.success(), "{status}\n{}", yuna.log());
 }
 
 #[test]
@@ -2430,22 +2423,20 @@ fn time_of_day(line: &str) -> Option<Duration> {
 #[test]
 fn a_frozen_program_ends_at_sigterm() {
     use yuna::mcp::END_GRACE;
-    let mut yuna = Yuna::start("frozen-end");
-    let other = yuna.call("seat", json!({"action": "create"}));
-    let other = other["json"]["seat"].clone();
-    let mut frozen = Vec::new();
-    for seat in [json!(SEAT), json!(SEAT), other.clone()] {
+    let start_frozen = |yuna: &mut Yuna| {
         let started = yuna.call(
             "spawn",
-            json!({"action": "start", "seat": seat, "command": ["sleep", "600"]}),
+            json!({"action": "start", "seat": SEAT, "command": ["sleep", "600"]}),
         );
         let id = program_id(&started);
         let pid = started["json"]["program"]["pid"].as_i64().expect("a pid") as i32;
-        let call = json!({"action": "freeze", "seat": seat, "program": id});
+        let call = json!({"action": "freeze", "seat": SEAT, "program": id});
         assert_eq!(yuna.call("spawn", call)["isError"], json!(false));
         wait_for("its stop", || (state_of(pid) == Some('T')).then_some(()));
-        frozen.push((id, pid));
-    }
+        (id, pid)
+    };
+    let mut yuna = Yuna::start("frozen-end");
+    let frozen = [(); 2].map(|()| start_frozen(&mut yuna));
     // One frozen whose group is killed outright, not through Yuna, is no longer told frozen.
     let outright = yuna.call(
         "spawn",
@@ -2489,11 +2480,16 @@ fn a_frozen_program_ends_at_sigterm() {
     assert!(took < END_GRACE / 2, "{took:?}\n{log}");
     let by_sigterm = format!("program ended program={} end=Killed(15)", frozen[1].0);
     assert!(log.contains(&by_sigterm), "no {by_sigterm:?}\n{log}");
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
 
+    // Another Yuna, which stops with its seat still open.
+    let mut yuna = Yuna::start("frozen-stop");
+    let (_, pid) = start_frozen(&mut yuna);
     let status = yuna.close_and_wait();
     let log = yuna.log();
     assert!(status.success(), "{status}\n{log}");
-    assert!(!alive(frozen[2].1));
+    assert!(!alive(pid));
     let took = stopping_took(&log);
     assert!(took < END_GRACE / 2, "{took:?}\n{log}");
 }
@@ -2687,11 +2683,11 @@ fn a_live_yunas_folders_hold_their_own_locks() {
 /// A seat's two buses start with its first program started with accessibility, never before; a
 /// program started without gets the variables that keep its toolkit from looking for one, and
 /// no session bus, and the tool says plainly there is none; one started with gets both buses'
-/// addresses; with no application on the bus, a call answers at once; each seat's programs get
-/// their own seat's buses alone.
+/// addresses; with no application on the bus, a call answers at once; the programs of another
+/// Yuna, its seat's number the same, get their own seat's buses alone.
 /// The accessibility daemon killed, Yuna, the seat and its session bus go on, its socket is
 /// removed, and the next program with accessibility starts another; the seat closed, both its
-/// daemons are ended among its processes.
+/// daemons are ended among its processes; Yuna stopped with its seat open, they end too.
 #[test]
 fn a_seats_bus_starts_on_demand_is_its_own_and_ends_with_its_seat() {
     let mut yuna = Yuna::start("a11y-bus");
@@ -2775,24 +2771,23 @@ fn a_seats_bus_starts_on_demand_is_its_own_and_ends_with_its_seat() {
         "{empty}"
     );
 
-    // Another seat's programs get its own buses, never seat 2's.
-    let other = yuna.call("seat", json!({"action": "create"}));
-    let other = other["json"]["seat"].as_u64().expect("a seat");
-    let neighbour = yuna.start_program(other, &print, &env, true);
+    // Another Yuna's programs get their own seat's buses, never this one's.
+    let mut other = Yuna::start("a11y-bus-beside");
+    let other_pid = other.child.id() as i32;
+    let neighbour = other.start_program(SEAT, &print, &env, true);
     let neighbour_log = PathBuf::from(neighbour["log"].as_str().expect("a log"));
-    let neighbour_address = printed_variable(&neighbour_log, "AT_SPI_BUS_ADDRESS").expect("a bus");
-    assert_ne!(neighbour_address, address);
-    assert!(
-        neighbour_address.ends_with(&format!("seat-{other}.a11y/bus")),
-        "{neighbour_address}"
-    );
-    let neighbour_session =
-        printed_variable(&neighbour_log, "DBUS_SESSION_BUS_ADDRESS").expect("a session bus");
-    assert!(
-        neighbour_session.ends_with(&format!("seat-{other}.session/bus")),
-        "{neighbour_session}"
-    );
-    let neighbour_plain = yuna.start_program(other, &print, &env, false);
+    let others_folder = other.runtime_dir().join(format!("yuna-mcp-{other_pid}"));
+    for (name, bus) in [
+        ("AT_SPI_BUS_ADDRESS", "seat-2.a11y/bus"),
+        ("DBUS_SESSION_BUS_ADDRESS", "seat-2.session/bus"),
+    ] {
+        assert_eq!(
+            printed_variable(&neighbour_log, name),
+            Some(format!("unix:path={}", others_folder.join(bus).display())),
+            "{name}"
+        );
+    }
+    let neighbour_plain = other.start_program(SEAT, &print, &env, false);
     let neighbour_plain_log = PathBuf::from(neighbour_plain["log"].as_str().expect("a log"));
     assert_eq!(
         printed_variable(&neighbour_plain_log, "AT_SPI_BUS_ADDRESS"),
@@ -2802,9 +2797,10 @@ fn a_seats_bus_starts_on_demand_is_its_own_and_ends_with_its_seat() {
     assert!(
         !neighbour_plain_text.contains("seat-2.a11y")
             && !neighbour_plain_text.contains("seat-2.session"),
-        "seat 2's buses reached seat {other}'s program"
+        "a seat's buses reached a program started without accessibility"
     );
-    assert_eq!(daemons_of(yuna_pid).len(), 4);
+    assert_eq!(daemons_of(yuna_pid).len(), 2);
+    assert_eq!(daemons_of(other_pid).len(), 2);
 
     // The accessibility daemon killed: the seat and its session bus go on, its socket goes, and
     // the next program starts another, at the same address.
@@ -2833,13 +2829,13 @@ fn a_seats_bus_starts_on_demand_is_its_own_and_ends_with_its_seat() {
         bus_daemon(yuna_pid, SEAT, "a11y").filter(|pid| *pid != first_accessibility)
     });
     assert_eq!(bus_daemon(yuna_pid, SEAT, "session"), Some(session_daemon));
-    assert_eq!(daemons_of(yuna_pid).len(), 4);
+    assert_eq!(daemons_of(yuna_pid).len(), 2);
     assert!(folder.join("bus").exists());
 
-    // The seat closed, both its daemons are ended among its processes; the other seat's run on.
+    // The seat closed, both its daemons are ended among its processes; the other Yuna's run on.
     let others = [
-        bus_daemon(yuna_pid, other, "a11y").expect("the other seat's accessibility bus"),
-        bus_daemon(yuna_pid, other, "session").expect("the other seat's session bus"),
+        bus_daemon(other_pid, SEAT, "a11y").expect("the other's accessibility bus"),
+        bus_daemon(other_pid, SEAT, "session").expect("the other's session bus"),
     ];
     let closed = yuna.call("seat", json!({"action": "close", "seat": SEAT}));
     let ended = closed["json"]["ended"].clone();
@@ -2854,15 +2850,17 @@ fn a_seats_bus_starts_on_demand_is_its_own_and_ends_with_its_seat() {
     }
     assert!(!folder.exists(), "{}", folder.display());
     assert!(!session_folder.exists(), "{}", session_folder.display());
-    assert_eq!(daemons_of(yuna_pid).len(), 2);
-    // The other seat's daemons end with Yuna: by their pids, since one that outlived Yuna would
-    // have another parent.
+    assert_eq!(daemons_of(yuna_pid), Vec::<i32>::new());
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
+    // The other's end with their Yuna, its seat still open: by their pids, since one that outlived
+    // it would have another parent.
     for daemon in others {
         assert!(alive(daemon));
     }
-    let status = yuna.close_and_wait();
-    assert!(status.success(), "{status}\n{}", yuna.log());
-    wait_for("the other seat's daemons' end", || {
+    let status = other.close_and_wait();
+    assert!(status.success(), "{status}\n{}", other.log());
+    wait_for("the other Yuna's daemons' end", || {
         others.iter().all(|daemon| !alive(*daemon)).then_some(())
     });
 }
@@ -3330,26 +3328,26 @@ fn start_egui(yuna: &mut Yuna, seat: u64) -> Value {
 /// browser window counts from its surface, past its 10-unit border, and its page in device
 /// pixels; on X11 all of it in X11 pixels.
 fn chromiums_button_is_clicked_right(platform: &str) {
-    let mut yuna = Yuna::start(&format!("a11y-chromium-{platform}"));
-    let env = pinned_environment(&yuna, &[]);
-    for seat in seats_at_one_and_one_and_a_half(&mut yuna) {
-        let command = chromium_command(&yuna, seat, platform, CHROMIUM_PAGE);
+    for scale in SCALES {
+        let mut yuna = Yuna::start_at_scale(&format!("a11y-chromium-{platform}"), scale);
+        let env = pinned_environment(&yuna, &[]);
+        let command = chromium_command(&yuna, SEAT, platform, CHROMIUM_PAGE);
         let command: Vec<&str> = command.iter().map(String::as_str).collect();
-        let chromium = yuna.start_program(seat, &command, &env, true);
+        let chromium = yuna.start_program(SEAT, &command, &env, true);
         let found = yuna.accessible_nodes(json!({
-            "seat": seat, "pid": chromium["pid"], "role": "button", "name": "Press me",
+            "seat": SEAT, "pid": chromium["pid"], "role": "button", "name": "Press me",
             "wait_ms": 45_000
         }));
-        let button = click_first_node(&mut yuna, seat, &found, "Chromium's button");
-        eprintln!("Chromium's button on {platform}, seat {seat}: {button}");
+        let button = click_first_node(&mut yuna, SEAT, &found, "Chromium's button");
+        eprintln!("Chromium's button on {platform}, scale {scale}: {button}");
         let pressed = yuna.accessible_nodes(json!({
-            "seat": seat, "pid": chromium["pid"], "role": "button", "name": "Pressed",
+            "seat": SEAT, "pid": chromium["pid"], "role": "button", "name": "Pressed",
             "wait_ms": 30_000
         }));
         assert_eq!(pressed["nodes"][0]["name"], json!("Pressed"), "{pressed}");
+        let status = yuna.close_and_wait();
+        assert!(status.success(), "{status}\n{}", yuna.log());
     }
-    let status = yuna.close_and_wait();
-    assert!(status.success(), "{status}\n{}", yuna.log());
 }
 
 #[test]
@@ -3399,15 +3397,15 @@ fn chromiums_second_window_is_read_too() {
 #[test]
 #[ignore = "Chromium and egui run in the accessibility job"]
 fn egui_s_button_is_clicked_right() {
-    let mut yuna = Yuna::start("a11y-egui");
-    for seat in seats_at_one_and_one_and_a_half(&mut yuna) {
-        let egui = start_egui(&mut yuna, seat);
+    for scale in SCALES {
+        let mut yuna = Yuna::start_at_scale("a11y-egui", scale);
+        let egui = start_egui(&mut yuna, SEAT);
         let found = yuna.accessible_nodes(json!({
-            "seat": seat, "pid": egui["pid"], "role": "button", "name": "Let's Go!",
+            "seat": SEAT, "pid": egui["pid"], "role": "button", "name": "Let's Go!",
             "wait_ms": 30_000
         }));
-        let button = click_first_node(&mut yuna, seat, &found, "egui's button");
-        eprintln!("egui's button on seat {seat}: {button}");
+        let button = click_first_node(&mut yuna, SEAT, &found, "egui's button");
+        eprintln!("egui's button on scale {scale}: {button}");
         let log = PathBuf::from(egui["log"].as_str().expect("a log"));
         wait_for("egui's click", || {
             fs::read_to_string(&log)
@@ -3415,9 +3413,9 @@ fn egui_s_button_is_clicked_right() {
                 .contains("Clicked!")
                 .then_some(())
         });
+        let status = yuna.close_and_wait();
+        assert!(status.success(), "{status}\n{}", yuna.log());
     }
-    let status = yuna.close_and_wait();
-    assert!(status.success(), "{status}\n{}", yuna.log());
 }
 
 /// A page of 9,000 buttons, near a walk's 10,000 nodes, loses none of its replies
@@ -4431,11 +4429,10 @@ fn names_seat(pid: i32, seat: u64) -> bool {
     })
 }
 
-/// A seat's own program, still running, and a child of it, whose environments name another seat
-/// that exists, are still the seat's: the seat's init decides, whatever the environment says,
-/// so that a program of seat 2 that sets `YUNA_SEAT=3` while seat 3 exists cannot outlive seat
-/// 2's closing. Seat 3's own program runs on. In both containments: the pid the program prints
-/// reads as Yuna sees it.
+/// A seat's own program, still running, and a child of it, whose environments name another seat,
+/// are still the seat's: the seat's init decides, whatever the environment says, so that a
+/// program of seat 2 that sets `YUNA_SEAT=3` cannot outlive seat 2's closing. In both
+/// containments: the pid the program prints reads as Yuna sees it.
 #[test]
 fn closing_a_seat_ends_its_program_and_its_child_whose_environments_name_another_seat() {
     for &mode in Mode::ALL {
@@ -4445,10 +4442,6 @@ fn closing_a_seat_ends_its_program_and_its_child_whose_environments_name_another
 
 fn closing_a_seat_ends_its_program_and_its_child_naming_another_seat_in(mode: Mode) {
     let mut yuna = Yuna::start_contained("close-other", mode);
-    let other = yuna.call("seat", json!({"action": "create"}));
-    assert_eq!(other["json"]["seat"], json!(3), "{other}");
-    let neighbour = yuna.start_program(3, &["sleep", "600"], &BTreeMap::new(), false);
-    let neighbour = neighbour["pid"].as_i64().expect("a pid") as i32;
     let program = yuna.start_program(
         SEAT,
         &[
@@ -4492,7 +4485,6 @@ fn closing_a_seat_ends_its_program_and_its_child_naming_another_seat_in(mode: Mo
             .is_some_and(|ended| ended.contains(&json!(pid)) && ended.contains(&json!(child))),
         "{closed}"
     );
-    assert!(alive(neighbour), "seat 3's program ended with seat {SEAT}");
     let status = yuna.close_and_wait();
     assert!(status.success(), "{status}\n{}", yuna.log());
 }
@@ -5484,15 +5476,13 @@ fn mode_of(folder: &std::path::Path) -> u32 {
 /// Yuna's `TMPDIR` at the seat's first program, readable by the user alone, with `HOME` and the
 /// four XDG base folders inside it, never the user's, which Yuna was given; a file one program
 /// writes there another finds; `XDG_CONFIG_DIRS` and `XDG_DATA_DIRS` stay Yuna's; a variable the
-/// agent names in `env` wins, the others staying in the home; each seat has its own. The seat's
-/// home goes with its closing, and the folder of homes with Yuna.
+/// agent names in `env` wins, the others staying in the home; another Yuna's seat, its `TMPDIR`
+/// the same, has its own. The seat's home goes with its closing, and the folder of homes with Yuna.
 #[test]
 fn a_seats_programs_share_a_throwaway_home_that_goes_with_the_seat() {
-    let mut yuna = Yuna::launch("home", None, USERS_FOLDERS);
-    for seat in [SEAT, 3] {
-        let created = yuna.call("seat", json!({"action": "create"}));
-        assert_eq!(created["json"]["seat"], json!(seat), "{created}");
-    }
+    let folder = test_folder("home");
+    let mut yuna = Yuna::launch_in(folder.clone(), None, USERS_FOLDERS, &[]);
+    yuna.call("seat", json!({"action": "create"}));
     assert!(
         !yuna.homes_folder().exists(),
         "the homes are made before any program"
@@ -5581,12 +5571,14 @@ fn a_seats_programs_share_a_throwaway_home_that_goes_with_the_seat() {
         printed_variable(&named_log, "XDG_CONFIG_HOME").as_deref(),
         config.to_str()
     );
-    // Another seat's programs have another home.
-    let neighbour = yuna.start_program(3, &["sh", "-c", PRINT_ENVIRONMENT], &env, false);
+    // Another Yuna's programs have another home.
+    let mut other = Yuna::launch_in(folder, None, USERS_FOLDERS, &[]);
+    other.call("seat", json!({"action": "create"}));
+    let neighbour = other.start_program(SEAT, &["sh", "-c", PRINT_ENVIRONMENT], &env, false);
     let neighbour_log = PathBuf::from(neighbour["log"].as_str().expect("a log"));
     let neighbour_home = PathBuf::from(printed_variable(&neighbour_log, "HOME").expect("HOME"));
     assert!(
-        neighbour_home.starts_with(yuna.homes_folder()) && neighbour_home != home,
+        neighbour_home.starts_with(other.homes_folder()) && neighbour_home != home,
         "{}",
         neighbour_home.display()
     );
@@ -5602,6 +5594,10 @@ fn a_seats_programs_share_a_throwaway_home_that_goes_with_the_seat() {
         "{} outlived Yuna",
         yuna.homes_folder().display()
     );
+    assert!(neighbour_home.is_dir(), "{}", neighbour_home.display());
+    let status = other.close_and_wait();
+    assert!(status.success(), "{status}\n{}", other.log());
+    assert!(!other.homes_folder().exists());
 }
 
 /// A `yuna mcp` killed by SIGKILL leaves its seats' homes in `TMPDIR`: the next one removes

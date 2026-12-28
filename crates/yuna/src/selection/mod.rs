@@ -616,7 +616,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::xwayland::Selection;
-    use crate::{Compositor, Config};
+    use crate::{AGENT_SEAT, Compositor, Config, ServedSeat};
 
     /// A seat removed while it holds an agent's text keeps none of it.
     #[test]
@@ -624,11 +624,11 @@ mod tests {
         let mut compositor = Compositor::new(Config {
             outputs: Vec::new(),
             listen: false,
-            announce_owner_seat: false,
+            seat: ServedSeat::Agent(AGENT_SEAT),
             ..Config::default()
         })
         .expect("the compositor starts");
-        let seat = compositor.add_seat().expect("a seat");
+        let seat = AGENT_SEAT;
         let text: Arc<[u8]> = Arc::from(&b"Yuna"[..]);
         for selection in Selection::BOTH {
             compositor.hold_agent_selection(seat, selection, text.clone());

@@ -213,13 +213,6 @@ impl InputClient {
         InputClient::bind_input(client, compositor, seat_name, seat_version)
     }
 
-    /// As [`InputClient::connect`], for a spy: a client of `seat` shown every seat's globals,
-    /// which may take another seat's `wl_seat` (`Client::connect_seeing_every_seat`).
-    pub fn connect_spy(compositor: &mut Compositor, seat: SeatId, seat_name: &str) -> InputClient {
-        let client = Client::connect_seeing_every_seat(compositor, seat);
-        InputClient::bind_input(client, compositor, seat_name, NEWEST_SEAT)
-    }
-
     /// As [`InputClient::connect`], to the Yuna process whose socket is at `path`, for the seat
     /// it serves.
     pub fn connect_to_process(path: &Path, seat_name: &str) -> InputClient {

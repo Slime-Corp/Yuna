@@ -71,14 +71,6 @@ impl WlrCaptureClient {
         WlrCaptureClient::bind(Client::connect_to(compositor, seat), compositor)
     }
 
-    /// As [`WlrCaptureClient::connect`], for a client shown every output's `wl_output`.
-    pub fn connect_spy(compositor: &mut Compositor, seat: SeatId) -> WlrCaptureClient {
-        WlrCaptureClient::bind(
-            Client::connect_seeing_every_seat(compositor, seat),
-            compositor,
-        )
-    }
-
     /// Binds the globals on `client`'s connection, a client that already captures through
     /// `ext-image-copy-capture-v1` for instance.
     pub fn bind_to(client: Client, compositor: &mut Compositor) -> WlrCaptureClient {

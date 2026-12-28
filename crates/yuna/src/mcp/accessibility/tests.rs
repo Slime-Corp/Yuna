@@ -18,9 +18,9 @@ use serde_json::json;
 use zbus::wire::{OwnedObjectPath, Variant};
 
 use super::*;
-use crate::Config;
 use crate::dbus::{Body, INVALID_ARGS, UNKNOWN_METHOD};
 use crate::mcp::protocol::Revision;
+use crate::{Config, ServedSeat};
 
 /// A call with no walk yet, its key `key`, on seat 2, filtering nothing.
 fn tree_call(key: u64) -> TreeCall {
@@ -448,14 +448,14 @@ impl Bus {
 
     /// A compositor and a seat, with no bus yet.
     fn compositor(name: &str) -> Bus {
-        let mut compositor = Compositor::new(Config {
+        let seat = crate::AGENT_SEAT;
+        let compositor = Compositor::new(Config {
             outputs: Vec::new(),
             listen: false,
-            announce_owner_seat: false,
+            seat: ServedSeat::Agent(seat),
             ..Config::default()
         })
         .expect("the compositor starts");
-        let seat = compositor.add_seat().expect("a seat");
         let accessibility = Accessibility::new(compositor.loop_handle());
         let folder = short_folder(name);
         let _ = fs::remove_dir_all(&folder);

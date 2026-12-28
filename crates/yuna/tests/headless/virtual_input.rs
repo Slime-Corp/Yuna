@@ -1,18 +1,18 @@
 //! The virtual keyboard and pointer of agents' seats
 //! ([ADR-0089](../../../../docs/adr/0089-yuna-for-the-owners-other-projects.md),
 //! [ADR-0078](../../../../docs/adr/0078-agents-seats-in-one-yuna-frozen-until-stage-2s-core.md)):
-//! a driver drives its own seat's windows as Yuna's own input does, and never the owner's seat,
-//! nor another agent's.
+//! a driver drives its own seat's windows as Yuna's own input does, and the owner's seat has
+//! neither.
 //!
-//! The compositor is `seats.rs`'s: the owner's seat with its 4K output, and two agents' seats,
-//! `agent-2` and `agent-3`, each with an output of 1920 × 1080 at scale 1.
+//! The compositor is `seats.rs`'s: an agent's seat, `agent-2`, with an output of 1920 × 1080 at
+//! scale 1.
 
 use yuna::{BUTTON_LEFT, Compositor, MAX_VIRTUAL_DEVICES_PER_CLIENT, OWNER_SEAT};
-use yuna_ipc::{Caller, Command};
 use yuna_types::{SeatId, WindowId};
 
 use crate::input_client::{InputClient, InputEvent};
-use crate::seats::{open, settle, two_seats, windows_of};
+use crate::manual_compositor;
+use crate::seats::{agent_seat, open, settle, windows_of};
 use crate::virtual_input_client::VirtualDriver;
 
 const KEYBOARD_MANAGER: &str = "zwp_virtual_keyboard_manager_v1";
@@ -58,23 +58,18 @@ fn no_input(events: &[InputEvent]) -> bool {
         .all(|event| matches!(event, InputEvent::Keymap | InputEvent::Modifiers { .. }))
 }
 
-/// ADR-0058: the owner's seat is never offered the virtual keyboard or pointer, nor a client of
-/// it shown every seat's globals; an agent's seat's clients are offered both.
+/// ADR-0058: the owner's seat is never offered the virtual keyboard or pointer; an agent's
+/// seat's clients are offered both.
 #[test]
 fn the_owners_seat_is_offered_no_virtual_input() {
-    let (mut compositor, a, _) = two_seats();
-    let owner = VirtualDriver::connect(&mut compositor, OWNER_SEAT);
-    let owner_spy = VirtualDriver::connect_spy(&mut compositor, OWNER_SEAT);
+    let owner = VirtualDriver::connect(&mut manual_compositor(), OWNER_SEAT);
+    let (mut compositor, a) = agent_seat();
     let agent = VirtualDriver::connect(&mut compositor, a);
-    for (name, driver) in [("the owner's", &owner), ("the owner's spy", &owner_spy)] {
-        for global in [KEYBOARD_MANAGER, POINTER_MANAGER] {
-            assert!(
-                !driver.state.globals.iter().any(|seen| seen == global),
-                "{name} client is offered {global}"
-            );
-        }
-    }
     for global in [KEYBOARD_MANAGER, POINTER_MANAGER] {
+        assert!(
+            !owner.state.globals.iter().any(|seen| seen == global),
+            "the owner's client is offered {global}"
+        );
         assert!(
             agent.state.globals.iter().any(|seen| seen == global),
             "{global}"
@@ -82,24 +77,25 @@ fn the_owners_seat_is_offered_no_virtual_input() {
     }
 }
 
-/// A driver of seat A clicks, scrolls and types in A's window, which gets each event once; B's
-/// client and the owner's get nothing. A virtual keyboard's keys are read with its own keymap,
+/// A driver clicks, scrolls and types in a window, which gets each event once; the client of the
+/// window that had the keyboard gets nothing of it. A virtual keyboard's keys are read with its own keymap,
 /// French here, and Yuna's own keys with the seat's `us` again, in turn.
 #[test]
-fn a_virtual_keyboard_and_pointer_drive_their_own_seat_alone() {
-    let (mut compositor, a, b) = two_seats();
+fn a_virtual_keyboard_and_pointer_drive_the_window_they_reach_alone() {
+    let (mut compositor, a) = agent_seat();
     let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut on_b = InputClient::connect(&mut compositor, b, "agent-3");
-    let mut owner = InputClient::connect(&mut compositor, OWNER_SEAT, "seat0");
+    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut on_a, &mut compositor);
-    open(&mut on_b, &mut compositor);
-    open(&mut owner, &mut compositor);
+    open(&mut other, &mut compositor);
     settle(&mut compositor);
-    let window_a = windows_of(&compositor, a)[0];
+    let [window_a, other_window] = windows_of(&compositor, a)[..] else {
+        panic!("two windows");
+    };
+    assert_eq!(compositor.keyboard_window(a), Some(other_window));
     let mut driver = VirtualDriver::connect(&mut compositor, a);
     let pointer = driver.add_pointer(None);
     let keyboard = driver.add_keyboard("agent-2", "fr");
-    for client in [&mut on_a, &mut on_b, &mut owner] {
+    for client in [&mut on_a, &mut other] {
         client.roundtrip(&mut compositor);
         client.take_events();
     }
@@ -118,7 +114,7 @@ fn a_virtual_keyboard_and_pointer_drive_their_own_seat_alone() {
     driver.key(keyboard, KEY_Q, false);
     driver.roundtrip(&mut compositor);
 
-    for client in [&mut on_a, &mut on_b, &mut owner] {
+    for client in [&mut on_a, &mut other] {
         client.roundtrip(&mut compositor);
     }
     let events_a = on_a.take_events();
@@ -131,90 +127,46 @@ fn a_virtual_keyboard_and_pointer_drive_their_own_seat_alone() {
     );
     assert_eq!(on_a.state.typed, "axa");
     assert_eq!(compositor.keyboard_window(a), Some(window_a));
-    for (name, client) in [("B", &mut on_b), ("the owner", &mut owner)] {
-        let events = client.take_events();
-        assert!(no_input(&events), "{name}: {events:?}");
-        assert_eq!(client.state.typed, "", "{name}");
-    }
+    // The keyboard left it at the click: no key, no button, no motion.
+    let events: Vec<InputEvent> = other
+        .take_events()
+        .into_iter()
+        .filter(|event| !matches!(event, InputEvent::KeyboardLeave { .. }))
+        .collect();
+    assert!(no_input(&events), "{events:?}");
+    assert_eq!(other.state.typed, "");
     compositor
         .check_popups_and_keyboard()
         .expect("the keyboards are sound");
 }
 
-/// A spy of seat A, shown B's `wl_seat`, makes a keyboard and a pointer for it: they do nothing,
-/// on B or on A. Relative motion moves from where the pointer is, and stops at the edge of the
-/// seat's outputs, as wlroots' cursor does; a seat's pointer that never moved starts at its
-/// first output's top-left corner, so that relative moves on B, whose output is right of A's,
-/// stay on B.
+/// Relative motion moves from where the pointer is, and stops at the edge of the seat's outputs,
+/// as wlroots' cursor does; a pointer that never moved starts at its seat's first output's top-left
+/// corner.
 #[test]
-fn a_device_for_another_seat_does_nothing_and_motion_stays_on_its_seat() {
-    let (mut compositor, a, b) = two_seats();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut on_b = InputClient::connect(&mut compositor, b, "agent-3");
-    open(&mut on_a, &mut compositor);
-    open(&mut on_b, &mut compositor);
-    settle(&mut compositor);
-    let window_a = windows_of(&compositor, a)[0];
-    let window_b = windows_of(&compositor, b)[0];
-    compositor
-        .command(Caller::on_seat(b), Command::FocusWindow(window_b))
-        .expect("B's window has B's keyboard");
-    settle(&mut compositor);
-
-    let mut spy = VirtualDriver::connect_spy(&mut compositor, a);
-    let keyboard = spy.add_keyboard("agent-3", "us");
-    let pointer = spy.add_pointer(Some("agent-3"));
-    for client in [&mut on_a, &mut on_b] {
-        client.roundtrip(&mut compositor);
-        client.take_events();
-    }
-    spy.move_to(pointer, inside(&compositor, b, window_b), EXTENT);
-    spy.button(pointer, BUTTON_LEFT, true);
-    spy.button(pointer, BUTTON_LEFT, false);
-    spy.key(keyboard, KEY_X, true);
-    spy.key(keyboard, KEY_X, false);
-    spy.roundtrip(&mut compositor);
-    for (name, client) in [("A", &mut on_a), ("B", &mut on_b)] {
-        client.roundtrip(&mut compositor);
-        let events = client.take_events();
-        assert!(no_input(&events), "{name}: {events:?}");
-    }
-
+fn relative_motion_starts_at_the_first_output_and_stops_at_the_edge() {
+    let (mut compositor, a) = agent_seat();
+    let output = compositor.outputs()[0];
     let mut driver = VirtualDriver::connect(&mut compositor, a);
-    let own = driver.add_pointer(Some("agent-2"));
-    let (x, y) = inside(&compositor, a, window_a);
-    driver.move_to(own, (x, y), EXTENT);
-    driver.move_by(own, 5.0, 7.0);
-    driver.move_by(own, -10_000.0, 0.0);
+    let pointer = driver.add_pointer(Some("agent-2"));
+    driver.move_by(pointer, 30.0, 40.0);
     driver.roundtrip(&mut compositor);
     let at = compositor.pointer(a);
-    let output = compositor
-        .output_descriptions()
-        .into_iter()
-        .find(|description| description.seat == a)
-        .expect("A's output");
-    assert_eq!(at.output, Some(output.id));
-    assert_eq!((at.x, at.y), (0.0, f64::from(y) + 7.0));
+    assert_eq!((at.output, at.x, at.y), (Some(output), 30.0, 40.0));
 
-    let mut on_b_driver = VirtualDriver::connect(&mut compositor, b);
-    let relative = on_b_driver.add_pointer(None);
-    on_b_driver.move_by(relative, 30.0, 40.0);
-    on_b_driver.roundtrip(&mut compositor);
-    let at = compositor.pointer(b);
-    let output_b = compositor
-        .output_descriptions()
-        .into_iter()
-        .find(|description| description.seat == b)
-        .expect("B's output");
-    assert_eq!(at.output, Some(output_b.id));
-    assert_eq!((at.x, at.y), (30.0, 40.0));
+    driver.move_to(pointer, (26, 26), EXTENT);
+    driver.move_by(pointer, 5.0, 7.0);
+    driver.move_by(pointer, -10_000.0, 0.0);
+    driver.roundtrip(&mut compositor);
+    let at = compositor.pointer(a);
+    assert_eq!((at.output, at.x, at.y), (Some(output), 0.0, 33.0));
 }
 
 /// A driver that leaves with a button and a key held lets them go: its window gets their
 /// releases, and the seat holds nothing after.
 #[test]
 fn a_driver_that_leaves_releases_what_it_held() {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
@@ -256,7 +208,7 @@ fn a_driver_that_leaves_releases_what_it_held() {
 /// A client's devices past [`MAX_VIRTUAL_DEVICES_PER_CLIENT`] do nothing; those before act.
 #[test]
 fn devices_past_a_clients_cap_do_nothing() {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
@@ -291,7 +243,7 @@ fn devices_past_a_clients_cap_do_nothing() {
 /// another keyboard of the same driver types.
 #[test]
 fn a_keymap_told_larger_than_its_file_is_refused() {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
@@ -325,7 +277,7 @@ const CAPS_LOCK: u32 = 2;
 /// keymap, whatever keymap another keyboard left.
 #[test]
 fn modifiers_go_with_their_keyboard_and_no_keymap_is_the_seats() {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
@@ -359,7 +311,7 @@ fn modifiers_go_with_their_keyboard_and_no_keymap_is_the_seats() {
 /// A keyboard that sends a second keymap has its keys read with it from then on.
 #[test]
 fn a_keyboards_new_keymap_reads_its_next_keys() {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
@@ -379,7 +331,7 @@ fn a_keyboards_new_keymap_reads_its_next_keys() {
 /// past it, where no output is.
 #[test]
 fn an_absolute_motion_at_the_extents_end_stays_on_the_output() {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut driver = VirtualDriver::connect(&mut compositor, a);
     let pointer = driver.add_pointer(None);
     driver.move_to(pointer, EXTENT, EXTENT);
@@ -395,7 +347,7 @@ fn an_absolute_motion_at_the_extents_end_stays_on_the_output() {
 #[test]
 fn a_virtual_devices_inputs_are_recorded_as_its_own() {
     use yuna::{InputDevice, InputKind, PageLimits};
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);

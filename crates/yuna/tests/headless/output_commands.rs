@@ -5,13 +5,15 @@
 //! What an output's change does to its clients and windows is `outputs.rs`'s.
 
 use yuna::mcp::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
-use yuna::{Compositor, MAX_OUTPUTS, OWNER_SEAT, OutputDescription, OutputMode};
+use yuna::{AGENT_SEAT, Compositor, MAX_OUTPUTS, OWNER_SEAT, OutputDescription, OutputMode};
 use yuna_colour::description::PG32UCDM;
 use yuna_ipc::{Caller, Command, Done, Event, OutputSettings, Refusal};
 use yuna_types::{Direction, OutputId, SeatId, WindowId};
 
 use crate::client::Client;
-use crate::{OUTPUT, RED, manual_compositor, open_and_commit, owner, run_armed_deadlines};
+use crate::{
+    RED, agents_compositor, manual_compositor, open_and_commit, owner, run_armed_deadlines,
+};
 
 /// Settings of `width` × `height` pixels, the other values left out.
 fn sized(width: u32, height: u32) -> OutputSettings {
@@ -38,13 +40,18 @@ fn described(compositor: &Compositor, id: OutputId) -> OutputDescription {
         .expect("the output")
 }
 
-/// An agent's seat with its first output, as MCP's `seat create` makes it, everything drawn.
-fn agents_seat(compositor: &mut Compositor) -> (Caller, OutputId) {
-    let seat = compositor.add_seat().expect("an agent's seat");
-    let caller = Caller::on_seat(seat);
-    let first = add(compositor, caller, sized(1920, 1080));
-    run_armed_deadlines(compositor);
-    (caller, first)
+/// An output no compositor here holds.
+const NO_OUTPUT: OutputId = OutputId(999);
+
+/// A compositor of an agent's seat with its first output, as MCP's `seat create` makes it,
+/// everything drawn; every event since its start is watched.
+fn agents_seat() -> (Compositor, Caller, OutputId) {
+    let mut compositor = agents_compositor();
+    compositor.watch_events();
+    let caller = Caller::on_seat(AGENT_SEAT);
+    let first = add(&mut compositor, caller, sized(1920, 1080));
+    run_armed_deadlines(&mut compositor);
+    (compositor, caller, first)
 }
 
 /// Asserts that `command` is refused for `caller` as `refused`, and that nothing changed: the
@@ -70,8 +77,7 @@ fn assert_refused(compositor: &mut Compositor, caller: Caller, command: Command,
 /// (ADR-0187). The usual scales are exact.
 #[test]
 fn a_scale_asked_is_taken_at_its_nearest_120th_and_reported_so() {
-    let mut compositor = manual_compositor();
-    let (agent, first) = agents_seat(&mut compositor);
+    let (mut compositor, agent, first) = agents_seat();
     let mut settings = sized(1920, 1080);
     settings.scale = Some(1.33);
     let output = add(&mut compositor, agent, settings);
@@ -97,13 +103,11 @@ fn a_scale_asked_is_taken_at_its_nearest_120th_and_reported_so() {
 /// An agent's seat adds an output, answered with its id, with the values it gives and the
 /// default output's for the others; gives it another rate alone, which keeps its size, its
 /// scale, its VRR range and its HDR; is refused a side past the agent's bound, nothing changed;
-/// and removes it. Its last output, an output Yuna does not hold and the owner's are refused,
-/// each changing nothing and arming nothing.
+/// and removes it. Its last output and an output Yuna does not hold are refused, and so is the
+/// owner's seat, which this Yuna does not serve, each changing nothing and arming nothing.
 #[test]
 fn an_agents_seat_adds_configures_and_removes_its_outputs_by_commands() {
-    let mut compositor = manual_compositor();
-    compositor.watch_events();
-    let (agent, first) = agents_seat(&mut compositor);
+    let (mut compositor, agent, first) = agents_seat();
     assert_eq!(described(&compositor, first).seat, agent.seat);
     let mut settings = sized(2560, 1440);
     settings.rate = Some(144.0);
@@ -210,9 +214,9 @@ fn an_agents_seat_adds_configures_and_removes_its_outputs_by_commands() {
         Refusal::OutputNotOnSeat(second, agent.seat),
     );
     for command in [
-        Command::RemoveOutput(OUTPUT),
+        Command::RemoveOutput(NO_OUTPUT),
         Command::ConfigureOutput {
-            output: OUTPUT,
+            output: NO_OUTPUT,
             settings: rate_alone,
         },
     ] {
@@ -220,14 +224,14 @@ fn an_agents_seat_adds_configures_and_removes_its_outputs_by_commands() {
             &mut compositor,
             agent,
             command,
-            Refusal::OutputNotOnSeat(OUTPUT, agent.seat),
+            Refusal::OutputNotOnSeat(NO_OUTPUT, agent.seat),
         );
     }
     assert_refused(
         &mut compositor,
         owner(),
         Command::RemoveOutput(first),
-        Refusal::OutputNotOnSeat(first, OWNER_SEAT),
+        Refusal::UnknownSeat(OWNER_SEAT),
     );
 }
 
@@ -237,11 +241,7 @@ fn an_agents_seat_adds_configures_and_removes_its_outputs_by_commands() {
 /// takes a side past an agent's bound.
 #[test]
 fn an_outputs_values_the_renderer_and_the_count_of_outputs_bound_every_seat() {
-    let mut compositor = manual_compositor();
-    compositor.watch_events();
-    run_armed_deadlines(&mut compositor);
-    compositor.take_events();
-    let (agent, _) = agents_seat(&mut compositor);
+    let (mut compositor, agent, _) = agents_seat();
     compositor.take_events();
 
     let mut scaled = OutputSettings::default();
@@ -259,6 +259,22 @@ fn an_outputs_values_the_renderer_and_the_count_of_outputs_bound_every_seat() {
         matches!(refused, Err(Refusal::InvalidOutputValue(_))),
         "an output added refuses a VRR range from 0: {refused:?}"
     );
+    while compositor.outputs().len() < MAX_OUTPUTS {
+        add(&mut compositor, agent, sized(1, 1));
+    }
+    run_armed_deadlines(&mut compositor);
+    compositor.take_events();
+    assert_refused(
+        &mut compositor,
+        agent,
+        Command::AddOutput(sized(1, 1)),
+        Refusal::TooManyOutputs(MAX_OUTPUTS),
+    );
+
+    let mut compositor = manual_compositor();
+    compositor.watch_events();
+    run_armed_deadlines(&mut compositor);
+    compositor.take_events();
     let too_wide = compositor.command(owner(), Command::AddOutput(sized(1_000_000, 1)));
     assert!(
         matches!(
@@ -283,16 +299,10 @@ fn an_outputs_values_the_renderer_and_the_count_of_outputs_bound_every_seat() {
     compositor.take_events();
 
     while compositor.outputs().len() < MAX_OUTPUTS {
-        add(&mut compositor, agent, sized(1, 1));
+        add(&mut compositor, owner(), sized(1, 1));
     }
     run_armed_deadlines(&mut compositor);
     compositor.take_events();
-    assert_refused(
-        &mut compositor,
-        agent,
-        Command::AddOutput(sized(1, 1)),
-        Refusal::TooManyOutputs(MAX_OUTPUTS),
-    );
     assert_refused(
         &mut compositor,
         owner(),
@@ -311,9 +321,7 @@ fn an_outputs_values_the_renderer_and_the_count_of_outputs_bound_every_seat() {
 /// such bound.
 #[test]
 fn a_workspaces_name_past_its_bound_is_refused_on_an_agents_seat() {
-    let mut compositor = manual_compositor();
-    compositor.watch_events();
-    let (agent, first) = agents_seat(&mut compositor);
+    let (mut compositor, agent, first) = agents_seat();
     let mut client = Client::connect_to(&mut compositor, agent.seat);
     open_and_commit(&mut compositor, &mut client, RED);
     run_armed_deadlines(&mut compositor);
@@ -353,7 +361,7 @@ fn a_workspaces_name_past_its_bound_is_refused_on_an_agents_seat() {
         refused.to_string(),
         "a workspace's name is 256 bytes at most in UTF-8: this one takes 257"
     );
-    // Before the reach: an unknown window, and the owner's output.
+    // Before the reach: an unknown window, and an unknown output.
     let beyond_reach = [
         Command::MoveWindowToWorkspace {
             window: Some(WindowId(999)),
@@ -361,7 +369,7 @@ fn a_workspaces_name_past_its_bound_is_refused_on_an_agents_seat() {
         },
         Command::AddWorkspace {
             name: past.clone(),
-            output: Some(OUTPUT),
+            output: Some(NO_OUTPUT),
         },
     ];
     for command in naming(&past).into_iter().chain(beyond_reach) {
@@ -404,6 +412,8 @@ fn a_workspaces_name_past_its_bound_is_refused_on_an_agents_seat() {
             "{command:?}"
         );
     }
+
+    let mut compositor = manual_compositor();
     for command in [
         Command::AddWorkspace {
             name: past.clone(),
@@ -416,21 +426,19 @@ fn a_workspaces_name_past_its_bound_is_refused_on_an_agents_seat() {
     assert!(workspaces(&compositor, owner()).contains(&Some(past)));
 }
 
-/// Past the pixels' bound, which the owner's outputs, unbounded, may pass alone, an agent's seat
+/// Past the pixels' bound, which the outputs `--output` asks, unbounded, may pass, an agent's seat
 /// configures its output when the change adds no pixels: a rate alone, a smaller size, another
 /// shape of no more pixels; one pixel more is refused, nothing changed, and an output added
-/// however small. Nothing is drawn after the owner's large outputs come: their buffers, 512 MiB,
+/// however small. Nothing is drawn after the large outputs come: their buffers, 512 MiB,
 /// are made but never filled.
 #[test]
 fn an_output_configured_past_the_pixels_bound_is_taken_when_it_gains_none() {
-    let mut compositor = manual_compositor();
-    let (agent, first) = agents_seat(&mut compositor);
+    let (mut compositor, agent, first) = agents_seat();
     for _ in 0..2 {
-        add(
-            &mut compositor,
-            owner(),
-            sized(MAX_OUTPUT_SIDE, MAX_OUTPUT_SIDE),
-        );
+        let large = OutputMode::new(MAX_OUTPUT_SIDE, MAX_OUTPUT_SIDE, 60.0, 1.0).expect("a mode");
+        compositor
+            .add_output(agent.seat, large)
+            .expect("the output comes");
     }
     let total: u64 = compositor
         .output_descriptions()
@@ -480,17 +488,12 @@ fn an_output_configured_past_the_pixels_bound_is_taken_when_it_gains_none() {
     assert_eq!(compositor.output_descriptions(), outputs);
 }
 
-/// A caller of a seat Yuna does not hold, one never made or one removed, is refused
+/// A caller of a seat Yuna does not hold, one it does not serve or its own once closed, is refused
 /// `UnknownSeat` before anything else is checked, whatever window, output or name its command
 /// gives: nothing changes and nothing is armed.
 #[test]
 fn a_caller_of_no_seat_is_refused_before_anything_else() {
-    let mut compositor = manual_compositor();
-    compositor.watch_events();
-    let (_, first) = agents_seat(&mut compositor);
-    let removed = compositor.add_seat().expect("a seat");
-    compositor.remove_seat(removed).expect("the seat removed");
-    run_armed_deadlines(&mut compositor);
+    let (mut compositor, agent, first) = agents_seat();
     compositor.take_events();
     let commands = [
         Command::FocusWindow(WindowId(999)),
@@ -503,12 +506,17 @@ fn a_caller_of_no_seat_is_refused_before_anything_else() {
         Command::AddOutput(sized(MAX_OUTPUT_SIDE + 1, 1)),
         Command::RemoveOutput(first),
         Command::ConfigureOutput {
-            output: OUTPUT,
+            output: first,
             settings: sized(640, 360),
         },
         Command::Minimise(None),
     ];
-    for seat in [SeatId(999), removed] {
+    for seat in [SeatId(999), OWNER_SEAT, agent.seat] {
+        if seat == agent.seat {
+            compositor.remove_seat(seat).expect("the seat closes");
+            run_armed_deadlines(&mut compositor);
+            compositor.take_events();
+        }
         for command in commands.clone() {
             assert_refused(
                 &mut compositor,

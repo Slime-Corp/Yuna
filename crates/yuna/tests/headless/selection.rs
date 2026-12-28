@@ -11,7 +11,7 @@ use yuna::{BUTTON_LEFT, Compositor};
 use yuna_types::{SeatId, WindowId};
 
 use crate::drags::open;
-use crate::seats::{inside, settle, two_seats, windows_of};
+use crate::seats::{agent_seat, inside, settle, windows_of};
 use crate::selection_client::SelectionClient;
 use crate::selection_client::SelectionEvent::{
     Clipboard, ControlClipboard, ControlPrimary, Primary,
@@ -640,7 +640,7 @@ const FRONT: usize = 1;
 
 impl TwoWindows {
     fn open() -> TwoWindows {
-        let (mut compositor, seat, _) = two_seats();
+        let (mut compositor, seat) = agent_seat();
         let clients = [(); 2].map(|()| {
             let mut client = SelectionClient::connect_to(&mut compositor, seat);
             client.take_pointer(&mut compositor);
@@ -767,16 +767,14 @@ fn a_seat_remembers_its_last_actions_alone() {
 
 /// Data control and virtual input together on an agent's seat, as a program's own test drives it:
 /// a virtual pointer clicks the window, whose client copies in answer; the data-control client
-/// reads that copy, and its own is offered to the client. The data-control client of another seat
-/// is told nothing of it.
+/// reads that copy, and its own is offered to the client.
 #[test]
-fn data_control_serves_its_own_seat_beside_virtual_input() {
-    let (mut compositor, seat, other_seat) = two_seats();
+fn data_control_serves_its_seat_beside_virtual_input() {
+    let (mut compositor, seat) = agent_seat();
     let mut client = SelectionClient::connect_to(&mut compositor, seat);
     client.take_pointer(&mut compositor);
     open(&mut compositor, &mut client.client);
     let mut manager = SelectionClient::connect_data_control_to(&mut compositor, seat);
-    let mut elsewhere = SelectionClient::connect_data_control_to(&mut compositor, other_seat);
     let mut driver = VirtualDriver::connect(&mut compositor, seat);
     let pointer = driver.add_pointer(None);
     driver.move_to(pointer, (100, 100), (1920, 1080));
@@ -808,12 +806,6 @@ fn data_control_serves_its_own_seat_beside_virtual_input() {
     assert!(client.source(copied).cancelled);
     let offer = client.state.offers.last().expect("an offer");
     assert_eq!(offer.mime_types, ["text/uri-list"]);
-
-    elsewhere.roundtrip(&mut compositor);
-    assert_eq!(
-        elsewhere.state.events,
-        [ControlClipboard(None), ControlPrimary(None)]
-    );
 }
 
 /// A copy through data control, which names no action, counts as an answer to the seat's last: a

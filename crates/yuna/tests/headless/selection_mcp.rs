@@ -869,12 +869,9 @@ impl X11Mcp {
     fn new(story: &str) -> X11Mcp {
         let folder = Folder::new(story);
         let compositor = Compositor::new(Config {
-            outputs: Vec::new(),
             clock: ClockMode::Real,
-            listen: false,
-            announce_owner_seat: false,
             xwayland: Some(XwaylandConfig::default()),
-            ..crate::checked()
+            ..crate::of_an_agents_seat()
         })
         .expect("the compositor starts");
         let mut mcp = Mcp::serving(compositor);

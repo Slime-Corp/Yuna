@@ -4,8 +4,8 @@
 use std::time::{Duration, Instant};
 
 use yuna::{
-    CaptureSize, CaptureTarget, ClockMode, Compositor, Config, FrameOutcome, FrameRecord,
-    HeldFrames, MAX_OUTPUTS, OutputMode, PageLimits,
+    AGENT_SEAT, CaptureSize, CaptureTarget, ClockMode, Compositor, Config, FrameOutcome,
+    FrameRecord, HeldFrames, MAX_OUTPUTS, OutputMode, PageLimits,
 };
 use yuna_ipc::{Caller, Command};
 use yuna_types::{OutputId, PixelRect, SeatId};
@@ -44,13 +44,11 @@ fn mode(width: u32, height: u32, rate: f64, scale: f64) -> OutputMode {
 impl Story {
     fn new(clock: ClockMode) -> Story {
         let mut compositor = Compositor::new(Config {
-            outputs: Vec::new(),
             clock,
-            listen: false,
-            ..crate::checked()
+            ..crate::of_an_agents_seat()
         })
         .expect("the compositor starts");
-        let seat = compositor.add_seat().expect("an agent's seat");
+        let seat = AGENT_SEAT;
         let output = compositor
             .add_output(seat, mode(WIDTH, HEIGHT, 60.0, 1.0))
             .expect("the seat's output");
@@ -509,15 +507,21 @@ fn a_gpu_that_ends_nothing_holds_a_bounded_number_of_frames() {
     run_armed_deadlines(&mut story.compositor);
     story.compositor.hold_frames(HeldFrames::Overdue);
     for _ in 0..3 {
-        let seat = story.compositor.add_seat().expect("a seat");
-        for _ in 1..MAX_OUTPUTS {
+        let come: Vec<OutputId> = (1..MAX_OUTPUTS)
+            .map(|_| {
+                story
+                    .compositor
+                    .add_output(story.seat, small())
+                    .expect("an output")
+            })
+            .collect();
+        run_armed_deadlines(&mut story.compositor);
+        for output in come {
             story
                 .compositor
-                .add_output(seat, small())
-                .expect("an output");
+                .remove_output(output)
+                .expect("the output goes");
         }
-        run_armed_deadlines(&mut story.compositor);
-        story.compositor.remove_seat(seat).expect("the seat goes");
     }
     assert_eq!(story.compositor.frames_out(), 2 * MAX_OUTPUTS);
 
@@ -572,15 +576,25 @@ fn an_output_removed_while_its_frame_is_drawn_leaves_nothing() {
 #[test]
 fn each_output_has_a_frame_of_its_own_in_flight() {
     let mut story = Story::new(ClockMode::Manual);
-    let other = story.compositor.add_seat().expect("another seat");
-    story
+    // Shown before the other output comes, so that it stays on its own.
+    story.commit(BLUE);
+    story.client.roundtrip(&mut story.compositor);
+    run_armed_deadlines(&mut story.compositor);
+    story.client.roundtrip(&mut story.compositor);
+    assert_eq!(story.shown(), rgba(BLUE));
+    let seat = story.seat;
+    let other = story
         .compositor
         .add_output(
-            other,
+            seat,
             mode(1920, 1080, 60.0, 1.0).with_vrr(24.0).expect("a range"),
         )
-        .expect("its output");
-    let mut second = Client::connect_to(&mut story.compositor, other);
+        .expect("another output");
+    story
+        .compositor
+        .command(Caller::on_seat(seat), Command::FocusOutput(other))
+        .expect("the next window opens there");
+    let mut second = Client::connect_to(&mut story.compositor, seat);
     let window = second.open_window(&mut story.compositor);
     second.ack(window);
     let show = |second: &mut Client, colour| {
@@ -613,8 +627,17 @@ fn each_output_has_a_frame_of_its_own_in_flight() {
     story.compositor.hold_frames(HeldFrames::InFlight);
     run_armed_deadlines(&mut story.compositor);
     assert!(story.compositor.is_drawing());
-    story.compositor.remove_seat(other).expect("the seat goes");
-    drop(second);
-    story.let_it_end();
+    story.compositor.remove_seat(seat).expect("the seat goes");
+    drop((second, story.client));
+    story.compositor.hold_frames(HeldFrames::Free);
+    for _ in 0..3 {
+        story
+            .compositor
+            .dispatch(Some(Duration::ZERO))
+            .expect("the compositor dispatches");
+        run_armed_deadlines(&mut story.compositor);
+    }
+    assert!(!story.compositor.is_drawing());
+    assert_eq!(story.compositor.texture_bytes(), 0);
     assert_rests(&mut story.compositor);
 }

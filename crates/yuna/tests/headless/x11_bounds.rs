@@ -581,13 +581,14 @@ fn a_burst_of_x11_requests_waits_for_a_deadline_due_then_goes_whole_in_one_round
         client.sync()?;
         Ok(window)
     });
-    // The owner's seat has no output: its window is hidden.
-    let mut wayland = Client::connect(&mut seat.compositor);
+    let mut wayland = Client::connect_to(&mut seat.compositor, seat.seat);
+    seat.show_workspace("two");
     let hidden = wayland.open_window(&mut seat.compositor);
     wayland.ack(hidden);
     wayland.attach(hidden, 64, 64, 0xFF_80_80_80);
     wayland.commit(hidden);
     wayland.roundtrip(&mut seat.compositor);
+    seat.show_workspace("one");
 
     let mut bursts = Vec::new();
     loop {

@@ -4069,8 +4069,7 @@ fn an_agents_release_over_a_wayland_window_that_refuses_waits_for_the_limit() {
 }
 
 /// A press on an X11 window that starts no drag, a text selection or a slider, is released soon
-/// after its motion, another seat's motion meanwhile changing nothing, and the calls sent with it are
-/// answered after it, in their order. One whose pointer did not move, and one of a button not
+/// after its motion, and the calls sent with it are answered after it, in their order. One whose pointer did not move, and one of a button not
 /// held, refused, are answered at once, in the round that reads them.
 #[test]
 fn an_agents_release_waits_little_where_no_drag_starts_and_keeps_the_calls_order() {
@@ -4078,14 +4077,12 @@ fn an_agents_release_waits_little_where_no_drag_starts_and_keeps_the_calls_order
     let (_client, _, x11) = drag.open_x11("no source");
     let [from, to] = [0.3, 0.7].map(|x| drag.point_in(x11, (x, 0.5)));
     let (mut agent, _folder) = agent_of(drag);
-    let other_seat = agent.mcp.seat();
     agent.pointer(1, "press", Some(from), true);
     let sent = Instant::now();
     agent.send(10, "move", Some(to));
-    agent.send_on(other_seat, 11, json!({"action": "move", "x": 5, "y": 5}));
     agent.send_on(
         agent.seat.0,
-        12,
+        11,
         json!({"action": "release", "button": "right"}),
     );
     agent.send(2, "release", None);
@@ -4097,17 +4094,17 @@ fn an_agents_release_waits_little_where_no_drag_starts_and_keeps_the_calls_order
         replies.iter().map(id).collect()
     };
     let mut answered = agent.mcp.replies();
-    assert!(ids(&answered).starts_with(&[10, 11, 12]), "{answered:?}");
-    if answered.len() == 3 {
+    assert!(ids(&answered).starts_with(&[10, 11]), "{answered:?}");
+    if answered.len() == 2 {
         answered.extend(agent.until("the release is answered", true, |_, replies| {
             (!replies.is_empty()).then_some(replies)
         }));
     }
     let took = sent.elapsed();
     assert!(took >= Duration::from_millis(200), "{took:?}");
-    assert_eq!(ids(&answered), [10, 11, 12, 2, 3, 4], "{answered:?}");
+    assert_eq!(ids(&answered), [10, 11, 2, 3, 4], "{answered:?}");
     for reply in &answered {
-        let refused = reply["id"] == json!(12);
+        let refused = reply["id"] == json!(11);
         assert_eq!(reply["result"]["isError"], json!(refused), "{reply}");
     }
 

@@ -8,9 +8,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use yuna::OutputMode;
-
 use crate::client::Client;
+use crate::seats::agent_seat;
 use crate::{manual_compositor, run_armed_deadlines};
 
 /// Who a row `Offered` is shown to.
@@ -99,12 +98,11 @@ fn interfaces(client: &Client) -> BTreeSet<String> {
 #[test]
 fn the_offered_rows_are_the_globals_announced() {
     let mut compositor = manual_compositor();
-    let agent = compositor.add_seat().expect("a seat");
-    let mode = OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode");
-    compositor.add_output(agent, mode).expect("an output");
+    let (mut agents, agent) = agent_seat();
     run_armed_deadlines(&mut compositor);
+    run_armed_deadlines(&mut agents);
     let owner = Client::connect(&mut compositor);
-    let on_agent = Client::connect_to(&mut compositor, agent);
+    let on_agent = Client::connect_to(&mut agents, agent);
     let offered = offered_rows();
     let dmabuf_offered = compositor.dmabuf_format_count() > 0;
 

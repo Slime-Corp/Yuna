@@ -317,13 +317,12 @@ fn refused(mcp: &mut Mcp, arguments: Value) -> String {
         .to_owned()
 }
 
-/// Another seat's window and output are unknown to a seat's capture: on the real clock, since a
-/// manual-clock Yuna holds one seat.
+/// A window or an output the seat has not, as one of another Yuna's seat, is unknown to its
+/// capture, and so is a seat this Yuna does not serve.
 #[test]
-fn another_seats_window_and_output_are_unknown() {
+fn a_window_and_an_output_the_seat_has_not_are_unknown() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = mcp.seat();
-    let other = mcp.seat();
     let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
     let window = client.create_window();
     client.commit(window);
@@ -342,9 +341,12 @@ fn another_seats_window_and_output_are_unknown() {
     let id = windows["json"]["windows"][0]["id"]
         .as_u64()
         .expect("a window");
-    assert!(refused(&mut mcp, json!({"seat": other, "window": id})).contains("no window"));
-    let output = refused(&mut mcp, json!({"seat": other, "output": 1}));
-    assert!(output.contains("no output 1"), "{output}");
+    let other = refused(&mut mcp, json!({"seat": seat + 1, "window": id}));
+    assert!(other.contains(&format!("no seat {}", seat + 1)), "{other}");
+    let unknown = id + 1;
+    assert!(refused(&mut mcp, json!({"seat": seat, "window": unknown})).contains("no window"));
+    let output = refused(&mut mcp, json!({"seat": seat, "output": 99}));
+    assert!(output.contains("no output 99"), "{output}");
     let own = capture_reply(&mut mcp, 925, json!({"seat": seat, "window": id}));
     assert_eq!(own["isError"], json!(false), "{own}");
 }
@@ -502,8 +504,8 @@ fn an_image_too_large_for_a_model_is_refused() {
             .expect("a reason")
             .contains("8000")
     );
-    mcp.call("seat", json!({"action": "close", "seat": wide}));
 
+    let mut mcp = Mcp::new(ClockMode::Manual);
     let created = mcp.call(
         "seat",
         json!({"action": "create", "width": 2048, "height": 2048, "scale": 1}),
@@ -820,111 +822,64 @@ fn assert_still_waiting(answers: &HashMap<u64, (Instant, Value)>, id: u64, asked
     );
 }
 
-/// Never more than the encoders' limit encode at once, however many a round copies: one more
-/// seat than that asks a capture in the same round, each copied at once from its output at rest;
-/// the limit's encoders start, [`MAX_ENCODERS`] or the cores less one, the last capture's frame
-/// waits for one of them to end, and every capture is answered with its image. On the real
-/// clock, since a manual-clock Yuna holds one seat.
+/// Never more than the encoders' limit encode at once: a seat has one capture in flight, but one
+/// cancelled once copied leaves its encoder running. Captures asked and cancelled one after the
+/// other start encoders up to the limit, [`MAX_ENCODERS`] or the cores less one, and the next is
+/// refused, saying why; once they end, a capture is taken again.
 #[test]
-fn captures_copied_in_one_round_encode_the_limit_at_a_time() {
+fn captures_cancelled_while_they_encode_leave_the_limit_running_at_most() {
     let mut mcp = Mcp::new(ClockMode::Real);
     // The machine's cores less one, at least one, at most four (ADR-0152).
     let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
     let limit = cores.saturating_sub(1).clamp(1, MAX_ENCODERS);
     assert_eq!(mcp.server.encoder_limit(), limit, "{cores} cores");
-    let seats: Vec<u64> = (0..=limit)
-        .map(|_| {
-            let created = mcp.call(
-                "seat",
-                json!({"action": "create", "width": 640, "height": 360, "scale": 1}),
-            );
-            created["json"]["seat"]
-                .as_u64()
-                .unwrap_or_else(|| panic!("{created}"))
-        })
-        .collect();
-    // A first capture of each waits for its output's first frame: its output then rests, and
-    // the next capture of it is copied at once.
-    for (n, &seat) in seats.iter().enumerate() {
-        let first = capture_reply(&mut mcp, 960 + n as u64, json!({"seat": seat}));
-        assert_eq!(first["isError"], json!(false), "{first}");
-    }
+    // At 4K's physical size an image takes far longer to encode than to copy.
+    let created = mcp.call(
+        "seat",
+        json!({"action": "create", "width": 3840, "height": 2160, "scale": 1}),
+    );
+    let seat = created["json"]["seat"].as_u64().expect("a handle");
+    // A first capture waits for its output's first frame: the output then rests, and the next
+    // captures are copied at once.
+    let first = capture_reply(&mut mcp, 960, json!({"seat": seat}));
+    assert_eq!(first["isError"], json!(false), "{first}");
     assert_eq!(mcp.server.encoders_running(), 0);
 
-    // Sent together, read in one round.
-    let ids: Vec<u64> = (970..).take(seats.len()).collect();
-    for (&id, &seat) in ids.iter().zip(&seats) {
-        mcp.send(&capture_request(id, json!({"seat": seat})));
-    }
-    let mut answers = std::collections::HashMap::new();
-    let mut most = 0;
     let until = Instant::now() + Duration::from_secs(30);
-    while answers.len() < ids.len() {
-        assert!(Instant::now() < until, "answered: {answers:?}");
-        for reply in mcp.replies() {
-            if let Some(id) = reply["id"].as_u64() {
-                answers.insert(id, crate::tool_result::with_json(reply["result"].clone()));
+    let mut most = 0;
+    let mut id = 970;
+    let refused = 'refused: loop {
+        id += 1;
+        mcp.send(&capture_request(id, json!({"seat": seat})));
+        let running = mcp.server.encoders_running();
+        loop {
+            assert!(Instant::now() < until, "never refused: {most} ran at most");
+            if let Some(reply) = mcp.replies().into_iter().find(|r| r["id"] == json!(id)) {
+                if reply["result"]["isError"] == json!(true) {
+                    break 'refused crate::tool_result::with_json(reply["result"].clone());
+                }
+                break;
+            }
+            if mcp.server.encoders_running() > running {
+                mcp.send(
+                    &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                 "params": {"requestId": id, "reason": "the test"}}),
+                );
+                break;
             }
         }
         most = most.max(mcp.server.encoders_running());
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    };
     assert_eq!(most, limit);
-    for id in ids {
-        let (width, height, _) = image_of(&answers[&id]);
-        assert_eq!((width, height), (640, 360));
-    }
-}
+    let reason = refused["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(reason.contains("being encoded"), "{reason}");
 
-/// The captures in flight, waiting for their frame or their encoder, or encoding, are one more
-/// than the encoders' limit at most (ADR-0179): two more seats than the limit ask a capture in
-/// the same round; the limit's and one more are taken, each answered with its image, and the
-/// last is refused at once, saying why. Once they are answered, a capture is taken again. On the
-/// real clock, since a manual-clock Yuna holds one seat.
-#[test]
-fn captures_in_flight_are_one_more_than_the_encoders() {
-    let mut mcp = Mcp::new(ClockMode::Real);
-    let limit = mcp.server.encoder_limit();
-    let seats: Vec<u64> = (0..limit + 2)
-        .map(|_| {
-            let created = mcp.call(
-                "seat",
-                json!({"action": "create", "width": 640, "height": 360, "scale": 1}),
-            );
-            created["json"]["seat"]
-                .as_u64()
-                .unwrap_or_else(|| panic!("{created}"))
-        })
-        .collect();
-    // Sent together, read in one round: each is in flight when the next comes.
-    let ids: Vec<u64> = (980..).take(seats.len()).collect();
-    for (&id, &seat) in ids.iter().zip(&seats) {
-        mcp.send(&capture_request(id, json!({"seat": seat})));
-    }
-    let mut answers = HashMap::new();
-    let until = Instant::now() + Duration::from_secs(30);
-    while answers.len() < ids.len() {
-        assert!(Instant::now() < until, "answered: {answers:?}");
-        for reply in mcp.replies() {
-            if let Some(id) = reply["id"].as_u64() {
-                answers.insert(id, crate::tool_result::with_json(reply["result"].clone()));
-            }
-        }
+    while mcp.server.encoders_running() > 0 {
+        assert!(Instant::now() < until, "the encoders never end");
+        mcp.replies();
         std::thread::sleep(Duration::from_millis(1));
     }
-    let (last, taken) = ids.split_last().expect("captures");
-    let refused = &answers[last];
-    assert_eq!(refused["isError"], json!(true), "{refused}");
-    let reason = refused["content"][0]["text"].as_str().unwrap_or_default();
-    assert!(
-        reason.starts_with(&format!("{} captures are in flight", limit + 1)),
-        "{reason}"
-    );
-    for id in taken {
-        let (width, height, _) = image_of(&answers[id]);
-        assert_eq!((width, height), (640, 360));
-    }
-    assert_eq!(mcp.server.encoders_running(), 0);
-    let again = capture_reply(&mut mcp, 990, json!({"seat": seats[limit + 1]}));
-    assert_eq!(again["isError"], json!(false), "{again}");
+    let again = capture_reply(&mut mcp, 960, json!({"seat": seat}));
+    let (width, height, _) = image_of(&again);
+    assert_eq!((width, height), (3840, 2160));
 }

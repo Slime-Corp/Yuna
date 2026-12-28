@@ -77,10 +77,10 @@ use yuna_types::SeatId;
 use super::{
     MAX_QUEUED_OUTPUT, MAX_WAIT, Stop, captures, runtime_folder, sweep_folders, write_last,
 };
-use crate::Error;
 use crate::ipc::MAX_LINE;
 use crate::ipc::lines::{LineReader, LineTooLong};
 use crate::tasks::{self, Task, TaskThread};
+use crate::{AGENT_SEAT, Error};
 use model::{Action, Model};
 use yuna::{SeatYuna, SocketRead};
 
@@ -91,8 +91,8 @@ pub const MAX_SEATS: usize = 16;
 /// with another seat than its own is refused, not taken for another window.
 pub const IDS_APART: u64 = 1_000_000;
 
-/// The first seat's handle: 1 is the owner's, in every Yuna.
-const FIRST_SEAT: u64 = 2;
+/// The first seat's handle.
+const FIRST_SEAT: u64 = AGENT_SEAT.0;
 
 /// How long a Yuna has to answer a call before the front answers in its place: the longest a call
 /// may wait, and a margin for a loaded machine.
@@ -128,7 +128,7 @@ const OWN_PROGRAM: &str = "/proc/self/exe";
 
 /// The first id of `seat`'s outputs, windows, programs and captures: 1 for the first seat, as in
 /// a server alone.
-pub(super) fn first_id(seat: SeatId) -> u64 {
+pub fn first_id(seat: SeatId) -> u64 {
     seat.0
         .saturating_sub(FIRST_SEAT)
         .saturating_mul(IDS_APART)

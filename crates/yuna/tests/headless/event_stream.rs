@@ -1,19 +1,18 @@
 //! The event stream against what the compositor describes (ADR-0153), with proptest: the
 //! comparison of descriptions that MCP made before M2.4c, kept as a test's oracle.
 //!
-//! Random sequences of steps run on a manual clock, with two agent seats, each with an output
-//! beside the owner's, and three test clients, two on the first seat and one on the second:
-//! windows opened and closed, some opened and closed within one round; titles and application
+//! Random sequences of steps run on a manual clock, on an agent's seat with an output, and three
+//! test clients of it: windows opened and closed, some opened and closed within one round; titles and application
 //! ids set, long ones past the events' cut of 512 bytes included, in characters of one byte and
-//! of three, and a title set twice in one round; commands of either seat (focus, workspaces shown,
+//! of three, and a title set twice in one round; commands of the seat (focus, workspaces shown,
 //! added, removed and moved to, special workspaces, long names past the cut among them, which an
 //! agent's seat refuses past its bound and a written sequence on the owner's seat applies,
-//! fullscreen, floating, a floating window's size, sensible or not, moves to an output of either
-//! seat, minimising, tiling); outputs added, configured and removed; clients leaving; and rounds
+//! fullscreen, floating, a floating window's size, sensible or not, moves to an output, minimising,
+//! tiling); outputs added, configured and removed; clients leaving; and rounds
 //! and the clock's advances between them.
 //!
 //! After every step, the events taken (`Compositor::take_events`) are folded into a state: each
-//! window with its facts, each output, each workspace, each seat's focus. A window told opened is
+//! window with its facts, each output, each workspace, the seat's focus. A window told opened is
 //! tiled, not fullscreen, not minimised and answering until an event says otherwise
 //! (`yuna_ipc::Event`). The state must equal what `Compositor::windows`,
 //! `Compositor::output_descriptions` and the layout's workspaces describe, field by field: a
@@ -43,7 +42,10 @@ use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestRunner, contextualize_config};
-use yuna::{ClockMode, Compositor, Config, OWNER_SEAT, OutputDescription, OutputMode};
+use yuna::{
+    AGENT_SEAT, ClockMode, Compositor, Config, OWNER_SEAT, OutputDescription, OutputMode,
+    ServedSeat,
+};
 use yuna_ipc::{Caller, Command, Event, MAX_EVENT_TEXT};
 use yuna_motion::Settings;
 use yuna_types::{Direction, OutputId, Rect, SeatId, Tiling, WindowId, WindowShell, WorkspaceId};
@@ -55,9 +57,8 @@ use crate::client::Client;
 const CASES_PER_TEST: u32 = 128;
 /// The longest sequence of steps.
 const MAX_STEPS: usize = 40;
-/// The clients' slots: the first two on the first agent seat, the third on the second.
+/// The clients' slots.
 const SLOTS: usize = 3;
-const SLOT_SEATS: [usize; SLOTS] = [0, 0, 1];
 /// The size of each window's buffer, in pixels.
 const BUFFER: (i32, i32) = (320, 200);
 
@@ -112,8 +113,7 @@ enum Order {
         width: u32,
         height: u32,
     },
-    /// The focused window moved to the output at this index among every seat's, modulo their
-    /// count: another seat's is refused.
+    /// The focused window moved to the output at this index, modulo their count.
     MoveToOutput(usize),
     /// The focused window minimised; [`Order::FocusWindow`] brings it back.
     Minimise,
@@ -180,14 +180,8 @@ enum Step {
         first: Text,
         last: Text,
     },
-    Command {
-        seat: usize,
-        order: Order,
-    },
-    AddOutput {
-        seat: usize,
-        mode: Mode,
-    },
+    Command(Order),
+    AddOutput(Mode),
     ConfigureOutput {
         output: usize,
         mode: Mode,
@@ -279,9 +273,8 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (slot.clone(), window, text(), text()).prop_map(|(slot, window, first, last)| {
             Step::SetTitleTwice { slot, window, first, last }
         }),
-        6 => (0_usize..2, order()).prop_map(|(seat, order)| Step::Command { seat, order }),
-        1 => (0_usize..2, 0_usize..4)
-            .prop_map(|(seat, mode)| Step::AddOutput { seat, mode: Mode(mode) }),
+        6 => order().prop_map(Step::Command),
+        1 => (0_usize..4).prop_map(|mode| Step::AddOutput(Mode(mode))),
         1 => (any::<usize>(), 0_usize..4)
             .prop_map(|(output, mode)| Step::ConfigureOutput { output, mode: Mode(mode) }),
         1 => any::<usize>().prop_map(|output| Step::RemoveOutput { output }),
@@ -684,7 +677,7 @@ impl Folded {
     /// Compares what was told with what `compositor` describes now: the windows, every field
     /// the events tell (not their drawn rectangle nor when their motion ends), their texts within
     /// the cut, their output, workspace and place once no
-    /// arrangement is pending; each seat's focus; the outputs; the workspaces.
+    /// arrangement is pending; the seat's focus; the outputs; the workspaces.
     fn compare(&self, compositor: &Compositor) -> Result<(), String> {
         let windows = compositor.windows();
         let pending = compositor.arrangement_pending();
@@ -728,18 +721,13 @@ impl Folded {
                 ));
             }
         }
-        for seat in compositor.seats() {
-            let described = windows
-                .iter()
-                .find(|window| window.seat == seat && window.focused)
-                .map(|window| window.id.0);
-            let told = self.focus.get(&seat).copied();
-            if described != told {
-                return Err(format!(
-                    "seat {} focuses {described:?}, told {told:?}",
-                    seat.0
-                ));
-            }
+        let described: BTreeMap<SeatId, u64> = windows
+            .iter()
+            .filter(|window| window.focused)
+            .map(|window| (window.seat, window.id.0))
+            .collect();
+        if described != self.focus {
+            return Err(format!("focus {described:?}, told {:?}", self.focus));
         }
         let outputs: BTreeMap<u64, SeatId> = compositor
             .output_descriptions()
@@ -805,11 +793,11 @@ impl Folded {
     }
 }
 
-/// A case: the compositor, its seats, the clients of the slots with their windows open, and
+/// A case: the compositor, its seat, the clients of the slots with their windows open, and
 /// what the events told.
 struct Run {
     compositor: Compositor,
-    seats: [SeatId; 2],
+    seat: SeatId,
     clients: [Option<Client>; SLOTS],
     /// Each slot's windows open, by their index in its client.
     open: [Vec<usize>; SLOTS],
@@ -823,12 +811,11 @@ struct Run {
 }
 
 impl Run {
-    /// A compositor watched from its start: the owner's output, then two agent seats with an
-    /// output each, the first of them the owner's seat when `first` says so.
-    fn new(animations: Animations, first: FirstSeat) -> Run {
-        let mode = Mode(0).output_mode();
+    /// A compositor of `seat`, with an output, watched from its start.
+    fn new(animations: Animations, seat: ServedSeat) -> Run {
         let mut compositor = Compositor::new(Config {
-            outputs: vec![mode],
+            seat,
+            outputs: vec![Mode(0).output_mode()],
             clock: ClockMode::Manual,
             listen: false,
             animations: Settings {
@@ -839,17 +826,9 @@ impl Run {
         })
         .expect("the compositor starts");
         compositor.watch_events();
-        let seats = [0, 1].map(|index| match (index, first) {
-            (0, FirstSeat::Owner) => OWNER_SEAT,
-            _ => compositor.add_seat().expect("an agent seat"),
-        });
-        // The owner's has its output already.
-        for seat in seats.into_iter().filter(|&seat| seat != OWNER_SEAT) {
-            compositor.add_output(seat, mode).expect("an output");
-        }
         Run {
             compositor,
-            seats,
+            seat: seat.id(),
             clients: Default::default(),
             open: Default::default(),
             folded: Folded::default(),
@@ -861,7 +840,7 @@ impl Run {
 
     /// The slot's client, connected now if it has none.
     fn client(&mut self, slot: usize) -> &mut Client {
-        let seat = self.seats[SLOT_SEATS[slot]];
+        let seat = self.seat;
         let compositor = &mut self.compositor;
         self.clients[slot].get_or_insert_with(|| Client::connect_to(compositor, seat))
     }
@@ -910,16 +889,11 @@ impl Run {
         }
     }
 
-    /// The command `order` names for `seat`.
-    fn command(&self, seat: SeatId, order: &Order) -> Option<Command> {
+    /// The command `order` names.
+    fn command(&self, order: &Order) -> Option<Command> {
         Some(match order {
             Order::FocusWindow(index) => {
-                let windows: Vec<_> = self
-                    .compositor
-                    .windows()
-                    .into_iter()
-                    .filter(|window| window.seat == seat)
-                    .collect();
+                let windows = self.compositor.windows();
                 Command::FocusWindow(windows[pick(*index, windows.len())?].id)
             }
             Order::Focus(direction) => Command::Focus(*direction),
@@ -1018,18 +992,16 @@ impl Run {
                     client.set_title(window, &last.render());
                 }
             }
-            Step::Command { seat, order } => {
-                let seat = self.seats[*seat];
-                if let Some(command) = self.command(seat, order)
-                    && let Err(refusal) = self.compositor.command(Caller::on_seat(seat), command)
+            Step::Command(order) => {
+                let caller = Caller::on_seat(self.seat);
+                if let Some(command) = self.command(order)
+                    && let Err(refusal) = self.compositor.command(caller, command)
                 {
                     self.refused.push(format!("{order:?}: {refusal}"));
                 }
             }
-            Step::AddOutput { seat, mode } => {
-                let _ = self
-                    .compositor
-                    .add_output(self.seats[*seat], mode.output_mode());
+            Step::AddOutput(mode) => {
+                let _ = self.compositor.add_output(self.seat, mode.output_mode());
             }
             Step::ConfigureOutput { output, mode } => {
                 let outputs = self.compositor.outputs();
@@ -1123,14 +1095,9 @@ impl Run {
     }
 }
 
-/// Whose the first of a run's two seats is: an agent's, as in the random cases, or the owner's,
-/// for a written sequence that names a workspace past the events' cut, which an agent's seat
-/// refuses: past its bound on a name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FirstSeat {
-    Agent,
-    Owner,
-}
+/// The seat of the random cases. A written sequence that names a workspace past the events' cut
+/// runs on the owner's: an agent's seat refuses it, past its bound on a name.
+const AGENT: ServedSeat = ServedSeat::Agent(AGENT_SEAT);
 
 /// Runs `steps`, checking the events after the start and after each step.
 /// Whether a sequence's commands must all apply: a written one's, which would test nothing
@@ -1143,12 +1110,12 @@ enum Commands {
 
 fn run(
     animations: Animations,
-    first: FirstSeat,
+    seat: ServedSeat,
     steps: &[Step],
     commands: Commands,
     tally: &mut BTreeMap<&'static str, u64>,
 ) -> Result<(), TestCaseError> {
-    let mut run = Run::new(animations, first);
+    let mut run = Run::new(animations, seat);
     let checked = run.check(false);
     if let Err(error) = checked {
         return Err(TestCaseError::fail(format!("at the start: {error}")));
@@ -1192,7 +1159,7 @@ fn run_cases(animations: Animations) {
     let result = runner.run(&prop::collection::vec(step(), 1..=MAX_STEPS), |steps| {
         run(
             animations,
-            FirstSeat::Agent,
+            AGENT,
             &steps,
             Commands::MayBeRefused,
             &mut tally.borrow_mut(),
@@ -1228,7 +1195,7 @@ fn the_event_stream_tells_what_the_compositor_describes_with_animations() {
 /// shown, named no more, removed once emptied and hidden, and moved by their output's removal.
 #[test]
 fn sequences_written_out() {
-    let on_first = |order| Step::Command { seat: 0, order };
+    let command = Step::Command;
     let open = Step::Open {
         slot: 0,
         app_id: None,
@@ -1237,12 +1204,12 @@ fn sequences_written_out() {
     let sequences = [
         // Shown on "one", which loses its name: no arrangement moves it.
         (
-            FirstSeat::Agent,
+            AGENT,
             vec![
-                on_first(Order::FocusWorkspace(0)),
+                command(Order::FocusWorkspace(0)),
                 open.clone(),
                 Step::Advance(20),
-                on_first(Order::RemoveWorkspace(0)),
+                command(Order::RemoveWorkspace(0)),
                 Step::Advance(20),
             ],
         ),
@@ -1250,25 +1217,22 @@ fn sequences_written_out() {
         // workspace loses its name: no arrangement sees the window. On the owner's seat: an
         // agent's seat bounds a workspace's name below the cut.
         (
-            FirstSeat::Owner,
+            ServedSeat::Owner,
             vec![
                 open.clone(),
                 Step::Advance(20),
-                on_first(Order::MoveToWorkspace(2)),
+                command(Order::MoveToWorkspace(2)),
                 Step::Advance(20),
-                on_first(Order::RemoveWorkspace(2)),
+                command(Order::RemoveWorkspace(2)),
                 Step::Advance(20),
             ],
         ),
         // The oracle's shrunk case for a lost mark where a motion ends (`move_to_output`): with
         // animations, the output shown changes at the motion's end, not at the arrangement.
         (
-            FirstSeat::Agent,
+            AGENT,
             vec![
-                Step::AddOutput {
-                    seat: 0,
-                    mode: Mode(0),
-                },
+                Step::AddOutput(Mode(0)),
                 open.clone(),
                 Step::Disconnect { slot: 1 },
                 open.clone(),
@@ -1285,57 +1249,54 @@ fn sequences_written_out() {
                 Step::Advance(30),
             ],
         ),
-        // The owner's output, then each agent seat's, then the first seat's second, the fourth.
+        // Moved to the seat's second output.
         (
-            FirstSeat::Agent,
+            AGENT,
             vec![
                 open.clone(),
-                Step::AddOutput {
-                    seat: 0,
-                    mode: Mode(1),
-                },
+                Step::AddOutput(Mode(1)),
                 Step::Advance(20),
-                on_first(Order::MoveToOutput(3)),
+                command(Order::MoveToOutput(1)),
                 Step::Advance(20),
-                on_first(Order::Floating(true)),
-                on_first(Order::SetFloatingSize {
+                command(Order::Floating(true)),
+                command(Order::SetFloatingSize {
                     width: 480,
                     height: 200,
                 }),
                 Step::Advance(20),
-                on_first(Order::Minimise),
+                command(Order::Minimise),
                 Step::Advance(20),
-                on_first(Order::FocusWindow(0)),
+                command(Order::FocusWindow(0)),
                 Step::Advance(20),
             ],
         ),
         // Fullscreen on "two" in dwindle, which another fullscreen window joins while "two" is
         // not shown: the first leaves fullscreen, hidden behind the second before and after.
         (
-            FirstSeat::Agent,
+            AGENT,
             vec![
-                on_first(Order::FocusWorkspace(1)),
-                on_first(Order::Dwindle(true)),
+                command(Order::FocusWorkspace(1)),
+                command(Order::Dwindle(true)),
                 open.clone(),
-                on_first(Order::Fullscreen(true)),
+                command(Order::Fullscreen(true)),
                 Step::Advance(20),
-                on_first(Order::FocusWorkspace(0)),
+                command(Order::FocusWorkspace(0)),
                 open.clone(),
-                on_first(Order::Fullscreen(true)),
+                command(Order::Fullscreen(true)),
                 Step::Advance(20),
-                on_first(Order::MoveToWorkspace(1)),
+                command(Order::MoveToWorkspace(1)),
                 Step::Advance(20),
             ],
         ),
         // "one" added, then shown, the unnamed workspace beneath hidden with its window, which
         // closes: that workspace goes.
         (
-            FirstSeat::Agent,
+            AGENT,
             vec![
-                on_first(Order::AddWorkspace(0)),
+                command(Order::AddWorkspace(0)),
                 open.clone(),
                 Step::Advance(20),
-                on_first(Order::FocusWorkspace(0)),
+                command(Order::FocusWorkspace(0)),
                 Step::Advance(20),
                 Step::Close { slot: 0, window: 0 },
                 Step::Advance(20),
@@ -1343,56 +1304,53 @@ fn sequences_written_out() {
         ),
         // "two" shown with a window, named no more, then hidden: it goes when its window closes.
         (
-            FirstSeat::Agent,
+            AGENT,
             vec![
-                on_first(Order::FocusWorkspace(1)),
+                command(Order::FocusWorkspace(1)),
                 open.clone(),
                 Step::Advance(20),
-                on_first(Order::RemoveWorkspace(1)),
-                on_first(Order::FocusWorkspace(0)),
+                command(Order::RemoveWorkspace(1)),
+                command(Order::FocusWorkspace(0)),
                 Step::Advance(20),
                 Step::Close { slot: 0, window: 0 },
                 Step::Advance(20),
             ],
         ),
-        // A window moved to the seat's second output, the fourth, and "one" added there; that
+        // A window moved to the seat's second output, and "one" added there; that
         // output removed, both its workspaces move to the first, hidden there.
         (
-            FirstSeat::Agent,
+            AGENT,
             vec![
-                Step::AddOutput {
-                    seat: 0,
-                    mode: Mode(2),
-                },
+                Step::AddOutput(Mode(2)),
                 open.clone(),
                 Step::Advance(20),
-                on_first(Order::MoveToOutput(3)),
-                on_first(Order::AddWorkspace(0)),
+                command(Order::MoveToOutput(1)),
+                command(Order::AddWorkspace(0)),
                 Step::Advance(20),
-                Step::RemoveOutput { output: 3 },
+                Step::RemoveOutput { output: 1 },
                 Step::Advance(20),
             ],
         ),
         // Two windows in dwindle, the second fullscreen, then the first focused: the second
         // leaves fullscreen, a command naming the first alone.
         (
-            FirstSeat::Agent,
+            AGENT,
             vec![
-                on_first(Order::Dwindle(true)),
+                command(Order::Dwindle(true)),
                 open.clone(),
                 open.clone(),
-                on_first(Order::Fullscreen(true)),
+                command(Order::Fullscreen(true)),
                 Step::Advance(20),
-                on_first(Order::FocusWindow(0)),
+                command(Order::FocusWindow(0)),
                 Step::Advance(20),
             ],
         ),
     ];
-    for (first, steps) in sequences {
+    for (seat, steps) in sequences {
         for animations in [Animations::Off, Animations::On] {
             if let Err(error) = run(
                 animations,
-                first,
+                seat,
                 &steps,
                 Commands::MustApply,
                 &mut BTreeMap::new(),
@@ -1464,9 +1422,9 @@ fn described(compositor: &Compositor, window: WindowId) -> yuna::WindowDescripti
 /// build that tells it opened.
 #[test]
 fn a_windows_state_is_told_once_for_each_change_and_build() {
-    let command = |order| Step::Command { seat: 0, order };
+    let command = Step::Command;
     for animations in [Animations::Off, Animations::On] {
-        let mut run = Run::new(animations, FirstSeat::Agent);
+        let mut run = Run::new(animations, AGENT);
         run.check(false).expect("the start");
         let opened = run.steps(&[Step::Open {
             slot: 0,
@@ -1536,7 +1494,7 @@ fn a_windows_state_is_told_once_for_each_change_and_build() {
 /// is told it again, the same id with no name.
 #[test]
 fn a_window_moved_to_another_workspace_is_told_its_id() {
-    let mut run = Run::new(Animations::Off, FirstSeat::Agent);
+    let mut run = Run::new(Animations::Off, AGENT);
     run.check(false).expect("the start");
     let opened = run.steps(&[
         Step::Open {
@@ -1555,7 +1513,7 @@ fn a_window_moved_to_another_workspace_is_told_its_id() {
         "{opened:?}"
     );
 
-    let command = |order| Step::Command { seat: 0, order };
+    let command = Step::Command;
     let moved = run.steps(&[command(Order::MoveToWorkspace(1)), Step::Advance(20)]);
     let output = described(&run.compositor, window)
         .output
@@ -1608,7 +1566,7 @@ fn texts_of_600_bytes_are_cut_alike_in_the_reads_and_the_events() {
     let (title_cut, app_id_cut) = (cut(&title.render()), cut(&app_id.render()));
     assert_eq!((title_cut.len(), app_id_cut.len()), (510, MAX_EVENT_TEXT));
 
-    let mut run = Run::new(Animations::Off, FirstSeat::Owner);
+    let mut run = Run::new(Animations::Off, ServedSeat::Owner);
     run.check(false).expect("the start");
     let opened = run.steps(&[Step::Open {
         slot: 0,
@@ -1631,9 +1589,9 @@ fn texts_of_600_bytes_are_cut_alike_in_the_reads_and_the_events() {
     );
     // A page filtered by its application id finds it by the id it lists, cut, as by the whole.
     for asked in [app_id_cut, app_id.render()] {
-        let (page, _) =
-            run.compositor
-                .windows_page(run.seats[0], None, usize::MAX, Some(&asked), None);
+        let (page, _) = run
+            .compositor
+            .windows_page(run.seat, None, usize::MAX, Some(&asked), None);
         let found: Vec<WindowId> = page.iter().map(|listed| listed.id).collect();
         assert_eq!(found, [window], "{} bytes asked", asked.len());
     }
@@ -1654,13 +1612,7 @@ fn texts_of_600_bytes_are_cut_alike_in_the_reads_and_the_events() {
         "{changed:?}"
     );
 
-    let moved = run.steps(&[
-        Step::Command {
-            seat: 0,
-            order: Order::MoveToWorkspace(2),
-        },
-        Step::Advance(20),
-    ]);
+    let moved = run.steps(&[Step::Command(Order::MoveToWorkspace(2)), Step::Advance(20)]);
     let name_cut = cut(&workspace(2));
     assert_eq!(workspace(2).len(), 600);
     assert_eq!(name_cut.len(), MAX_EVENT_TEXT);
@@ -1692,9 +1644,9 @@ fn texts_of_600_bytes_are_cut_alike_in_the_reads_and_the_events() {
         (sibling_id.render(), vec![sibling]),
         (neither.render(), vec![]),
     ] {
-        let (page, _) =
-            run.compositor
-                .windows_page(run.seats[0], None, usize::MAX, Some(&asked), None);
+        let (page, _) = run
+            .compositor
+            .windows_page(run.seat, None, usize::MAX, Some(&asked), None);
         let found: Vec<WindowId> = page.iter().map(|listed| listed.id).collect();
         assert_eq!(found, wanted, "{} bytes asked", asked.len());
     }
@@ -1755,13 +1707,13 @@ fn workspace_named(compositor: &Compositor, output: OutputId, name: Option<&str>
 /// within one build is not told. A title, a window floated, a rearrangement: no workspace told.
 #[test]
 fn each_change_of_a_workspace_is_told_once() {
-    let command = |order| Step::Command { seat: 0, order };
-    let mut run = Run::new(Animations::Off, FirstSeat::Agent);
+    let command = Step::Command;
+    let mut run = Run::new(Animations::Off, AGENT);
     let started = run.check(false).expect("the start");
     let first_output = run
         .compositor
         .layout()
-        .outputs(run.seats[0])
+        .outputs(run.seat)
         .expect("its outputs")[0];
     let first = workspace_named(&run.compositor, first_output, None);
     assert!(
@@ -1832,14 +1784,11 @@ fn each_change_of_a_workspace_is_told_once() {
         "{unnamed:?}"
     );
 
-    let output_added = run.steps(&[Step::AddOutput {
-        seat: 0,
-        mode: Mode(0),
-    }]);
+    let output_added = run.steps(&[Step::AddOutput(Mode(0))]);
     let second_output = *run
         .compositor
         .layout()
-        .outputs(run.seats[0])
+        .outputs(run.seat)
         .expect("its outputs")
         .last()
         .expect("its second output");
@@ -1853,9 +1802,8 @@ fn each_change_of_a_workspace_is_told_once() {
         )],
         "{output_added:?}"
     );
-    // The fourth output among every seat's: the owner's, each seat's first, then this one.
-    run.steps(&[command(Order::MoveToOutput(3)), Step::Advance(20)]);
-    let output_removed = run.steps(&[Step::RemoveOutput { output: 3 }, Step::Advance(20)]);
+    run.steps(&[command(Order::MoveToOutput(1)), Step::Advance(20)]);
+    let output_removed = run.steps(&[Step::RemoveOutput { output: 1 }, Step::Advance(20)]);
     assert_eq!(
         workspace_events(&output_removed),
         [(

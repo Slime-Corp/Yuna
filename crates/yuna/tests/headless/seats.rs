@@ -1,33 +1,31 @@
-//! Agents' seats
-//! ([ADR-0078](../../../../docs/adr/0078-agents-seats-in-one-yuna-frozen-until-stage-2s-core.md),
-//! [ADR-0095](../../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)): each seat's windows
-//! open on its own outputs, a client sees its own seat's globals alone, its pointer and keyboard reach its own clients alone, a click
-//! focuses, text types through the keymap its client reads, a popup grab and a drag take a
-//! press's serial of the seat's own, and a seat that closes lets go of everything first.
+//! A seat, an agent's
+//! ([ADR-0138](../../../../docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md),
+//! [ADR-0095](../../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)): a client sees
+//! its Yuna's one seat and its outputs, the pointer and the keyboard reach the window they are on
+//! alone, a click focuses, text types through the keymap its client reads, a popup grab and a drag
+//! take a press's serial their own client was given, and a seat that closes lets go of everything
+//! first.
 //!
-//! The compositor has the owner's seat, with its 4K output, and two agents' seats, `agent-2` and
-//! `agent-3`, each with an output of 1920 × 1080 at scale 1.
+//! The compositor serves an agent's seat, `agent-2`, with an output of 1920 × 1080 at scale 1.
 
-use yuna::{BUTTON_LEFT, BUTTON_RIGHT, Compositor, OWNER_SEAT, OutputMode};
+use yuna::{AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, OWNER_SEAT, OutputMode};
 use yuna_types::{OutputId, SeatId, WindowId};
 
 use crate::client::{Client, Parent, Placement};
 use crate::input_client::{InputClient, InputEvent, Shape};
-use crate::{RED, manual_compositor, run_armed_deadlines};
+use crate::{RED, agents_compositor, manual_compositor, run_armed_deadlines};
 
 /// The size of each test window's buffer, which is what the layout shows of it.
 const WINDOW: (i32, i32) = (400, 300);
 
-/// A compositor with the owner's seat and two agents' seats, A and B, each with an output.
-pub(crate) fn two_seats() -> (Compositor, SeatId, SeatId) {
-    let mut compositor = manual_compositor();
+/// A compositor of an agent's seat with an output.
+pub(crate) fn agent_seat() -> (Compositor, SeatId) {
+    let mut compositor = agents_compositor();
     let mode = OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode");
-    let a = compositor.add_seat().expect("a seat");
-    compositor.add_output(a, mode).expect("an output");
-    let b = compositor.add_seat().expect("a seat");
-    compositor.add_output(b, mode).expect("an output");
-    assert_eq!((a, b), (SeatId(2), SeatId(3)));
-    (compositor, a, b)
+    compositor
+        .add_output(AGENT_SEAT, mode)
+        .expect("the seat's output");
+    (compositor, AGENT_SEAT)
 }
 
 /// Opens a window of `input`'s client with a buffer of [`WINDOW`]'s size.
@@ -121,83 +119,60 @@ fn output_names(client: &Client) -> Vec<&str> {
     names
 }
 
-/// ADR-0042: a client is shown its own seat's `wl_seat` and its seat's outputs' `wl_output`s
-/// alone, the owner's clients as agents'; an output added later is announced to its own seat's
-/// clients alone.
+/// A client is shown its Yuna's one seat, the owner's or an agent's, and that seat's outputs; one
+/// added later is announced to every client.
 #[test]
-fn a_client_sees_its_own_seat_and_its_outputs_alone() {
-    let (mut compositor, a, b) = two_seats();
-    let owner = InputClient::connect(&mut compositor, OWNER_SEAT, "seat0");
-    let on_a = InputClient::connect(&mut compositor, a, "agent-2");
-    let on_b = InputClient::connect(&mut compositor, b, "agent-3");
+fn a_client_sees_its_yunas_one_seat_and_its_outputs() {
+    let mut owners = manual_compositor();
+    let owner = InputClient::connect(&mut owners, OWNER_SEAT, "seat0");
     assert_eq!(owner.seat_names(), ["seat0"]);
-    assert_eq!(on_a.seat_names(), ["agent-2"]);
-    assert_eq!(on_b.seat_names(), ["agent-3"]);
-    let mut owners = Client::connect(&mut compositor);
-    let mut as_ = Client::connect_to(&mut compositor, a);
-    let mut bs = Client::connect_to(&mut compositor, b);
-    assert_eq!(output_names(&owners), ["HEADLESS-1"]);
-    assert_eq!(output_names(&as_), ["HEADLESS-2"]);
-    assert_eq!(output_names(&bs), ["HEADLESS-3"]);
+    assert_eq!(output_names(&Client::connect(&mut owners)), ["HEADLESS-1"]);
 
+    let (mut compositor, a) = agent_seat();
+    let on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    assert_eq!(on_a.seat_names(), ["agent-2"]);
+    let mut clients = [(); 2].map(|()| Client::connect_to(&mut compositor, a));
     let mode = OutputMode::new(1280, 720, 60.0, 1.0).expect("a mode");
-    compositor.add_output(b, mode).expect("an output");
-    for client in [&mut owners, &mut as_, &mut bs] {
-        client.roundtrip(&mut compositor);
-        client.roundtrip(&mut compositor);
+    for client in &clients {
+        assert_eq!(output_names(client), ["HEADLESS-1"]);
     }
-    assert_eq!(output_names(&owners), ["HEADLESS-1"]);
-    assert_eq!(output_names(&as_), ["HEADLESS-2"]);
-    assert_eq!(output_names(&bs), ["HEADLESS-3", "HEADLESS-4"]);
+    compositor.add_output(a, mode).expect("an output");
+    for client in &mut clients {
+        client.roundtrip(&mut compositor);
+        client.roundtrip(&mut compositor);
+        assert_eq!(output_names(client), ["HEADLESS-1", "HEADLESS-2"]);
+    }
 }
 
-/// The test ADR-0015 and ADR-0078 ask for: an agent's input never reaches another seat. Seat A's
-/// pointer, buttons, wheel and keys reach A's client alone: not B's, not the owner's, and not a
-/// client of B that bound A's `wl_seat`, a spy the filter of ADR-0042 would never show it, made
-/// here to check the layer below: every focus is on a seat's own clients. B's input
-/// reaches B's client alone, the window of that client of B included, which bound no pointer
-/// of B: it gets nothing. Input to the owner's seat, or to another seat's output, is refused.
+/// The pointer, its buttons and its wheel reach the client of the window under it alone, and the
+/// keys that of the window focused: another client of the seat, its window drawn beside, gets
+/// nothing. Input to a seat this Yuna does not serve, the owner's here, is refused, as on an
+/// output it has not or off every output; and in the owner's Yuna, input by a command is refused to
+/// the owner's seat.
 #[test]
-fn an_agents_input_reaches_its_own_seats_clients_alone() {
-    let (mut compositor, a, b) = two_seats();
+fn input_reaches_the_client_of_its_window_alone() {
+    let (mut compositor, a) = agent_seat();
+    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
     let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut on_b = InputClient::connect(&mut compositor, b, "agent-3");
-    let mut spy = InputClient::connect_spy(&mut compositor, b, "agent-2");
-    let mut owner = InputClient::connect(&mut compositor, OWNER_SEAT, "seat0");
-    assert_eq!(on_a.seat_names(), ["agent-2"]);
-    assert_eq!(spy.seat_names(), ["seat0", "agent-2", "agent-3"]);
+    open(&mut other, &mut compositor);
     open(&mut on_a, &mut compositor);
-    open(&mut on_b, &mut compositor);
-    open(&mut spy, &mut compositor);
-    open(&mut owner, &mut compositor);
     settle(&mut compositor);
-    roundtrip_all(
-        &mut compositor,
-        &mut [&mut on_a, &mut on_b, &mut spy, &mut owner],
-    );
-    let window_a = windows_of(&compositor, a)[0];
-    let [window_b, window_spy] = windows_of(&compositor, b)[..] else {
-        panic!("two windows on seat B");
+    roundtrip_all(&mut compositor, &mut [&mut on_a, &mut other]);
+    let [other_window, window_a] = windows_of(&compositor, a)[..] else {
+        panic!("two windows");
     };
-    // Each seat's keyboard went to its own client's window; the spy's keyboard is A's, whose
-    // focus is on A's window: it got no enter.
     assert!(
         on_a.take_events()
             .iter()
             .any(|event| matches!(event, InputEvent::KeyboardEnter { .. }))
     );
-    assert_eq!(input_events(&spy.take_events()), Vec::<&InputEvent>::new());
-    on_b.take_events();
-    owner.take_events();
+    other.take_events();
 
     click(&mut compositor, a, window_a, BUTTON_LEFT);
     compositor.pointer_scroll(a, 0.0, 1.0).expect("a scroll");
     compositor.tap_keys(a, "x").expect("a tap");
     compositor.type_text(a, "é").expect("text typed");
-    roundtrip_all(
-        &mut compositor,
-        &mut [&mut on_a, &mut on_b, &mut spy, &mut owner],
-    );
+    roundtrip_all(&mut compositor, &mut [&mut on_a, &mut other]);
     let events_a = on_a.take_events();
     let presses = events_a
         .iter()
@@ -215,42 +190,26 @@ fn an_agents_input_reaches_its_own_seats_clients_alone() {
             .any(|event| matches!(event, InputEvent::Value120 { steps: 120, .. }))
     );
     assert_eq!(on_a.state.typed, "xé");
-    for (name, client) in [
-        ("B", &mut on_b),
-        ("the spy", &mut spy),
-        ("the owner", &mut owner),
-    ] {
-        let events = client.take_events();
-        assert_eq!(input_events(&events), Vec::<&InputEvent>::new(), "{name}");
-        assert_eq!(client.state.typed, "", "{name}");
-    }
+    let events = other.take_events();
+    assert_eq!(input_events(&events), Vec::<&InputEvent>::new());
+    assert_eq!(other.state.typed, "");
 
-    // B's input: a click on its own client's window, then, its keyboard moved there, a key; then
-    // a click on the spy's window, whose client has no pointer of B.
-    click(&mut compositor, b, window_b, BUTTON_LEFT);
+    // The other's turn: a click on its window, then, the keyboard moved there, a key.
+    click(&mut compositor, a, other_window, BUTTON_LEFT);
     settle(&mut compositor);
-    compositor.tap_keys(b, "y").expect("a tap");
-    click(&mut compositor, b, window_spy, BUTTON_LEFT);
-    roundtrip_all(
-        &mut compositor,
-        &mut [&mut on_a, &mut on_b, &mut spy, &mut owner],
-    );
-    assert_eq!(on_b.state.typed, "y");
-    for (name, client) in [
-        ("A", &mut on_a),
-        ("the spy", &mut spy),
-        ("the owner", &mut owner),
-    ] {
-        let events = client.take_events();
-        assert_eq!(input_events(&events), Vec::<&InputEvent>::new(), "{name}");
-    }
+    on_a.roundtrip(&mut compositor);
+    on_a.take_events();
+    compositor.tap_keys(a, "y").expect("a tap");
+    roundtrip_all(&mut compositor, &mut [&mut on_a, &mut other]);
+    assert_eq!(other.state.typed, "y");
+    let events = on_a.take_events();
+    assert_eq!(input_events(&events), Vec::<&InputEvent>::new());
     assert_eq!(on_a.state.typed, "xé");
 
-    // Input to the owner's seat, or onto another seat's output, is refused.
     assert!(compositor.pointer_move(OWNER_SEAT, None, 1.0, 1.0).is_err());
     assert!(compositor.tap_keys(OWNER_SEAT, "a").is_err());
-    let (output_b, x, y) = inside(&compositor, window_b);
-    assert!(compositor.pointer_move(a, Some(output_b), x, y).is_err());
+    let unknown = Some(OutputId(99));
+    assert!(compositor.pointer_move(a, unknown, 1.0, 1.0).is_err());
     assert!(compositor.pointer_move(a, None, 1920.0, 0.0).is_err());
     assert!(compositor.pointer_move(a, None, f64::NAN, 0.0).is_err());
     compositor
@@ -259,13 +218,17 @@ fn an_agents_input_reaches_its_own_seats_clients_alone() {
     compositor
         .check_popups_and_keyboard()
         .expect("the popups and the keyboards are sound");
+
+    let mut owners = manual_compositor();
+    assert!(owners.pointer_move(OWNER_SEAT, None, 1.0, 1.0).is_err());
+    assert!(owners.tap_keys(OWNER_SEAT, "a").is_err());
 }
 
 /// A press focuses the window under it; the seat's keyboard follows at the next refresh, and a
 /// key then reaches that window. The window under the pointer is told in the result.
 #[test]
 fn a_press_focuses_its_window_and_the_keyboard_follows_at_the_refresh() {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut first = InputClient::connect(&mut compositor, a, "agent-2");
     let mut second = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut first, &mut compositor);
@@ -310,7 +273,7 @@ fn a_press_focuses_its_window_and_the_keyboard_follows_at_the_refresh() {
 /// text are refused.
 #[test]
 fn text_types_through_the_keymaps_the_client_reads() {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut client = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
@@ -381,7 +344,7 @@ fn text_types_through_the_keymaps_the_client_reads() {
 /// `enter` serial is what the pointer reports; a serial of no `enter` is ignored.
 #[test]
 fn the_wheel_scrolls_and_the_cursor_is_the_one_its_client_asked() {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut client = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
@@ -426,16 +389,15 @@ fn the_wheel_scrolls_and_the_cursor_is_the_one_its_client_asked() {
 }
 
 /// A menu opened on a right press takes its grab with the press's serial; a click outside the
-/// client's surfaces dismisses it. A client of another seat that names A's seat and A's serial
-/// is refused its grab, its popup dismissed: that serial went to no window of its own, and it
-/// names a seat not its client's, two checks that each refuse it.
+/// client's surfaces dismisses it. Another client that names that serial is refused its grab, its
+/// popup dismissed: the serial went to no window of its own.
 #[test]
-fn a_popup_grab_takes_a_press_serial_of_the_seat_of_its_client() {
-    let (mut compositor, a, b) = two_seats();
+fn a_popup_grab_takes_a_press_serial_its_client_was_given() {
+    let (mut compositor, a) = agent_seat();
     let mut client = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut spy = InputClient::connect_spy(&mut compositor, b, "agent-2");
+    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
     let window = open(&mut client, &mut compositor);
-    let spy_window = open(&mut spy, &mut compositor);
+    let other_window = open(&mut other, &mut compositor);
     settle(&mut compositor);
     let window_a = windows_of(&compositor, a)[0];
     client.roundtrip(&mut compositor);
@@ -478,15 +440,18 @@ fn a_popup_grab_takes_a_press_serial_of_the_seat_of_its_client() {
         .pointer_button(a, BUTTON_RIGHT, false)
         .expect("a release");
 
-    // The spy names A's seat and the serial A's client got.
-    let seat_a_of_spy = spy.wl_seat("agent-2");
-    let stolen = spy
+    // The other client names the serial this one got.
+    let seat_of_other = other.wl_seat("agent-2");
+    let stolen = other
         .client
-        .create_popup(Parent::Window(spy_window), placement);
-    spy.client.grab_popup_on(stolen, &seat_a_of_spy, serial);
-    spy.client.commit_popup(stolen);
-    spy.roundtrip(&mut compositor);
-    assert!(spy.client.popup(stolen).done, "the spy's grab is refused");
+        .create_popup(Parent::Window(other_window), placement);
+    other.client.grab_popup_on(stolen, &seat_of_other, serial);
+    other.client.commit_popup(stolen);
+    other.roundtrip(&mut compositor);
+    assert!(
+        other.client.popup(stolen).done,
+        "the other client's grab is refused"
+    );
     assert!(!client.client.popup(menu).done);
 
     // A click outside the client's surfaces ends the grab.
@@ -510,27 +475,27 @@ fn a_popup_grab_takes_a_press_serial_of_the_seat_of_its_client() {
 }
 
 /// A drag started with a press's serial carries its offer to the seat's windows it crosses, and
-/// drops where the button is released, the target having accepted it. A client of another seat
-/// that starts a drag on A's seat with A's serial has its source cancelled, and A's pointer
-/// stays its own.
+/// drops where the button is released, the target having accepted it. A client that asks for
+/// a drag with a serial another was given starts none.
 #[test]
-fn a_drag_crosses_its_seats_windows_and_never_starts_from_another_seat() {
-    let (mut compositor, a, b) = two_seats();
+fn a_drag_crosses_its_seats_windows_and_never_starts_from_anothers_press() {
+    let (mut compositor, a) = agent_seat();
     let mut source = InputClient::connect(&mut compositor, a, "agent-2");
     let mut target = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut spy = InputClient::connect_spy(&mut compositor, b, "agent-2");
+    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
     let source_window = open(&mut source, &mut compositor);
     open(&mut target, &mut compositor);
-    let spy_window = open(&mut spy, &mut compositor);
+    let other_window = open(&mut other, &mut compositor);
     settle(&mut compositor);
-    let [window_1, window_2] = windows_of(&compositor, a)[..] else {
-        panic!("two windows");
+    let [window_1, window_2, _] = windows_of(&compositor, a)[..] else {
+        panic!("three windows");
     };
-    roundtrip_all(&mut compositor, &mut [&mut source, &mut target, &mut spy]);
+    roundtrip_all(&mut compositor, &mut [&mut source, &mut target, &mut other]);
     source.take_events();
     target.take_events();
 
-    // The spy first: A's pointer pressed on A's window, the spy starts a drag with its serial.
+    // The other client first: the pointer pressed on the source's window, it starts a drag with
+    // that press's serial.
     let (output, x, y) = inside(&compositor, window_1);
     compositor
         .pointer_move(a, Some(output), x, y)
@@ -551,13 +516,9 @@ fn a_drag_crosses_its_seats_windows_and_never_starts_from_another_seat() {
             _ => None,
         })
         .expect("the press");
-    let spy_surface = spy.client.window(spy_window).surface.clone();
-    let stolen = spy.start_drag(&spy_surface, serial);
-    spy.roundtrip(&mut compositor);
-    assert!(
-        spy.state.sources[stolen].cancelled,
-        "the spy's drag is refused"
-    );
+    let other_surface = other.client.window(other_window).surface.clone();
+    let stolen = other.start_drag(&other_surface, serial);
+    other.roundtrip(&mut compositor);
     let (output_2, x_2, y_2) = inside(&compositor, window_2);
     compositor
         .pointer_move(a, Some(output_2), x_2, y_2)
@@ -568,11 +529,13 @@ fn a_drag_crosses_its_seats_windows_and_never_starts_from_another_seat() {
             .take_events()
             .iter()
             .any(|event| matches!(event, InputEvent::DragEnter { .. })),
-        "no drag crosses A's windows"
+        "no drag crosses the windows"
     );
     compositor
         .pointer_button(a, BUTTON_LEFT, false)
         .expect("a release");
+    other.roundtrip(&mut compositor);
+    assert!(!other.state.sources[stolen].drop_performed);
 
     // Now the source's own drag.
     compositor
@@ -621,16 +584,13 @@ fn a_drag_crosses_its_seats_windows_and_never_starts_from_another_seat() {
     assert!(told.drop_performed && !told.cancelled, "{told:?}");
 }
 
-/// Closing a seat releases the keys and buttons it holds, and its focus leaves, before its
-/// clients are ended; then its windows, its outputs and its `wl_seat` are gone, the other
-/// seats untouched, and a new seat takes a new id.
+/// Closing the seat releases the keys and buttons it holds, and its focus leaves, before its
+/// clients are ended; then its windows and its outputs are gone, and no client connects any more.
 #[test]
 fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
-    let (mut compositor, a, b) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut on_b = InputClient::connect(&mut compositor, b, "agent-3");
     open(&mut on_a, &mut compositor);
-    open(&mut on_b, &mut compositor);
     settle(&mut compositor);
     let window_a = windows_of(&compositor, a)[0];
     let (output, x, y) = inside(&compositor, window_a);
@@ -641,9 +601,8 @@ fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
         .pointer_button(a, BUTTON_LEFT, true)
         .expect("a press");
     compositor.key(a, "Shift_L", true).expect("a press");
-    roundtrip_all(&mut compositor, &mut [&mut on_a, &mut on_b]);
+    on_a.roundtrip(&mut compositor);
     on_a.take_events();
-    on_b.take_events();
 
     let pids = compositor.remove_seat(a).expect("the seat closes");
     assert_eq!(
@@ -668,22 +627,21 @@ fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
         "{events:?}"
     );
 
-    assert_eq!(compositor.seats().collect::<Vec<_>>(), [OWNER_SEAT, b]);
     assert_eq!(windows_of(&compositor, a), Vec::new());
-    assert_eq!(windows_of(&compositor, b).len(), 1);
-    assert!(compositor.outputs().iter().all(|&id| id != output));
+    assert_eq!(compositor.outputs(), Vec::new());
     assert!(compositor.remove_seat(a).is_err(), "closed already");
-    assert!(compositor.remove_seat(OWNER_SEAT).is_err());
-    let late = InputClient::connect(&mut compositor, b, "agent-3");
-    assert_eq!(late.seat_names(), ["agent-3"]);
-    assert_eq!(compositor.add_seat().expect("a seat"), SeatId(4));
-    on_b.roundtrip(&mut compositor);
+    assert!(compositor.connect_client_to(a).is_err(), "no seat");
+    assert!(compositor.tap_keys(a, "x").is_err(), "no seat");
+    settle(&mut compositor);
+    crate::assert_rests(&mut compositor);
     compositor
         .check_windows()
         .expect("the shell agrees with the layout");
     compositor
         .check_popups_and_keyboard()
         .expect("the popups and the keyboards are sound");
+    let mut owners = manual_compositor();
+    assert!(owners.remove_seat(OWNER_SEAT).is_err(), "never closed");
 }
 
 /// The serial of the last keyboard `enter` among `events`.
@@ -698,119 +656,50 @@ fn last_enter(events: &[InputEvent]) -> u32 {
         .expect("a keyboard enter")
 }
 
-/// Activation and the clipboard keep to their seat: a token asked with A's seat and A's serial
-/// activates a window of A; asked by a client of B naming A's seat and serial, or carried over to
-/// B, it is not valid there and only marks B's window urgent. No agent's client sees
-/// `ext-data-control-v1`, which reaches any seat's selections; the owner's clients do.
+/// A token asked with a serial its client was given activates a window; one that another client
+/// asks with that serial, for a window without the keyboard, is not valid and only marks the
+/// window urgent. The clients of an agent's seat see `ext-data-control-v1`, as the owner's do.
 #[test]
-fn activation_and_the_clipboard_keep_to_their_seat() {
-    let (mut compositor, a, b) = two_seats();
+fn a_token_is_valid_for_the_client_its_serial_was_given_to() {
+    let (mut compositor, a) = agent_seat();
+    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
     let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut spy = InputClient::connect_spy(&mut compositor, b, "agent-2");
-    let owner = InputClient::connect(&mut compositor, OWNER_SEAT, "seat0");
+    let other_first = open(&mut other, &mut compositor);
+    let other_second = open(&mut other, &mut compositor);
     let first = open(&mut on_a, &mut compositor);
     let second = open(&mut on_a, &mut compositor);
-    let spy_first = open(&mut spy, &mut compositor);
-    let spy_second = open(&mut spy, &mut compositor);
     settle(&mut compositor);
-    roundtrip_all(&mut compositor, &mut [&mut on_a, &mut spy]);
-    let [window_1, _] = windows_of(&compositor, a)[..] else {
-        panic!("two windows on A");
-    };
-    let [spy_window_1, _] = windows_of(&compositor, b)[..] else {
-        panic!("two windows on B");
+    roundtrip_all(&mut compositor, &mut [&mut on_a, &mut other]);
+    let [other_window, _, window_1, _] = windows_of(&compositor, a)[..] else {
+        panic!("four windows");
     };
     let serial = last_enter(&on_a.take_events());
-    let seat_a = on_a.wl_seat("agent-2");
+    let seat = on_a.wl_seat("agent-2");
     let valid = on_a
         .client
-        .request_token_on(&mut compositor, &seat_a, serial, second);
+        .request_token_on(&mut compositor, &seat, serial, second);
     on_a.client.activate(&valid, first);
     on_a.roundtrip(&mut compositor);
     settle(&mut compositor);
     assert_eq!(compositor.keyboard_window(a), Some(window_1));
     assert!(!compositor.is_urgent(window_1));
 
-    // The spy names A's seat and A's serial, for its own window: not valid on B.
-    let seat_a_of_spy = spy.wl_seat("agent-2");
-    let stolen = spy
-        .client
-        .request_token_on(&mut compositor, &seat_a_of_spy, serial, spy_second);
-    spy.client.activate(&stolen, spy_first);
-    spy.roundtrip(&mut compositor);
-    settle(&mut compositor);
-    assert!(compositor.is_urgent(spy_window_1));
-    // A valid token of A, carried over to B, is not valid there either.
     roundtrip_all(&mut compositor, &mut [&mut on_a]);
     let serial = last_enter(&on_a.take_events());
-    let carried = on_a
+    let seat = other.wl_seat("agent-2");
+    let stolen = other
         .client
-        .request_token_on(&mut compositor, &seat_a, serial, first);
-    spy.client.activate(&carried, spy_first);
-    spy.roundtrip(&mut compositor);
+        .request_token_on(&mut compositor, &seat, serial, other_second);
+    other.client.activate(&stolen, other_first);
+    other.roundtrip(&mut compositor);
     settle(&mut compositor);
-    let focused_b = compositor
-        .windows()
-        .into_iter()
-        .find(|window| window.seat == b && window.focused)
-        .map(|window| window.id);
-    assert_ne!(focused_b, Some(spy_window_1));
+    assert!(compositor.is_urgent(other_window));
+    assert_eq!(compositor.keyboard_window(a), Some(window_1));
 
+    let owner = InputClient::connect(&mut manual_compositor(), OWNER_SEAT, "seat0");
     let data_control = "ext_data_control_manager_v1".to_owned();
     assert!(on_a.state.globals.contains(&data_control));
     assert!(owner.state.globals.contains(&data_control));
-}
-
-/// A closed seat's `wl_seat` global stays, disabled, for [`yuna::RETIRED_GLOBAL_LIFETIME`] of
-/// Yuna's clock, then is destroyed, as a removed output's is.
-#[test]
-fn a_closed_seats_global_is_destroyed_after_its_lifetime_on_yunas_clock() {
-    let (mut compositor, a, _) = two_seats();
-    let mut spy = Client::connect_seeing_every_seat(&mut compositor, OWNER_SEAT);
-    spy.state.removed_globals.clear();
-    compositor.remove_seat(a).expect("the seat closes");
-    spy.roundtrip(&mut compositor);
-    // The seat's `wl_seat` and its output's `wl_output`; the seat's is bound as a seat.
-    assert_eq!(spy.state.removed_globals.len(), 2);
-    let names = spy.state.removed_globals.clone();
-    let lifetime = yuna::RETIRED_GLOBAL_LIFETIME;
-
-    compositor
-        .advance(lifetime - std::time::Duration::from_millis(1))
-        .expect("the manual clock moves");
-    let seat = spy
-        .state
-        .announced_globals
-        .iter()
-        .find(|(name, interface)| names.contains(name) && interface == "wl_seat")
-        .map(|(name, _)| *name)
-        .expect("the removed seat's global");
-    spy.bind_seat(seat);
-    spy.roundtrip(&mut compositor);
-
-    compositor
-        .advance(std::time::Duration::from_millis(1))
-        .expect("the manual clock moves");
-    spy.bind_seat(seat);
-    assert!(
-        spy.try_roundtrip(&mut compositor).is_err(),
-        "the global was destroyed: binding it is a protocol error"
-    );
-}
-
-/// Each seat's commits are counted apart: what a seat's waiting accessibility call walks its
-/// trees again for, never another seat's drawing.
-#[test]
-fn each_seats_commits_are_counted_apart() {
-    let (mut compositor, a, b) = two_seats();
-    let before = (compositor.seat_commits(a), compositor.seat_commits(b));
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
-    open(&mut on_a, &mut compositor);
-    settle(&mut compositor);
-    let after = (compositor.seat_commits(a), compositor.seat_commits(b));
-    assert!(after.0 > before.0, "{before:?} -> {after:?}");
-    assert_eq!(after.1, before.1, "seat B counted seat A's commits");
-    assert!(compositor.counters().commits >= after.0);
 }
 
 /// Text the seat's keymap cannot type goes through injected keymaps, 64 characters each, the
@@ -819,7 +708,7 @@ fn each_seats_commits_are_counted_apart() {
 /// and the text arrives whole and in order.
 #[test]
 fn a_long_injected_run_types_whole_through_keymaps_of_64() {
-    let (mut compositor, a, _) = two_seats();
+    let (mut compositor, a) = agent_seat();
     let mut client = InputClient::connect(&mut compositor, a, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);

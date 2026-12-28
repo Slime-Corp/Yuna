@@ -30,6 +30,7 @@
 #[path = "common/timing.rs"]
 mod timing;
 
+use std::io::Write;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -41,11 +42,17 @@ use wayland_client::protocol::{
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use yuna::mcp::Server;
-use yuna::{ClockMode, Compositor, Config, MAX_WINDOWS_PER_CLIENT, OutputMode};
+use yuna::{AGENT_SEAT, ClockMode, Compositor, Config, MAX_WINDOWS_PER_CLIENT, ServedSeat};
 use yuna_types::SeatId;
 
 /// The window counts measured.
 const COUNTS: [usize; 3] = [100, 1_000, 2_000];
+/// The request that makes the seat and its output, a line.
+const CREATE_SEAT: &str = concat!(
+    r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"seat","arguments":"#,
+    r#"{"action":"create","width":1920,"height":1080,"rate":60,"scale":1}}}"#,
+    "\n"
+);
 /// Each window's buffer's side, in pixels.
 const SIDE: i32 = 64;
 
@@ -73,15 +80,14 @@ fn main() -> std::process::ExitCode {
 fn measure(count: usize, rounds: usize) -> Result<(), String> {
     let failed = |what: &str, error: &dyn std::fmt::Display| format!("{what}: {error}");
     let compositor = Compositor::new(Config {
+        seat: ServedSeat::Agent(AGENT_SEAT),
         outputs: Vec::new(),
         clock: ClockMode::Manual,
         listen: false,
-        announce_owner_seat: false,
         ..Config::default()
     })
     .map_err(|e| failed("the compositor", &e))?;
-    // The server reads nothing here: its input and output only need to exist.
-    let (input, _requests) = UnixStream::pair().map_err(|e| failed("a socket pair", &e))?;
+    let (input, mut requests) = UnixStream::pair().map_err(|e| failed("a socket pair", &e))?;
     let (output, _replies) = UnixStream::pair().map_err(|e| failed("a socket pair", &e))?;
     let mut server = Server::new(
         compositor,
@@ -90,15 +96,17 @@ fn measure(count: usize, rounds: usize) -> Result<(), String> {
         None,
     )
     .map_err(|e| failed("the server", &e))?;
-    let seat = server
-        .compositor()
-        .add_seat()
-        .map_err(|e| failed("a seat", &e))?;
-    let mode = OutputMode::new(1920, 1080, 60.0, 1.0).map_err(|e| failed("a mode", &e))?;
+    // The seat has a log once its agent made it. No other request comes, and the reply is not read.
+    requests
+        .write_all(CREATE_SEAT.as_bytes())
+        .map_err(|e| failed("the request", &e))?;
     server
-        .compositor()
-        .add_output(seat, mode)
-        .map_err(|e| failed("an output", &e))?;
+        .dispatch(Some(Duration::ZERO))
+        .map_err(|e| failed("a round", &e))?;
+    if server.compositor().outputs().len() != 1 {
+        return Err("`seat create` made no output".to_owned());
+    }
+    let seat = AGENT_SEAT;
     let mut clients = Vec::new();
     let mut opened = 0;
     while opened < count {

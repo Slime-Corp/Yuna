@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use yuna::mcp::Server;
 use yuna::{
-    BUTTON_LEFT, CaptureSize, CaptureTarget, ClockMode, Compositor, Config, OWNER_SEAT, OutputMode,
+    AGENT_SEAT, BUTTON_LEFT, CaptureSize, CaptureTarget, ClockMode, Compositor, Config, OWNER_SEAT,
+    OutputMode,
 };
 use yuna_ipc::{Caller, Command};
 use yuna_motion::{Change, Drawn, Motion, Settings, SpringParams};
@@ -65,14 +66,11 @@ fn compositor_with(settings: Settings) -> Compositor {
 /// with one 1920 × 1080 output, for input and captures.
 fn agent_compositor() -> (Compositor, SeatId, OutputId) {
     let mut compositor = Compositor::new(Config {
-        outputs: Vec::new(),
-        clock: ClockMode::Manual,
-        listen: false,
         animations: animations(),
-        ..crate::checked()
+        ..crate::of_an_agents_seat()
     })
     .expect("the compositor starts");
-    let seat = compositor.add_seat().expect("a seat");
+    let seat = AGENT_SEAT;
     let output = compositor.add_output(seat, full_hd()).expect("an output");
     (compositor, seat, output)
 }
@@ -140,10 +138,11 @@ pub(crate) fn open_full_width_columns(
         .iter()
         .map(|&colour| open(compositor, client, colour))
         .collect();
+    let caller = Caller::on_seat(compositor.seat().id());
     for &window in &windows {
         compositor
             .command(
-                owner(),
+                caller,
                 Command::SetFullWidth {
                     window: Some(window_id(window)),
                     on: true,
@@ -1113,12 +1112,8 @@ struct AnimatedMcp {
 impl AnimatedMcp {
     fn new() -> AnimatedMcp {
         let compositor = Compositor::new(Config {
-            outputs: Vec::new(),
-            clock: ClockMode::Manual,
-            listen: false,
-            announce_owner_seat: false,
             animations: animations(),
-            ..crate::checked()
+            ..crate::of_an_agents_seat()
         })
         .expect("the compositor starts");
         let (input, requests) = UnixStream::pair().expect("a socket pair");
@@ -1716,15 +1711,12 @@ fn a_window_closed_and_one_opened_mid_scroll_end_at_the_arrangement() {
     assert_rests(&mut compositor);
 }
 
-/// Runs the deadlines armed up to a period from now, `owner` and `agent` reading after each: at
-/// least one refresh of each output.
-fn run_a_period(compositor: &mut Compositor, owner: &mut Client, mut agent: Option<&mut Client>) {
+/// Runs the deadlines armed up to a period from now, `client` reading after each: at least one
+/// refresh of each output.
+fn run_a_period(compositor: &mut Compositor, client: &mut Client) {
     let until = compositor.now() + crate::PERIOD;
     while let Some(at) = compositor.next_deadline().filter(|&at| at <= until) {
-        advance_to(compositor, owner, at);
-        if let Some(agent) = agent.as_deref_mut() {
-            agent.roundtrip(compositor);
-        }
+        advance_to(compositor, client, at);
     }
 }
 
@@ -1733,14 +1725,12 @@ fn shows_the_arrangement(compositor: &Compositor, output: OutputId) -> bool {
     as_drawn(compositor.drawn(output)) == arrangement(compositor, output)
 }
 
-/// The owner scrolls three full-width columns; six boundaries in, the focus moved left, an agent's
-/// new seat gets an output. The owner's scroll goes on: at its output's next refresh, its frame
-/// is not the arrangement yet, and its motion then runs to it. A new output starts at rest, and
-/// makes nothing else instant
-/// ([ADR-0015](../../../../docs/adr/0015-agents-workspaces.md),
-/// [ADR-0052](../../../../docs/adr/0052-motion-in-a-pure-crate.md)).
+/// Three full-width columns scroll; six boundaries in, the focus moved left, the seat gets another
+/// output. The scroll goes on: at its output's next refresh, its frame is not the arrangement yet,
+/// and its motion then runs to it. A new output starts at rest, and makes nothing else instant
+/// ([ADR-0052](../../../../docs/adr/0052-motion-in-a-pure-crate.md)).
 #[test]
-fn an_agents_new_output_does_not_snap_the_owners_motion() {
+fn a_new_output_does_not_snap_the_others_motion() {
     let mut compositor = compositor_with(animations());
     let mut client = Client::connect(&mut compositor);
     open_full_width_columns(&mut compositor, &mut client, &[RED, GREEN, BLUE]);
@@ -1751,100 +1741,46 @@ fn an_agents_new_output_does_not_snap_the_owners_motion() {
         let at = compositor.next_deadline().expect("the scroll runs");
         advance_to(&mut compositor, &mut client, at);
     }
-    let seat = compositor.add_seat().expect("a seat");
-    compositor.add_output(seat, full_hd()).expect("an output");
-    run_a_period(&mut compositor, &mut client, None);
+    compositor
+        .add_output(OWNER_SEAT, full_hd())
+        .expect("an output");
+    run_a_period(&mut compositor, &mut client);
     assert!(
         !shows_the_arrangement(&compositor, OUTPUT),
-        "the owner's scroll jumped to its end when an agent added an output"
+        "the scroll jumped to its end when an output was added"
     );
     settle(&mut compositor, |compositor| client.roundtrip(compositor));
     assert!(shows_the_arrangement(&compositor, OUTPUT));
     assert_rests(&mut compositor);
 }
 
-/// The owner scrolls, and so does an agent on the first of its two outputs; six boundaries in,
-/// the agent removes its second output. That is instant for the agent's seat alone: at the next
-/// refreshes, the agent's first output shows its arrangement, while the owner's scroll goes on,
-/// then runs to its end.
+/// The first of a seat's two outputs scrolls; six boundaries in, the second is removed. That is
+/// instant for the seat: at the next refresh, the first output shows its arrangement.
 #[test]
-fn an_agents_output_removed_ends_its_own_seats_motion_alone() {
-    let mut compositor = compositor_with(animations());
-    let mut owner = Client::connect(&mut compositor);
-    open_full_width_columns(&mut compositor, &mut owner, &[RED, GREEN, BLUE]);
-    let seat = compositor.add_seat().expect("a seat");
-    let first = compositor.add_output(seat, full_hd()).expect("an output");
-    let mut agent = Client::connect_to(&mut compositor, seat);
-    for colour in [RED, GREEN, BLUE] {
-        open(&mut compositor, &mut agent, colour);
-    }
+fn an_output_removed_ends_its_seats_motion() {
+    let (mut compositor, seat, first) = agent_compositor();
+    let mut client = Client::connect_to(&mut compositor, seat);
+    open_full_width_columns(&mut compositor, &mut client, &[RED, GREEN, BLUE]);
     let second = compositor.add_output(seat, full_hd()).expect("an output");
-    settle(&mut compositor, |compositor| {
-        owner.roundtrip(compositor);
-        agent.roundtrip(compositor);
-    });
-    // The owner's windows are 1 to 3, the agent's 4 to 6, its last focused.
+    settle(&mut compositor, |compositor| client.roundtrip(compositor));
     compositor
-        .command(Caller::on_seat(OWNER_SEAT), Command::Focus(Direction::Left))
-        .expect("both seats' focus moves");
-    compositor
-        .command(Caller::on_seat(seat), Command::FocusWindow(WindowId(4)))
-        .expect("both seats' focus moves");
+        .command(Caller::on_seat(seat), Command::Focus(Direction::Left))
+        .expect("the focus moves left");
     for _ in 0..6 {
-        let at = compositor.next_deadline().expect("the scrolls run");
-        advance_to(&mut compositor, &mut owner, at);
-        agent.roundtrip(&mut compositor);
+        let at = compositor.next_deadline().expect("the scroll runs");
+        advance_to(&mut compositor, &mut client, at);
     }
-    assert!(!shows_the_arrangement(&compositor, OUTPUT));
     assert!(!shows_the_arrangement(&compositor, first));
 
     compositor
         .remove_output(second)
-        .expect("the agent's second output is removed");
-    run_a_period(&mut compositor, &mut owner, Some(&mut agent));
+        .expect("the second output is removed");
+    run_a_period(&mut compositor, &mut client);
     assert!(
         shows_the_arrangement(&compositor, first),
-        "the agent's motion went on after its seat lost an output"
-    );
-    assert!(
-        !shows_the_arrangement(&compositor, OUTPUT),
-        "the owner's scroll jumped to its end when an agent removed an output"
-    );
-    settle(&mut compositor, |compositor| {
-        owner.roundtrip(compositor);
-        agent.roundtrip(compositor);
-    });
-    assert!(shows_the_arrangement(&compositor, OUTPUT));
-    assert_rests(&mut compositor);
-}
-
-/// The owner scrolls; six boundaries in, an agent's seat, with an output, is removed. The owner's
-/// scroll goes on, then runs to its end.
-#[test]
-fn an_agents_seat_removed_does_not_snap_the_owners_motion() {
-    let mut compositor = compositor_with(animations());
-    let mut client = Client::connect(&mut compositor);
-    open_full_width_columns(&mut compositor, &mut client, &[RED, GREEN, BLUE]);
-    let seat = compositor.add_seat().expect("a seat");
-    compositor.add_output(seat, full_hd()).expect("an output");
-    settle(&mut compositor, |compositor| client.roundtrip(compositor));
-    compositor
-        .command(owner(), Command::Focus(Direction::Left))
-        .expect("the focus moves left");
-    for _ in 0..6 {
-        let at = compositor.next_deadline().expect("the scroll runs");
-        advance_to(&mut compositor, &mut client, at);
-    }
-    compositor
-        .remove_seat(seat)
-        .expect("the agent's seat is removed");
-    run_a_period(&mut compositor, &mut client, None);
-    assert!(
-        !shows_the_arrangement(&compositor, OUTPUT),
-        "the owner's scroll jumped to its end when an agent's seat was removed"
+        "the motion went on after its seat lost an output"
     );
     settle(&mut compositor, |compositor| client.roundtrip(compositor));
-    assert!(shows_the_arrangement(&compositor, OUTPUT));
     assert_rests(&mut compositor);
 }
 

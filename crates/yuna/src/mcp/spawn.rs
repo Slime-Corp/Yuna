@@ -29,7 +29,6 @@ use super::programs::{
 use super::protocol::Revision;
 use super::tools::{self, AccessibilityCall, SpawnCall, ToolResult};
 use crate::rest::{Source, Wake, insert_source};
-use crate::state::OWNER_SEAT;
 
 /// A `spawn start` with accessibility, waiting for its seat's buses.
 #[derive(Debug)]
@@ -59,11 +58,9 @@ impl Server {
             accessibility: true,
             ..
         } = &call
+            && let Ok(seat) = self.agent_seat(*seat)
         {
-            let seat = SeatId(*seat);
-            if seat != OWNER_SEAT && self.compositor.seats().any(|id| id == seat) {
-                return self.start_accessible(id, revision, seat, call);
-            }
+            return self.start_accessible(id, revision, seat, call);
         }
         Some(self.spawn_now(call))
     }
@@ -238,9 +235,6 @@ impl Server {
 
     /// `spawn`'s list, stop, and start without accessibility: answered now.
     fn spawn_now(&mut self, call: SpawnCall) -> ToolResult {
-        let Some((programs, _)) = &mut self.programs else {
-            return ToolResult::failed("this Yuna starts no program: run `yuna mcp`");
-        };
         let seat = match &call {
             SpawnCall::Start { seat, .. }
             | SpawnCall::List { seat }
@@ -250,13 +244,14 @@ impl Server {
             | SpawnCall::Thaw { seat, .. }
             | SpawnCall::Slow { seat, .. } => *seat,
         };
-        let seat = SeatId(seat);
-        if seat == OWNER_SEAT || !self.compositor.seats().any(|id| id == seat) {
-            return ToolResult::failed(format!(
-                "no seat {}: create one with `seat create`",
-                seat.0
-            ));
-        }
+        let seat = self.agent_seat(seat);
+        let Some((programs, _)) = &mut self.programs else {
+            return ToolResult::failed("this Yuna starts no program: run `yuna mcp`");
+        };
+        let seat = match seat {
+            Ok(seat) => seat,
+            Err(failed) => return failed,
+        };
         let handle = self.compositor.loop_handle();
         // A paced program, as its result tells it.
         let paced = |programs: &Programs, program: u64| {

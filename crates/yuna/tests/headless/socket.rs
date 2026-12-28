@@ -42,9 +42,10 @@ use yuna::rest::Source;
 use crate::client::Client;
 use crate::traces::dies_with_test::dies_with_test;
 use crate::traces::yuna_run;
-use crate::{RED, manual_compositor};
+use crate::{RED, agents_compositor};
 use folders::fresh_folder;
 use socket_contract::assert_reply_held;
+use yuna::AGENT_SEAT;
 
 /// The longest a step may take: a debug build of Yuna starts llvmpipe, and CI's runners are slow.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -905,8 +906,8 @@ fn yuna_msg_guesses_no_socket() {
 #[test]
 fn an_idle_or_closed_connection_wakes_nothing() {
     let folder = fresh_folder("socket-rest");
-    let mut compositor = manual_compositor();
-    let seat = compositor.add_seat().expect("an agent's seat");
+    let mut compositor = agents_compositor();
+    let seat = AGENT_SEAT;
     let mut server = yuna::ipc::Server::listen(&compositor, seat, &folder, OsStr::new("wayland-1"))
         .expect("the socket listens");
     assert_eq!(server.path(), folder.join("yuna-1"));

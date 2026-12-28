@@ -30,10 +30,19 @@ use super::Server;
 use super::programs::{END_GRACE, KILL_WAIT, LOOK_AGAIN};
 use super::protocol::Revision;
 use super::tools::{self, SeatCall, ToolResult};
-use crate::ClockMode;
 use crate::output::OutputMode;
 use crate::rest::{Source, Wake, insert_source};
-use crate::state::OWNER_SEAT;
+
+/// How far the server's one seat is. Its compositor serves it from its start; its agent makes it
+/// and closes it, once each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SeatStage {
+    /// `seat create` has not come: it has no output, and no socket.
+    NotMade,
+    Live,
+    /// Closed, or never whole, its `seat create` having failed.
+    Closed,
+}
 
 /// A `seat close` waiting for the seat's processes to end.
 #[derive(Debug)]
@@ -93,6 +102,11 @@ fn send_through_pidfd(pidfd: &OwnedFd, signal: Signal) {
 }
 
 impl Server {
+    /// The server's seat, while it is live.
+    pub(super) fn live_seat(&self) -> Option<SeatId> {
+        (self.seat_stage == SeatStage::Live).then_some(self.seat)
+    }
+
     /// `seat`: the result now, or none when a closing waits for the seat's processes.
     pub(super) fn seat(
         &mut self,
@@ -121,9 +135,8 @@ impl Server {
             },
             SeatCall::List {} => {
                 let seats: Vec<Value> = self
-                    .compositor
-                    .seats()
-                    .filter(|&seat| seat != OWNER_SEAT)
+                    .live_seat()
+                    .into_iter()
                     .map(|seat| self.seat_json(seat))
                     .collect();
                 ToolResult::done(json!({ "seats": seats }))
@@ -135,20 +148,16 @@ impl Server {
         })
     }
 
-    /// Creates a seat, its output and, with programs, its socket; nothing is left of it when a
-    /// step fails.
+    /// Makes the seat: its output and, with programs, its socket. Refused once it was made. The
+    /// seat is closed when a step fails, nothing left of it.
     fn create_seat(&mut self, mode: OutputMode) -> ToolResult {
-        let has_agent_seat = self.compositor.seats().any(|seat| seat != OWNER_SEAT);
-        if self.compositor.clock_mode() == ClockMode::Manual && has_agent_seat {
-            return ToolResult::failed(
-                "a Yuna on a manual clock holds one seat, whose agent steps its clock: close \
-                 it, or start another `yuna mcp`",
-            );
+        let seat = self.seat;
+        if self.seat_stage != SeatStage::NotMade {
+            return ToolResult::failed(format!(
+                "this Yuna serves one seat, {}, made already: another seat is another Yuna's",
+                seat.0
+            ));
         }
-        let seat = match self.compositor.add_seat() {
-            Ok(seat) => seat,
-            Err(error) => return ToolResult::failed(error.to_string()),
-        };
         let made = self
             .compositor
             .add_output(seat, mode)
@@ -161,8 +170,12 @@ impl Server {
                 None => Ok(None),
             });
         match made {
-            Ok(_) => ToolResult::done(self.seat_json(seat)),
+            Ok(_) => {
+                self.seat_stage = SeatStage::Live;
+                ToolResult::done(self.seat_json(seat))
+            }
             Err(error) => {
+                self.seat_stage = SeatStage::Closed;
                 if let Err(undo) = self.compositor.remove_seat(seat) {
                     tracing::error!(%undo, seat = seat.0, "a seat half made is left");
                 }
@@ -220,6 +233,7 @@ impl Server {
         if let Err(error) = self.compositor.remove_seat(seat) {
             return Some(ToolResult::failed(error.to_string()));
         }
+        self.seat_stage = SeatStage::Closed;
         self.fail_waits_of(seat);
         let handle = self.compositor.loop_handle();
         let mut found = Vec::new();
