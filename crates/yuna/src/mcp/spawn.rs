@@ -72,7 +72,11 @@ impl Server {
         call: SpawnCall,
     ) -> Option<ToolResult> {
         let SpawnCall::Start {
-            command, env, cwd, ..
+            command,
+            env,
+            cwd,
+            max_memory_mb,
+            ..
         } = call
         else {
             return Some(ToolResult::failed("not a start"));
@@ -87,6 +91,7 @@ impl Server {
             env,
             cwd: cwd.map(PathBuf::from),
             accessibility: None,
+            max_memory_mb,
         };
         let state = self.accessibility.bus_state(seat);
         if let BusState::Ready {
@@ -260,13 +265,18 @@ impl Server {
         };
         match call {
             SpawnCall::Start {
-                command, env, cwd, ..
+                command,
+                env,
+                cwd,
+                max_memory_mb,
+                ..
             } => {
                 let start = Start {
                     command,
                     env,
                     cwd: cwd.map(PathBuf::from),
                     accessibility: None,
+                    max_memory_mb,
                 };
                 self.start_program(seat, start)
             }

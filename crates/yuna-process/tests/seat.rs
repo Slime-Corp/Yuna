@@ -34,8 +34,8 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::pipe::{PipeFlags, pipe_with};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open};
 use yuna_process::{
-    Containment, End, Member, ProgramStart, Report, Seat, SeatSignal, Started, find_program,
-    has_exited,
+    Containment, End, Member, MemoryHold, ProgramStart, Report, Seat, SeatSignal, Started,
+    find_program, has_exited,
 };
 
 /// The `yuna-init` cargo built beside these tests.
@@ -162,6 +162,7 @@ fn spawn(seat: &mut Seat, script: &str, stdout: BorrowedFd<'_>) -> Started {
         cwd: None,
         stdout,
         stderr: stderr.as_fd(),
+        memory: MemoryHold::Unbound,
     })
     .expect("the program starts")
 }
@@ -604,6 +605,7 @@ fn programs_that_end_at_once_never_end_the_seat() {
                 cwd: None,
                 stdout: write.as_fd(),
                 stderr: write.as_fd(),
+                memory: MemoryHold::Unbound,
             });
             assert!(
                 !has_exited(seat.init_pidfd()).expect("polled"),
@@ -826,6 +828,69 @@ fn a_seat_started_from_a_thread_that_ends_is_ended() {
     }
 }
 
+/// What holds a program's memory is there before it executes anything: the limit on each of its
+/// processes, and the group it joins, by writing itself in the group's list. A plain file stands
+/// for the list: a group of its own needs a systemd to ask, which `yuna`'s tests have.
+#[test]
+fn a_programs_memory_is_held_before_it_executes_anything() {
+    for wanted in [Containment::Namespace, Containment::Tree] {
+        let Some(mut seat) = start(wanted) else {
+            continue;
+        };
+        let environment = environment();
+        let argv: Vec<OsString> = ["sh", "-c", "ulimit -d; ulimit -Hd; echo end"]
+            .map(OsString::from)
+            .into();
+        let mut limits_under = |memory| {
+            let (write, mut read) = output();
+            seat.spawn(&ProgramStart {
+                argv: &argv,
+                environment: &environment,
+                cwd: None,
+                stdout: write.as_fd(),
+                stderr: write.as_fd(),
+                memory,
+            })
+            .expect("the program starts");
+            [(); 2].map(|()| read.line().expect("a limit"))
+        };
+        let unbound = limits_under(MemoryHold::Unbound);
+        let held = limits_under(MemoryHold::EachProcess(64 << 20));
+        assert_eq!(held, ["65536", "65536"], "{wanted:?}: in KiB");
+
+        let path = std::env::temp_dir().join(format!("yuna-group-{}", std::process::id()));
+        let list = fs::File::create(&path).expect("a list");
+        let in_group = limits_under(MemoryHold::Group(list.as_fd()));
+        assert_eq!(in_group, unbound, "{wanted:?}: no other limit");
+        let written = fs::read_to_string(&path).expect("the list");
+        fs::remove_file(&path).expect("removed");
+        assert_eq!(written, "0", "{wanted:?}: the process that writes it");
+    }
+}
+
+/// A group that cannot be joined, its list closed to writing here, starts no program.
+#[test]
+fn a_program_whose_group_cannot_be_joined_does_not_start() {
+    let Some(mut seat) = start(Containment::Tree) else {
+        return;
+    };
+    let environment = environment();
+    let (write, _read) = output();
+    let unwritable = fs::File::open("/dev/null").expect("read alone");
+    let argv: Vec<OsString> = vec!["true".into()];
+    let start = ProgramStart {
+        argv: &argv,
+        environment: &environment,
+        cwd: None,
+        stdout: write.as_fd(),
+        stderr: write.as_fd(),
+        memory: MemoryHold::Group(unwritable.as_fd()),
+    };
+    let error = seat.spawn(&start).expect_err("never outside its group");
+    assert!(error.to_string().contains("cannot start"), "{error}");
+    assert_eq!(seat.programs_alive(), 0);
+}
+
 #[test]
 fn a_program_too_long_to_ask_for_or_that_cannot_start_is_refused_and_the_seat_runs_on() {
     let Some(mut seat) = start(Containment::Tree) else {
@@ -839,6 +904,7 @@ fn a_program_too_long_to_ask_for_or_that_cannot_start_is_refused_and_the_seat_ru
         cwd: None,
         stdout: write.as_fd(),
         stderr: write.as_fd(),
+        memory: MemoryHold::Unbound,
     };
     // 200 KiB of arguments, over the bound of a request.
     let long: Vec<OsString> = vec!["true".into(), "x".repeat(200 * 1024).into()];
@@ -982,6 +1048,7 @@ fn a_tree_seat_ended_by_a_malformed_answer_leaves_no_process_under_its_init() {
         cwd: None,
         stdout: write.as_fd(),
         stderr: write.as_fd(),
+        memory: MemoryHold::Unbound,
     };
     let error = seat.spawn(&program).expect_err("a bad answer");
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{error}");
@@ -1036,6 +1103,7 @@ fn a_malformed_or_oversized_message_ends_the_seat_with_an_error_never_a_panic() 
             cwd: None,
             stdout: write.as_fd(),
             stderr: write.as_fd(),
+            memory: MemoryHold::Unbound,
         };
         let error = seat.spawn(&program).expect_err("a bad answer");
         assert_eq!(
@@ -1522,7 +1590,7 @@ fn helper_fake_init(kind: FakeInit) -> Option<Seat> {
 
     let stdin = std::io::stdin();
     let socket = stdin.as_fd();
-    let hello = format!("yuna-init {}, protocol 3", env!("CARGO_PKG_VERSION"));
+    let hello = format!("yuna-init {}, protocol 4", env!("CARGO_PKG_VERSION"));
     let me = pidfd_open(rustix::process::getpid(), PidfdFlags::empty()).expect("its pidfd");
     let mut hello_pidfd = me;
     if matches!(kind, FakeInit::MalformedWithChild | FakeInit::ForeignPidfd) {

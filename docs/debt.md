@@ -586,6 +586,14 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   nowhere, until it ends or its seat closes. Kept: a program is forgotten once its own process
   ends, so that a client keeps its forgotten program's name (`tests/mcp.rs`); a guardian is
   killed only from inside its seat.
+- **A bound on memory that is not a group's holds less** (`mcp/programs/memory.rs`): without a
+  systemd of the user's, a container or `agent-headless` say, the kernel's `RLIMIT_DATA` bounds each
+  process apart, and neither counts memory shared between processes nor tells that it was reached.
+  CI's machines have none for the tests: the group's own story, in `tests/mcp.rs`, is skipped there,
+  saying so, and runs on a desktop. A program of the user's may also leave its group, which is a
+  bound on accidents, not on malice. Kept: only systemd may make a group.
+- A seat's first bound program holds the state thread while systemd makes the seat's group: 12 ms
+  measured, 1 s at most. As the init's start below, it goes with M2.17's tasks.
 - The state thread waits for a seat's init's answer: at `spawn start`, `stop`, `freeze`, `thaw`,
   `slow`'s first continue, a seat's closing and Yuna's stop, `ANSWER_BOUND` (5 s) at most each,
   the guardian's walks of a tree 2 s at most; and for the init's start at a seat's first `spawn`,

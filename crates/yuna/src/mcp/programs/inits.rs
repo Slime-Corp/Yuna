@@ -34,6 +34,7 @@ use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use yuna_process::{Containment, INIT_EXECUTABLE, Seat, init_beside_current_exe};
 use yuna_types::SeatId;
 
+use super::memory::SeatGroup;
 use crate::rest::{Source, Wake, insert_source};
 use crate::state::State;
 
@@ -66,6 +67,8 @@ pub(super) struct SeatInit {
     /// The init's own ids of the paced programs forgotten while it could not take their SIGCONT,
     /// which the round's end sends again.
     pub(super) to_continue: Vec<u64>,
+    /// The control group its programs' memory is held in, when it has one.
+    pub(super) group: SeatGroup,
     /// Its report socket's source, until the socket has closed.
     reports: Option<RegistrationToken>,
     /// Its first process's pidfd's source.
@@ -131,6 +134,7 @@ impl SeatInit {
             seat: started,
             programs: HashMap::new(),
             to_continue: Vec::new(),
+            group: SeatGroup::default(),
             reports: Some(reports),
             ended,
         })

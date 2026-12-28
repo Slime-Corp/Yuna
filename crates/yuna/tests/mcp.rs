@@ -6398,3 +6398,188 @@ fn a_script_and_the_agent_share_a_seat() {
     assert_eq!(script(&["seat", "list"]).0, Some(2), "no socket to ask");
     assert!(!std::path::Path::new(&socket).exists());
 }
+
+/// The address of the session bus of the user who runs the test, where their systemd answers;
+/// none where there is none, a container say.
+fn users_bus() -> Option<String> {
+    let given = std::env::var("DBUS_SESSION_BUS_ADDRESS").ok();
+    let runtime = std::env::var("XDG_RUNTIME_DIR").ok()?;
+    let bus = given.unwrap_or_else(|| format!("unix:path={runtime}/bus"));
+    let path = bus.strip_prefix("unix:path=")?.split(',').next()?;
+    let systemd = std::path::Path::new(&runtime).join("systemd/private");
+    (std::path::Path::new(path).exists() && systemd.exists()).then_some(bus)
+}
+
+/// `spawn start` of `script` in `sh`, bound to `max_memory_mb` when given: the program.
+fn start_bound(yuna: &mut Yuna, script: &str, max_memory_mb: Option<u64>) -> Value {
+    let mut arguments = json!({"action": "start", "seat": SEAT, "command": ["sh", "-c", script]});
+    if let Some(bound) = max_memory_mb {
+        arguments["max_memory_mb"] = json!(bound);
+    }
+    let started = yuna.call("spawn", arguments);
+    assert_eq!(started["isError"], json!(false), "{started}");
+    started["json"]["program"].clone()
+}
+
+/// The program `id`, as `spawn list` gives it, once none of its tree runs.
+fn ended_program(yuna: &mut Yuna, id: &Value) -> Value {
+    wait_for("the program's end", || {
+        let listed = yuna.call("spawn", json!({"action": "list", "seat": SEAT}));
+        let programs = listed["json"]["programs"]
+            .as_array()
+            .expect("a list")
+            .clone();
+        let program = programs.into_iter().find(|program| program["id"] == *id)?;
+        (program["group_running"] == json!(false)).then_some(program)
+    })
+}
+
+/// Under the user's systemd, a program and all it started are held in one group: the tree past
+/// its bound, 64 MiB taken by two of its processes together, neither alone, ends whole, told so;
+/// a program beside it, its seat's init and Yuna go on.
+#[test]
+fn a_program_past_its_memory_bound_ends_whole_and_alone() {
+    let Some(bus) = users_bus() else {
+        eprintln!("skipped: no systemd of the user's answers here");
+        return;
+    };
+    let bus = [("DBUS_SESSION_BUS_ADDRESS", bus.as_str())];
+    let mut yuna = Yuna::launch_in(test_folder("memory-group"), None, &bus, &[]);
+    yuna.call("seat", json!({"action": "create"}));
+    let neighbour = start_bound(&mut yuna, "sleep 1000", Some(64));
+    assert_eq!(
+        neighbour["memory"]["held_by"],
+        json!("group"),
+        "{neighbour}\n{}",
+        yuna.log()
+    );
+    assert_eq!(neighbour["memory"]["bound_mb"], json!(64));
+    assert_eq!(neighbour["memory"]["bound_reached"], json!(false));
+
+    // 40 MiB each, held by a shell's variable; the third process holds nothing.
+    let hold = "(x=$(head -c 40000000 /dev/zero | tr '\\0' a); sleep 1000) &";
+    let greedy = start_bound(
+        &mut yuna,
+        &format!("sleep 1000 & {hold} {hold} wait"),
+        Some(64),
+    );
+    let ended = ended_program(&mut yuna, &greedy["id"]);
+    assert_eq!(ended["memory"]["bound_reached"], json!(true), "{ended}");
+    assert_eq!(ended["signal"], json!(9), "{ended}");
+
+    let listed = yuna.call("spawn", json!({"action": "list", "seat": SEAT}));
+    assert_eq!(
+        listed["json"]["programs"][0]["state"],
+        json!("running"),
+        "{listed}"
+    );
+    let after = start_bound(&mut yuna, "exit 4", None);
+    let after = ended_program(&mut yuna, &after["id"]);
+    assert_eq!(
+        after["exit_code"],
+        json!(4),
+        "the seat still starts programs"
+    );
+    assert_eq!(after["memory"]["bound_reached"], json!(false), "{after}");
+
+    let groups = json!(neighbour["pid"]).as_i64().expect("its pid");
+    let group = fs::read_to_string(format!("/proc/{groups}/cgroup")).expect("its group");
+    let group = PathBuf::from(format!(
+        "/sys/fs/cgroup{}",
+        group.trim().trim_start_matches("0::")
+    ));
+    assert!(group.join("memory.max").exists(), "{}", group.display());
+    let scope = group.parent().expect("the seat's own group").to_owned();
+    yuna.close_and_wait();
+    wait_for("the seat's group gone", || (!scope.exists()).then_some(()));
+}
+
+/// Without a systemd to ask, the kernel bounds each process of a program alone, and Yuna says so:
+/// one that asks more gets no more memory, and its neighbours go on.
+#[test]
+fn without_a_group_each_process_of_a_program_is_bound() {
+    let mut yuna = Yuna::start("memory-process");
+    let neighbour = start_bound(&mut yuna, "sleep 1000", Some(64));
+    assert_eq!(
+        neighbour["memory"]["held_by"],
+        json!("process"),
+        "{neighbour}"
+    );
+    assert_eq!(neighbour["memory"]["bound_mb"], json!(64));
+    // Not known: a program refused memory may go on.
+    assert_eq!(neighbour["memory"]["bound_reached"], Value::Null);
+
+    // One line without an end, which tail keeps whole.
+    let greedy = start_bound(&mut yuna, "exec tail /dev/zero", Some(64));
+    let ended = ended_program(&mut yuna, &greedy["id"]);
+    assert_ne!(ended["exit_code"], json!(0), "{ended}");
+    let listed = yuna.call("spawn", json!({"action": "list", "seat": SEAT}));
+    assert_eq!(
+        listed["json"]["programs"][0]["state"],
+        json!("running"),
+        "{listed}"
+    );
+}
+
+/// A program is bound by default, to 4 GiB or half the machine's memory if that is less; 0 lifts
+/// the bound; under 16 MiB is refused.
+#[test]
+fn a_program_is_bound_by_default_and_0_lifts_the_bound() {
+    let mut yuna = Yuna::start("memory-default");
+    let default = start_bound(&mut yuna, "sleep 1000", None);
+    let memory = fs::read_to_string("/proc/meminfo").expect("the machine's memory");
+    let total = memory
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1));
+    let total: u64 = total.and_then(|kib| kib.parse().ok()).expect("MemTotal");
+    assert_eq!(
+        default["memory"]["bound_mb"],
+        json!((total / 1024 / 2).min(4096))
+    );
+
+    let free = start_bound(&mut yuna, "sleep 1000", Some(0));
+    assert_eq!(
+        free["memory"],
+        json!({"bound_mb": null, "held_by": null, "bound_reached": null})
+    );
+    let limits = |program: &Value| {
+        let limits = fs::read_to_string(format!("/proc/{}/limits", program["pid"]));
+        let limits = limits.expect("its limits");
+        let data = limits
+            .lines()
+            .find(|line| line.starts_with("Max data size"));
+        data.expect("its data's").to_owned()
+    };
+    assert!(limits(&free).contains("unlimited"), "{}", limits(&free));
+    assert!(
+        !limits(&default).contains("unlimited"),
+        "{}",
+        limits(&default)
+    );
+
+    let refused = yuna.call(
+        "spawn",
+        json!({"action": "start", "seat": SEAT, "command": ["true"], "max_memory_mb": 15}),
+    );
+    assert_eq!(refused["isError"], json!(true), "{refused}");
+}
+
+/// A session bus that takes connections and never answers delays a seat's first program a second,
+/// never more, and once: its programs are then bound without a group.
+#[test]
+fn a_silent_session_bus_holds_no_program_back() {
+    let folder = test_folder("memory-silent-bus");
+    let socket = folder.join("bus");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("a silent bus");
+    let address = format!("unix:path={}", socket.display());
+    let bus = [("DBUS_SESSION_BUS_ADDRESS", address.as_str())];
+    let mut yuna = Yuna::launch_in(folder, None, &bus, &[]);
+    yuna.call("seat", json!({"action": "create"}));
+    for _ in 0..3 {
+        let program = start_bound(&mut yuna, "exit 0", Some(64));
+        assert_eq!(program["memory"]["held_by"], json!("process"), "{program}");
+    }
+    let log = yuna.log();
+    assert_eq!(log.matches("no answer from systemd").count(), 1, "{log}");
+}

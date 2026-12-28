@@ -83,6 +83,9 @@
 //!   `setsid` included: a signal to a program reaches its whole tree, SIGSTOP returning once every
 //!   process is stopped; and the program counts among [`Seat::programs_alive`] until its tree has
 //!   ended, its own process ended or not.
+//! - A program's memory is held as its caller asks ([`MemoryHold`]) from before it executes
+//!   anything, with all it starts: by the control group it joins, or by a limit on each process.
+//!   Its guardian and the seat's init are never held.
 //! - A seat is signalled with an ending signal alone ([`SeatSignal`]): SIGTERM, followed by
 //!   SIGCONT so that a stopped process acts on it, or SIGKILL. A program is frozen alone.
 //! - [`fill_random`] fills its whole buffer, or returns an error.
@@ -112,7 +115,7 @@
 //!   then it is refused, as [`OutOfMemory`](std::io::ErrorKind::OutOfMemory), and the seat lives on.
 //!   The init tries again to send a report or an answer for as long as Yuna lives; an answer that
 //!   comes later than [`ANSWER_BOUND`] still ends the seat.
-//! - A request to the init is at most 128 KiB, a report at most 4 KiB, with at most two
+//! - A request to the init is at most 128 KiB, a report at most 4 KiB, with at most three
 //!   descriptors; a seat runs at most 256 programs at once; it keeps at most
 //!   [`MAX_UNREAD_REPORTS`], 1,024, reports its caller has not read.
 //! - [`lineage_under_yuna`] reads at most 64 processes in `/proc`, [`Seat::member`] at most 256.
@@ -183,8 +186,8 @@ pub use process::{
 };
 pub use random::fill_random;
 pub use seat::{
-    ANSWER_BOUND, Containment, INIT_EXECUTABLE, MAX_UNREAD_REPORTS, Member, ProgramStart, Report,
-    START_BOUND, Seat, SeatSignal, Started, init_beside_current_exe,
+    ANSWER_BOUND, Containment, INIT_EXECUTABLE, MAX_UNREAD_REPORTS, Member, MemoryHold,
+    ProgramStart, Report, START_BOUND, Seat, SeatSignal, Started, init_beside_current_exe,
 };
 pub use signals::{Interruption, drain, wake_on};
 pub use tree::{Process, living_under, living_under_confirmed, read_process};

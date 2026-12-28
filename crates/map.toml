@@ -122,7 +122,7 @@ tracing-subscriber = { owner = "yuna" }
 "crates/yuna-bench/src/sandbox.rs" = { count = 1 }
 "crates/yuna-bench/src/wlcs/running.rs" = { count = 1 }
 "crates/yuna-process/src/child.rs" = { count = 2 }
-"crates/yuna-process/src/guardian.rs" = { count = 1 }
+"crates/yuna-process/src/guardian.rs" = { count = 2 }
 "crates/yuna-process/src/init.rs" = { count = 2 }
 "crates/yuna-process/src/process.rs" = { count = 7 }
 "crates/yuna-process/src/signals.rs" = { count = 3 }

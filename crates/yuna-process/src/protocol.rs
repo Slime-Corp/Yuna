@@ -14,8 +14,8 @@
 //! integers of fixed width, and byte strings as a `u32` length then the bytes.
 //!
 //! - From Yuna to the init, and from the init to a guardian: [`Message::Spawn`] (with the
-//!   program's standard output and error), [`Message::SignalProgram`],
-//!   [`Message::SignalProgramUnanswered`], [`Message::SignalSeat`] and
+//!   program's standard output and error, and its control group's `cgroup.procs` when it has one),
+//!   [`Message::SignalProgram`], [`Message::SignalProgramUnanswered`], [`Message::SignalSeat`] and
 //!   [`Message::Acknowledged`].
 //! - From the init to Yuna, and from a guardian to the init, which passes them on:
 //!   [`Message::Ready`] or [`Message::Refused`] at the start, [`Message::Started`] (with the
@@ -29,7 +29,7 @@
 //!   folder together. A longer one is refused before it is sent.
 //! - A report or a hello is at most [`REPORT_MAX`] bytes, 4 KiB; a reason in one is cut to
 //!   [`REASON_MAX`] bytes.
-//! - A message carries at most [`MAX_DESCRIPTORS`] descriptors, 2, and exactly as many as its kind
+//! - A message carries at most [`MAX_DESCRIPTORS`] descriptors, 3, and exactly as many as its kind
 //!   has.
 //!
 //! A message over its bound, cut short by the kernel, with descriptors it should not have, or
@@ -56,7 +56,7 @@ use crate::seat::Containment;
 /// The init's hello: the first message it sends, which names its build. The protocol's number
 /// is raised with any change of the messages' layout, so that two builds of one version that
 /// differ there refuse each other too.
-pub(crate) const HELLO: &str = concat!("yuna-init ", env!("CARGO_PKG_VERSION"), ", protocol 3");
+pub(crate) const HELLO: &str = concat!("yuna-init ", env!("CARGO_PKG_VERSION"), ", protocol 4");
 
 /// What every hello starts with, of any build.
 pub(crate) const HELLO_PREFIX: &str = "yuna-init ";
@@ -71,11 +71,23 @@ pub(crate) const REPORT_MAX: usize = 4 * 1024;
 /// The longest reason a report carries: a longer one is cut, at a character's boundary.
 pub(crate) const REASON_MAX: usize = 1024;
 
-/// The most descriptors one message carries: a spawn's standard output and error, or a started
-/// program's guardian and program pidfds.
-pub(crate) const MAX_DESCRIPTORS: usize = 2;
+/// The most descriptors one message carries: a spawn's standard output and error, and the
+/// `cgroup.procs` of its program's group.
+pub(crate) const MAX_DESCRIPTORS: usize = 3;
 
-/// What a spawn asks for: the program, its arguments, its whole environment and its folder.
+/// How a spawn's program is held to its memory, before it executes anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpawnMemory {
+    /// It is not.
+    Unbound,
+    /// Each of its processes may have this many bytes of data (`RLIMIT_DATA`).
+    EachProcess(u64),
+    /// It joins the control group whose `cgroup.procs` is the spawn's third descriptor.
+    Group,
+}
+
+/// What a spawn asks for: the program, its arguments, its whole environment, its folder, and how
+/// its memory is held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SpawnRequest {
     /// The request, which its answer names.
@@ -88,13 +100,15 @@ pub(crate) struct SpawnRequest {
     pub environment: Vec<(OsString, OsString)>,
     /// Its folder; none to keep the init's.
     pub cwd: Option<OsString>,
+    pub memory: SpawnMemory,
 }
 
 /// One message of the protocol, the hello apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Message {
-    /// Start a program under a guardian of its own, its standard output and error the two
-    /// descriptors beside the message.
+    /// Start a program under a guardian of its own, its standard output and error the first two
+    /// descriptors beside the message, its control group's `cgroup.procs` the third when it
+    /// joins one.
     Spawn(SpawnRequest),
     /// Signal every process of a program's tree, its guardian apart.
     SignalProgram {
@@ -146,6 +160,10 @@ impl Message {
     /// How many descriptors travel beside the message.
     pub(crate) fn descriptors(&self) -> usize {
         match self {
+            Message::Spawn(SpawnRequest {
+                memory: SpawnMemory::Group,
+                ..
+            }) => 3,
             Message::Spawn(_) | Message::Started { .. } => 2,
             Message::Ready {
                 containment: Containment::Namespace,
@@ -222,6 +240,14 @@ pub(crate) fn encode(message: &Message) -> io::Result<Vec<u8>> {
                     out.bytes(cwd.as_encoded_bytes())?;
                 }
                 None => out.u8(0),
+            }
+            match spawn.memory {
+                SpawnMemory::Unbound => out.u8(0),
+                SpawnMemory::EachProcess(bytes) => {
+                    out.u8(1);
+                    out.u64(bytes);
+                }
+                SpawnMemory::Group => out.u8(2),
             }
         }
         Message::SignalProgram {
@@ -336,12 +362,19 @@ pub(crate) fn decode(bytes: &[u8], descriptors: &[OwnedFd]) -> io::Result<Messag
                 1 => Some(input.os_string()?),
                 other => return Err(malformed(format!("a folder's mark {other}"))),
             };
+            let memory = match input.u8()? {
+                0 => SpawnMemory::Unbound,
+                1 => SpawnMemory::EachProcess(input.u64()?),
+                2 => SpawnMemory::Group,
+                other => return Err(malformed(format!("a memory's mark {other}"))),
+            };
             Message::Spawn(SpawnRequest {
                 request,
                 program,
                 argv,
                 environment,
                 cwd,
+                memory,
             })
         }
         SIGNAL_PROGRAM => Message::SignalProgram {
@@ -741,6 +774,23 @@ mod tests {
                 argv: vec!["sh".into(), "-c".into(), "exit 7".into()],
                 environment: vec![("PATH".into(), "/bin".into())],
                 cwd: Some("/tmp".into()),
+                memory: SpawnMemory::Unbound,
+            }),
+            Message::Spawn(SpawnRequest {
+                request: 1,
+                program: 2,
+                argv: vec!["true".into()],
+                environment: Vec::new(),
+                cwd: None,
+                memory: SpawnMemory::EachProcess(64 << 20),
+            }),
+            Message::Spawn(SpawnRequest {
+                request: 1,
+                program: 2,
+                argv: vec!["true".into()],
+                environment: Vec::new(),
+                cwd: None,
+                memory: SpawnMemory::Group,
             }),
             Message::SignalProgram {
                 request: 3,
@@ -854,6 +904,7 @@ mod tests {
             argv: vec!["x".repeat(REQUEST_MAX).into()],
             environment: Vec::new(),
             cwd: None,
+            memory: SpawnMemory::Unbound,
         });
         let error = encode(&spawn).expect_err("over the bound");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);

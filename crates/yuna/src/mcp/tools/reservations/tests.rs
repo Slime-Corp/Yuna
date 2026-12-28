@@ -267,7 +267,7 @@ fn widest_real_program() -> Value {
 #[test]
 fn a_spawns_reservation_holds_a_program_at_its_widest() {
     let widest = widest_program();
-    assert_eq!(text_block_cost(&widest), 57_766, "{widest:.200}");
+    assert_eq!(text_block_cost(&widest), 57_850, "{widest:.200}");
     // The keys `program_json` gives, every one: a key it adds fails here, until the widest
     // description has it too.
     let real = widest_real_program();

@@ -215,9 +215,9 @@ pub fn clipboard_reservation(id: &Value, mime_types: &[String], max_bytes: usize
 
 /// What a `spawn start` that waits for its seat's buses reserves for request `id`:
 /// the envelope, the id, and a program's description at its widest ([`widest_program`]),
-/// 57,766 bytes: its command cut at [`MAX_COMMAND_BYTES`], one argument of control characters at
+/// 57,850 bytes: its command cut at [`MAX_COMMAND_BYTES`], one argument of control characters at
 /// 7 bytes each, 28,671; its log's path of [`PATH_MAX`] control characters, 28,676; its other
-/// fields, 419. Its failures are sentences: Yuna's own show 64 characters of a request's text at
+/// fields, 503. Its failures are sentences: Yuna's own show 64 characters of a request's text at
 /// most and a path once (`programs/`); a program's guardian that cannot start it names the
 /// program whole, its sentence cut to 1,024 bytes (`yuna-process`'s `REASON_MAX`), which the
 /// reservation holds many times over.
@@ -242,6 +242,7 @@ fn widest_program() -> Value {
             "command_bytes": u64::MAX,
             "accessibility": false,
             "containment": "namespace",
+            "memory": { "bound_mb": u32::MAX, "held_by": "process", "bound_reached": null },
             "state": "running",
             "group_running": false,
             "exit_code": i32::MIN,

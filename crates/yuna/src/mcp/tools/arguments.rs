@@ -344,6 +344,8 @@ pub enum SpawnCall {
         /// Whether it joins its seat's accessibility bus, with its session bus.
         #[serde(default)]
         accessibility: bool,
+        /// The bound on its memory, in MiB; 0 for none.
+        max_memory_mb: Option<u32>,
     },
     List {
         seat: u64,

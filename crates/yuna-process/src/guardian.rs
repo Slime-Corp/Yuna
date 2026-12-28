@@ -20,7 +20,7 @@
 
 #![expect(
     unsafe_code,
-    reason = "the closure between fork and exec that gives the program back the signals the init ignores"
+    reason = "the closures between fork and exec that hold the program's memory and give it back the signals the init ignores"
 )]
 
 use std::os::fd::{AsFd, OwnedFd};
@@ -30,12 +30,15 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
-use rustix::process::{PidfdFlags, Signal, WaitOptions, getpid, pidfd_open, set_child_subreaper};
+use rustix::process::{
+    PidfdFlags, Resource, Rlimit, Signal, WaitOptions, getpid, getrlimit, pidfd_open,
+    set_child_subreaper, setrlimit,
+};
 
 use crate::End;
 use crate::init::{Ending, Exit, Parent, send_up};
 use crate::process::keep_descriptors_from_the_program;
-use crate::protocol::{self, Incoming, Message, REQUEST_MAX, SpawnRequest, reason};
+use crate::protocol::{self, Incoming, Message, REQUEST_MAX, SpawnMemory, SpawnRequest, reason};
 use crate::signals::{self, Disposition, set_all_dispositions_but};
 use crate::tree::{Finish, TREE_SIGNAL_BOUND, signal_tree, signal_tree_then_continue};
 
@@ -166,13 +169,16 @@ fn wait_for_spawn(
 }
 
 /// Starts the program `spawn` asks for: its arguments, exactly its environment, its folder,
-/// standard input on `/dev/null`, its output and errors to `descriptors`, in a process group of
-/// its own, with the signals the init ignores back to their defaults, and none of the guardian's
-/// descriptors.
+/// standard input on `/dev/null`, its output and errors to the first two of `descriptors`, in a
+/// process group of its own, with the signals the init ignores back to their defaults, and none of
+/// the guardian's descriptors. Its memory is held before it executes anything, so that nothing of
+/// it escapes; the guardian stays outside the program's control group, to tell its end.
 fn start_program(spawn: SpawnRequest, descriptors: Vec<OwnedFd>) -> std::io::Result<Child> {
-    let [output, errors]: [OwnedFd; 2] = descriptors
-        .try_into()
-        .map_err(|_| std::io::Error::other("a spawn without its two descriptors"))?;
+    let mut descriptors = descriptors.into_iter();
+    let (Some(output), Some(errors)) = (descriptors.next(), descriptors.next()) else {
+        return Err(std::io::Error::other("a spawn without its two descriptors"));
+    };
+    let group = descriptors.next();
     let Some((program, arguments)) = spawn.argv.split_first() else {
         return Err(std::io::Error::other("a spawn without a program"));
     };
@@ -189,6 +195,34 @@ fn start_program(spawn: SpawnRequest, descriptors: Vec<OwnedFd>) -> std::io::Res
         command.current_dir(cwd);
     }
     keep_descriptors_from_the_program(&mut command);
+    let data_limit = match spawn.memory {
+        SpawnMemory::EachProcess(bytes) => {
+            // A lower limit that Yuna runs under stays, as only a privileged process raises one.
+            let hard = getrlimit(Resource::Data).maximum;
+            let bytes = hard.map_or(bytes, |hard| bytes.min(hard));
+            Some(Rlimit {
+                current: Some(bytes),
+                maximum: Some(bytes),
+            })
+        }
+        SpawnMemory::Unbound | SpawnMemory::Group => None,
+    };
+    // SAFETY: the closure runs in the child between fork and exec, where only async-signal-safe
+    // calls are sound: it makes one system call through rustix, `write` or `prlimit64`, on a
+    // descriptor and a limit made before the fork, and allocates nothing, an `Errno` turning into
+    // an `io::Error` without a box.
+    unsafe {
+        command.pre_exec(move || {
+            if let Some(group) = &group {
+                // `0` names the process that writes it.
+                rustix::io::write(group, b"0")?;
+            }
+            if let Some(limit) = data_limit {
+                setrlimit(Resource::Data, limit)?;
+            }
+            Ok(())
+        });
+    }
     // SAFETY: the closure runs in the child between fork and exec, where only async-signal-safe
     // calls are sound: `sigaction` calls through the C library, one per signal, which allocate
     // nothing, an errno turning into an `io::Error` without a box; and the guardian has a single

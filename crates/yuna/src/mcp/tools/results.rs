@@ -25,7 +25,7 @@ use crate::input::PointerDescription;
 use crate::ipc::{CallRefusal, call_refused_reply, protocol_error_json};
 use crate::mcp::events::Reading;
 use crate::mcp::image::base64;
-use crate::mcp::programs::{End, LogRead, Program, ProgramWakes};
+use crate::mcp::programs::{End, HeldBy, LogRead, Program, ProgramWakes};
 use crate::mcp::protocol::{self, Revision};
 use crate::rest::{Cause, RestCounts, Source};
 use crate::{CaptureMapping, CapturedFrame, FramePage, InputDevice, RefreshAt};
@@ -400,6 +400,14 @@ pub fn program_json(program: &Program) -> Value {
         "command_bytes": program.command.iter().map(String::len).sum::<usize>(),
         "accessibility": program.accessible,
         "containment": containment_name(program.containment),
+        "memory": {
+            "bound_mb": program.memory.bound_mb,
+            "held_by": program.memory.held_by.map(|held_by| match held_by {
+                HeldBy::Group => "group",
+                HeldBy::Process => "process",
+            }),
+            "bound_reached": program.memory.bound_reached,
+        },
         "state": state,
         "group_running": program.tree_runs(),
         "exit_code": exit_code,

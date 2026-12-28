@@ -29,7 +29,7 @@ use crate::process::{
     End, REAP_BOUND, has_exited, kill, kill_and_reap, pid_of_pidfd, reap, stat_of, wait_exited,
 };
 use crate::protocol::{
-    self, HELLO, HELLO_PREFIX, Incoming, Message, REPORT_MAX, Received, SpawnRequest,
+    self, HELLO, HELLO_PREFIX, Incoming, Message, REPORT_MAX, Received, SpawnMemory, SpawnRequest,
 };
 use crate::signals::PARENT_DEATH_SIGNAL;
 use crate::tree::{
@@ -69,8 +69,21 @@ pub enum Containment {
     Tree,
 }
 
-/// A program to start: what it runs, exactly its environment, its folder, and where its output
-/// and its errors go. Its standard input is `/dev/null`.
+/// How a program's memory is held, from before it executes anything.
+#[derive(Debug, Clone, Copy)]
+pub enum MemoryHold<'a> {
+    /// It is not.
+    Unbound,
+    /// Each process of the program may have this many bytes of data, the kernel's `RLIMIT_DATA`:
+    /// its heap and its private writable mappings, but no memory it shares.
+    EachProcess(u64),
+    /// The program joins a control group, whose `cgroup.procs` this is, open for writing: the
+    /// group's bounds hold it and everything it starts. Its guardian stays outside.
+    Group(BorrowedFd<'a>),
+}
+
+/// A program to start: what it runs, exactly its environment, its folder, where its output and its
+/// errors go, and how its memory is held. Its standard input is `/dev/null`.
 #[derive(Debug, Clone, Copy)]
 pub struct ProgramStart<'a> {
     /// The program, then its arguments: never empty. The program is found on the `PATH` of
@@ -84,6 +97,8 @@ pub struct ProgramStart<'a> {
     pub stdout: BorrowedFd<'a>,
     /// Its standard error.
     pub stderr: BorrowedFd<'a>,
+    /// How its memory is held.
+    pub memory: MemoryHold<'a>,
 }
 
 /// A program started: its id in its seat, which its reports name, and its pid as Yuna sees it.
@@ -556,14 +571,24 @@ impl Seat {
         }
         let request = self.take_request();
         let program = self.next_program;
+        let mut descriptors = vec![start.stdout, start.stderr];
+        let memory = match start.memory {
+            MemoryHold::Unbound => SpawnMemory::Unbound,
+            MemoryHold::EachProcess(bytes) => SpawnMemory::EachProcess(bytes),
+            MemoryHold::Group(processes) => {
+                descriptors.push(processes);
+                SpawnMemory::Group
+            }
+        };
         let spawn = Message::Spawn(SpawnRequest {
             request,
             program,
             argv: start.argv.to_vec(),
             environment: start.environment.to_vec(),
             cwd: start.cwd.map(|cwd| cwd.as_os_str().to_owned()),
+            memory,
         });
-        self.send(&spawn, &[start.stdout, start.stderr])?;
+        self.send(&spawn, &descriptors)?;
         self.next_program += 1;
         let (answer, descriptors) = self.wait_for_answer(request)?;
         match answer {

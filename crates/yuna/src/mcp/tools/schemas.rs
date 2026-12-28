@@ -17,6 +17,7 @@ use crate::command::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
 use crate::ipc::MAX_LINE;
 use crate::mcp::accessibility::MAX_NODES;
 use crate::mcp::events::Kind;
+use crate::mcp::programs::{DEFAULT_BOUND_MB, MIN_BOUND_MB};
 use crate::mcp::{MAX_CLOSING_PIDS, MAX_SEATS, QUIET, WATCH};
 use crate::rest::{Cause, Source};
 use crate::{CLIPBOARD_TIMEOUT, KEPT_COMMITS, KEPT_FRAMES, KEPT_INPUTS, MAX_LAYOUT_NAME};
@@ -199,8 +200,14 @@ pub fn definitions() -> Value {
                 same tree on the machine's own pids, where a setuid program elevates, a \
                 program's kill -9 -1 reaches every process of the user's, the user's session \
                 included, and the seat's init, should it be killed at the same moment as Yuna, \
-                leaves its programs running. A seat's init that does not answer within 5 s ends every program of the \
-                seat. list gives each program's state, \
+                leaves its programs running. A seat's init that does not answer within 5 s ends \
+                every program of the seat. A program has a bound on its memory, max_memory_mb. \
+                memory says it: bound_mb; held_by: group, the program and all it started counted \
+                together, and ended together by SIGKILL past the bound, its neighbours untouched, \
+                or process, where the user's systemd gives no control group: each of its \
+                processes is bound alone, and one past the bound is refused memory, which most \
+                programs end on; bound_reached: whether it was ended for it, null when nothing \
+                tells. list gives each program's state, \
                 group_running, whether any process of its tree still runs, its log's size, its \
                 run_percent (100 free, 0 frozen) and protocol_error: the last Wayland protocol \
                 error one of its connections was ended for (interface, object, code, message), \
@@ -247,6 +254,12 @@ pub fn definitions() -> Value {
                         "description": "start: on its seat's accessibility bus, its tree read \
                             by the accessibility tool, with its seat's session bus; false by \
                             default" },
+                    "max_memory_mb": { "type": "integer", "minimum": 0, "maximum": u32::MAX,
+                        "description": format!("start: the most memory it may take, in MiB: \
+                            {MIN_BOUND_MB} at least, or 0 for no bound, for a program that \
+                            reserves far more than it uses, as one built with AddressSanitizer \
+                            does; {DEFAULT_BOUND_MB} by default, or half the machine's memory if \
+                            that is less") },
                     "program": { "type": "integer",
                         "description": "stop, log, freeze, thaw, slow: the program's id" },
                     "force": { "type": "boolean",

@@ -24,6 +24,7 @@
 //! own, each read alone:
 //!
 //! - `inits.rs`: each seat's init, made at its first program, watched in the loop;
+//! - `memory.rs`: the bound on a program's memory, and what holds it;
 //! - `pace.rs`: a program frozen, thawed or slowed, and its pace ended;
 //! - `environment.rs`: the variables a program and a seat's `dbus-daemon` get;
 //! - `homes.rs`: the seats' throwaway homes, and their folder in `TMPDIR`;
@@ -39,6 +40,7 @@ mod folder;
 mod homes;
 mod inits;
 mod log;
+mod memory;
 mod pace;
 mod processes;
 #[cfg(test)]
@@ -87,6 +89,7 @@ pub use homes::HOMES_LINK;
 #[cfg(debug_assertions)]
 pub use inits::SEATS_IN_TREE_MODE;
 pub use log::{LOG_HEAD, LOG_TAIL, LOGS_SHARE, LogRead, THROTTLE};
+pub use memory::{DEFAULT_BOUND_MB, HeldBy, MIN_BOUND_MB, ProgramMemory};
 pub use pace::{PACE_PERIOD, Pace};
 pub use processes::{END_GRACE, KILL_WAIT, LOOK_AGAIN, any_alive, end_after_panic, signal_all};
 /// How a program ended: [`End::Unknown`] when its guardian, or its seat's init, was killed
@@ -133,6 +136,8 @@ pub struct Program {
     /// How its seat's init contains it: in namespaces, or as a tree where the kernel refused
     /// them.
     pub containment: Containment,
+    /// The bound on its memory, and what holds it.
+    pub memory: ProgramMemory,
     /// How its own process ended; none while it runs.
     pub end: Option<End>,
     /// Its log file: its standard output and errors, in the order they came, its first bytes,
@@ -181,6 +186,11 @@ impl Program {
             command,
             accessible: false,
             containment: Containment::Namespace,
+            memory: ProgramMemory {
+                bound_mb: Some(u32::MAX),
+                held_by: Some(HeldBy::Process),
+                bound_reached: None,
+            },
             end: None,
             log,
             protocol_error: None,
@@ -255,6 +265,27 @@ pub struct Start {
     pub cwd: Option<PathBuf>,
     /// The addresses of its seat's two buses, when it is started with accessibility.
     pub accessibility: Option<SeatBuses>,
+    /// The bound on its memory, in MiB: 0 for none, [`DEFAULT_BOUND_MB`] at most without one.
+    pub max_memory_mb: Option<u32>,
+}
+
+/// What a start gives a program besides what was asked: its id, its whole environment, its bound in
+/// MiB, its runtime folder and its log's path.
+struct NewProgram<'a> {
+    id: u64,
+    environment: BTreeMap<OsString, OsString>,
+    bound_mb: Option<u32>,
+    runtime: &'a Path,
+    log: &'a Path,
+}
+
+/// What a start made: the program in its seat's init, how it is contained and its memory held,
+/// and its log.
+struct Launched {
+    started: Started,
+    containment: Containment,
+    memory: ProgramMemory,
+    log_state: Rc<RefCell<ProgramLog>>,
 }
 
 /// The programs of one `yuna mcp`, their seats' inits, the folder of the seats' sockets, the
@@ -422,6 +453,7 @@ impl Programs {
         {
             return Err(format!("{} cannot name a variable", shown(bad)));
         }
+        let bound_mb = memory::bound_mb(start.max_memory_mb)?;
         // What the inits told since they last woke Yuna: a tree that ended frees its place.
         let seats: Vec<SeatId> = self.inits.keys().copied().collect();
         for seat in seats {
@@ -450,8 +482,14 @@ impl Programs {
             add_home_variables(&mut environment, home, &start.env);
         }
         add_accessibility_variables(&mut environment, start.accessibility.as_ref(), &start.env);
-        let launched = self.launch(handle, seat, environment, &start, &runtime, &log);
-        let (started, containment, log_state) = match launched {
+        let new = NewProgram {
+            id,
+            environment,
+            bound_mb,
+            runtime: &runtime,
+            log: &log,
+        };
+        let launched = match self.launch(handle, seat, &start, new) {
             Ok(launched) => launched,
             Err(reason) => {
                 let _ = fs::remove_file(&log);
@@ -461,8 +499,14 @@ impl Programs {
                 return Err(reason);
             }
         };
+        let Launched {
+            started,
+            containment,
+            memory,
+            log_state,
+        } = launched;
         let pid = started.pid.and_then(Pid::from_raw);
-        tracing::info!(program = id, seat = seat.0, pid = ?pid, ?containment, command = ?start.command, "program started");
+        tracing::info!(program = id, seat = seat.0, pid = ?pid, ?containment, ?memory, command = ?start.command, "program started");
         if let Some(init) = self.inits.get_mut(&seat) {
             init.programs.insert(started.program, id);
         }
@@ -473,6 +517,7 @@ impl Programs {
             command: start.command,
             accessible: start.accessibility.is_some(),
             containment,
+            memory,
             end: None,
             log,
             protocol_error: None,
@@ -495,36 +540,35 @@ impl Programs {
             .ok_or_else(|| "the program was forgotten".to_owned())
     }
 
-    /// Makes a program's runtime folder and log, starts it on `seat` with `environment`, through
-    /// its seat's init, started first at the seat's first program, and reads its output into
-    /// the log. Returns what the init started, how it contains it, and its log.
+    /// Makes a program's runtime folder and log, starts it on `seat` through its seat's init,
+    /// started first at the seat's first program, its memory held, and reads its output into the
+    /// log.
     fn launch(
         &mut self,
         handle: &LoopHandle<'static, State>,
         seat: SeatId,
-        environment: BTreeMap<OsString, OsString>,
         start: &Start,
-        runtime: &Path,
-        log_path: &Path,
-    ) -> Result<(Started, Containment, Rc<RefCell<ProgramLog>>), String> {
+        new: NewProgram<'_>,
+    ) -> Result<Launched, String> {
         fs::DirBuilder::new()
             .mode(0o700)
-            .create(runtime)
+            .create(new.runtime)
             .map_err(|e| format!("its runtime folder cannot be created: {e}"))?;
         let log = OpenOptions::new()
             .read(true)
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(log_path)
+            .open(new.log)
             .map_err(|e| format!("its log cannot be created: {e}"))?;
         let (output_read, output_write) = pipe_with(PipeFlags::CLOEXEC)
             .map_err(|e| format!("its output's pipe cannot be created: {e}"))?;
         let argv: Vec<OsString> = start.command.iter().map(OsString::from).collect();
-        let environment: Vec<(OsString, OsString)> = environment.into_iter().collect();
+        let environment: Vec<(OsString, OsString)> = new.environment.into_iter().collect();
         let (keeps, in_the_way) = self.log_size();
         let init = self.init_of(handle, seat)?;
         let containment = init.seat.containment();
+        let hold = init.group.hold(seat, &init.seat, new.id, new.bound_mb);
         let started = init
             .seat
             .spawn(&ProgramStart {
@@ -533,8 +577,12 @@ impl Programs {
                 cwd: start.cwd.as_deref(),
                 stdout: output_write.as_fd(),
                 stderr: output_write.as_fd(),
+                memory: hold.for_the_init(),
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| {
+                init.group.remove(new.id);
+                error.to_string()
+            })?;
         // Only now: a start that fails costs no program its log.
         for id in in_the_way {
             if let Some(index) = self.list.iter().position(|program| program.id == id) {
@@ -555,7 +603,12 @@ impl Programs {
             tracing::warn!(%error, program = ?start.command[0], "a program's output cannot be read");
             log_state.borrow_mut().ended = true;
         }
-        Ok((started, containment, log_state))
+        Ok(Launched {
+            started,
+            containment,
+            memory: hold.told(),
+            log_state,
+        })
     }
 
     /// `seat`'s init, started at the seat's first program.
@@ -773,10 +826,10 @@ impl Programs {
         for report in reports {
             match report {
                 Report::ProgramEnded { program, end } => {
-                    let id = self
-                        .inits
-                        .get(&seat)
-                        .and_then(|init| init.programs.get(&program).copied());
+                    let Some(init) = self.inits.get(&seat) else {
+                        continue;
+                    };
+                    let id = init.programs.get(&program).copied();
                     let Some(entry) = id.and_then(|id| {
                         self.list
                             .iter_mut()
@@ -784,22 +837,26 @@ impl Programs {
                     }) else {
                         continue;
                     };
-                    tracing::info!(program = entry.id, ?end, "program ended");
+                    entry.memory.look(&init.group, entry.id);
+                    tracing::info!(program = entry.id, ?end, memory = ?entry.memory, "program ended");
                     entry.end = Some(end);
                     entry.reaped = Some(Instant::now());
                     self.exits.push((seat, entry.id, end));
                 }
                 Report::TreeEnded { program } => {
-                    let id = self
-                        .inits
-                        .get_mut(&seat)
-                        .and_then(|init| init.programs.remove(&program));
-                    if let Some(entry) =
-                        id.and_then(|id| self.list.iter_mut().find(|entry| entry.id == id))
-                    {
+                    let Some(init) = self.inits.get_mut(&seat) else {
+                        continue;
+                    };
+                    let Some(id) = init.programs.remove(&program) else {
+                        continue;
+                    };
+                    if let Some(entry) = self.list.iter_mut().find(|entry| entry.id == id) {
+                        // What it left may have reached the bound after its own end.
+                        entry.memory.look(&init.group, id);
                         entry.tree_runs = false;
                         unpace(handle, entry);
                     }
+                    init.group.remove(id);
                 }
             }
         }
