@@ -19,9 +19,10 @@
 //! Keys are pressed by their XKB keycode, a key named by a keysym it types. Text is typed through
 //! the seat's keymap, `us` unless its agent changed it (`keymap.rs`): each character by its key,
 //! Shift, AltGr or level 5's key held where its level needs it, in its group, which the keymap's
-//! own switch locks first and locks back at the end. A character the keymap's keys do not type
-//! is committed to the text field enabled where the keyboard is, through `text-input-v3`
-//! (`text_input.rs`); with none, it is typed through Smithay's `inject_text_keysyms`, which gives
+//! own switch locks first and locks back at the end. A text with a character the keymap's keys do
+//! not type is committed to the text field enabled where the keyboard is, through `text-input-v3`
+//! (`text_input.rs`), Return, Tab and BackSpace alone still by their keys; with no field, that
+//! character is typed through Smithay's `inject_text_keysyms`, which gives
 //! the focused client a keymap of its own for it, then the seat's back. Events carry Yuna's
 //! clock's time.
 //!
@@ -955,8 +956,9 @@ impl State {
 
     /// Types `text` on `seat`'s keyboard, to the surface it is on: each character by its keys in
     /// the seat's keymap, the keys that pick its level or lock its group first, the group the
-    /// keyboard had locked again at the end; lacking keys, committed to the text field enabled
-    /// there, or, with none, through an injected keymap. Text being composed in that field is
+    /// keyboard had locked again at the end. A text one of whose characters has no key is
+    /// committed whole to the text field enabled there, its control characters apart; with none,
+    /// that character is typed through an injected keymap. Text being composed in that field is
     /// cleared first, as an input method's commit replaces it. Refused, with nothing typed, past
     /// [`MAX_TYPED`] characters, for a character that is no keysym, and when a key the text
     /// needs is held. A key that fails midway stops the typing; the group it started in is
@@ -1095,7 +1097,19 @@ impl State {
                     "{character:?} cannot be typed: it has no keysym"
                 )));
             }
-            match planner.chords_for(keysym) {
+            let chords = if commits && !character.is_control() {
+                None
+            } else {
+                planner.chords_for(keysym)
+            };
+            match chords {
+        // Whole, or not at all: Qt takes a commit at once and the keys sent before it later, so that
+        // a text sent in both ways would arrive in another order.
+        let mut probe = KeyPlanner::new(keymap, start, held);
+        let commits = text_field
+            && text.chars().any(|character| {
+                !character.is_control() && probe.chords_for(keysym_of_char(character)).is_none()
+            });
                 Some(chords) => steps.extend(chords.into_iter().map(Typed::Keys)),
                 None if text_field => match steps.last_mut() {
                     Some(Typed::Committed(committed)) => committed.push(character),

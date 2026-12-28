@@ -605,9 +605,9 @@ pub fn definitions() -> Value {
                 adds no modifier. tap takes keys joined by +, the last pressed while the others \
                 are held: ctrl+shift+t; ctrl, shift, alt, super and altgr name modifiers. type \
                 types text through the seat's layout, us unless changed, with Shift, AltGr and \
-                the layout's own switch between its layouts, any character included: one its \
-                keys do not type is committed to the text field there when it speaks \
-                text-input-v3. preedit shows text being composed in that text field, as an input \
+                the layout's own switch between its layouts, any character included: with one \
+                its keys do not type, the text is committed whole to the text field there when it \
+                speaks text-input-v3. preedit shows text being composed in that text field, as an input \
                 method does, until the next type replaces it; empty text clears it. layout sets \
                 the seat's XKB layout, variant and options, on the evdev rules and a pc105 \
                 keyboard: fr, or us,ru with the option grp:alt_shift_toggle; every program of \

@@ -1,9 +1,10 @@
 //! Text fields through `text-input-v3`, Yuna being the input method of each agent's seat
 //! ([ADR-0043](../../../../docs/adr/0043-text-input-and-the-rest-of-slimeengines-examples.md)):
-//! a field is entered with its window's keyboard and left with it; once enabled, a character
-//! outside `us` is committed to it rather than typed through a keymap of its own, text being
-//! composed shows until the next text typed. The owner's seat has no input method: its fields are never entered, and it takes no text. Text
-//! holding a NUL, and a key name holding one, are refused.
+//! a field is entered with its window's keyboard and left with it; once enabled, a text with a
+//! character outside `us` is committed to it rather than typed through a keymap of its own, text
+//! being composed shows until the next text typed. The owner's seat has no input method: its fields
+//! are never entered, and it takes no text. Text holding a NUL, and a key name holding one, are
+//! refused.
 
 use yuna::{BUTTON_LEFT, MAX_TEXT_BYTES, OWNER_SEAT};
 
@@ -36,11 +37,11 @@ fn focused_field() -> (yuna::Compositor, yuna_types::SeatId, InputClient) {
     (compositor, a, client)
 }
 
-/// Enabled, the field takes the characters outside `us` as committed text, between the keys of
-/// the others, in order, with no keymap change; disabled, they go through an injected keymap
-/// again.
+/// Enabled, the field takes a text with characters outside `us` committed whole, none of it by
+/// keys, which Qt would read after the commit; Return alone keeps its key, and a text of `us` its
+/// keys. No keymap changes. Disabled, such characters go through an injected keymap again.
 #[test]
-fn an_enabled_field_takes_text_outside_us_committed_and_keys_for_the_rest() {
+fn an_enabled_field_takes_a_text_outside_us_committed_whole() {
     let (mut compositor, a, mut client) = focused_field();
     assert!(!compositor.text_field_enabled(a), "not enabled yet");
     client.enable_text_field(true);
@@ -52,19 +53,28 @@ fn an_enabled_field_takes_text_outside_us_committed_and_keys_for_the_rest() {
     compositor.type_text(a, "Grüße, 日本!").expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.received, "Grüße, 日本!");
-    assert_eq!(client.state.typed, "Gre, !", "the keys typed us alone");
+    assert_eq!(client.state.typed, "", "no key");
     assert_eq!(keymaps(&client.take_events()), 0, "no keymap change");
     assert_eq!(
         client.state.text_events,
         [
             // Any text being composed cleared first.
             TextEvent::Done(1),
-            TextEvent::Commit(Some("üß".to_owned())),
-            TextEvent::Done(1),
-            TextEvent::Commit(Some("日本".to_owned())),
+            TextEvent::Commit(Some("Grüße, 日本!".to_owned())),
             TextEvent::Done(1),
         ]
     );
+    client.state.text_events.clear();
+    client.state.keysyms.clear();
+    compositor.type_text(a, "Zoé\n").expect("text typed");
+    client.roundtrip(&mut compositor);
+    let commit = TextEvent::Commit(Some("Zoé".to_owned()));
+    assert!(client.state.text_events.contains(&commit));
+    assert_eq!(client.state.keysyms, [xkbcommon::xkb::Keysym::Return]);
+    client.state.typed.clear();
+    compositor.type_text(a, "plain").expect("text typed");
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.state.typed, "plain", "by its keys");
 
     client.enable_text_field(false);
     client.roundtrip(&mut compositor);

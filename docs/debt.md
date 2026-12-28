@@ -316,6 +316,10 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - What an enabled text field tells of itself, its surrounding text, its cursor's rectangle and its
   content type, is read off the wire and left: nothing in Yuna reads them. The input method of
   Stage 2c will.
+- `keyboard type` of a text that holds a Return, a Tab or a BackSpace before a character the layout
+  has no key for sends the first by its key and the rest as a commit, which Qt takes first: `a\né`
+  arrives as `aé` and a Return. Kept: a Return committed as text would not submit a form; type the
+  lines in calls of their own.
 - The owner's seat has no input method: a real one, `input-method-v2`, comes at Stage 2c.
 
 ## Keyboard layouts
