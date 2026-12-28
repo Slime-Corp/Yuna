@@ -881,7 +881,8 @@ Yuna's code were not traced, but where one is named.
 - **Subsurfaces.** These are the `*Subsurfaces/Subsurface*Test` tests.
   - A desynchronised subsurface's position is applied at its own commit, not its parent's
     (`subsurface_extends_parent_input_region` among others).
-  - `place_above` and `place_below` do not change which surface the pointer hits.
+  - `place_above` and `place_below` do not change which surface the pointer hits. Their order is
+    applied at once, not at the parent's commit (read in Smithay's code, not tested).
   - A surface that moves under a still pointer is not entered again.
   - The buffer a synchronised subsurface's newer commit replaces before its parent's is not released
     then.
