@@ -1929,10 +1929,14 @@ fn matches_of<'a>(
         let candidates = windows_of(call.seat, walk.apps[app].app.pid, windows);
         let found_window = window_of_node(walk, (app, node), &candidates);
         let window = found_window.as_ref().ok().copied();
-        // An action is told of one whose window is not known, rather than that there is none.
-        let unknown = window.is_none() && call.aiming.is_some();
-        if call.window.is_some() && window.map(|window| window.id) != call.window && !unknown {
-            continue;
+        if let Some(asked) = call.window {
+            // An action is told of one that may be in its window, rather than that there is none.
+            let may_be = call.aiming.is_some()
+                && window.is_none()
+                && may_be_in(walk, (app, node), asked, &candidates);
+            if window.map(|window| window.id) != Some(asked) && !may_be {
+                continue;
+            }
         }
         let rect = if walk.apps[app].nodes[node].depth == 0 {
             Err(NoRect::Lasting(APPLICATION_ROOT.to_owned()))
@@ -1961,6 +1965,35 @@ fn windows_of(
         .collect()
 }
 
+/// The title of the window that holds node `(application, node)` of `walk`, as its window node is
+/// named: none for a window without a title, whose node has no name. Cut as a description cuts it.
+fn window_title(walk: &Walk, (app, node): (usize, usize)) -> &str {
+    let name = walk
+        .window_node(app, node)
+        .and_then(|window_node| window_node.name.as_deref());
+    cut(name.unwrap_or_default())
+}
+
+/// Those of `windows` titled `title`.
+fn titled<'a>(title: &str, windows: &[&'a WindowDescription]) -> Vec<&'a WindowDescription> {
+    let has_it = |window: &&WindowDescription| window.title.as_deref().unwrap_or_default() == title;
+    windows.iter().copied().filter(has_it).collect()
+}
+
+/// Whether node `(application, node)` of `walk`, whose window is not known, may be in window
+/// `asked`: that is one of `candidates`, its program's, and its title is the node's window's, or no
+/// window's is, as while a title changes.
+fn may_be_in(
+    walk: &Walk,
+    (app, node): (usize, usize),
+    asked: WindowId,
+    candidates: &[&WindowDescription],
+) -> bool {
+    let named = titled(window_title(walk, (app, node)), candidates);
+    let among = if named.is_empty() { candidates } else { &named };
+    among.iter().any(|window| window.id == asked)
+}
+
 /// The window of node `(application, node)` of `walk`, among `candidates`, its program's on the
 /// seat: the only one, or the only one titled as the node's window node is named.
 fn window_of_node<'a>(
@@ -1972,19 +2005,9 @@ fn window_of_node<'a>(
         [only] => Ok(*only),
         [] => Err(NoRect::Passing(NO_WINDOW.to_owned())),
         several => {
-            // A window without a title is one whose node has no name; a title several windows
-            // share names none of them. Cut as a description cuts its title.
-            let name = walk
-                .window_node(app, node)
-                .and_then(|window_node| window_node.name.as_deref())
-                .unwrap_or_default();
-            let title = cut(name);
-            let titled: Vec<&WindowDescription> = several
-                .iter()
-                .copied()
-                .filter(|window| window.title.as_deref().unwrap_or_default() == title)
-                .collect();
-            match titled.as_slice() {
+            let title = window_title(walk, (app, node));
+            // A title several windows share names none of them.
+            match titled(title, several).as_slice() {
                 [only] => Ok(*only),
                 _ => Err(NoRect::Passing(format!(
                     "no window: its program has {} windows on the seat, and not one alone is \

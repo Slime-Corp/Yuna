@@ -289,17 +289,18 @@ fn a_walk_is_bounded_by_loops_other_connections_and_its_budget() {
 }
 
 /// A node that gives no children, or not the name asked, may hide what the walk looks for: it is
-/// told as left out. A role that no filter asks hides nothing.
+/// told as left out; so are the states when some are asked. What no filter asks hides nothing.
 #[test]
 fn a_node_that_gives_no_answer_is_told_as_left_out() {
     let mut tree = HashMap::new();
     tree.insert("/root", fake(&[(BUS, "/a"), (BUS, "/b")], 75, "demo"));
     tree.insert("/a", fake(&[], 43, "Save"));
     tree.insert("/b", fake(&[], 43, "Save"));
-    let left_out = |refused: Query| {
+    let left_out = |refused: Query, states: &[&str]| {
         let filter = Filter {
             name: Some("Save".to_owned()),
             whole_name: true,
+            states: states.iter().map(|state| (*state).to_owned()).collect(),
             ..Filter::default()
         };
         let mut walk = Walk::new(vec![(app(), Room::Open)], filter, 100);
@@ -313,10 +314,11 @@ fn a_node_that_gives_no_answer_is_told_as_left_out() {
         assert!(walk.is_done());
         walk.apps[0].left_out
     };
-    assert!(left_out(Query::Children));
-    assert!(left_out(Query::Name));
-    assert!(!left_out(Query::Role));
-    assert!(!left_out(Query::States));
+    assert!(left_out(Query::Children, &[]));
+    assert!(left_out(Query::Name, &[]));
+    assert!(!left_out(Query::Role, &[]));
+    assert!(!left_out(Query::States, &[]));
+    assert!(left_out(Query::States, &["showing"]));
 }
 
 /// An application whose root cannot be read fails alone; one that stops answering is cut at the

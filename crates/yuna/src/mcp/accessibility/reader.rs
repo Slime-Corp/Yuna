@@ -430,12 +430,16 @@ impl Walk {
                 self.apps[app].nodes[node].description = reply.and_then(text_property)
             }
             Query::States => {
-                self.apps[app].nodes[node].states = reply
+                let states = reply
                     .and_then(|reply| reply.body::<Vec<u32>>("au").ok())
                     .map(|mut words| {
                         words.truncate(STATE_WORDS);
                         words
-                    })
+                    });
+                if states.is_none() && !self.filter.states.is_empty() {
+                    app_walk.left_out = true;
+                }
+                app_walk.nodes[node].states = states;
             }
             Query::Interfaces => {
                 let interfaces = reply

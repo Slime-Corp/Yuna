@@ -119,6 +119,17 @@ impl Aiming {
                  the pid of the program meant, if it is another one, or x and y"
             ));
         }
+        let gave_no_states = |found: &&Match<'_>| {
+            let node = &walk.apps[found.app].nodes[found.node];
+            node.states.is_none()
+        };
+        if let Some(silent) = named.iter().copied().find(gave_no_states) {
+            return Err(format!(
+                "whether its program shows it is not known, an element so named not having said: \
+                 {}. Give x and y",
+                listed(walk, &[silent])
+            ));
+        }
         if walk.has_more() {
             return Err(format!(
                 "more than {MAX_MATCHES} elements are so named. Give the role or the pid that \

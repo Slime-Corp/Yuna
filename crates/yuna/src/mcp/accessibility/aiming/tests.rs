@@ -220,6 +220,20 @@ fn nothing_is_done_while_a_tree_was_not_read_whole() {
     }
 }
 
+/// An element that did not say its states may be the one shown: the other is not taken for it.
+#[test]
+fn nothing_is_done_while_an_element_of_that_name_says_no_state() {
+    let mut aiming = click("Save");
+    let two = [button("Save", 100.0), button("Save", 300.0)];
+    for _ in 0..3 {
+        let silent = |app: &mut AppWalk| app.nodes[1].states = None;
+        assert_eq!(look_when(&mut aiming, &two, Some(1), silent), None);
+    }
+    let said = missing(&aiming);
+    assert!(said.contains("is not known"), "{said}");
+    assert!(said.contains("at (300, 100)"), "{said}");
+}
+
 /// More elements of that name than a walk keeps: those it left out are not known.
 #[test]
 fn nothing_is_done_when_more_bear_the_name_than_a_walk_keeps() {

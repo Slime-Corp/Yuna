@@ -17,9 +17,12 @@ use std::os::fd::OwnedFd;
 use serde_json::json;
 use zbus::wire::{OwnedObjectPath, Variant};
 
+use super::aiming::Aiming;
+use super::reader::Node;
 use super::*;
 use crate::dbus::{Body, INVALID_ARGS, UNKNOWN_METHOD};
 use crate::mcp::protocol::Revision;
+use crate::mcp::tools::{PointerAction, PointerCall};
 use crate::{Config, ServedSeat};
 
 /// MCP's client asking through request `id`.
@@ -1854,4 +1857,45 @@ fn an_application_is_woken_once_at_its_embedding() {
             && programs[0].reply(third).is_some()
             && wakes(programs[0]) == 1
     });
+}
+
+/// An action that names its window is told of its elements, and of those that may be in it, their
+/// window's title being several's or nobody's: never of one whose window has another title.
+#[test]
+fn an_action_in_a_window_is_told_of_what_may_be_in_it() {
+    let mut windows = windows_of_the_app(3);
+    let titles = ["Doc", "Untitled", "Untitled"];
+    for (n, (window, title)) in (1..).zip(windows.iter_mut().zip(titles)) {
+        window.id = WindowId(n);
+        window.title = Some(title.to_owned());
+    }
+    let node = |name: &str, depth, top| {
+        let mut node = Node::default();
+        node.name = Some(name.to_owned());
+        node.depth = depth;
+        node.top = top;
+        node.candidate = name == "Save";
+        node
+    };
+    let filter = Filter {
+        name: Some("Save".to_owned()),
+        whole_name: true,
+        ..Filter::default()
+    };
+    let told = |window: u64, tops: [&str; 3]| {
+        let mut nodes = vec![node("app", 0, None)];
+        nodes.extend(tops.map(|top| node(top, 1, None)));
+        nodes.extend((1..=3).map(|top| node("Save", 2, Some(top))));
+        let walk = Walk::ended(app(), filter.clone(), nodes);
+        let mut call = tree_call(1);
+        call.window = Some(WindowId(window));
+        let click = PointerCall::of(PointerAction::Click);
+        call.aiming = Some(Aiming::new(click, Some("Save".to_owned())));
+        let matches = matches_of(&call, &walk, &windows, &[], &[], false);
+        matches.iter().map(|found| found.node).collect::<Vec<_>>()
+    };
+    assert_eq!(told(1, titles), [4], "its own alone");
+    assert_eq!(told(2, titles), [5, 6], "either may be in it");
+    assert_eq!(told(1, ["Doc", "Untitled", "Changing"]), [4, 6]);
+    assert_eq!(told(9, titles), [0_usize; 0], "another program's window");
 }
