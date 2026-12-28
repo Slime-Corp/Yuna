@@ -259,7 +259,8 @@ read again.
     (`a_window_that_moves_under_a_held_button_is_told_its_place_in_it`);
   - a menu's grab that ends otherwise than by a press gives the pointer back without the `frame`
     that ends its `enter` or its motion, until the next event
-    (`a_menu_closed_by_its_program_gives_the_pointer_back`);
+    (`a_menu_closed_by_its_program_gives_the_pointer_back`). The fuzz target `input` allows for it
+    while a menu is open and one step later, and may still stop on it: the `enter` can come later;
   - a submenu that takes its grab with its menu's serial has the keyboard pass by the window, and a
     menu opened on it with that serial is refused
     (`a_submenu_takes_its_grab_with_its_menus_serial`);
@@ -392,8 +393,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   is its windows'; revisited when the X11 manager becomes a task, at Stage 2a, M2.17.
 - Damage is not followed by client: a commit counts among a frame's causes when it brought a
   buffer, whatever part of the frame it damaged. Kept: the frame record names each commit's
-  window, and damage is per output, in Smithay's tracker and in the scene's lists; looked at again
-  at Stage 2a, M2.9, once the scene alone draws.
+  window, and damage is per output, in Smithay's tracker and in the scene's lists.
 - Each client costs Yuna a second descriptor, so a seat's socket runs out of descriptors at about
   half the clients it did. A client whose second descriptor cannot be made is served unnamed,
   counted among the unnamed wakes. Kept: the limit is raised at start; the pidfd taken at accept
@@ -947,8 +947,9 @@ Yuna's code were not traced, but where one is named.
   named and each frame recorded (M2.4d); followed by Stage 2a, M2.18a (the programs contained).
 - The parity script has no scenario for popups, X11 windows, captures or subsurfaces; the held
   captures (`captures_held/`) hold how they look, not what they cost. Paid before the milestones
-  that rewrite them: subsurfaces at M2.16 (the store, wired), X11 windows at M2.9 (Vulkan the
-  default), captures at M2.10, popups at M2.13.
+  that rewrite them: subsurfaces at M2.16 (the store, wired), captures at M2.10, popups at M2.13;
+  X11 windows at M2.17 (the X11 manager, a task), whose manager runs inline: on a thread of its
+  own, as today, its work falls in one period or the next, and two runs' counts differ.
 - The parity script's "allocations a frame through Yuna's binary" counts the blocks whose stack,
   within DHAT's 12 frames, passes through Yuna's binary, Mesa's allocations called from Yuna
   included; ADR-0140's target needs the innermost frame outside the allocator. Paid at

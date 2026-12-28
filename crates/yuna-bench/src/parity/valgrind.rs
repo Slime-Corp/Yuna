@@ -157,7 +157,7 @@ pub struct Allocations {
     pub bytes: u64,
     /// Blocks allocated by a call that went through the measured binary's own code.
     pub own_blocks: u64,
-    /// Blocks that Yuna's own code asked for, and no library it calls: see [`Whose`].
+    /// Blocks that Yuna's own code asked for, and no library it calls: see `Whose`.
     pub code_blocks: u64,
     /// The bytes the heap still held when the process ended (DHAT's `eb`): what it kept, a leak
     /// among it, when it is ended by a signal before it frees anything. Not the heap's peak,
