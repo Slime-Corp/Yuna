@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use smithay::utils::{Physical, Rectangle};
+use wayland_server::Resource;
 use yuna_types::{FrameId, OutputId, Rect, SeatId, WindowId};
 
 use crate::Error;
@@ -27,7 +28,6 @@ use crate::clock::Deadline;
 use crate::output::RefreshAt;
 use crate::output::{OutputMode, to_i32};
 use crate::screencopy::ClientFrame;
-use crate::seats::seat_of_surface;
 use crate::state::State;
 use crate::wlr_screencopy::WlrFrame;
 
@@ -417,7 +417,7 @@ fn hidden(window: WindowId) -> String {
 
 impl State {
     /// Asks a capture of `target` on agent seat `seat`'s output, at `size`. Refused, with what
-    /// to do, for another seat's output or window, a hidden window, and a region off its
+    /// to do, for an output or a window it has not, a hidden window, and a region off its
     /// output. Its pixels come in [`State::take_captures`], at its output's newest frame. A
     /// window's capture asked while an arrangement is pending waits for it: it shows the window
     /// where that arrangement puts it, or fails if it hides it.
@@ -438,12 +438,9 @@ impl State {
                         .map(|o| o.id)
                         .ok_or_else(|| Error::Refused(format!("seat {} has no output", seat.0)))?,
                 };
-                let index = self
-                    .output_index(output)
-                    .filter(|&index| self.outputs[index].seat == seat)
-                    .ok_or_else(|| {
-                        Error::Refused(format!("no output {} on seat {}", output.0, seat.0))
-                    })?;
+                let index = self.output_index(output).ok_or_else(|| {
+                    Error::Refused(format!("no output {} on seat {}", output.0, seat.0))
+                })?;
                 if let Some(region) = region {
                     let (width, height) = logical_units(&self.outputs[index].mode);
                     let fits = |start: u32, length: u32, side: u32| {
@@ -465,7 +462,7 @@ impl State {
                     .windows
                     .get(&window)
                     .and_then(|id| self.toplevels.get(id))
-                    .filter(|toplevel| seat_of_surface(toplevel.wl_surface()) == seat)
+                    .filter(|toplevel| toplevel.wl_surface().is_alive())
                     .ok_or_else(|| {
                         Error::Refused(format!("no window {} on seat {}", window.0, seat.0))
                     })?;
@@ -511,7 +508,7 @@ impl State {
     /// Queues a capture of `output` for its next refresh, or the next that draws something when
     /// `new_content`; or for its frame in flight, if nothing newer waits to be drawn. A capture of the newest frame arms that refresh when none is armed: due at
     /// once on an idle output, and drawing nothing new, so that a client asking frames again and
-    /// again costs one copy a refresh at most. An agent's, one at a time for each seat, is
+    /// again costs one copy a refresh at most. An agent's, one at a time, is
     /// copied at once instead, unless the output lost its frame to a drawing that failed: a
     /// refresh then draws it again.
     pub(crate) fn queue_capture(

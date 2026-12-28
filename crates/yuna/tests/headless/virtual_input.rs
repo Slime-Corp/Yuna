@@ -78,8 +78,8 @@ fn the_owners_seat_is_offered_no_virtual_input() {
 }
 
 /// A driver clicks, scrolls and types in a window, which gets each event once; the client of the
-/// window that had the keyboard gets nothing of it. A virtual keyboard's keys are read with its own keymap,
-/// French here, and Yuna's own keys with the seat's `us` again, in turn.
+/// window that had the keyboard gets nothing of it. A virtual keyboard's keys are read with its own
+/// keymap, French here, and Yuna's own keys with the seat's `us` again, in turn.
 #[test]
 fn a_virtual_keyboard_and_pointer_drive_the_window_they_reach_alone() {
     let (mut compositor, a) = agent_seat();

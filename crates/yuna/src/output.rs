@@ -423,11 +423,7 @@ impl State {
             Some((rect.x.round() as i32, rect.y.round() as i32).into()),
         );
         output.set_preferred(smithay_mode);
-        // Shown to its seat's clients alone (ADR-0042).
-        let global = output
-            .create_global_with_filter::<State, _>(&self.display_handle, move |client| {
-                crate::seats::belongs_to(client, seat)
-            });
+        let global = output.create_global::<State>(&self.display_handle);
         let colour = self.colour.record(
             mode.hdr()
                 .map_or_else(sdr_description, |monitor| monitor.hdr_description()),
@@ -739,8 +735,7 @@ impl State {
         self.retired_globals
             .push((self.clock.now(), removed.global));
         tracing::info!(output = id.0, "virtual output removed");
-        // Its seat's outputs, which take its workspaces, show the change at once (ADR-0052); the
-        // other seats' motions go on (ADR-0015).
+        // The outputs left, which take its workspaces, show the change at once (ADR-0052).
         self.mark_layout_changed(Change::InstantFor(BTreeSet::from([seat])));
     }
 
@@ -752,7 +747,7 @@ impl State {
             .collect()
     }
 
-    /// Destroys the globals of outputs and seats removed at least [`RETIRED_GLOBAL_LIFETIME`]
+    /// Destroys the globals of outputs removed at least [`RETIRED_GLOBAL_LIFETIME`]
     /// ago on Yuna's clock, so that on the manual clock they follow the time a test steps. Run
     /// at the end of each round: at rest, a disabled global waits for the next round, which
     /// costs a little memory and no wake-up.

@@ -51,16 +51,17 @@ limits are in its code's documentation, linked from here; why each decision was 
 **Who owns which state:**
 
 - [`Compositor`](../crates/yuna/src/compositor.rs) owns the event loop, the Wayland display,
-  `State`, the seats' sockets and the Xwaylands, which it ends first when it drops. `State` holds
-  the rest: the layout, the motion, the clock, the outputs, the seats, the record of windows, the
+  `State`, the seat's socket and its Xwayland, which it ends first when it drops. `State` holds
+  the rest: the layout, the motion, the clock, the outputs, the seat, the record of windows, the
   renderer, the selections and the rest auditor.
-- The layout alone decides where each window goes and which window has each seat's focus. The
+- The layout alone decides where each window goes and which window has the seat's focus. The
   shell's record, `Toplevel`, ties each `WindowId` to its surface.
 - The clock owns every deadline of the frame loop.
-- Each seat owns its branch of the layout, its focus, its selections, its outputs, its socket and
-  its X display. Nothing one seat does reaches another's focus or input.
-- The MCP `Server` owns the `Compositor`, the agents' programs, their logs, folder and homes, each
-  seat's log of events and each seat's accessibility buses.
+- A compositor serves one seat, the owner's or an agent's, chosen as it starts
+  ([ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)). Another agent's seat is in another process,
+  so nothing one seat does reaches another's focus or input.
+- The MCP `Server` owns the `Compositor`, the agents' programs, their logs, folder and homes, its
+  seat's log of events and its accessibility buses.
 - In `yuna --headless`, the IPC socket's `Server` ([`ipc/server.rs`](../crates/yuna/src/ipc/server.rs))
   owns its socket, its connections and its seat's log of events; the program holds it beside the
   `Compositor`, which it reaches between rounds through the `Compositor`'s interface
@@ -162,9 +163,8 @@ own rules.
   compositor.
 - **Who owns what.** A `Layout` holds seats; a seat holds its outputs, its workspaces left
   without an output, and its hidden special workspaces; an output holds its workspaces, shows one,
-  and may show a special workspace over it. An operation reaches only its seat's branch, so an
-  agent's seat never touches the owner's
-  ([ADR-0138](adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)).
+  and may show a special workspace over it. An operation reaches only its seat's branch.
+  Yuna gives it one seat ([ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)).
 - **An operation** names a seat, for a key binding, which acts on what that seat focuses; or a
   window, for its client's request. The model finds them, applies the change to the workspace's
   tiling, scrolling columns or dwindle, or to its floating windows, then tidies the tree.
@@ -489,13 +489,13 @@ Hollow) asks `Compositor::command(Caller, Command)` with `yuna-ipc`'s types
 [`command.rs`](../crates/yuna/src/command.rs) answers it with `Done`, or with a `Refusal` that
 changed nothing:
 
-1. The caller's seat must be one Yuna holds: `UnknownSeat` otherwise, before any other check.
-2. On an agent's seat, every seat but the owner's, the name of a workspace the command names
+1. The caller's seat must be the one Yuna serves, not closed: `UnknownSeat` otherwise, before any
+   other check.
+2. On an agent's seat, the name of a workspace the command names
    (`Command::workspace`), a special one included, is `MAX_WORKSPACE_NAME` bytes at most:
    `WorkspaceNamePastBound` otherwise, whatever else the command names.
 3. A window or an output the command names (`Command::window`, `Command::output`) must be the
-   caller's seat's: any other, another seat's or none, is refused with `WindowNotOnSeat` or
-   `OutputNotOnSeat`, alike, so that an agent neither reaches nor learns of another seat's.
+   caller's seat's: any other is refused with `WindowNotOnSeat` or `OutputNotOnSeat`.
 4. A window given as none is the one the caller's seat focuses: `NoFocusedWindow` when none is.
 5. `CloseWindow` asks the window's client to close it
    ([A window's life](#a-windows-life)); `Minimise` takes the path of a client's own minimising,
@@ -556,8 +556,9 @@ socket's subscribers today, Hollow later ([ADR-0153](adr/0153-one-event-stream-m
    one type for MCP's `events` and the socket's subscribers
    ([`ipc/log.rs`](../crates/yuna/src/ipc/log.rs)): its last 1,024 events, numbered per seat, each
    kept as the compositor told it and written to JSON once, when a reader first reads it, an
-   output added or changed carrying its description as it was then. Each reader holds a cursor in it. MCP's server holds a log for each agent's seat
-   ([The MCP server](#the-mcp-server)); the IPC socket's server one for its seat, emptied when its
+   output added or changed carrying its description as it was then. Each reader holds a cursor in
+   it. MCP's server holds one ([The MCP server](#the-mcp-server)); the IPC socket's server one,
+   emptied when its
    last subscriber leaves, its numbering kept ([The IPC socket](#the-ipc-socket)).
 
 The stream folds into the reads
@@ -578,17 +579,16 @@ window told unresponsive, then responsive, is a story of `x11_windows.rs`.
 Popups ([`popups.rs`](../crates/yuna/src/popups.rs)) are not windows of the layout: Smithay's
 `PopupManager` keeps each window's popups in a tree on its toplevel's surface. A popup is placed
 by its positioner within the output its window is shown on, drawn just above its window, called
-back with it, and dismissed with it. An explicit grab is granted only on the popup's client's own
-seat, with a serial that seat sent to the window; each seat has its own grab. Between refreshes,
+back with it, and dismissed with it. An explicit grab is granted only with
+a serial the seat sent to the window. Between refreshes,
 the keyboard moves only within the window it is on. A popup past a bound (`MAX_POPUPS_PER_WINDOW`,
 `MAX_POPUP_DEPTH`), or with a nonsense positioner, is dismissed at once.
 
 ### Activation and dialogs
 
 [`activation.rs`](../crates/yuna/src/activation.rs) serves `xdg-activation-v1`. A token is valid
-only when asked with its client's own seat and a serial that seat sent there; it lasts
-`TOKEN_LIFETIME` and is used once, by a window of that seat: another seat's window that names it
-leaves it unused. With a valid token, the layout decides (`Layout::request_activation`): the
+only when asked with a serial the seat sent there; it lasts `TOKEN_LIFETIME` and is used once.
+With a valid token, the layout decides (`Layout::request_activation`): the
 window takes the focus at the next refresh, unless a fullscreen window holds the screen. Otherwise
 the window is only marked urgent, so that no program takes a game's screen. An X11 window's
 `_NET_STARTUP_ID` may name a token, and its client's `_NET_ACTIVE_WINDOW` is an activation without
@@ -601,15 +601,15 @@ parent through `xdg_toplevel.set_parent`; the modal hint is read, and nothing us
 
 Virtual outputs ([`output.rs`](../crates/yuna/src/output.rs),
 [ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)) have any size,
-rate and scale, and no monitor. Each belongs to one seat. A compositor keeps `MAX_OUTPUTS` at
-most, every seat's together. A caller adds, changes and removes them by commands
+rate and scale, and no monitor. A compositor keeps `MAX_OUTPUTS` at most. A caller
+adds, changes and removes them by commands
 ([A command](#a-command)); `Compositor::add_output`, `configure_output` and `remove_output` do
-the same for any seat and a whole mode, for `--output`'s outputs, MCP's `seat create`, the
+the same with a whole mode, for `--output`'s outputs, MCP's `seat create`, the
 examples and the tests.
 
 On an agent's seat, through MCP or any other caller, the dispatch bounds what its commands ask
 ([ADR-0183](adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)): an
-output's side to `MAX_OUTPUT_SIDE`, and all of Yuna's outputs, every seat's, to
+output's side to `MAX_OUTPUT_SIDE`, and all of Yuna's outputs to
 `MAX_OUTPUT_PIXELS` together, the pixels of 16 outputs at 3840 × 2160. The owner's outputs are
 bounded by the count and the renderer's limit alone, and may pass the pixels' bound: past it, an
 agent's output configured is refused only when it gains pixels, so that a change of rate or a
@@ -629,7 +629,7 @@ check.
   another output of its seat. Its surfaces leave it, its held feedback is discarded, its deadlines
   are disarmed, and its captures fail (`State::drop_output`). Its global is disabled at once and
   destroyed `RETIRED_GLOBAL_LIFETIME` later, so that a client that bound it late is not ended for
-  it. A closed seat's `wl_seat` goes the same way.
+  it.
 - **Under VRR**, an output emulates amdgpu driving the owner's DisplayPort Adaptive-Sync monitor
   ([ADR-0119](adr/0119-emulated-vrr-as-amdgpu-and-the-owners-monitor-do.md)). Its panel
   ([`vrr.rs`](../crates/yuna/src/vrr.rs)) computes when a frame ready at a given time would show,
@@ -704,25 +704,22 @@ says when. A client that draws again in the image it shows is not held, only cou
 
 ### Seats and input
 
-A seat ([`seats.rs`](../crates/yuna/src/seats.rs),
+A compositor serves one seat for its whole life ([`seats.rs`](../crates/yuna/src/seats.rs),
 [ADR-0138](adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md),
-[ADR-0117](adr/0117-an-agents-seat-through-mcp-tools-input-keyboard-text-and-closing.md))
-is a Smithay seat with a keyboard and, for an agent's, a pointer. Each has its own focus, popup
-grab, selections, cursor, clients, outputs, socket, X display and branch of the layout. Seats
-isolate focus and input, not processes: any program of the user may reach any seat's socket or
-bus.
+[ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)): the one its `Config` names, a `ServedSeat`. It
+is a Smithay seat with a keyboard and, for an agent's, a pointer. Two agents have two Yunas, which
+isolates focus and input, and is no security boundary: any program of the user may reach any
+Yuna's socket or bus.
 
-- **The owner's seat**, `OWNER_SEAT`, exists from the start and takes no input headless; in
-  `yuna mcp` it has no `wl_seat` global, output or socket. **An agent's seat** gets the next id,
-  never reused, a `wl_seat` named `agent-<id>`, and a `us` keyboard whatever the machine's
-  settings.
-- **A client belongs** to the seat whose socket it came through, recorded in its `ClientState`
-  with its process (`ClientProcess`), read once when Yuna accepts it. Its windows open on that
-  seat's workspaces, and every focus of a seat is on its own clients' surfaces. Yuna's fork of
-  Smithay shows each client only its own seat's `wl_seat` and outputs.
+- **The owner's seat**, `OWNER_SEAT`, takes no input headless. **An agent's seat**
+  ([ADR-0117](adr/0117-an-agents-seat-through-mcp-tools-input-keyboard-text-and-closing.md)) has a
+  `wl_seat` named `agent-<id>`, and a `us` keyboard whatever the machine's settings. `yuna mcp`'s
+  front gives each its id, never reused.
+- **Every client is the seat's.** Its windows open on the seat's workspaces. Its `ClientState` keeps
+  its process (`ClientProcess`), read once when Yuna accepts it.
 - **A sandboxed client** came through a socket that a sandbox engine gave Yuna for the programs it
-  isolates ([`security_context.rs`](../crates/yuna/src/security_context.rs)). It belongs to the
-  engine's seat, and never sees the sensitive protocols: data control, captures, virtual input
+  isolates ([`security_context.rs`](../crates/yuna/src/security_context.rs)). It never sees
+  the sensitive protocols: data control, captures, virtual input
   ([ADR-0220](adr/0220-sensitive-protocols-hidden-from-sandboxed-programs-data-control-on-every-seat.md)).
 - **Who a client is.** For an agent's seat, Yuna takes the peer's pidfd at the accept
   (`SO_PEERPIDFD`, `yuna-process`), reads the processes above it in `/proc`, then polls the
@@ -742,10 +739,10 @@ bus.
   ([`text_input.rs`](../crates/yuna/src/text_input.rs)), or else through a keymap Smithay injects
   for it. A seat holds `MAX_HELD_KEYS` keys and `MAX_HELD_BUTTONS` buttons at once, whoever
   presses them.
-- **Removing a seat** (`Compositor::remove_seat`): its keys and buttons are released and its
-  focus leaves first; then its socket and X display go, its clients are ended and freed, and last
-  its outputs, its place in the layout and its `wl_seat` global. A seat's outputs coming and going,
-  or its removal, never end another seat's motion.
+- **Closing an agent's seat** (`Compositor::close_seat`), once: its keys and buttons are released
+  and its focus leaves first; then its socket and X display go, its clients are ended and freed, and
+  last its outputs and its place in the layout. The compositor then serves no seat and takes no
+  client.
 - **Bounds.** A seat serves `MAX_CLIENTS_PER_SEAT` clients at once, its Xwayland neither counted
   nor refused ([ADR-0147](adr/0147-a-seat-connects-256-clients-at-most.md)). Past it, a
   connection on the seat's socket is accepted and closed at once while the socket listens on; Yuna
@@ -761,8 +758,8 @@ bus.
 
 ### Selections
 
-Each seat has its own clipboard and primary selection, which follow its keyboard focus, so a
-selection never crosses seats. [`selection/`](../crates/yuna/src/selection/mod.rs) keeps who owns
+The seat has a clipboard and a primary selection, which follow its keyboard focus.
+[`selection/`](../crates/yuna/src/selection/mod.rs) keeps who owns
 each, and gives its protocols one part each: the requests and offers of `wl_data_device`,
 `primary-selection` and `ext-data-control` (`protocol.rs`), a drag's data (`drag.rs`), and Yuna's
 own writes (`writes.rs`). Between Wayland clients, Yuna passes the reader's pipe to the source and
@@ -801,7 +798,7 @@ A drag starts from a button an agent's pointer holds: it is accepted only with t
 pointer's grab, from the client that was sent the press. The grab is Smithay's, behind a thin
 adapter in `input.rs`; what the drag offers, and what its target answers, is Yuna's
 (`selection/drag.rs`). It offers its source to the surfaces of its seat that the pointer crosses,
-and drops where the button is released. A drag from another seat's client is refused. The
+and drops where the button is released. The
 owner's seat has no pointer headless, so its clients start no drag. The drag's icon is not drawn
 ([debt](debt.md)). `input.rs` gives the rules.
 
@@ -814,7 +811,7 @@ Between X11 and Wayland, drags go both ways in XDND
 ([ADR-0102](adr/0102-drag-and-drop-between-x11-and-wayland-a-drag-session-beside-smithays-grabs.md)).
 Three parts share the work, so that each rule is tested alone:
 
-- [`xwayland/drag_session.rs`](../crates/yuna/src/xwayland/drag_session.rs), each seat's *drag
+- [`xwayland/drag_session.rs`](../crates/yuna/src/xwayland/drag_session.rs), the seat's *drag
   session*, decides. It is plain Rust, with no Smithay, Wayland or X11 type, and tells each
   drag's flow.
 - [`xwayland/drags.rs`](../crates/yuna/src/xwayland/drags.rs) carries out its decisions, with
@@ -957,7 +954,7 @@ place pixels are read back, on the state thread ([debt](debt.md#captures)).
 - **A client's capture**, through `ext-image-copy-capture-v1`
   ([`screencopy.rs`](../crates/yuna/src/screencopy.rs)) or `wlr-screencopy-unstable-v1`
   ([`wlr_screencopy.rs`](../crates/yuna/src/wlr_screencopy.rs)). Every client outside a
-  sandbox sees the globals, and captures only its own seat's outputs. A frame is copied at a refresh, once for all the
+  sandbox sees the globals. A frame is copied at a refresh, once for all the
   frames waiting, so that a client asking again and again costs one copy a refresh at most. A
   later frame waits for a refresh that draws something, so that a recorder costs nothing at rest.
   Each client, and all of them together, keep a bounded number of captures waiting
@@ -979,8 +976,7 @@ that rest: each wake of the loop, by source, seat and client, and each frame dra
   each task's handles sharing a source of their own. The X11 manager's wakes are named, beside
   their seat, by the X11 client whose window an event is of, its process as XRes told it, while
   it has a window.
-- Its memory is bounded by the clients connected, the X11 clients with a window and the seats
-  that exist.
+- Its memory is bounded by the clients connected, and the X11 clients with a window.
 
 ## The MCP server
 
@@ -1025,11 +1021,12 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   `Server::dispatch` reaps the children that ended, reads and answers the requests, records the
   seats' events and writes the replies.
 - **Seats.** Everything an agent does is on a seat of its own, which `seat create` makes with its
-  outputs, its Wayland socket and its X display
+  first output, its Wayland socket and its X display
   ([ADR-0117](adr/0117-an-agents-seat-through-mcp-tools-input-keyboard-text-and-closing.md)).
   Every tool names it, `clock` and `rest` unless one seat alone is live; another seat's output,
   window or program is unknown there. Each seat's Yuna has its own clock, which moves alone when
-  manual. The owner's seat, in each, has no output, socket or `wl_seat`.
+  manual. The compositor has its seat from the start; `seat create` makes it live, once
+  (`SeatStage`), and a Yuna asked for a second refuses it.
 - **The tools**: `seat`, `outputs`, `workspaces`, `spawn`, `windows`, `events`, `frames`,
   `accessibility`, `capture`, `pointer`, `keyboard`, `clipboard`, `clock` and `rest`. Each one's
   arguments are its schema and its results are told in its description (`mcp/tools/schemas.rs`); the
@@ -1045,8 +1042,7 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   [ADR-0179](adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)).
   `notifications/cancelled` drops one, and a seat's closing fails those on it
   ([`mcp/waits.rs`](../crates/yuna/src/mcp/waits.rs)). A capture waits for its frame, its encoder
-  and its frame's boundary, its 5 MB image reserved; the encoders and one more capture are busy
-  at once at most.
+  and its frame's boundary, its 5 MB image reserved. A seat has one capture at a time.
 - **Programs** ([`mcp/programs/`](../crates/yuna/src/mcp/programs/mod.rs)). Each program `spawn`
   starts gets an environment of its own (`environment.rs`), its seat's *throwaway home*
   (`homes.rs`, [ADR-0105](adr/0105-an-agents-programs-on-a-throwaway-home.md)) and a log of its
@@ -1081,8 +1077,8 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   Yuna ends, and with none of Yuna's ambient capabilities
   ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)).
 - **Events** ([`mcp/events.rs`](../crates/yuna/src/mcp/events.rs),
-  [ADR-0153](adr/0153-one-event-stream-marks-at-the-change-mcps-log-per-seat-the-bound.md)). Each
-  agent seat keeps a log of its last `MAX_EVENTS` events, numbered per seat, so that `missed` is
+  [ADR-0153](adr/0153-one-event-stream-marks-at-the-change-mcps-log-per-seat-the-bound.md)). The
+  server keeps a log of its seat's last `MAX_EVENTS` events, numbered per seat, so that `missed` is
   exact: the log type the IPC socket's subscribers read too
   ([`ipc/log.rs`](../crates/yuna/src/ipc/log.rs)), each event written to JSON once, when first
   read, which `events` gives as it is. At each round's end, and at each `events` call, the server records the
@@ -1095,7 +1091,7 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   at most. `pointer` and `keyboard` number each call, and the inputs it sends name it. It never
   waits.
 - **Closing a seat** (`seat close`, [`mcp/seats.rs`](../crates/yuna/src/mcp/seats.rs)). The
-  compositor removes the seat at once ([Seats and input](#seats-and-input)) and the calls waiting
+  compositor closes the seat at once ([Seats and input](#seats-and-input)) and the calls waiting
   on it fail. Then every process of the seat's init gets SIGTERM and SIGCONT through it (in
   namespace mode `kill(-1)` from the namespace's pid 1), and the seat's two bus daemons
   through their pidfds; `END_GRACE` later, the init is killed, which in namespace mode ends the

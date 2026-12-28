@@ -4,11 +4,9 @@
 //! [ADR-0078](../../../docs/adr/0078-agents-seats-in-one-yuna-frozen-until-stage-2s-core.md),
 //! [ADR-0089](../../../docs/adr/0089-yuna-for-the-owners-other-projects.md)).
 //!
-//! Only the clients of agents' seats, their sandboxed ones apart, see the two globals; the owner's seat never takes their
-//! input. A device acts on its client's own seat, the one its client connected through: a device
-//! made for another seat's `wl_seat`, which no real client holds, does nothing. Its seat is read
-//! when it is made, and kept while it lives, so that the keys and buttons Smithay releases when
-//! its client dies still reach that seat. Each client keeps
+//! Only an agent's Yuna has the two globals, and its sandboxed clients do not see them: the
+//! owner's seat never takes their input. What a device holds as its client dies, Smithay
+//! releases on the seat. Each client keeps
 //! [`MAX_VIRTUAL_DEVICES_PER_CLIENT`] devices that act; one made past it does nothing. A key
 //! press past the keys a seat may hold, or of a keycode the device's keymap does not have, and a
 //! button press past the buttons it may hold, are dropped the same way, with a debug log
@@ -42,14 +40,13 @@ use smithay::wayland::virtual_pointer::{
     VirtualPointerBackend, VirtualPointerDevice, VirtualPointerHandler, VirtualPointerManagerState,
 };
 use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_seat::WlSeat;
 use wayland_server::{Client, DisplayHandle};
 use yuna_types::SeatId;
 
 use crate::frame_record::{InputDevice, InputKind};
-use crate::seats::{seat_of_client, seat_of_wl_seat};
+use crate::seats::ServedSeat;
 use crate::security_context::is_trusted;
-use crate::state::{ClientState, OWNER_SEAT, State};
+use crate::state::{ClientState, State};
 
 /// The most virtual devices, keyboards and pointers together, one client keeps acting: a test
 /// driver holds one of each
@@ -58,8 +55,9 @@ pub const MAX_VIRTUAL_DEVICES_PER_CLIENT: usize = 8;
 
 /// The two protocols' globals, and the seat of each device that acts.
 pub(crate) struct VirtualInputState {
-    _keyboards: VirtualKeyboardManagerState,
-    _pointers: VirtualPointerManagerState,
+    /// The seat served.
+    seat: SeatId,
+    _globals: Option<(VirtualKeyboardManagerState, VirtualPointerManagerState)>,
     keyboards: HashMap<VirtualKeyboardDevice, Acting>,
     pointers: HashMap<VirtualPointerDevice, Acting>,
     /// The modifiers each keyboard last set through its `modifiers` request, depressed, latched
@@ -82,11 +80,18 @@ impl Acting {
 }
 
 impl VirtualInputState {
-    /// Creates both globals, seen by the clients of agents' seats alone, but the sandboxed ones.
-    pub(crate) fn new(display: &DisplayHandle) -> VirtualInputState {
+    /// Creates both globals where `served` is an agent's seat, seen by every client but the
+    /// sandboxed ones; none on the owner's seat.
+    pub(crate) fn new(display: &DisplayHandle, served: ServedSeat) -> VirtualInputState {
+        let globals = matches!(served, ServedSeat::Agent(_)).then(|| {
+            (
+                VirtualKeyboardManagerState::new::<State, _>(display, is_trusted),
+                VirtualPointerManagerState::new::<State, _>(display, is_trusted),
+            )
+        });
         VirtualInputState {
-            _keyboards: VirtualKeyboardManagerState::new::<State, _>(display, may_give_input),
-            _pointers: VirtualPointerManagerState::new::<State, _>(display, may_give_input),
+            seat: served.id(),
+            _globals: globals,
             keyboards: HashMap::new(),
             pointers: HashMap::new(),
             modifiers: HashMap::new(),
@@ -99,25 +104,12 @@ impl VirtualInputState {
             + self.pointers.values().filter(|a| of_client(a)).count()
     }
 
-    /// Whether a device of `client`, made for `wl_seat` or for its client's seat when none,
-    /// acts, and on which seat: its client's own, an agent's, while the client keeps fewer than
+    /// Whether a device of `client` acts: while the client keeps fewer than
     /// [`MAX_VIRTUAL_DEVICES_PER_CLIENT`].
-    fn acting(&self, client: Option<Client>, wl_seat: Option<&WlSeat>) -> Option<Acting> {
+    fn acting(&self, client: Option<Client>) -> Option<Acting> {
         let client = client?;
-        let data = client.get_data::<ClientState>()?;
-        let (seat, number) = (data.seat, data.rest_number);
-        if seat == OWNER_SEAT {
-            return None;
-        }
-        if let Some(wl_seat) = wl_seat
-            && seat_of_wl_seat(wl_seat) != Some(seat)
-        {
-            tracing::debug!(
-                seat = seat.0,
-                "a virtual device for another seat does nothing"
-            );
-            return None;
-        }
+        let seat = self.seat;
+        let number = client.get_data::<ClientState>()?.rest_number;
         if self.devices_of(&client.id()) >= MAX_VIRTUAL_DEVICES_PER_CLIENT {
             tracing::debug!(
                 seat = seat.0,
@@ -133,19 +125,11 @@ impl VirtualInputState {
     }
 }
 
-/// Whether `client` may give input: one of an agent's seat, outside a sandbox.
-fn may_give_input(client: &Client) -> bool {
-    seat_of_client(client) != OWNER_SEAT && is_trusted(client)
-}
-
 impl VirtualKeyboardHandler for State {
     fn process_virtual_keyboard_event(&mut self, event: InputEvent<VirtualKeyboardBackend>) {
         match event {
             InputEvent::DeviceAdded { device } => {
-                if let Some(acting) = self
-                    .virtual_input
-                    .acting(device.client(), Some(device.wl_seat()))
-                {
+                if let Some(acting) = self.virtual_input.acting(device.client()) {
                     self.virtual_input.keyboards.insert(device, acting);
                 }
             }
@@ -295,7 +279,7 @@ impl VirtualPointerHandler for State {
     fn process_virtual_pointer_event(&mut self, event: InputEvent<VirtualPointerBackend>) {
         let result = match event {
             InputEvent::DeviceAdded { device } => {
-                if let Some(acting) = self.virtual_input.acting(device.client(), device.wl_seat()) {
+                if let Some(acting) = self.virtual_input.acting(device.client()) {
                     self.virtual_input.pointers.insert(device, acting);
                 }
                 Ok(())

@@ -250,13 +250,14 @@ below is written by `scripts/adr-index.py --write`; `scripts/check.sh` checks it
 | [0224](0224-keyboards-that-share-a-keymap-share-a-state-compiled-on-the-state-thread.md) | Keyboards that share a keymap share a state, compiled on the state thread | Accepted |
 | [0225](0225-wlcs-its-main-branch-pinned-and-patched.md) | WLCS: its main branch, pinned and patched | Superseded by 0229; supersedes in part 0149 |
 | [0226](0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md) | A frame is given to the GPU, and ended when it is done | Accepted; supersedes in part 0118 and 0208; superseded in part by 0230 and 0237 |
-| [0227](0227-the-front-as-built-its-bounds-its-children-and-the-programs-logs.md) | The front as built: its bounds, its children and the programs' logs | Accepted; supersedes in part 0222 |
+| [0227](0227-the-front-as-built-its-bounds-its-children-and-the-programs-logs.md) | The front as built: its bounds, its children and the programs' logs | Accepted; supersedes in part 0222; superseded in part by 0234 |
 | [0228](0228-yunas-maps-keyed-by-its-own-ids-hashed-by-rustc-hash.md) | Yuna's maps keyed by its own ids hashed by rustc-hash | Accepted |
 | [0229](0229-wlcs-its-main-branch-pinned-its-windows-patched-to-wait-for-their-first-configure.md) | WLCS: its main branch, pinned, its windows patched to wait for their first configure | Accepted; supersedes 0225; supersedes in part 0149 |
 | [0230](0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md) | uwui hosted in Yuna once Pluto runs on it | Accepted; supersedes in part 0106, 0139 and 0226 |
 | [0231](0231-mcps-release-waits-for-an-x11-programs-drag-to-settle.md) | MCP's `release` waits for an X11 program's drag to settle | Superseded by 0232 |
 | [0232](0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md) | MCP's `release` waits for a drag to settle, an X11 program's or a Wayland one's | Accepted; supersedes 0231 |
 | [0233](0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md) | Vulkan draws alone, and the processor tier's budget | Accepted; supersedes in part 0123 and 0208 |
+| [0234](0234-one-seat-per-yuna-as-built.md) | One seat per Yuna as built: chosen at the start, closed once, and what still names a seat | Accepted; supersedes in part 0227 |
 | [0235](0235-on-the-processor-opaque-pixels-shown-as-they-are-are-copied-not-drawn.md) | On the processor, opaque pixels shown as they are are copied, not drawn | Accepted |
 | [0236](0236-the-scene-checked-in-the-tests-without-gles-by-places-and-by-a-copy-of-each-content.md) | The scene checked in the tests without GLES: by places, and by a copy of each content | Accepted; supersedes in part 0205 |
 | [0237](0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md) | On the processor, a frame's end is seen by the task that waits for it, and may take a minute | Accepted; supersedes in part 0226 |

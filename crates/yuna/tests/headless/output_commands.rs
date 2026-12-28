@@ -513,7 +513,7 @@ fn a_caller_of_no_seat_is_refused_before_anything_else() {
     ];
     for seat in [SeatId(999), OWNER_SEAT, agent.seat] {
         if seat == agent.seat {
-            compositor.remove_seat(seat).expect("the seat closes");
+            compositor.close_seat(seat).expect("the seat closes");
             run_armed_deadlines(&mut compositor);
             compositor.take_events();
         }

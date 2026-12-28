@@ -27,7 +27,6 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_types::OutputId;
 
 use crate::popups::popup_toplevel;
-use crate::seats::seat_of_surface;
 use crate::state::{State, tree_root};
 
 /// What a surface is told of its output.
@@ -86,13 +85,13 @@ impl State {
     }
 
     /// What a surface of the window whose surface is `window`, shown nowhere and never told
-    /// anything, learns: what `window` was last told; else, as a new window, the active output of
-    /// its client's seat, where its new windows open; else the first output.
+    /// anything, learns: what `window` was last told; else, as a new window, the seat's
+    /// active output, where its new windows open; else the first output.
     fn preferred_never_told(&self, window: &WlSurface) -> Option<Preferred> {
         with_states(window, last_told)
             .or_else(|| {
                 self.layout
-                    .active_output(seat_of_surface(window))
+                    .active_output(self.served.id())
                     .and_then(|output| self.preferred_on(output))
             })
             .or_else(|| {

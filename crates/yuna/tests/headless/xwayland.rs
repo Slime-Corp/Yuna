@@ -412,7 +412,7 @@ fn a_seat_s_cookie_does_not_open_another_seat_s_display() {
     let server_b = server_of(&b.compositor, b.seat).expect("b's Xwayland");
     assert_ne!(server_a, server_b, "one Xwayland per Yuna");
 
-    a.compositor.remove_seat(a.seat).expect("a's seat closes");
+    a.compositor.close_seat(a.seat).expect("a's seat closes");
     dispatch_until(&mut a.compositor, "a's Xwayland is reaped", |_| {
         !exists(server_a)
     });

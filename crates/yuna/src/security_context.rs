@@ -2,9 +2,9 @@
 //! for the programs it isolates, and Yuna serves them there as *sandboxed* clients
 //! ([ADR-0220](../../../docs/adr/0220-sensitive-protocols-hidden-from-sandboxed-programs-data-control-on-every-seat.md)).
 //!
-//! A sandboxed client belongs to the seat of the client that made its socket, and is served as
-//! any other of it, but never sees the sensitive globals ([`is_trusted`]): those that read or act
-//! past its own windows, and this protocol's own, so that no sandbox widens itself.
+//! A sandboxed client is served as any other of the seat, but never sees the sensitive globals
+//! ([`is_trusted`]): those that read or act past its own windows, and this protocol's own, so that
+//! no sandbox widens itself.
 //!
 //! A context's life: `create_listener` gives the socket and a `close_fd`, the metadata names the
 //! sandbox, `commit` has Yuna listen from the round's end on (`Compositor::serve_sandboxes`),
@@ -15,7 +15,6 @@
 //! its `accept` once it made the socket block again: the engine is no sandboxed program, and
 //! already acts as the user ([debt](../../../docs/debt.md)).
 
-use std::collections::HashMap;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixListener;
 use std::sync::{Mutex, MutexGuard};
@@ -29,10 +28,8 @@ use wayland_protocols::wp::security_context::v1::server::wp_security_context_v1:
 };
 use wayland_server::backend::ClientId;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
-use yuna_types::SeatId;
 
 use crate::locks::lock;
-use crate::seats::seat_of_client;
 use crate::state::{Access, ClientState, State};
 
 /// How many sandboxes a seat has at once, those being made included: one for each isolated
@@ -51,13 +48,12 @@ pub(crate) fn is_trusted(client: &Client) -> bool {
 /// Names a sandbox while Yuna runs: never reused.
 pub(crate) type SandboxNumber = u64;
 
-/// The sandboxes of every seat.
+/// The seat's sandboxes.
 #[derive(Default)]
 pub(crate) struct Sandboxes {
     last: SandboxNumber,
-    /// How many each seat has, [`MAX_SANDBOXES_PER_SEAT`] at most; a seat without any has no
-    /// entry.
-    count: HashMap<SeatId, usize>,
+    /// How many there are, those being made included, [`MAX_SANDBOXES_PER_SEAT`] at most.
+    count: usize,
     /// Those committed in this round, for Yuna's loop to serve.
     pub committed: Vec<Sandbox>,
     /// Those that ended in this round.
@@ -67,7 +63,6 @@ pub(crate) struct Sandboxes {
 /// A committed sandbox.
 pub(crate) struct Sandbox {
     pub number: SandboxNumber,
-    pub seat: SeatId,
     pub sockets: Sockets,
 }
 
@@ -80,30 +75,24 @@ pub(crate) struct Sockets {
 }
 
 impl Sandboxes {
-    /// Takes a place on `seat`; false when it has [`MAX_SANDBOXES_PER_SEAT`].
-    fn take_place(&mut self, seat: SeatId) -> bool {
-        let count = self.count.entry(seat).or_default();
-        let free = *count < MAX_SANDBOXES_PER_SEAT;
+    /// Takes a place; false when the seat has [`MAX_SANDBOXES_PER_SEAT`].
+    fn take_place(&mut self) -> bool {
+        let free = self.count < MAX_SANDBOXES_PER_SEAT;
         if free {
-            *count += 1;
+            self.count += 1;
         }
         free
     }
 
-    /// Frees a place of `seat`, one of its sandboxes gone.
-    pub(crate) fn free_place(&mut self, seat: SeatId) {
-        if let Some(count) = self.count.get_mut(&seat) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.count.remove(&seat);
-            }
-        }
+    /// Frees a place, a sandbox gone.
+    pub(crate) fn free_place(&mut self) {
+        self.count = self.count.saturating_sub(1);
     }
 
-    /// Forgets `seat`, removed.
-    pub(crate) fn forget_seat(&mut self, seat: SeatId) {
-        self.count.remove(&seat);
-        self.committed.retain(|sandbox| sandbox.seat != seat);
+    /// Forgets them all, the seat closed.
+    pub(crate) fn forget_all(&mut self) {
+        self.count = 0;
+        self.committed.clear();
     }
 }
 
@@ -115,9 +104,8 @@ pub(crate) fn manager_global(display: &DisplayHandle) {
     display.create_global::<State, WpSecurityContextManagerV1, _>(1, Manager);
 }
 
-/// A context's data: its seat, its client's, and how far it is made.
+/// A context's data: how far it is made.
 pub(crate) struct Context {
-    seat: SeatId,
     making: Mutex<Making>,
 }
 
@@ -164,7 +152,7 @@ impl GlobalDispatch<WpSecurityContextManagerV1, Manager> for State {
 impl Dispatch<WpSecurityContextManagerV1, Manager> for State {
     fn request(
         state: &mut State,
-        client: &Client,
+        _client: &Client,
         manager: &WpSecurityContextManagerV1,
         request: wp_security_context_manager_v1::Request,
         _data: &Manager,
@@ -186,14 +174,12 @@ impl Dispatch<WpSecurityContextManagerV1, Manager> for State {
             );
             return;
         }
-        let seat = seat_of_client(client);
-        let sockets = state.sandboxes.take_place(seat).then(|| Sockets {
+        let sockets = state.sandboxes.take_place().then(|| Sockets {
             listener: UnixListener::from(listen_fd),
             close: close_fd,
         });
         if sockets.is_none() {
             tracing::warn!(
-                seat = seat.0,
                 bound = MAX_SANDBOXES_PER_SEAT,
                 "a sandbox is refused: its seat has too many"
             );
@@ -203,7 +189,7 @@ impl Dispatch<WpSecurityContextManagerV1, Manager> for State {
             committed: false,
             names: [None, None, None],
         });
-        data_init.init(id, Context { seat, making });
+        data_init.init(id, Context { making });
     }
 }
 
@@ -237,21 +223,10 @@ impl Dispatch<WpSecurityContextV1, Context> for State {
                 making.committed = true;
                 if let Some(sockets) = making.sockets.take() {
                     let [engine, app, instance] = &making.names;
-                    let seat = context.seat;
-                    tracing::info!(
-                        seat = seat.0,
-                        ?engine,
-                        ?app,
-                        ?instance,
-                        "a sandbox is served"
-                    );
+                    tracing::info!(?engine, ?app, ?instance, "a sandbox is served");
                     state.sandboxes.last += 1;
                     let number = state.sandboxes.last;
-                    state.sandboxes.committed.push(Sandbox {
-                        number,
-                        seat,
-                        sockets,
-                    });
+                    state.sandboxes.committed.push(Sandbox { number, sockets });
                 }
                 return;
             }
@@ -273,7 +248,7 @@ impl Dispatch<WpSecurityContextV1, Context> for State {
         context: &Context,
     ) {
         if context.lock().sockets.take().is_some() {
-            state.sandboxes.free_place(context.seat);
+            state.sandboxes.free_place();
         }
     }
 }

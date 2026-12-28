@@ -53,7 +53,7 @@ use crate::output::{OutputMode, VirtualOutput};
 use crate::render::Device;
 use crate::rest::DrawCause;
 use crate::screencopy::ScreencopyState;
-use crate::seats::{SeatData, ServedSeat, seat_id};
+use crate::seats::{SeatData, ServedSeat};
 use crate::security_context::{SandboxNumber, Sandboxes};
 use crate::selection::Selections;
 use crate::shell::Toplevel;
@@ -83,7 +83,6 @@ pub(crate) struct Departed {
     pub client: ClientId,
     /// Its number in the rest auditor.
     pub number: u64,
-    pub seat: SeatId,
     pub process: ClientProcess,
     pub reason: DisconnectReason,
 }
@@ -101,8 +100,8 @@ pub(crate) struct State {
     /// The mode `Command::AddOutput` takes each value it leaves out from: `OutputMode::default()`,
     /// or `yuna mcp --output`'s, which MCP's `seat create` takes too (`command.rs`).
     pub default_output: OutputMode,
-    /// The disabled globals of removed outputs and closed seats, with when each was removed on
-    /// Yuna's clock: destroyed later (`output.rs`).
+    /// The disabled globals of removed outputs, with when each was removed on Yuna's clock:
+    /// destroyed later (`output.rs`).
     pub retired_globals: Vec<(Duration, GlobalId)>,
     /// Every `xdg_toplevel`, by its surface's id.
     pub toplevels: HashMap<ObjectId, Toplevel>,
@@ -148,7 +147,7 @@ pub(crate) struct State {
     /// (`Compositor::pause_and_resume_sockets`).
     pub paused_sockets: Vec<ListeningId>,
     pub resumed_sockets: Vec<ListeningId>,
-    /// The seats' sandboxes (`security_context.rs`).
+    /// The seat's sandboxes (`security_context.rs`).
     pub sandboxes: Sandboxes,
     pub departed_clients: DepartedClients,
     /// The clients served since they were last taken, once someone watches them
@@ -163,12 +162,10 @@ pub(crate) struct State {
     _xdg_decoration_state: XdgDecorationState,
     pub shm_state: ShmState,
     pub seat_state: SeatState<State>,
-    /// Every seat, the owner's first (`seats.rs`).
-    pub seats: Vec<SeatData>,
-    /// The next agent seat's id: ids increase and are never reused.
     /// The seat it serves, closed or not.
     pub served: ServedSeat,
-    pub next_seat_id: u64,
+    /// That seat and its input, until it closes (`seats.rs`).
+    pub seat: Option<SeatData>,
     _output_manager_state: OutputManagerState,
     _presentation_state: PresentationState,
     _cursor_shape_state: CursorShapeManagerState,
@@ -321,9 +318,8 @@ impl State {
             _xdg_decoration_state: XdgDecorationState::new::<State>(dh),
             shm_state: ShmState::new::<State>(dh, Vec::new()),
             seat_state,
-            seats: vec![data],
             served,
-            next_seat_id: seat.0 + 1,
+            seat: Some(data),
             _output_manager_state: OutputManagerState::new_with_xdg_output::<State>(dh),
             _presentation_state: PresentationState::new::<State>(dh, Monotonic::ID as u32),
             _cursor_shape_state: CursorShapeManagerState::new::<State>(dh),
@@ -343,7 +339,7 @@ impl State {
                 crate::text_input::manager_global(dh);
                 crate::text_input::TextFields::default()
             },
-            virtual_input: crate::virtual_input::VirtualInputState::new(dh),
+            virtual_input: crate::virtual_input::VirtualInputState::new(dh, served),
             pending_captures: Vec::new(),
             failed_client_copies: FailedCopies::default(),
             captured: Vec::new(),
@@ -411,31 +407,18 @@ impl State {
 /// A socket Yuna accepts clients on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ListeningId {
-    /// A seat's own.
-    Seat(SeatId),
-    /// A sandbox's of this seat.
-    Sandbox(SeatId, SandboxNumber),
-}
-
-impl ListeningId {
-    /// The seat of the clients it accepts.
-    pub(crate) fn seat(self) -> SeatId {
-        match self {
-            ListeningId::Seat(seat) | ListeningId::Sandbox(seat, _) => seat,
-        }
-    }
+    /// The seat's own.
+    Seat,
+    /// A sandbox's.
+    Sandbox(SandboxNumber),
 }
 
 /// Which globals a client is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
-    /// Its own seat's, as every client that came through its seat's socket.
-    OwnSeat,
-    /// Every seat's and output's: only for tests of what a client holding another seat's globals
-    /// would get (`Compositor::connect_client_seeing_every_seat`).
-    EverySeat,
-    /// Its own seat's but the sensitive ones: a program its sandbox isolates
-    /// (`security_context.rs`).
+    /// Every one, as a client that came through the seat's socket.
+    Full,
+    /// All but the sensitive ones: a program its sandbox isolates (`security_context.rs`).
     Sandboxed,
 }
 
@@ -443,8 +426,6 @@ pub(crate) enum Access {
 #[derive(Debug)]
 pub(crate) struct ClientState {
     pub compositor: CompositorClientState,
-    /// The seat it belongs to: the one whose socket it connected through.
-    pub seat: SeatId,
     /// Which globals it is shown.
     pub access: Access,
     /// The Xwayland it is, by its id, if it is its seat's Xwayland: one Wayland client for all
@@ -469,14 +450,12 @@ pub(crate) struct ClientState {
 
 impl ClientState {
     pub(crate) fn new(
-        seat: SeatId,
         access: Access,
         process: ClientProcess,
         departed: DepartedClients,
     ) -> ClientState {
         ClientState {
             compositor: CompositorClientState::default(),
-            seat,
             access,
             xwayland: None,
             window_cap_logged: AtomicBool::new(false),
@@ -509,7 +488,6 @@ impl ClientData for ClientState {
         let departed = Departed {
             client,
             number: self.rest_number,
-            seat: self.seat,
             process: self.process.clone(),
             reason,
         };
@@ -555,17 +533,17 @@ impl CompositorHandler for State {
     fn transaction_applied(&mut self) {
         let mut applied = std::mem::take(&mut self.applied);
         if let Some((last, others)) = applied.split_last() {
-            // One lookup of the client, whose surfaces they all are: its seat counts their commits,
+            // One lookup of the client, whose surfaces they all are: the seat counts their commits,
             // and the rest auditor too.
             let client = last.client();
             let data = client
                 .as_ref()
                 .and_then(|client| client.get_data::<ClientState>());
-            let committer = data.map(|data| (data.seat, data.rest_number));
+            let committer = data.map(|data| data.rest_number);
             let commits = applied.len() as u64;
             self.counters.commits += commits;
-            if let Some((seat, number)) = committer {
-                if let Some(seat) = self.seat_mut(seat) {
+            if let Some(number) = committer {
+                if let Some(seat) = &mut self.seat {
                     seat.commits += commits;
                 }
                 self.rest.client_committed(number, commits);
@@ -628,13 +606,12 @@ impl State {
     }
 
     /// A transaction changed the tree of `committed`, the last of its surfaces there that it
-    /// applied. `committer` is its client: its seat, and its number in the rest auditor.
-    /// `unread` holds the other surfaces applied whose tree was not read yet: those of this tree are
-    /// taken off.
+    /// applied. `committer` is its client's number in the rest auditor. `unread` holds the other
+    /// surfaces applied whose tree was not read yet: those of this tree are taken off.
     fn tree_applied(
         &mut self,
         committed: &WlSurface,
-        committer: Option<(SeatId, u64)>,
+        committer: Option<u64>,
         unread: &mut HashSet<ObjectId>,
     ) {
         let (top, root) = applied_top(committed);
@@ -665,15 +642,15 @@ impl State {
         // It takes the buffers of the whole tree under a surface that waits for no parent, and does
         // nothing for another.
         on_commit_buffer_handler::<State>(&top);
-        self.committing_client = committer.map(|(_, number)| number);
+        self.committing_client = committer;
         self.committed_content = content;
         self.buffers_changed |= content;
-        if let Some((seat, number)) = committer {
+        if let Some(number) = committer {
             // A popup's commit is its window's, as its window's trees hold it.
             let toplevel = crate::popups::popup_toplevel(&root).unwrap_or_else(|| root.clone());
             let window = self.toplevels.get(&toplevel.id()).and_then(|t| t.window);
             let now = self.clock.now();
-            if let Some(seat) = self.seat_mut(seat) {
+            if let Some(seat) = &mut self.seat {
                 let surface = committed.id().protocol_id();
                 seat.record.commit(now, number, surface, window, content);
             }
@@ -773,12 +750,12 @@ impl SeatHandler for State {
         &mut self.seat_state
     }
 
-    /// The cursor the client under a seat's pointer asked for, through `wl_pointer.set_cursor`
+    /// The cursor the client under the seat's pointer asked for, through `wl_pointer.set_cursor`
     /// or `cursor-shape`. Smithay passes on only a request whose serial is the pointer's last
     /// `enter` to that client, or, while a button or a drag holds the pointer, any of the client
     /// that holds it.
-    fn cursor_image(&mut self, seat: &Seat<State>, image: CursorImageStatus) {
-        if let Some(data) = seat_id(seat).and_then(|id| self.seat_mut(id)) {
+    fn cursor_image(&mut self, _seat: &Seat<State>, image: CursorImageStatus) {
+        if let Some(data) = &mut self.seat {
             data.cursor = image;
         }
     }

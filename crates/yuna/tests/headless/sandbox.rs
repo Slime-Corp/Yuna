@@ -250,7 +250,7 @@ fn a_sandbox_ends_with_its_seat_or_its_socket() {
     let mut engine = Engine::connect(&mut compositor, seat);
     let (address, _alive) = engine.sandbox(&mut compositor);
     connect(&mut compositor, &address);
-    compositor.remove_seat(seat).expect("the seat closes");
+    compositor.close_seat(seat).expect("the seat closes");
     assert!(is_refused(&address));
 
     let (mut compositor, seat) = agent_seat();

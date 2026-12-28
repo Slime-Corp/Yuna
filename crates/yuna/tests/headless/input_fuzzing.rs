@@ -267,7 +267,7 @@ impl Scene {
         assert_eq!(self.compositor.keyboard_window(self.seat), None);
         // Closed, for Smithay never frees the keymap of a seat still open when Yuna goes.
         self.compositor
-            .remove_seat(self.seat)
+            .close_seat(self.seat)
             .expect("the seat closes");
         Reach {
             menus_grabbing: self.menus_grabbing,

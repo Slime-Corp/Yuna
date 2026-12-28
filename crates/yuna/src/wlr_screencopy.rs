@@ -4,16 +4,15 @@
 //! ([ADR-0089](../../../docs/adr/0089-yuna-for-the-owners-other-projects.md),
 //! [ADR-0038](../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)).
 //!
-//! Every client but a sandboxed one sees the global; a client captures only its own seat's outputs: a frame of
-//! another seat's output fails. A frame is one copy of an output, whole or a region of it in its
-//! logical coordinates, cut to the output, at its physical size, into a `wl_shm` buffer of
-//! `XRGB8888` or `ARGB8888`; Yuna offers no dmabuf and draws no cursor, so `overlay_cursor` is
-//! ignored. `copy` takes the output's newest frame, at its next refresh, armed if needed, as an
-//! `ext-image-copy-capture-v1` session's first frame does. `copy_with_damage` takes a frame the
-//! manager object has not copied yet: at once if the output drew since that manager's last copy
-//! of it, or for its first; otherwise at the next refresh that draws something, so that a
-//! client waiting costs nothing at rest. Its damage is the whole frame. `ready` gives the time
-//! the frame is presented at, on `CLOCK_MONOTONIC`, as `wp_presentation` does.
+//! Every client but a sandboxed one sees the global. A frame is one copy of an output, whole or a
+//! region of it in its logical coordinates, cut to the output, at its physical size, into a
+//! `wl_shm` buffer of `XRGB8888` or `ARGB8888`; Yuna offers no dmabuf and draws no cursor, so
+//! `overlay_cursor` is ignored. `copy` takes the output's newest frame, at its next refresh, armed
+//! if needed, as an `ext-image-copy-capture-v1` session's first frame does. `copy_with_damage`
+//! takes a frame the manager object has not copied yet: at once if the output drew since that
+//! manager's last copy of it, or for its first; otherwise at the next refresh that draws something,
+//! so that a client waiting costs nothing at rest. Its damage is the whole frame. `ready` gives the
+//! time the frame is presented at, on `CLOCK_MONOTONIC`, as `wp_presentation` does.
 //!
 //! A frame waiting counts among the captures a client may keep
 //! ([`MAX_CAPTURE_SESSIONS_PER_CLIENT`](crate::MAX_CAPTURE_SESSIONS_PER_CLIENT)) and all clients
@@ -41,7 +40,6 @@ use yuna_types::{OutputId, Rect};
 
 use crate::capture::{Destination, physical_area};
 use crate::screencopy::{FORMATS, copy_into_shm};
-use crate::seats::seat_of_client;
 use crate::security_context::is_trusted;
 use crate::state::State;
 
@@ -145,24 +143,15 @@ impl State {
         );
     }
 
-    /// What a frame of `output`, a region of it in logical units or all of it, reads, for a
-    /// client of `client`'s seat; none for an output that is gone or another seat's, or a
-    /// region that holds no whole pixel of it.
+    /// What a frame of `output`, a region of it in logical units or all of it, reads; none for an
+    /// output that is gone, or a region that holds no whole pixel of it.
     fn frame_source(
         &self,
-        client: &Client,
         output: &WlOutput,
         region: Option<(i32, i32, i32, i32)>,
     ) -> Option<(OutputId, Rectangle<i32, Physical>)> {
         let wanted = Output::from_resource(output)?;
         let found = self.outputs.iter().find(|o| o.output == wanted)?;
-        if found.seat != seat_of_client(client) {
-            tracing::debug!(
-                output = found.id.0,
-                "a capture of another seat's output fails"
-            );
-            return None;
-        }
         let rect = match region {
             None => Rect::new(0.0, 0.0, found.rect.w, found.rect.h),
             Some((x, y, width, height)) => {
@@ -201,7 +190,7 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, ManagerGlobal> for State {
 impl Dispatch<ZwlrScreencopyManagerV1, Arc<ManagerCopies>> for State {
     fn request(
         state: &mut State,
-        client: &Client,
+        _client: &Client,
         _manager: &ZwlrScreencopyManagerV1,
         request: zwlr_screencopy_manager_v1::Request,
         copies: &Arc<ManagerCopies>,
@@ -224,7 +213,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, Arc<ManagerCopies>> for State {
             // Its frames stay.
             _ => return,
         };
-        let source = state.frame_source(client, &output, region);
+        let source = state.frame_source(&output, region);
         let frame = data_init.init(
             frame,
             FrameData {

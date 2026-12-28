@@ -196,8 +196,7 @@ pub struct InputState {
 
 impl InputClient {
     /// Connects a client of `seat`, and takes the pointer and the keyboard of the `wl_seat`
-    /// named `seat_name`: its own seat's (`agent-<id>`), or another's, as a client that would
-    /// listen to another seat does.
+    /// named `seat_name`, its seat's (`agent-<id>`).
     pub fn connect(compositor: &mut Compositor, seat: SeatId, seat_name: &str) -> InputClient {
         InputClient::connect_at(compositor, seat, seat_name, NEWEST_SEAT)
     }

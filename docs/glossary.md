@@ -73,7 +73,7 @@ Terms Yuna uses in a sense of its own, or that a newcomer may not know.
 - **Capture mapping**: how a capture's image maps to its output's logical coordinates: the
   logical point of its top-left corner, and the logical units one pixel covers.
 - **Captures in flight** (MCP): the captures `yuna mcp`'s seats have started and not yet encoded,
-  waiting for their frame or their encoder, or encoding; one more than the encoders it runs at once,
+  waiting for their frame or encoding; one more than the encoders it runs at once,
   at most ([ADR-0179](adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)).
 - **Case** (bench): one compositor, one configuration and one scenario, the unit the rivals'
   bench runs, measures and refuses.
@@ -435,9 +435,9 @@ Terms Yuna uses in a sense of its own, or that a newcomer may not know.
 - **Sandboxed client**: a program that a sandbox engine, such as Flatpak, isolates and connects
   through `wp-security-context-v1`: it never sees the sensitive protocols
   ([ADR-0220](adr/0220-sensitive-protocols-hidden-from-sandboxed-programs-data-control-on-every-seat.md)).
-- **Seat**: a set of input devices, a pointer and a keyboard, with its own focus. Each agent has
-  one, apart from the owner's, with its own outputs and Wayland socket; a client belongs to the
-  seat whose socket it came through ([ADR-0138](adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)). Its **handle** is
+- **Seat**: a set of input devices, a pointer and a keyboard, with its own focus. A Yuna
+  serves one, its owner's or an agent's, with its outputs and its Wayland socket
+  ([ADR-0138](adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)). An agent's **handle** is
   the number `seat create` gives, which every tool takes, `clock` and `rest` unless one
   seat alone is live.
 - **Seat's init**: `yuna-init` as the pid 1 of a seat's PID namespace, made at the seat's first

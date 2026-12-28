@@ -627,7 +627,7 @@ fn each_output_has_a_frame_of_its_own_in_flight() {
     story.compositor.hold_frames(HeldFrames::InFlight);
     run_armed_deadlines(&mut story.compositor);
     assert!(story.compositor.is_drawing());
-    story.compositor.remove_seat(seat).expect("the seat goes");
+    story.compositor.close_seat(seat).expect("the seat goes");
     drop((second, story.client));
     story.compositor.hold_frames(HeldFrames::Free);
     for _ in 0..3 {

@@ -1,10 +1,10 @@
 //! A seat, an agent's
 //! ([ADR-0138](../../../../docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md),
-//! [ADR-0095](../../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)): a client sees
-//! its Yuna's one seat and its outputs, the pointer and the keyboard reach the window they are on
-//! alone, a click focuses, text types through the keymap its client reads, a popup grab and a drag
-//! take a press's serial their own client was given, and a seat that closes lets go of everything
-//! first.
+//! [ADR-0095](../../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)):
+//! a client sees its Yuna's one seat and its outputs, the pointer and the keyboard reach the window
+//! they are on alone, a click focuses, text types through the keymap its client reads, a popup grab
+//! and a drag take a press's serial their own client was given, and a seat that closes lets go of
+//! everything first.
 //!
 //! The compositor serves an agent's seat, `agent-2`, with an output of 1920 × 1080 at scale 1.
 
@@ -604,7 +604,7 @@ fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
     on_a.roundtrip(&mut compositor);
     on_a.take_events();
 
-    let pids = compositor.remove_seat(a).expect("the seat closes");
+    let pids = compositor.close_seat(a).expect("the seat closes");
     assert_eq!(
         pids,
         [std::process::id() as i32],
@@ -629,7 +629,7 @@ fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
 
     assert_eq!(windows_of(&compositor, a), Vec::new());
     assert_eq!(compositor.outputs(), Vec::new());
-    assert!(compositor.remove_seat(a).is_err(), "closed already");
+    assert!(compositor.close_seat(a).is_err(), "closed already");
     assert!(compositor.connect_client_to(a).is_err(), "no seat");
     assert!(compositor.tap_keys(a, "x").is_err(), "no seat");
     settle(&mut compositor);
@@ -641,7 +641,7 @@ fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
         .check_popups_and_keyboard()
         .expect("the popups and the keyboards are sound");
     let mut owners = manual_compositor();
-    assert!(owners.remove_seat(OWNER_SEAT).is_err(), "never closed");
+    assert!(owners.close_seat(OWNER_SEAT).is_err(), "never closed");
 }
 
 /// The serial of the last keyboard `enter` among `events`.

@@ -2,15 +2,14 @@
 //! modules: a thin layer over Yuna's captures (`capture.rs`)
 //! ([ADR-0038](../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)).
 //!
-//! Every client but a sandboxed one sees the globals; a client captures only its own seat's outputs: a session of
-//! another seat's output is stopped. A frame is copied at an output's refresh, never at once,
-//! so that a client asking frames again and again costs one copy a refresh at most. A session's
-//! frame is the output's newest, at its next refresh, armed if needed, when the output drew since
-//! the session's last frame, or for its first; otherwise it waits for a refresh that draws
-//! something, so that a recorder waiting costs nothing at rest. Each frame copies the whole
-//! output, at its physical size, into the client's `wl_shm` buffer, and is ready as soon as it
-//! is copied, as the protocol asks, with the time of the boundary it is presented at and full
-//! damage. No cursor is captured, Yuna drawing none, and no window: a toplevel source needs
+//! Every client but a sandboxed one sees the globals. A frame is copied at an output's refresh,
+//! never at once, so that a client asking frames again and again costs one copy a refresh at most.
+//! A session's frame is the output's newest, at its next refresh, armed if needed, when the output
+//! drew since the session's last frame, or for its first; otherwise it waits for a refresh that
+//! draws something, so that a recorder waiting costs nothing at rest. Each frame copies the whole
+//! output, at its physical size, into the client's `wl_shm` buffer, and is ready as soon as it is
+//! copied, as the protocol asks, with the time of the boundary it is presented at and full damage.
+//! No cursor is captured, Yuna drawing none, and no window: a toplevel source needs
 //! `ext-foreign-toplevel-list-v1`, which Yuna does not offer.
 
 #![expect(
@@ -38,7 +37,6 @@ use yuna_types::OutputId;
 use crate::OutputMode;
 use crate::capture::{Destination, Failure};
 use crate::output::to_i32;
-use crate::seats::seat_of_client;
 use crate::security_context::is_trusted;
 use crate::state::State;
 use wayland_server::backend::ClientId;
@@ -269,8 +267,7 @@ impl ImageCopyCaptureHandler for State {
         Some(buffer_constraints(&self.outputs[index].mode))
     }
 
-    /// Keeps a session of the client's own seat's output, within the bounds; drops any other,
-    /// which stops it.
+    /// Keeps a session of an output, within the bounds; drops any other, which stops it.
     fn new_session(&mut self, session: Session) {
         let Some(output) = source_output(&session.source()) else {
             return;
@@ -278,23 +275,12 @@ impl ImageCopyCaptureHandler for State {
         let Some(client) = session.client() else {
             return;
         };
-        let seat = seat_of_client(&client);
-        let ours = self
-            .output_index(output)
-            .is_some_and(|index| self.outputs[index].seat == seat);
-        if !ours {
-            tracing::debug!(
-                output = output.0,
-                seat = seat.0,
-                "a capture of another seat's output is stopped"
-            );
+        if self.output_index(output).is_none() {
+            tracing::debug!(output = output.0, "a capture of an output gone is stopped");
             return;
         }
         if !self.may_hold_another_capture(&client.id()) {
-            tracing::debug!(
-                seat = seat.0,
-                "a capture session past the bounds is stopped"
-            );
+            tracing::debug!("a capture session past the bounds is stopped");
             return;
         }
         self.screencopy.sessions.push((session, output, None));

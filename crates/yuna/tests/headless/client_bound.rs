@@ -93,7 +93,8 @@ fn raw_sync(compositor: &mut Compositor, stream: &mut UnixStream, callback: u32)
 }
 
 /// An in-process client past the bound is refused with an error that names the seat and the
-/// bound, and nothing is inserted. Once a client has left and the display has freed it, one more connects.
+/// bound, and nothing is inserted. Once a client has left and the display has freed it, one more
+/// connects.
 #[test]
 fn a_seats_257th_client_in_process_is_refused_until_one_leaves() {
     if !in_its_own_process(

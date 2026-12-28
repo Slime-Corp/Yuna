@@ -218,9 +218,12 @@ read again.
   release, 1.0 to 1.7 s for 2,000, on a disturbed machine, most of it Smithay's
   ([measurements](measurements.md)). Yuna's own share grows with the depth, and, while
   commits of its client wait for their drawing, with the depth times their number, 512 at most.
-- Smithay keeps a record of every seat it made and offers no way to drop one: each seat closed
-  leaves its record, without keyboard or pointer, until Yuna stops. An agent that makes and
-  closes seats without end grows it.
+- A Yuna serves one seat, and parts of it still sort by seat what holds one entry
+  ([ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)). Each goes with the milestone that rewrites
+  its part, all at Stage 2a: the selections', text fields' and X11 drags' maps and the seat
+  parameter of `Compositor`'s methods at M2.12e (the seat wired); the Xwaylands' at M2.17 (the X11
+  manager, a task); the layout's branch per seat, `yuna-motion`'s `Change::InstantFor`, the MCP
+  server's maps and the rest auditor's at M2.19 (the switch).
 - A pointer is moved onto what is under it after each arrangement, not when a surface changes
   its input region or a popup opens under it between arrangements. Taken up with Yuna's own seats
   and input at Stage 2a, M2.12e (the seat wired).
@@ -232,7 +235,7 @@ read again.
   M2.10 (captures and the GPU's loss), loses the GPU on demand
   ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)
   item 22).
-- On the manual clock, removed outputs' and closed seats' globals wait until the clock is
+- On the manual clock, removed outputs' globals wait until the clock is
   stepped 10 s. Kept: only a test that makes and removes many and never steps the clock keeps
   them all, disabled.
 - A client's capture whose read fails warns at the first refresh of its output's run of
@@ -344,9 +347,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   dmabuf, or reads the damage to copy less, gets none
   ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)). Paid at Stage 2a, M2.10
   (captures and the GPU's loss), which rewrites the protocol.
-- Smithay `8fd9fe0` asks a session's buffer constraints (`capture_constraints`) without naming
-  its client: a client of another seat is told that output's size and formats before Yuna stops
-  its session. It learns no more than that output's `wl_output` tells it already.
 - Smithay `8fd9fe0` ignores what `ext-image-copy-capture-v1` calls protocol errors: a buffer
   attached or damaged after `capture`, a damage of no area, a second `capture`; a `capture`
   without a buffer fails the frame rather than end the client with `no_buffer`. Fixing it needs
@@ -459,7 +459,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   states it; namespace mode closes it, and each program's `containment` says which applies.
 - The front counts the captures in flight by the calls it waits for: a capture cancelled is no
   longer counted, though its seat's Yuna may still encode it. An agent that cancels again and again
-  has each seat's own bound alone, one more than its encoders. Kept: only a client that captures and
+  has each seat's own bound alone, its encoders. Kept: only a client that captures and
   cancels on many seats at once meets it, and a count that follows the encoders would need a message
   of its own between a Yuna and the front.
 - `windows` pages by window id, 128 windows a page at most, but a call that gives neither

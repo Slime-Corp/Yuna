@@ -12,10 +12,10 @@
 //! (`frames.rs`), at the hidden windows' rate when the window is hidden, never while it is
 //! minimised.
 //!
-//! A popup that asks an explicit grab gets it on its client's own seat, when the grab's serial is
+//! A popup that asks an explicit grab gets it on the seat, when the grab's serial is
 //! one that seat sent to the popup's window: the last keyboard `enter` or key press while its
 //! keyboard is on that window, a button press on that window, or the serial of the grab its
-//! parent holds. Each seat has its own grab. The seat's keyboard then goes to the topmost
+//! parent holds. The seat's keyboard then goes to the topmost
 //! grabbing popup, and its pointer, if it has one, is grabbed so that a click outside the
 //! client's surfaces dismisses the popups, until the grab ends: when its popups are gone or
 //! dismissed, or when the focus leaves their window. A grab asked otherwise is refused by
@@ -44,13 +44,11 @@ use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, XDG_POPUP_ROLE, XdgPopupSurfaceData,
 };
 use wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup;
-use wayland_server::protocol::wl_seat::WlSeat;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Resource, Weak};
 use yuna_types::{OutputId, SeatId, WindowId};
 
 use crate::seats::SeatData;
-use crate::seats::{seat_of_surface, seat_of_wl_seat};
 use crate::shell::{Toplevel, has_buffer, refuse_second_role};
 use crate::state::State;
 
@@ -203,12 +201,7 @@ impl State {
 
     /// An explicit grab asked by a popup: granted, or refused by dismissing the popup. See the
     /// module's documentation.
-    pub(crate) fn popup_grab_requested(
-        &mut self,
-        popup: PopupSurface,
-        seat: WlSeat,
-        serial: Serial,
-    ) {
+    pub(crate) fn popup_grab_requested(&mut self, popup: PopupSurface, serial: Serial) {
         let Some(toplevel) = popup_toplevel(popup.wl_surface()) else {
             popup.send_popup_done();
             return;
@@ -219,15 +212,12 @@ impl State {
             tracing::debug!("a grab asked by a popup dismissed already is refused");
             return;
         }
-        // Only on its client's own seat: another seat's serials never reach its client.
-        let own_seat = seat_of_surface(&toplevel);
-        let seat = seat_of_wl_seat(&seat).filter(|&seat| seat == own_seat);
-        let Some(seat) = seat.filter(|&seat| self.grab_serial_is_valid(seat, &toplevel, serial))
-        else {
+        let seat = self.served.id();
+        if !toplevel.is_alive() || !self.grab_serial_is_valid(seat, &toplevel, serial) {
             tracing::debug!("a popup grab with a serial its seat did not send is refused");
             self.dismiss_popup(&toplevel, &popup);
             return;
-        };
+        }
         // Smithay refuses, with a protocol error, a grab whose parent is not the topmost grabbing
         // popup; xdg-shell allows a new menu on the window, so the older grab ends first.
         let parent = popup.get_parent_surface();
@@ -320,17 +310,13 @@ impl State {
         window
     }
 
-    /// Moves each seat's keyboard within the window of its popup grab, between refresh
-    /// boundaries: to the grab's topmost popup while it holds, else back to the window. A seat
-    /// without a grab does not move.
+    /// Moves the seat's keyboard within the window of its popup grab, between refresh
+    /// boundaries: to the grab's topmost popup while it holds, else back to the window. Without a
+    /// grab, it does not move.
     fn refocus_within_grab_window(&mut self) {
-        let grabs: Vec<(SeatId, WlSurface)> = self
-            .seats
-            .iter()
-            .filter_map(|data| Some((data.id, data.popup_grab.as_ref()?.toplevel.clone())))
-            .collect();
-        for (seat, toplevel) in grabs {
-            self.give_keyboard_to(seat, Some(toplevel));
+        let grab = self.seat.as_ref().and_then(|data| data.popup_grab.as_ref());
+        if let Some(toplevel) = grab.map(|active| active.toplevel.clone()) {
+            self.give_keyboard_to(self.served.id(), Some(toplevel));
         }
     }
 
@@ -349,18 +335,9 @@ impl State {
                 popup.send_popup_done();
             }
         }
-        let grabbing: Vec<SeatId> = self
-            .seats
-            .iter()
-            .filter(|data| {
-                data.popup_grab
-                    .as_ref()
-                    .is_some_and(|active| active.toplevel == *toplevel)
-            })
-            .map(|data| data.id)
-            .collect();
-        for seat in grabbing {
-            self.end_popup_grab(seat);
+        let grab = self.seat.as_ref().and_then(|data| data.popup_grab.as_ref());
+        if grab.is_some_and(|active| active.toplevel == *toplevel) {
+            self.end_popup_grab(self.served.id());
         }
     }
 
@@ -565,7 +542,7 @@ impl State {
                 }
             }
         }
-        for seat in &self.seats {
+        if let Some(seat) = &self.seat {
             check_seat_grab_and_keyboard(seat, &is_mapped, self.layout_dirty)?;
         }
         Ok(())
@@ -585,7 +562,7 @@ impl State {
     }
 }
 
-/// Checks one seat's popup grab and keyboard, as `check_popups_and_keyboard` says.
+/// Checks the seat's popup grab and keyboard, as `check_popups_and_keyboard` says.
 fn check_seat_grab_and_keyboard(
     seat: &SeatData,
     is_mapped: &impl Fn(&WlSurface) -> bool,
@@ -617,17 +594,6 @@ fn check_seat_grab_and_keyboard(
         return Err(format!(
             "seat {}'s keyboard is on a surface that is gone, and no arrangement will move it",
             seat.id.0
-        ));
-    }
-    // A surface gone has no client left to say its seat: the check above holds it.
-    if let Some(focus) = &focus
-        && focus.is_alive()
-        && seat_of_surface(focus) != seat.id
-    {
-        return Err(format!(
-            "seat {}'s keyboard is on {}, a surface of another seat's client",
-            seat.id.0,
-            focus.id()
         ));
     }
     Ok(())

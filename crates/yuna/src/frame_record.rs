@@ -1,7 +1,7 @@
 //! A seat's record of its frames, and of the inputs and commits between them
 //! ([ADR-0155](../../../docs/adr/0155-a-frames-identity-an-opaque-id-numbered-rings-and-a-frames-tool.md)).
 //!
-//! Each seat keeps three rings, each of a fixed number of records allocated when the seat is
+//! The seat keeps three rings, each of a fixed number of records allocated when the seat is
 //! made and written in place over the oldest once full: its inputs, its clients' commits, and its
 //! outputs' frames. A record costs a constant amount to write and allocates nothing: the record
 //! adds no allocation to a frame.

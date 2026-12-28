@@ -2,14 +2,14 @@
 //! comparison of descriptions that MCP made before M2.4c, kept as a test's oracle.
 //!
 //! Random sequences of steps run on a manual clock, on an agent's seat with an output, and three
-//! test clients of it: windows opened and closed, some opened and closed within one round; titles and application
-//! ids set, long ones past the events' cut of 512 bytes included, in characters of one byte and
-//! of three, and a title set twice in one round; commands of the seat (focus, workspaces shown,
-//! added, removed and moved to, special workspaces, long names past the cut among them, which an
-//! agent's seat refuses past its bound and a written sequence on the owner's seat applies,
-//! fullscreen, floating, a floating window's size, sensible or not, moves to an output, minimising,
-//! tiling); outputs added, configured and removed; clients leaving; and rounds
-//! and the clock's advances between them.
+//! test clients of it: windows opened and closed, some opened and closed within one round; titles
+//! and application ids set, long ones past the events' cut of 512 bytes included, in characters of
+//! one byte and of three, and a title set twice in one round; commands of the seat (focus,
+//! workspaces shown, added, removed and moved to, special workspaces, long names past the cut among
+//! them, which an agent's seat refuses past its bound and a written sequence on the owner's seat
+//! applies, fullscreen, floating, a floating window's size, sensible or not, moves to an output,
+//! minimising, tiling); outputs added, configured and removed; clients leaving; and rounds and the
+//! clock's advances between them.
 //!
 //! After every step, the events taken (`Compositor::take_events`) are folded into a state: each
 //! window with its facts, each output, each workspace, the seat's focus. A window told opened is

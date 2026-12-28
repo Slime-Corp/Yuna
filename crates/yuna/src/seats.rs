@@ -1,25 +1,22 @@
-//! Seats ([ADR-0138](../../../docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md),
-//! [ADR-0117](../../../docs/adr/0117-an-agents-seat-through-mcp-tools-input-keyboard-text-and-closing.md)):
-//! the owner's, and one for each agent.
+//! The seat a compositor serves
+//! ([ADR-0138](../../../docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md),
+//! [ADR-0234](../../../docs/adr/0234-one-seat-per-yuna-as-built.md)): the owner's, or an agent's.
 //!
-//! Each seat is a Smithay [`Seat`] with a keyboard, and, for an agent's, a pointer. Each has its own
-//! keyboard focus, popup grab, selections and cursor. Seats isolate focus and input, not
-//! processes: any program of the user may reach any seat's socket, X display or accessibility
-//! bus; seats are no security boundary between agents. Every client belongs to one seat: the seat
-//! whose socket it connected through, recorded in its [`ClientState`]. Its windows open on that
-//! seat's workspaces, and only that seat's input reaches them (`input.rs`). The owner's seat
-//! exists from the start, with or without a `wl_seat` global; in `yuna mcp` it has none, so that
-//! a client sees no other seat's `wl_seat`, nor its outputs' `wl_output`s
-//! ([ADR-0112](../../../docs/adr/0112-smithay-pinned-patched-in-a-public-fork-left-at-stage-2.md)): Yuna's fork of Smithay shows
-//! those globals only to the clients [`belongs_to`] accepts. Every focus of a seat is on its own
-//! clients' surfaces as well, so that a client that held another seat's global would get nothing.
+//! A compositor serves one seat for its whole life, the one its [`Config`](crate::Config) names
+//! ([`ServedSeat`]): a Smithay [`Seat`] with a keyboard, and, for an agent's, a pointer. Every
+//! client is that seat's: its windows open on the seat's workspaces, and the seat's input reaches
+//! them (`input.rs`). Another agent has another Yuna, a process of its own. That isolates focus
+//! and input and is no security boundary between agents: any program of the user may reach any
+//! Yuna's socket, X display or accessibility bus.
 //!
 //! An agent's seat starts with the `us` layout, whatever the machine's settings
 //! ([`AGENT_KEYBOARD_LAYOUT`]), and its agent may change it while the seat holds no key
-//! ([`State::set_keyboard_layout`], `keymap.rs`). When it is removed, the keys and buttons it
-//! holds are released, its focus leaves, and only then are its clients ended; its outputs, its
-//! `wl_seat` global and its place in the layout go once they are freed
-//! (`Compositor::remove_seat`).
+//! ([`State::set_keyboard_layout`], `keymap.rs`).
+//!
+//! An agent's seat may close, once, before its Yuna stops (`Compositor::close_seat`): the keys
+//! and buttons it holds are released, its focus leaves, and only then are its clients ended; its
+//! outputs and its place in the layout go once they are freed. From then on the compositor serves
+//! no seat ([`State::seat`]) and takes no client.
 
 use std::collections::BTreeSet;
 use std::net::Shutdown;
@@ -32,10 +29,9 @@ use smithay::input::keyboard::{KeyboardHandle, KeymapFile, XkbConfig};
 use smithay::input::pointer::{CursorImageStatus, PointerHandle};
 use smithay::input::{Seat, SeatState};
 use smithay::utils::{Logical, Point, Serial};
+use wayland_server::DisplayHandle;
 use wayland_server::backend::{ClientId, DisconnectReason};
-use wayland_server::protocol::wl_seat::WlSeat;
 use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DisplayHandle, Resource};
 use xkbcommon::xkb;
 use yuna_motion::Change;
 use yuna_types::SeatId;
@@ -100,10 +96,7 @@ impl ServedSeat {
     }
 }
 
-/// A seat's id, kept in its Smithay seat's data, so that a `wl_seat` leads back to it.
-struct SeatTag(SeatId);
-
-/// One seat and its input.
+/// The seat and its input.
 pub(crate) struct SeatData {
     pub id: SeatId,
     pub seat: Seat<State>,
@@ -143,8 +136,8 @@ pub(crate) struct SeatData {
     pub clients: Vec<SeatClient>,
     /// The connections its socket refused past [`MAX_CLIENTS_PER_SEAT`], not yet told.
     pub refusals: Refusals,
-    /// The commits of its clients' surfaces: a seat's accessibility call walks its trees again
-    /// when they move, never for another seat's drawing.
+    /// The commits of its clients' surfaces: an accessibility call walks its trees again when they
+    /// move.
     pub commits: u64,
     /// Whether its clients' new xdg-shell windows open floating rather than tiled:
     /// `--floating`'s, and a test seam's, the WLCS shim's
@@ -161,8 +154,7 @@ impl SeatData {
         seat_state: &mut SeatState<State>,
         display: &DisplayHandle,
     ) -> Result<SeatData, Error> {
-        let mut seat = seat_state
-            .new_wl_seat_with_filter(display, "seat0", |client| belongs_to(client, OWNER_SEAT));
+        let mut seat = seat_state.new_wl_seat(display, "seat0");
         // The default keymap, from XKB_CONFIG_ROOT and the XKB_DEFAULT_* variables.
         let keyboard = seat
             .add_keyboard(XkbConfig::default(), REPEAT_DELAY_MS, REPEAT_RATE)
@@ -180,10 +172,7 @@ impl SeatData {
     ) -> Result<SeatData, Error> {
         let keymap = SeatKeymap::compile(KeyboardLayout::agents_default())
             .map_err(|e| Error::Keyboard(format!("the agents' keymap: {e}")))?;
-        let mut seat =
-            seat_state.new_wl_seat_with_filter(display, format!("agent-{}", id.0), move |client| {
-                belongs_to(client, id)
-            });
+        let mut seat = seat_state.new_wl_seat(display, format!("agent-{}", id.0));
         // No environment names: the XKB_DEFAULT_* variables never reach an agent's keyboard.
         let keyboard = seat
             .add_keyboard_with_context_flags(
@@ -205,7 +194,6 @@ impl SeatData {
         keyboard: KeyboardHandle<State>,
         pointer: Option<PointerHandle<State>>,
     ) -> SeatData {
-        seat.user_data().insert_if_missing(|| SeatTag(id));
         let own_keymap = keyboard.keymap_file();
         SeatData {
             id,
@@ -268,68 +256,14 @@ impl Refusals {
     }
 }
 
-/// The seat a client belongs to; the owner's for a client Yuna did not insert, which cannot
-/// happen.
-pub(crate) fn seat_of_client(client: &Client) -> SeatId {
-    client
-        .get_data::<ClientState>()
-        .map_or(OWNER_SEAT, |state| state.seat)
-}
-
-/// Whether `client` belongs to `seat`: what decides which seat's and outputs' globals it sees. A
-/// client Yuna did not insert, which cannot happen, belongs to none.
-pub(crate) fn belongs_to(client: &Client, seat: SeatId) -> bool {
-    client
-        .get_data::<ClientState>()
-        .is_some_and(|state| state.seat == seat || state.access == Access::EverySeat)
-}
-
-/// The seat the client of `surface` belongs to; the owner's for a surface whose client is gone.
-pub(crate) fn seat_of_surface(surface: &WlSurface) -> SeatId {
-    surface
-        .client()
-        .map_or(OWNER_SEAT, |client| seat_of_client(&client))
-}
-
-/// The id of a Smithay seat of Yuna's.
-pub(crate) fn seat_id(seat: &Seat<State>) -> Option<SeatId> {
-    seat.user_data().get::<SeatTag>().map(|tag| tag.0)
-}
-
-/// The seat a client's `wl_seat` is of; none once that seat is gone.
-pub(crate) fn seat_of_wl_seat(seat: &WlSeat) -> Option<SeatId> {
-    Seat::<State>::from_resource(seat).and_then(|seat| seat_id(&seat))
-}
-
 impl State {
-    /// The seat `id`, while it exists.
+    /// The seat `id`, if it is the one served, until it closes.
     pub(crate) fn seat(&self, id: SeatId) -> Option<&SeatData> {
-        self.seats.iter().find(|seat| seat.id == id)
+        self.seat.as_ref().filter(|seat| seat.id == id)
     }
 
     pub(crate) fn seat_mut(&mut self, id: SeatId) -> Option<&mut SeatData> {
-        self.seats.iter_mut().find(|seat| seat.id == id)
-    }
-
-    /// The ids of every seat, the owner's first.
-    pub(crate) fn seat_ids(&self) -> Vec<SeatId> {
-        self.seats.iter().map(|seat| seat.id).collect()
-    }
-
-    /// Adds an agent's seat with no output: in the layout, and as a `wl_seat` global announced
-    /// at the round's end.
-    pub(crate) fn add_agent_seat(&mut self) -> Result<SeatId, Error> {
-        let id = SeatId(self.next_seat_id);
-        let data = SeatData::agent(id, &mut self.seat_state, &self.display_handle)?;
-        self.layout
-            .add_seat(id)
-            .map_err(|e| Error::Layout(refusal(e).to_string()))?;
-        self.next_seat_id += 1;
-        self.seats.push(data);
-        self.act_as_input_method(id);
-        self.rest.add_seat(id);
-        tracing::info!(seat = id.0, "seat added");
-        Ok(id)
+        self.seat.as_mut().filter(|seat| seat.id == id)
     }
 
     /// Changes agent seat `seat`'s keyboard layout: its keyboard's keymap, which every client of
@@ -476,8 +410,8 @@ impl State {
             let pidfd = yuna_process::peer_pidfd(stream.as_fd());
             ClientProcess::accepted(pid, pidfd, &mut self.pidfd_refusal_warned)
         };
-        let data = ClientState::new(seat, access, process, self.departed_clients.clone());
-        self.insert_client_state(stream, data)
+        let data = ClientState::new(access, process, self.departed_clients.clone());
+        self.insert_client_state(seat, stream, data)
     }
 
     /// Serves `seat`'s Xwayland `server`, process `pid`, on `stream`, marked as such, with the
@@ -494,29 +428,24 @@ impl State {
         pid: i32,
     ) -> Result<(), Error> {
         let process = ClientProcess::unread(Some(pid));
-        let mut data = ClientState::new(
-            seat,
-            Access::OwnSeat,
-            process,
-            self.departed_clients.clone(),
-        );
+        let mut data = ClientState::new(Access::Full, process, self.departed_clients.clone());
         data.xwayland = Some(server);
         // Before it can bind a global, so that it never sees an output unscaled.
         data.compositor.set_client_scale(scale);
-        self.insert_client_state(stream, data).map(drop)
+        self.insert_client_state(seat, stream, data).map(drop)
     }
 
-    /// Serves the client of `data`'s seat on `stream`, and records it on the seat and in the
+    /// Serves a client of `seat` on `stream`, and records it on the seat and in the
     /// rest auditor, with a second descriptor of its socket, which names it when it wakes Yuna
     /// (`rest.rs`), and among the arrivals, when they are watched
     /// (`Compositor::watch_client_arrivals`). Out of descriptors, it is served without a second
     /// descriptor, unnamed. Returns its id.
     fn insert_client_state(
         &mut self,
+        seat: SeatId,
         stream: UnixStream,
         mut data: ClientState,
     ) -> Result<ClientId, Error> {
-        let seat = data.seat;
         if self.seat(seat).is_none() {
             return Err(Error::Refused(format!("no seat {}", seat.0)));
         }
@@ -552,14 +481,6 @@ impl State {
         Ok(client.id())
     }
 
-    /// The seat of the client `client`, while the display serves it.
-    pub(crate) fn seat_of_client_id(&self, client: &ClientId) -> Option<SeatId> {
-        self.seats
-            .iter()
-            .find(|seat| seat.clients.iter().any(|served| served.id == *client))
-            .map(|seat| seat.id)
-    }
-
     /// The process ids of `seat`'s clients, as the kernel gave them for their sockets.
     pub(crate) fn client_pids(&self, seat: SeatId) -> Vec<i32> {
         let backend = self.display_handle.backend_handle();
@@ -571,22 +492,22 @@ impl State {
             .collect()
     }
 
-    /// Forgets `client` in its seat's list once the display has ended it.
+    /// Forgets `client` in the seat's list once the display has ended it.
     pub(crate) fn forget_client(&mut self, client: &ClientId) {
         self.waits.client_left(client);
-        for seat in &mut self.seats {
+        if let Some(seat) = &mut self.seat {
             seat.clients.retain(|served| served.id != *client);
         }
     }
 
-    /// The first step of removing agent seat `id`: releases the keys and buttons it holds, ends
+    /// The first step of closing agent seat `id`: releases the keys and buttons it holds, ends
     /// its drags and its popup grab, and moves its focus off every surface, so that its clients
     /// are told.
-    /// Refused for the owner's seat and for a seat that does not exist.
+    /// Refused for the owner's seat, for one that is not served and for one closed already.
     pub(crate) fn release_seat(&mut self, id: SeatId) -> Result<(), Error> {
         if id == OWNER_SEAT {
             return Err(Error::Refused(
-                "the owner's seat is never removed".to_owned(),
+                "the owner's seat is never closed".to_owned(),
             ));
         }
         if self.seat(id).is_none() {
@@ -618,11 +539,10 @@ impl State {
         pids
     }
 
-    /// The last step, once its clients are freed: removes its outputs, its place in the layout
-    /// and its `wl_seat` global, which is disabled now and destroyed later, as a removed
-    /// output's is. Smithay keeps a record of every seat it made, with no way to drop one: a
-    /// removed seat's record stays, without its keyboard and its pointer.
-    pub(crate) fn finish_removing_seat(&mut self, id: SeatId) -> Result<(), Error> {
+    /// The last step, once its clients are freed: removes its outputs and its place in the
+    /// layout, and what Yuna keeps for it. Its `wl_seat` global stays, with no client left to see
+    /// it.
+    pub(crate) fn finish_closing_seat(&mut self, id: SeatId) {
         let outputs = self.layout.outputs(id).unwrap_or_default();
         for output in outputs {
             if let Some(index) = self.output_index(output) {
@@ -630,27 +550,19 @@ impl State {
             }
         }
         if let Err(error) = self.layout.remove_seat(id) {
-            tracing::error!(error = %refusal(error), seat = id.0, "the layout keeps a removed seat");
+            tracing::error!(error = %refusal(error), seat = id.0, "the layout keeps a closed seat");
         }
-        let Some(index) = self.seats.iter().position(|seat| seat.id == id) else {
-            return Ok(());
-        };
-        // While Yuna still knows the seat.
-        self.sandboxes.forget_seat(id);
+        // While Yuna still has the seat.
+        self.sandboxes.forget_all();
         self.forget_seat_selections(id);
         self.forget_seat_text_fields(id);
-        let mut removed = self.seats.remove(index);
-        if let Some(global) = removed.seat.global() {
-            self.display_handle.disable_global::<State>(global.clone());
-            self.retired_globals.push((self.clock.now(), global));
+        if let Some(mut closed) = self.seat.take() {
+            closed.seat.remove_keyboard();
+            closed.seat.remove_pointer();
         }
-        removed.seat.remove_keyboard();
-        removed.seat.remove_pointer();
-        // A seat removed takes its outputs away at once, as an output removed does; the other
-        // seats' motions go on (ADR-0015).
+        // It shows at once, as an output removed does.
         self.mark_layout_changed(Change::InstantFor(BTreeSet::from([id])));
-        tracing::info!(seat = id.0, "seat removed");
-        Ok(())
+        tracing::info!(seat = id.0, "the compositor serves no seat any more");
     }
 }
 

@@ -16,11 +16,11 @@
 //! is up, on the real clock whatever the compositor's: [`tools::MAX_WAIT`] at most, under the time
 //! a client gives a call. `notifications/cancelled` drops a waiting call unanswered.
 //!
-//! Everything an agent does is on a seat of its own, which `seat create` makes
+//! Everything an agent does is on its seat, which `seat create` makes live, once
 //! ([ADR-0078](../../../../docs/adr/0078-agents-seats-in-one-yuna-frozen-until-stage-2s-core.md),
 //! [ADR-0095](../../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)):
 //! every tool names it, `clock` and `rest` unless one seat alone is live, and an id of another
-//! seat's output, window or program is unknown there.
+//! Yuna's output, window or program is unknown.
 //!
 //! Bounds ([ADR-0179](../../../../docs/adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)):
 //!
@@ -43,8 +43,8 @@
 //!   once, a seat's closing apart (`waits.rs`, `tools/reservations.rs`). An answer past its
 //!   reservation, a `windows` wait with `colour` whose one window passes 1 MiB, is replaced by a
 //!   failure that says how to ask less.
-//! - The calls that wait are [`MAX_WAITING_CALLS`] at most (`waits.rs`), and the captures in
-//!   flight one more than the encoders that run at once (`captures.rs`).
+//! - The calls that wait are [`MAX_WAITING_CALLS`] at most (`waits.rs`), the captures one
+//!   at a time, and their encoders `encoder_limit` (`captures.rs`).
 //!
 //! The client's identity, its name and version as the first request that carries them gives
 //! them, is logged once.
@@ -116,7 +116,7 @@ use crate::ipc::lines::{LineReader, LineTooLong, OutputQueue};
 use crate::output::OutputMode;
 use crate::rest::{Source, Wake, insert_source};
 use crate::tasks::{Task, TaskThread};
-use crate::{CaptureMapping, CapturedFrame, Error, ServedSeat};
+use crate::{CaptureMapping, Error, ServedSeat};
 use accessibility::Accessibility;
 use captures::CaptureWait;
 use clipboard::ClipboardRead;
@@ -275,9 +275,6 @@ pub struct Server {
     encoder_limit: usize,
     /// The encoders' threads not yet seen ended, joined within a bound when the server finishes.
     encoders: Vec<TaskThread>,
-    /// The frames of captures copied while the limit of encoders ran, by capture key, oldest
-    /// first: each starts its encoder when one ends. One a seat at most, as its capture.
-    waiting_encoders: VecDeque<(u64, CapturedFrame)>,
     /// The programs, when the server may start some, with SIGCHLD's pipe.
     programs: Option<(Programs, OwnedFd)>,
     /// The program each connected client belongs to, by the client's number
@@ -356,10 +353,11 @@ fn is_not_pollable(error: &calloop::Error) -> bool {
 }
 
 impl Server {
-    /// A server for `compositor`, which serves an agent's seat, refused otherwise, reading the client's requests from `input` and writing replies
-    /// to `output`, which it makes non-blocking until it stops. With `children`, the read end of
-    /// a pipe that SIGCHLD writes to, in a process that is its children's subreaper, each seat
-    /// gets a Wayland socket and `spawn` starts programs, under each seat's init; their folder is
+    /// A server for `compositor`, which serves an agent's seat, refused otherwise. It reads the
+    /// client's requests from `input` and writes replies to `output`, which it makes non-blocking
+    /// until it stops. With `children`, the read end of
+    /// a pipe that SIGCHLD writes to, in a process that is its children's subreaper, the seat
+    /// gets a Wayland socket and `spawn` starts programs, under the seat's init; their folder is
     /// made in `XDG_RUNTIME_DIR`. Without, a seat's clients connect only through
     /// [`Compositor::connect_client_to`], and `spawn` is refused. The server is made, and run, on
     /// the thread that lives as long as the process, Yuna's state thread: a seat's init dies
@@ -485,7 +483,6 @@ impl Server {
             encoders_running: 0,
             encoder_limit: captures::encoder_limit(std::thread::available_parallelism().ok()),
             encoders: Vec::new(),
-            waiting_encoders: VecDeque::new(),
             programs,
             client_programs: HashMap::new(),
             input_calls: 0,
@@ -633,7 +630,6 @@ impl Server {
         for key in events.timed_out {
             self.answer_timed_out(key, round_sources);
         }
-        // The encoders that ended first, so that the captures copied take their places.
         self.note_encoded(events.encoded);
         self.encode_copied_captures();
         self.answer_captures_due();

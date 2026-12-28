@@ -31,7 +31,6 @@ use yuna_types::SeatId;
 use crate::Error;
 use crate::frame_record::InputKind;
 use crate::locks::lock;
-use crate::seats::{seat_of_client, seat_of_wl_seat};
 use crate::state::State;
 
 /// The most bytes of text sent in one event, so that a message stays under libwayland's 4,096
@@ -43,8 +42,8 @@ pub const MAX_TEXT_BYTES: usize = 4000;
 /// so one past them is inert, never entered.
 const MAX_TEXT_FIELDS_PER_CLIENT: usize = 32;
 
-/// The text fields of the seats Yuna is the input method of, the agents': a field of another
-/// seat is never entered, and not kept.
+/// The text fields of an agent's seat, whose input method Yuna is: a field on the owner's seat is
+/// never entered, and not kept.
 #[derive(Default)]
 pub(crate) struct TextFields {
     seats: HashMap<SeatId, SeatTextFields>,
@@ -294,10 +293,10 @@ impl Dispatch<ZwpTextInputManagerV3, Manager> for State {
         _display: &DisplayHandle,
         data_init: &mut DataInit<'_, State>,
     ) {
-        let zwp_text_input_manager_v3::Request::GetTextInput { id, seat } = request else {
+        let zwp_text_input_manager_v3::Request::GetTextInput { id, .. } = request else {
             return;
         };
-        let seat = state.seat_of_new_text_field(client, seat_of_wl_seat(&seat));
+        let seat = state.seat_of_new_text_field(client);
         let client = client.id();
         let field = data_init.init(
             id,
@@ -317,10 +316,10 @@ impl Dispatch<ZwpTextInputManagerV3, Manager> for State {
 }
 
 impl State {
-    /// The seat a new text field of `client`, asked for `seat`, is kept for: its client's own,
-    /// if Yuna is its input method and the client is within its bound.
-    fn seat_of_new_text_field(&self, client: &Client, seat: Option<SeatId>) -> Option<SeatId> {
-        let seat = seat.filter(|&seat| seat_of_client(client) == seat)?;
+    /// The seat a new text field of `client` is kept for, if Yuna is its input method and the
+    /// client is within its bound.
+    fn seat_of_new_text_field(&self, client: &Client) -> Option<SeatId> {
+        let seat = self.served.id();
         let fields = self.text_fields.seats.get(&seat)?;
         let count = fields.fields.get(&client.id()).map_or(0, Vec::len);
         if count >= MAX_TEXT_FIELDS_PER_CLIENT {

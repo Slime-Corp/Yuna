@@ -1,4 +1,4 @@
-//! The `seat` tool: an agent's seats created, listed and closed
+//! The `seat` tool: the agent's seat made live, listed and closed
 //! ([ADR-0095](../../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md),
 //! [ADR-0117](../../../../docs/adr/0117-an-agents-seat-through-mcp-tools-input-keyboard-text-and-closing.md),
 //! [ADR-0174](../../../../docs/adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)).
@@ -176,7 +176,7 @@ impl Server {
             }
             Err(error) => {
                 self.seat_stage = SeatStage::Closed;
-                if let Err(undo) = self.compositor.remove_seat(seat) {
+                if let Err(undo) = self.compositor.close_seat(seat) {
                     tracing::error!(%undo, seat = seat.0, "a seat half made is left");
                 }
                 ToolResult::failed(error.to_string())
@@ -230,7 +230,7 @@ impl Server {
     /// (`answer_closings_done`).
     fn close_seat(&mut self, id: &Value, revision: Revision, seat: SeatId) -> Option<ToolResult> {
         let daemons = self.accessibility.daemons(seat);
-        if let Err(error) = self.compositor.remove_seat(seat) {
+        if let Err(error) = self.compositor.close_seat(seat) {
             return Some(ToolResult::failed(error.to_string()));
         }
         self.seat_stage = SeatStage::Closed;

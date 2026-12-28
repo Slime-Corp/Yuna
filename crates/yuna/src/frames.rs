@@ -25,10 +25,8 @@
 //!
 //! 1. If the layout changed, it is handed to the motion (`yuna_motion::Motion::update`, which
 //!    arranges each output for itself), then arranged again for every output, as an animated
-//!    change or, after an output or a seat was
-//!    removed, one instant for that seat's outputs alone, so that one seat's outputs coming and
-//!    going never cut another seat's motion short
-//!    ([ADR-0015](../../../docs/adr/0015-agents-workspaces.md)); an output added starts at rest.
+//!    change or, after an output was
+//!    removed, an instant one; an output added starts at rest.
 //!    The windows are told their sizes and states.
 //! 2. The motion gives the output's frame at the time it is presented when on time: the boundary
 //!    the refresh aims at; for a refresh due at once, the boundary its drawing reaches if it takes
@@ -104,7 +102,6 @@ use crate::flights::Refreshed;
 use crate::output::{RefreshAt, VirtualOutput};
 use crate::popups::for_each_window_surface;
 use crate::rest::{DrawCause, Source, Wake};
-use crate::seats::seat_of_surface;
 use crate::shell::Told;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
@@ -578,9 +575,8 @@ impl State {
     fn take_recorded(&mut self, index: usize) -> (Range<u64>, Range<u64>) {
         let output = &mut self.outputs[index];
         let (inputs_end, commits_end) = self
-            .seats
-            .iter()
-            .find(|seat| seat.id == output.seat)
+            .seat
+            .as_ref()
             .map_or((output.inputs_from, output.commits_from), |seat| {
                 (seat.record.next_input(), seat.record.next_commit())
             });
@@ -876,32 +872,31 @@ impl State {
         }
     }
 
-    /// At a refresh boundary, gives each seat's keyboard to the window the seat focuses, or to
-    /// the topmost popup of a grab on it; and puts each seat's pointer on what is under it now
+    /// At a refresh boundary, gives the seat's keyboard to the window the seat focuses, or to
+    /// the topmost popup of a grab on it; and puts the seat's pointer on what is under it now
     /// that windows moved, unless they move on its output: then its focus waits for the next
     /// pointer event or the motion's end (ADR-0054). Only here does a keyboard change window:
     /// between boundaries, `popups.rs` moves it within the window it is on, and a click moves the
     /// seat's focus.
     fn focus_keyboard(&mut self) {
-        for seat in self.seat_ids() {
-            let window = self
-                .layout
-                .focused(seat)
-                .and_then(|window| self.root_of(window));
-            self.give_keyboard_to(seat, window);
-            if !self.pointer_in_motion(seat) {
-                self.refresh_pointer_focus(seat);
-            }
+        let seat = self.served.id();
+        let window = self
+            .layout
+            .focused(seat)
+            .and_then(|window| self.root_of(window));
+        self.give_keyboard_to(seat, window);
+        if !self.pointer_in_motion(seat) {
+            self.refresh_pointer_focus(seat);
         }
     }
 
     /// Gives `seat`'s keyboard to the toplevel surface `window`, or to the topmost popup of a
     /// grab on it, and the seat's selections and text fields with it: the selections first, for
     /// `wl_data_device` asks that a client be told the selection just before its keyboard
-    /// `enter`. A window of another seat's client is never given it. Every change of a keyboard
+    /// `enter`. A window whose client is gone is never given it. Every change of a keyboard
     /// focus goes through here.
     pub(crate) fn give_keyboard_to(&mut self, seat: SeatId, window: Option<WlSurface>) {
-        let window = window.filter(|window| seat_of_surface(window) == seat);
+        let window = window.filter(Resource::is_alive);
         let focus = self.keyboard_focus(seat, window);
         let Some(keyboard) = self.seat(seat).map(|data| data.keyboard.clone()) else {
             return;

@@ -1,13 +1,12 @@
 //! The clipboard and the primary selection: `wl_data_device`, the primary selection
 //! (`zwp_primary_selection_device_manager_v1`) and `ext-data-control-v1`, Yuna's own.
 //!
-//! Each seat has its own two selections ([`SeatSelections`]), which follow its keyboard focus: a
+//! The seat has two selections ([`SeatSelections`]), which follow its keyboard focus: a
 //! client is offered them just before its `enter` ([`State::give_selections_to`]). The client with
 //! the focus may set them, and another that answers an action of the user's no earlier than
-//! the last copy's ([`State::action_answered`]). A client is offered and sets its own seat's alone, so a
-//! selection never crosses seats. Between Wayland clients, Yuna never touches the data they pass
-//! each other: a reader's pipe goes to the source's client, and a selection lasts as long as its
-//! source. A data-control client reads and sets its own seat's selections without the focus.
+//! the last copy's ([`State::action_answered`]). Between Wayland clients, Yuna never touches the
+//! data they pass each other: a reader's pipe goes to the source's client, and a selection lasts as
+//! long as its source. A data-control client reads and sets the selections without the focus.
 //!
 //! A selection has one owner at a time ([`SelectionOwner`]): a Wayland client's source, or one of
 //! the two Yuna holds it for. For an X11 client of the seat ([`X11Offer`]), Yuna offers the
@@ -64,9 +63,9 @@ pub(crate) const AGENT_MIME_TYPES: [&str; 3] =
 /// past them is inert: told nothing, and its requests set nothing.
 const MAX_DEVICES_PER_CLIENT: usize = 8;
 
-/// Every seat's selections, and Yuna's writes of agents' text.
+/// The seat's selections, and Yuna's writes of agents' text.
 pub(crate) struct Selections {
-    /// The seats with a device or a selection; a removed seat has none.
+    /// The seat's, by its id, once it has a device or a selection; none once it closed.
     seats: HashMap<SeatId, SeatSelections>,
     /// The selections replaced since the last round's end, each once.
     replaced: Vec<Replaced>,
@@ -301,7 +300,7 @@ pub(crate) fn reader_pipe() -> Option<(OwnedFd, OwnedFd)> {
 }
 
 impl State {
-    /// `seat`'s selections, made at the first need; none once the seat is removed.
+    /// `seat`'s selections, made at the first need; none once the seat is closed.
     fn seat_selections(&mut self, seat: SeatId) -> Option<&mut SeatSelections> {
         self.seat(seat)?;
         Some(self.selections.seats.entry(seat).or_default())
@@ -599,7 +598,7 @@ impl State {
         }
     }
 
-    /// Empties `seat`'s selections, which is being removed, and forgets them and its devices: a
+    /// Empties `seat`'s selections, which closes, and forgets them and its devices: a
     /// client's is cancelled, and Yuna's writes to its readers end at the round's end. Its
     /// Xwayland is gone: X11 is not told.
     pub(crate) fn forget_seat_selections(&mut self, seat: SeatId) {
@@ -618,9 +617,9 @@ mod tests {
     use crate::xwayland::Selection;
     use crate::{AGENT_SEAT, Compositor, Config, ServedSeat};
 
-    /// A seat removed while it holds an agent's text keeps none of it.
+    /// A seat closed while it holds an agent's text keeps none of it.
     #[test]
-    fn a_removed_seat_keeps_none_of_an_agents_text() {
+    fn a_closed_seat_keeps_none_of_an_agents_text() {
         let mut compositor = Compositor::new(Config {
             outputs: Vec::new(),
             listen: false,
@@ -634,7 +633,7 @@ mod tests {
             compositor.hold_agent_selection(seat, selection, text.clone());
         }
         assert_eq!(Arc::strong_count(&text), 3, "held as both selections");
-        compositor.remove_seat(seat).expect("the seat is removed");
+        compositor.close_seat(seat).expect("the seat closes");
         assert_eq!(Arc::strong_count(&text), 1, "the test's own alone");
     }
 }

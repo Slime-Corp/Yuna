@@ -3031,7 +3031,7 @@ fn a_seat_removed_with_its_managers_limit_armed_leaves_no_limit() {
 
     let seat = drag.seat.seat;
     let compositor = &mut drag.seat.compositor;
-    compositor.remove_seat(seat).expect("the seat is removed");
+    compositor.close_seat(seat).expect("the seat is removed");
     let end = Instant::now() + QUIET;
     while Instant::now() < end {
         pump_held(compositor);
@@ -3659,7 +3659,7 @@ fn seat_removed_mid_drag(mut drag: DragSeat) {
     let seat = drag.seat.seat;
     drag.seat
         .compositor
-        .remove_seat(seat)
+        .close_seat(seat)
         .expect("the seat is removed");
     let compositor = &mut drag.seat.compositor;
     let end = Instant::now() + QUIET;
@@ -4069,8 +4069,9 @@ fn an_agents_release_over_a_wayland_window_that_refuses_waits_for_the_limit() {
 }
 
 /// A press on an X11 window that starts no drag, a text selection or a slider, is released soon
-/// after its motion, and the calls sent with it are answered after it, in their order. One whose pointer did not move, and one of a button not
-/// held, refused, are answered at once, in the round that reads them.
+/// after its motion, and the calls sent with it are answered after it, in their order. One whose
+/// pointer did not move, and one of a button not held, refused, are answered at once, in the round
+/// that reads them.
 #[test]
 fn an_agents_release_waits_little_where_no_drag_starts_and_keeps_the_calls_order() {
     let mut drag = DragSeat::new("dnd-agent-no-drag");

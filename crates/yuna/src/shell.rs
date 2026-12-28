@@ -57,7 +57,6 @@ use crate::frames::HiddenWait;
 use crate::render::x11_surface_size;
 use crate::rest::DrawCause;
 use crate::scale::asked_fractional_scale;
-use crate::seats::seat_of_surface;
 use crate::state::{ClientState, State, client_number};
 use crate::xwayland::{X11Client, X11Toplevel};
 
@@ -364,7 +363,7 @@ struct OutputsNow(FxHashMap<OutputId, Option<OutputNow>>);
 /// [`Counters`](crate::Counters) adds up.
 #[derive(Debug, Default)]
 pub(crate) struct PagesRead {
-    /// The windows walked in id order, every seat's.
+    /// The windows walked in id order.
     pub walked: u64,
     /// The window states read from the layout, in its one walk: every window's.
     pub states: u64,
@@ -485,9 +484,7 @@ impl State {
             .and_then(ToplevelSurface::parent)
             .and_then(|parent| self.toplevels.get(&parent.id()))
             .and_then(|parent| parent.window);
-        let floating = self
-            .seat(seat_of_surface(root))
-            .is_some_and(|seat| seat.opens_floating);
+        let floating = self.seat.as_ref().is_some_and(|seat| seat.opens_floating);
         OpenOptions {
             floating,
             fullscreen: toplevel.wants_fullscreen,
@@ -504,7 +501,7 @@ impl State {
         let options = self.open_options(root);
         let size = self
             .layout
-            .size_on_open(seat_of_surface(root), &options)
+            .size_on_open(self.served.id(), &options)
             .unwrap_or_else(|error| {
                 tracing::warn!(error = %refusal(error), "no size foretold for a new window; letting it choose");
                 Size::default()
@@ -551,11 +548,8 @@ impl State {
         let limits = (options.min_size, options.max_size);
         let owner = self.owner_of(root);
         let window = WindowId(self.next_window_id);
-        // On its client's seat: the one whose socket it came through (ADR-0078).
-        if let Err(error) = self
-            .layout
-            .open_window(seat_of_surface(root), window, options)
-        {
+        let seat = self.served.id();
+        if let Err(error) = self.layout.open_window(seat, window, options) {
             // Its client may commit many times; the first refusal says it.
             if let Some(toplevel) = self.toplevels.get_mut(&root.id())
                 && !std::mem::replace(&mut toplevel.refused, true)
@@ -568,7 +562,7 @@ impl State {
         self.next_window_id += 1;
         self.windows.insert(window, root.id());
         self.window_ids.insert(window);
-        self.events.window_opened(window, seat_of_surface(root));
+        self.events.window_opened(window, seat);
         if let Some(owner) = &owner {
             *self.window_counts.entry(owner.clone()).or_default() += 1;
         }
@@ -1602,8 +1596,8 @@ impl XdgShellHandler for State {
         self.popup_created(surface, positioner);
     }
 
-    fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        self.popup_grab_requested(surface, seat, serial);
+    fn grab(&mut self, surface: PopupSurface, _seat: wl_seat::WlSeat, serial: Serial) {
+        self.popup_grab_requested(surface, serial);
     }
 
     fn reposition_request(

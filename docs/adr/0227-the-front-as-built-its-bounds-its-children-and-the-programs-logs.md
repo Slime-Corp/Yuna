@@ -2,7 +2,8 @@
 
 - Status: Accepted; supersedes in part
   [0222](0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md) (a call's line forwarded
-  as it is)
+  as it is); superseded in part by [0234](0234-one-seat-per-yuna-as-built.md) (several seats in a
+  server alone)
 - Date: 2026-12-25
 
 ## Context

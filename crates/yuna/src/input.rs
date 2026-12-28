@@ -68,7 +68,6 @@ use crate::keymap::{Chord, KeyPlanner, KeyboardState};
 use crate::output::VirtualOutput;
 use crate::popups::popup_toplevel;
 use crate::render;
-use crate::seats::seat_id;
 use crate::selection::{DragOffer, DragSource};
 use crate::state::{OWNER_SEAT, State, tree_root};
 use crate::xwayland::{WaylandDragSource, X11Toplevel};
@@ -1291,7 +1290,7 @@ impl DndFocus<State> for WlSurface {
         state: &mut State,
         _display: &DisplayHandle,
         source: Arc<S>,
-        seat: &Seat<State>,
+        _seat: &Seat<State>,
         location: Point<f64, Logical>,
         serial: &Serial,
     ) -> Option<DragOffer> {
@@ -1300,7 +1299,8 @@ impl DndFocus<State> for WlSurface {
         let source = source.downcast_ref::<WaylandDragSource>()?;
         let point = (location.x, location.y);
         let serial = (*serial).into();
-        let offer = state.drag_enters(seat_id(seat)?, source.source(), self, point, serial);
+        let seat = state.served.id();
+        let offer = state.drag_enters(seat, source.source(), self, point, serial);
         state.wayland_drag_offered(source, offer.as_ref());
         offer
     }
@@ -1309,37 +1309,32 @@ impl DndFocus<State> for WlSurface {
         &self,
         state: &mut State,
         offer: Option<&mut DragOffer>,
-        seat: &Seat<State>,
+        _seat: &Seat<State>,
         location: Point<f64, Logical>,
         time: InputTime,
     ) {
-        if let Some(seat) = seat_id(seat) {
-            let point = (location.x, location.y);
-            state.drag_moves(seat, offer, self, point, time.millis());
-        }
+        let point = (location.x, location.y);
+        state.drag_moves(state.served.id(), offer, self, point, time.millis());
     }
 
     fn leave<S: Source>(
         &self,
         state: &mut State,
         offer: Option<&mut DragOffer>,
-        seat: &Seat<State>,
+        _seat: &Seat<State>,
     ) {
-        if let Some(seat) = seat_id(seat) {
-            state.wayland_drag_left(seat);
-            state.drag_leaves(seat, offer.as_deref(), self);
-        }
+        let seat = state.served.id();
+        state.wayland_drag_left(seat);
+        state.drag_leaves(seat, offer.as_deref(), self);
     }
 
     fn drop<S: Source>(
         &self,
         state: &mut State,
         offer: Option<&mut DragOffer>,
-        seat: &Seat<State>,
+        _seat: &Seat<State>,
     ) {
-        if let Some(seat) = seat_id(seat) {
-            state.drag_drops(seat, offer.as_deref(), self);
-        }
+        state.drag_drops(state.served.id(), offer.as_deref(), self);
     }
 }
 
@@ -1352,18 +1347,14 @@ impl DndGrabHandler for State {
         &mut self,
         _target: Option<DndTarget<'_, Self>>,
         _validated: bool,
-        seat: Seat<Self>,
+        _seat: Seat<Self>,
         _location: Point<f64, Logical>,
     ) {
-        if let Some(seat) = seat_id(&seat) {
-            self.wayland_drag_ended(seat, true);
-        }
+        self.wayland_drag_ended(self.served.id(), true);
     }
 
-    fn cancelled(&mut self, seat: Seat<Self>, _location: Point<f64, Logical>) {
-        if let Some(seat) = seat_id(&seat) {
-            self.wayland_drag_ended(seat, false);
-        }
+    fn cancelled(&mut self, _seat: Seat<Self>, _location: Point<f64, Logical>) {
+        self.wayland_drag_ended(self.served.id(), false);
     }
 }
 

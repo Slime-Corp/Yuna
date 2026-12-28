@@ -1,8 +1,8 @@
 //! `ext-image-copy-capture-v1` through `wayland-client`
 //! ([ADR-0038](../../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)): a client
 //! captures its own seat's output into its `wl_shm` buffer, in both formats offered; a later frame
-//! waits for new content, and costs nothing at rest; another seat's output, a buffer that does
-//! not fit and a removed output fail as the protocol says.
+//! waits for new content, and costs nothing at rest; a buffer that does not fit and
+//! a removed output fail as the protocol says.
 //!
 //! The output here is 640 × 360 pixels at 60 Hz and scale 1, so that a window's buffer pixel is
 //! an output's pixel: its column is (640 − 3 × 16) / 2 = 296 wide, at (16, 16).

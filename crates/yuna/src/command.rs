@@ -4,12 +4,11 @@
 //! size is also owed a configure
 //! ([ADR-0146](../../../docs/adr/0146-the-compositors-interface-yuna-types-and-yuna-ipcs-commands.md)).
 //!
-//! It holds the bounds on what an agent's seat asks, every seat's but the owner's, through MCP or
-//! any other way: an output's side, all of Yuna's outputs' pixels together, and the name of every
-//! workspace a command names
+//! It holds the bounds on what an agent's seat asks, through MCP or any other way: an output's
+//! side, all of Yuna's outputs' pixels together, and the name of every workspace a command names
 //! ([ADR-0183](../../../docs/adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)).
-//! An output's values are read here too, from a command's [`OutputSettings`]; MCP's
-//! `seat create` reads and bounds its first output's with the same functions.
+//! An output's values are read here too, from a command's [`OutputSettings`]; MCP's `seat create`
+//! reads and bounds its first output's with the same functions.
 
 use yuna_ipc::{Caller, Command, Done, OutputSettings, Refusal};
 use yuna_layout::{Layout, LayoutError};
@@ -25,7 +24,7 @@ use yuna_colour::description::PG32UCDM;
 /// 256 MiB. The renderer's own limit, 16,384 on llvmpipe, would let one output take 1 GiB.
 pub const MAX_OUTPUT_SIDE: u32 = 8_192;
 
-/// The most pixels all of Yuna's outputs, every seat's, hold together once an agent's seat has
+/// The most pixels all of Yuna's outputs hold together once an agent's seat has
 /// added or configured one: those of [`MAX_OUTPUTS`] outputs at 3840 × 2160, 132,710,400, whose
 /// buffers take about 530 MB at 4 bytes a pixel. Without it, 16 outputs at [`MAX_OUTPUT_SIDE`]
 /// would take 4 GiB.
@@ -194,8 +193,8 @@ fn apply_to_layout(layout: &mut Layout, seat: SeatId, command: Command) -> Appli
     Applied::of(done)
 }
 
-/// Refuses a command that names a window or an output of another seat than `seat`'s, or one the
-/// layout does not hold, alike: a caller reaches its own seat alone (ADR-0138, ADR-0146).
+/// Refuses a command that names a window or an output the layout does not hold on `seat`
+/// (ADR-0146).
 fn check_reach(layout: &Layout, seat: SeatId, command: &Command) -> Result<(), Refusal> {
     if let Some(window) = command.window()
         && layout.seat_of_window(window) != Some(seat)
@@ -210,7 +209,7 @@ fn check_reach(layout: &Layout, seat: SeatId, command: &Command) -> Result<(), R
     Ok(())
 }
 
-/// Whether `seat` is an agent's: every seat but the owner's, whose asks ADR-0183 bounds.
+/// Whether `seat` is an agent's, whose asks ADR-0183 bounds.
 fn is_agents(seat: SeatId) -> bool {
     seat != OWNER_SEAT
 }

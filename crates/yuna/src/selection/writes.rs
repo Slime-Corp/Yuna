@@ -29,7 +29,7 @@ pub const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(5);
 /// for a type or two, a clipboard manager for a few more. A read past them is refused, its pipe
 /// closed at once: the reader sees it end, empty.
 pub const MAX_CLIPBOARD_WRITES: usize = 8;
-/// Yuna's writes of agents' texts, of every seat.
+/// Yuna's writes of its agent's texts.
 #[derive(Default)]
 pub(super) struct Writes {
     running: HashMap<u64, ClipboardWrite>,

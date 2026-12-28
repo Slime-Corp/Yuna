@@ -1,8 +1,8 @@
 //! `wlr-screencopy-unstable-v1` through `wayland-client`, as uwui's `wayland.py` reads frames
 //! ([ADR-0089](../../../../docs/adr/0089-yuna-for-the-owners-other-projects.md)): a client copies
 //! its own seat's output, whole or a region, into its `wl_shm` buffer; a copy with damage waits
-//! for something new and costs nothing at rest; another seat's output, a region off the output
-//! and the bounds fail its frame; a wrong buffer and a second copy are protocol errors.
+//! for something new and costs nothing at rest; a region off the output and the bounds fail its
+//! frame; a wrong buffer and a second copy are protocol errors.
 //!
 //! The compositor is `screencopy.rs`'s: one output of 640 × 360 pixels at 60 Hz and scale 1 on
 //! the owner's seat, a red window in its first column, 296 wide at (16, 16).

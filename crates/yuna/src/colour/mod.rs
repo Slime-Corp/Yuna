@@ -35,7 +35,6 @@ use yuna_types::{OutputId, WindowId};
 
 use crate::input::window_of_surface;
 use crate::popups::for_each_window_surface;
-use crate::seats::seat_of_surface;
 use crate::state::State;
 use yuna_colour::description::{Description, sdr_description};
 
@@ -171,7 +170,7 @@ impl State {
         window
             .and_then(|window| self.layout.window_place(window))
             .and_then(|place| place.output)
-            .or_else(|| self.layout.active_output(seat_of_surface(surface)))
+            .or_else(|| self.layout.active_output(self.served.id()))
     }
 
     /// The description `surface` is told to prefer; an SDR one when its seat has no output.

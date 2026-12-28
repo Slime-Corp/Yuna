@@ -1177,7 +1177,7 @@ impl State {
         );
         let startup_id = x11_window.properties.startup_id.clone();
         // Read when it asks to be mapped: a token Yuna gave makes its opening an activation.
-        let activation = startup_id.and_then(|token| self.take_activation_token(&token, seat));
+        let activation = startup_id.and_then(|token| self.take_activation_token(&token));
         if let Some(x11_window) = self.x11_window_mut(server, window) {
             x11_window.activation = activation;
         }

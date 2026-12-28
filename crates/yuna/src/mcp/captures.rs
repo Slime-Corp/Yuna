@@ -2,10 +2,11 @@
 //! ([ADR-0034](../../../../docs/adr/0034-captures.md)), and the encoders that make its image on
 //! threads of their own, at most [`encoder_limit`] at once.
 //!
-//! A capture is in flight from its start until its image is made: waiting for its frame, its
-//! frame waiting for an encoder, or encoding. One more than [`encoder_limit`] may be in flight,
-//! so that the frames waiting for an encoder, a whole output's pixels each, are one at most
-//! ([ADR-0179](../../../../docs/adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)).
+//! The seat has one capture at a time. One cancelled while its image is made leaves its encoder
+//! running, with a whole output's pixels, so encoders are counted apart from captures, and a
+//! capture is refused while [`encoder_limit`] of them run. The bound across seats is the front's
+//! (`front/model.rs`,
+//! [ADR-0179](../../../../docs/adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)).
 //! A capture reserves its answer's worst line when it starts, its image's base64 at its bound
 //! (`tools::capture_reservation`), and counts among what Yuna holds for its client (`waits.rs`).
 //!
@@ -28,7 +29,7 @@ use super::protocol::Revision;
 use super::tools::{self, CaptureCall, CopiedCapture, MAX_WAIT, ToolResult};
 use crate::rest::{Source, Wake, insert_source};
 use crate::tasks::{self, Task};
-use crate::{CaptureTicket, ClockMode};
+use crate::{CaptureTicket, CapturedFrame, ClockMode};
 
 /// How many of a seat's captures `pointer` may name: its last ones
 /// ([ADR-0038](../../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)).
@@ -36,10 +37,8 @@ pub const RECENT_CAPTURES: usize = 16;
 
 /// The most captures' images encoded at once, each on a thread of its own with its pixels, about
 /// 33 MB at 4K's physical size; a machine of fewer than five cores encodes fewer
-/// (`encoder_limit`). An encoder is counted when it starts: a capture copied while the limit
-/// runs waits for one to end, and a capture asked meanwhile is refused. A capture is refused too
-/// while one more than the limit are in flight (`Server::captures_in_flight`): the frames that
-/// wait for an encoder are one at most, whatever the seats.
+/// (`encoder_limit`). An encoder is counted from its start to its image: a capture asked while
+/// the limit runs is refused.
 pub const MAX_ENCODERS: usize = 4;
 
 /// How many encoders may run at once on a machine of `cores` (unknown: none): the smaller of
@@ -69,8 +68,7 @@ pub(super) struct CaptureWait {
 pub(super) enum CaptureStage {
     /// Waiting for its frame, at most [`MAX_WAIT`]: the timer that fails it.
     Copying(RegistrationToken),
-    /// Copied: its image is made on an encoder's thread, or its frame waits for one among the
-    /// server's `waiting_encoders`.
+    /// Copied: its image is made on an encoder's thread.
     Encoding(CopiedCapture),
     /// Encoded; `woken` once a timer will wake the loop at its boundary.
     Encoded {
@@ -116,14 +114,6 @@ impl Server {
                 seat.0
             )));
         }
-        let in_flight = self.captures_in_flight();
-        if in_flight > self.encoder_limit {
-            return Some(ToolResult::failed(format!(
-                "{in_flight} captures are in flight, waiting for their frame, waiting for an \
-                 encoder or being encoded, one more than this machine encodes at once: wait for \
-                 one to be answered"
-            )));
-        }
         let target = match call.target() {
             Ok(target) => target,
             Err(reason) => return Some(ToolResult::failed(reason)),
@@ -157,21 +147,9 @@ impl Server {
         None
     }
 
-    /// The captures in flight, which one more than [`encoder_limit`] may be: those waiting for
-    /// their frame, the frames waiting for an encoder, and the encoders running, those of captures
-    /// cancelled included. A capture waiting for its frame is counted, since its frame, once
-    /// copied, waits for an encoder: so the frames waiting are one at most.
-    fn captures_in_flight(&self) -> usize {
-        let copying = self
-            .captures
-            .iter()
-            .filter(|capture| matches!(capture.stage, CaptureStage::Copying(_)))
-            .count();
-        copying + self.waiting_encoders.len() + self.encoders_running
-    }
-
-    /// Starts encoding each capture whose pixels the compositor copied, on a thread of its own,
-    /// or queues its frame while [`encoder_limit`] run; answers those it failed.
+    /// Starts encoding each capture whose pixels the compositor copied, on a thread of its own;
+    /// answers those it failed. Never more than [`encoder_limit`] run: `capture` saw fewer when
+    /// the seat's one capture was asked, and no other has started an encoder since.
     pub(super) fn encode_copied_captures(&mut self) {
         for (ticket, copied) in self.compositor.take_captures() {
             let Some(index) = self.captures.iter().position(|capture| {
@@ -205,60 +183,48 @@ impl Server {
                 continue;
             }
             self.captures[index].stage = CaptureStage::Encoding(CopiedCapture::of(&frame));
-            self.waiting_encoders
-                .push_back((self.captures[index].key, frame));
+            self.start_encoder(index, frame);
         }
-        self.start_encoders();
     }
 
-    /// Starts an encoder for each frame waiting, oldest first, while fewer than
-    /// [`encoder_limit`] run: each is counted as it starts, so that never more run, however many
-    /// captures a round copies.
-    fn start_encoders(&mut self) {
+    /// Starts the encoder of the capture at `index`, whose pixels are `frame`; answers the capture
+    /// if its thread cannot start.
+    fn start_encoder(&mut self, index: usize, frame: CapturedFrame) {
         // The threads that have ended are let go, never waited for here: those kept are at most
         // the limit running, and the limit whose image came as they end.
         self.encoders.retain(|encoder| !encoder.is_finished());
-        while self.encoders_running < self.encoder_limit
-            && let Some((key, frame)) = self.waiting_encoders.pop_front()
-        {
-            let results = self.encoder_results.clone();
-            let panic_asked = self.encoder_panic_asked();
-            let started = tasks::spawn(Task::Encoder, move || {
-                let began = Instant::now();
-                // A panic here is a bug of Yuna's; it fails this capture, not the seat's
-                // next ones, which would wait on it for ever.
-                let encoded = std::panic::catch_unwind(|| {
-                    if panic_asked {
-                        panic!("a test asks this capture's encoder to panic");
-                    }
-                    image::encode(&frame)
-                })
-                .unwrap_or_else(|_| Err("the capture's encoder failed".to_owned()));
-                tracing::debug!(
-                    width = frame.mapping.width,
-                    height = frame.mapping.height,
-                    took_us = began.elapsed().as_micros(),
-                    "capture encoded"
-                );
-                // A capture cancelled meanwhile, or a server gone, takes nothing.
-                let _ = results.send((key, encoded));
-            });
-            match started {
-                Ok(encoder) => {
-                    self.encoders_running += 1;
-                    self.encoders.push(encoder);
+        let key = self.captures[index].key;
+        let results = self.encoder_results.clone();
+        let panic_asked = self.encoder_panic_asked();
+        let started = tasks::spawn(Task::Encoder, move || {
+            let began = Instant::now();
+            // A panic here is a bug of Yuna's; it fails this capture, not the seat's
+            // next ones, which would wait on it for ever.
+            let encoded = std::panic::catch_unwind(|| {
+                if panic_asked {
+                    panic!("a test asks this capture's encoder to panic");
                 }
-                Err(error) => {
-                    if let Some(index) = self.captures.iter().position(|c| c.key == key) {
-                        self.answer_capture(
-                            index,
-                            ToolResult::failed(format!(
-                                "the capture could not be encoded: {error}"
-                            )),
-                        );
-                    }
-                }
+                image::encode(&frame)
+            })
+            .unwrap_or_else(|_| Err("the capture's encoder failed".to_owned()));
+            tracing::debug!(
+                width = frame.mapping.width,
+                height = frame.mapping.height,
+                took_us = began.elapsed().as_micros(),
+                "capture encoded"
+            );
+            // A capture cancelled meanwhile, or a server gone, takes nothing.
+            let _ = results.send((key, encoded));
+        });
+        match started {
+            Ok(encoder) => {
+                self.encoders_running += 1;
+                self.encoders.push(encoder);
             }
+            Err(error) => self.answer_capture(
+                index,
+                ToolResult::failed(format!("the capture could not be encoded: {error}")),
+            ),
         }
     }
 
@@ -349,19 +315,13 @@ impl Server {
         self.answer_waited(capture.id, capture.revision, capture.reserved, result);
     }
 
-    /// Drops the capture at `index`, unanswered: its frame no longer waited for, or no longer
-    /// waiting for an encoder, its image discarded when it comes.
+    /// Drops the capture at `index`, unanswered: its frame no longer waited for, or its image
+    /// discarded when it comes.
     pub(super) fn drop_capture(&mut self, index: usize) -> CaptureWait {
         let capture = self.captures.remove(index);
-        match capture.stage {
-            CaptureStage::Copying(timer) => {
-                self.compositor.loop_handle().remove(timer);
-                self.compositor.cancel_capture(capture.ticket);
-            }
-            CaptureStage::Encoding(_) => self
-                .waiting_encoders
-                .retain(|(waiting, _)| *waiting != capture.key),
-            CaptureStage::Encoded { .. } => {}
+        if let CaptureStage::Copying(timer) = capture.stage {
+            self.compositor.loop_handle().remove(timer);
+            self.compositor.cancel_capture(capture.ticket);
         }
         capture
     }

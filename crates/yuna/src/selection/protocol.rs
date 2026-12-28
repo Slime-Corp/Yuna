@@ -27,7 +27,6 @@ use wayland_server::protocol::wl_data_device::{self, WlDataDevice};
 use wayland_server::protocol::wl_data_device_manager::{self, DndAction, WlDataDeviceManager};
 use wayland_server::protocol::wl_data_offer::{self, WlDataOffer};
 use wayland_server::protocol::wl_data_source::{self, WlDataSource};
-use wayland_server::protocol::wl_seat::WlSeat;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
@@ -36,7 +35,6 @@ use yuna_types::SeatId;
 
 use super::{DragSource, MAX_DEVICES_PER_CLIENT, SelectionOwner};
 use crate::locks::lock;
-use crate::seats::{seat_of_client, seat_of_wl_seat};
 use crate::security_context::is_trusted;
 use crate::state::State;
 use crate::xwayland::Selection;
@@ -243,9 +241,8 @@ impl Device {
     }
 }
 
-/// An offer's data: whose selection it reads, on which seat.
+/// An offer's data: whose selection it reads.
 pub(crate) struct SelectionOffer {
-    seat: SeatId,
     owner: SelectionOwner,
 }
 
@@ -258,7 +255,6 @@ where
 {
     let client = device.client()?;
     let data = SelectionOffer {
-        seat: seat_of_client(&client),
         owner: owner.clone(),
     };
     client
@@ -266,17 +262,13 @@ where
         .ok()
 }
 
-/// A device's data: its seat, none when that seat is gone, not its client's own, or its client
-/// has [`MAX_DEVICES_PER_CLIENT`] already. The device is then inert.
+/// A device's data: its seat, none when its client has [`MAX_DEVICES_PER_CLIENT`] already. The
+/// device is then inert.
 pub(crate) struct DeviceSeat(Option<SeatId>);
 
-/// The seat of a new device of `client` for `wl_seat`: its client's own seat alone, while it
-/// exists, and within the client's bound.
-fn seat_of_new_device(state: &mut State, client: &Client, wl_seat: &WlSeat) -> DeviceSeat {
-    let Some(seat) = seat_of_wl_seat(wl_seat).filter(|&seat| seat == seat_of_client(client)) else {
-        tracing::debug!("a selection device is inert: its seat is gone, or not its client's");
-        return DeviceSeat(None);
-    };
+/// The seat of a new device of `client`, within the client's bound.
+fn seat_of_new_device(state: &mut State, client: &Client) -> DeviceSeat {
+    let seat = state.served.id();
     let devices = state
         .seat_selections(seat)
         .map(|selections| selections.devices_of(&client.id()).len());
@@ -418,7 +410,7 @@ fn set_controlled_selection(
 /// its pipe end.
 fn receive(state: &mut State, offer: &SelectionOffer, mime_type: String, pipe: OwnedFd) {
     if offer.owner.offers(&mime_type) {
-        state.send_selection(offer.seat, &offer.owner, mime_type, pipe);
+        state.send_selection(state.served.id(), &offer.owner, mime_type, pipe);
     } else {
         tracing::debug!("a read of a selection is left: its type was not offered");
     }
@@ -451,8 +443,8 @@ impl Dispatch<WlDataDeviceManager, Manager> for State {
             wl_data_device_manager::Request::CreateDataSource { id } => {
                 data_init.init(id, Offers::default());
             }
-            wl_data_device_manager::Request::GetDataDevice { id, seat } => {
-                let seat = seat_of_new_device(state, client, &seat);
+            wl_data_device_manager::Request::GetDataDevice { id, .. } => {
+                let seat = seat_of_new_device(state, client);
                 let device = data_init.init(id, DeviceSeat(seat.0));
                 add_device(state, client, &seat, Device::Data(device));
             }
@@ -579,8 +571,8 @@ impl Dispatch<ZwpPrimarySelectionDeviceManagerV1, Manager> for State {
             zwp_primary_selection_device_manager_v1::Request::CreateSource { id } => {
                 data_init.init(id, Offers::default());
             }
-            zwp_primary_selection_device_manager_v1::Request::GetDevice { id, seat } => {
-                let seat = seat_of_new_device(state, client, &seat);
+            zwp_primary_selection_device_manager_v1::Request::GetDevice { id, .. } => {
+                let seat = seat_of_new_device(state, client);
                 let device = data_init.init(id, DeviceSeat(seat.0));
                 add_device(state, client, &seat, Device::Primary(device));
             }
@@ -689,8 +681,8 @@ impl Dispatch<ExtDataControlManagerV1, Manager> for State {
             ext_data_control_manager_v1::Request::CreateDataSource { id } => {
                 data_init.init(id, Offers::default());
             }
-            ext_data_control_manager_v1::Request::GetDataDevice { id, seat } => {
-                let seat = seat_of_new_device(state, client, &seat);
+            ext_data_control_manager_v1::Request::GetDataDevice { id, .. } => {
+                let seat = seat_of_new_device(state, client);
                 let device = data_init.init(id, DeviceSeat(seat.0));
                 add_device(state, client, &seat, Device::Control(device));
             }

@@ -679,8 +679,9 @@ fn close_and_cancel(mcp: &mut Mcp, seat: u64, sent: &[u64]) {
 /// and failed by their seat's closing: what Yuna holds for its client, summed over the calls'
 /// records, never passes 32 MiB, and comes back to 0 once every call has ended (ADR-0179). A call
 /// refused leaves nothing; one ended by any path gives its reservation back with its record. Once
-/// its seat is closed, a sequence goes on with another server. A seat's closing here waits for nothing, since `spawn` needs a process that reaps its children:
-/// `tests/mcp.rs` shows one that waits counted and given back.
+/// its seat is closed, a sequence goes on with another server. A seat's closing here waits for
+/// nothing, since `spawn` needs a process that reaps its children: `tests/mcp.rs` shows one that
+/// waits counted and given back.
 #[test]
 fn calls_ended_by_any_path_give_back_what_they_reserved() {
     use proptest::test_runner::{Config as RunnerConfig, TestRunner};

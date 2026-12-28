@@ -1,5 +1,5 @@
 //! Drag and drop between a seat's X11 programs and its Wayland programs, on Yuna's side: the thin
-//! glue between each seat's drags, whose decisions are `drag_session.rs`'s, the data of a drag on
+//! glue between the seat's drags, whose decisions are `drag_session.rs`'s, the data of a drag on
 //! Wayland (`selection/drag.rs`) and the seat's X11 manager, which speaks XDND (`xdnd.rs`): three parts, so that each rule is
 //! tested alone. The flow of a drag, each way, is `drag_session.rs`'s.
 //!
@@ -263,7 +263,7 @@ impl WaylandDragSource {
     }
 }
 
-/// Every seat's drags, and what the glue holds for each.
+/// The seat's drags, by its id, and what the glue holds for each.
 #[derive(Debug, Default)]
 pub(crate) struct Drags {
     seats: HashMap<SeatId, SeatDrags<WlSurface>>,

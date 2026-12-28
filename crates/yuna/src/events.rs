@@ -90,9 +90,9 @@
 //!   told minimised that the layout no longer holds minimised (`Layout::is_minimised`, a lookup)
 //!   is read again.
 //!
-//! The first costs a read of each window told fullscreen, every seat's, at each build that
-//! follows a change of any seat's layout: a game's one, a few at most in use, but as many as
-//! the seats make fullscreen, each read's cost growing with its workspace's windows. A layout
+//! The first costs a read of each window told fullscreen at each build that
+//! follows a change of the layout: a game's one, a few at most in use, but as many as
+//! programs make fullscreen, each read's cost growing with its workspace's windows. A layout
 //! that told which windows' state an operation changed would cost what changed alone.
 //!
 //! **Bounds.** What was told: one entry per open window, at most
@@ -100,11 +100,11 @@
 //! again among those told fullscreen or minimised; one per output, at most
 //! [`MAX_OUTPUTS`](crate::MAX_OUTPUTS), with the workspace it shows; one per workspace the outputs
 //! hold, as many as the layout holds, which has no bound on them ([debt](../../../docs/debt.md)),
-//! each with a name of [`MAX_EVENT_TEXT`] at most; one per seat that focuses a window. The marks:
+//! each with a name of [`MAX_EVENT_TEXT`] at most; the window focused. The marks:
 //! the windows marked since the last build, the open ones and those opened and closed meanwhile,
 //! each of the latter with two texts of [`MAX_EVENT_TEXT`]; the clients that left and the refusals
 //! since. Each watcher builds at the end of each round, the MCP server and the IPC socket's server
-//! alike, and logs what it built in its seats' logs (`ipc/log.rs`), so that these hold what one
+//! alike, and logs what it built in its seat's log (`ipc/log.rs`), so that it holds what one
 //! round brought; a caller that watches and never builds keeps them growing.
 //!
 //! **Limits.** A window's process id, shell and texts are read when a build first tells it, or at
@@ -186,8 +186,8 @@ struct WindowMark {
 struct Told {
     windows: FxHashMap<WindowId, ToldWindow>,
     outputs: FxHashMap<OutputId, OutputDescription>,
-    /// The window each seat focuses, for the seats that focus one.
-    focus: FxHashMap<SeatId, WindowId>,
+    /// The window the seat focuses.
+    focus: Option<WindowId>,
     /// The windows told fullscreen, which another window's operation may take out of it.
     fullscreen: FxHashSet<WindowId>,
     /// The windows told minimised, which whoever focuses one brings back.
@@ -966,27 +966,17 @@ impl Marks {
         waits
     }
 
-    /// Each seat's focus, by seat, told where it moved since the last build: a seat's or a
-    /// seat's gone. A window the layout holds that Yuna does not show, a test seam's, is no
-    /// focus to tell.
+    /// The seat's focus, told where it moved since the last build. A window the layout holds that
+    /// Yuna does not show, a test seam's, is no focus to tell.
     fn build_focus(&mut self, state: &State, events: &mut Vec<Event>) {
-        let mut seats = state.seat_ids();
-        seats.extend(self.told.focus.keys().copied());
-        seats.sort_unstable();
-        seats.dedup();
-        for seat in seats {
-            let now = state
-                .layout
-                .focused(seat)
-                .filter(|window| state.windows.contains_key(window));
-            if now == self.told.focus.get(&seat).copied() {
-                continue;
-            }
+        let seat = state.served.id();
+        let now = state
+            .layout
+            .focused(seat)
+            .filter(|window| state.windows.contains_key(window));
+        if now != self.told.focus {
             events.push(Event::Focus { seat, window: now });
-            match now {
-                Some(window) => self.told.focus.insert(seat, window),
-                None => self.told.focus.remove(&seat),
-            };
+            self.told.focus = now;
         }
     }
 }
