@@ -93,12 +93,19 @@ Environment:
                      msg, where yuna-N is looked for.
   PATH               Where Xwayland is looked for: the first X11 program to connect to a
                      seat's display starts it. Without it, X11 programs get no display. With
-                     mcp, where dbus-daemon is looked for too, unless YUNA_DBUS_DAEMON names
-                     one.
-  YUNA_DBUS_DAEMON   With mcp: the absolute path of the dbus-daemon that runs each seat's
-                     accessibility and session buses, rather than the first on PATH.
+                     mcp or --agent-seat, where dbus-daemon is looked for too, unless
+                     YUNA_DBUS_DAEMON names one.
+  YUNA_DBUS_DAEMON   With mcp or --agent-seat: the absolute path of the dbus-daemon that
+                     runs each seat's accessibility and session buses, rather than the
+                     first on PATH.
+  DBUS_SESSION_BUS_ADDRESS
+                     With mcp or --agent-seat: the user's session bus, on which their
+                     systemd is asked for a control group that holds each program to its
+                     memory; bus in XDG_RUNTIME_DIR if unset. Without a systemd there,
+                     each process of a program is held alone.
   YUNA_LOG           What is logged: error, warn, info (the default), debug or trace.
-  TMPDIR             With mcp: the folder of its agents' throwaway homes, /tmp if unset.
+  TMPDIR             With mcp or --agent-seat: the folder of the programs' throwaway homes,
+                     /tmp if unset.
   YUNA_SOCKET        With msg: the path of the IPC socket to ask, as --headless printed it.
   WAYLAND_DISPLAY    With msg, without YUNA_SOCKET: wayland-N, whose yuna-N is asked.
 
