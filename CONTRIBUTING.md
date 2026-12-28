@@ -464,7 +464,9 @@ adds a `[[move]]` at the end of
 [`crates/yuna-bench/parity-baseline.toml`](crates/yuna-bench/parity-baseline.toml) and sets its
 `commit` to the new baseline, naming the figures moved as the report names them (or a kind of
 figure alone, for every scenario), why, and the ADR or the owner's go that allows it. Push the
-change and its move together: the change alone is judged against the old baseline. Nothing else
+change and its move together: the change alone is judged against the old baseline. Open them first
+as a pull request, whose run checks the move on CI's runner; once green, push the same commits to
+`main`: no later push can correct a move that failed there. Nothing else
 moves it. At the push that adds the move, CI also runs the head against the old baseline, the
 one the push before pinned: every figure worse there, or whose class, threshold or budget the
 head loosened against the old baseline's, must be named, else the run is void. So must a

@@ -44,6 +44,12 @@ the *processor tier*, the machines that draw without a GPU: CI's, and an agent's
   A start keeps [ADR-0100](0100-the-budgets-of-yuna-mcp-at-their-conditions.md)'s, 100 ms to the reply
   and 150 to the first frame, its cache of shaders empty. CI, whose machines keep no time, holds the
   instructions of each kind of frame to the pinned baseline.
+- **The parity baseline moves to a Yuna that draws with Vulkan**
+  ([ADR-0142](0142-parity-a-pinned-baseline-figures-in-classes-three-verdicts.md)): against GLES, a
+  frame that lost most of its gain would still pass. Where Vulkan varies more, the thresholds are
+  wider: the context switches of a frame, 0.6 in place of 0.2, and the times of a small one, 24 to
+  54 % in place of 4 to 6.5, whose instructions stay held within about a hundredth. The owner's go,
+  2026-12-28.
 - **Outside that budget**: a window whose client ignores the output's scale. Each of its pixels is
   resampled, 55 ms of the processor for a whole 4K frame, shared among the processor's threads.
 

@@ -59,7 +59,9 @@ jobs:
   # load does not move. A figure worse (exit 1) or void (exit 2) fails the job.
   parity:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # 18 to 29 minutes, 13 more for a push that moves the baseline, and a figure called worse has the
+    # push before built and run too.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # The whole history: the baseline is a commit of it, checked out beside HEAD.

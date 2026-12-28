@@ -916,19 +916,18 @@ Yuna's code were not traced, but where one is named.
 - A move of the parity baseline whose check fails, or is cancelled, has no repair path: a move is
   never changed or dropped, a second move to the same commit is refused, and a move to another
   commit is checked only against the failed one. Its repair, moving back to the old baseline first
-  or rewriting history, is the owner's decision when it first happens. Paid at the baseline's
-  first move: M2.2 made none, its 1 MiB moving no figure; the next foreseen is M2.9 (Vulkan the
-  default).
+  or rewriting history, is the owner's decision when it first happens. Kept: a move is tried first in
+  a pull request, whose run checks it on the same runner without `main`
+  ([CONTRIBUTING](../CONTRIBUTING.md)).
 - The parity script's `parity` job takes 18 to 29 minutes on GitHub's runner, over the method's bar
   of 20 for a CI job, in 4 of M2.2's 8 runs; its thresholds come from the desktop's spreads alone,
   and every run on the runner from M2.1 to M2.8e passed ([measurements](measurements.md)). A figure
   called worse has the job build and run the push before too: on 2026-12-25, five scenarios so
-  called took one run past the job's 40-minute timeout, its report lost. The runs take most of it: a
-  side's build takes 1.4 to 2 minutes, so caching the baseline's build would save about 2. A push
-  that moves the baseline also builds and runs the old baseline, about 13 minutes more: some 42 on
-  the slowest runner seen, past the job's 40-minute timeout. How to keep a move's push inside it is
-  put to the owner before the first move. Paid before the baseline's first move: M2.2 made none; the
-  next foreseen is M2.9 (Vulkan the default).
+  called took one run past the job's timeout, 40 minutes then, its report lost. The runs take most of
+  it: a side's build takes 1.4 to 2 minutes, so caching the baseline's build would save about 2. A push
+  that moves the baseline also builds and runs the old one, about 13 minutes more. The timeout is 60
+  minutes since 2026-12-28, the owner's choice. Looked at again once both sides draw with Vulkan, whose
+  whole frames count thirty times fewer instructions.
 - The soak reads `Pss_Anon` alone: on a machine short of memory, the kernel moves the idle Yunas to
   swap, the figure falls to nothing and the soak passes without having seen anything, as on
   2026-12-28 beside builds. Until it adds `SwapPss`, a soak whose memory falls is made again on a quiet
