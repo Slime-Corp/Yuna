@@ -13,28 +13,32 @@
 //! - `log.rs`: a seat's log of events, the one MCP's `events` and the socket's subscribers read
 //!   ([ADR-0153](../../../../docs/adr/0153-one-event-stream-marks-at-the-change-mcps-log-per-seat-the-bound.md),
 //!   [ADR-0182](../../../../docs/adr/0182-the-ipcs-events-the-seats-log-read-by-a-cursor-the-state-first.md)).
-//! - `server.rs`: the socket `yuna --headless` listens on, `yuna-N` beside its seat's `wayland-N`,
-//!   and its connections, served between the loop's rounds through the `Compositor`'s interface,
-//!   its subscribers among them.
-//!
-//! `yuna mcp`'s seats have none
-//! ([ADR-0222](../../../../docs/adr/0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md)).
+//! - `socket.rs`: a seat's socket and its connections, served between the loop's rounds through
+//!   the `Compositor`'s interface, its subscribers among them. `yuna --headless` listens on
+//!   `yuna-N`, beside its seat's `wayland-N`; a seat of `yuna mcp`'s on the path `seat create`
+//!   gives.
+//! - `server.rs`: what holds that socket, with its subscribers' log, on the owner's seat. On an
+//!   agent's, the seat's server does (`crate::mcp`), and runs its tools for the socket's `call`.
 
 pub(crate) mod lines;
 mod log;
 mod server;
 mod shapes;
+mod socket;
 
 pub use lines::MAX_LINE;
 pub use log::{EventLog, Kind, LoggedEvent, MAX_EVENTS, Reading, outputs_described_for};
-#[cfg(debug_assertions)]
-pub use server::PROTOCOL_VARIABLE;
-pub use server::{MAX_CONNECTIONS, Server, accepts_peer, socket_name_beside};
+pub use server::Server;
 pub use shapes::{
-    Asked, ErrorReason, KINDS, MAX_WINDOWS_PER_PAGE, PROTOCOL, Read, Unreadable, WindowsAsk,
-    command_kind, error_reply, ok_reply, read_request, refusal_json, refused_reply,
+    Asked, CallRefusal, ErrorReason, KINDS, MAX_WINDOWS_PER_PAGE, PROTOCOL, Read, ToolCall,
+    Unreadable, WindowsAsk, call_refused_reply, command_kind, error_reply, ok_reply, read_request,
+    refusal_json, refused_reply,
 };
 pub(crate) use shapes::{
     output_answer_json, output_json, output_settings, outputs_json, protocol_error_json,
     window_json, workspaces_json,
 };
+#[cfg(debug_assertions)]
+pub use socket::PROTOCOL_VARIABLE;
+pub(crate) use socket::{CallAsked, Socket};
+pub use socket::{MAX_CONNECTIONS, accepts_peer, socket_name_beside};

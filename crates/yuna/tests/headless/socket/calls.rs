@@ -1,0 +1,231 @@
+//! The tools' calls through the IPC socket: a script does on an agent's seat what the agent does
+//! through MCP, with the same tools, and nowhere else.
+
+use super::*;
+
+/// The names of MCP's tools.
+fn tools() -> Vec<String> {
+    let tools = yuna::mcp::tool_definitions();
+    let tools = tools.as_array().expect("a list of tools");
+    tools
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("a name").to_owned())
+        .collect()
+}
+
+fn call(tool: &str, arguments: Value) -> String {
+    json!({ "kind": "call", "tool": tool, "arguments": arguments }).to_string()
+}
+
+/// On the owner's seat, no tool runs: each is refused, whatever it asks, by the socket and by
+/// `yuna msg call`, which exits with 1. The reads go on.
+#[test]
+fn every_tool_is_refused_on_the_owners_seat() {
+    let yuna = Yuna::start_owners("owner-calls");
+    let mut asker = Asker::connect(&yuna.socket);
+    let tools = tools();
+    assert_eq!(tools.len(), 14, "{tools:?}");
+    for tool in &tools {
+        for arguments in [json!({}), json!({ "action": "list" }), json!({ "seat": 1 })] {
+            let refused = asker.ask(&call(tool, arguments));
+            assert_reply_held("call", &refused);
+            assert_eq!(refused["refused"]["reason"], "agent_seat_only", "{tool}");
+        }
+        let output =
+            yuna.msg(&["call", tool, "--to", "/dev/null"][..if tool == "capture" { 4 } else { 2 }]);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{tool}: {said}");
+        assert!(said.contains("an agent's seat alone"), "{tool}: {said}");
+    }
+    let exits = asker.ask(r#"{"kind":"subscribe","kinds":["program_exited"]}"#);
+    assert_eq!(exits["error"]["reason"], "invalid_value", "{exits}");
+    assert_eq!(
+        asker.ask(r#"{"kind":"version"}"#)["ok"]["protocol"],
+        PROTOCOL
+    );
+    yuna.stop();
+}
+
+/// A script's call answers with what the tool answers MCP, its seat left out or given; a tool's
+/// failure, a tool Yuna does not have, another seat and the seat's own making or closing are
+/// refused, and the connection goes on.
+#[test]
+fn a_script_calls_the_tools_of_its_seat() {
+    let yuna = Yuna::start("calls", &["--output", "640x480@60,1"], &[]);
+    let mut asker = Asker::connect(&yuna.socket);
+    let seat = asker.ask(&call("seat", json!({ "action": "list" })));
+    let seat = &seat["ok"]["seats"][0];
+    assert_eq!(seat["seat"], json!(AGENT_SEAT.0), "{seat}");
+    assert_eq!(seat["yuna_socket"], json!(yuna.socket), "{seat}");
+    assert_eq!(seat["socket"], json!(yuna.wayland), "{seat}");
+
+    for arguments in [
+        json!({ "action": "move", "output": 1, "x": 30, "y": 40 }),
+        json!({ "action": "move", "output": 1, "x": 30, "y": 40, "seat": AGENT_SEAT.0 }),
+    ] {
+        let moved = asker.ask(&call("pointer", arguments));
+        assert_eq!(moved["ok"]["pointer"]["x"], json!(30.0), "{moved}");
+    }
+    for (tool, arguments, reason) in [
+        (
+            "pointer",
+            json!({ "action": "move", "seat": 9, "output": 1, "x": 1, "y": 1 }),
+            "call_failed",
+        ),
+        ("pointer", json!({ "action": "fly" }), "call_failed"),
+        ("seat", json!({ "action": "create" }), "call_failed"),
+        (
+            "seat",
+            json!({ "action": "close", "seat": AGENT_SEAT.0 }),
+            "call_failed",
+        ),
+        ("paint", json!({}), "unknown_tool"),
+    ] {
+        let refused = asker.ask(&call(tool, arguments));
+        assert_reply_held("call", &refused);
+        assert_eq!(refused["refused"]["reason"], reason, "{refused}");
+    }
+
+    // A capture's image goes to a file whole, and its description to the script.
+    let file = yuna.folder.join("capture.png");
+    let captured = yuna.msg(&["call", "capture", "--to", file.to_str().expect("UTF-8")]);
+    let (described, said) = printed(&captured);
+    assert!(captured.status.success(), "{said}");
+    let png = fs::read(&file).expect("the capture's file");
+    assert_eq!(described["png_bytes"], json!(png.len()));
+    let decoder = png::Decoder::new(io::Cursor::new(png));
+    let image = decoder.read_info().expect("a PNG");
+    assert_eq!((image.info().width, image.info().height), (640, 480));
+    yuna.stop();
+}
+
+/// Calls sent at once are answered one after the other, in order, a call that waits holding back
+/// those after it on its connection and no other's; an input ended after its last request still
+/// gets its answers.
+#[test]
+fn calls_on_a_connection_are_answered_in_order() {
+    let yuna = Yuna::start("call-order", &[], &[]);
+    let mut slow = Asker::connect(&yuna.socket);
+    let waiting = call("windows", json!({ "app_id": "never", "wait_ms": 1500 }));
+    let version = r#"{"kind":"version"}"#;
+    let list = call("seat", json!({ "action": "list" }));
+    let sent = Instant::now();
+    write!(
+        slow.writer,
+        "{waiting}\n{version}\n{list}\n{waiting}\n{version}\n"
+    )
+    .expect("sent");
+    slow.writer
+        .shutdown(Shutdown::Write)
+        .expect("its input ends");
+
+    let mut quick = Asker::connect(&yuna.socket);
+    assert!(quick.ask(&list)["ok"]["seats"].is_array());
+    assert!(
+        sent.elapsed() < Duration::from_millis(1500),
+        "another connection waited"
+    );
+
+    assert_eq!(slow.reply()["ok"]["timed_out"], json!(true));
+    assert!(sent.elapsed() >= Duration::from_millis(1500));
+    assert!(slow.reply()["ok"]["version"].is_string());
+    assert!(slow.reply()["ok"]["seats"].is_array());
+    assert_eq!(slow.reply()["ok"]["timed_out"], json!(true));
+    assert!(slow.reply()["ok"]["version"].is_string());
+    assert!(slow.closed(), "closed once answered");
+    yuna.stop();
+}
+
+/// A script that leaves before its answer has its call dropped, so that its place is free: twice
+/// as many calls as may wait at once are asked by scripts that leave, and none is refused.
+#[test]
+fn a_script_that_leaves_drops_its_call() {
+    let yuna = Yuna::start("call-left", &[], &[]);
+    let waiting = call("windows", json!({ "app_id": "never", "wait_ms": 50_000 }));
+    // Those that left may still hold their connections: Yuna sees them go in its own time.
+    let connect = || {
+        yuna.wait_for("a free connection", || {
+            let mut asker = Asker::connect(&yuna.socket);
+            writeln!(asker.writer, r#"{{"kind":"version"}}"#).ok()?;
+            let mut line = String::new();
+            asker.reader.read_line(&mut line).ok()?;
+            line.starts_with(r#"{"ok""#).then_some(asker)
+        })
+    };
+    // Each reserves its answer's longest line, some 1 MiB: a little less than may wait at once.
+    let at_once = yuna::mcp::MAX_PROMISED / (1 << 20) - 2;
+    for _ in 0..2 {
+        let mut asking: Vec<Asker> = (0..at_once).map(|_| connect()).collect();
+        for asker in &mut asking {
+            writeln!(asker.writer, "{waiting}").expect("sent");
+        }
+        // Served after them all: a refused call would have its reply by then.
+        assert!(connect().ask(r#"{"kind":"version"}"#)["ok"].is_object());
+        for asker in &mut asking {
+            asker.writer.set_nonblocking(true).expect("non-blocking");
+            match asker.reader.fill_buf() {
+                Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock),
+                Ok(reply) => panic!("{}", String::from_utf8_lossy(reply)),
+            }
+        }
+    }
+    yuna.stop();
+}
+
+/// A program a script starts runs on the seat, its exit told to who subscribes; one still running
+/// when Yuna stops ends with it, and leaves no folder.
+#[test]
+fn a_program_a_script_starts_ends_with_yuna() {
+    let yuna = Yuna::start("call-programs", &[], &[]);
+    let mut events = Asker::connect(&yuna.socket);
+    let kinds = json!(["program_exited"]);
+    writeln!(
+        events.writer,
+        "{}",
+        json!({ "kind": "subscribe", "kinds": kinds })
+    )
+    .expect("sent");
+    while events.reply()["kind"] != json!("synced") {}
+
+    let started = yuna.msg(&["call", "spawn", "start", "--", "sh", "-c", "exit 3"]);
+    let (started, said) = printed(&started);
+    assert_eq!(
+        started["program"]["state"],
+        json!("running"),
+        "{started} {said}"
+    );
+    let exited = events.reply();
+    socket_contract::assert_message_held(&exited);
+    assert_eq!(exited["program"], started["program"]["id"]);
+    assert_eq!(exited["exit_code"], json!(3));
+
+    let long = yuna.msg(&["call", "spawn", "start", "--", "sleep", "1000"]);
+    let (long, _) = printed(&long);
+    let pid = long["program"]["pid"].as_i64().expect("its pid") as i32;
+    let alive = |pid: i32| {
+        fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| line.starts_with(b"sleep"))
+    };
+    assert!(alive(pid));
+    let runtime = yuna.folder.join("runtime");
+    let left = || -> Vec<_> {
+        let entries = fs::read_dir(&runtime).expect("the runtime folder");
+        entries
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect()
+    };
+    assert!(
+        left()
+            .iter()
+            .any(|name| name.to_string_lossy().starts_with("yuna-mcp-"))
+    );
+    let mut yuna = yuna;
+    yuna_run::stop_on_sigterm(&mut yuna.child, &yuna.log).expect("Yuna stops");
+    assert!(!alive(pid), "a program outlived Yuna");
+    assert!(
+        !left()
+            .iter()
+            .any(|name| name.to_string_lossy().starts_with("yuna-mcp-")),
+        "{:?}",
+        left()
+    );
+}

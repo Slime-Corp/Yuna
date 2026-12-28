@@ -43,6 +43,7 @@ use yuna_types::{SeatId, WindowId};
 use super::Server;
 use super::asker::Asker;
 use super::captures::CaptureStage;
+use super::client::Client;
 use super::clipboard::ReadEnd;
 use super::events::{Kind, MAX_EVENTS_PER_REPLY};
 use super::programs::ProgramWakes;
@@ -497,7 +498,7 @@ impl Server {
         let (calls, reserved) = reservations.fold((0, 0), |(calls, bytes), reserved| {
             (calls + 1, bytes + reserved)
         });
-        let (answers, held) = self.client.held();
+        let (answers, held) = self.client.as_ref().map_or((0, 0), Client::held);
         Promised {
             calls,
             reserved,
@@ -625,16 +626,16 @@ impl Server {
         self.answer_waited(wait.asker, wait.reserved, ToolResult::done(reply));
     }
 
-    /// Drops the waiting calls of request `id`, unanswered, as MCP asks. A seat closing goes on,
-    /// unanswered.
-    pub(super) fn cancel(&mut self, id: &Value) {
-        self.accessibility.cancel(id);
-        self.spawn_waits.retain(|wait| !wait.asker.is_request(id));
+    /// Drops the waiting calls of `asker`, unanswered: of MCP's client's request, whatever its
+    /// revision, as it asks; or of a script that left. A seat closing goes on, unanswered.
+    pub(super) fn cancel(&mut self, asker: &Asker) {
+        self.accessibility.cancel(asker);
+        self.spawn_waits.retain(|wait| !wait.asker.is_of(asker));
         for closing in &mut self.closings {
             if closing
                 .reply
                 .as_ref()
-                .is_some_and(|reply| reply.asker.is_request(id))
+                .is_some_and(|reply| reply.asker.is_of(asker))
             {
                 closing.reply = None;
             }
@@ -642,41 +643,41 @@ impl Server {
         while let Some(index) = self
             .captures
             .iter()
-            .position(|capture| capture.asker.is_request(id))
+            .position(|capture| capture.asker.is_of(asker))
         {
             self.drop_capture(index);
-            tracing::debug!(request = %id, "a capture is cancelled");
+            tracing::debug!(?asker, "a capture is cancelled");
         }
         while let Some(index) = self
             .clipboard_reads
             .iter()
-            .position(|read| read.asker.is_request(id))
+            .position(|read| read.asker.is_of(asker))
         {
             self.drop_clipboard_read(index);
-            tracing::debug!(request = %id, "a clipboard read is cancelled");
+            tracing::debug!(?asker, "a clipboard read is cancelled");
         }
         let handle = self.compositor.loop_handle();
         self.waits.retain(|wait| {
-            let cancelled = wait.asker.is_request(id);
+            let cancelled = wait.asker.is_of(asker);
             if cancelled {
                 handle.remove(wait.timer);
-                tracing::debug!(request = %id, "a waiting call is cancelled");
+                tracing::debug!(?asker, "a waiting call is cancelled");
             }
             !cancelled
         });
         self.event_waits.retain(|wait| {
-            let cancelled = wait.asker.is_request(id);
+            let cancelled = wait.asker.is_of(asker);
             if cancelled {
                 handle.remove(wait.timer);
-                tracing::debug!(request = %id, "a waiting `events` call is cancelled");
+                tracing::debug!(?asker, "a waiting `events` call is cancelled");
             }
             !cancelled
         });
         self.rest_waits.retain(|wait| {
-            let cancelled = wait.asker.is_request(id);
+            let cancelled = wait.asker.is_of(asker);
             if cancelled {
                 handle.remove(wait.timer);
-                tracing::debug!(request = %id, "a counting `rest` call is cancelled");
+                tracing::debug!(?asker, "a counting `rest` call is cancelled");
             }
             !cancelled
         });

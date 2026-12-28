@@ -811,11 +811,11 @@ impl Accessibility {
         }
     }
 
-    /// Drops the calls of request `id`, unanswered.
-    pub(super) fn cancel(&mut self, id: &Value) {
+    /// Drops the calls of `asker`, unanswered.
+    pub(super) fn cancel(&mut self, asker: &Asker) {
         let mut index = 0;
         while index < self.calls.len() {
-            if !self.calls[index].asker.is_request(id) {
+            if !self.calls[index].asker.is_of(asker) {
                 index += 1;
                 continue;
             }

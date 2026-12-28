@@ -144,7 +144,9 @@ impl Server {
             return ToolResult::failed("this Yuna starts no program: run `yuna mcp`");
         };
         let handle = self.compositor.loop_handle();
-        let socket = programs.socket_path(seat);
+        let Some(socket) = self.wayland_socket.clone() else {
+            return ToolResult::failed("the seat has no Wayland socket");
+        };
         let x11 = self.compositor.x11_display(seat);
         match programs.start(&handle, seat, &socket, x11.as_ref(), start) {
             Ok(program) => ToolResult::done(json!({ "program": tools::program_json(program) })),

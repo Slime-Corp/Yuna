@@ -7,12 +7,14 @@
 //! PID namespace of its own, the socket's file, and `yuna msg` without a socket to ask or before a
 //! reply it cannot read; and, in the story's own process, a connection that leaves Yuna at rest.
 //! Every reply a story reads from Yuna is checked against the contract file's shapes
-//! (`socket_contract.rs`). The subscriptions' stories are in `socket/subscription.rs`.
+//! (`socket_contract.rs`). The subscriptions' stories are in `socket/subscription.rs`,
+//! the tools' calls' in `socket/calls.rs`.
 //!
 //! Each story's Yuna runs in a folder of its own, its runtime folder and its log there, kept
 //! when the story fails. The window is a client of the story's own process
 //! (`Client::connect_to_process`): its windows' pid is the story's.
 
+mod calls;
 #[path = "../common/folders.rs"]
 mod folders;
 #[path = "../common/namespaces.rs"]
@@ -69,7 +71,7 @@ struct Yuna {
     failed: bool,
 }
 
-/// Starts `yuna --headless --agent-seat` with `arguments` and `variables` in `folder`, whose
+/// Starts `yuna --headless` with `arguments` and `variables` in `folder`, whose
 /// `runtime` folder is its `XDG_RUNTIME_DIR`, under `wrapper`, a program and its options, when
 /// one is given: the process, and the lines it prints up to its `YUNA_SOCKET`, or all of them if
 /// it prints none.
@@ -95,7 +97,7 @@ fn spawn(
         None => Command::new(yuna),
     };
     command
-        .args(["--headless", "--agent-seat"])
+        .arg("--headless")
         .args(arguments)
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("YUNA_LOG", "info")
@@ -137,6 +139,14 @@ impl Yuna {
         )
     }
 
+    /// Starts one that serves the owner's seat, on test data as any other, in a fresh folder
+    /// named after `name`.
+    fn start_owners(name: &str) -> Yuna {
+        let folder = fresh_folder(&format!("socket-{name}"));
+        let started = spawn(&folder, &[], &[], &[]);
+        Yuna::printed(folder, started, false)
+    }
+
     /// Starts it in `folder`, under `wrapper` when one is given, and checks what it printed:
     /// `WAYLAND_DISPLAY=wayland-N` first, `YUNA_SOCKET=` last, `yuna-N` beside it, a socket the
     /// user's alone.
@@ -146,7 +156,19 @@ impl Yuna {
         arguments: &[&str],
         variables: &[(&str, &str)],
     ) -> Yuna {
-        let (child, printed) = spawn(&folder, wrapper, arguments, variables);
+        let arguments = [&["--agent-seat"][..], arguments].concat();
+        let started = spawn(&folder, wrapper, &arguments, variables);
+        Yuna::printed(folder, started, !wrapper.is_empty())
+    }
+
+    /// The Yuna that `started` in `folder`, once it printed its sockets, `wrapped` in another
+    /// program or not.
+    fn printed(
+        folder: PathBuf,
+        started: (Child, mpsc::Receiver<Vec<String>>),
+        wrapped: bool,
+    ) -> Yuna {
+        let (child, printed) = started;
         let log = folder.join("yuna.log");
         let pid = Pid::from_child(&child);
         let mut yuna = Yuna {
@@ -186,7 +208,7 @@ impl Yuna {
         );
         yuna.wayland = runtime.join(wayland);
         yuna.socket = socket;
-        if !wrapper.is_empty() {
+        if wrapped {
             // Yuna printed its sockets: the wrapper has started it, its one child.
             let wrapper = yuna.pid.as_raw_nonzero().get();
             let started = yuna_process::living_under(wrapper, &[])

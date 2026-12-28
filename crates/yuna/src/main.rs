@@ -48,7 +48,7 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rustix::process::Signal;
@@ -95,9 +95,10 @@ Commands:
                      start programs on them, list windows, give input, and read the clock.
                      Each seat is a headless Yuna of its own, a process started with it,
                      with its own outputs, Wayland socket, X display, pointer, keyboard and
-                     clock; one that ends leaves the others. Logs to standard error; stops
-                     when its input closes, or on SIGTERM or SIGINT, and ends its seats and
-                     their programs then.
+                     clock, and an IPC socket for scripts, the seat's yuna_socket; one that
+                     ends leaves the others. Logs to standard error; stops when its input
+                     closes, or on SIGTERM or SIGINT, and ends its seats and their programs
+                     then.
   msg                Ask a running Yuna through its IPC socket, and print its answer: text,
                      a line for each output, workspace, window or message, or with --json the
                      reply's JSON as it came. VERB is one of:
@@ -114,6 +115,12 @@ Commands:
                                     opens; one or both of --app-id and --pid; with
                                     --json, the window as windows gives it; no timeout
                                     by default
+                       call TOOL [ACTION] [--ARGUMENT VALUE]... [-- COMMAND...]
+                                    one of mcp's tools, on an agent's seat alone, with the
+                                    arguments and the result mcp gives; capture --to FILE
+                                    writes the image, a PNG
+                       --help       every kind of request and every tool; call TOOL --help
+                                    gives a tool's arguments
                      The socket is YUNA_SOCKET, else yuna-N in XDG_RUNTIME_DIR beside
                      WAYLAND_DISPLAY's wayland-N; without them, msg asks none. When Yuna
                      does not know a request, msg says whose protocol is the older.
@@ -129,7 +136,8 @@ Options:
                      owner's, as an agent's seat of mcp is: a us keyboard, a pointer, Yuna
                      as input method, and the virtual keyboard and pointer for its programs
                      (zwp_virtual_keyboard_v1, zwlr_virtual_pointer_v1), which drive them
-                     as in a headless sway.
+                     as in a headless sway. Its IPC socket takes the tools of mcp: yuna msg
+                     call. The programs it starts end with Yuna.
       --floating     With --headless --agent-seat: open the seat's Wayland (xdg-shell)
                      windows floating, at the size their clients choose and follow, larger
                      than an output if they ask, rather than tiled. X11 windows still tile.
@@ -447,15 +455,19 @@ fn main() -> ExitCode {
     }
 }
 
-/// 2, as most command-line programs, for a usage error.
+/// 2, as most command-line programs, for a usage error. `msg`'s, which scripts and agents read,
+/// names its help rather than print the whole.
 fn usage_error(reason: &str) -> ExitCode {
-    print_error(&format!("yuna: {reason}\n\n{HELP}"));
+    if reason.starts_with("msg") {
+        print_error(&format!("yuna {reason}\nSee yuna msg --help.\n"));
+    } else {
+        print_error(&format!("yuna: {reason}\n\n{HELP}"));
+    }
     ExitCode::from(2)
 }
 
 fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
-    // Nothing of its own to end: a panic of this thread, which runs the compositor, stops it.
-    fatal::install();
+    let on_panic = fatal::install();
     yuna::start_logging(Level::INFO);
     raise_open_files_limit();
     // Before the compositor starts, so that a SIGTERM during its start-up is kept in the pipe and
@@ -467,6 +479,7 @@ fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let agent_seat = headless.agent_seat;
     let (mut compositor, seat, socket) = match start_compositor(headless) {
         Ok(started) => started,
         Err(exit) => return exit,
@@ -474,39 +487,100 @@ fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
     if logging.rest_audit {
         compositor.log_rest_each_second();
     }
+    // Where the Wayland socket was bound: XDG_RUNTIME_DIR, which its binding checked.
+    let runtime_dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default());
+    let x11 = compositor.x11_display(seat);
     // Once the Wayland socket is bound: this Yuna holds its lock, and so may remove what a killed
     // Yuna left at its yuna-N.
-    // Where the Wayland socket was bound: XDG_RUNTIME_DIR, which its binding checked.
-    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
-    let mut ipc_socket = match ipc::Server::listen(&compositor, seat, runtime_dir.as_ref(), &socket)
-    {
-        Ok(server) => server,
+    let started = if agent_seat {
+        start_script_server(compositor, &runtime_dir, &socket)
+            .map(|server| Serving::AgentSeat(Box::new(server)))
+    } else {
+        ipc::Server::listen(&compositor, seat, &runtime_dir, &socket)
+            .map(|ipc_socket| Serving::OwnerSeat(Box::new((compositor, ipc_socket))))
+    };
+    let serving = match started {
+        Ok(serving) => serving,
         Err(error) => {
             print_error(&format!("yuna: {error}\n"));
             return ExitCode::FAILURE;
         }
     };
+    // No program can start before the server runs, so none outlives a panic before this.
+    if let Serving::AgentSeat(server) = &serving
+        && let Some(folder) = server.programs_folder()
+    {
+        on_panic.end_programs_of(folder.to_owned());
+    }
     {
         let mut lines = format!("WAYLAND_DISPLAY={}\n", socket.to_string_lossy()).into_bytes();
-        if let Some(x11) = compositor.x11_display(seat) {
+        if let Some(x11) = x11 {
             lines.extend_from_slice(format!("DISPLAY={}\nXAUTHORITY=", x11.name()).as_bytes());
             // The path as it is, which may not be UTF-8.
             lines.extend_from_slice(x11.xauthority.as_os_str().as_bytes());
             lines.push(b'\n');
         }
         lines.extend_from_slice(b"YUNA_SOCKET=");
-        lines.extend_from_slice(ipc_socket.path().as_os_str().as_bytes());
+        lines.extend_from_slice(serving.yuna_socket().as_os_str().as_bytes());
         lines.push(b'\n');
         // A reader that left does not stop the compositor: its clients may know the socket.
         let _ = print(lines);
     }
-    match compositor.run_until(stop, |compositor| ipc_socket.serve(compositor)) {
+    let run = match serving {
+        Serving::OwnerSeat(mut owner) => {
+            let (compositor, ipc_socket) = &mut *owner;
+            compositor.run_until(stop, |compositor| ipc_socket.serve(compositor))
+        }
+        Serving::AgentSeat(server) => server.run(stop).map(|_| ()),
+    };
+    match run {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "the compositor stopped");
             ExitCode::FAILURE
         }
     }
+}
+
+/// What serves `yuna --headless`'s seat.
+enum Serving {
+    /// The owner's seat: the compositor, and its IPC socket's reads and commands.
+    OwnerSeat(Box<(Compositor, ipc::Server)>),
+    /// An agent's: its tools too, through the socket's `call`.
+    AgentSeat(Box<Server>),
+}
+
+impl Serving {
+    /// The IPC socket's path, for `YUNA_SOCKET`.
+    fn yuna_socket(&self) -> &Path {
+        match self {
+            Serving::OwnerSeat(owner) => owner.1.path(),
+            Serving::AgentSeat(server) => server.yuna_socket().unwrap_or(Path::new("")),
+        }
+    }
+}
+
+/// Starts the server of `--agent-seat`'s seat, whose scripts may start programs: their folder is
+/// made in `runtime_dir`, once those that killed Yunas left there are gone.
+fn start_script_server(
+    compositor: Compositor,
+    runtime_dir: &Path,
+    socket: &OsStr,
+) -> Result<Server, Error> {
+    yuna::mcp::sweep_folders(&yuna::mcp::runtime_folder()?);
+    Server::for_scripts(compositor, adopt_children()?, runtime_dir, socket)
+}
+
+/// Makes this process the parent of what its children leave behind, so that it reaps and ends
+/// them, on purpose or after a panic; and gives the pipe that wakes it when a child ends, never
+/// when one is stopped or continued.
+fn adopt_children() -> Result<OwnedFd, Error> {
+    let failed = |what: &str, error: io::Error| Error::EventLoop(format!("cannot {what}: {error}"));
+    let children = yuna_process::wake_on(&[Signal::CHILD], Interruption::Restarted)
+        .map_err(|e| failed("handle signals", e))?;
+    rustix::process::set_child_subreaper(Some(rustix::process::getpid()))
+        .map_err(|e| failed("adopt its children's children", e.into()))?;
+    Ok(children)
 }
 
 /// Starts the compositor `yuna --headless` asks for, listening on a socket in `XDG_RUNTIME_DIR`:
@@ -666,11 +740,7 @@ fn start_seat_server(
 ) -> Result<(Server, OwnedFd), Error> {
     let failed = |what: &str, error: io::Error| Error::EventLoop(format!("cannot {what}: {error}"));
     let stop = wake_on_stop_signals().map_err(|e| failed("handle signals", e))?;
-    // Only when a child ends, never when one is stopped or continued.
-    let children = yuna_process::wake_on(&[Signal::CHILD], Interruption::Restarted)
-        .map_err(|e| failed("handle signals", e))?;
-    rustix::process::set_child_subreaper(Some(rustix::process::getpid()))
-        .map_err(|e| failed("adopt its children's children", e.into()))?;
+    let children = adopt_children()?;
     let (input, output) =
         standard_streams().map_err(|e| failed("use standard input and output", e))?;
     let seat_output = headless.outputs.first().copied().unwrap_or_default();

@@ -73,7 +73,8 @@
 //!   that waits shares: its bound, its timer, its time up, its cancellation, its seat closed;
 //! - `clipboard.rs`: `clipboard`;
 //! - `captures.rs`: `capture`, and the encoders of its images;
-//! - `clock.rs`: `clock`.
+//! - `clock.rs`: `clock`;
+//! - `scripts.rs`: the seat's IPC socket, whose `call` runs any of them for a script.
 //!
 //! What they share: the protocol in `protocol.rs`, the framing in `crate::ipc::lines`, which the
 //! IPC socket shares, the tools' schemas, arguments and results in `tools/`, the programs in
@@ -94,6 +95,7 @@ mod input;
 mod outputs;
 mod programs;
 mod protocol;
+mod scripts;
 mod seats;
 mod spawn;
 mod tools;
@@ -115,6 +117,7 @@ use yuna_types::SeatId;
 
 use crate::compositor::Compositor;
 use crate::ipc::lines::OutputQueue;
+use crate::ipc::{CallAsked, Socket};
 use crate::output::OutputMode;
 use crate::rest::{Source, Wake, insert_source};
 use crate::tasks::{Task, TaskThread};
@@ -158,6 +161,12 @@ pub use tools::{
 // The bounds on what an agent's seat asks are the dispatch's, whoever asks (ADR-0183); MCP's
 // schemas state them.
 pub use crate::command::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
+
+/// Every tool's definition, as `tools/list` gives it: its name, its description and the schema of
+/// its arguments. What `yuna msg call` reads its command line against.
+pub fn tool_definitions() -> Value {
+    tools::definitions()
+}
 
 /// How many bytes of replies may wait for the client before its input stops being read: 16 MiB,
 /// room for a few captures (M1.5's C4) beside the replies to a burst of calls.
@@ -236,7 +245,15 @@ pub struct Server {
     seat: SeatId,
     /// Whether its agent has made that seat, and closed it.
     seat_stage: SeatStage,
-    client: Client,
+    /// MCP's client; none when the seat serves scripts alone.
+    client: Option<Client>,
+    /// The seat's IPC socket, through which scripts call the same tools, while the seat lives
+    /// (`scripts.rs`); none without programs.
+    scripts: Option<Socket>,
+    /// The scripts' calls not run yet, while a `release` waits: one a connection at most.
+    script_calls: VecDeque<CallAsked>,
+    /// Where the seat's Wayland socket is, once it listens: what its programs connect to.
+    wayland_socket: Option<PathBuf>,
     /// What a program's selection is read into, a piece at a time (`clipboard.rs`).
     read_buffer: Vec<u8>,
     events: Noted,
@@ -351,9 +368,19 @@ impl Server {
     /// the thread that lives as long as the process, Yuna's state thread: a seat's init dies
     /// with the thread that started it.
     pub fn new(
-        mut compositor: Compositor,
+        compositor: Compositor,
         input: OwnedFd,
         output: OwnedFd,
+        children: Option<OwnedFd>,
+    ) -> Result<Server, Error> {
+        Server::with_client(compositor, Some((input, output)), children)
+    }
+
+    /// The server [`Server::new`] and [`Server::for_scripts`] make, with MCP's client, its input
+    /// and its output, or without.
+    fn with_client(
+        mut compositor: Compositor,
+        client: Option<(OwnedFd, OwnedFd)>,
         children: Option<OwnedFd>,
     ) -> Result<Server, Error> {
         let ServedSeat::Agent(seat) = compositor.seat() else {
@@ -368,7 +395,10 @@ impl Server {
         };
         let events = Noted::default();
         let handle = compositor.loop_handle();
-        let client = Client::new(handle.clone(), &events, input, output)?;
+        let client = match client {
+            Some((input, output)) => Some(Client::new(handle.clone(), &events, input, output)?),
+            None => None,
+        };
         let programs = match children {
             None => None,
             Some(children) => {
@@ -412,12 +442,17 @@ impl Server {
             SeatStage::Live
         };
         // Last, so that a server that fails to start leaves its caller's output as it was.
-        client.start()?;
+        if let Some(client) = &client {
+            client.start()?;
+        }
         Ok(Server {
             compositor,
             seat,
             seat_stage,
             client,
+            scripts: None,
+            script_calls: VecDeque::new(),
+            wayland_socket: None,
             read_buffer: vec![0; READ_SIZE],
             events,
             waits: Vec::new(),
@@ -472,8 +507,10 @@ impl Server {
             programs.start_ids_at(first);
         }
         self.next_capture = first;
-        self.client.session = Session::behind_front();
-        self.client.log = ClientLog::silent();
+        if let Some(client) = &mut self.client {
+            client.session = Session::behind_front();
+            client.log = ClientLog::silent();
+        }
     }
 
     /// The compositor it serves.
@@ -484,13 +521,13 @@ impl Server {
     /// Bytes of replies waiting for the client. For tests.
     #[doc(hidden)]
     pub fn queued_output(&self) -> usize {
-        self.client.queued_output()
+        self.client.as_ref().map_or(0, Client::queued_output)
     }
 
     /// Whether the client's input is not read, while its replies wait. For tests.
     #[doc(hidden)]
     pub fn input_paused(&self) -> bool {
-        self.client.input_paused()
+        self.client.as_ref().is_some_and(Client::input_paused)
     }
 
     /// The bytes Yuna holds for its client's calls that wait: their reservations, the seats'
@@ -572,13 +609,15 @@ impl Server {
         self.throttle_programs(events.throttle_ended);
         if events.input_readable
             && self.stopping.is_none()
-            && !self.client.has_lines()
-            && let Err(stop) = self.client.read()
+            && let Some(client) = &mut self.client
+            && !client.has_lines()
+            && let Err(stop) = client.read()
         {
             self.stop(stop);
         }
         self.finish_release_when_settled();
         self.answer_lines();
+        self.serve_scripts();
         // Before the times up, so that a read whose data came is answered with it.
         self.read_clipboards(events.clipboards_readable);
         for key in events.timed_out {
@@ -600,6 +639,7 @@ impl Server {
         // Once the round has ended, the clients it freed included.
         self.record_events();
         self.answer_event_waits();
+        self.feed_subscribers();
         self.write_output();
         self.compositor.log_counters_after(wakeups);
         let client_programs = &self.client_programs;
@@ -645,8 +685,8 @@ impl Server {
                 break Ok(());
             }
             // Lines read and not answered, for want of room, are answered once the client read
-            // enough, which nothing tells when its replies go to a file.
-            let timeout = (self.may_answer() && self.client.has_lines()).then_some(Duration::ZERO);
+            // enough, which nothing tells when its replies go to a file; so are a script's.
+            let timeout = self.has_calls_due().then_some(Duration::ZERO);
             if let Err(error) = self.dispatch(timeout) {
                 self.stop(Stop::Broken(format!("the compositor failed: {error}")));
                 break Err(error);
@@ -663,7 +703,9 @@ impl Server {
     pub fn finish(mut self) -> Stop {
         let handle = self.compositor.loop_handle();
         // Nothing more is read; what is left to write is written here.
-        self.client.leave_loop();
+        if let Some(client) = &self.client {
+            client.leave_loop();
+        }
         // A closing still waiting is answered: Yuna's stopping ends what it waited for.
         for closing in std::mem::take(&mut self.closings) {
             if let Some(timer) = closing.timer {
@@ -671,7 +713,11 @@ impl Server {
             }
             self.answer_closing(closing);
         }
-        self.client.finish();
+        if let Some(mut client) = self.client.take() {
+            client.finish();
+        }
+        // Its connections close: a script waiting is told so by its own end.
+        self.scripts = None;
         // The buses' daemons end among every process under Yuna.
         self.accessibility.stop();
         if let Some((mut programs, children)) = self.programs.take() {
@@ -698,7 +744,7 @@ impl Server {
     /// `release` that waits.
     fn answer_lines(&mut self) {
         while self.may_answer()
-            && let Some(line) = self.client.next_line()
+            && let Some(line) = self.client.as_mut().and_then(Client::next_line)
         {
             self.answer_line(&line);
         }
@@ -707,7 +753,7 @@ impl Server {
     /// Whether the next request may be answered now: its reply may be queued, and no `release`
     /// waits before it, which its input would overtake.
     fn may_answer(&self) -> bool {
-        self.client.has_room() && self.held_release.is_none()
+        self.client.as_ref().is_none_or(Client::has_room) && self.held_release.is_none()
     }
 
     /// Answers `asker`, whose call waited and reserved `reserved` bytes, with `result`: its line
@@ -718,8 +764,11 @@ impl Server {
         match asker {
             Asker::Client { id, revision } => {
                 let line = tools::reserved_line(result, id, revision, reserved);
-                self.client.queue_or_hold(line);
+                if let Some(client) = &mut self.client {
+                    client.queue_or_hold(line);
+                }
             }
+            Asker::Script(connection) => self.answer_script(connection, result),
         }
     }
 
@@ -728,7 +777,12 @@ impl Server {
     /// it is replaced by a failure that says so ([`ToolResult::into_line`]).
     fn queue_tool_reply(&mut self, asker: Asker, result: ToolResult) {
         match asker {
-            Asker::Client { id, revision } => self.client.queue(&result.into_line(id, revision)),
+            Asker::Client { id, revision } => {
+                if let Some(client) = &mut self.client {
+                    client.queue(&result.into_line(id, revision));
+                }
+            }
+            Asker::Script(connection) => self.answer_script(connection, result),
         }
     }
 
@@ -736,7 +790,9 @@ impl Server {
     /// tools, a ping's answer. Past [`MAX_REPLY`], it is replaced by an error that says so
     /// ([`tools::bounded_line`]).
     fn queue_reply(&mut self, reply: Value) {
-        self.client.queue(&tools::bounded_line(reply));
+        if let Some(client) = &mut self.client {
+            client.queue(&tools::bounded_line(reply));
+        }
     }
 
     fn answer_line(&mut self, line: &[u8]) {
@@ -747,13 +803,19 @@ impl Server {
                 if method == "notifications/cancelled"
                     && let Some(id) = protocol::cancelled_request(&params)
                 {
-                    let id = id.clone();
-                    self.cancel(&id);
+                    let cancelled = Asker::Client {
+                        id: id.clone(),
+                        revision: Revision::Modern,
+                    };
+                    self.cancel(&cancelled);
                 }
             }
             Ok(Message::Request { id, method, params }) => {
-                self.client.log.note(&method, &params);
-                match self.client.session.route(&method, &params) {
+                let Some(client) = &mut self.client else {
+                    return;
+                };
+                client.log.note(&method, &params);
+                match client.session.route(&method, &params) {
                     Ok((revision, call)) => self.answer(id, revision, call),
                     Err(error) => self.queue_reply(protocol::error_response(id, &error)),
                 }
@@ -846,13 +908,17 @@ impl Server {
     /// Writes what waits, and stops reading the client's input while too much is left, an answer
     /// is held, or a `release` waits.
     fn write_output(&mut self) {
-        if let Err(error) = self.client.write() {
+        let stopping = self.stopping.is_some();
+        let Some(client) = &mut self.client else {
+            return;
+        };
+        if let Err(error) = client.write() {
             self.stop(Stop::Broken(format!("its output failed: {error}")));
             return;
         }
         let pause = !self.may_answer();
-        if self.stopping.is_none() {
-            self.client.pause_input(pause);
+        if !stopping && let Some(client) = &mut self.client {
+            client.pause_input(pause);
         }
     }
 }

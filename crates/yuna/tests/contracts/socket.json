@@ -7,6 +7,7 @@
     { "kind": "windows", "after": 12, "limit": 64, "app_id": "org.example.app", "pid": 4242 },
     { "kind": "focused" },
     { "kind": "subscribe", "kinds": ["window_opened", "window_closed"] },
+    { "kind": "call", "tool": "pointer", "arguments": { "action": "click", "x": 120.0, "y": 40.0 } },
     { "kind": "focus_window", "window": 12 },
     { "kind": "focus", "direction": "left" },
     { "kind": "focus_output", "output": 1 },
@@ -50,6 +51,7 @@
   "minimal_requests": [
     { "kind": "windows" },
     { "kind": "subscribe" },
+    { "kind": "call", "tool": "windows" },
     { "kind": "add_workspace", "name": "code" },
     { "kind": "move_window_to_workspace", "workspace": "code" },
     { "kind": "move_window_to_special", "special": "scratch" },
@@ -306,6 +308,14 @@
         "message": "the surface has a role already"
       }
     },
+    {
+      "seq": 42,
+      "time_ns": 1500000000,
+      "kind": "program_exited",
+      "program": 3,
+      "exit_code": 0,
+      "signal": null
+    },
     { "seq": 42, "time_ns": 1500000000, "kind": "client_refused", "bound": 256, "refused": 3 },
     {
       "seq": 42,
@@ -526,7 +536,15 @@
         "reason": "unknown_command",
         "message": "Yuna does not know this command"
       }
-    }
+    },
+    {
+      "refused": {
+        "reason": "agent_seat_only",
+        "message": "a tool's call runs on an agent's seat alone: ask the socket of a seat of yuna mcp's, or of yuna --headless --agent-seat"
+      }
+    },
+    { "refused": { "reason": "unknown_tool", "tool": "paint", "message": "no tool \"paint\"" } },
+    { "refused": { "reason": "call_failed", "message": "no window 12 on this seat" } }
   ],
   "errors": [
     {

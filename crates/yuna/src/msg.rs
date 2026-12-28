@@ -7,7 +7,9 @@
 //! came; `subscribe`, which prints a subscription's messages, a line each, until Yuna closes the
 //! connection or the reader leaves; and `wait-window`, which subscribes to the windows' events
 //! and answers once a window of an application id or a process is there
-//! ([ADR-0182](../../../docs/adr/0182-the-ipcs-events-the-seats-log-read-by-a-cursor-the-state-first.md)).
+//! ([ADR-0182](../../../docs/adr/0182-the-ipcs-events-the-seats-log-read-by-a-cursor-the-state-first.md));
+//! and `call`, which calls one of MCP's tools on an agent's seat (`msg/call.rs`). `--help` lists
+//! every kind of request and every tool, without a socket.
 //! Text for a person by default, one line for each output, workspace, window or message; `--json`
 //! prints the reply as it came, and for `windows` one array of every page's windows.
 //!
@@ -28,6 +30,8 @@
 //! given what is left of it. A time that rounds to no nanosecond, under half of one, is a usage
 //! error; one past what the clock can count, some 292 billion years, is no limit.
 
+mod call;
+
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Write};
@@ -42,8 +46,114 @@ use yuna::ipc::ErrorReason;
 /// The longest reply read: 32 MiB, three times the largest page of windows Yuna writes, 10 MB.
 const MAX_REPLY: usize = 32 << 20;
 
+/// Every kind of request the socket reads, in [`yuna::ipc::KINDS`]'s order: its fields, those
+/// that may be left out in brackets, and what it does. What `yuna msg --help` lists.
+const REQUESTS: [(&str, &str, &str); 29] = [
+    ("version", "", "Yuna's version and its protocol's revision"),
+    ("outputs", "", "the seat's outputs"),
+    ("workspaces", "", "its workspaces, output by output"),
+    (
+        "windows",
+        "[after] [limit] [app_id] [pid]",
+        "a page of its windows; next continues",
+    ),
+    ("focused", "", "the window it focuses"),
+    (
+        "subscribe",
+        "[kinds]",
+        "its state, then its events, until the connection closes",
+    ),
+    (
+        "call",
+        "tool [arguments]",
+        "one of MCP's tools; an agent's seat alone",
+    ),
+    ("focus_window", "window", "focus a window"),
+    (
+        "focus",
+        "direction",
+        "focus the window left, right, up or down",
+    ),
+    ("focus_output", "output", "focus an output"),
+    ("focus_workspace", "name", "show a workspace"),
+    (
+        "focus_workspace_relative",
+        "direction",
+        "show the workspace up or down",
+    ),
+    ("move_focused", "direction", "move the focused window"),
+    ("add_workspace", "name [output]", "add a workspace"),
+    ("remove_workspace", "name", "remove an empty workspace"),
+    (
+        "move_window_to_workspace",
+        "[window] workspace",
+        "send a window to a workspace",
+    ),
+    ("toggle_special", "name", "show or hide a special workspace"),
+    (
+        "move_window_to_special",
+        "[window] special",
+        "send a window to a special workspace",
+    ),
+    (
+        "move_window_to_output",
+        "[window] output",
+        "send a window to an output",
+    ),
+    (
+        "set_tiling",
+        "tiling",
+        "tile the workspace as scrolling or dwindle",
+    ),
+    (
+        "set_full_width",
+        "[window] on",
+        "give a window its output's width",
+    ),
+    ("set_fullscreen", "[window] on", "a window's fullscreen"),
+    ("set_floating", "[window] on", "float a window, or tile it"),
+    (
+        "set_floating_size",
+        "[window] width height",
+        "a floating window's size",
+    ),
+    ("close_window", "[window]", "ask a window to close"),
+    ("minimise", "[window]", "minimise a window"),
+    (
+        "add_output",
+        "[width] [height] [rate] [scale] [vrr_min] [hdr]",
+        "add an output",
+    ),
+    ("remove_output", "output", "remove an output"),
+    (
+        "configure_output",
+        "output [width] [height] [rate] [scale] [vrr_min] [hdr]",
+        "change an output",
+    ),
+];
+
+/// What `yuna msg --help` prints: each verb is in `yuna --help`.
+fn help() -> String {
+    let mut text = String::from(
+        "Ask a running Yuna through its IPC socket.\n\n\
+         Usage: yuna msg [--json] VERB [ARGUMENTS]\n\n\
+         Verbs: version, outputs, workspaces, focused, windows, request, subscribe, wait-window \
+         and call,\nwhich yuna --help describes; yuna msg call TOOL --help gives a tool's \
+         arguments.\n\n\
+         Requests, for yuna msg request '{\"kind\":…}', the fields in brackets optional; a window \
+         left out is\nthe focused one:\n",
+    );
+    for (kind, fields, what) in REQUESTS {
+        let request = format!("{kind} {fields}");
+        text.push_str(&format!("  {}\n      {what}\n", request.trim_end()));
+    }
+    text.push_str("\nTools, for yuna msg call TOOL [ACTION], on an agent's seat alone:\n");
+    text.push_str(&call::tools_listed());
+    text
+}
+
 /// What `yuna msg` is asked.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     /// `--json`: the reply as it came, rather than text.
     pub json: bool,
@@ -52,7 +162,7 @@ pub struct Ask {
 }
 
 /// The verb, and its arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Verb {
     Version,
     Outputs,
@@ -74,6 +184,10 @@ pub enum Verb {
         pid: Option<i32>,
         timeout: Option<Duration>,
     },
+    /// One of MCP's tools.
+    Call(call::Call),
+    /// `--help`, of `msg` or of `call`: this text, printed without asking Yuna.
+    Help(String),
 }
 
 /// Reads the arguments that follow `msg`; a usage error says what is wrong.
@@ -84,13 +198,19 @@ pub fn read_arguments(arguments: &[OsString]) -> Result<Ask, String> {
         let Some(argument) = arguments.next() else {
             return Err(
                 "msg needs a verb: version, outputs, workspaces, focused, windows, \
-                        request, subscribe or wait-window"
+                        request, subscribe, wait-window or call"
                     .to_owned(),
             );
         };
         match argument.to_str() {
             Some("--json") if !json => json = true,
             Some("--json") => return Err("--json is given twice".to_owned()),
+            Some("-h" | "--help") => {
+                return Ok(Ask {
+                    json,
+                    verb: Verb::Help(help()),
+                });
+            }
             Some(verb) => break verb,
             None => return Err(format!("msg: unknown verb {argument:?}")),
         }
@@ -123,6 +243,7 @@ pub fn read_arguments(arguments: &[OsString]) -> Result<Ask, String> {
             Verb::Subscribe(kinds)
         }
         "wait-window" => read_wait_window(&rest)?,
+        "call" => read_call(&rest, json)?,
         "request" => match rest.as_slice() {
             [request] => {
                 let request = request
@@ -147,6 +268,16 @@ pub fn read_arguments(arguments: &[OsString]) -> Result<Ask, String> {
         other => return Err(format!("msg: unknown verb {other:?}")),
     };
     Ok(Ask { json, verb })
+}
+
+/// `call`'s tool and its arguments, or its help. After `--`, `--help` is the command's own.
+fn read_call(arguments: &[&OsString], json: bool) -> Result<Verb, String> {
+    let is_help = |word: &OsString| word == "--help" || word == "-h";
+    match arguments {
+        [word] if is_help(word) => call::help(None).map(Verb::Help),
+        [tool, word] if is_help(word) => call::help(tool.to_str()).map(Verb::Help),
+        _ => call::read(arguments, json).map(Verb::Call),
+    }
 }
 
 /// `windows`' options: `--app-id ID` and `--pid PID`, each once.
@@ -249,6 +380,8 @@ fn name_of(verb: &Verb) -> &'static str {
         Verb::Request(_) => "request",
         Verb::Subscribe(_) => "subscribe",
         Verb::WaitWindow { .. } => "wait-window",
+        Verb::Call(_) => "call",
+        Verb::Help(_) => "--help",
     }
 }
 
@@ -478,6 +611,9 @@ enum Unread {
 /// Runs `ask` against the socket the environment names, printing what it answered; returns the
 /// exit status.
 pub fn run(ask: &Ask) -> ExitCode {
+    if let Verb::Help(text) = &ask.verb {
+        return crate::print(text);
+    }
     let path = match socket_path(
         std::env::var_os("YUNA_SOCKET"),
         std::env::var_os("XDG_RUNTIME_DIR"),
@@ -528,6 +664,7 @@ pub fn run(ask: &Ask) -> ExitCode {
                 &mut output,
             )
         }
+        Verb::Call(call) => call_tool(&mut connection, ask.json, call, &mut output),
         verb => one_request(&mut connection, ask.json, verb, &mut output),
     };
     match output.failure {
@@ -612,11 +749,53 @@ fn one_request(
             Verb::Windows { .. }
             | Verb::Request(_)
             | Verb::Subscribe(_)
-            | Verb::WaitWindow { .. } => String::new(),
+            | Verb::WaitWindow { .. }
+            | Verb::Call(_)
+            | Verb::Help(_) => String::new(),
         };
         if !text.is_empty() {
             output.line(&text);
         }
+    }
+    Outcome::Answered
+}
+
+/// Calls a tool, and prints its result: its JSON, indented; with `json`, the reply as it came. A
+/// capture's image goes to the file asked, and never to the text.
+fn call_tool(
+    connection: &mut Connection,
+    json: bool,
+    call: &call::Call,
+    output: &mut Printed<impl Write>,
+) -> Outcome {
+    let line = match connection.exchange(&call.request().to_string()) {
+        Ok(line) => line,
+        Err(reason) => return broken(&reason),
+    };
+    let reply = Reply::of(&line);
+    let Reply::Ok(answer) = reply else {
+        if json {
+            output.line(&line);
+        }
+        return not_answered(connection, &reply);
+    };
+    if let Some(file) = &call.to {
+        // The image is beside the result, not in it.
+        let image = serde_json::from_str::<Value>(&line)
+            .ok()
+            .and_then(|reply| call::decode_base64(reply["image"].as_str()?));
+        let Some(png) = image else {
+            return broken("Yuna's reply holds no image");
+        };
+        if let Err(error) = std::fs::write(file, png) {
+            tell(&format!("cannot write {}: {error}", file.display()));
+            return Outcome::Failed;
+        }
+    }
+    match (json, &call.to) {
+        (true, None) => output.line(&line),
+        (true, Some(_)) => output.line(&json!({ "ok": answer }).to_string()),
+        (false, _) => output.line(&serde_json::to_string_pretty(&answer).unwrap_or_default()),
     }
     Outcome::Answered
 }
@@ -1285,6 +1464,29 @@ mod tests {
 
     fn os(text: &str) -> Option<OsString> {
         Some(OsString::from(text))
+    }
+
+    /// `--help` lists every kind of request the socket reads, each once, and every tool.
+    #[test]
+    fn the_help_lists_every_request_and_every_tool() {
+        let kinds: Vec<&str> = REQUESTS.iter().map(|(kind, _, _)| *kind).collect();
+        assert_eq!(kinds, yuna::ipc::KINDS);
+        for words in [&["--help"][..], &["call", "--help"]] {
+            let Ok(Ask {
+                verb: Verb::Help(text),
+                ..
+            }) = read(words)
+            else {
+                panic!("{words:?} is not read as help");
+            };
+            let tools = yuna::mcp::tool_definitions();
+            for tool in tools.as_array().expect("a list") {
+                let name = tool["name"].as_str().expect("a name");
+                assert!(text.contains(&format!("\n  {name}")), "{name} in {text}");
+                let own = call::help(Some(name)).expect("a tool's help");
+                assert!(own.contains("--seat"), "{own}");
+            }
+        }
     }
 
     #[test]

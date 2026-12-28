@@ -8,11 +8,14 @@
 //!   does not take are refused, as MCP refuses unknown arguments
 //!   ([ADR-0079](../../../../docs/adr/0079-yunas-contracts-in-0-x-changes-announced-never-silent.md)).
 //!   The reads are `version`, `outputs`, `workspaces`, `windows` and `focused`; `subscribe`
-//!   turns the connection into a stream; each command of [`yuna_ipc::Command`] is a kind of its
+//!   turns the connection into a stream; `call` calls one of MCP's tools, on an agent's seat alone,
+//!   with that tool's own arguments; each command of [`yuna_ipc::Command`] is a kind of its
 //!   own, mapped to it by [`asked`], whose match names every kind.
 //! - **A reply** is `{"ok": …}`; `{"refused": {"reason": …, …, "message": …}}` for a command
 //!   refused or a kind Yuna does not know (`unknown_command`); `{"error": {"reason": …,
-//!   "message": …}}` for a request Yuna cannot read ([`Unreadable`]).
+//!   "message": …}}` for a request Yuna cannot read ([`Unreadable`]). A `call`'s `ok` is the
+//!   tool's result as MCP gives it, with beside it `image`, a PNG in base64, for a capture; its
+//!   refusals are [`CallRefusal`]'s.
 //! - **A subscription's messages**, each one object with its snake-case `kind`
 //!   ([ADR-0182](../../../../docs/adr/0182-the-ipcs-events-the-seats-log-read-by-a-cursor-the-state-first.md)):
 //!   `state` ([`state_json`]), further `windows` pages ([`windows_page_json`]), `synced`,
@@ -69,11 +72,34 @@ pub enum Asked {
     Read(Read),
     /// A command, run through `Compositor::command`.
     Command(Command),
-    /// The seat's state, then its events, of these kinds when given, never one MCP's own: the
-    /// connection becomes a stream (`server.rs`).
+    /// The seat's state, then its events, of these kinds when given: the connection becomes a
+    /// stream (`socket.rs`).
     Subscribe(Option<Vec<Kind>>),
+    /// A call of one of MCP's tools, which an agent's seat alone runs.
+    Call(ToolCall),
     /// A kind Yuna does not know: refused with `unknown_command`.
     Unknown,
+}
+
+/// A call of one of MCP's tools: its name, and its arguments as MCP takes them, but for `seat`,
+/// which may be left out: the socket's own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolCall {
+    /// The tool's name.
+    pub tool: String,
+    /// Its arguments, none when left out.
+    pub arguments: Map<String, Value>,
+}
+
+/// Why a `call` is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallRefusal {
+    /// The socket's seat is not an agent's: no tool ever runs on the owner's.
+    AgentSeatOnly,
+    /// No tool has this name.
+    UnknownTool(String),
+    /// The tool failed, for this reason: MCP's own sentence.
+    CallFailed(String),
 }
 
 /// A read.
@@ -196,16 +222,17 @@ pub struct Unreadable {
     pub message: String,
 }
 
-/// Every kind of request this revision reads, the reads first, then `subscribe`, then the
-/// commands in [`yuna_ipc::Command`]'s order: a variant of `Request` each, `Unknown` apart. The
+/// Every kind of request this revision reads, the reads first, then `subscribe` and `call`,
+/// then the commands in [`yuna_ipc::Command`]'s order: a variant of `Request` each, `Unknown` apart. The
 /// contract file holds an example of each.
-pub const KINDS: [&str; 28] = [
+pub const KINDS: [&str; 29] = [
     "version",
     "outputs",
     "workspaces",
     "windows",
     "focused",
     "subscribe",
+    "call",
     "focus_window",
     "focus",
     "focus_output",
@@ -248,6 +275,10 @@ enum Request {
     Focused {},
     Subscribe {
         kinds: Option<Vec<Kind>>,
+    },
+    Call {
+        tool: String,
+        arguments: Option<Map<String, Value>>,
     },
     FocusWindow {
         window: u64,
@@ -427,7 +458,7 @@ fn unreadable_of(error: serde_json::Error) -> Unreadable {
 
 /// What `request` asks: the one mapping from the wire's kinds to the reads, the subscription
 /// and [`yuna_ipc::Command`], whose match names every kind, so that a kind added cannot compile
-/// without what it asks. Refuses a subscription's kinds that name none, or MCP's own.
+/// without what it asks. Refuses a subscription's kinds that name none.
 fn asked(request: Request) -> Result<Asked, Unreadable> {
     let window = |id: Option<u64>| id.map(WindowId);
     let command = match request {
@@ -449,6 +480,12 @@ fn asked(request: Request) -> Result<Asked, Unreadable> {
         }
         Request::Focused {} => return Ok(Asked::Read(Read::Focused)),
         Request::Subscribe { kinds } => return subscription_kinds(kinds).map(Asked::Subscribe),
+        Request::Call { tool, arguments } => {
+            return Ok(Asked::Call(ToolCall {
+                tool,
+                arguments: arguments.unwrap_or_default(),
+            }));
+        }
         Request::Unknown => return Ok(Asked::Unknown),
         Request::FocusWindow { window } => Command::FocusWindow(WindowId(window)),
         Request::Focus { direction } => Command::Focus(direction.into()),
@@ -532,8 +569,8 @@ fn asked(request: Request) -> Result<Asked, Unreadable> {
 }
 
 /// The kinds a subscription asks, as given: none for every kind the socket tells. An empty list
-/// is refused, as MCP's `events` refuses it, and so is `program_exited`, MCP's own, which the
-/// socket never tells.
+/// is refused, as MCP's `events` refuses it. `program_exited` comes on an agent's seat alone: on
+/// the owner's, Yuna starts no program.
 fn subscription_kinds(kinds: Option<Vec<Kind>>) -> Result<Option<Vec<Kind>>, Unreadable> {
     let invalid = |message: &str| Unreadable {
         reason: ErrorReason::InvalidValue,
@@ -542,9 +579,6 @@ fn subscription_kinds(kinds: Option<Vec<Kind>>) -> Result<Option<Vec<Kind>>, Unr
     match &kinds {
         Some(kinds) if kinds.is_empty() => Err(invalid(
             "kinds names one kind at least: leave it out for every kind",
-        )),
-        Some(kinds) if kinds.contains(&Kind::ProgramExited) => Err(invalid(
-            "program_exited is yuna mcp's own: the socket tells no program's exit",
         )),
         _ => Ok(kinds),
     }
@@ -612,6 +646,27 @@ pub fn ok_reply(value: Value) -> Value {
 /// A command refused, or a kind Yuna does not know: `{"refused": …}`.
 pub fn refused_reply(refusal: &Refusal) -> Value {
     json!({ "refused": refusal_json(refusal) })
+}
+
+/// A `call` refused: `{"refused": …}`, as a command's.
+pub fn call_refused_reply(refusal: &CallRefusal) -> Value {
+    let refused = match refusal {
+        CallRefusal::AgentSeatOnly => json!({
+            "reason": "agent_seat_only",
+            "message": "a tool's call runs on an agent's seat alone: ask the socket of a seat of \
+                        yuna mcp's, or of yuna --headless --agent-seat",
+        }),
+        CallRefusal::UnknownTool(tool) => json!({
+            "reason": "unknown_tool",
+            "tool": tool,
+            "message": format!("no tool {tool:?}"),
+        }),
+        CallRefusal::CallFailed(reason) => json!({
+            "reason": "call_failed",
+            "message": reason,
+        }),
+    };
+    json!({ "refused": refused })
 }
 
 /// A request Yuna could not read, or a connection it does not serve: `{"error": …}`.
@@ -1024,6 +1079,7 @@ mod tests {
                 Ok(Asked::Subscribe(kinds)) => {
                     assert_eq!((*kind, kinds), ("subscribe", None));
                 }
+                Ok(Asked::Call(_)) => panic!("a call needs its tool"),
                 Ok(Asked::Unknown) => panic!("{kind} is read as a kind Yuna does not know"),
                 Err(unreadable) => {
                     assert_eq!(unreadable.reason, ErrorReason::MissingField, "{kind}");
@@ -1032,8 +1088,8 @@ mod tests {
         }
     }
 
-    /// A subscription asks every kind by default, or the kinds it names; none, a kind Yuna does
-    /// not know and MCP's own `program_exited` are refused as values out of their range.
+    /// A subscription asks every kind by default, or the kinds it names; none and a kind Yuna
+    /// does not know are refused as values out of their range.
     #[test]
     fn a_subscription_reads_the_kinds_it_names() {
         assert_eq!(read(r#"{"kind":"subscribe"}"#), Ok(Asked::Subscribe(None)));
@@ -1057,7 +1113,6 @@ mod tests {
         for line in [
             r#"{"kind":"subscribe","kinds":[]}"#,
             r#"{"kind":"subscribe","kinds":["window_frobnicated"]}"#,
-            r#"{"kind":"subscribe","kinds":["program_exited"]}"#,
             r#"{"kind":"subscribe","kinds":"window_opened"}"#,
         ] {
             assert_eq!(reason_of(line), ErrorReason::InvalidValue, "{line}");

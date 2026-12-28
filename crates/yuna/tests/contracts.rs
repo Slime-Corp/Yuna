@@ -30,7 +30,7 @@ use std::process::{Command, Stdio};
 
 use folders::fresh_folder;
 use serde_json::{Value, json};
-use yuna::ipc::{Asked, ErrorReason, EventLog, Kind};
+use yuna::ipc::{Asked, CallRefusal, ErrorReason, EventLog, Kind};
 use yuna::{OutputDescription, OutputMode};
 use yuna_ipc::{Event, ProtocolError, Refusal};
 use yuna_types::{OutputId, Rect, SeatId, WindowId, WindowShell, WorkspaceId};
@@ -115,6 +115,7 @@ fn kind_read(request: &Value) -> Result<&'static str, String> {
         Ok(Asked::Read(read)) => Ok(read.kind()),
         Ok(Asked::Command(command)) => Ok(yuna::ipc::command_kind(&command)),
         Ok(Asked::Subscribe(_)) => Ok("subscribe"),
+        Ok(Asked::Call(_)) => Ok("call"),
         Ok(Asked::Unknown) => Err(format!("{line}: its kind is not read")),
         Err(error) => Err(format!("{line} is not read: {}", error.message)),
     }
@@ -201,7 +202,7 @@ fn the_socket_reads_every_request_held() {
 
 /// Each refusal is told on the socket as the contract holds it, its data and its sentence; and
 /// the contract holds those reasons alone. The list holds one refusal of each variant of
-/// `Refusal`, kept by hand: clippy's lint on `refusal_json` names a variant added there, not
+/// `Refusal`, and of `CallRefusal`, kept by hand: clippy's lint on `refusal_json` names a variant added there, not
 /// here.
 #[test]
 fn every_refusal_is_told_as_held() {
@@ -256,13 +257,21 @@ fn every_refusal_is_told_as_held() {
         },
         Refusal::UnknownCommand,
     ];
+    let calls = [
+        CallRefusal::AgentSeatOnly,
+        CallRefusal::UnknownTool("paint".to_owned()),
+        CallRefusal::CallFailed("no window 12 on this seat".to_owned()),
+    ];
+    let replies = refusals
+        .iter()
+        .map(yuna::ipc::refused_reply)
+        .chain(calls.iter().map(yuna::ipc::call_refused_reply));
     let mut told = BTreeSet::new();
-    for refusal in &refusals {
-        let reply = yuna::ipc::refused_reply(refusal);
+    for reply in replies {
         let reason = reply["refused"]["reason"].clone();
         let held = socket_contract::example_of_reason(&contract["refusals"], "refused", &reason)
             .unwrap_or_else(|| panic!("socket.json holds no refusal {reason}"));
-        assert_eq!(reply, held, "{refusal:?}");
+        assert_eq!(reply, held);
         assert!(told.insert(reason.to_string()), "{reason} is told twice");
     }
     let held: BTreeSet<String> = contract["refusals"]
@@ -320,7 +329,7 @@ fn each_request_that_cannot_be_read_is_told_as_held() {
 
 /// A subscription's messages are those the contract's stream holds: `state`, a further page of
 /// `windows`, `synced`, `missed`, and an example of each event the socket tells, every kind of
-/// the log's but MCP's own `program_exited`. Each event, written by the code as the seat's log
+/// the log's. Each event, written by the code as the seat's log
 /// writes it, has its example's keys and types; an `output_added`'s and an `output_changed`'s
 /// description is the output's as `outputs` gives it. The other messages are checked as the
 /// stories read them (`headless/socket/subscription.rs`).
@@ -442,11 +451,18 @@ fn every_message_of_a_subscription_is_held() {
         socket_contract::assert_message_held(&message);
         assert!(told.insert(kind), "{kind} twice");
     }
-    let socket_kinds: BTreeSet<&str> = Kind::ALL
-        .into_iter()
-        .filter(|kind| *kind != Kind::ProgramExited)
-        .map(Kind::name)
-        .collect();
+    // The one event that is not the compositor's: the agent's seat's server logs it.
+    log.record(
+        seat,
+        1_500_000_000,
+        Kind::ProgramExited,
+        None,
+        json!({ "program": 3, "exit_code": 0, "signal": null }),
+    );
+    let exited = log.after(seat, 0).last().expect("the event logged");
+    socket_contract::assert_message_held(&exited.value());
+    told.insert(exited.kind.name());
+    let socket_kinds: BTreeSet<&str> = Kind::ALL.into_iter().map(Kind::name).collect();
     assert_eq!(
         told, socket_kinds,
         "an example of each event the socket tells"

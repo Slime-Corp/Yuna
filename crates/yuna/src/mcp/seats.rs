@@ -30,6 +30,7 @@ use super::Server;
 use super::asker::Asker;
 use super::programs::{END_GRACE, KILL_WAIT, LOOK_AGAIN};
 use super::tools::{self, SeatCall, ToolResult};
+use crate::ipc::Socket;
 use crate::output::OutputMode;
 use crate::rest::{Source, Wake, insert_source};
 
@@ -163,13 +164,19 @@ impl Server {
                 Some((programs, _)) => {
                     let path = programs.socket_path(seat);
                     self.compositor.listen_for_seat(seat, path.clone())?;
-                    Ok(Some(path))
+                    let scripts =
+                        Socket::listen_at(&self.compositor, seat, programs.yuna_socket_path(seat))?;
+                    Ok(Some((path, scripts)))
                 }
                 None => Ok(None),
             });
         match made {
-            Ok(_) => {
+            Ok(sockets) => {
                 self.seat_stage = SeatStage::Live;
+                if let Some((wayland, scripts)) = sockets {
+                    self.wayland_socket = Some(wayland);
+                    self.serve_scripts_on(scripts);
+                }
                 ToolResult::done(self.seat_json(seat))
             }
             Err(error) => {
@@ -183,7 +190,7 @@ impl Server {
     }
 
     /// A seat, as the tools give it: its handle, the pid of its Yuna, which measures read, its
-    /// outputs, its socket, its windows' and running programs' counts, and how its programs are
+    /// outputs, its Wayland socket, its IPC socket, which scripts ask, its windows' and running programs' counts, and how its programs are
     /// contained once its first program has started its init, null before
     /// ([ADR-0174](../../../../docs/adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)).
     fn seat_json(&self, seat: SeatId) -> Value {
@@ -200,9 +207,8 @@ impl Server {
             .iter()
             .filter(|window| window.seat == seat)
             .count();
-        let (socket, running, containment) = match &self.programs {
+        let (running, containment) = match &self.programs {
             Some((programs, _)) => (
-                Some(programs.socket_path(seat)),
                 programs
                     .list(seat)
                     .iter()
@@ -210,13 +216,14 @@ impl Server {
                     .count(),
                 programs.seat_containment(seat),
             ),
-            None => (None, 0, None),
+            None => (0, None),
         };
         json!({
             "seat": seat.0,
             "pid": std::process::id(),
             "outputs": outputs,
-            "socket": socket,
+            "socket": self.wayland_socket,
+            "yuna_socket": self.scripts.as_ref().map(Socket::path),
             "windows": windows,
             "programs_running": running,
             "containment": containment.map(tools::containment_name),
@@ -233,6 +240,9 @@ impl Server {
         }
         self.seat_stage = SeatStage::Closed;
         self.fail_waits_of(seat);
+        // Its scripts are told, then their connections close with the seat.
+        self.scripts = None;
+        self.script_calls.clear();
         let handle = self.compositor.loop_handle();
         let mut found = Vec::new();
         if let Some((programs, _)) = &mut self.programs {

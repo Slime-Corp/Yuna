@@ -6134,3 +6134,44 @@ fn a_stop_leaves_a_folder_put_at_the_homes_folders_name() {
         "the stop removed another's folder"
     );
 }
+
+/// A seat of `yuna mcp`'s has an IPC socket of its own, which `seat create` tells: a script and
+/// the agent then share the seat, each reading the same log of events by its own cursor, and the
+/// seat's closing takes the socket away.
+#[test]
+fn a_script_and_the_agent_share_a_seat() {
+    let mut yuna = Yuna::start("shared-seat");
+    let seats = yuna.call("seat", json!({"action": "list"}));
+    let socket = seats["json"]["seats"][0]["yuna_socket"].clone();
+    let socket = socket.as_str().expect("the seat's IPC socket").to_owned();
+    let script = |arguments: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_yuna"))
+            .args(["msg", "--json", "call"])
+            .args(arguments)
+            .env("YUNA_SOCKET", &socket)
+            .output()
+            .expect("yuna msg runs");
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        (output.status.code(), reply)
+    };
+    let next = events(&mut yuna, json!({"seat": SEAT}))["next"].clone();
+
+    let (code, started) = script(&["spawn", "start", "--", "true"]);
+    assert_eq!(code, Some(0), "{started}");
+    let program = started["ok"]["program"]["id"].clone();
+    // The agent sees the script's program, and its end, as the script does.
+    let wanted = json!({"seat": SEAT, "after": next, "kinds": ["program_exited"],
+                        "wait_ms": 20_000});
+    let told = events(&mut yuna, wanted);
+    assert_eq!(told["events"][0]["program"], program, "{told}");
+    let after = next.to_string();
+    let (_, read) = script(&["events", "--after", &after, "--kinds", "program_exited"]);
+    assert_eq!(read["ok"]["events"], told["events"], "{read}");
+    let programs = yuna.call("spawn", json!({"action": "list", "seat": SEAT}));
+    assert_eq!(programs["json"]["programs"][0]["id"], program, "{programs}");
+
+    let closed = yuna.call("seat", json!({"action": "close", "seat": SEAT}));
+    assert_eq!(closed["isError"], json!(false), "{closed}");
+    assert_eq!(script(&["seat", "list"]).0, Some(2), "no socket to ask");
+    assert!(!std::path::Path::new(&socket).exists());
+}

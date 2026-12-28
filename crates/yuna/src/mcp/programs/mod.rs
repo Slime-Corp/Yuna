@@ -325,6 +325,11 @@ impl Programs {
         self.folder.join(format!("seat-{}", seat.0))
     }
 
+    /// Where seat `seat`'s IPC socket goes, which scripts ask, in the folder.
+    pub fn yuna_socket_path(&self, seat: SeatId) -> PathBuf {
+        self.folder.join(format!("seat-{}.yuna", seat.0))
+    }
+
     /// The folder of seat `seat`'s accessibility bus, in the folder.
     pub fn accessibility_folder(&self, seat: SeatId) -> PathBuf {
         self.folder.join(format!("seat-{}.a11y", seat.0))

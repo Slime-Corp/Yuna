@@ -1158,7 +1158,7 @@ fn a_reply_from_another_connection_releases_nothing() {
     assert_eq!(counts(&bus), before);
 
     // Cancelled, its call's calls are the toolkit's stuck calls: another's reply releases none.
-    bus.accessibility.cancel(&json!(1));
+    bus.accessibility.cancel(&asker(1));
     assert_eq!(counts(&bus), (0, waiting.len()));
     for &serial in &waiting {
         take_message(&mut bus, reply_from(":1.99", serial));

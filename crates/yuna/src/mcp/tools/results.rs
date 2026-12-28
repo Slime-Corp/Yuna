@@ -22,7 +22,7 @@ use super::bounds::{MAX_REPLY, MAX_TEXT_REPLY, TextBudget, text_block_cost, too_
 use crate::colour::SurfaceColourDescription;
 use crate::compositor::WindowDescription;
 use crate::input::PointerDescription;
-use crate::ipc::protocol_error_json;
+use crate::ipc::{CallRefusal, call_refused_reply, protocol_error_json};
 use crate::mcp::events::Reading;
 use crate::mcp::image::base64;
 use crate::mcp::programs::{End, LogRead, Program, ProgramWakes};
@@ -90,6 +90,35 @@ impl ToolResult {
         );
         let failure = ToolResult::failed(too_long(length));
         protocol::response(reply["id"].clone(), failure.into_result(revision)).to_string()
+    }
+
+    /// The reply line that gives it to a script, on the seat's IPC socket, its newline apart:
+    /// `{"ok": …}` with the result as MCP's text holds it, an image in base64 beside it as
+    /// `image`; a failure as a refusal, `call_failed`. Never longer than MCP's line, which
+    /// escapes the text once more; past [`MAX_REPLY`], a failure that says so.
+    pub fn into_script_line(self) -> String {
+        if self.failed {
+            return call_refused_reply(&CallRefusal::CallFailed(self.text)).to_string();
+        }
+        // The text is one value's JSON already ([`ToolResult::done`]).
+        let mut line = format!("{{\"ok\":{}", self.text);
+        if let Some(png) = self.image {
+            // Base64 needs no escape.
+            line.push_str(",\"image\":\"");
+            line.push_str(&png);
+            line.push('"');
+        }
+        line.push('}');
+        let length = line.len() + 1;
+        if length <= MAX_REPLY {
+            return line;
+        }
+        tracing::error!(
+            bytes = length,
+            bound = MAX_REPLY,
+            "a tool's reply to a script passes the bound: replaced by a failure"
+        );
+        call_refused_reply(&CallRefusal::CallFailed(too_long(length))).to_string()
     }
 
     /// `tools/call`'s result, shaped for `revision`.

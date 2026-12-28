@@ -15,9 +15,10 @@ Commands:
                      start programs on them, list windows, give input, and read the clock.
                      Each seat is a headless Yuna of its own, a process started with it,
                      with its own outputs, Wayland socket, X display, pointer, keyboard and
-                     clock; one that ends leaves the others. Logs to standard error; stops
-                     when its input closes, or on SIGTERM or SIGINT, and ends its seats and
-                     their programs then.
+                     clock, and an IPC socket for scripts, the seat's yuna_socket; one that
+                     ends leaves the others. Logs to standard error; stops when its input
+                     closes, or on SIGTERM or SIGINT, and ends its seats and their programs
+                     then.
   msg                Ask a running Yuna through its IPC socket, and print its answer: text,
                      a line for each output, workspace, window or message, or with --json the
                      reply's JSON as it came. VERB is one of:
@@ -34,6 +35,12 @@ Commands:
                                     opens; one or both of --app-id and --pid; with
                                     --json, the window as windows gives it; no timeout
                                     by default
+                       call TOOL [ACTION] [--ARGUMENT VALUE]... [-- COMMAND...]
+                                    one of mcp's tools, on an agent's seat alone, with the
+                                    arguments and the result mcp gives; capture --to FILE
+                                    writes the image, a PNG
+                       --help       every kind of request and every tool; call TOOL --help
+                                    gives a tool's arguments
                      The socket is YUNA_SOCKET, else yuna-N in XDG_RUNTIME_DIR beside
                      WAYLAND_DISPLAY's wayland-N; without them, msg asks none. When Yuna
                      does not know a request, msg says whose protocol is the older.
@@ -49,7 +56,8 @@ Options:
                      owner's, as an agent's seat of mcp is: a us keyboard, a pointer, Yuna
                      as input method, and the virtual keyboard and pointer for its programs
                      (zwp_virtual_keyboard_v1, zwlr_virtual_pointer_v1), which drive them
-                     as in a headless sway.
+                     as in a headless sway. Its IPC socket takes the tools of mcp: yuna msg
+                     call. The programs it starts end with Yuna.
       --floating     With --headless --agent-seat: open the seat's Wayland (xdg-shell)
                      windows floating, at the size their clients choose and follow, larger
                      than an output if they ask, rather than tiled. X11 windows still tile.
