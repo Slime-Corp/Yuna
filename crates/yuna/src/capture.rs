@@ -92,16 +92,23 @@ pub struct CaptureMapping {
     pub width: u32,
     /// Its height in pixels.
     pub height: u32,
+    /// The logical point past the last that the image shows, from the output's top-left corner:
+    /// its last column may cover less than a pixel's worth of units, when it was scaled down or
+    /// its output ends within a unit.
+    pub end_x: f64,
+    /// Down: its last row.
+    pub end_y: f64,
 }
 
 impl CaptureMapping {
-    /// The logical point of the image's point (`px`, `py`); none for a point off the image,
-    /// which spans [0, width) × [0, height), as an output does.
+    /// The logical point of the image's point (`px`, `py`), the nearest one shown where its last
+    /// column or row goes past what it shows; none for a point off the image, which spans
+    /// [0, width) × [0, height), as an output does.
     pub fn to_logical(&self, px: f64, py: f64) -> Option<(f64, f64)> {
         let on = |p: f64, side: u32| p.is_finite() && (0.0..f64::from(side)).contains(&p);
         (on(px, self.width) && on(py, self.height)).then_some((
-            self.x + px * self.units_per_pixel,
-            self.y + py * self.units_per_pixel,
+            (self.x + px * self.units_per_pixel).min(self.end_x.next_down()),
+            (self.y + py * self.units_per_pixel).min(self.end_y.next_down()),
         ))
     }
 }
@@ -261,6 +268,8 @@ fn widened_area(
                     units_per_pixel: 1.0,
                     width: (lx1 - lx0) as u32,
                     height: (ly1 - ly0) as u32,
+                    end_x: lx1.min(physical_width / scale),
+                    end_y: ly1.min(physical_height / scale),
                 },
                 one_for_one: false,
             })
@@ -286,6 +295,8 @@ fn widened_area(
                     units_per_pixel: 1.0 / scale,
                     width: (px1 - px0) as u32,
                     height: (py1 - py0) as u32,
+                    end_x: px1 / scale,
+                    end_y: py1 / scale,
                 },
                 one_for_one: true,
             })
@@ -1057,12 +1068,39 @@ mod tests {
                 y: 0.0,
                 units_per_pixel: 1.0,
                 width: 2560,
-                height: 1440
+                height: 1440,
+                end_x: 2560.0,
+                end_y: 1440.0,
             }
         );
         assert_eq!(area.mapping.to_logical(100.0, 50.5), Some((100.0, 50.5)));
         assert_eq!(area.mapping.to_logical(2561.0, 0.0), None);
         assert_eq!(area.mapping.to_logical(f64::NAN, 0.0), None);
+    }
+
+    /// An image scaled down whose last row or column covers less than a pixel's worth: a point in
+    /// it aims at what it shows, never past it.
+    #[test]
+    fn the_last_pixel_of_a_small_image_aims_at_what_it_shows() {
+        let mode = OutputMode::default();
+        for (rect, size) in [
+            (Rect::new(0.0, 0.0, 2560.0, 1440.0), CaptureSize::Logical),
+            (Rect::new(2000.0, 1437.0, 560.0, 3.0), CaptureSize::Logical),
+            (Rect::new(2557.0, 0.0, 3.0, 1440.0), CaptureSize::Physical),
+        ] {
+            for most in [1, 7, 100, 1_000] {
+                let shown = area(OUTPUT, &mode, rect, size).expect("an area");
+                let mapping = shown.within(NonZeroU32::new(most)).mapping;
+                let last = (
+                    f64::from(mapping.width) - 0.01,
+                    f64::from(mapping.height) - 0.01,
+                );
+                let (x, y) = mapping.to_logical(last.0, last.1).expect("on the image");
+                let on = (rect.x..rect.x + rect.w).contains(&x)
+                    && (rect.y..rect.y + rect.h).contains(&y);
+                assert!(on, "{rect:?} at {most}: ({x}, {y})");
+            }
+        }
     }
 
     #[test]

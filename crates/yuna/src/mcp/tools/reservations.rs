@@ -177,6 +177,8 @@ fn widest_capture() -> Value {
             units_per_pixel: WIDEST_F64,
             width: u32::MAX,
             height: u32::MAX,
+            end_x: WIDEST_F64,
+            end_y: WIDEST_F64,
         },
         window: Some(WindowId(u64::MAX)),
         boundary: u64::MAX,

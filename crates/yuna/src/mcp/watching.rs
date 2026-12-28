@@ -382,6 +382,8 @@ mod tests {
             units_per_pixel,
             width: 100,
             height: 100,
+            end_x: 1_000.0,
+            end_y: 1_000.0,
         };
         let rect = |x, y, width, height| PixelRect {
             x,

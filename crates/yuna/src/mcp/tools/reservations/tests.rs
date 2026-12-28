@@ -116,6 +116,8 @@ fn a_captures_reservation_holds_its_image_at_its_bound() {
                 units_per_pixel: 0.5,
                 width: 7_680,
                 height: 4_320,
+                end_x: 3_840.0,
+                end_y: 2_160.0,
             },
             window: None,
             boundary: 12_345,
