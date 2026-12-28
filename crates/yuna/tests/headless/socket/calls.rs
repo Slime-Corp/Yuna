@@ -217,12 +217,9 @@ fn a_program_a_script_starts_ends_with_yuna() {
     while events.reply()["kind"] != json!("synced") {}
 
     let started = yuna.msg(&["call", "spawn", "start", "--", "sh", "-c", "exit 3"]);
+    // It may have ended before the answer was written.
     let (started, said) = printed(&started);
-    assert_eq!(
-        started["program"]["state"],
-        json!("running"),
-        "{started} {said}"
-    );
+    assert!(started["program"]["id"].is_u64(), "{started} {said}");
     let exited = events.reply();
     socket_contract::assert_message_held(&exited);
     assert_eq!(exited["program"], started["program"]["id"]);
@@ -230,6 +227,7 @@ fn a_program_a_script_starts_ends_with_yuna() {
 
     let long = yuna.msg(&["call", "spawn", "start", "--", "sleep", "1000"]);
     let (long, _) = printed(&long);
+    assert_eq!(long["program"]["state"], json!("running"), "{long}");
     let pid = long["program"]["pid"].as_i64().expect("its pid") as i32;
     let alive = |pid: i32| {
         fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| line.starts_with(b"sleep"))
