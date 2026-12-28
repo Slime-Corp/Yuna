@@ -6,26 +6,31 @@
 //!
 //! Every client but a sandboxed one sees the global. A frame is one copy of an output, whole or a
 //! region of it in its logical coordinates, cut to the output, at its physical size, into a
-//! `wl_shm` buffer of `XRGB8888` or `ARGB8888`; Yuna offers no dmabuf and draws no cursor, so
-//! `overlay_cursor` is ignored. `copy` takes the output's newest frame, at its next refresh, armed
-//! if needed, as an `ext-image-copy-capture-v1` session's first frame does. `copy_with_damage`
-//! takes a frame the manager object has not copied yet: at once if the output drew since that
-//! manager's last copy of it, or for its first; otherwise at the next refresh that draws something,
-//! so that a client waiting costs nothing at rest. Its damage is the whole frame. `ready` gives the
-//! time the frame is presented at, on `CLOCK_MONOTONIC`, as `wp_presentation` does.
+//! `wl_shm` buffer of `XRGB8888` or `ARGB8888`, or a dmabuf of `XRGB8888` where the renderer copies
+//! into one; Yuna draws no cursor, so `overlay_cursor` is ignored. `copy` takes the output's newest
+//! frame, at its next refresh, armed if needed, as an `ext-image-copy-capture-v1` session's first
+//! frame does. `copy_with_damage` takes a frame the manager object has not copied yet: at once if
+//! the output drew since that manager's last copy of it, or for its first; otherwise at the next
+//! refresh that draws something, so that a client waiting costs nothing at rest. Whatever the
+//! region, any change of the output answers: uwui's tools ask one pixel to know that a frame came.
+//! The damage told is what changed in what the frame shows since that manager's last copy, which may
+//! be nothing. `ready` gives the time the frame is presented at, on `CLOCK_MONOTONIC`, as
+//! `wp_presentation` does.
 //!
-//! A frame waiting counts among the captures a client may keep
+//! A frame waiting or being copied counts among the captures a client may keep
 //! ([`MAX_CAPTURE_SESSIONS_PER_CLIENT`](crate::MAX_CAPTURE_SESSIONS_PER_CLIENT)) and all clients
 //! together ([`MAX_CAPTURE_SESSIONS`](crate::MAX_CAPTURE_SESSIONS)); one past them fails at
 //! once. A buffer of the wrong size or format, or a second copy of one frame, is the client's
-//! protocol error, as the protocol says.
+//! protocol error, as the protocol says; a dmabuf the renderer cannot write fails its frame, and is
+//! let go at once.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
+use drm_fourcc::DrmFourcc;
+use smithay::backend::allocator::Buffer;
 use smithay::output::Output;
-use smithay::utils::{Physical, Rectangle};
+use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::shm::with_buffer_contents;
 use wayland_protocols_wlr::screencopy::v1::server::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
@@ -36,10 +41,14 @@ use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_output::WlOutput;
 use wayland_server::protocol::wl_shm::Format;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
-use yuna_types::{OutputId, Rect};
+use yuna_render::DmabufTarget;
+use yuna_types::{OutputId, PixelRect, Rect};
 
 use crate::capture::{Destination, physical_area};
-use crate::screencopy::{FORMATS, copy_into_shm};
+use crate::captures_out::{ClientEnd, LastCopy};
+use crate::dmabuf::copy_target;
+use crate::output::to_i32;
+use crate::screencopy::FORMATS;
 use crate::security_context::is_trusted;
 use crate::state::State;
 
@@ -49,6 +58,13 @@ const VERSION: u32 = 3;
 /// The format each frame's `buffer` event names; [`FORMATS`] are taken.
 const OFFERED_FORMAT: Format = Format::Xrgb8888;
 
+/// The one format of the dmabufs frames are copied into: the outputs' own.
+const DMABUF_FORMAT: DrmFourcc = DrmFourcc::Xrgb8888;
+
+/// The most last copies kept, all managers together: each is looked at with every frame drawn. Past
+/// them the oldest is forgotten, and its manager's next copy is as its first.
+const MAX_LAST_COPIES: usize = 64;
+
 /// The global's data.
 pub(crate) struct ManagerGlobal;
 
@@ -57,49 +73,93 @@ pub(crate) fn manager_global(display: &DisplayHandle) {
     display.create_global::<State, ZwlrScreencopyManagerV1, _>(VERSION, ManagerGlobal);
 }
 
-/// A manager object's copies: how many frames each output had drawn at its last copy with
-/// damage, so that the next one waits for something new.
-#[derive(Default)]
-pub(crate) struct ManagerCopies(Mutex<HashMap<OutputId, u64>>);
+/// A manager object, for as long as it or a frame of its lives.
+#[derive(Debug)]
+pub(crate) struct Manager;
 
-impl ManagerCopies {
-    fn last(&self, output: OutputId) -> Option<u64> {
-        let copies = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        copies.get(&output).copied()
+/// Each manager's last copy of each output.
+#[derive(Debug, Default)]
+pub(crate) struct WlrCopies(Vec<(Weak<Manager>, OutputId, LastCopy)>);
+
+impl WlrCopies {
+    /// The last copy that `manager` made of `output`.
+    pub(crate) fn last(&self, manager: &Arc<Manager>, output: OutputId) -> Option<&LastCopy> {
+        let manager = Arc::downgrade(manager);
+        let mut copies = self.0.iter();
+        let (_, _, last) =
+            copies.find(|(kept, copied, _)| *copied == output && kept.ptr_eq(&manager))?;
+        Some(last)
     }
 
-    fn record(&self, output: OutputId, drawn_frames: u64) {
-        let mut copies = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        copies.insert(output, drawn_frames);
+    /// Tells the client that `frame`, whose buffer holds its pixels, is ready, presented at
+    /// `presented_at`, `damage` having changed since its manager's last copy. That is now `copied`.
+    pub(crate) fn finish(
+        &mut self,
+        frame: WlrFrame,
+        damage: &[PixelRect],
+        copied: LastCopy,
+        presented_at: Duration,
+    ) {
+        let manager = Arc::downgrade(&frame.manager);
+        self.0.retain(|(kept, output, _)| {
+            kept.strong_count() > 0 && !(*output == frame.output && kept.ptr_eq(&manager))
+        });
+        if self.0.len() >= MAX_LAST_COPIES {
+            self.0.remove(0);
+        }
+        self.0.push((manager, frame.output, copied));
+        frame.frame.flags(zwlr_screencopy_frame_v1::Flags::empty());
+        if frame.with_damage {
+            for rect in damage {
+                frame.frame.damage(rect.x, rect.y, rect.width, rect.height);
+            }
+        }
+        let seconds = presented_at.as_secs();
+        frame.frame.ready(
+            (seconds >> 32) as u32,
+            seconds as u32,
+            presented_at.subsec_nanos(),
+        );
     }
 }
 
 /// What a frame copies: its output and the physical pixels read, or nothing when it failed at
-/// its creation; whether it was copied already; and its manager's copies.
+/// its creation; whether it was copied already; and its manager.
 pub(crate) struct FrameData {
-    source: Option<(OutputId, Rectangle<i32, Physical>)>,
+    source: Option<(OutputId, PixelRect)>,
     used: Mutex<bool>,
-    manager: Arc<ManagerCopies>,
+    manager: Arc<Manager>,
+}
+
+/// Where a client's frame goes.
+#[derive(Debug)]
+pub(crate) enum WlrBuffer {
+    Shm(WlBuffer),
+    Dmabuf(DmabufTarget),
 }
 
 /// A client's frame, waiting for its pixels.
+#[derive(Debug)]
 pub(crate) struct WlrFrame {
     frame: ZwlrScreencopyFrameV1,
-    buffer: WlBuffer,
     output: OutputId,
-    read: Rectangle<i32, Physical>,
+    part: PixelRect,
     with_damage: bool,
-    manager: Arc<ManagerCopies>,
+    manager: Arc<Manager>,
 }
 
 impl WlrFrame {
-    /// The physical pixels of its output it reads.
-    pub(crate) fn read(&self) -> Rectangle<i32, Physical> {
-        self.read
+    /// The physical pixels of its output it shows.
+    pub(crate) fn part(&self) -> PixelRect {
+        self.part
+    }
+
+    pub(crate) fn manager(&self) -> &Arc<Manager> {
+        &self.manager
     }
 
     /// Whether it is the frame `frame`.
-    pub(crate) fn is(&self, frame: &ZwlrScreencopyFrameV1) -> bool {
+    fn is(&self, frame: &ZwlrScreencopyFrameV1) -> bool {
         self.frame == *frame
     }
 
@@ -115,41 +175,13 @@ impl WlrFrame {
 }
 
 impl State {
-    /// Copies `pixels`, the frame's region of its output as B, G, R, A rows, into its buffer
-    /// and tells the client it is ready, presented at `presented_at`; its manager records the
-    /// output's `drawn_frames`. A buffer that no longer holds the frame fails it.
-    pub(crate) fn finish_wlr_frame(
-        &mut self,
-        frame: WlrFrame,
-        pixels: &[u8],
-        presented_at: Duration,
-        drawn_frames: u64,
-    ) {
-        let size = (frame.read.size.w as u32, frame.read.size.h as u32);
-        if !copy_into_shm(&frame.buffer, pixels, size) {
-            frame.frame.failed();
-            return;
-        }
-        frame.manager.record(frame.output, drawn_frames);
-        frame.frame.flags(zwlr_screencopy_frame_v1::Flags::empty());
-        if frame.with_damage {
-            frame.frame.damage(0, 0, size.0, size.1);
-        }
-        let seconds = presented_at.as_secs();
-        frame.frame.ready(
-            (seconds >> 32) as u32,
-            seconds as u32,
-            presented_at.subsec_nanos(),
-        );
-    }
-
     /// What a frame of `output`, a region of it in logical units or all of it, reads; none for an
     /// output that is gone, or a region that holds no whole pixel of it.
     fn frame_source(
         &self,
         output: &WlOutput,
         region: Option<(i32, i32, i32, i32)>,
-    ) -> Option<(OutputId, Rectangle<i32, Physical>)> {
+    ) -> Option<(OutputId, PixelRect)> {
         let wanted = Output::from_resource(output)?;
         let found = self.outputs.iter().find(|o| o.output == wanted)?;
         let rect = match region {
@@ -165,8 +197,29 @@ impl State {
                 Rect::new(x, y, right - x, bottom - y)
             }
         };
-        let read = physical_area(found.id, &found.mode, rect).ok()?;
-        Some((found.id, read))
+        let part = physical_area(found.id, &found.mode, rect).ok()?;
+        Some((found.id, part))
+    }
+
+    /// `buffer`, for a frame of `part`'s size; none for one the protocol does not allow. The
+    /// renderer may refuse a dmabuf all the same: it then says why.
+    fn frame_buffer(&self, buffer: WlBuffer, part: PixelRect) -> Option<Result<WlrBuffer, String>> {
+        let (width, height) = (to_i32(part.width), to_i32(part.height));
+        if let Ok(dmabuf) = get_dmabuf(&buffer) {
+            let size = dmabuf.size();
+            let fits = self.dmabuf_offer.copied_into
+                && (size.w, size.h) == (width, height)
+                && dmabuf.format().code == DMABUF_FORMAT;
+            let target = || copy_target(&self.renderer, dmabuf, self.dmabuf_offer);
+            return fits.then(|| target().map(WlrBuffer::Dmabuf));
+        }
+        let fits = with_buffer_contents(&buffer, |_, _, buffer| {
+            buffer.width == width
+                && buffer.height == height
+                && buffer.stride >= width * 4
+                && FORMATS.contains(&buffer.format)
+        });
+        matches!(fits, Ok(true)).then_some(Ok(WlrBuffer::Shm(buffer)))
     }
 }
 
@@ -179,7 +232,7 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, ManagerGlobal> for State {
         _global: &ManagerGlobal,
         data_init: &mut DataInit<'_, State>,
     ) {
-        data_init.init(resource, Arc::new(ManagerCopies::default()));
+        data_init.init(resource, Arc::new(Manager));
     }
 
     fn can_view(client: Client, _global: &ManagerGlobal) -> bool {
@@ -187,13 +240,13 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, ManagerGlobal> for State {
     }
 }
 
-impl Dispatch<ZwlrScreencopyManagerV1, Arc<ManagerCopies>> for State {
+impl Dispatch<ZwlrScreencopyManagerV1, Arc<Manager>> for State {
     fn request(
         state: &mut State,
         _client: &Client,
         _manager: &ZwlrScreencopyManagerV1,
         request: zwlr_screencopy_manager_v1::Request,
-        copies: &Arc<ManagerCopies>,
+        manager: &Arc<Manager>,
         _display: &DisplayHandle,
         data_init: &mut DataInit<'_, State>,
     ) {
@@ -219,14 +272,16 @@ impl Dispatch<ZwlrScreencopyManagerV1, Arc<ManagerCopies>> for State {
             FrameData {
                 source,
                 used: Mutex::new(false),
-                manager: copies.clone(),
+                manager: Arc::clone(manager),
             },
         );
         match source {
-            Some((_, read)) => {
-                let (width, height) = (read.size.w as u32, read.size.h as u32);
+            Some((_, PixelRect { width, height, .. })) => {
                 frame.buffer(OFFERED_FORMAT, width, height, width * 4);
                 if frame.version() >= 3 {
+                    if state.dmabuf_offer.copied_into {
+                        frame.linux_dmabuf(DMABUF_FORMAT as u32, width, height);
+                    }
                     frame.buffer_done();
                 }
             }
@@ -262,43 +317,49 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for State {
             }
             *used = true;
         }
-        let Some((output, read)) = data.source else {
+        let Some((output, part)) = data.source else {
             frame.failed();
             return;
         };
-        let (width, height) = (read.size.w, read.size.h);
-        let fits = with_buffer_contents(&buffer, |_, _, buffer| {
-            buffer.width == width
-                && buffer.height == height
-                && buffer.stride >= width * 4
-                && FORMATS.contains(&buffer.format)
-        });
-        if !matches!(fits, Ok(true)) {
+        let Some(buffer) = state.frame_buffer(buffer, part) else {
+            let PixelRect { width, height, .. } = part;
             frame.post_error(
                 zwlr_screencopy_frame_v1::Error::InvalidBuffer,
-                format!("the buffer must be wl_shm, {width} × {height}, XRGB8888 or ARGB8888"),
+                format!(
+                    "the buffer must be {width} × {height}, of the formats offered: wl_shm's \
+                     XRGB8888 or ARGB8888, or a dmabuf's XRGB8888"
+                ),
             );
             return;
-        }
+        };
+        let buffer = match buffer {
+            Ok(buffer) => buffer,
+            Err(error) => {
+                tracing::debug!(
+                    output = output.0,
+                    error,
+                    "a frame's dmabuf cannot be written"
+                );
+                frame.failed();
+                return;
+            }
+        };
         if !state.may_hold_another_capture(&client.id()) {
             tracing::debug!(output = output.0, "a frame past the captures' bounds fails");
             frame.failed();
             return;
         }
-        let drawn = state
-            .output_index(output)
-            .map(|index| state.outputs[index].drawn_frames);
-        let last = data.manager.last(output);
-        let new_content = with_damage && last.is_some() && last == drawn;
+        let last = state.wlr_copies.last(&data.manager, output);
+        let last_copied = last.map(|last| last.drawn_frames).filter(|_| with_damage);
         let waiting = WlrFrame {
             frame: frame.clone(),
-            buffer,
             output,
-            read,
+            part,
             with_damage,
-            manager: data.manager.clone(),
+            manager: Arc::clone(&data.manager),
         };
-        state.queue_capture(output, new_content, Destination::Wlr(waiting));
+        let destination = Destination::Wlr(waiting, buffer);
+        state.queue_capture(Some(output), last_copied, destination);
     }
 
     fn destroyed(
@@ -307,8 +368,11 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for State {
         frame: &ZwlrScreencopyFrameV1,
         _: &FrameData,
     ) {
-        state.pending_captures.retain(|pending| {
-            !matches!(&pending.destination, Destination::Wlr(waiting) if waiting.is(frame))
-        });
+        state.forget_client_captures(
+            |waiting| matches!(waiting, Destination::Wlr(waiting, _) if waiting.is(frame)),
+        );
+        state
+            .captures_out
+            .abandon(|copied| matches!(copied, ClientEnd::Wlr(copied) if copied.is(frame)));
     }
 }

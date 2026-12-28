@@ -17,7 +17,6 @@ use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::io::Errno;
 use rustix::process::{Pid, WaitStatus};
-use smithay::utils::{Physical, Rectangle};
 use wayland_server::backend::{ClientId, DisconnectReason};
 use wayland_server::{BindError, Display, ListeningSocket};
 use yuna_ipc::{Caller, Command, Done, Event, ProtocolError, Refusal};
@@ -573,6 +572,15 @@ impl Compositor {
         )
         .map_err(|e| Error::EventLoop(e.error.to_string()))?;
         state.watch_frames(done)?;
+        let (copied, source) = make_ping().map_err(|e| Error::EventLoop(e.to_string()))?;
+        insert_source(
+            &handle,
+            Wake::of(Source::CaptureCopied),
+            source,
+            |(), &mut (), state| state.take_capture_answers(),
+        )
+        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+        state.finish_captures_apart(copied)?;
         let mut sockets = HashMap::new();
         let socket_name = match socket {
             Some(socket) => {
@@ -1819,18 +1827,12 @@ impl Compositor {
                 output.0
             )));
         }
-        let edge = |value: u32| {
-            i32::try_from(value).map_err(|_| {
-                Error::Refused(format!(
-                    "the region {region:?} is past what the renderer reads"
-                ))
-            })
-        };
-        let region = Rectangle::<i32, Physical>::new(
-            (edge(region.x)?, edge(region.y)?).into(),
-            (edge(region.width)?, edge(region.height)?).into(),
-        );
-        self.state.read_output(index, region).map(red_first)
+        let output = &mut self.state.outputs[index];
+        let renderer = &mut self.state.renderer;
+        output
+            .target
+            .read_pixels(renderer, output.id, region)
+            .map(red_first)
     }
 
     /// Asks a capture of `target` on agent seat `seat`, at `size`, its image scaled down to `most`
@@ -1878,6 +1880,17 @@ impl Compositor {
         self.state.shown_at(seat, target)
     }
 
+    /// The size of the image a capture would have now ([`State::image_size`]).
+    pub(crate) fn image_size(
+        &self,
+        seat: SeatId,
+        target: CaptureTarget,
+        size: CaptureSize,
+        most: Option<NonZeroU32>,
+    ) -> Option<(u32, u32)> {
+        self.state.image_size(seat, target, size, most)
+    }
+
     /// Watches what is drawn again of `output`, or of `part` of it, from its next frame on.
     pub(crate) fn watch_output(&mut self, output: OutputId, part: Option<PixelRect>) -> Watch {
         self.state.watches.watch(output, part)
@@ -1889,10 +1902,29 @@ impl Compositor {
         Some(self.state.outputs[index].mode.scale().get())
     }
 
-    /// How many captures, agents' and clients', wait for their output's refresh. For tests.
+    /// How many captures, agents' and clients', wait for their memory or their output's refresh. For
+    /// tests.
     #[doc(hidden)]
     pub fn pending_captures(&self) -> usize {
         self.state.pending_captures.len()
+    }
+
+    /// How many copies of captures the GPU makes, or are being written. For tests.
+    #[doc(hidden)]
+    pub fn captures_copied(&self) -> usize {
+        self.state.copies_out()
+    }
+
+    /// Has the copies of captures given to the GPU from now on kept from ending, or ends those kept: a
+    /// test then chooses what happens meanwhile.
+    #[doc(hidden)]
+    pub fn hold_captures(&mut self, hold: bool) {
+        self.state.hold_captures(hold);
+    }
+
+    /// Takes back the memory of `frame`, whose image was made: the next capture takes it.
+    pub(crate) fn take_back_capture(&mut self, frame: CapturedFrame) {
+        self.state.take_back_memory(Some(frame.into_memory()));
     }
 
     /// Drops a capture still waiting for its frame.

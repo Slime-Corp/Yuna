@@ -70,6 +70,8 @@ pub enum Source {
     ClientFence,
     /// The GPU is done with a frame of Yuna's (`flights.rs`), with the Vulkan renderer.
     FrameDone,
+    /// A capture's memory was made, or its pixels copied and written (`capture_task.rs`).
+    CaptureCopied,
     /// A seat's socket, its Wayland socket or its IPC socket, listens again, after an `accept`
     /// that failed paused it.
     SocketPause,
@@ -159,7 +161,7 @@ pub enum Source {
 
 impl Source {
     /// How many there are.
-    pub const COUNT: usize = 42;
+    pub const COUNT: usize = 43;
 
     /// Every source, in the order results give them.
     pub const ALL: [Source; Source::COUNT] = [
@@ -167,6 +169,7 @@ impl Source {
         Source::SeatSocket,
         Source::ClientFence,
         Source::FrameDone,
+        Source::CaptureCopied,
         Source::SocketPause,
         Source::IpcSocket,
         Source::ClockRefresh,
@@ -214,6 +217,7 @@ impl Source {
             Source::SeatSocket => "seat_socket",
             Source::ClientFence => "client_fence",
             Source::FrameDone => "frame_done",
+            Source::CaptureCopied => "capture_copied",
             Source::SocketPause => "socket_pause",
             Source::IpcSocket => "ipc_socket",
             Source::ClockRefresh => "clock_refresh",

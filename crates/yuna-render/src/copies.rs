@@ -5,6 +5,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ash::vk;
 use yuna_types::PixelRect;
@@ -44,6 +45,8 @@ struct Copying {
     gpu: Arc<Gpu>,
     commands: Commands,
     submission: u64,
+    /// Whether the last copy was seen done: what it wrote stays, whatever becomes of the device.
+    seen_done: AtomicBool,
 }
 
 impl Copying {
@@ -52,12 +55,18 @@ impl Copying {
             gpu: Arc::clone(gpu),
             commands: Commands::new(gpu)?,
             submission: 0,
+            seen_done: AtomicBool::new(true),
         })
     }
 
     /// Whether the last copy is done.
     fn is_done(&self) -> Result<bool, RenderError> {
-        Ok(self.gpu.done()? >= self.submission)
+        if !self.seen_done.load(Ordering::Relaxed) {
+            let done = self.gpu.done()? >= self.submission;
+            self.seen_done.store(done, Ordering::Relaxed);
+            return Ok(done);
+        }
+        Ok(true)
     }
 
     /// Gives `gpu` what `record` records, as `submission`; refused while the last copy goes on.
@@ -76,6 +85,7 @@ impl Copying {
         record(&gpu.device, self.commands.begin()?);
         self.commands.submit(submission)?;
         self.submission = submission;
+        self.seen_done.store(false, Ordering::Relaxed);
         Ok(())
     }
 
@@ -122,7 +132,7 @@ impl Readback {
     /// The pixels of its last copy: row after row from the top, 4 bytes a pixel, blue first in 8
     /// bits, and in 10 a 32-bit number with red lowest. Every pixel is opaque, whatever its alpha
     /// says: a pixel copied keeps what its client left there. [`RenderError::Busy`] before the copy
-    /// is done.
+    /// is done; once they were given, they are given again even if the device is lost since.
     pub fn pixels(&self) -> Result<&[u8], RenderError> {
         let (copying, buffer) = self.held.as_ref().ok_or(RenderError::DeviceLost)?;
         if !copying.is_done()? {

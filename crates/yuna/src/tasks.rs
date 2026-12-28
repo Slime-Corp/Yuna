@@ -63,6 +63,18 @@
 //!   - Class: normal. Clock: none. On the manual clock the loop waits for each frame in its place,
 //!     and gives it those alone that passed the wait's bound.
 //!
+//! - **[`Task::Captures`]**, `yuna-copies`, one per Yuna on the real clock (`capture_task.rs`).
+//!   - Owner: the state, which queues captures (`captures_out.rs`).
+//!   - Inbox: a channel the captures bound: each of those asked has one job in it at most, and one
+//!     that gives its memory back. A client keeps `MAX_CAPTURE_SESSIONS_PER_CLIENT` of them, all
+//!     clients `MAX_CAPTURE_SESSIONS`, agents `MAX_AGENT_COPIES`, those abandoned included; one past
+//!     them is refused when it is asked. It answers on a channel, by a ping.
+//!   - Stop: asked when the compositor drops, then joined within its bound; past it, left, and the
+//!     device with it, as for the task above.
+//!   - Failure: contained. The captures it had fail, their clients may ask again, and the loop does
+//!     its work from then on.
+//!   - Class: normal. Clock: none; on the manual clock the loop does its work in its place.
+//!
 //! - **[`Task::Sweep`]**, `yuna-sweep`, in `yuna mcp`'s front (`mcp/front/`), which has no state
 //!   thread: its process's first thread runs it.
 //!   - Owner: the front.
@@ -109,6 +121,8 @@ pub(crate) enum Task {
     Encoder,
     /// What waits for the GPU to end each frame, with the Vulkan renderer.
     GpuWatch,
+    /// What makes captures' memory, waits for the GPU to copy them and writes them to their clients.
+    Captures,
     /// The sweep of the folders that killed Yunas left, in `yuna mcp`'s front.
     Sweep,
 }
@@ -122,6 +136,7 @@ impl Task {
             Task::X11Manager(seat) => format!("yuna-x11-{}", seat.0),
             Task::Encoder => "yuna-capture".to_owned(),
             Task::GpuWatch => "yuna-gpu".to_owned(),
+            Task::Captures => "yuna-copies".to_owned(),
             Task::Sweep => "yuna-sweep".to_owned(),
         };
         // Every name is ASCII, so any byte is a character's boundary.
@@ -141,6 +156,8 @@ impl Task {
             // It looks whether it is asked to stop ten times a second while the GPU draws, and at
             // once otherwise.
             Task::GpuWatch => Duration::from_secs(1),
+            // The same while the GPU copies; else milliseconds, what it makes or writes.
+            Task::Captures => Duration::from_secs(1),
             // Seconds on a loaded disk; the seats' homes may hold anything. Only the front's exit
             // waits, its client answered and its Yunas ended.
             Task::Sweep => Duration::from_secs(5),
@@ -235,6 +252,7 @@ mod tests {
         for task in [
             Task::Encoder,
             Task::GpuWatch,
+            Task::Captures,
             Task::Sweep,
             Task::X11Manager(SeatId(u64::MAX)),
         ] {

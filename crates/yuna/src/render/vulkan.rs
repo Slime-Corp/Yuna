@@ -6,10 +6,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use smithay::utils::{Physical, Rectangle};
 use yuna_colour::steps::BlendFormat;
 use yuna_render::{
-    Canvas, DeviceInfo, Frame, FrameTimes, QueuePriority, RenderError, Renderer, Vulkan,
+    Canvas, DeviceInfo, DmabufTarget, Frame, FrameTimes, QueuePriority, Readback, RenderError,
+    Renderer, Submission, Vulkan,
 };
 use yuna_types::{DeviceId, OutputId, PixelRect};
 
@@ -144,28 +144,43 @@ impl Target {
         self.whole_next = true;
     }
 
-    /// The pixels of `region` of the last frame of output `id`, as bytes B, G, R, A, opaque, row by
-    /// row from the top.
+    /// Gives the GPU a copy of `part` of the last frame into `into`.
+    pub(crate) fn copy(
+        &mut self,
+        renderer: &mut Renderer,
+        part: PixelRect,
+        into: &mut Readback,
+    ) -> Result<Submission, RenderError> {
+        let frame = self
+            .frame
+            .ok_or(RenderError::Refused("it holds no frame"))?;
+        renderer.copy(&mut self.canvas, &frame, part, into)
+    }
+
+    /// Gives the GPU a copy of `part` of the last frame into a client's dmabuf, `into`.
+    pub(crate) fn copy_to_dmabuf(
+        &mut self,
+        renderer: &mut Renderer,
+        part: PixelRect,
+        into: &mut DmabufTarget,
+    ) -> Result<Submission, RenderError> {
+        let frame = self
+            .frame
+            .ok_or(RenderError::Refused("it holds no frame"))?;
+        renderer.copy_to_dmabuf(&mut self.canvas, &frame, part, into)
+    }
+
+    /// The pixels of `part` of the last frame of output `id`, as bytes B, G, R, A, opaque, row by
+    /// row from the top. Waits for the GPU: for a caller of the library's.
     pub(crate) fn read_pixels(
         &mut self,
         renderer: &mut Renderer,
         id: OutputId,
-        region: Rectangle<i32, Physical>,
+        part: PixelRect,
     ) -> Result<Vec<u8>, Error> {
         let frame = self
             .frame
             .ok_or_else(|| Error::Renderer(format!("output {} holds no frame to read", id.0)))?;
-        let side = |value: i32| {
-            u32::try_from(value).map_err(|_| {
-                Error::Renderer(format!("{region:?} is not a region of output {}", id.0))
-            })
-        };
-        let part = PixelRect {
-            x: side(region.loc.x)?,
-            y: side(region.loc.y)?,
-            width: side(region.size.w)?,
-            height: side(region.size.h)?,
-        };
         let mut pixels = renderer
             .read(&mut self.canvas, &frame, part)
             .map_err(|e| Error::Renderer(format!("cannot read output {}: {e}", id.0)))?;

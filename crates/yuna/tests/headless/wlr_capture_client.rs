@@ -8,6 +8,7 @@
 use std::fs::File;
 use std::os::fd::AsFd;
 use std::os::unix::fs::FileExt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use rustix::fs::{MemfdFlags, memfd_create};
@@ -28,6 +29,8 @@ pub use wl_shm::Format;
 pub struct WlrFrameEvents {
     /// Its `buffer` event: format, width, height, stride.
     pub buffer: Option<(WEnum<Format>, u32, u32, u32)>,
+    /// Its `linux_dmabuf` event: format, width, height.
+    pub dmabuf: Option<(u32, u32, u32)>,
     pub buffer_done: bool,
     pub flags: Option<u32>,
     pub damage: Vec<(u32, u32, u32, u32)>,
@@ -45,8 +48,12 @@ impl WlrFrameEvents {
 struct WlrFrame {
     frame: zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1,
     file: Option<(File, u32)>,
+    buffer: Option<wl_buffer::WlBuffer>,
     events: WlrFrameEvents,
 }
+
+/// The number of the next buffer's memory.
+static NEXT_MEMORY: AtomicUsize = AtomicUsize::new(0);
 
 /// A test client that captures outputs through wlr-screencopy.
 pub struct WlrCaptureClient {
@@ -130,24 +137,28 @@ impl WlrCaptureClient {
         self.state.frames.push(WlrFrame {
             frame,
             file: None,
+            buffer: None,
             events: WlrFrameEvents::default(),
         });
         index
     }
 
     /// Copies frame `index` into a new buffer of `format`, `width` × `height` at 4 bytes a
-    /// pixel, with or without waiting for damage.
+    /// pixel, with or without waiting for damage. Returns the name of the buffer's memory, no other
+    /// buffer's.
     pub fn copy(
         &mut self,
         index: usize,
         format: Format,
         (width, height): (u32, u32),
         with_damage: bool,
-    ) {
+    ) -> String {
         let qh = self.queue.handle();
         let stride = width * 4;
         let size = stride * height;
-        let fd = memfd_create("yuna-test-wlr-capture", MemfdFlags::CLOEXEC).expect("a memfd");
+        let number = NEXT_MEMORY.fetch_add(1, Ordering::Relaxed);
+        let name = format!("yuna-test-wlr-capture-{number}.");
+        let fd = memfd_create(name.as_str(), MemfdFlags::CLOEXEC).expect("a memfd");
         let file = File::from(fd);
         file.set_len(u64::from(size.max(1)))
             .expect("the memfd takes its size");
@@ -163,13 +174,32 @@ impl WlrCaptureClient {
             (),
         );
         pool.destroy();
+        self.copy_into(index, &buffer, (file, stride), with_damage);
+        name
+    }
+
+    /// Copies frame `index` into `buffer`, whose memory is `file`, its rows `stride` bytes apart.
+    pub fn copy_into(
+        &mut self,
+        index: usize,
+        buffer: &wl_buffer::WlBuffer,
+        (file, stride): (File, u32),
+        with_damage: bool,
+    ) {
         let frame = &mut self.state.frames[index];
         if with_damage {
-            frame.frame.copy_with_damage(&buffer);
+            frame.frame.copy_with_damage(buffer);
         } else {
-            frame.frame.copy(&buffer);
+            frame.frame.copy(buffer);
         }
         frame.file = Some((file, stride));
+        frame.buffer = Some(buffer.clone());
+    }
+
+    /// Destroys the buffer of frame `index`, which the client needs no more.
+    pub fn destroy_buffer(&mut self, index: usize) {
+        let buffer = self.state.frames[index].buffer.take();
+        buffer.expect("a frame copied").destroy();
     }
 
     pub fn events(&self, index: usize) -> &WlrFrameEvents {
@@ -258,6 +288,11 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, usize> for WlrCap
                 height,
                 stride,
             } => events.buffer = Some((format, width, height, stride)),
+            zwlr_screencopy_frame_v1::Event::LinuxDmabuf {
+                format,
+                width,
+                height,
+            } => events.dmabuf = Some((format, width, height)),
             zwlr_screencopy_frame_v1::Event::BufferDone => events.buffer_done = true,
             zwlr_screencopy_frame_v1::Event::Flags { flags } => {
                 events.flags = Some(match flags {

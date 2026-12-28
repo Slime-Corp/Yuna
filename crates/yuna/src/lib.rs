@@ -29,6 +29,8 @@
 mod activation;
 mod canary;
 mod capture;
+mod capture_task;
+mod captures_out;
 mod changes;
 mod clock;
 pub mod colour;

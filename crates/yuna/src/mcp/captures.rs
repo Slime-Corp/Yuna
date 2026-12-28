@@ -78,6 +78,26 @@ pub(super) struct CaptureWait {
     pub(super) stage: CaptureStage,
 }
 
+/// What an encoder gives back.
+#[derive(Debug)]
+pub(super) struct EncodedCapture {
+    /// Its capture's.
+    key: u64,
+    image: Result<Encoded, String>,
+    /// The pixels it was made from, whose memory the next capture takes.
+    frame: CapturedFrame,
+}
+
+/// Why an image of `width` × `height` pixels is refused; none within [`MAX_IMAGE_SIDE`].
+fn too_large((width, height): (u32, u32)) -> Option<String> {
+    (width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE).then(|| {
+        format!(
+            "the capture's image is {width} × {height} pixels, over the {MAX_IMAGE_SIDE} an image \
+             may have on a side: give max_size, or a region"
+        )
+    })
+}
+
 /// What a capture's image shows, and its size.
 #[derive(Debug, Clone, Copy)]
 struct Picture {
@@ -216,9 +236,14 @@ impl Server {
         picture: Picture,
         wait: Duration,
     ) -> Result<CaptureStage, String> {
+        let Picture { target, size, most } = picture;
+        let image = self.compositor.image_size(seat, target, size, most);
+        if let Some(refusal) = image.and_then(too_large) {
+            return Err(refusal);
+        }
         let ticket = self
             .compositor
-            .capture(seat, picture.target, picture.size, picture.most)
+            .capture(seat, target, size, most)
             .map_err(|error| error.to_string())?;
         match self.arm_wait_timer(key, wait, Source::CaptureTimeout) {
             Ok(timer) => Ok(CaptureStage::Copying { ticket, timer }),
@@ -320,6 +345,10 @@ impl Server {
             let Some(index) = self.captures.iter().position(|capture| {
                 matches!(capture.stage, CaptureStage::Copying { ticket: asked, .. } if asked == ticket)
             }) else {
+                // Cancelled as it was copied.
+                if let Ok(WatchedFrame { frame, .. }) = copied {
+                    self.compositor.take_back_capture(frame);
+                }
                 continue;
             };
             if let CaptureStage::Copying { timer, .. } = self.captures[index].stage {
@@ -335,15 +364,10 @@ impl Server {
                     continue;
                 }
             };
-            let (width, height) = (frame.mapping.width, frame.mapping.height);
-            if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE {
-                self.answer_capture(
-                    index,
-                    ToolResult::failed(format!(
-                        "the capture's image is {width} × {height} pixels, over the \
-                         {MAX_IMAGE_SIDE} an image may have on a side: give max_size, or a region"
-                    )),
-                );
+            // It may have grown since it was asked.
+            if let Some(refusal) = too_large((frame.mapping.width, frame.mapping.height)) {
+                self.compositor.take_back_capture(frame);
+                self.answer_capture(index, ToolResult::failed(refusal));
                 continue;
             }
             self.captures[index].stage = CaptureStage::Encoding {
@@ -367,21 +391,26 @@ impl Server {
             let began = Instant::now();
             // A panic here is a bug of Yuna's; it fails this capture, not the seat's
             // next ones, which would wait on it for ever.
-            let encoded = std::panic::catch_unwind(|| {
+            // It only reads the frame, which a panic leaves whole.
+            let encoding = std::panic::AssertUnwindSafe(|| {
                 if panic_asked {
                     panic!("a test asks this capture's encoder to panic");
                 }
                 image::encode(&frame)
-            })
-            .unwrap_or_else(|_| Err("the capture's encoder failed".to_owned()));
+            });
+            let image = std::panic::catch_unwind(encoding)
+                .unwrap_or_else(|_| Err("the capture's encoder failed".to_owned()));
             tracing::debug!(
                 width = frame.mapping.width,
                 height = frame.mapping.height,
                 took_us = began.elapsed().as_micros(),
                 "capture encoded"
             );
-            // A capture cancelled meanwhile, or a server gone, takes nothing.
-            let _ = results.send((key, encoded));
+            if let Err(unsent) = results.send(EncodedCapture { key, image, frame }) {
+                // The server is gone: the memory keeps the device open, and the last to let it go
+                // closes it, which only the loop's thread may do (`render/watch.rs`).
+                std::mem::forget(unsent);
+            }
         });
         match started {
             Ok(encoder) => {
@@ -411,8 +440,9 @@ impl Server {
     }
 
     /// Records the images the encoders finished.
-    pub(super) fn note_encoded(&mut self, encoded: Vec<(u64, Result<Encoded, String>)>) {
-        for (key, result) in encoded {
+    pub(super) fn note_encoded(&mut self, encoded: Vec<EncodedCapture>) {
+        for EncodedCapture { key, image, frame } in encoded {
+            self.compositor.take_back_capture(frame);
             self.encoders_running = self.encoders_running.saturating_sub(1);
             // One cancelled takes nothing.
             let Some(index) = self.captures.iter().position(|capture| capture.key == key) else {
@@ -423,7 +453,7 @@ impl Server {
                 CaptureStage::Encoding { copied, changes } => CaptureStage::Encoded {
                     copied,
                     changes,
-                    result,
+                    result: image,
                     woken: false,
                 },
                 stage => stage,

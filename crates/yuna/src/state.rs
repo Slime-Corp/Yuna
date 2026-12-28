@@ -46,7 +46,8 @@ use yuna_motion::{Change, Motion, Settings};
 use yuna_render::Renderer;
 use yuna_types::{OutputId, SeatId, WindowId};
 
-use crate::capture::{CaptureTicket, FailedCopies, PendingCapture, WatchedFrame};
+use crate::capture::{CaptureTicket, PendingCapture, WatchedFrame};
+use crate::captures_out::CapturesOut;
 use crate::clock::{Clock, ClockMode};
 use crate::compositor::Counters;
 use crate::output::{OutputMode, VirtualOutput};
@@ -185,10 +186,12 @@ pub(crate) struct State {
     pub text_fields: crate::text_input::TextFields,
     /// The virtual keyboard and pointer of agents' seats (`virtual_input.rs`).
     pub(crate) virtual_input: crate::virtual_input::VirtualInputState,
-    /// The captures waiting for their output's refresh (`capture.rs`).
+    /// The captures waiting for their memory, or their output's refresh (`capture.rs`).
     pub pending_captures: Vec<PendingCapture>,
-    /// The outputs whose clients' captures fail to be read, for what is logged of them.
-    pub failed_client_copies: FailedCopies,
+    /// Those the GPU copies (`captures_out.rs`).
+    pub captures_out: CapturesOut,
+    /// What each manager of `wlr-screencopy` last copied (`wlr_screencopy.rs`).
+    pub wlr_copies: crate::wlr_screencopy::WlrCopies,
     /// The agents' captures copied or failed, until the compositor's user takes them.
     pub captured: Vec<(CaptureTicket, Result<WatchedFrame, String>)>,
     /// Who watches what is drawn again (`changes.rs`).
@@ -261,6 +264,7 @@ impl State {
         let dh = &display_handle;
         let renderer = Box::new(crate::render::vulkan::open(device)?);
         let max_output_side = renderer.longest_side();
+        let captures_out = CapturesOut::new(&renderer);
         let mut layout = Layout::new(yuna_layout::Options::default())
             .map_err(|e| Error::Layout(refusal(e).to_string()))?;
         layout
@@ -348,7 +352,8 @@ impl State {
             },
             virtual_input: crate::virtual_input::VirtualInputState::new(dh, served),
             pending_captures: Vec::new(),
-            failed_client_copies: FailedCopies::default(),
+            captures_out,
+            wlr_copies: crate::wlr_screencopy::WlrCopies::default(),
             captured: Vec::new(),
             watches: crate::changes::Watches::default(),
             next_capture_ticket: 1,

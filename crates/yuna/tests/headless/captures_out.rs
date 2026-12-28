@@ -1,0 +1,648 @@
+//! What happens while a capture is copied, off the loop (`src/captures_out.rs`): the output is drawn
+//! again, its size changes, it goes, or whoever asked stops waiting. The copies are held where the
+//! moment matters ([`Compositor::hold_captures`]).
+//!
+//! The compositor is `screencopy.rs`'s: one output of 640 × 360 pixels at 60 Hz and scale 1, a window
+//! in its first column, 296 wide at (16, 16).
+
+use std::fs::File;
+use std::os::fd::AsFd;
+use std::time::{Duration, Instant};
+
+use rustix::fs::{SealFlags, fcntl_add_seals};
+use wayland_client::protocol::wl_buffer::WlBuffer;
+
+use yuna::{
+    AGENT_SEAT, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, ClockMode, Compositor,
+    Config, MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode,
+};
+use yuna_types::{OutputId, PixelRect, WindowId};
+
+use crate::capture_client::{CaptureClient, FailureReason, Format};
+use crate::client::Client;
+use crate::client::memory_file_sealed_with;
+use crate::dmabuf::LINEAR;
+use crate::wlr_capture_client::WlrCaptureClient;
+use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
+
+const PATIENCE: Duration = Duration::from_secs(60);
+const WHOLE: (u32, u32) = (640, 360);
+/// XRGB8888's fourcc.
+const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
+/// Colours as a buffer holds them: B, G, R, and an opaque alpha.
+const RED_IN_MEMORY: [u8; 4] = [0, 0, 255, 255];
+const BLUE_IN_MEMORY: [u8; 4] = [255, 0, 0, 255];
+/// The window, in its output's pixels.
+const WINDOW: (u32, u32, u32, u32) = (16, 16, 296, 328);
+
+/// An agent's seat of one small output, whose window is red.
+struct Story {
+    compositor: Compositor,
+    output: OutputId,
+    client: Client,
+}
+
+impl Story {
+    fn new(clock: ClockMode) -> Story {
+        let mut compositor = Compositor::new(Config {
+            clock,
+            ..crate::of_an_agents_seat()
+        })
+        .expect("the compositor starts");
+        let output = compositor
+            .add_output(AGENT_SEAT, small_output())
+            .expect("the seat's output");
+        let mut client = Client::connect_to(&mut compositor, AGENT_SEAT);
+        let window = client.open_window(&mut compositor);
+        client.ack(window);
+        let mut story = Story {
+            compositor,
+            output,
+            client,
+        };
+        story.paint(RED);
+        story
+    }
+
+    /// Draws the window filled with `colour`.
+    fn paint(&mut self, colour: u32) {
+        self.client.attach(0, 296, 328, colour);
+        self.client.commit(0);
+        self.settle();
+    }
+
+    /// Runs until nothing is asked, drawn nor due, the copies held apart.
+    fn settle(&mut self) {
+        let until = Instant::now() + PATIENCE;
+        self.client.roundtrip(&mut self.compositor);
+        loop {
+            if self.compositor.clock_mode() == ClockMode::Manual {
+                run_armed_deadlines(&mut self.compositor);
+            }
+            self.compositor
+                .dispatch(Some(Duration::from_millis(1)))
+                .expect("the compositor dispatches");
+            if !self.compositor.is_drawing() && self.compositor.next_deadline().is_none() {
+                break;
+            }
+            assert!(Instant::now() < until, "it never rests");
+        }
+        self.client.roundtrip(&mut self.compositor);
+    }
+
+    /// Asks an agent's capture of the whole output.
+    fn capture(&mut self) -> Result<CaptureTicket, yuna::Error> {
+        let target = CaptureTarget::Output {
+            output: Some(self.output),
+            region: None,
+        };
+        self.compositor
+            .capture(AGENT_SEAT, target, CaptureSize::Physical, None)
+    }
+
+    /// The one capture answered, waited for.
+    fn captured(&mut self) -> Result<CapturedFrame, String> {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let mut captured = self.compositor.take_captures();
+            if let Some((_, capture)) = captured.pop() {
+                assert!(captured.is_empty(), "one alone");
+                return capture;
+            }
+            assert!(Instant::now() < until, "no capture is answered");
+            self.compositor
+                .dispatch(Some(Duration::from_millis(1)))
+                .expect("the compositor dispatches");
+        }
+    }
+
+    fn name(&self) -> String {
+        format!("HEADLESS-{}", self.output.0)
+    }
+
+    fn wlr(&mut self) -> WlrCaptureClient {
+        WlrCaptureClient::connect(&mut self.compositor, AGENT_SEAT)
+    }
+
+    fn ext(&mut self) -> CaptureClient {
+        CaptureClient::connect(&mut self.compositor, AGENT_SEAT)
+    }
+
+    /// `capture`'s requests read, and what they ask done.
+    fn serve_wlr(&mut self, capture: &mut WlrCaptureClient) {
+        capture.roundtrip(&mut self.compositor);
+        self.settle();
+        capture.roundtrip(&mut self.compositor);
+    }
+
+    fn serve_ext(&mut self, capture: &mut CaptureClient) {
+        capture.roundtrip(&mut self.compositor);
+        self.settle();
+        capture.roundtrip(&mut self.compositor);
+    }
+
+    /// Nothing of a capture is left, and Yuna rests.
+    fn assert_over(&mut self) {
+        assert_eq!(self.compositor.pending_captures(), 0);
+        assert_eq!(self.compositor.captures_copied(), 0);
+        if self.compositor.clock_mode() == ClockMode::Manual {
+            assert_rests(&mut self.compositor);
+        }
+    }
+}
+
+fn small_output() -> OutputMode {
+    OutputMode::new(WHOLE.0, WHOLE.1, 60.0, 1.0).expect("a mode")
+}
+
+/// The red, green and blue of the pixel at (100, 100) of `capture`'s image, inside the window.
+fn colour_of(capture: &CapturedFrame) -> [u8; 3] {
+    let at = ((100 * capture.mapping.width + 100) * 3) as usize;
+    let image = capture.image();
+    [image[at], image[at + 1], image[at + 2]]
+}
+
+/// Whether Yuna, in this process, still maps the memory named `name`.
+fn is_mapped(name: &str) -> bool {
+    let maps = std::fs::read_to_string("/proc/self/maps").expect("this process's mappings");
+    maps.contains(name)
+}
+
+/// Whether Yuna lets go of the memory named `name`, which it does on a thread of its own.
+fn is_let_go(name: &str) -> bool {
+    let until = Instant::now() + Duration::from_secs(10);
+    while is_mapped(name) {
+        if Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
+/// Captures that are copied hold the picture of their frame, whatever is drawn meanwhile: no frame
+/// waits for them. A client's next one is told what changed since.
+#[test]
+fn an_output_is_drawn_again_while_its_captures_are_copied() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let (mut wlr, mut ext) = (story.wlr(), story.ext());
+    let session = ext.start_session(&name);
+    story.compositor.hold_captures(true);
+    story.capture().expect("a capture is taken");
+    let of_wlr = wlr.frame(&name, None);
+    wlr.copy(of_wlr, Format::Xrgb8888, WHOLE, true);
+    let of_ext = ext.capture(session, Format::Argb8888, WHOLE.0, WHOLE.1);
+    wlr.roundtrip(&mut story.compositor);
+    story.serve_ext(&mut ext);
+    assert_eq!(story.compositor.pending_captures(), 0);
+    assert_eq!(
+        story.compositor.captures_copied(),
+        2,
+        "an agent's, and one for both clients"
+    );
+
+    let drawn = story.compositor.counters().frames_drawn;
+    story.paint(BLUE);
+    assert_eq!(story.compositor.counters().frames_drawn, drawn + 1);
+    assert!(story.compositor.take_captures().is_empty());
+    wlr.roundtrip(&mut story.compositor);
+    ext.roundtrip(&mut story.compositor);
+    assert!(!wlr.events(of_wlr).ready() && !ext.frame(of_ext).ready);
+
+    story.compositor.hold_captures(false);
+    let capture = story.captured().expect("an image");
+    assert_eq!(colour_of(&capture), [255, 0, 0]);
+    wlr.roundtrip(&mut story.compositor);
+    ext.roundtrip(&mut story.compositor);
+    assert!(wlr.events(of_wlr).ready() && ext.frame(of_ext).ready);
+    assert_eq!(wlr.pixel(of_wlr, 100, 100), RED_IN_MEMORY);
+    assert_eq!(ext.pixel(of_ext, 100, 100), RED_IN_MEMORY);
+    ext.destroy_frame(of_ext);
+
+    // What was drawn while they were copied is new to both.
+    let of_wlr = wlr.frame(&name, None);
+    wlr.copy(of_wlr, Format::Xrgb8888, WHOLE, true);
+    let of_ext = ext.capture(session, Format::Argb8888, WHOLE.0, WHOLE.1);
+    story.serve_wlr(&mut wlr);
+    story.serve_ext(&mut ext);
+    assert_eq!(wlr.events(of_wlr).damage, [WINDOW]);
+    let (x, y, width, height) = WINDOW;
+    let window = (x as i32, y as i32, width as i32, height as i32);
+    assert_eq!(ext.frame(of_ext).damage, [window]);
+    assert_eq!(wlr.pixel(of_wlr, 100, 100), BLUE_IN_MEMORY);
+    assert_eq!(ext.pixel(of_ext, 100, 100), BLUE_IN_MEMORY);
+    story.assert_over();
+}
+
+/// A frame destroyed while it is copied: its buffer is its client's again, and nothing is written into
+/// it. So is a frame of a client that leaves.
+#[test]
+fn a_frame_destroyed_while_it_is_copied_writes_nothing() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let (mut wlr, mut ext) = (story.wlr(), story.ext());
+    let session = ext.start_session(&name);
+    story.compositor.hold_captures(true);
+    let of_wlr = wlr.frame(&name, None);
+    let memory = wlr.copy(of_wlr, Format::Xrgb8888, WHOLE, false);
+    let of_ext = ext.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    let mut leaving = story.wlr();
+    let left = leaving.frame(&name, None);
+    leaving.copy(left, Format::Xrgb8888, WHOLE, false);
+    leaving.roundtrip(&mut story.compositor);
+    wlr.roundtrip(&mut story.compositor);
+    story.serve_ext(&mut ext);
+    assert_eq!(story.compositor.captures_copied(), 1, "one for them all");
+
+    wlr.destroy(of_wlr);
+    wlr.destroy_buffer(of_wlr);
+    ext.destroy_frame(of_ext);
+    drop(leaving);
+    wlr.roundtrip(&mut story.compositor);
+    ext.roundtrip(&mut story.compositor);
+    story.compositor.hold_captures(false);
+    story.serve_wlr(&mut wlr);
+    assert_eq!(wlr.pixel(of_wlr, 100, 100), [0; 4]);
+    assert_eq!(ext.pixel(of_ext, 100, 100), [0; 4]);
+    assert!(is_let_go(&memory), "its buffer is let go");
+    story.assert_over();
+}
+
+/// An output removed while its captures are copied: the picture is what was asked, but for a session,
+/// which stops and fails its frame, as the protocol says.
+#[test]
+fn an_output_removed_while_its_captures_are_copied_gives_their_picture() {
+    let mut story = Story::new(ClockMode::Manual);
+    story
+        .compositor
+        .add_output(AGENT_SEAT, small_output())
+        .expect("another output");
+    story.settle();
+    let name = story.name();
+    let (mut wlr, mut ext) = (story.wlr(), story.ext());
+    let session = ext.start_session(&name);
+    story.compositor.hold_captures(true);
+    story.capture().expect("a capture is taken");
+    let of_wlr = wlr.frame(&name, None);
+    wlr.copy(of_wlr, Format::Xrgb8888, WHOLE, false);
+    let of_ext = ext.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    wlr.roundtrip(&mut story.compositor);
+    story.serve_ext(&mut ext);
+
+    story
+        .compositor
+        .remove_output(story.output)
+        .expect("removed");
+    ext.roundtrip(&mut story.compositor);
+    assert!(ext.session(session).stopped);
+    assert_eq!(ext.frame(of_ext).failed, Some(FailureReason::Stopped));
+    story.compositor.hold_captures(false);
+    let capture = story.captured().expect("an image");
+    assert_eq!(colour_of(&capture), [255, 0, 0]);
+    wlr.roundtrip(&mut story.compositor);
+    assert_eq!(wlr.pixel(of_wlr, 100, 100), RED_IN_MEMORY);
+    assert_eq!(ext.pixel(of_ext, 100, 100), [0; 4], "its client's again");
+    ext.roundtrip(&mut story.compositor);
+    assert!(!ext.frame(of_ext).ready);
+    story.settle();
+    story.assert_over();
+}
+
+/// An output given another size while its captures are copied: they end as they were asked, and a
+/// client's next frame, of the new size, is damaged whole.
+#[test]
+fn an_output_resized_while_its_captures_are_copied_gives_their_picture() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    story.compositor.hold_captures(true);
+    story.capture().expect("a capture is taken");
+    let frame = wlr.frame(&name, None);
+    wlr.copy(frame, Format::Xrgb8888, WHOLE, true);
+    story.serve_wlr(&mut wlr);
+    let larger = OutputMode::new(800, 600, 60.0, 1.0).expect("a mode");
+    story
+        .compositor
+        .configure_output(story.output, larger)
+        .expect("the mode is taken");
+    story.settle();
+    story.compositor.hold_captures(false);
+    let capture = story.captured().expect("an image");
+    assert_eq!((capture.mapping.width, capture.mapping.height), WHOLE);
+    assert_eq!(colour_of(&capture), [255, 0, 0]);
+    wlr.roundtrip(&mut story.compositor);
+    assert!(wlr.events(frame).ready());
+    assert_eq!(wlr.pixel(frame, 100, 100), RED_IN_MEMORY);
+
+    let next = wlr.frame(&name, None);
+    wlr.copy(next, Format::Xrgb8888, (800, 600), true);
+    story.serve_wlr(&mut wlr);
+    assert!(wlr.events(next).ready(), "{:?}", wlr.events(next));
+    assert_eq!(wlr.events(next).damage, [(0, 0, 800, 600)]);
+    story.assert_over();
+}
+
+/// Frames destroyed while they are copied still count among their client's, and captures cancelled
+/// among agents', until their copies are over: asking and forgetting is no way past the bounds.
+#[test]
+fn copies_nobody_waits_for_count_until_they_are_over() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let (mut wlr, mut ext) = (story.wlr(), story.ext());
+    let session = ext.start_session(&name);
+    story.compositor.hold_captures(true);
+    for round in 0..=MAX_CAPTURE_SESSIONS_PER_CLIENT {
+        let within = round < MAX_CAPTURE_SESSIONS_PER_CLIENT;
+        let of_wlr = wlr.frame(&name, None);
+        wlr.copy(of_wlr, Format::Xrgb8888, WHOLE, false);
+        let of_ext = ext.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+        story.serve_wlr(&mut wlr);
+        story.serve_ext(&mut ext);
+        assert_eq!(wlr.events(of_wlr).failed, !within, "{round}");
+        let failed = ext.frame(of_ext).failed;
+        assert_eq!(failed, (!within).then_some(FailureReason::Unknown));
+        wlr.destroy(of_wlr);
+        ext.destroy_frame(of_ext);
+        wlr.roundtrip(&mut story.compositor);
+        ext.roundtrip(&mut story.compositor);
+        // Agents' are bounded at as many.
+        match story.capture() {
+            Ok(ticket) => {
+                assert!(within, "{round}");
+                story.compositor.cancel_capture(ticket);
+            }
+            Err(refused) => assert!(!within, "{round}: {refused}"),
+        }
+    }
+    story.compositor.hold_captures(false);
+    story.settle();
+    story.compositor.take_captures();
+    let of_wlr = wlr.frame(&name, None);
+    wlr.copy(of_wlr, Format::Xrgb8888, WHOLE, false);
+    story.serve_wlr(&mut wlr);
+    assert!(wlr.events(of_wlr).ready());
+    story.capture().expect("a capture is taken again");
+    story.captured().expect("an image");
+    story.assert_over();
+}
+
+/// On the real clock, the captures' task makes their memory, waits for the GPU and writes: every kind
+/// is right.
+#[test]
+fn captures_are_right_on_the_real_clock() {
+    let mut story = Story::new(ClockMode::Real);
+    let name = story.name();
+    let (mut wlr, mut ext) = (story.wlr(), story.ext());
+    let session = ext.start_session(&name);
+    for (colour, memory) in [(BLUE, BLUE_IN_MEMORY), (RED, RED_IN_MEMORY)] {
+        story.paint(colour);
+        let [blue, green, red, _] = memory;
+        for target in [
+            CaptureTarget::Window(WindowId(1)),
+            CaptureTarget::Output {
+                output: None,
+                region: None,
+            },
+        ] {
+            story
+                .compositor
+                .capture(AGENT_SEAT, target, CaptureSize::Logical, None)
+                .expect("a capture is taken");
+            let capture = story.captured().expect("an image");
+            assert_eq!(colour_of(&capture), [red, green, blue], "{target:?}");
+        }
+        let of_wlr = wlr.frame(&name, Some((90, 90, 20, 20)));
+        wlr.copy(of_wlr, Format::Xrgb8888, (20, 20), true);
+        let of_ext = ext.capture(session, Format::Argb8888, WHOLE.0, WHOLE.1);
+        let until = Instant::now() + PATIENCE;
+        while !wlr.events(of_wlr).ready() || !ext.frame(of_ext).ready {
+            assert!(Instant::now() < until, "{:?}", wlr.events(of_wlr));
+            wlr.roundtrip(&mut story.compositor);
+            ext.roundtrip(&mut story.compositor);
+        }
+        assert_eq!(wlr.pixel(of_wlr, 10, 10), memory);
+        assert_eq!(ext.pixel(of_ext, 100, 100), memory);
+        ext.destroy_frame(of_ext);
+    }
+    story.settle();
+    story.assert_over();
+}
+
+/// On the real clock, a capture cancelled, or whose output goes, while its memory is being made leaves
+/// nothing behind; the second fails once.
+#[test]
+fn a_capture_dropped_while_its_memory_is_made_leaves_nothing() {
+    let mut story = Story::new(ClockMode::Real);
+    let spare = story
+        .compositor
+        .add_output(AGENT_SEAT, small_output())
+        .expect("another output");
+    story.settle();
+    let ticket = story.capture().expect("a capture is taken");
+    assert_eq!(story.compositor.pending_captures(), 1, "its memory is made");
+    story.compositor.cancel_capture(ticket);
+    assert_eq!(story.compositor.pending_captures(), 1, "it still counts");
+    let target = CaptureTarget::Output {
+        output: Some(spare),
+        region: None,
+    };
+    let of_spare = story
+        .compositor
+        .capture(AGENT_SEAT, target, CaptureSize::Logical, None)
+        .expect("a capture is taken");
+    story.compositor.remove_output(spare).expect("removed");
+    let captured = story.compositor.take_captures();
+    let [(failed, Err(why))] = captured.as_slice() else {
+        panic!("one capture failed: {captured:?}");
+    };
+    assert_eq!(*failed, of_spare);
+    assert!(why.contains("removed"), "{why}");
+
+    let mut wlr = story.wlr();
+    let frame = wlr.frame(&story.name(), None);
+    wlr.copy(frame, Format::Xrgb8888, WHOLE, false);
+    wlr.destroy(frame);
+    wlr.roundtrip(&mut story.compositor);
+    let until = Instant::now() + PATIENCE;
+    while story.compositor.pending_captures() > 0 {
+        assert!(Instant::now() < until, "a capture is left");
+        story.settle();
+    }
+    assert!(story.compositor.take_captures().is_empty());
+    assert_eq!(wlr.pixel(frame, 100, 100), [0; 4]);
+    story.assert_over();
+}
+
+/// A copy of a region with damage waits for the output's next frame that draws something, wherever it
+/// draws, and is told what changed in that region alone: uwui's tools ask one pixel to know that a
+/// frame came.
+#[test]
+fn a_region_is_told_its_own_damage() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    let regions = [(100, 100, 20, 10), (306, 100, 20, 10), (400, 100, 20, 10)];
+    let copies = |wlr: &mut WlrCaptureClient, story: &mut Story| {
+        let frames = regions.map(|region| {
+            let frame = wlr.frame(&name, Some(region));
+            wlr.copy(frame, Format::Xrgb8888, (20, 10), true);
+            frame
+        });
+        story.serve_wlr(wlr);
+        frames
+    };
+    for frame in copies(&mut wlr, &mut story) {
+        assert_eq!(wlr.events(frame).damage, [(0, 0, 20, 10)], "a first copy");
+    }
+    let frames = copies(&mut wlr, &mut story);
+    assert!(frames.iter().all(|&frame| !wlr.events(frame).ready()));
+
+    story.paint(BLUE);
+    wlr.roundtrip(&mut story.compositor);
+    let [inside, across, outside] = frames.map(|frame| wlr.events(frame).clone());
+    assert_eq!(inside.damage, [(0, 0, 20, 10)]);
+    assert_eq!(across.damage, [(0, 0, 6, 10)]);
+    assert_eq!(outside.damage, []);
+    assert!(inside.ready() && across.ready() && outside.ready());
+    assert_eq!(wlr.pixel(frames[0], 5, 5), BLUE_IN_MEMORY);
+    story.assert_over();
+}
+
+/// A frame Yuna refuses gives its buffer back: once its client destroys it, Yuna keeps none of its
+/// memory.
+#[test]
+fn a_frame_refused_gives_its_buffer_back() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    let first = wlr.frame(&name, None);
+    wlr.copy(first, Format::Xrgb8888, WHOLE, true);
+    story.serve_wlr(&mut wlr);
+    let frames: Vec<(usize, String)> = (0..=MAX_CAPTURE_SESSIONS_PER_CLIENT)
+        .map(|_| {
+            let frame = wlr.frame(&name, None);
+            (frame, wlr.copy(frame, Format::Xrgb8888, WHOLE, true))
+        })
+        .collect();
+    story.serve_wlr(&mut wlr);
+    let (refused, memory) = &frames[MAX_CAPTURE_SESSIONS_PER_CLIENT];
+    assert!(wlr.events(*refused).failed, "past the bound");
+    assert!(is_mapped(memory));
+    wlr.destroy_buffer(*refused);
+    wlr.roundtrip(&mut story.compositor);
+    assert!(is_let_go(memory));
+
+    // The others fail with their output's frames, which change size.
+    let larger = OutputMode::new(800, 600, 60.0, 1.0).expect("a mode");
+    story
+        .compositor
+        .configure_output(story.output, larger)
+        .expect("the mode is taken");
+    wlr.roundtrip(&mut story.compositor);
+    for (frame, memory) in &frames[..MAX_CAPTURE_SESSIONS_PER_CLIENT] {
+        assert!(wlr.events(*frame).failed);
+        wlr.destroy_buffer(*frame);
+        wlr.roundtrip(&mut story.compositor);
+        assert!(is_let_go(memory));
+    }
+    story.settle();
+    story.assert_over();
+}
+
+/// A buffer of `size` in `file`, sealed against shrinking, as a dmabuf of `format`.
+fn shared(
+    client: &mut WlrCaptureClient,
+    file: &File,
+    (width, height): (u32, u32),
+    format: u32,
+) -> WlBuffer {
+    let params = client.client.create_dmabuf_params();
+    params.add(
+        file.as_fd(),
+        0,
+        0,
+        width * 4,
+        (LINEAR >> 32) as u32,
+        LINEAR as u32,
+    );
+    let size = (width as i32, height as i32);
+    client
+        .client
+        .create_dmabuf_buffer_at_once(&params, size, format)
+}
+
+/// A frame copied into a dmabuf, where Yuna's renderer copies into one: named after its size, written
+/// by the renderer alone, with the same damage. One of another size or format is a protocol error; one
+/// its client sealed against writing fails its frame, and Yuna lets it go.
+#[test]
+fn a_frame_is_copied_into_a_dmabuf() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    let first = wlr.frame(&name, None);
+    wlr.roundtrip(&mut story.compositor);
+    let Some(told) = wlr.events(first).dmabuf else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI lets lavapipe import dmabufs, through /dev/udmabuf (ci.yml)"
+        );
+        eprintln!("the renderer copies into no dmabuf: clients use wl_shm");
+        return;
+    };
+    assert_eq!(told, (XRGB8888, WHOLE.0, WHOLE.1));
+    let blank = vec![0; (WHOLE.0 * WHOLE.1) as usize];
+    let memory = || memory_file_sealed_with(&blank, SealFlags::SHRINK);
+    let copy = |wlr: &mut WlrCaptureClient, frame: usize, file: &File| {
+        let buffer = shared(wlr, file, WHOLE, XRGB8888);
+        let file = file.try_clone().expect("the descriptor copies");
+        wlr.copy_into(frame, &buffer, (file, WHOLE.0 * 4), true);
+    };
+    copy(&mut wlr, first, &memory());
+    story.serve_wlr(&mut wlr);
+    assert!(wlr.events(first).ready(), "{:?}", wlr.events(first));
+    assert_eq!(wlr.events(first).damage, [(0, 0, 640, 360)]);
+    assert_eq!(wlr.pixel(first, 100, 100)[..3], RED_IN_MEMORY[..3]);
+    let corner = story
+        .compositor
+        .read_pixels(story.output, PixelRect::pixel(639, 359))
+        .expect("drawn");
+    let [blue, green, red, _] = wlr.pixel(first, 639, 359);
+    assert_eq!([red, green, blue], corner[..3]);
+
+    let next = wlr.frame(&name, None);
+    copy(&mut wlr, next, &memory());
+    story.serve_wlr(&mut wlr);
+    assert!(!wlr.events(next).ready(), "nothing is new");
+    story.paint(BLUE);
+    wlr.roundtrip(&mut story.compositor);
+    assert_eq!(wlr.events(next).damage, [WINDOW]);
+    assert_eq!(wlr.pixel(next, 100, 100)[..3], BLUE_IN_MEMORY[..3]);
+
+    // Sealed once Yuna took it: the renderer can write it no more.
+    let sealed = wlr.frame(&name, None);
+    let file = memory();
+    let buffer = shared(&mut wlr, &file, WHOLE, XRGB8888);
+    wlr.roundtrip(&mut story.compositor);
+    fcntl_add_seals(&file, SealFlags::FUTURE_WRITE).expect("the memfd takes a seal");
+    let same = file.try_clone().expect("the descriptor copies");
+    wlr.copy_into(sealed, &buffer, (same, WHOLE.0 * 4), false);
+    wlr.roundtrip(&mut story.compositor);
+    assert!(wlr.events(sealed).failed);
+    story.assert_over();
+
+    for (size, format) in [
+        ((320, 360), XRGB8888),
+        (WHOLE, u32::from_le_bytes(*b"AR24")),
+    ] {
+        let mut wrong = story.wlr();
+        let frame = wrong.frame(&name, None);
+        let file = memory();
+        let buffer = shared(&mut wrong, &file, size, format);
+        wrong.copy_into(frame, &buffer, (file, size.0 * 4), false);
+        let ended = wrong.client.try_roundtrip(&mut story.compositor);
+        assert!(ended.is_err(), "{size:?} of {format:#x}");
+    }
+    story.settle();
+    story.assert_over();
+}

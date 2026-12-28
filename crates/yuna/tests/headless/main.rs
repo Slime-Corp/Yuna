@@ -21,6 +21,7 @@ mod activation;
 mod capture_client;
 mod captures;
 mod captures_held;
+mod captures_out;
 mod client;
 mod client_bound;
 mod colour;

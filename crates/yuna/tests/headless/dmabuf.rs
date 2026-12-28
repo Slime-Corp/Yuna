@@ -32,7 +32,7 @@ use crate::{
 /// DRM_FORMAT_ARGB8888, `AR24`.
 const ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 /// DRM_FORMAT_MOD_LINEAR.
-const LINEAR: u64 = 0;
+pub(crate) const LINEAR: u64 = 0;
 /// The `dev_t` that names no device, which the software device's feedback names.
 const NO_DEVICE: u64 = 0;
 /// `zwp_linux_dmabuf_feedback_v1.tranche_flags.sampling`, from version 6.

@@ -125,11 +125,10 @@ use crate::tasks::{Task, TaskThread};
 use crate::{Error, ServedSeat};
 use accessibility::Accessibility;
 use asker::Asker;
-use captures::{CaptureWait, RecentCapture};
+use captures::{CaptureWait, EncodedCapture, RecentCapture};
 use client::Client;
 use clipboard::ClipboardRead;
 use events::EventLog;
-use image::Encoded;
 use input::HeldRelease;
 use programs::Programs;
 use protocol::{Call, ClientLog, Message, Revision, RpcError, Session};
@@ -235,7 +234,7 @@ struct Events {
     /// The seat closings whose stage is up, by key.
     closings_due: Vec<u64>,
     /// The captures' images encoded, by key.
-    encoded: Vec<(u64, Result<Encoded, String>)>,
+    encoded: Vec<EncodedCapture>,
 }
 
 /// [`Events`], as the server and its sources share them.
@@ -274,7 +273,7 @@ pub struct Server {
     clipboard_reads: Vec<ClipboardRead>,
     /// Where the encoders send the captures' images, by key: bounded by [`MAX_ENCODERS`], since
     /// each encoder sends one and no more run.
-    encoder_results: SyncSender<(u64, Result<Encoded, String>)>,
+    encoder_results: SyncSender<EncodedCapture>,
     /// Each seat's last captures, newest last, which `pointer` takes.
     recent_captures: HashMap<SeatId, VecDeque<RecentCapture>>,
     /// The next capture's id: ids increase and are never reused.

@@ -301,6 +301,9 @@ pub(crate) struct VirtualOutput {
     pub content_misses: u32,
     /// Its frames that failed to draw, so that a renderer that keeps failing logs a few lines.
     pub failed_drawings: FailedDrawings,
+    /// The same of its captures' copies, whose run never ends: one part may fail while another is
+    /// copied, and clients choose the parts.
+    pub failed_copies: FailedDrawings,
     /// The latest refresh a refresh of it aimed at or was presented at; refresh 0, its
     /// creation, at first.
     pub last_refresh: RefreshAt,
@@ -460,6 +463,7 @@ impl State {
             armed_for_content: false,
             content_misses: 0,
             failed_drawings: FailedDrawings::default(),
+            failed_copies: FailedDrawings::default(),
             last_refresh: creation,
             held_feedback: Vec::new(),
             drawings: Drawings::default(),

@@ -238,12 +238,6 @@ read again.
 - On the manual clock, removed outputs' globals wait until the clock is
   stepped 10 s. Kept: only a test that makes and removes many and never steps the clock keeps
   them all, disabled.
-- A client's capture whose read fails warns at the first refresh of its output's run of
-  failures, then logs at the debug level until a refresh reads every client's capture of that
-  output (`FailedCopies`, `capture.rs`): runs are kept by output, not by capture session, so a
-  failing region read beside the whole output read alone at other refreshes begins a run, and a
-  warning, each time. No test makes a read fail. Stage 2a, M2.10 (captures and the GPU's loss),
-  loses the GPU on demand (ADR-0082 item 22).
 - After `outputs configure` shrinks an output, the pointer keeps its logical place, as after an
   output's removal: it may sit on no output until it moves
   ([ADR-0090](adr/0090-an-outputs-mode-and-scale-changed-whole-through-mcp.md)). Taken up with
@@ -347,29 +341,10 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 
 ## Captures
 
-- `wlr-screencopy` frames are `wl_shm` alone, their damage the whole frame: a tool that asks a
-  dmabuf, or reads the damage to copy less, gets none
-  ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)). Paid at Stage 2a, M2.10
-  (captures and the GPU's loss), which rewrites the protocol.
 - Smithay `8fd9fe0` ignores what `ext-image-copy-capture-v1` calls protocol errors: a buffer
   attached or damaged after `capture`, a damage of no area, a second `capture`; a `capture`
   without a buffer fails the frame rather than end the client with `no_buffer`. Fixing it needs
   a patch to Smithay.
-- Smithay `8fd9fe0`'s `Frame::success` sends no damage for `None`, which its documentation calls
-  full damage: Yuna gives the whole buffer as damage on every frame. No frame tells less, so a
-  recorder copies every pixel each time.
-- A capture's copy holds the main thread while the renderer reads its pixels back, at the
-  refresh: 4 ms at 4K on the GPU, up to 39 ms; 47 ms on llvmpipe. An agent that captures without
-  pause costs its output 6 % of its frames on the GPU, 37 % on llvmpipe at 4K
-  ([measurements](measurements.md)): the full rate of an agent's output is missed meanwhile, and
-  on the desktop a capture would cost a game frames. A readback into a buffer the GPU fills
-  while the loop goes on, read at a later refresh, would free it. Paid at Stage 2a, M2.10 (captures
-  and the GPU's loss), by Yuna's Vulkan renderer, whose acceptance includes it (ROADMAP), the owner chose on
-  2026-11-18; the same measure compares the two. A client's frame copies the whole output once a
-  refresh for all the sessions that wait on it, 16 at most.
-- An agent's capture is refused past 8,000 pixels a side once its pixels are read, not when it
-  is asked: one readback wasted, one capture of a seat at a time. Paid at Stage 2a, M2.10, with the
-  readback off the loop.
 - On a manual clock, a capture copied has no time limit until the clock reaches its frame's
   boundary. Kept: the agent advances it.
 - An agent's capture of a 4K output takes 68 to 79 ms to encode in a release build, on its own
@@ -1433,8 +1408,6 @@ and Yuna drawing with it
   a program saturates the GPU; 7 to 14 ms once a Yuna, while RADV opens its shaders' cache on the disk.
   The owner accepted them on 2026-12-25, over giving the work from another thread now. Looked at
   again at Stage 2b, on a real screen ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
-- The loop still waits for the copy of a capture, and the GPU makes it after every frame
-  given before, another output's included. Paid at M2.10 (captures), which reads back off the loop.
 - A client that commits a buffer again while a frame that shows it is in flight, another
   shown between the two, is told it may draw in it when that frame ends, though its surface shows it:
   Smithay tells so for each commit. No program known does. Paid at M2.16, which owns the buffers.

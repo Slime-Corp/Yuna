@@ -78,7 +78,7 @@ each its owner, inbox, stop and failure): the *state thread* runs the event loop
 `State` holds, and in a seat's Yuna of `yuna mcp` the server, and never waits on a client, a pipe or
 an X server; each running Xwayland's X11 window manager waits on X11 on a thread of its own; in a
 seat's Yuna, encoder threads make the captures' PNGs, four at most, or the cores less one if fewer;
-with Vulkan, one thread waits for the frames the GPU draws. `yuna mcp`'s front is one thread, and one
+one thread waits for the frames the GPU draws, and one finishes captures. `yuna mcp`'s front is one thread, and one
 more while it sweeps old folders. Every thread
 starts through `tasks::spawn`, which names it `yuna-…`
 ([ADR-0152](adr/0152-the-table-of-tasks-one-spawner-the-x11-manager-inline-at-m2-17.md)).
@@ -276,6 +276,7 @@ wires the crate behind a switch.
 | [`selection/`](../crates/yuna/src/selection/mod.rs) | the clipboard, the primary selection, data control and a drag's data; the selections Yuna holds itself |
 | [`flights.rs`](../crates/yuna/src/flights.rs), [`render/watch.rs`](../crates/yuna/src/render/watch.rs) | a frame from its drawing to its end, with Vulkan while the GPU draws it; the task that waits for the GPU |
 | [`capture.rs`](../crates/yuna/src/capture.rs) | captures: which frame, which pixels, the image's mapping |
+| [`captures_out.rs`](../crates/yuna/src/captures_out.rs), [`capture_task.rs`](../crates/yuna/src/capture_task.rs) | captures from their frame's end to their answer: the copies given to the GPU; the task that finishes them |
 | [`screencopy.rs`](../crates/yuna/src/screencopy.rs) | `ext-image-copy-capture-v1`, on captures |
 | [`wlr_screencopy.rs`](../crates/yuna/src/wlr_screencopy.rs) | `wlr-screencopy-unstable-v1`, on captures |
 | [`colour/`](../crates/yuna/src/colour/mod.rs) | `color-management-v1`: what outputs announce and surfaces declare |
@@ -449,14 +450,13 @@ what its refresh found. The task `yuna-gpu` ([`render/watch.rs`](../crates/yuna/
 waits for it and wakes the loop, which ends it: it learns when the drawing ended, from the GPU, or on
 the processor from that task
 ([ADR-0237](adr/0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md)), takes the
-list back, records the frame, copies its captures, holds its feedback until its boundary, and arms the
-refresh asked meanwhile. On the manual clock, the loop waits for the frame in the call that drew it.
+list back, records the frame, gives the GPU its captures' copies ([below](#captures)), holds its
+feedback until its boundary, and arms the refresh asked meanwhile. On the manual clock, the loop waits for the frame in the call that drew it.
 
 A frame that lacked a client's pixels has the next one drawn whole. One not done after 5 seconds
 on a GPU, 60 on the processor (`frame_bound`), is *overdue*: its refresh has failed, the next ones
-arrange and call back but draw nothing, and the output is drawn again once it is done. After one that failed, the image holds none until
-the next change or an agent's capture. Captures
-read the image back (`Target::read_pixels`).
+arrange and call back but draw nothing, and the output is drawn again once it is done. After one that
+failed, the image holds none until the next change or an agent's capture.
 
 No test draws on a GPU: `scripts/compare-devices.py`, which an agent runs when the renderer changes,
 draws the renderer's tests and real programs on one, and compares them with lavapipe's.
@@ -944,20 +944,27 @@ before the request returns.
 A capture copies an output's *newest frame*
 ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)): the frame its armed refresh
 draws, if one is armed, else the frame its buffer holds. Nothing is drawn for a capture.
-[`capture.rs`](../crates/yuna/src/capture.rs) holds the rules; `Target::read_pixels` is the only
-place pixels are read back, on the state thread ([debt](debt.md#captures)).
+[`capture.rs`](../crates/yuna/src/capture.rs) holds what each shows and when it is taken.
+
+No frame waits for one. As the frame it shows ends, before the output is drawn again, the loop gives
+the GPU a copy of its image ([`captures_out.rs`](../crates/yuna/src/captures_out.rs)): into memory,
+or into a client's dmabuf. The task `yuna-copies`
+([`capture_task.rs`](../crates/yuna/src/capture_task.rs)) does the rest: it makes that memory, which the
+system clears first; it waits for the copy, then writes it into the clients' `wl_shm` buffers. The loop
+takes its answer and tells the client. On the manual clock the loop does it all itself, in the call that
+drew the frame.
 
 - **An agent's capture**, MCP's `capture`: the pixels of the whole output, a region in logical
-  units, or the rectangle a window was drawn at, are read on the state thread when their frame is
-  drawn. Its *capture mapping* says where the image lies in the output's logical units. The server
+  units, or the rectangle a window was drawn at. Its *capture mapping* says where the image lies in the output's logical units. The server
   encodes the PNG on its encoder threads, `MAX_ENCODERS` (4) or the cores less one at most
   ([`mcp/captures.rs`](../crates/yuna/src/mcp/captures.rs)), and answers once the clock has
   reached the frame's boundary.
 - **A client's capture**, through `ext-image-copy-capture-v1`
   ([`screencopy.rs`](../crates/yuna/src/screencopy.rs)) or `wlr-screencopy-unstable-v1`
   ([`wlr_screencopy.rs`](../crates/yuna/src/wlr_screencopy.rs)). Every client outside a
-  sandbox sees the globals. A frame is copied at a refresh, once for all the
-  frames waiting, so that a client asking again and again costs one copy a refresh at most. A
+  sandbox sees the globals. The frames that wait for one part of an output share its copy at a
+  refresh, so that a client asking again and again costs one copy a refresh at most. Each says what
+  changed since its client's last one. A
   later frame waits for a refresh that draws something, so that a recorder costs nothing at rest.
   Each client, and all of them together, keep a bounded number of captures waiting
   (`MAX_CAPTURE_SESSIONS_PER_CLIENT`, `MAX_CAPTURE_SESSIONS`).

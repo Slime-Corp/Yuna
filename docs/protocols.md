@@ -87,7 +87,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | wlr-layer-shell-unstable-v1 | — | Planned, 2b: a shell on top ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | Hollow, Amane | Y | Y5 | Y5 |
 | wlr-output-management-unstable-v1 | — | Planned, 2c, for kanshi and wlr-randr | — | Y | N | Y4 |
 | wlr-output-power-management-unstable-v1 | — | Not decided: no application needs it | — | N | N | Y1 |
-| wlr-screencopy-unstable-v1 | `zwlr_screencopy_manager_v1` | Offered, v3, every client outside a sandbox, its own seat's outputs ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)) | uwui's measures, older grim and wf-recorder | Y | N | Y3 |
+| wlr-screencopy-unstable-v1 | `zwlr_screencopy_manager_v1` | Offered, v3, into `wl_shm` buffers and dmabufs, every client outside a sandbox, its own seat's outputs ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)) | uwui's measures, older grim and wf-recorder | Y | N | Y3 |
 | wlr-virtual-pointer-unstable-v1 | `zwlr_virtual_pointer_manager_v1` | Offered, agents' seats alone, outside a sandbox ([ADR-0138](adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)) | uwui's measures, Pluto's bench, SlimeEngine's tests | Y | N | Y2 |
 | xdg-session-management-v1 | — | Planned, 2c: session restore and windows back after a reboot ([ADR-0080](adr/0080-what-survives-a-failure-and-yunas-own-panics.md), [ADR-0061](adr/0061-yunas-uses.md)) | Chromium, Firefox, SDL3, GTK 4 | N | Y | N |
 | text-input-unstable-v1 | — | Not decided: no application needs it | — | N | Y | Y1 |

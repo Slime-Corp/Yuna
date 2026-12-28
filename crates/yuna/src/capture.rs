@@ -10,27 +10,30 @@
 //!
 //! An agent's capture is an image whose pixels map to the output's logical units by its
 //! [`CaptureMapping`]: at the logical size a pixel is a unit, at the physical size a pixel is
-//! 1 / scale of one. The pixels are read here, on the main thread, at their frame; the image is
-//! made from them by [`CapturedFrame::image`], which an encoder runs on a thread of its own, so
-//! that no frame waits for it.
+//! 1 / scale of one. The image is made from its frame's pixels by [`CapturedFrame::image`], which an
+//! encoder runs on a thread of its own, so that no frame waits for it.
 //!
-//! The only part that reads pixels from the renderer is [`Target::read_pixels`](crate::render::Target).
+//! This module queues captures and says which frame each is of; `captures_out.rs` copies that frame,
+//! as it ends, off the loop. A capture that needs memory for its pixels is queued once that memory is
+//! made, off the loop too, and keeps it while it waits: 33 MB at 4K.
 
-use std::collections::HashMap;
 use std::num::NonZeroU32;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use smithay::utils::{Physical, Rectangle};
+use wayland_server::backend::ClientId;
+use yuna_render::{Readback, RenderError};
 use yuna_types::{FrameId, OutputId, PixelRect, Rect, SeatId, WindowId};
 
 use crate::Error;
+use crate::capture_task::Job;
+use crate::captures_out::bytes_of;
 use crate::changes::Watch;
 use crate::clock::Deadline;
-use crate::output::RefreshAt;
-use crate::output::{OutputMode, to_i32};
+use crate::output::{OutputMode, RefreshAt};
 use crate::screencopy::ClientFrame;
 use crate::state::State;
-use crate::wlr_screencopy::WlrFrame;
+use crate::wlr_screencopy::{WlrBuffer, WlrFrame};
 
 /// What an agent captures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,23 +131,56 @@ pub struct CapturedFrame {
     area: Area,
     /// The output's physical pixels per logical unit.
     scale: f64,
-    /// `area.read`'s pixels, B, G, R, A, row by row from the top.
-    pixels: Vec<u8>,
+    /// `area.read`'s pixels, copied.
+    pixels: Readback,
 }
 
 impl CapturedFrame {
+    /// The capture of `area`, on an output of `scale`, whose frame is presented at refresh
+    /// `presented`; `pixels` holds the copy of `area.read`, done.
+    pub(crate) fn new(
+        (area, scale): (Area, f64),
+        window: Option<WindowId>,
+        presented: RefreshAt,
+        pixels: Readback,
+    ) -> CapturedFrame {
+        CapturedFrame {
+            mapping: area.mapping,
+            window,
+            boundary: presented.seq,
+            presented_at: presented.at,
+            area,
+            scale,
+            pixels,
+        }
+    }
+
     /// The image, `mapping.width` × `mapping.height` pixels of R, G, B, row by row from the
     /// top. At the logical size, or scaled down, each pixel is the average of the physical pixels
     /// it covers, weighted by how much of each it covers.
     pub fn image(&self) -> Vec<u8> {
-        if !self.area.one_for_one {
-            return averaged_image(&self.pixels, &self.area, self.scale);
-        }
-        let pixels = self.pixels.as_chunks::<4>().0.iter();
-        pixels
-            .flat_map(|&[blue, green, red, _]| [red, green, blue])
-            .collect()
+        // Done before the frame was given: never refused, the device lost since included.
+        self.pixels.pixels().map_or_else(
+            |_| Vec::new(),
+            |pixels| image_of(pixels, &self.area, self.scale),
+        )
     }
+
+    /// The memory its pixels are in, to give back.
+    pub(crate) fn into_memory(self) -> Readback {
+        self.pixels
+    }
+}
+
+/// The image of `pixels`, the B, G, R, A pixels `area.read` covers on an output of `scale`.
+fn image_of(pixels: &[u8], area: &Area, scale: f64) -> Vec<u8> {
+    if !area.one_for_one {
+        return averaged_image(pixels, area, scale);
+    }
+    let pixels = pixels.as_chunks::<4>().0.iter();
+    pixels
+        .flat_map(|&[blue, green, red, _]| [red, green, blue])
+        .collect()
 }
 
 /// An agent's capture copied, with the look kept on what it shows from its frame on.
@@ -154,7 +190,7 @@ pub(crate) struct WatchedFrame {
 }
 
 /// `rect`, which lies on an output, as its pixels are named.
-fn pixel_rect(rect: Rectangle<i32, Physical>) -> PixelRect {
+pub(crate) fn pixel_rect(rect: Rectangle<i32, Physical>) -> PixelRect {
     let side = |value: i32| u32::try_from(value).unwrap_or(0);
     PixelRect {
         x: side(rect.loc.x),
@@ -166,7 +202,7 @@ fn pixel_rect(rect: Rectangle<i32, Physical>) -> PixelRect {
 
 /// What a capture reads, and how its image maps to logical coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Area {
+pub(crate) struct Area {
     /// The output's physical pixels to read.
     read: Rectangle<i32, Physical>,
     mapping: CaptureMapping,
@@ -175,9 +211,14 @@ struct Area {
 }
 
 impl Area {
+    /// The part of the output to read.
+    pub(crate) fn part(&self) -> PixelRect {
+        pixel_rect(self.read)
+    }
+
     /// This area with an image of `most` pixels a side at most: scaled down, its shape kept, when
     /// it is larger.
-    fn within(mut self, most: Option<NonZeroU32>) -> Area {
+    pub(crate) fn within(mut self, most: Option<NonZeroU32>) -> Area {
         let mapping = &mut self.mapping;
         let longest = mapping.width.max(mapping.height);
         let Some(most) = most.map(NonZeroU32::get).filter(|&most| most < longest) else {
@@ -223,8 +264,8 @@ pub(crate) fn physical_area(
     output: OutputId,
     mode: &OutputMode,
     rect: Rect,
-) -> Result<Rectangle<i32, Physical>, String> {
-    area(output, mode, rect, CaptureSize::Physical).map(|area| area.read)
+) -> Result<PixelRect, String> {
+    area(output, mode, rect, CaptureSize::Physical).map(|area| area.part())
 }
 
 /// The area of an output of `mode` that shows `rect`, logical units from the output's top-left
@@ -441,20 +482,68 @@ pub(crate) enum Destination {
     },
     /// A Wayland client's frame of `ext-image-copy-capture-v1` (`screencopy.rs`).
     Client(ClientFrame),
-    /// A Wayland client's frame of `wlr-screencopy-unstable-v1` (`wlr_screencopy.rs`).
-    Wlr(WlrFrame),
+    /// A Wayland client's frame of `wlr-screencopy-unstable-v1` (`wlr_screencopy.rs`), and where it
+    /// goes.
+    Wlr(WlrFrame, WlrBuffer),
+    /// Nowhere: whoever asked it, a client or an agent, stopped waiting while its memory was being
+    /// made. It counts among theirs until that is over.
+    Nobody(Option<ClientId>),
 }
 
-/// A capture waiting for its output's refresh.
+impl Destination {
+    /// The client it goes to; none for an agent's.
+    fn client(&self) -> Option<ClientId> {
+        match self {
+            Destination::Agent { .. } => None,
+            Destination::Client(frame) => frame.client(),
+            Destination::Wlr(frame, _) => frame.client(),
+            Destination::Nobody(client) => client.clone(),
+        }
+    }
+}
+
+/// The memory a capture's pixels are copied to.
+#[derive(Debug)]
+pub(crate) enum Memory {
+    /// It needs none: the GPU copies them into its client's dmabuf.
+    NotNeeded,
+    /// It is being made (`capture_task.rs`): the capture is queued then.
+    Asked,
+    Held(Readback),
+}
+
+impl Memory {
+    pub(crate) fn held(self) -> Option<Readback> {
+        match self {
+            Memory::Held(memory) => Some(memory),
+            Memory::NotNeeded | Memory::Asked => None,
+        }
+    }
+}
+
+/// A capture waiting for its memory, then for its output's refresh.
 pub(crate) struct PendingCapture {
+    /// Its number, by which its memory comes.
+    pub capture: u64,
     /// Its output; none for a window's capture asked while an arrangement was pending, which
     /// takes the output the arrangement shows the window on.
     pub output: Option<OutputId>,
+    /// How many frames its output had drawn at its client's last copy, for one that wants something
+    /// new since.
+    pub last_copied: Option<u64>,
     /// Whether it waits for a refresh that draws something, rather than the next refresh.
     pub new_content: bool,
     /// The frame it is a copy of, once that one is known, until it is drawn.
     pub frame: Option<FrameId>,
+    pub memory: Memory,
     pub destination: Destination,
+}
+
+impl PendingCapture {
+    /// Whether it is queued for a frame: it has the memory it needs, and someone waits for it.
+    fn is_queued(&self) -> bool {
+        !matches!(self.memory, Memory::Asked) && !matches!(self.destination, Destination::Nobody(_))
+    }
 }
 
 /// Why a capture fails without being copied.
@@ -462,8 +551,10 @@ pub(crate) struct PendingCapture {
 pub(crate) enum Failure {
     /// Its output was removed: a client's session is over.
     OutputGone,
-    /// Its frame could not be drawn or read: a client may ask again.
+    /// Its frame could not be drawn or copied: a client may ask again.
     ForNow,
+    /// Its client's buffer could not take it.
+    Unwritten,
 }
 
 /// Why window `window` cannot be captured: hidden, with what shows it.
@@ -534,6 +625,11 @@ impl State {
                 }
             }
         };
+        if !self.may_copy_for_an_agent() {
+            return Err(Error::Refused(
+                "the captures cancelled before it are not over: ask again".to_owned(),
+            ));
+        }
         let ticket = CaptureTicket(self.next_capture_ticket);
         self.next_capture_ticket += 1;
         let destination = Destination::Agent {
@@ -542,15 +638,7 @@ impl State {
             size,
             most,
         };
-        match output {
-            Some(output) => self.queue_capture(output, false, destination),
-            None => self.pending_captures.push(PendingCapture {
-                output: None,
-                new_content: false,
-                frame: None,
-                destination,
-            }),
-        }
+        self.queue_capture(output, None, destination);
         Ok(ticket)
     }
 
@@ -567,6 +655,23 @@ impl State {
         seat: SeatId,
         target: CaptureTarget,
     ) -> Option<(OutputId, PixelRect)> {
+        let area = self.area_shown(seat, target, CaptureSize::Physical)?;
+        Some((area.mapping.output, area.part()))
+    }
+
+    /// The width and height of the image a capture would have now; none as for [`State::shown_at`].
+    pub(crate) fn image_size(
+        &self,
+        seat: SeatId,
+        target: CaptureTarget,
+        size: CaptureSize,
+        most: Option<NonZeroU32>,
+    ) -> Option<(u32, u32)> {
+        let mapping = self.area_shown(seat, target, size)?.within(most).mapping;
+        Some((mapping.width, mapping.height))
+    }
+
+    fn area_shown(&self, seat: SeatId, target: CaptureTarget, size: CaptureSize) -> Option<Area> {
         let index = match target {
             CaptureTarget::Output { output, .. } => self.outputs.iter().position(|kept| {
                 kept.seat == seat && output.is_none_or(|output| output == kept.id)
@@ -577,72 +682,217 @@ impl State {
                 self.output_index(self.toplevels.get(surface)?.shown_on?)?
             }
         };
-        let (area, _) = self.agent_area(index, target, CaptureSize::Physical).ok()?;
-        Some((self.outputs[index].id, pixel_rect(area.read)))
+        self.agent_area(index, target, size)
+            .ok()
+            .map(|(area, _)| area)
     }
 
-    /// Drops an agent's capture that waits for its frame; nothing if it was copied already.
+    /// Drops an agent's capture that waits for its frame; one copied already is not taken back.
     pub(crate) fn cancel_capture(&mut self, ticket: CaptureTicket) {
-        self.pending_captures.retain(|pending| {
-            !matches!(pending.destination, Destination::Agent { ticket: t, .. } if t == ticket)
+        self.withdraw_captures(|pending| {
+            matches!(pending.destination, Destination::Agent { ticket: t, .. } if t == ticket)
         });
     }
 
-    /// Queues a capture of `output` for its next refresh, or the next that draws something when
-    /// `new_content`; or for its frame in flight, if nothing newer waits to be drawn. A capture of the newest frame arms that refresh when none is armed: due at
-    /// once on an idle output, and drawing nothing new, so that a client asking frames again and
-    /// again costs one copy a refresh at most. An agent's, one at a time, is
-    /// copied at once instead, unless the output lost its frame to a drawing that failed: a
-    /// refresh then draws it again.
+    /// Forgets the clients' frames that `are_they` names, which wait for their frame.
+    pub(crate) fn forget_client_captures(&mut self, are_they: impl Fn(&Destination) -> bool) {
+        self.withdraw_captures(|pending| are_they(&pending.destination));
+    }
+
+    /// Takes out the captures `are_they` names, which wait for their frame, and gives where each was
+    /// to go. One whose memory is being made leaves its place to it ([`Destination::Nobody`]).
+    fn withdraw_captures(
+        &mut self,
+        are_they: impl Fn(&PendingCapture) -> bool,
+    ) -> Vec<Destination> {
+        let mut withdrawn = Vec::new();
+        let mut memories = Vec::new();
+        for mut pending in std::mem::take(&mut self.pending_captures) {
+            if !are_they(&pending) {
+                self.pending_captures.push(pending);
+            } else if matches!(pending.memory, Memory::Asked) {
+                let nobody = Destination::Nobody(pending.destination.client());
+                withdrawn.push(std::mem::replace(&mut pending.destination, nobody));
+                pending.output = None;
+                self.pending_captures.push(pending);
+            } else {
+                withdrawn.push(pending.destination);
+                memories.push(pending.memory.held());
+            }
+        }
+        for memory in memories {
+            self.take_back_memory(memory);
+        }
+        withdrawn
+    }
+
+    /// Queues a capture of `output`, or of the one its window will be on: of its newest frame, or, for
+    /// a client whose last copy was made when it had drawn `last_copied` frames, of one it has not
+    /// copied. It is queued once the memory it needs is made ([`State::capture_ready`]).
     pub(crate) fn queue_capture(
         &mut self,
-        output: OutputId,
-        new_content: bool,
+        output: Option<OutputId>,
+        last_copied: Option<u64>,
         destination: Destination,
     ) {
-        let Some(index) = self.output_index(output) else {
-            fail(
-                &mut self.captured,
-                destination,
-                "its output was removed",
-                Failure::OutputGone,
-            );
+        let needs_none = matches!(destination, Destination::Wlr(_, WlrBuffer::Dmabuf(_)));
+        let pending = PendingCapture {
+            capture: self.number_capture(),
+            output,
+            last_copied,
+            new_content: false,
+            frame: None,
+            memory: if needs_none {
+                Memory::NotNeeded
+            } else {
+                Memory::Asked
+            },
+            destination,
+        };
+        let (capture, bytes) = (pending.capture, self.bytes_to_copy(&pending));
+        self.pending_captures.push(pending);
+        if needs_none {
+            self.capture_ready(capture);
+        } else {
+            self.ask_capture_task(Job::MakeMemory { capture, bytes });
+        }
+    }
+
+    /// The bytes that `pending` will copy, as its output is now: where its window is not known, a
+    /// whole output's.
+    pub(crate) fn bytes_to_copy(&self, pending: &PendingCapture) -> usize {
+        let index = pending.output.and_then(|output| self.output_index(output));
+        let whole = |index: usize| {
+            let mode = &self.outputs[index].mode;
+            mode.width() as usize * mode.height() as usize * 4
+        };
+        let part = match (&pending.destination, index) {
+            (Destination::Agent { target, size, .. }, Some(index)) => {
+                let area = self.agent_area(index, *target, *size);
+                area.ok().map(|(area, _)| area.part())
+            }
+            (Destination::Wlr(frame, _), _) => Some(frame.part()),
+            _ => None,
+        };
+        match (part, index) {
+            (Some(part), _) => bytes_of(part),
+            (None, Some(index)) => whole(index),
+            (None, None) => (0..self.outputs.len()).map(whole).max().unwrap_or(0),
+        }
+    }
+
+    /// The memory of capture `capture` was made, or could not be: the capture is queued, or fails.
+    pub(crate) fn capture_has_memory(&mut self, capture: u64, made: Result<Readback, RenderError>) {
+        let mut waiting = self.pending_captures.iter_mut();
+        let Some(pending) = waiting.find(|pending| pending.capture == capture) else {
+            return self.take_back_memory(made.ok());
+        };
+        match made {
+            Ok(memory) => {
+                pending.memory = Memory::Held(memory);
+                self.capture_ready(capture);
+            }
+            Err(error) => {
+                pending.memory = Memory::NotNeeded;
+                let why = format!("no memory for its pixels: {error}");
+                self.fail_capture(capture, &why, Failure::ForNow);
+            }
+        }
+    }
+
+    /// Takes the waiting capture `capture` out.
+    fn take_capture(&mut self, capture: u64) -> Option<PendingCapture> {
+        let mut waiting = self.pending_captures.iter();
+        let at = waiting.position(|pending| pending.capture == capture)?;
+        Some(self.pending_captures.remove(at))
+    }
+
+    /// Fails the waiting capture `capture`, for `why`.
+    fn fail_capture(&mut self, capture: u64, why: &str, failure: Failure) {
+        if let Some(pending) = self.take_capture(capture) {
+            self.fail_pending(pending, why, failure);
+        }
+    }
+
+    /// Fails `pending`, taken out, for `why`.
+    pub(crate) fn fail_pending(&mut self, pending: PendingCapture, why: &str, failure: Failure) {
+        self.take_back_memory(pending.memory.held());
+        fail(&mut self.captured, pending.destination, why, failure);
+    }
+
+    /// Queues the waiting capture `capture`, which has the memory it needs, for its output's next
+    /// refresh, or the next that draws something for a client that copied what the output shows
+    /// already; or for its frame in flight, if nothing newer waits to be drawn. A capture of the
+    /// newest frame arms that refresh when none is armed: due at once on an idle output, and drawing
+    /// nothing new, so that a client asking frames again and again costs one copy a refresh at most.
+    /// An agent's, one at a time, is copied at once instead, unless the output lost its frame to a
+    /// drawing that failed: a refresh then draws it again.
+    fn capture_ready(&mut self, capture: u64) {
+        let mut waiting = self.pending_captures.iter();
+        let Some(at) = waiting.position(|pending| pending.capture == capture) else {
             return;
         };
-        let armed = self.clock.is_armed(Deadline::Refresh(output))
-            || self.outputs[index].refresh_wanted.is_some();
+        let pending = &self.pending_captures[at];
+        let output = match (pending.output, &pending.destination) {
+            (Some(output), _) => output,
+            // Nobody waits for it any more.
+            (None, Destination::Nobody(_)) => {
+                let memory = self.pending_captures.remove(at).memory;
+                return self.take_back_memory(memory.held());
+            }
+            // The arrangement it waits for comes with a refresh ([`State::claim_captures`]).
+            (None, _) if self.layout_dirty => return,
+            (None, _) => match self.output_of_window(pending) {
+                Ok(output) => output,
+                Err(why) => return self.fail_capture(capture, &why, Failure::ForNow),
+            },
+        };
+        let Some(index) = self.output_index(output) else {
+            let why = "its output was removed";
+            return self.fail_capture(capture, why, Failure::OutputGone);
+        };
+        let shown = &self.outputs[index];
+        let armed =
+            self.clock.is_armed(Deadline::Refresh(output)) || shown.refresh_wanted.is_some();
+        let pending = &mut self.pending_captures[at];
+        pending.output = Some(output);
+        pending.new_content = pending.last_copied == Some(shown.drawn_frames);
         // New to whoever asks: it was not drawn when the last capture was copied.
-        let flight = self.outputs[index].flight.as_ref();
+        let flight = shown.flight.as_ref();
         if let Some(frame) = flight.and_then(|flight| flight.frame_to_show())
-            && (new_content || !armed)
+            && (pending.new_content || !armed)
         {
-            self.pending_captures.push(PendingCapture {
-                output: Some(output),
-                new_content,
-                frame: Some(frame),
-                destination,
-            });
+            pending.frame = Some(frame);
             return;
         }
-        match destination {
-            Destination::Agent { .. }
-                if !new_content && !armed && self.outputs[index].target.holds_a_frame() =>
-            {
-                let last = self.outputs[index].last_refresh;
-                self.copy(index, vec![destination], last);
-            }
-            destination => {
-                if !new_content && !armed {
-                    self.schedule_refresh(output, crate::rest::DrawCause::Capture);
-                }
-                self.pending_captures.push(PendingCapture {
-                    output: Some(output),
-                    new_content,
-                    frame: None,
-                    destination,
-                });
-            }
+        if pending.new_content || armed {
+            return;
         }
+        if matches!(pending.destination, Destination::Agent { .. }) && shown.target.holds_a_frame()
+        {
+            let last = shown.last_refresh;
+            let capture = self.pending_captures.remove(at);
+            self.copy(index, vec![capture], last);
+        } else {
+            self.schedule_refresh(output, crate::rest::DrawCause::Capture);
+        }
+    }
+
+    /// The output that shows the window `pending` captures, now that the windows are arranged; or why
+    /// it cannot be captured.
+    fn output_of_window(&self, pending: &PendingCapture) -> Result<OutputId, String> {
+        let Destination::Agent {
+            target: CaptureTarget::Window(window),
+            ..
+        } = pending.destination
+        else {
+            return Err("it has no output".to_owned());
+        };
+        let surface = self.windows.get(&window);
+        let toplevel = surface.and_then(|surface| self.toplevels.get(surface));
+        toplevel
+            .and_then(|toplevel| toplevel.shown_on)
+            .ok_or_else(|| hidden(window))
     }
 
     /// At output `id`'s refresh, after its arrangement: the captures that waited for it are of its
@@ -652,39 +902,23 @@ impl State {
         if self.pending_captures.is_empty() {
             return;
         }
-        let mut waiting = Vec::new();
         for mut pending in std::mem::take(&mut self.pending_captures) {
-            if pending.output.is_none()
-                && let Destination::Agent {
-                    target: CaptureTarget::Window(window),
-                    ..
-                } = pending.destination
-            {
-                let shown_on = self
-                    .windows
-                    .get(&window)
-                    .and_then(|surface| self.toplevels.get(surface))
-                    .and_then(|toplevel| toplevel.shown_on);
-                match shown_on {
-                    Some(output) => pending.output = Some(output),
-                    None => {
-                        let why = hidden(window);
-                        fail(
-                            &mut self.captured,
-                            pending.destination,
-                            &why,
-                            Failure::ForNow,
-                        );
-                        continue;
+            if pending.is_queued() {
+                if pending.output.is_none() {
+                    match self.output_of_window(&pending) {
+                        Ok(output) => pending.output = Some(output),
+                        Err(why) => {
+                            self.fail_pending(pending, &why, Failure::ForNow);
+                            continue;
+                        }
                     }
                 }
+                if pending.output == Some(id) && (drew || !pending.new_content) {
+                    pending.frame = Some(frame);
+                }
             }
-            if pending.output == Some(id) && (drew || !pending.new_content) {
-                pending.frame = Some(frame);
-            }
-            waiting.push(pending);
+            self.pending_captures.push(pending);
         }
-        self.pending_captures = waiting;
     }
 
     /// Copies the captures of output `id`'s frame `frame`, which its image holds, presented at
@@ -699,162 +933,21 @@ impl State {
                 .partition(|pending| pending.frame == Some(frame));
         self.pending_captures = waiting;
         if let Some(index) = self.output_index(id) {
-            let due = due.into_iter().map(|pending| pending.destination).collect();
             self.copy(index, due, presented);
         }
     }
 
     /// Fails every capture that waits on output `id`, saying `why`.
     pub(crate) fn fail_captures(&mut self, id: OutputId, why: &str, failure: Failure) {
-        let (failed, waiting): (Vec<PendingCapture>, Vec<PendingCapture>) =
-            std::mem::take(&mut self.pending_captures)
-                .into_iter()
-                .partition(|pending| pending.output == Some(id));
-        self.pending_captures = waiting;
-        for pending in failed {
-            fail(&mut self.captured, pending.destination, why, failure);
+        for destination in self.withdraw_captures(|pending| pending.output == Some(id)) {
+            fail(&mut self.captured, destination, why, failure);
         }
-    }
-
-    /// Copies output `index`'s last frame, presented at refresh `presented`, for each
-    /// destination: the region each agent's capture shows, and the whole output once for every
-    /// client's.
-    fn copy(&mut self, index: usize, destinations: Vec<Destination>, presented: RefreshAt) {
-        let output = &self.outputs[index];
-        let presented_at = presented.at;
-        if !output.target.holds_a_frame() {
-            for destination in destinations {
-                fail(
-                    &mut self.captured,
-                    destination,
-                    "its output has drawn no frame yet",
-                    Failure::ForNow,
-                );
-            }
-            return;
-        }
-        let (id, mode, drawn_frames) = (output.id, output.mode, output.drawn_frames);
-        let whole = Rectangle::from_size((to_i32(mode.width()), to_i32(mode.height())).into());
-        // Each area clients' frames read is read once for all of them: the whole output for
-        // every `ext-image-copy-capture-v1` frame, and each `wlr-screencopy` region.
-        let mut client_reads: Vec<ClientRead> = Vec::new();
-        for destination in destinations {
-            match destination {
-                Destination::Agent {
-                    ticket,
-                    target,
-                    size,
-                    most,
-                } => {
-                    let copied = self
-                        .agent_area(index, target, size)
-                        .map(|(area, window)| (area.within(most), window))
-                        .and_then(|(area, window)| {
-                            let began = Instant::now();
-                            let pixels = self
-                                .read_output(index, area.read)
-                                .map_err(|e| e.to_string())?;
-                            log_copy(id, area.read, began);
-                            let frame = CapturedFrame {
-                                mapping: area.mapping,
-                                window,
-                                boundary: presented.seq,
-                                presented_at,
-                                area,
-                                scale: mode.scale().get(),
-                                pixels,
-                            };
-                            let part = pixel_rect(area.read);
-                            Ok(WatchedFrame {
-                                frame,
-                                changes: self.watches.watch(id, Some(part)),
-                            })
-                        });
-                    self.captured.push((ticket, copied));
-                }
-                Destination::Client(frame) => {
-                    let read = self.client_read(index, whole, &mut client_reads);
-                    match &client_reads[read].1 {
-                        Ok(pixels) => self.finish_client_frame(
-                            frame,
-                            pixels,
-                            (mode.width(), mode.height()),
-                            presented_at,
-                            drawn_frames,
-                        ),
-                        Err(_) => frame.fail(Failure::ForNow),
-                    }
-                }
-                Destination::Wlr(frame) => {
-                    let read = self.client_read(index, frame.read(), &mut client_reads);
-                    match &client_reads[read].1 {
-                        Ok(pixels) => {
-                            self.finish_wlr_frame(frame, pixels, presented_at, drawn_frames);
-                        }
-                        Err(_) => frame.fail(),
-                    }
-                }
-            }
-        }
-        self.log_client_reads(id, &client_reads);
-    }
-
-    /// Logs what the clients' reads of output `id` at one refresh, `reads`, say of its run of
-    /// failures ([`FailedCopies`]): a warning at the run's first refresh, the debug level after.
-    fn log_client_reads(&mut self, id: OutputId, reads: &[ClientRead]) {
-        let outputs = &self.outputs;
-        let exists = |output: OutputId| outputs.iter().any(|kept| kept.id == output);
-        match self.failed_client_copies.refreshed(id, reads, exists) {
-            CopiesLog::RunBegins(error) => tracing::warn!(
-                %error,
-                output = id.0,
-                "a client's capture failed; its output's next failures are logged at debug level"
-            ),
-            CopiesLog::RunGoesOn(error) => {
-                tracing::debug!(%error, output = id.0, "a client's capture failed");
-            }
-            CopiesLog::RunEnds(refreshes) => {
-                tracing::debug!(output = id.0, refreshes, "clients' captures are read again");
-            }
-            CopiesLog::Nothing => {}
-        }
-    }
-
-    /// The pixels of `region` of output `index`'s last frame, as bytes B, G, R, A, opaque, row by row
-    /// from the top.
-    pub(crate) fn read_output(
-        &mut self,
-        index: usize,
-        region: Rectangle<i32, Physical>,
-    ) -> Result<Vec<u8>, Error> {
-        let output = &mut self.outputs[index];
-        output
-            .target
-            .read_pixels(&mut self.renderer, output.id, region)
-    }
-
-    /// Where in `reads` the pixels of `area` of output `index` are, read once for every
-    /// client's frame of one refresh: read now and kept there unless read already.
-    fn client_read(
-        &mut self,
-        index: usize,
-        area: Rectangle<i32, Physical>,
-        reads: &mut Vec<ClientRead>,
-    ) -> usize {
-        if let Some(found) = reads.iter().position(|(read_area, _)| *read_area == area) {
-            return found;
-        }
-        let began = Instant::now();
-        let read = self.read_output(index, area).map_err(|e| e.to_string());
-        log_copy(self.outputs[index].id, area, began);
-        reads.push((area, read));
-        reads.len() - 1
     }
 
     /// What an agent's capture of `target` reads on output `index`, as its last frame drew it,
     /// and the window it shows: a window where that frame drew it, moving or not
     /// ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
-    fn agent_area(
+    pub(crate) fn agent_area(
         &self,
         index: usize,
         target: CaptureTarget,
@@ -899,66 +992,6 @@ impl State {
     }
 }
 
-/// An area of an output read for clients' frames, and its pixels or why they could not be read.
-type ClientRead = (Rectangle<i32, Physical>, Result<Vec<u8>, String>);
-
-/// The outputs whose clients' captures fail to be read, each with how many refreshes its run of
-/// failures has lasted. Clients' captures read an output once a refresh for each area they show:
-/// the whole output for every `ext-image-copy-capture-v1` frame, and each `wlr-screencopy` region
-/// (`State::copy`). One area may fail while another succeeds. A refresh at which a read of an
-/// output fails begins that output's run, or continues it; one at which every read of it
-/// succeeds ends it. Only a run's first refresh logs a warning, the others the debug level: a
-/// renderer that keeps failing to read an output would otherwise log one a refresh. Runs are
-/// kept by output, not by area: clients choose their areas, as many as they like, and a run for
-/// each would warn as often. An area that fails at the refreshes it is read, beside another of
-/// the output read alone at others, begins a run each time, a warning with it.
-#[derive(Debug, Default)]
-pub(crate) struct FailedCopies {
-    failed: HashMap<OutputId, u64>,
-}
-
-/// What one refresh's clients' reads of an output log ([`FailedCopies::refreshed`]).
-#[derive(Debug, PartialEq, Eq)]
-enum CopiesLog<'a> {
-    /// A read failed, for this reason, and its output's run of failures begins: a warning.
-    RunBegins(&'a str),
-    /// A read failed, for this reason, in a run begun at an earlier refresh: the debug level.
-    RunGoesOn(&'a str),
-    /// Every read succeeded, and ends a run of this many refreshes: the debug level.
-    RunEnds(u64),
-    /// Every read succeeded, and no run goes on; or clients read nothing.
-    Nothing,
-}
-
-impl FailedCopies {
-    /// The clients' reads of `output` at one refresh, `reads`, `exists` telling which outputs
-    /// exist: what they log. A run begun on an output removed since is forgotten when a run
-    /// begins, so that this holds no more runs than there are outputs.
-    fn refreshed<'a>(
-        &mut self,
-        output: OutputId,
-        reads: &'a [ClientRead],
-        exists: impl Fn(OutputId) -> bool,
-    ) -> CopiesLog<'a> {
-        let Some(error) = reads.iter().find_map(|(_, read)| read.as_ref().err()) else {
-            if reads.is_empty() {
-                return CopiesLog::Nothing;
-            }
-            return self
-                .failed
-                .remove(&output)
-                .map_or(CopiesLog::Nothing, CopiesLog::RunEnds);
-        };
-        if let Some(refreshes) = self.failed.get_mut(&output) {
-            *refreshes = refreshes.saturating_add(1);
-            return CopiesLog::RunGoesOn(error);
-        }
-        self.failed.retain(|&id, _| exists(id));
-        self.failed.insert(output, 1);
-        CopiesLog::RunBegins(error)
-    }
-}
-
 /// Fails a capture that will not be copied: an agent's with `why`, a client's as `failure`
 /// says.
 fn fail(
@@ -970,20 +1003,9 @@ fn fail(
     match destination {
         Destination::Agent { ticket, .. } => captured.push((ticket, Err(why.to_owned()))),
         Destination::Client(frame) => frame.fail(failure),
-        Destination::Wlr(frame) => frame.fail(),
+        Destination::Wlr(frame, _) => frame.fail(),
+        Destination::Nobody(_) => {}
     }
-}
-
-/// Logs a copy of `read`'s pixels of output `id` on the main thread, begun at `began`: what a
-/// capture costs the frame loop, which tests and measurements read at the `debug` level.
-fn log_copy(id: OutputId, read: Rectangle<i32, Physical>, began: Instant) {
-    tracing::debug!(
-        output = id.0,
-        width = read.size.w,
-        height = read.size.h,
-        took_us = began.elapsed().as_micros(),
-        "capture copied"
-    );
 }
 
 #[cfg(test)]
@@ -991,59 +1013,6 @@ mod tests {
     use super::*;
 
     const OUTPUT: OutputId = OutputId(1);
-
-    /// Clients read the whole of each of two outputs, for `ext-image-copy-capture-v1`, and a
-    /// region of it, for `wlr-screencopy`, at each of 1,000 refreshes: the region's read fails
-    /// while the whole's succeeds, and each output warns once. A refresh at which every read of
-    /// the first output succeeds ends its run, and its next failure warns again, while the
-    /// second's run goes on; a refresh without a client's read changes nothing; a run on an
-    /// output removed since is forgotten.
-    #[test]
-    fn a_run_of_failed_reads_warns_once_for_its_output() {
-        let (first, second, third) = (OutputId(1), OutputId(2), OutputId(3));
-        let exists = |output: OutputId| output == first || output == second;
-        let whole = Rectangle::from_size((3840, 2160).into());
-        let region = Rectangle::new((10, 10).into(), (100, 100).into());
-        let failing: Vec<ClientRead> = vec![
-            (whole, Ok(Vec::new())),
-            (region, Err("unreadable".to_owned())),
-        ];
-        let read: Vec<ClientRead> = vec![(whole, Ok(Vec::new()))];
-        let mut copies = FailedCopies::default();
-        let mut warnings = 0;
-        for _refresh in 0..1_000 {
-            for output in [first, second] {
-                if let CopiesLog::RunBegins(_) = copies.refreshed(output, &failing, exists) {
-                    warnings += 1;
-                }
-            }
-        }
-        assert_eq!(warnings, 2);
-        assert_eq!(copies.refreshed(first, &[], exists), CopiesLog::Nothing);
-        assert_eq!(
-            copies.refreshed(first, &read, exists),
-            CopiesLog::RunEnds(1_000)
-        );
-        assert_eq!(copies.refreshed(first, &read, exists), CopiesLog::Nothing);
-        assert_eq!(
-            copies.refreshed(first, &failing, exists),
-            CopiesLog::RunBegins("unreadable")
-        );
-        assert_eq!(
-            copies.refreshed(second, &failing, exists),
-            CopiesLog::RunGoesOn("unreadable")
-        );
-        let second_removed = |output: OutputId| output == first || output == third;
-        assert_eq!(
-            copies.refreshed(third, &failing, second_removed),
-            CopiesLog::RunBegins("unreadable")
-        );
-        assert_eq!(copies.refreshed(second, &read, exists), CopiesLog::Nothing);
-        assert_eq!(
-            copies.refreshed(first, &read, exists),
-            CopiesLog::RunEnds(1)
-        );
-    }
 
     fn default_mode() -> OutputMode {
         OutputMode::default()
@@ -1190,18 +1159,6 @@ mod tests {
         assert_eq!(logical_units(&default_mode()), (2560, 1440));
     }
 
-    fn captured(pixels: Vec<u8>, area: Area, scale: f64) -> CapturedFrame {
-        CapturedFrame {
-            mapping: area.mapping,
-            window: None,
-            boundary: 0,
-            presented_at: Duration::ZERO,
-            area,
-            scale,
-            pixels,
-        }
-    }
-
     #[test]
     fn a_logical_pixel_averages_the_physical_pixels_it_covers() {
         // Scale 2: each logical pixel is a 2 × 2 block; here a white and a black column, then two
@@ -1218,7 +1175,7 @@ mod tests {
             255u8, 255, 255, 255, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255,
         ];
         let pixels = [row, row].concat();
-        let image = captured(pixels, area, 2.0).image();
+        let image = image_of(&pixels, &area, 2.0);
         assert_eq!(image, vec![128, 128, 128, 255, 0, 0]);
     }
 
@@ -1235,7 +1192,7 @@ mod tests {
         .expect("an area");
         let row = [0u8, 0, 0, 255, 90, 60, 30, 255, 180, 120, 60, 255];
         let pixels = [row, row, row].concat();
-        let image = captured(pixels, area, 1.5).image();
+        let image = image_of(&pixels, &area, 1.5);
         // The blue: (0 + 0.5 × 90) / 1.5 = 30; (0.5 × 90 + 180) / 1.5 = 150.
         assert_eq!(image, [[10u8, 20, 30, 50, 100, 150]; 2].concat());
     }
@@ -1250,7 +1207,7 @@ mod tests {
             CaptureSize::Physical,
         )
         .expect("an area");
-        let image = captured(vec![1, 2, 3, 255, 4, 5, 6, 255], area, 1.0).image();
+        let image = image_of(&[1, 2, 3, 255, 4, 5, 6, 255], &area, 1.0);
         assert_eq!(image, vec![3, 2, 1, 6, 5, 4]);
     }
 

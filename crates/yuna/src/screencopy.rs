@@ -7,8 +7,9 @@
 //! A session's frame is the output's newest, at its next refresh, armed if needed, when the output
 //! drew since the session's last frame, or for its first; otherwise it waits for a refresh that
 //! draws something, so that a recorder waiting costs nothing at rest. Each frame copies the whole
-//! output, at its physical size, into the client's `wl_shm` buffer, and is ready as soon as it is
-//! copied, as the protocol asks, with the time of the boundary it is presented at and full damage.
+//! output, at its physical size, into the client's `wl_shm` buffer, off the loop, and is ready as soon
+//! as it is copied, as the protocol asks, with the time of the boundary it is presented at and what
+//! changed since the session's last frame: all of it for the first.
 //! No cursor is captured, Yuna drawing none, and no window: a toplevel source needs
 //! `ext-foreign-toplevel-list-v1`, which Yuna does not offer.
 
@@ -20,7 +21,7 @@
 use std::time::Duration;
 
 use smithay::output::Output;
-use smithay::utils::{Rectangle, Transform};
+use smithay::utils::{Buffer, Rectangle, Transform};
 use smithay::wayland::image_capture_source::{
     ImageCaptureSource, ImageCaptureSourceHandler, ImageCaptureSourceState,
     OutputCaptureSourceHandler, OutputCaptureSourceState,
@@ -32,10 +33,12 @@ use smithay::wayland::image_copy_capture::{
 use smithay::wayland::shm::with_buffer_contents_mut;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_shm::Format;
-use yuna_types::OutputId;
+use yuna_types::{OutputId, PixelRect};
 
 use crate::OutputMode;
 use crate::capture::{Destination, Failure};
+use crate::capture_task::Abandoned;
+use crate::captures_out::{ClientEnd, LastCopy};
 use crate::output::to_i32;
 use crate::security_context::is_trusted;
 use crate::state::State;
@@ -59,9 +62,8 @@ pub(crate) struct ScreencopyState {
     _sources: ImageCaptureSourceState,
     output_sources: OutputCaptureSourceState,
     copy: ImageCopyCaptureState,
-    /// Each live session, its output, and how many frames that output had drawn at the
-    /// session's last frame; none before its first.
-    sessions: Vec<(Session, OutputId, Option<u64>)>,
+    /// Each live session, its output, and its last frame; none before its first.
+    sessions: Vec<(Session, OutputId, Option<LastCopy>)>,
 }
 
 impl ScreencopyState {
@@ -81,6 +83,39 @@ impl ScreencopyState {
     pub(crate) fn cleanup(&mut self) {
         self.copy.cleanup();
     }
+
+    /// The last frame of `frame`'s session; none before its first.
+    pub(crate) fn last_copy(&self, frame: &ClientFrame) -> Option<&LastCopy> {
+        let mut sessions = self.sessions.iter();
+        let (_, _, last) = sessions.find(|(session, _, _)| **session == frame.session)?;
+        last.as_ref()
+    }
+
+    /// Tells the client that `frame`, whose buffer holds its pixels, is ready, presented at
+    /// `presented_at`, `damage` having changed since its session's last frame. That is now `copied`.
+    pub(crate) fn finish(
+        &mut self,
+        frame: ClientFrame,
+        damage: &[PixelRect],
+        copied: LastCopy,
+        presented_at: Duration,
+    ) {
+        let ClientFrame { frame, session } = frame;
+        let damage = damage.iter().copied().map(in_a_buffer).collect();
+        frame.success(Transform::Normal, Some(damage), presented_at);
+        let mut sessions = self.sessions.iter_mut();
+        if let Some((_, _, last)) = sessions.find(|(kept, _, _)| **kept == session) {
+            *last = Some(copied);
+        }
+    }
+}
+
+/// `rect` as Smithay tells damage.
+fn in_a_buffer(rect: PixelRect) -> Rectangle<i32, Buffer> {
+    Rectangle::new(
+        (to_i32(rect.x), to_i32(rect.y)).into(),
+        (to_i32(rect.width), to_i32(rect.height)).into(),
+    )
 }
 
 /// The output a source shows, recorded when the source is made.
@@ -94,54 +129,35 @@ fn source_output(source: &ImageCaptureSource) -> Option<OutputId> {
 }
 
 /// A client's frame, waiting for its pixels.
+#[derive(Debug)]
 pub(crate) struct ClientFrame {
     frame: Frame,
     session: SessionRef,
 }
 
 impl ClientFrame {
-    /// Tells the client its frame failed: as stopped when its output went, as a failure it may
-    /// retry when the frame could not be drawn or read.
+    pub(crate) fn buffer(&self) -> WlBuffer {
+        self.frame.buffer()
+    }
+
+    /// The client it belongs to; none once it left.
+    pub(crate) fn client(&self) -> Option<ClientId> {
+        self.session.client().map(|client| client.id())
+    }
+
+    /// Tells the client its frame failed: as stopped when its output went, as a buffer that does not
+    /// fit when it could not take it, as a failure it may retry when the frame could not be drawn or
+    /// copied.
     pub(crate) fn fail(self, failure: Failure) {
         self.frame.fail(match failure {
             Failure::OutputGone => CaptureFailureReason::Stopped,
             Failure::ForNow => CaptureFailureReason::Unknown,
+            Failure::Unwritten => CaptureFailureReason::BufferConstraints,
         });
     }
 }
 
 impl State {
-    /// Copies an output's whole frame, `pixels` of B, G, R, A at `width` × `height`, into the
-    /// buffer of a client's frame, in the buffer's format, and tells the client it is ready,
-    /// presented at `presented_at`; its session records the output's `drawn_frames`. A buffer
-    /// that no longer holds the frame fails it.
-    pub(crate) fn finish_client_frame(
-        &mut self,
-        frame: ClientFrame,
-        pixels: &[u8],
-        (width, height): (u32, u32),
-        presented_at: Duration,
-        drawn_frames: u64,
-    ) {
-        let ClientFrame { frame, session } = frame;
-        if !copy_into_shm(&frame.buffer(), pixels, (width, height)) {
-            frame.fail(CaptureFailureReason::BufferConstraints);
-            return;
-        }
-        // Smithay sends no damage event for `None`, while the protocol asks full damage of a
-        // session's first frame: each frame says it in full.
-        let full = Rectangle::from_size((to_i32(width), to_i32(height)).into());
-        frame.success(Transform::Normal, Some(vec![full]), presented_at);
-        if let Some(entry) = self
-            .screencopy
-            .sessions
-            .iter_mut()
-            .find(|(s, _, _)| **s == session)
-        {
-            entry.2 = Some(drawn_frames);
-        }
-    }
-
     /// Tells every session of output `id`, whose size changed, its new buffer constraints: the
     /// frames it asks from then on are of that size.
     pub(crate) fn update_capture_constraints(&mut self, id: OutputId) {
@@ -158,6 +174,17 @@ impl State {
 
     /// Stops every session of output `id`, which is being removed: their waiting frames fail.
     pub(crate) fn stop_capture_sessions(&mut self, id: OutputId) {
+        let sessions = &self.screencopy.sessions;
+        let stopped = |frame: &ClientFrame| {
+            let mut sessions = sessions.iter();
+            sessions.any(|(session, output, _)| *output == id && **session == frame.session)
+        };
+        let copied = self
+            .captures_out
+            .abandon(|end| matches!(end, ClientEnd::Ext(frame) if stopped(frame)));
+        for frame in copied {
+            frame.fail(Failure::OutputGone);
+        }
         // Dropping a session sends `stopped` and fails its frame.
         self.screencopy
             .sessions
@@ -174,42 +201,70 @@ fn buffer_constraints(mode: &OutputMode) -> BufferConstraints {
     }
 }
 
-/// Copies `pixels`, B, G, R, A rows of `width` × `height`, into the client's `wl_shm` `buffer`,
-/// in its format, one of [`FORMATS`]; false, with nothing written, when the buffer is not
-/// `wl_shm`, is smaller, has another format, or its pool no longer holds it.
-pub(crate) fn copy_into_shm(buffer: &WlBuffer, pixels: &[u8], (width, height): (u32, u32)) -> bool {
-    let written = with_buffer_contents_mut(buffer, |memory, length, data| {
-        let row = width as usize * 4;
-        let (offset, stride) = (data.offset.max(0) as usize, data.stride.max(0) as usize);
-        let fits = data.width as u32 >= width
-            && data.height as u32 >= height
-            && stride >= row
-            && offset + stride * (height as usize).saturating_sub(1) + row <= length;
-        if !fits || !FORMATS.contains(&data.format) {
-            return false;
-        }
-        for (y, source) in pixels.chunks_exact(row).take(height as usize).enumerate() {
-            // SAFETY: Smithay gives `memory` as the client's pool, `length` bytes long, mapped
-            // while this closure runs, and turns a SIGBUS while it is written into an error;
-            // the row written, `row` bytes at `offset + y × stride`, lies within it, checked
-            // above. No reference into the pool is made, so a client writing it meanwhile
-            // spoils only its own buffer.
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    source.as_ptr(),
-                    memory.add(offset + y * stride),
-                    row,
-                );
-            }
-        }
-        true
-    });
-    matches!(written, Ok(true))
+/// How many bytes are written into a client's buffer at once: its pool is locked meanwhile, which the
+/// loop needs to resize it, and the client's stopping to wait waits for as long.
+const BAND: usize = 256 * 1024;
+
+/// Copies `pixels`, B, G, R, A rows of `width` × `height`, opaque whatever their alpha says, into the
+/// client's `wl_shm` `buffer`, in its format, one of [`FORMATS`], unless the client stops waiting.
+/// False when it did, or when the buffer is not `wl_shm`, is smaller, has another format, or its pool
+/// no longer holds it: what was written stays.
+pub(crate) fn copy_into_shm(
+    buffer: &WlBuffer,
+    pixels: &[u8],
+    (width, height): (u32, u32),
+    abandoned: &Abandoned,
+) -> bool {
+    let row = width as usize * 4;
+    if row == 0 {
+        return false;
+    }
+    let rows_at_once = (BAND / row).max(1);
+    let rows = &pixels[..pixels.len().min(row * height as usize)];
+    let mut bands = rows.chunks(row * rows_at_once).enumerate();
+    bands.all(|(band, source)| {
+        let write = || {
+            with_buffer_contents_mut(buffer, |memory, length, data| {
+                let (offset, stride) = (data.offset.max(0) as usize, data.stride.max(0) as usize);
+                let fits = data.width as u32 >= width
+                    && data.height as u32 >= height
+                    && stride >= row
+                    && offset + stride * (height as usize).saturating_sub(1) + row <= length;
+                if !fits || !FORMATS.contains(&data.format) {
+                    return false;
+                }
+                for (y, source) in source.chunks_exact(row).enumerate() {
+                    let start = offset + (band * rows_at_once + y) * stride;
+                    for (x, &[blue, green, red, _]) in source.as_chunks::<4>().0.iter().enumerate()
+                    {
+                        // SAFETY: Smithay gives `memory` as the client's pool, `length` bytes
+                        // long, mapped while this closure runs, and turns a SIGBUS while it is
+                        // written into an error. The row, `row` bytes at `start`, lies within it,
+                        // checked above for the last one, and `x` is below `width`, so that the
+                        // pixel lies in the row. An array of bytes needs no alignment. No
+                        // reference into the pool is made, so a client writing it meanwhile
+                        // spoils only its own buffer.
+                        unsafe {
+                            memory.add(start + x * 4).cast::<[u8; 4]>().write([
+                                blue,
+                                green,
+                                red,
+                                u8::MAX,
+                            ]);
+                        }
+                    }
+                }
+                true
+            })
+        };
+        matches!(abandoned.unless(write), Some(Ok(true)))
+    })
 }
 
 impl State {
-    /// Whether `client` may hold one more capture: an `ext-image-copy-capture-v1` session or a
-    /// `wlr-screencopy` frame waiting, counted together, within
+    /// Whether `client` may hold one more capture: an `ext-image-copy-capture-v1` session, a
+    /// `wlr-screencopy` frame waiting or copied, or a frame of either destroyed before its copy was
+    /// over, counted together, within
     /// [`MAX_CAPTURE_SESSIONS_PER_CLIENT`] for it and [`MAX_CAPTURE_SESSIONS`] for all clients.
     pub(crate) fn may_hold_another_capture(&self, client: &ClientId) -> bool {
         let sessions = self
@@ -221,7 +276,8 @@ impl State {
             self.pending_captures
                 .iter()
                 .filter_map(|pending| match &pending.destination {
-                    Destination::Wlr(frame) => Some(frame.client()),
+                    Destination::Wlr(frame, _) => Some(frame.client()),
+                    Destination::Nobody(client @ Some(_)) => Some(client.clone()),
                     _ => None,
                 });
         let mut all = 0;
@@ -229,6 +285,7 @@ impl State {
         for owner in sessions
             .map(|owner| owner.map(|owner| owner.id()))
             .chain(wlr_frames)
+            .chain(self.captures_out.clients())
         {
             all += 1;
             if owner.as_ref() == Some(client) {
@@ -284,32 +341,35 @@ impl ImageCopyCaptureHandler for State {
     }
 
     fn frame(&mut self, session: &SessionRef, frame: Frame) {
-        let Some(&(_, output, last_frame)) = self
-            .screencopy
-            .sessions
-            .iter()
-            .find(|(s, _, _)| *s == *session)
-        else {
+        let mut sessions = self.screencopy.sessions.iter();
+        let Some((_, output, last)) = sessions.find(|(kept, _, _)| *kept == *session) else {
             frame.fail(CaptureFailureReason::Stopped);
             return;
         };
+        // A later frame waits for new content only while the output drew nothing since the
+        // session's last: what it drew meanwhile is the next frame.
+        let (output, last_copied) = (*output, last.as_ref().map(|last| last.drawn_frames));
         let frame = ClientFrame {
             frame,
             session: session.clone(),
         };
-        // A later frame waits for new content only while the output drew nothing since the
-        // session's last: what it drew meanwhile is the next frame.
-        let drawn = self
-            .output_index(output)
-            .map(|index| self.outputs[index].drawn_frames);
-        let new_content = last_frame.is_some() && last_frame == drawn;
-        self.queue_capture(output, new_content, Destination::Client(frame));
+        let abandoned = frame
+            .client()
+            .map_or(0, |client| self.captures_abandoned_by(&client));
+        if abandoned >= MAX_CAPTURE_SESSIONS_PER_CLIENT {
+            tracing::debug!(output = output.0, "a frame past the captures' bounds fails");
+            frame.fail(Failure::ForNow);
+            return;
+        }
+        self.queue_capture(Some(output), last_copied, Destination::Client(frame));
     }
 
     fn frame_aborted(&mut self, aborted: FrameRef) {
-        self.pending_captures.retain(|pending| {
-            !matches!(&pending.destination, Destination::Client(waiting) if waiting.frame == aborted)
-        });
+        self.forget_client_captures(
+            |waiting| matches!(waiting, Destination::Client(waiting) if waiting.frame == aborted),
+        );
+        self.captures_out
+            .abandon(|copied| matches!(copied, ClientEnd::Ext(copied) if copied.frame == aborted));
     }
 
     fn session_destroyed(&mut self, destroyed: SessionRef) {

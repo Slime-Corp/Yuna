@@ -42,7 +42,7 @@ fn area(rect: PixelRect) -> i128 {
 }
 
 /// What both hold; none when they do not overlap.
-fn common(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
+pub(crate) fn common(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
     let (x, y) = (a.x.max(b.x), a.y.max(b.y));
     let right = a.x.saturating_add(a.width).min(b.x.saturating_add(b.width));
     let bottom =

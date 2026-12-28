@@ -1,0 +1,651 @@
+//! Captures from their frame's end to their answer: the copies the GPU makes of an output's image,
+//! given to it as the frame ends, before the output is drawn again, and finished off the loop by the
+//! captures' task (`capture_task.rs`), so that no frame waits for a capture.
+//!
+//! What the loop does of a capture is to give the copy, to take its answer, and to tell its client.
+//! Clients' captures of one part of an output at one refresh share a copy.
+//!
+//! A client that stops waiting for its frame meanwhile has its buffer back at once: nothing more is
+//! written into it ([`Abandoned`]), but for a dmabuf, which the GPU was already told to write. The
+//! copy still counts among what the client keeps until it ends, so that one that asks frames and
+//! destroys them has no more of them made than one that waits.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use calloop::ping::Ping;
+use wayland_server::backend::ClientId;
+use wayland_server::protocol::wl_buffer::WlBuffer;
+use yuna_render::{Readback, RenderError, Renderer, Submission};
+use yuna_types::{OutputId, PixelRect, WindowId};
+
+use crate::Error;
+use crate::capture::{
+    Area, CaptureTicket, CapturedFrame, Destination, Failure, Memory, PendingCapture, WatchedFrame,
+};
+use crate::capture_task::{
+    Abandoned, Answer, CaptureTask, CopiedInto, EndedCopy, GivenCopy, Job, ShmWrite,
+};
+use crate::changes::Watch;
+use crate::clock::ClockMode;
+use crate::output::RefreshAt;
+use crate::render::vulkan::frame_bound;
+use crate::screencopy::ClientFrame;
+use crate::state::State;
+use crate::wlr_screencopy::{WlrBuffer, WlrFrame};
+
+/// The most copies made at once for agents' captures, those cancelled included.
+const MAX_AGENT_COPIES: usize = 4;
+
+/// The copies the GPU makes, and the task that finishes them.
+#[derive(Debug)]
+pub(crate) struct CapturesOut {
+    task: CaptureTask,
+    /// Wakes the loop at each of the task's answers; none before [`State::finish_captures_apart`].
+    answered: Option<Ping>,
+    /// The next capture's or copy's number.
+    next: u64,
+    out: Vec<CopyOut>,
+    /// The copies a test keeps from ending
+    /// ([`Compositor::hold_captures`](crate::Compositor::hold_captures)).
+    held: Option<Vec<GivenCopy>>,
+}
+
+impl CapturesOut {
+    /// Copies of `renderer`'s, which the loop finishes until [`State::finish_captures_apart`].
+    pub(crate) fn new(renderer: &Renderer) -> CapturesOut {
+        CapturesOut {
+            task: CaptureTask::inline(renderer.waiter(), frame_bound(renderer)),
+            answered: None,
+            next: 0,
+            out: Vec::new(),
+            held: None,
+        }
+    }
+
+    fn number(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    /// The clients of the frames copied now that count among what each keeps beside its sessions:
+    /// `wlr-screencopy`'s, and those abandoned.
+    pub(crate) fn clients(&self) -> impl Iterator<Item = Option<ClientId>> + '_ {
+        let copies = self.out.iter().flat_map(|out| match &out.to {
+            CopiedTo::Clients(copies) => copies.as_slice(),
+            CopiedTo::Agent(_) => &[],
+        });
+        copies
+            .filter(|copy| !matches!(copy.waiting, Some(ClientEnd::Ext(_))))
+            .map(|copy| copy.client.clone())
+    }
+
+    /// The abandoned frames of `client` copied now.
+    fn abandoned_by(&self, client: &ClientId) -> usize {
+        let copies = self.out.iter().flat_map(|out| match &out.to {
+            CopiedTo::Clients(copies) => copies.as_slice(),
+            CopiedTo::Agent(_) => &[],
+        });
+        copies
+            .filter(|copy| copy.waiting.is_none() && copy.client.as_ref() == Some(client))
+            .count()
+    }
+
+    /// Abandons the clients' frames that `are_they` names, and gives them: their buffers are
+    /// their clients' again.
+    pub(crate) fn abandon(&mut self, are_they: impl Fn(&ClientEnd) -> bool) -> Vec<ClientEnd> {
+        let copies = self.out.iter_mut().filter_map(|out| match &mut out.to {
+            CopiedTo::Clients(copies) => Some(copies),
+            CopiedTo::Agent(_) => None,
+        });
+        let mut abandoned = Vec::new();
+        for copy in copies.flatten() {
+            if let Some(end) = copy.waiting.take_if(|end| are_they(end)) {
+                copy.abandoned.abandon();
+                abandoned.push(end);
+            }
+        }
+        abandoned
+    }
+}
+
+/// A copy the GPU makes, or whose pixels are being written.
+#[derive(Debug)]
+struct CopyOut {
+    copy: u64,
+    output: OutputId,
+    /// When the frame copied is presented.
+    presented_at: Duration,
+    to: CopiedTo,
+}
+
+#[derive(Debug)]
+enum CopiedTo {
+    Agent(AgentCopy),
+    /// In the order of the copy's writes.
+    Clients(Vec<ClientCopy>),
+}
+
+#[derive(Debug)]
+struct AgentCopy {
+    ticket: CaptureTicket,
+    area: Area,
+    window: Option<WindowId>,
+    presented: RefreshAt,
+    /// Its output's physical pixels per logical unit.
+    scale: f64,
+    changes: Watch,
+}
+
+#[derive(Debug)]
+struct ClientCopy {
+    client: Option<ClientId>,
+    /// The client's frame; none once it stopped waiting for it.
+    waiting: Option<ClientEnd>,
+    abandoned: Arc<Abandoned>,
+    /// What changed in the part copied since the client's last frame, from the part's corner.
+    damage: Vec<PixelRect>,
+    /// Whether it had one.
+    copied_before: bool,
+    copied: LastCopy,
+}
+
+/// A client's frame, of either protocol.
+#[derive(Debug)]
+pub(crate) enum ClientEnd {
+    Ext(ClientFrame),
+    Wlr(WlrFrame),
+}
+
+impl ClientEnd {
+    fn client(&self) -> Option<ClientId> {
+        match self {
+            ClientEnd::Ext(frame) => frame.client(),
+            ClientEnd::Wlr(frame) => frame.client(),
+        }
+    }
+
+    pub(crate) fn fail(self, failure: Failure) {
+        match self {
+            ClientEnd::Ext(frame) => frame.fail(failure),
+            ClientEnd::Wlr(frame) => frame.fail(),
+        }
+    }
+}
+
+/// What a client last copied of an output: what is new, and what changed, is told from it.
+#[derive(Debug)]
+pub(crate) struct LastCopy {
+    /// How many frames the output had drawn.
+    pub drawn_frames: u64,
+    /// The output's size, in physical pixels.
+    size: (u32, u32),
+    /// What was drawn again since.
+    changes: Watch,
+}
+
+/// What of `part` of an output of `size` changed since `last`, from `part`'s corner; all of it for a
+/// client that copied nothing of the output at that size.
+fn damage_since(last: Option<&LastCopy>, size: (u32, u32), part: PixelRect) -> Vec<PixelRect> {
+    let from_corner = |rect: PixelRect| PixelRect {
+        x: rect.x - part.x,
+        y: rect.y - part.y,
+        ..rect
+    };
+    match last.filter(|last| last.size == size) {
+        Some(last) => {
+            let changed = last.changes.rects().into_iter();
+            changed
+                .filter_map(|rect| crate::changes::common(rect, part))
+                .map(from_corner)
+                .collect()
+        }
+        None => vec![from_corner(part)],
+    }
+}
+
+/// The clients' `wl_shm` frames that show one part of an output.
+struct SharedCopy {
+    part: PixelRect,
+    memory: Option<Readback>,
+    writes: Vec<ShmWrite>,
+    clients: Vec<ClientCopy>,
+}
+
+impl State {
+    /// Has captures finished off the loop, which `answered` wakes, unless the clock is manual.
+    pub(crate) fn finish_captures_apart(&mut self, answered: Ping) -> Result<(), Error> {
+        // Kept whatever the clock: a ping dropped wakes the loop once.
+        self.captures_out.answered = Some(answered.clone());
+        if self.clock.mode() == ClockMode::Manual {
+            return Ok(());
+        }
+        let bound = frame_bound(&self.renderer);
+        self.captures_out.task = CaptureTask::start(self.renderer.waiter(), bound, answered)
+            .map_err(|e| Error::Renderer(format!("no thread to finish captures on: {e}")))?;
+        Ok(())
+    }
+
+    /// A number no other capture has.
+    pub(crate) fn number_capture(&mut self) -> u64 {
+        self.captures_out.number()
+    }
+
+    /// How many copies the GPU makes, or are being written.
+    pub(crate) fn copies_out(&self) -> usize {
+        self.captures_out.out.len()
+    }
+
+    /// Whether an agent may ask one more capture: [`MAX_AGENT_COPIES`].
+    pub(crate) fn may_copy_for_an_agent(&self) -> bool {
+        let out = self.captures_out.out.iter();
+        let copied = out.filter(|out| matches!(out.to, CopiedTo::Agent(_)));
+        let cancelled = self
+            .pending_captures
+            .iter()
+            .filter(|pending| matches!(pending.destination, Destination::Nobody(None)));
+        copied.count() + cancelled.count() < MAX_AGENT_COPIES
+    }
+
+    /// The frames of `client` that Yuna still makes though it destroyed them.
+    pub(crate) fn captures_abandoned_by(&self, client: &ClientId) -> usize {
+        let pending = self.pending_captures.iter().filter(
+            |pending| matches!(&pending.destination, Destination::Nobody(Some(of)) if of == client),
+        );
+        pending.count() + self.captures_out.abandoned_by(client)
+    }
+
+    /// Has the task do `job`, or the loop itself in its place.
+    pub(crate) fn ask_capture_task(&mut self, job: Job) {
+        let job = match (job, &mut self.captures_out.held) {
+            (Job::Finish(given), Some(held)) => return held.push(given),
+            (job, _) => job,
+        };
+        match self.captures_out.task.ask(job) {
+            Ok(answer) => {
+                if let Some(answer) = answer {
+                    self.capture_answered(answer);
+                }
+            }
+            Err(job) => {
+                self.capture_task_ended();
+                // Done by the loop from now on.
+                self.ask_capture_task(*job);
+            }
+        }
+    }
+
+    /// Takes the task's answers.
+    pub(crate) fn take_capture_answers(&mut self) {
+        loop {
+            match self.captures_out.task.next_answer() {
+                Ok(Some(answer)) => self.capture_answered(answer),
+                Ok(None) => return,
+                Err(_) => return self.capture_task_ended(),
+            }
+        }
+    }
+
+    /// The task ended, which only a panic of its own does: what it had is lost, and the loop does
+    /// its work from now on.
+    fn capture_task_ended(&mut self) {
+        tracing::error!("the captures' task ended: the loop finishes captures itself");
+        while let Ok(Some(answer)) = self.captures_out.task.next_answer() {
+            self.capture_answered(answer);
+        }
+        let bound = frame_bound(&self.renderer);
+        self.captures_out.task = CaptureTask::inline(self.renderer.waiter(), bound);
+        self.fail_copies_out("the task that finishes captures ended");
+        self.ask_memory_again();
+    }
+
+    /// Fails every copy the GPU was given.
+    fn fail_copies_out(&mut self, why: &str) {
+        for copy in std::mem::take(&mut self.captures_out.out) {
+            self.fail_copy(copy.to, why);
+        }
+    }
+
+    /// Asks again the memory of every capture that waits for it.
+    fn ask_memory_again(&mut self) {
+        let waiting: Vec<(u64, usize)> = self
+            .pending_captures
+            .iter()
+            .filter(|pending| matches!(pending.memory, Memory::Asked))
+            .map(|pending| (pending.capture, self.bytes_to_copy(pending)))
+            .collect();
+        for (capture, bytes) in waiting {
+            self.ask_capture_task(Job::MakeMemory { capture, bytes });
+        }
+    }
+
+    fn capture_answered(&mut self, answer: Answer) {
+        match answer {
+            Answer::Memory { capture, made } => self.capture_has_memory(capture, made),
+            Answer::Copied(ended) => self.copy_ended(ended),
+        }
+    }
+
+    /// Gives back memory nobody reads any more: freeing it takes the loop long.
+    pub(crate) fn take_back_memory(&mut self, memory: Option<Readback>) {
+        self.reuse_memory(memory, false);
+    }
+
+    /// As [`State::take_back_memory`]; kept a while for the next capture if `keep`.
+    fn reuse_memory(&mut self, memory: Option<Readback>, keep: bool) {
+        if let Some(memory) = memory {
+            self.ask_capture_task(Job::TakeBack { memory, keep });
+        }
+    }
+
+    /// Has the copies given to the GPU from now on kept from ending, or ends those kept: a test's.
+    pub(crate) fn hold_captures(&mut self, hold: bool) {
+        if hold {
+            self.captures_out.held.get_or_insert_default();
+        } else {
+            for given in self.captures_out.held.take().unwrap_or_default() {
+                self.ask_capture_task(Job::Finish(given));
+            }
+        }
+    }
+
+    /// Copies output `index`'s last frame, presented at refresh `presented`, for each of
+    /// `captures`: the part each agent's shows, and each part clients' show once for them all.
+    pub(crate) fn copy(
+        &mut self,
+        index: usize,
+        captures: Vec<PendingCapture>,
+        presented: RefreshAt,
+    ) {
+        let output = &self.outputs[index];
+        if !output.target.holds_a_frame() {
+            for capture in captures {
+                let why = "its output has drawn no frame yet";
+                self.fail_pending(capture, why, Failure::ForNow);
+            }
+            return;
+        }
+        let (width, height) = (output.mode.width(), output.mode.height());
+        let whole = PixelRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let mut shared: Vec<SharedCopy> = Vec::new();
+        for capture in captures {
+            let memory = capture.memory.held();
+            match capture.destination {
+                Destination::Agent {
+                    ticket,
+                    target,
+                    size,
+                    most,
+                } => match self.agent_area(index, target, size) {
+                    Ok((area, window)) => {
+                        let area = area.within(most);
+                        let part = area.part();
+                        let agent = AgentCopy {
+                            ticket,
+                            area,
+                            window,
+                            presented,
+                            scale: self.outputs[index].mode.scale().get(),
+                            changes: self.watches.watch(self.outputs[index].id, Some(part)),
+                        };
+                        let given = self.give_copy(index, part, memory);
+                        let to = CopiedTo::Agent(agent);
+                        self.copy_given(index, given, part, (to, Vec::new()), presented);
+                    }
+                    Err(why) => {
+                        self.captured.push((ticket, Err(why)));
+                        self.take_back_memory(memory);
+                    }
+                },
+                Destination::Client(frame) => {
+                    let buffer = frame.buffer();
+                    let copy = self.client_copy(index, whole, ClientEnd::Ext(frame));
+                    let spare = share(&mut shared, whole, memory, copy, buffer);
+                    self.take_back_memory(spare);
+                }
+                Destination::Wlr(frame, WlrBuffer::Shm(buffer)) => {
+                    let part = frame.part();
+                    let copy = self.client_copy(index, part, ClientEnd::Wlr(frame));
+                    let spare = share(&mut shared, part, memory, copy, buffer);
+                    self.take_back_memory(spare);
+                }
+                Destination::Wlr(frame, WlrBuffer::Dmabuf(mut into)) => {
+                    let part = frame.part();
+                    let to = CopiedTo::Clients(vec![self.client_copy(
+                        index,
+                        part,
+                        ClientEnd::Wlr(frame),
+                    )]);
+                    let target = &mut self.outputs[index].target;
+                    let given = target.copy_to_dmabuf(&mut self.renderer, part, &mut into);
+                    let given = given.map(|submission| (submission, CopiedInto::Dmabuf(into)));
+                    self.copy_given(index, given, part, (to, Vec::new()), presented);
+                }
+                Destination::Nobody(_) => self.take_back_memory(memory),
+            }
+        }
+        for copy in shared {
+            let given = self.give_copy(index, copy.part, copy.memory);
+            let to = (CopiedTo::Clients(copy.clients), copy.writes);
+            self.copy_given(index, given, copy.part, to, presented);
+        }
+    }
+
+    /// Gives the GPU a copy of `part` of output `index`'s last frame, into `memory` if it holds as
+    /// much, else into some made here: a window may have grown since it was asked.
+    fn give_copy(
+        &mut self,
+        index: usize,
+        part: PixelRect,
+        memory: Option<Readback>,
+    ) -> Result<(Submission, CopiedInto), RenderError> {
+        let began = Instant::now();
+        let bytes = bytes_of(part);
+        let mut pixels = match memory {
+            Some(memory) if memory.holds(bytes) => memory,
+            _ => self.renderer.waiter().readback(bytes)?,
+        };
+        let output = &mut self.outputs[index];
+        let submission = output.target.copy(&mut self.renderer, part, &mut pixels)?;
+        // What a capture costs the loop, which tests and measurements read.
+        tracing::debug!(
+            output = output.id.0,
+            width = part.width,
+            height = part.height,
+            took_us = began.elapsed().as_micros(),
+            "capture copied"
+        );
+        Ok((submission, CopiedInto::Memory(pixels)))
+    }
+
+    /// Has the task finish `given`, a copy of `part` of output `index`, for `to`, with its writes;
+    /// one that the renderer refused fails now.
+    fn copy_given(
+        &mut self,
+        index: usize,
+        given: Result<(Submission, CopiedInto), RenderError>,
+        part: PixelRect,
+        (to, writes): (CopiedTo, Vec<ShmWrite>),
+        presented: RefreshAt,
+    ) {
+        let output = self.outputs[index].id;
+        let (submission, into) = match given {
+            Ok(given) => given,
+            Err(error) => return self.copy_failed(output, to, &error),
+        };
+        let copy = self.captures_out.number();
+        self.captures_out.out.push(CopyOut {
+            copy,
+            output,
+            presented_at: presented.at,
+            to,
+        });
+        self.ask_capture_task(Job::Finish(GivenCopy {
+            copy,
+            submission,
+            into,
+            size: (part.width, part.height),
+            writes,
+        }));
+    }
+
+    /// `end`'s share of a copy of `part` of output `index`, made now.
+    fn client_copy(&mut self, index: usize, part: PixelRect, end: ClientEnd) -> ClientCopy {
+        let output = &self.outputs[index];
+        let size = (output.mode.width(), output.mode.height());
+        let last = match &end {
+            ClientEnd::Ext(frame) => self.screencopy.last_copy(frame),
+            ClientEnd::Wlr(frame) => self.wlr_copies.last(frame.manager(), output.id),
+        };
+        ClientCopy {
+            client: end.client(),
+            damage: damage_since(last, size, part),
+            copied_before: last.is_some(),
+            waiting: Some(end),
+            abandoned: Arc::default(),
+            copied: LastCopy {
+                drawn_frames: output.drawn_frames,
+                size,
+                changes: self.watches.watch(output.id, None),
+            },
+        }
+    }
+
+    /// A copy ended: its agent has its pixels, its clients are told.
+    fn copy_ended(&mut self, ended: EndedCopy) {
+        let out = &mut self.captures_out.out;
+        let Some(at) = out.iter().position(|out| out.copy == ended.copy) else {
+            // Failed already.
+            if let Ok((_, pixels)) = ended.ended {
+                self.take_back_memory(pixels);
+            }
+            return;
+        };
+        let CopyOut {
+            output,
+            presented_at,
+            to,
+            ..
+        } = out.remove(at);
+        let (written, pixels) = match ended.ended {
+            Ok(ended) => ended,
+            Err(error) => return self.copy_failed(output, to, &error),
+        };
+        match (to, pixels) {
+            (CopiedTo::Agent(agent), Some(pixels)) => {
+                let frame = CapturedFrame::new(
+                    (agent.area, agent.scale),
+                    agent.window,
+                    agent.presented,
+                    pixels,
+                );
+                let changes = agent.changes;
+                self.captured
+                    .push((agent.ticket, Ok(WatchedFrame { frame, changes })));
+            }
+            (CopiedTo::Agent(agent), None) => {
+                let why = "its pixels were lost".to_owned();
+                self.captured.push((agent.ticket, Err(why)));
+            }
+            (CopiedTo::Clients(clients), pixels) => {
+                // One that copied before copies again.
+                let keep = clients.iter().any(|client| client.copied_before);
+                self.reuse_memory(pixels, keep);
+                for (index, client) in clients.into_iter().enumerate() {
+                    // The GPU writes a dmabuf itself.
+                    let written = written.get(index).copied().unwrap_or(true);
+                    match client.waiting {
+                        None => {}
+                        Some(ClientEnd::Ext(frame)) if written => {
+                            let copied = client.copied;
+                            self.screencopy
+                                .finish(frame, &client.damage, copied, presented_at);
+                        }
+                        Some(ClientEnd::Wlr(frame)) if written => {
+                            let copies = &mut self.wlr_copies;
+                            copies.finish(frame, &client.damage, client.copied, presented_at);
+                        }
+                        Some(end) => end.fail(Failure::Unwritten),
+                    }
+                }
+            }
+        }
+    }
+
+    /// A copy of output `output`, for `to`, failed for `error`, which is logged at most once in a
+    /// while: a renderer that fails every copy fails one a refresh.
+    fn copy_failed(&mut self, output: OutputId, to: CopiedTo, error: &RenderError) {
+        let now = self.clock.now();
+        if let Some(index) = self.output_index(output)
+            && let Some(not_logged) = self.outputs[index].failed_copies.failed(now)
+        {
+            tracing::warn!(
+                %error,
+                output = output.0,
+                failed_since_last_line = not_logged,
+                "a capture could not be copied"
+            );
+        }
+        self.fail_copy(to, &format!("its frame could not be copied: {error}"));
+    }
+
+    /// Tells those `to` goes to that it failed, for `why`: each may ask again.
+    fn fail_copy(&mut self, to: CopiedTo, why: &str) {
+        match to {
+            CopiedTo::Agent(agent) => self.captured.push((agent.ticket, Err(why.to_owned()))),
+            CopiedTo::Clients(clients) => {
+                for client in clients {
+                    client.abandoned.abandon();
+                    if let Some(end) = client.waiting {
+                        end.fail(Failure::ForNow);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The bytes of `part`'s pixels.
+pub(crate) fn bytes_of(part: PixelRect) -> usize {
+    part.width as usize * part.height as usize * 4
+}
+
+/// Adds `copy`, of `part` into `buffer`, to the one of `shared` that shows the same part, or as a
+/// new one. Gives back `memory` where that one has some already.
+fn share(
+    shared: &mut Vec<SharedCopy>,
+    part: PixelRect,
+    memory: Option<Readback>,
+    copy: ClientCopy,
+    buffer: WlBuffer,
+) -> Option<Readback> {
+    let write = ShmWrite {
+        buffer,
+        abandoned: Arc::clone(&copy.abandoned),
+    };
+    match shared.iter_mut().find(|shared| shared.part == part) {
+        Some(shared) => {
+            shared.writes.push(write);
+            shared.clients.push(copy);
+            if shared.memory.is_none() {
+                shared.memory = memory;
+                return None;
+            }
+            memory
+        }
+        None => {
+            shared.push(SharedCopy {
+                part,
+                memory,
+                writes: vec![write],
+                clients: vec![copy],
+            });
+            None
+        }
+    }
+}

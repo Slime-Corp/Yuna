@@ -53,7 +53,7 @@ use smithay::wayland::dmabuf::{
 };
 use wayland_server::DisplayHandle;
 use wayland_server::protocol::wl_buffer::WlBuffer;
-use yuna_render::{DmabufPlane, Renderer};
+use yuna_render::{DmabufPlane, DmabufTarget, Renderer};
 use yuna_types::DeviceId;
 
 use crate::state::State;
@@ -71,6 +71,8 @@ pub(crate) struct Offer {
     /// size of, with rows that lie in its file, and a plane only if its file maps as llvmpipe maps
     /// it.
     pub planes_mapped: bool,
+    /// Whether the renderer copies an output's frames into clients' dmabufs (`wlr_screencopy.rs`).
+    pub copied_into: bool,
 }
 
 /// The `dev_t` that names no device: Linux gives none the number 0, and DRM's nodes have major
@@ -126,6 +128,26 @@ fn try_import(renderer: &Renderer, dmabuf: &Dmabuf, device: DeviceId) -> Result<
         .map_err(|error| error.to_string())
 }
 
+/// `dmabuf`, a client's that the global took, for frames to be copied into; or why it cannot be. Its
+/// client may have sealed its file against writing since it was taken: it is looked at again, as then.
+pub(crate) fn copy_target(
+    renderer: &Renderer,
+    dmabuf: &Dmabuf,
+    offer: Offer,
+) -> Result<DmabufTarget, String> {
+    let unwritable = || "its file cannot be written".to_owned();
+    if !planes_are_safe_to_read(dmabuf, offer.planes_mapped) {
+        return Err(unwritable());
+    }
+    let target = renderer
+        .dmabuf_target(&described(dmabuf, offer.device))
+        .map_err(|error| error.to_string())?;
+    if offer.planes_mapped && !dmabuf.handles().all(maps_as_llvmpipe_maps_it) {
+        return Err(unwritable());
+    }
+    Ok(target)
+}
+
 /// The bytes the planes of `buffer` take, if it is a dmabuf: each plane's rows over the buffer's
 /// height, at least what a plane of fewer rows takes.
 pub(crate) fn plane_bytes(buffer: &WlBuffer) -> Option<u64> {
@@ -156,6 +178,7 @@ pub(crate) fn create_global(
         formats: count,
         device,
         planes_mapped,
+        copied_into: count > 0 && !renderer.dmabuf_copy_formats().is_empty(),
     };
     if count == 0 {
         // Lavapipe imports a file through this device alone (ADR-0210).
