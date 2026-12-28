@@ -9,7 +9,7 @@ of Smithay's own behaviours becomes a test in the milestone that replaces its mo
 replacement does not repeat it.
 The owner placed every other item on 2026-11-19: in a milestone of Stage 2a
 ([ADR-0139](adr/0139-stage-2-in-three-gated-parts-2as-path-revised.md)), in Stage 2b, 2c or a
-later stage, or as "Kept" ([audit](audits/2026-11-18-stage-1.md)). Each item, or its section's
+later stage, or as "Kept" ([audit](https://github.com/Slime-Corp/Yuna/blob/34dfee806edd0babd1f5e92c0d1b50d52a90fd6d/docs/audits/2026-11-18-stage-1.md)). Each item, or its section's
 head, names its place.
 
 Smithay's facts here were read at upstream `8fd9fe0`, but where an item names `7ff0ede4`; the pin
@@ -925,7 +925,7 @@ Yuna's code were not traced, but where one is named.
 **The module and its runner.**
 
 - **A test leaving `pass` is checked by review alone.** ADR-0149 makes it a commit of its own
-  that cites the owner's go or an ADR; `wlcs record --merge` names each one against the file it
+  that cites the owner's go or a decision; `wlcs record --merge` names each one against the file it
   replaces, but no check compares `expected.txt` with the push before, as the parity script does
   its baseline's moves. Paid when a test first leaves `pass`, or at Stage 2a's gate review.
 - **A second copy of a test helper.** `yuna-bench`'s `ends_with_its_thread`
@@ -1242,7 +1242,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   ([ADR-0151](adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md)): levels
   2 to 4 at once, it holds `unsafe` code, globals and files that name Smithay, each listed in
   [`crates/map.toml`](../crates/map.toml). The check keeps the lists exact; review keeps them
-  shrinking, an entry added only by an ADR that names it. Each milestone that empties a module
+  shrinking, an entry added only by a page of rules that names it. Each milestone that empties a module
   removes its entries. Paid at Stage 2a, M2.19's done-when (Smithay removed).
 - Clippy's refusal of `thread_local!` is expected at the root of `yuna`'s program
   (`crates/yuna/src/main.rs`), for `fatal.rs`'s mark of the state thread, since clippy honours
@@ -1278,7 +1278,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - Two places say which output shows a window: `scale.rs` reads the last arrangement, `colour/`
   the layout as it is; between a change and the next arrangement they may differ. Stage 2's core
   gives each fact one owner, at Stage 2a, M2.19's done-when (Smithay removed). Found by the [audit
-  of 2026-11-17](audits/2026-11-17-architecture.md).
+  of 2026-11-17](https://github.com/Slime-Corp/Yuna/blob/34dfee806edd0babd1f5e92c0d1b50d52a90fd6d/docs/audits/2026-11-17-architecture.md).
 
 ## The scene
 
@@ -1292,7 +1292,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   item 4). Skipping a subtree nothing changed needs marks recorded when a batch applies, which
   ADR-0133 rules out. The latch's timed run of 2026-12-23 met ADR-0133's 417 µs at 1,500 drawn
   windows, a moving camera closest, 405 µs at the 99th percentile ([measurements](measurements.md)):
-  a layout that draws more, or a slower machine, passes it. Past it, an ADR that revisits ADR-0133
+  a layout that draws more, or a slower machine, passes it. Past it, a decision that revisits ADR-0133
   is put to the owner.
 - A render list's entries do not yet carry their update rate nor whether an effect touches them,
   which ADR-0133 gives them so that planes need no rework: nothing reads them before planes.

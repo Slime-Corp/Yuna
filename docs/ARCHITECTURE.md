@@ -3,8 +3,10 @@
 How Yuna's code fits together, for a developer who has never seen it. This page gives the parts,
 the flows across them, who owns what, and what fails how. Each part's contracts, figures and
 limits are in its code's documentation, linked from here; why each decision was taken is in the
-[ADRs](adr/README.md); what comes next is in the [PLAN](PLAN.md); what falls short is in the
-[debt](debt.md). Terms in italics are defined in the [glossary](glossary.md).
+[pages of rules](rules/README.md) and the older [ADRs](adr/README.md); what comes next is in the [PLAN](PLAN.md); what falls short is in the
+[debt](debt.md). Terms in italics are defined in the
+[glossary of 2026-12-28](https://github.com/Slime-Corp/Yuna/blob/34dfee806edd0babd1f5e92c0d1b50d52a90fd6d/docs/glossary.md), removed since: a part
+of this page that is written again explains its own.
 
 ## In one page
 
@@ -1583,7 +1585,7 @@ A run of the CI tier:
    only if every run of it, on both sides, drew the same frames for the same causes, took the
    same commits, and gave its client the same frame callbacks, pointer events and configures,
    and made it the same buffers; otherwise they are *void*. Each figure has a class: *parity*,
-   worse beyond its threshold; *budget*, against a figure of the ROADMAP or an ADR; *recorded*,
+   worse beyond its threshold; *budget*, against a figure of [`budgets.md`](budgets.md) or an ADR; *recorded*,
    never judged. The classes and thresholds are data,
    [`crates/yuna-bench/parity-thresholds.toml`](../crates/yuna-bench/parity-thresholds.toml),
    each threshold about three times its spread with a floor, by scenario or case where they

@@ -8,7 +8,7 @@ release.
 
 ## [0.1.0] - 2026-11-19
 
-Stage 1, the headless core ([ROADMAP](docs/ROADMAP.md), [history](docs/history.md)): Yuna runs
+Stage 1, the headless core ([ROADMAP](docs/ROADMAP.md), [history](https://github.com/Slime-Corp/Yuna/blob/34dfee806edd0babd1f5e92c0d1b50d52a90fd6d/docs/history.md)): Yuna runs
 without a screen, for agents and tests.
 
 ### Added

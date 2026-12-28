@@ -13,7 +13,7 @@ sets what that core meets from its first commit. Neither says how today's code b
 the ROADMAP's Stage 2 holds, with one exit, Yuna's own core and Vulkan renderer hosting uwui,
 DRM, input and the session, and about seventy features.
 
-What the code imposes, read at the [audit of 2026-11-17](../audits/2026-11-17-architecture.md):
+What the code imposes, read at the [audit of 2026-11-17](https://github.com/Slime-Corp/Yuna/blob/34dfee806edd0babd1f5e92c0d1b50d52a90fd6d/docs/audits/2026-11-17-architecture.md):
 
 - Leaf protocols moved first, as ADR-0039 asked: two globals in nine milestones
   (`color-management-v1`, the X11 shell), both still keeping their state in Smithay's surfaces.

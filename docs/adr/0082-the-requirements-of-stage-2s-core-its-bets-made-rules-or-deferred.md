@@ -27,7 +27,7 @@ sway 1.12, Hyprland 0.57.1, aquamarine 0.16.0, niri 26.04, gamescope 3.17.0, KWi
 Mutter 51.0 ([survey](../survey.md#stage-2s-core-what-the-rivals-reworked)).
 
 [ADR-0074](0074-the-requirements-of-stage-2s-core.md) set these requirements on 2026-11-16. The
-[audit of 2026-11-17](../audits/2026-11-17-architecture.md) and its challenge kept most of them,
+[audit of 2026-11-17](https://github.com/Slime-Corp/Yuna/blob/34dfee806edd0babd1f5e92c0d1b50d52a90fd6d/docs/audits/2026-11-17-architecture.md) and its challenge kept most of them,
 and found a few bets among them, built before anything could measure them: copies between GPUs
 and agents on a second GPU, with no machine of the owner's holding two; eviction of GPU memory, at
 147 MiB for 150 windows ([measurements](../measurements.md)); a message catalogue, with no second

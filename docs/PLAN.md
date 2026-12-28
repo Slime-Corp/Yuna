@@ -1,7 +1,7 @@
 # Plan
 
 What is being worked on now, in one page: under 1,500 words. Direction is in [`ROADMAP.md`](ROADMAP.md), the
-rules in [`rules/`](rules/agents-tools.md) and the older [`adr/`](adr/README.md). A *stage* is a step of the
+rules in [`rules/`](rules/README.md) and the older [`adr/`](adr/README.md). A *stage* is a step of the
 roadmap; a *milestone* is a small, verifiable step of a stage, with its file in [`plan/`](plan/README.md) until it
 is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#definition-of-done).
 
@@ -20,14 +20,13 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   out on 2026-12-24. Known already:
   [Mesa 26.3.3](https://docs.mesa3d.org/relnotes/26.3.3.html), which fixes two overflows of llvmpipe, dmabufs refused under Wayland
   with Intel's driver, and AMD's anti-lag pacing.
-- Push to `main` only a state where `scripts/check.sh` passes, and follow CI to green after each push.
 
 ## Status
 
 | Stage | Goal | Status |
 |---|---|---|
-| [1](history.md#stage-1--the-headless-core--01) | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| [2a](history.md#stage-2a--yunas-own-base-headless-in-progress) | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.9, M2.12a to M2.12c, M2.14, M2.18, M2.20 done |
+| 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.9, M2.12a to M2.12c, M2.14, M2.18, M2.20 done |
 | 2b, 2c | A desktop to log in to; the features | After 2a's gate |
 
 ## Ideas
@@ -55,8 +54,11 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 
 - A second Xwayland at scale 1 for games, on its own display, so that a game on an output of a
   smaller scale always draws at its mode ([ADR-0069](adr/0069-fullscreen-x11-games-gamescope-and-xwaylands-emulated-modes-kept.md)).
-- Each of `yuna`'s entries in `crates/map.toml` naming its ADR, which the map's script checks
+- Each of `yuna`'s entries in `crates/map.toml` naming its ADR or its page of rules, which the map's script checks
   exists, so that the check refuses an entry added without one.
+- CI in about 10 minutes in place of 18, estimated and not measured, with nothing left out: `check` cut in two jobs, the
+  tests and the rest; the headless tests, 440 s of its 17 minutes, over two runners; the parity scenarios over two jobs.
+  For the owner.
 
 ## Known debt
 

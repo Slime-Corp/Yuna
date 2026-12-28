@@ -2366,7 +2366,7 @@ cause not looked for. The run file is kept locally with the bench's others.
 
 The throwaway prototype of [ADR-0073](adr/0073-vulkan-alone-uwui-for-what-yuna-draws-and-a-prototype-of-what-no-rival-measures.md),
 commit `86984e3` of branch `prototype/vulkan`, run from GitHub as the owner runs it
-([owner's runs](owner-runs.md#1-the-vulkan-prototype-on-the-laptop-and-the-steam-deck)), at
+([owner's runs](https://github.com/Slime-Corp/Yuna/blob/34dfee806edd0babd1f5e92c0d1b50d52a90fd6d/docs/owner-runs.md#1-the-vulkan-prototype-on-the-laptop-and-the-steam-deck)), at
 3840 × 2160, under the agents' exclusive lock:
 `nix run 'github:HoneySlatt/Yuna/prototype/vulkan#vulkan-prototype' -- report --size 3840x2160`,
 on device 0, then with `VK_ICD_FILENAMES` on the shell's lavapipe. Machine as in M1.4's B4: RX 6900
@@ -2448,7 +2448,7 @@ Mesa 26.1.5, Linux 7.1.5; the GPU's level `auto`. No timed part disturbed.
 
 ### The laptop's display (2026-11-16, the owner's run)
 
-The [display check](owner-runs.md#2-the-laptops-display-through-a-vulkan-compositor): sway 1.12
+The [display check](https://github.com/Slime-Corp/Yuna/blob/34dfee806edd0babd1f5e92c0d1b50d52a90fd6d/docs/owner-runs.md#2-the-laptops-display-through-a-vulkan-compositor): sway 1.12
 on wlroots 0.20.2's Vulkan renderer (`WLR_RENDERER=vulkan`), from a virtual terminal, on the
 laptop's panel, a Chimei Innolux eDP panel at 1600 × 900 and 60 Hz (40 Hz also offered), with
 `vkcube` and mpv's test pattern for about 3 min 20 s. The owner saw both smooth. wlroots drew
