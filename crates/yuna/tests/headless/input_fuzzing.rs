@@ -12,7 +12,10 @@ use std::time::Duration;
 
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{DispatchError, Proxy};
-use yuna::{AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, Config, KeyboardLayout, OutputMode};
+use yuna::{
+    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, ClockMode, Compositor, Config, KeyboardLayout,
+    OutputMode, ServedSeat,
+};
 use yuna_types::{OutputId, SeatId};
 
 use crate::client::{Parent, Placement};
@@ -121,8 +124,11 @@ struct Told {
 impl Scene {
     fn new() -> Scene {
         let mut compositor = Compositor::new(Config {
-            check_scene: false,
-            ..crate::of_an_agents_seat()
+            seat: ServedSeat::Agent(AGENT_SEAT),
+            outputs: Vec::new(),
+            clock: ClockMode::Manual,
+            listen: false,
+            ..Config::default()
         })
         .expect("the compositor starts");
         let seat = AGENT_SEAT;

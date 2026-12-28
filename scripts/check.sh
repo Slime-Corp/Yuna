@@ -79,6 +79,11 @@ check_lints() {
     cargo clippy --workspace --all-targets --locked \
         --features yuna/parity-canary,yuna-layout/parity-canary,yuna-motion/parity-canary \
         -- -D warnings
+    # The fuzz target built from the tests' files: only its weekly run would tell that a change to
+    # them broke it. The others read modules of `yuna` that `--cfg fuzzing` alone compiles, a flag
+    # that would build every dependency again.
+    cargo clippy --manifest-path fuzz/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
+        --bin input --locked -- -D warnings
 }
 
 # The crate map (ADR-0151): scripts/crate-map.py compares crates/map.toml with the code. It guards

@@ -362,7 +362,8 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
    ([ADR-0146](docs/adr/0146-the-compositors-interface-yuna-types-and-yuna-ipcs-commands.md));
 2. `format`, `cargo fmt --check`;
 3. `lints`, clippy over every target, warnings as errors, twice: the second time with the
-   parity script's canaries (`--features yuna/parity-canary,…`), code no other build compiles;
+   parity script's canaries (`--features yuna/parity-canary,…`), code no other build compiles; then over the fuzz
+   target `input`, built from the tests' files;
 4. `map`, `scripts/crate-map.py`: the crate map, `crates/map.toml`, against the code
    ([ADR-0151](docs/adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md));
 5. `tests`, the build and the tests;
