@@ -24,6 +24,6 @@ allowed_by = "ADR-0189"
 
 [[move]]
 commit = "0f65ea427f9b190b68ee1af3649f2754841ef6b2"
-figures = ["full: instructions a frame, yuna", "allocations a frame, yuna's code", "Pss_Shmem", "full-4k: a frame's drawing time", "full-4k: CPU time a frame"]
-reason = "Yuna draws with Vulkan alone. Its own code copies the clients' pixels that Smithay's renderer gave to OpenGL: 11.6 % more of its instructions on a whole frame, whose total falls thirtyfold. Lavapipe keeps its images in shared memory. Yuna's own allocations, none for a frame drawn, that memory and a whole frame's times are judged from now on."
+figures = ["full: instructions a frame, yuna", "input: instructions a frame", "context switches a frame", "allocations a frame, yuna's code", "Pss_Shmem", "full-4k: a frame's drawing time", "full-4k: CPU time a frame"]
+reason = "Yuna draws with Vulkan alone. Its own code copies the clients' pixels that Smithay's renderer gave to OpenGL: 11.6 % more of its instructions on a whole frame, whose total falls thirtyfold. A fence tells a frame's end, which wakes the loop: 0.8 to 1.2 context switches a frame more. The C library's malloc runs more on the heap that Vulkan's start leaves, 4 % of input's instructions. Lavapipe keeps its images in shared memory. Yuna's own allocations, none for a frame drawn, that memory and a whole frame's times are judged from now on."
 allowed_by = "ADR-0233, the owner's go, 2026-12-28"
