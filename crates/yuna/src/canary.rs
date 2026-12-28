@@ -10,15 +10,13 @@
 //! at start, names the one cost turned on:
 //!
 //! - `spin`: instructions in Yuna's own code each frame drawn, sized for Yuna's own figure;
-//! - `spin-total`: the same, sized for the total's figure, llvmpipe's and Mesa's instructions
-//!   included;
+//! - `spin-total`: the same, sized for the total's figure, lavapipe's instructions included;
 //! - `allocate`: one allocation each frame drawn, freed at once;
 //! - `leak`: 64 bytes kept every 16 frames drawn, 4 bytes a frame;
 //! - `memory`: 1 MiB kept and written at start;
 //! - `wake`: a timer each second, at rest too;
 //! - `frame-wake`: one more wake of the event loop each frame drawn, after a sleep: 20 times the
-//!   threshold of a frame's wakes, 5 times that of its context switches, the least a frame's own
-//!   wake can be;
+//!   threshold of a frame's wakes, the least a frame's own wake can be;
 //! - `round`: instructions in each round of the event loop;
 //! - `spin-draw`: the timed tier's spin, a wait of [`DRAW_SPIN`] on the processor inside each
 //!   frame's drawing, which its time (`took_us`) counts;
@@ -33,11 +31,11 @@ use std::time::{Duration, Instant};
 /// (`crates/yuna-bench/parity-thresholds.toml`). `input`'s is wider, 0.6 % of 542,000, but
 /// `input` draws no frame, so no spin.
 const SPIN_TURNS: u64 = 600;
-/// The turns of [`spin`] a frame for `spin-total`: about 160,000 instructions, twice the
-/// threshold of a frame's total in `full`, the widest of the scenarios that draw (0.1 % of 80.6
-/// million at M2.1); 2.2 times `motion`'s, 4.8 times `partial`'s, 8.4 times `many`'s. `idle` and
+/// The turns of [`spin`] a frame for `spin-total`: about 25,000 instructions, twice the
+/// threshold of a frame's total in `motion`, the widest of the scenarios that draw (12,100); 2.7
+/// times `full`'s, 3.8 times `many`'s, 8 to 16 times `scaled`'s and `partial`'s. `idle` and
 /// `input` draw no frame.
-const TOTAL_SPIN_TURNS: u64 = 37_000;
+const TOTAL_SPIN_TURNS: u64 = 5_800;
 /// The turns of [`spin`] a round for `round`: about 1,300 instructions, twice the threshold of
 /// `idle`'s, whose rounds draw nothing.
 const ROUND_TURNS: u64 = 300;

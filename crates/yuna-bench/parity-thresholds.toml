@@ -18,6 +18,11 @@
 # a median sets aside. A threshold is set again if a self control or a push of unchanged code
 # flags its figure. The timed and GPU tiers' entries, after the CI tier's, come from that day's
 # self controls.
+#
+# Set again for Vulkan, 2026-12-28 (ADR-0233): the instructions a frame of every thread, the context
+# switches, Yuna's own allocations and Pss_Shmem, from the tree against itself, one series of five a
+# side on the owner's desktop (Ryzen 7 7800X3D). The others' spreads there stayed under a third of
+# their thresholds, or are said beside them.
 
 format = 2
 
@@ -42,64 +47,64 @@ figure = "instructions a frame"
 group = "*"
 class = "parity"
 relative = 0.001
-absolute = 103000
-basis = "3 × 0.026 %, full's spread; floor 3 × 34,094, input's range: LLVM, compiling llvmpipe's shaders at Yuna's start, counts differently from run to run"
+absolute = 25900
+basis = "floor 3 × 8,613, input's range (1.29 % of 669,771): LLVM, compiling lavapipe's shaders at Yuna's start, counts differently from run to run"
 
 [[threshold]]
 figure = "instructions a frame"
 group = "idle"
 class = "parity"
 relative = 0.001
-absolute = 26300
-basis = "floor 3 × 8,764, idle's range (15.53 % of 56,448): LLVM's start-up counts"
+absolute = 3900
+basis = "floor 3 × 1,292, idle's range (2.55 % of 50,627): LLVM's start-up counts"
 
 [[threshold]]
 figure = "instructions a frame"
 group = "partial"
 class = "parity"
 relative = 0.001
-absolute = 33200
-basis = "floor 3 × 11,061, partial's range (2.33 % of 473,865): LLVM's start-up counts"
+absolute = 1600
+basis = "floor 3 × 519, partial's range (0.23 % of 229,485): LLVM's start-up counts"
 
 [[threshold]]
 figure = "instructions a frame"
 group = "full"
 class = "parity"
 relative = 0.001
-absolute = 63600
-basis = "floor 3 × 21,182, full's range (0.03 % of 80,632,753): LLVM's start-up counts"
+absolute = 9100
+basis = "floor 3 × 3,022, full's range (0.11 % of 2,697,036): LLVM's start-up counts"
 
 [[threshold]]
 figure = "instructions a frame"
 group = "motion"
 class = "parity"
 relative = 0.001
-absolute = 37300
-basis = "floor 3 × 12,423, motion's range (0.02 % of 73,497,063): LLVM's start-up counts"
+absolute = 12100
+basis = "floor 3 × 4,027, motion's range (0.20 % of 1,983,779): LLVM's start-up counts"
 
 [[threshold]]
 figure = "instructions a frame"
 group = "scaled"
 class = "parity"
 relative = 0.001
-absolute = 30700
-basis = "floor 3 × 10,207, scaled's range (1.69 % of 604,382): LLVM's start-up counts"
+absolute = 3000
+basis = "floor 3 × 978, scaled's range (0.43 % of 229,622): LLVM's start-up counts"
 
 [[threshold]]
 figure = "instructions a frame"
 group = "many"
 class = "parity"
 relative = 0.001
-absolute = 19000
-basis = "floor 3 × 6,319, many's range (1.32 % of 478,375): LLVM's start-up counts"
+absolute = 6600
+basis = "floor 3 × 2,178, many's range (0.94 % of 231,480): LLVM's start-up counts"
 
 [[threshold]]
 figure = "instructions a frame"
 group = "input"
 class = "parity"
 relative = 0.001
-absolute = 102300
-basis = "floor 3 × 34,094, input's range (4.34 % of 785,973): LLVM's start-up counts"
+absolute = 25900
+basis = "floor 3 × 8,613, input's range (1.29 % of 669,771): LLVM's start-up counts"
 
 [[threshold]]
 figure = "allocations a frame"
@@ -136,8 +141,39 @@ basis = "floor about 3 × 0.31 blocks, motion's range"
 [[threshold]]
 figure = "allocations a frame, yuna's code"
 group = "*"
-class = "recorded"
-basis = "M2.9's budget is none; judged once the baseline draws with Vulkan"
+class = "parity"
+relative = 0
+absolute = 0.5
+basis = "spread 0 where no frame is drawn; floor half a block"
+
+[[threshold]]
+figure = "allocations a frame, yuna's code"
+group = "motion"
+class = "parity"
+relative = 0
+absolute = 1
+basis = "that of motion's other allocations: a change of the layout still allocates (docs/debt.md)"
+
+[[threshold]]
+figure = "allocations a frame, yuna's code"
+group = "partial"
+class = "budget"
+budget = 0
+basis = "M2.9: Yuna's own code allocates nothing for a frame drawn, the period's own call apart"
+
+[[threshold]]
+figure = "allocations a frame, yuna's code"
+group = "full"
+class = "budget"
+budget = 0
+basis = "M2.9: Yuna's own code allocates nothing for a frame drawn, the period's own call apart"
+
+[[threshold]]
+figure = "allocations a frame, yuna's code"
+group = "scaled"
+class = "budget"
+budget = 0
+basis = "M2.9: Yuna's own code allocates nothing for a frame drawn, the period's own call apart"
 
 [[threshold]]
 figure = "heap growth a frame"
@@ -164,8 +200,10 @@ basis = "never judged: the page cache's share moves with other programs"
 [[threshold]]
 figure = "Pss_Shmem"
 group = "*"
-class = "recorded"
-basis = "lavapipe's images and the clients' buffers mapped: no spread measured yet"
+class = "parity"
+relative = 0
+absolute = 1024
+basis = "spread 0, lavapipe's images and the clients' buffers mapped; floor 1 MiB, an eighth of an image of the output"
 
 [[threshold]]
 figure = "wakes a frame"
@@ -188,8 +226,24 @@ figure = "context switches a frame"
 group = "*"
 class = "parity"
 relative = 0
+absolute = 0.6
+basis = "above many's range, 0.45, the widest, under the one switch a frame that matters: a frame's end wakes the loop, asleep by then or not"
+
+[[threshold]]
+figure = "context switches a frame"
+group = "idle"
+class = "parity"
+relative = 0
 absolute = 0.2
-basis = "floor 4 × 0.05, full's range: each message sent once Yuna sleeps"
+basis = "spread 0, no frame drawn; floor a switch in 5 frames"
+
+[[threshold]]
+figure = "context switches a frame"
+group = "input"
+class = "parity"
+relative = 0
+absolute = 0.2
+basis = "spread 0, no frame drawn; floor a switch in 5 frames"
 
 [[threshold]]
 figure = "wakes at rest"

@@ -308,6 +308,10 @@ const CONTAINERS: [&str; 4] = [
     "/allocator-api2-",
 ];
 
+/// Where the standard library, as it is distributed, names the sources of its own dependencies: the
+/// hashbrown behind `HashMap` among them.
+const STD_REGISTRY: &str = "/cargo/registry/";
+
 fn whose(frame: &str) -> Whose {
     if frame == "[root]" || frame.contains("/vgpreload_") {
         return Whose::Containers;
@@ -323,7 +327,7 @@ fn whose(frame: &str) -> Whose {
     let is_in = |folder: &str| frame.contains(folder);
     if is_in("/rustc/") || is_in("/lib/rustlib/") {
         Whose::Containers
-    } else if is_in("/registry/src/") || is_in("/git/checkouts/") {
+    } else if is_in("/registry/src/") || is_in(STD_REGISTRY) || is_in("/git/checkouts/") {
         let is_container = CONTAINERS.iter().any(|name| is_in(name));
         if is_container {
             Whose::Containers
@@ -471,7 +475,9 @@ totals: 1175
                 {"tb": 8, "tbk": 10, "eb": 0, "fs": [1, 2, 5, 4]},
                 {"tb": 8, "tbk": 100, "eb": 0, "fs": [1, 6, 3, 4]},
                 {"tb": 8, "tbk": 1000, "eb": 0, "fs": [1, 7, 4]},
-                {"tb": 8, "tbk": 10000, "eb": 0, "fs": [1, 2]}
+                {"tb": 8, "tbk": 10000, "eb": 0, "fs": [1, 2]},
+                {"tb": 8, "tbk": 100000, "eb": 0, "fs": [1, 8, 5, 4]},
+                {"tb": 8, "tbk": 1000000, "eb": 0, "fs": [1, 8, 3, 4]}
             ],
             "ftbl": ["[root]",
                 "0x1: malloc (in /nix/store/v-valgrind/libexec/valgrind/vgpreload_dhat-amd64-linux.so)",
@@ -480,9 +486,10 @@ totals: 1175
                 "0x4: main (/w/base/tree/crates/yuna/src/main.rs:3)",
                 "0x5: update (/h/.cargo/git/checkouts/smithay-a74b/ded8143/src/desktop/space.rs:7)",
                 "0x6: insert (/h/.cargo/registry/src/index.crates.io-1949/hashbrown-0.17.0/src/map.rs:5)",
-                "0x7: lp_scene_new (in /nix/store/m-mesa/lib/libgallium-26.3.0.so)"]}"#;
+                "0x7: lp_scene_new (in /nix/store/m-mesa/lib/libgallium-26.3.0.so)",
+                "0x8: do_alloc (/cargo/registry/25cdd57fae9f0462/hashbrown-0.17.1/src/alloc.rs:18)"]}"#;
         let read = read_dhat(text, Path::new("/w/bin/base/yuna"), &[]).unwrap();
-        assert_eq!(read.code_blocks, 10_101);
+        assert_eq!(read.code_blocks, 1_010_101);
     }
 
     #[test]
