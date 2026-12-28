@@ -988,6 +988,8 @@ Yuna's code were not traced, but where one is named.
   place of 2, the pinned baseline's `idle` among them, and the verdict was "worse". Repeated 7
   times, 42 runs of 42 read 2, on both sides. The figure is the mean of 36 runs since M2.9, so that
   half of them must read 3 for that verdict. Kept: it is measured again before it is believed.
+  So is `full`'s "heap growth a frame", read once a side: on 2026-12-28, the pinned baseline read -5.00
+  bytes where it had read 0.00 or -0.25, and a head at 0.00 was called worse.
 
 ## XWayland
 
