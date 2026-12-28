@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use wayland_client::protocol::{wl_shm, wl_surface};
+use wayland_client::protocol::{wl_shm, wl_subsurface, wl_surface};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use yuna::{Compositor, OWNER_SEAT};
 use yuna_ipc::Command;
@@ -581,6 +581,38 @@ fn a_pool_resized_to_nothing_or_less_ends_its_client_alone() {
                 code: wl_shm::Error::InvalidFd as u32,
             },
             "resized to {size}"
+        );
+        drop(client);
+        the_others_go_on(&mut compositor, start, &mut sentinel);
+    }
+}
+
+/// A client places a subsurface above itself, or below: it alone ends, with its window. Above
+/// itself, the topmost, Smithay took it out of its parent's list, then put it back past the end, and
+/// panicked; below, it accepted it ([#43](https://github.com/Slime-Corp/Yuna/issues/43)).
+#[test]
+fn a_subsurface_placed_by_itself_ends_its_client_alone() {
+    let mut compositor = manual_compositor();
+    let start = compositor.now();
+    let mut sentinel = sentinel(&mut compositor, start);
+    for above in [true, false] {
+        let mut client = Client::connect(&mut compositor);
+        let window = open_and_commit(&mut compositor, &mut client, BLUE);
+        let sub = client.add_subsurface(window);
+        let itself = client.subsurface(sub).surface.clone();
+        let role = &client.subsurface(sub).role;
+        if above {
+            role.place_above(&itself);
+        } else {
+            role.place_below(&itself);
+        }
+        assert_eq!(
+            client.protocol_error(&mut compositor),
+            ProtocolError {
+                interface: "wl_subsurface".to_owned(),
+                code: wl_subsurface::Error::BadSurface as u32,
+            },
+            "above: {above}"
         );
         drop(client);
         the_others_go_on(&mut compositor, start, &mut sentinel);

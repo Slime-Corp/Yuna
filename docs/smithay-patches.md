@@ -7,8 +7,8 @@ never rewritten ([ADR-0021](adr/0021-smithays-fork.md),
 upstream ([ADR-0011](adr/0011-built-on-smithay.md)).
 
 Base: upstream `7ff0ede4df2af1ce3500da9ef1ee190d48b49103` ([ADR-0017](adr/0017-smithays-revision.md)),
-branch `yuna-7ff0ede4`; main pins its head, `ded81432`, since 2026-12-25, and pinned `76f2b326`
-earlier that day, `4b54d2f1` from M1.13. Before it, the branch `yuna`,
+branch `yuna-7ff0ede4`; main pins its head, `f299b0ee`, since 2026-12-28; it pinned `ded81432`
+from 2026-12-25, `76f2b326` earlier that day, `4b54d2f1` from M1.13. Before it, the branch `yuna`,
 on upstream `8fd9fe0c`: main pinned `67ec6ed0` from M1.11, `f819b3f0` from M1.10 and `e229954a`
 from M1.6 ([ADR-0042](adr/0042-main-on-smithays-fork.md)); the table gives each patch's commit on
 `yuna` after its commit on `yuna-7ff0ede4`.
@@ -26,6 +26,7 @@ from M1.6 ([ADR-0042](adr/0042-main-on-smithays-fork.md)); the table gives each 
 | 9 | `90ccf543` | `CompositorClientState::waiting_transactions()`: how many of a client's transactions its queue holds. | Smithay's queue is private and has no bound; Yuna bounds what waits by its length. | `waits.rs`; tested by Yuna's `late_drawing.rs`. Goes with M2.16. |
 | 10 | `11ca90a8` | A surface destroyed gives back the buffers of its commits not applied yet, not only those of its pending and current state. | They were never released: a client waiting for them could not draw again. Without a blocker, only a synchronised subsurface left such commits. | Tested by Yuna's `late_drawing.rs`. Goes with M2.16. |
 | 11 | `ded81432` | `CompositorHandler::subsurface_destroyed(surface, parent)`, called as a `wl_subsurface` is destroyed, its parent still known. | Its surface is unmapped at once, with no commit after it: nothing told Yuna to draw the window without it, and it stayed on the screen. | `state.rs`; tested by Yuna's `a_subsurface_destroyed_leaves_the_screen`. Goes with M2.16. |
+| 12 | `f299b0ee` | `wl_subsurface.place_above` and `place_below` with the surface itself as the sibling are refused, `bad_surface`. | Placed above itself, the topmost took itself out of its parent's list, then went back past the end: Smithay panicked, and ended the compositor, every seat with it; the other cases passed without the error that the protocol asks ([#43](https://github.com/Slime-Corp/Yuna/issues/43)). Upstream refuses it since `66ded2f1`. | Every client's subsurfaces; tested by Yuna's `a_subsurface_placed_by_itself_ends_its_client_alone`. Goes with M2.16, or with a base that has it. |
 
 Patch 1 gives the private `build_request` an eighth parameter and allows clippy's
 `too_many_arguments` there, as Smithay does on `AtomicDrmSurface::new`; the owner accepted it on

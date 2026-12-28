@@ -17,8 +17,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **Waiting for the owner**: M2.8b's frame on the laptop ([owner runs](owner-runs.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): due since 2026-12-28, Rust 1.101.0
-  out on 2026-12-24. Known already: a crash of Smithay's to patch first ([#43](https://github.com/Slime-Corp/Yuna/issues/43)),
-  and [Mesa 26.3.3](https://docs.mesa3d.org/relnotes/26.3.3.html), which fixes two overflows of llvmpipe, dmabufs refused under Wayland
+  out on 2026-12-24. Known already:
+  [Mesa 26.3.3](https://docs.mesa3d.org/relnotes/26.3.3.html), which fixes two overflows of llvmpipe, dmabufs refused under Wayland
   with Intel's driver, and AMD's anti-lag pacing.
 - Push to `main` only a state where `scripts/check.sh` passes, and follow CI to green after each push.
 
