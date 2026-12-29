@@ -411,6 +411,33 @@ fn an_agents_captures_count_while_their_memory_is_made() {
     story.assert_over();
 }
 
+/// An isolated capture leaves no spare. Two in quick succession leave one for the next:
+/// a fault on the next allocation then reaches only the request after that one.
+#[test]
+fn an_agent_reuses_memory_only_when_it_captures_repeatedly() {
+    for count in [1, 2] {
+        let mut story = Story::new(ClockMode::Real);
+        for _ in 0..count {
+            story.capture().expect("a capture");
+            let frame = story.captured().expect("an image");
+            story.compositor.take_back_capture(frame);
+        }
+        story
+            .compositor
+            .fail_renderer(yuna::Fault::LostAtAllocation);
+        if count == 2 {
+            story.capture().expect("a capture");
+            let frame = story.captured().expect("no allocation for the spare");
+            assert_eq!(colour_of(&frame), [255, 0, 0]);
+        }
+        story.capture().expect("a capture");
+        let why = story
+            .captured()
+            .expect_err("an allocation loses the device");
+        assert!(why.contains("capture again"), "{why}");
+    }
+}
+
 /// On the real clock, the captures' task makes their memory, waits for the GPU and writes: every kind
 /// is right.
 #[test]

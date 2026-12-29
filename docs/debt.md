@@ -336,16 +336,19 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 
 ## Captures
 
+- On lavapipe at 4K, where the processor draws one refresh in two, a few frames come a refresh late while an agent
+  captures without pause: 2 in 30 s, over 415 captures, a few frames after a copy; up to 8 in 10 s
+  ([measurements](measurements.md#m210--captures-while-two-programs-draw-2026-12-29)). Their cause is not known: the
+  copies, the images' encoding and the drawing share the processor. Kept: 4K at 240 Hz is the GPU's.
 - Smithay `8fd9fe0` ignores what `ext-image-copy-capture-v1` calls protocol errors: a buffer
   attached or damaged after `capture`, a damage of no area, a second `capture`; a `capture`
   without a buffer fails the frame rather than end the client with `no_buffer`. Fixing it needs
   a patch to Smithay.
 - On a manual clock, a capture copied has no time limit until the clock reaches its frame's
   boundary. Kept: the agent advances it.
-- An agent's capture of a 4K output takes 68 to 79 ms to encode in a release build, on its own
+- An agent's capture of a 4K output takes 49 to 64 ms to encode in a release build, on its own
   thread, and about 1.2 s in a debug build, as the tests run; a logical image, its pixels
-  averaged first, takes longer than a physical one. Kept: it runs on its own thread and costs no
-  frame.
+  averaged first, takes longer than a physical one. Kept: it runs on its own thread.
 - Every client of `yuna --headless` may capture its seat's outputs without being asked; consent
   comes with the share picker at Stage 2c
   ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)).

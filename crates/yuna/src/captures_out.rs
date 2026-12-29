@@ -25,7 +25,7 @@ use crate::capture::{
     WatchedFrame,
 };
 use crate::capture_task::{
-    Abandoned, Answer, CaptureTask, CopiedInto, EndedCopy, GivenCopy, Job, ShmWrite,
+    Abandoned, Answer, CaptureTask, CopiedInto, EndedCopy, GivenCopy, Job, SPARES_KEPT, ShmWrite,
 };
 use crate::changes::Watch;
 use crate::clock::ClockMode;
@@ -56,6 +56,9 @@ pub(crate) struct CapturesOut {
     /// The copies a test keeps from ending
     /// ([`Compositor::hold_captures`](crate::Compositor::hold_captures)).
     held: Option<Vec<GivenCopy>>,
+    /// When an agent last gave back a capture's memory: a second one soon after keeps its memory
+    /// as a spare, while a single capture gives it back at once so nothing wakes later.
+    last_agent_memory: Option<Duration>,
 }
 
 impl CapturesOut {
@@ -69,6 +72,7 @@ impl CapturesOut {
             due: Vec::new(),
             shared: Vec::new(),
             held: None,
+            last_agent_memory: None,
         }
     }
 
@@ -377,6 +381,17 @@ impl State {
     /// Gives back memory nobody reads any more: freeing it takes the loop long.
     pub(crate) fn take_back_memory(&mut self, memory: Option<Readback>) {
         self.reuse_memory(memory, false);
+    }
+
+    /// Gives back an agent capture's memory; kept a while when the agent captures again soon.
+    pub(crate) fn take_back_agent_memory(&mut self, memory: Readback) {
+        let now = self.clock.now();
+        let keep = self
+            .captures_out
+            .last_agent_memory
+            .is_some_and(|last| now.saturating_sub(last) <= SPARES_KEPT);
+        self.captures_out.last_agent_memory = Some(now);
+        self.reuse_memory(Some(memory), keep);
     }
 
     /// As [`State::take_back_memory`]; kept a while for the next capture if `keep`.

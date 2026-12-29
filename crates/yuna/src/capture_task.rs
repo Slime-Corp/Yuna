@@ -22,13 +22,12 @@ use crate::tasks::{Joined, Task, TaskThread, spawn};
 /// How long the task waits for the GPU before it looks whether it is asked to stop.
 const SLICE: Duration = Duration::from_millis(100);
 
-/// The memory kept for the captures to come, of the clients that copy frame after frame: a recorder
-/// then has none made at each. A capture made once gives its own back to the system: nothing wakes later
-/// for it.
+/// Spare buffers shared by recorders and agents taking successive captures.
+/// A single capture gives its own back at once so nothing wakes later for it.
 const MOST_SPARES: usize = 2;
 
 /// How long each is kept unused.
-const SPARES_KEPT: Duration = Duration::from_secs(1);
+pub(crate) const SPARES_KEPT: Duration = Duration::from_secs(1);
 
 /// Whether a client stopped waiting for what is written into its buffer, which is its own again from
 /// then on.

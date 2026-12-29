@@ -9,6 +9,79 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.10 — Captures while two programs draw (2026-12-29)
+
+High tier, Linux 7.3.9, Mesa 26.3.3, rustc 1.101.0, release. As at M1.5, two `vkcube` on lavapipe cover the output
+of a headless `yuna mcp` seat. After 3 s of warm-up and the calls that precede the measure, 10 s without captures,
+then logical captures of the whole output, one after another for 10 s. The last call may run over. A miss is a frame
+presented after the boundary it aimed at. A skip is a gap in the sequence of presentations, even if the drawing was
+on time. Neither count is inferred from the number of frames drawn.
+
+On the RX 9070 XT at `profile_peak`, `nix develop -c target/release/examples/agent_time --gpu`, 3840 × 2160 at
+240 Hz and scale 1.5. Three runs of `f399c48` with the bench counting skips and load, then three with the fixes to
+clients' simultaneous requests. The latter used `--calls 5` to shorten the preliminary calls. The later change to
+the bound on simultaneous requests by agents was outside these runs. Each pair below gives **without → with**.
+
+| Run | Frames drawn | Misses | Skips | Captures | Seconds with captures | Median call | Median on the loop |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 2,401 → 2,405 | 0 → 0 | 0 → 0 | 172 | 10.016 | 58.4 ms | 68 µs |
+| 2 | 2,399 → 2,409 | 1 → 1 | 1 → 0 | 173 | 10.041 | 57.8 ms | 68 µs |
+| 3 | 2,400 → 2,401 | 0 → 0 | 0 → 0 | 174 | 10.001 | 57.4 ms | 67 µs |
+| 4 | 2,396 → 2,410 | 3 → 0 | 4 → 0 | 174 | 10.041 | 57.6 ms | 68 µs |
+| 5 | 2,400 → 2,405 | 0 → 0 | 0 → 0 | 173 | 10.015 | 57.8 ms | 68 µs |
+| 6 | 2,400 → 2,414 | 0 → 0 | 0 → 0 | 176 | 10.058 | 56.8 ms | 66 µs |
+
+**No refresh skipped with captures**, over 1,042 calls. The loop gives the GPU the copy in at most 586 µs at p99,
+1,426 µs longest. Encoding takes 50.5–51.1 ms in the median. All twelve windows were quiet by the bench's rule:
+other programs averaged 0.18–0.96 cores and 0–2.1 % of the GPU's drawing engines. This reads their DRM counters:
+the card's own busy percentage read 100 even at rest in this mode. Stage 1's 6 % loss was on the former desktop
+with GLES. This measures a headless seat, not a game's direct scanout or the GPU time of the copy alone.
+
+On the processor alone (lavapipe), the same build and arguments as runs 4–6 except for `--gpu`, with
+`--output 1920x1080@240,1` or `--output 3840x2160@240,1.5`. All windows quiet, other programs averaging
+0.17–0.73 cores and 0–0.1 % of the drawing engines.
+
+| Output | Frames drawn | Misses | Skips | Captures | Seconds with captures | Median call | Median on the loop |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1080p | 2,401 → 2,403 | 0 → 0 | 0 → 0 | 391 | 10.013 | 25.2 ms | 2 µs |
+| 1080p | 2,393 → 2,388 | 6 → 9 | 8 → 13 | 385 | 10.003 | 25.2 ms | 2 µs |
+| 1080p | 2,400 → 2,402 | 0 → 2 | 0 → 2 | 391 | 10.014 | 25.2 ms | 2 µs |
+| 4K | 1,201 → 1,053 | all | 1,200 → 1,370 | 104 | 10.093 | 96.5 ms | 3 µs |
+| 4K | 1,200 → 1,044 | all | 1,201 → 1,360 | 104 | 10.025 | 96.1 ms | 2 µs |
+| 4K | 1,195 → 1,040 | all | 1,205 → 1,360 | 103 | 10.000 | 96.6 ms | 2 µs |
+
+At 4K even without captures, a drawing takes 6.21–6.28 ms in the median for a 4.17 ms period. With captures,
+6.59–6.63 ms. The output draws 104.0–104.3 frames/s against 119.5–120.1 without, about 13 % fewer.
+
+A 4K copy writes 33,177,600 bytes. With lavapipe the first write to each page was left to the same queue that
+draws frames. The capture task now touches each page before the copy. Successive captures reuse the memory.
+The same six runs after the change, all quiet, with other programs averaging under 0.01 cores and at most
+0.1 % of the drawing engines:
+
+| Output | Frames drawn | Misses | Skips | Captures | Seconds with captures | Median call | Median on the loop |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1080p | 2,401 → 2,405 | 0 → 0 | 0 → 0 | 474 | 10.019 | 20.9 ms | 3 µs |
+| 1080p | 2,400 → 2,403 | 0 → 0 | 0 → 0 | 473 | 10.010 | 20.9 ms | 3 µs |
+| 1080p | 2,400 → 2,404 | 0 → 0 | 0 → 0 | 473 | 10.013 | 21.0 ms | 3 µs |
+| 4K | 1,200 → 1,205 | all | 1,199 → 1,204 | 138 | 10.038 | 71.7 ms | 3 µs |
+| 4K | 1,200 → 1,201 | all | 1,199 → 1,208 | 137 | 10.037 | 72.9 ms | 3 µs |
+| 4K | 1,200 → 1,208 | all | 1,199 → 1,208 | 138 | 10.071 | 72.3 ms | 3 µs |
+
+At 1080p, no skips during 1,420 captures. At 4K, 119.7–120.0 frames/s against 120.0. A skip every other refresh
+is normal for this scene on lavapipe. Count the extra skips by subtracting one per interval between frames:
+zero, eight and one with captures, zero without. A longer pair (`--seconds 30`, quiet) gave 3,600 frames in 30 s
+and 3,602 in 30.017 s during 415 captures. The two extra skips fell on the fifth and seventh frames after a
+copy. The frame immediately after each copy always kept the two-refresh cadence. Preparing the pages and reusing
+the memory were not measured apart: the runs that tried were disturbed by other builds.
+
+The same longer pair on the GPU, with this last build, quiet: 7,201 → 7,209 frames, no miss and no skip in either, 551
+captures in 30.035 s, a call 54.3 ms in the median, 28 µs of the loop (46 µs at p99, 1,382 µs longest).
+
+The parity script's CI tier on this desktop, `b596db6` against `910898b`, 988 runs (seed `1798517764590926129`):
+parity held. On `captured`, a 1080p output with two windows and a copy each frame, Yuna's instructions per frame
+fell from 2,988,904 to 2,485,410 (−16.85 %), all threads' from 5,649,527 to 3,621,621 (−35.90 %). Allocations stayed
+at 48, seven in Yuna's own code. This preceded the check that each side made the same number of copies.
+
 ## The field watch's raises (2026-12-28)
 
 The parity script's CI tier, 1,122 runs (seed `1798485465528733201`), on GitHub's runner (AMD EPYC 7763): rustc

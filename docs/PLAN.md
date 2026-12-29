@@ -13,7 +13,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   field through Yuna's tools on its socket, without a second Yuna. uwui's `measure.py` moves from sway to Yuna when its
   measures are taken again on the new machine, at its N1.
 - **M2.10, captures off the loop, and the GPU's loss**: done on 2026-12-29 ([captures](rules/captures.md),
-  [failures](rules/frames-that-fail.md)). The cursor in a capture moves to M2.12f.
+  [failures](rules/frames-that-fail.md)). An agent that captures without pause costs no frame at 4K on the GPU, nor at 1080p
+  on the processor. The cursor in a capture moves to M2.12f.
 - **Next, at the owner's go: [M2.21](plan/m2.21-layer-shell-and-the-shape-of-a-module.md)**, layer-shell, and the shape of a
   protocol module.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and

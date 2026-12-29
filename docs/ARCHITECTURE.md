@@ -960,10 +960,13 @@ draws, if one is armed, else the frame its buffer holds. Nothing is drawn for a 
 No frame waits for one. As the frame it shows ends, before the output is drawn again, the loop gives
 the GPU a copy of its image ([`captures_out.rs`](../crates/yuna/src/captures_out.rs)): into memory,
 or into a client's dmabuf. The task `yuna-copies`
-([`capture_task.rs`](../crates/yuna/src/capture_task.rs)) does the rest: it makes that memory, which the
-system clears first; it waits for the copy, then writes it into the clients' `wl_shm` buffers. The loop
-takes its answer and tells the client. On the manual clock the loop does it all itself, in the call that
-drew the frame.
+([`capture_task.rs`](../crates/yuna/src/capture_task.rs)) makes that memory. On lavapipe it touches each
+page first so that the queue drawing frames never has to fault the pages in. The task waits for the
+copy, then writes it into the clients' `wl_shm` buffers. The loop takes its answer and tells the client.
+On the manual clock the loop does it all itself, in the call that drew the frame.
+
+An isolated capture gives the memory back at once. For a recorder or an agent returning a second image
+within a second, the task keeps up to two buffers in all. Each goes after one second unused.
 
 - **An agent's capture**, MCP's `capture`: the pixels of the whole output, a region in logical
   units, or the rectangle a window was drawn at. Its *capture mapping* says where the image lies in the output's logical units. The server
@@ -973,10 +976,9 @@ drew the frame.
 - **A client's capture**, through `ext-image-copy-capture-v1`
   ([`screencopy.rs`](../crates/yuna/src/screencopy.rs)) or `wlr-screencopy-unstable-v1`
   ([`wlr_screencopy.rs`](../crates/yuna/src/wlr_screencopy.rs)). Every client outside a
-  sandbox sees the globals. The frames that wait for one part of an output share its copy at a
-  refresh, so that a client asking again and again costs one copy a refresh at most. Each says what
-  changed since its client's last one. A
-  later frame waits for a refresh that draws something, so that a recorder costs nothing at rest.
+  sandbox sees the globals. Frames in `wl_shm` that wait for the same part of an output share one
+  copy at a refresh. Each dmabuf gets a copy of its own. A recorder asking for damage waits until
+  the output draws something new since its last successful copy, so it costs nothing at rest.
   Each client, and all of them together, keep a bounded number of captures waiting
   (`MAX_CAPTURE_SESSIONS_PER_CLIENT`, `MAX_CAPTURE_SESSIONS`).
 - **How it fails.** A frame that could not be drawn or read, or a GPU lost, fails its captures, which

@@ -1955,7 +1955,7 @@ impl Compositor {
     /// Takes back the memory of `frame`, whose image was made. For tests, but in this crate.
     #[doc(hidden)]
     pub fn take_back_capture(&mut self, frame: CapturedFrame) {
-        self.state.take_back_memory(Some(frame.into_memory()));
+        self.state.take_back_agent_memory(frame.into_memory());
     }
 
     /// Drops a capture still waiting for its frame.

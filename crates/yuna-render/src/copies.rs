@@ -8,13 +8,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ash::vk;
-use yuna_types::PixelRect;
+use yuna_types::{DeviceId, PixelRect};
 
 use crate::canvas::Commands;
 use crate::dmabuf::{Dmabuf, ImportedTo};
 use crate::error::RenderError;
 use crate::gpu::{Gpu, HostBuffer, Image, WHOLE_IMAGE};
 use crate::textures::PIXEL;
+
+/// Touch each 4 KiB page, including both ends when the start is unaligned.
+const PAGE: usize = 4_096;
 
 /// The one layer of every image here, to copy.
 const LAYER: vk::ImageSubresourceLayers = vk::ImageSubresourceLayers {
@@ -115,7 +118,19 @@ impl fmt::Debug for Readback {
 impl Readback {
     pub(crate) fn new(gpu: &Arc<Gpu>, bytes: usize) -> Result<Readback, RenderError> {
         // Vulkan makes no buffer of no byte.
-        let buffer = HostBuffer::new(gpu, bytes.max(1), vk::BufferUsageFlags::TRANSFER_DST, true)?;
+        let mut buffer =
+            HostBuffer::new(gpu, bytes.max(1), vk::BufferUsageFlags::TRANSFER_DST, true)?;
+        if gpu.id == DeviceId::Processor {
+            // On the processor, memory from the OS is cleared on its first touch: touching a byte
+            // of each page here keeps those page faults off the queue that draws frames.
+            let bytes = buffer.bytes_mut();
+            for byte in bytes.iter_mut().step_by(PAGE) {
+                *byte = 0;
+            }
+            if let Some(last) = bytes.last_mut() {
+                *last = 0;
+            }
+        }
         Ok(Readback {
             held: Some((Copying::new(gpu)?, buffer)),
             filled: 0,
