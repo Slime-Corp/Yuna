@@ -1,5 +1,7 @@
 //! `wl_fixes`: a registry that ends, and a global that every client has said it knows gone.
 
+use std::time::{Duration, Instant};
+
 use yuna_wayland::protocol::wayland::wl_fixes;
 use yuna_wayland::wire::{ClientId, Ended, GlobalId};
 
@@ -190,4 +192,42 @@ fn an_acknowledgement_of_nothing_ends_its_client() {
         assert!(compositor.server.data(other_id).is_some(), "{case}");
         assert!(compositor.server.is_known(global), "{case}");
     }
+}
+
+/// Each registry that ends is looked for by its name: a client with a great many holds nobody up.
+#[test]
+fn many_registries_end_soon_though_a_global_is_gone() {
+    const COUNT: u32 = 30_000;
+    let (mut compositor, fixes) = start();
+    let (mut client, _) = join(&mut compositor, fixes);
+    let numbers = || SECOND_REGISTRY..SECOND_REGISTRY + COUNT;
+    for registry in numbers() {
+        client.send(&get_registry(registry));
+        if registry % 256 == 0 {
+            compositor.rounds_until_read();
+            client.events();
+        }
+    }
+    compositor.rounds_until_read();
+    client.events();
+    compositor.server.withdraw(compositor.global);
+    let start = Instant::now();
+    for registry in numbers() {
+        client.send(&message(FIXES, DESTROY_REGISTRY, &words(&[registry])));
+        if registry % 256 == 0 {
+            compositor.rounds_until_read();
+            client.events();
+        }
+    }
+    compositor.rounds_until_read();
+    assert!(compositor.notes.ended.is_empty());
+    assert!(
+        compositor.server.is_known(compositor.global),
+        "the first registry lives"
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
 }

@@ -217,16 +217,20 @@ impl<C> Client<C> {
             self.suits(object, interface).then_some(object)
         })?;
         for (kind, value) in message.arguments.iter().zip(&mut arguments.values) {
-            if let (Kind::NewObject { interface }, Parsed::ToMake(number)) = (kind, &*value)
+            let (Kind::NewObject { interface }, Parsed::ToMake(number)) = (kind, &*value) else {
+                continue;
+            };
+            let made = match interface {
+                Some(interface) => self.objects.insert(*number, interface, version).ok(),
                 // `wl_registry.bind` alone names none: the server makes its object, once the global is known.
-                && let Some(interface) = interface
-            {
-                let Ok(made) = self.objects.insert(*number, interface, version) else {
-                    self.unmake(arguments);
-                    return None;
-                };
-                *value = Parsed::NewObject(made);
-            }
+                None if self.objects.accepts(*number) => continue,
+                None => None,
+            };
+            let Some(made) = made else {
+                self.unmake(arguments);
+                return None;
+            };
+            *value = Parsed::NewObject(made);
         }
         Some(())
     }

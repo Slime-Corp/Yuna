@@ -147,7 +147,7 @@ impl<C> Server<C> {
     }
 
     /// Has `trace` told of every message, read or written, or none: as libwayland's `WAYLAND_DEBUG=server`. A request
-    /// that breaks the protocol by its form is not told, but the error that answers it is.
+    /// of a wrong form is not told, but the error that answers it is. What a client says in it is made harmless to read.
     pub fn set_trace(&mut self, trace: Option<Trace>) {
         self.writer.trace = trace;
     }
@@ -273,7 +273,7 @@ impl<C> Server<C> {
         let was_a_registry = client.registries.remove(&object);
         let lived = client.destroy(object, writer);
         if was_a_registry {
-            self.forget_registries(|registry| registry == object);
+            self.forget_registries([object]);
         }
         lived
     }
@@ -376,7 +376,8 @@ impl<C> Server<C> {
 
     /// Tells the clients that a global is gone. One that had not heard so may still bind it, until each has said that
     /// it knows, by `wl_fixes.ack_global_remove`, or left: the global is then forgotten. Few clients say so: the
-    /// compositor calls [`Self::forget`] after a time that it chooses.
+    /// compositor calls [`Self::forget`] after a time that it chooses, long enough for those that do: one that
+    /// acknowledges a global forgotten breaks the protocol.
     pub fn withdraw(&mut self, global: GlobalId) {
         let Some(known) = self
             .globals
@@ -424,10 +425,15 @@ impl<C> Server<C> {
     }
 
     /// Takes the registries that ended from those that may still bind a global that is gone.
-    fn forget_registries(&mut self, ended: impl Fn(ObjectId) -> bool) {
-        for global in &mut self.globals {
-            if let Some(registries) = &mut global.withdrawn {
-                registries.retain(|registry| !ended(*registry));
+    fn forget_registries(&mut self, ended: impl IntoIterator<Item = ObjectId>) {
+        // By their names: a client may have a great many, and the others' are not to be looked at.
+        for registry in ended {
+            for registries in self
+                .globals
+                .iter_mut()
+                .filter_map(|it| it.withdrawn.as_mut())
+            {
+                registries.remove(&registry);
             }
         }
         self.globals.retain(|global| !global.is_over());
@@ -537,11 +543,12 @@ impl<C> Server<C> {
             socket,
             objects,
             ending,
+            registries,
             ..
         } = client;
         // Before the handler runs, which may take long: the client learns at once that it ended.
         drop(socket);
-        self.forget_registries(|registry| registry.client() == id);
+        self.forget_registries(registries);
         for (object, known) in objects.iter() {
             if !is_the_wires(known.interface) {
                 handler.destroyed(self, object, known.interface);
@@ -700,22 +707,21 @@ impl<C> Server<C> {
             .get_mut(registry.client().slot as usize)
             .and_then(|slot| slot.client.as_mut())
             .ok_or(Refusal::WrongForm)?;
-        if !state.objects.accepts(number) {
-            return Err(Refusal::WrongForm);
-        }
         let known = globals
             .iter()
             .find(|global| global.id.0 == name && (global.visible)(&state.data));
         let asked = String::from_utf8_lossy(asked);
+        // What the client chose goes in the error, which the compositor may write where a terminal reads it.
+        let shown = asked.escape_debug();
         let global = match known {
-            None => Err(format!("no global {name} ({asked})")),
+            None => Err(format!("no global {name} ({shown})")),
             Some(global) if global.interface.name != asked => Err(format!(
-                "global {name} is {}, not {asked}",
+                "global {name} is {}, not {shown}",
                 global.interface.name
             )),
-            Some(_) if version == 0 => Err(format!("global {name} ({asked}) has no version 0")),
+            Some(_) if version == 0 => Err(format!("global {name} ({shown}) has no version 0")),
             Some(global) if version > global.version => Err(format!(
-                "global {name} ({asked}) has versions up to {}, not {version}",
+                "global {name} ({shown}) has versions up to {}, not {version}",
                 global.version
             )),
             Some(global) => Ok(global),

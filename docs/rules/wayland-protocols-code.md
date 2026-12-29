@@ -11,7 +11,8 @@ type each, in `yuna_wayland::protocol`.
   descriptions of the shell, so that a new version of these is taken on purpose. Refused: written as Yuna builds, which every
   build and every package would pay for.
 - **A protocol that the generator does not understand whole is refused**, with the place of the fault: an unknown element or
-  attribute, a name that is nowhere, two names that are one in Rust. An official description says nothing by accident. Checked
+  attribute, a text where none belongs, a name that is nowhere, two names that are one in Rust. What `wayland-scanner` refuses is
+  refused too. An official description says nothing by accident. Checked
   on the core protocol and all of `wayland-protocols`, though Yuna has the code of the core and `xdg-shell` alone: each other
   comes with the milestone that uses it, by a line in `official.rs`.
 - **`wayland-scanner`, in C, judges it**: each message, its version, its arguments and each value of an enumeration are

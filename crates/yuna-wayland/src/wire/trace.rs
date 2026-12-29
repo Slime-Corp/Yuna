@@ -93,8 +93,7 @@ fn argument(line: &mut String, kind: &Kind, value: &Sent<'_>, objects: &Objects)
         Argument::Text(Some(text)) => {
             line.push('"');
             for character in String::from_utf8_lossy(text).chars() {
-                // A client's text would otherwise move a terminal's cursor, or make lines of its own.
-                if character.is_control() {
+                if is_harmful(character) {
                     line.extend(character.escape_default());
                 } else {
                     line.push(character);
@@ -115,6 +114,16 @@ fn argument(line: &mut String, kind: &Kind, value: &Sent<'_>, objects: &Objects)
         Argument::Array(array) => put!(line, "array[{}]", array.len()),
         Argument::Descriptor(descriptor) => put!(line, "fd {}", descriptor.as_raw_fd()),
     }
+}
+
+/// Whether a character of a client's text could command the terminal that shows it, make a line of its own, or change the
+/// order in which the line is read.
+fn is_harmful(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 fn new_object(line: &mut String, kind: &Kind, number: u32) {

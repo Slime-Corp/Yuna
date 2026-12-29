@@ -37,10 +37,13 @@
 
 use std::os::fd::AsFd;
 
-use yuna_wayland::protocol::wayland::{wl_callback, wl_shm, wl_surface};
-use yuna_wayland::wire::{Argument, Ended, Fixed, MAX_MESSAGE_BYTES, NotSent};
+use yuna_wayland::protocol::wayland::{wl_callback, wl_region, wl_shm, wl_surface};
+use yuna_wayland::wire::{
+    Argument, ClientId, Ended, Fixed, GlobalId, Handler, Interface, MAX_MESSAGE_BYTES, NotSent,
+    ObjectId, Request, Server,
+};
 
-use crate::client::{bind, content, file, get_registry, message, sync, text, words};
+use crate::client::{RawClient, bind, content, file, get_registry, message, sync, text, words};
 use crate::compositor::*;
 
 #[test]
@@ -513,4 +516,36 @@ fn an_event_of_another_interface_is_refused() {
     assert_eq!(server.tell(surface, output), Err(NotSent::Wrong));
     compositor.round();
     assert!(client.events().is_empty());
+}
+
+/// Reads every request as one of `wl_surface`.
+#[derive(Default)]
+struct Surfaces {
+    read: Vec<bool>,
+}
+
+impl Handler<()> for Surfaces {
+    fn request(&mut self, _: &mut Server<()>, request: Request<'_>) {
+        self.read
+            .push(request.read::<wl_surface::Request>().is_some());
+    }
+    fn bound(&mut self, _: &mut Server<()>, _: GlobalId, _: ObjectId) {}
+    fn destroyed(&mut self, _: &mut Server<()>, _: ObjectId, _: &'static Interface) {}
+    fn full(&mut self, _: &mut Server<()>, _: ClientId) {}
+    fn ended(&mut self, _: &mut Server<()>, _: ClientId, (): (), _: Ended) {}
+}
+
+/// `destroy` is the first request of both, without an argument.
+#[test]
+fn a_request_is_read_as_its_interfaces_type_alone() {
+    let mut server = Server::new(UNREAD_LIMIT);
+    let mut surfaces = Surfaces::default();
+    let (mut client, socket) = RawClient::pair();
+    let id = server.connect(socket, ());
+    for interface in [wl_region::INTERFACE, wl_surface::INTERFACE] {
+        let object = server.create(id, interface, 1).expect("made");
+        client.send(&message(object.number(), 0, &[]));
+    }
+    server.readable(id, &mut surfaces);
+    assert_eq!(surfaces.read, [false, true]);
 }
