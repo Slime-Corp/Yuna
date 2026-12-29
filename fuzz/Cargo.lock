@@ -920,6 +920,7 @@ dependencies = [
  "xkbcommon",
  "yuna",
  "yuna-types",
+ "yuna-wayland",
 ]
 
 [[package]]
@@ -986,6 +987,13 @@ dependencies = [
 [[package]]
 name = "yuna-types"
 version = "0.1.0"
+
+[[package]]
+name = "yuna-wayland"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
 
 [[package]]
 name = "zbus"
