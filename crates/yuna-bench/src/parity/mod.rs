@@ -51,7 +51,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use build::{Built, Canary, Programs, Source};
-use figures::{Finished, Job, NATIVE_RUNS, Side, What};
+use figures::{Finished, Job, NATIVE_RUNS, Side, What, runs_a_measurement};
 use record::{FigureRecord, RunFile, RunRecord};
 use rule::PairLimits;
 use scenario::{Build, Instrument, Outcome, SCENARIOS, Tools};
@@ -425,8 +425,8 @@ pub fn plan(options: &Options, built: &[&Built; 2], seed: u64) -> Vec<Job> {
 }
 
 /// The runs of `side`, built as `built`, for `parts` (scenarios and counted programs), each
-/// measured `repeat` times, a scenario's native run [`NATIVE_RUNS`] times each; none for a side that
-/// failed to build.
+/// measured `repeat` times, a scenario's native run [`NATIVE_RUNS`] times each and those under
+/// valgrind [`runs_a_measurement`] times; none for a side that failed to build.
 fn plan_side(side: Side, built: &Built, parts: &[String], repeat: u32) -> Vec<Job> {
     let mut jobs = Vec::new();
     if built.info.error.is_some() {
@@ -445,30 +445,23 @@ fn plan_side(side: Side, built: &Built, parts: &[String], repeat: u32) -> Vec<Jo
             },
             repeat: run,
         }));
-    }
-    for repeat in 1..=repeat {
-        for scenario in SCENARIOS
-            .iter()
-            .filter(|s| parts.iter().any(|name| name == s.name))
-        {
-            let n = scenario.periods;
-            for (instrument, periods) in [
-                (Instrument::Valgrind(Tool::Callgrind), n),
-                (Instrument::Valgrind(Tool::Callgrind), 2 * n),
-                (Instrument::Valgrind(Tool::Dhat), n),
-                (Instrument::Valgrind(Tool::Dhat), 2 * n),
-            ] {
-                jobs.push(Job {
-                    side,
-                    what: What::Scenario {
-                        scenario,
-                        instrument,
-                        periods,
-                    },
-                    repeat,
-                });
+        for tool in [Tool::Callgrind, Tool::Dhat] {
+            for periods in [scenario.periods, 2 * scenario.periods] {
+                jobs.extend(
+                    (1..=repeat * runs_a_measurement(scenario.name, tool)).map(|run| Job {
+                        side,
+                        what: What::Scenario {
+                            scenario,
+                            instrument: Instrument::Valgrind(tool),
+                            periods,
+                        },
+                        repeat: run,
+                    }),
+                );
             }
         }
+    }
+    for repeat in 1..=repeat {
         // A program whose cases could not be listed runs nothing: its figure is void
         // (`figures.rs`).
         for (program, cases) in built.cases.iter().filter(|(name, _)| parts.contains(name)) {
@@ -1612,6 +1605,7 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use super::figures::PARTIAL_COUNTS;
     use super::*;
     use std::collections::BTreeMap;
 
@@ -2082,18 +2076,22 @@ mod tests {
         };
         let options = read(&["--scenario", "partial", "--repeat", "2"]).unwrap();
         let jobs = plan(&options, &[&built, &built], 42);
-        // 2 sides × 2 repeats × 2 scenarios (idle and partial) × 4 runs under valgrind and 36 native.
-        assert_eq!(jobs.len(), 320);
+        // 2 repeats of idle and partial, each of 2 lengths under callgrind, partial's several
+        // times, 2 under DHAT and 36 native runs.
+        let a_side = 2 * ((2 + 2 + 36) + (2 * PARTIAL_COUNTS + 2 + 36)) as usize;
+        assert_eq!(jobs.len(), 2 * a_side);
         assert_eq!(plan(&options, &[&built, &built], 42), jobs);
         assert_ne!(plan(&options, &[&built, &built], 43), jobs);
         let labels: std::collections::BTreeSet<String> = jobs.iter().map(Job::label).collect();
         assert_eq!(labels.len(), jobs.len(), "each run's label is its own");
         let longer = 2 * scenario::named("partial").expect("partial").periods;
         assert!(labels.contains(&format!("head/partial/dhat-{longer}/2")));
+        let last = 2 * PARTIAL_COUNTS;
+        assert!(labels.contains(&format!("head/partial/callgrind-{longer}/{last}")));
         // A side that failed to build runs nothing.
         let mut failed = built.clone();
         failed.info.error = Some("cargo failed".to_owned());
-        assert_eq!(plan(&options, &[&failed, &built], 42).len(), 160);
+        assert_eq!(plan(&options, &[&failed, &built], 42).len(), a_side);
     }
     #[test]
     fn the_latchs_cases_run_under_callgrind_and_dhat_twice_each() {

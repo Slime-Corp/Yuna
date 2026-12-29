@@ -117,7 +117,8 @@ pub struct Job {
     /// What.
     pub what: What,
     /// Which measurement of it, from 1, when each is measured several times (`--repeat`); for a
-    /// native run, which of them all, [`NATIVE_RUNS`] a measurement.
+    /// native run, which of them all, [`NATIVE_RUNS`] a measurement, and for a scenario's run under
+    /// valgrind, [`runs_a_measurement`].
     pub repeat: u32,
 }
 
@@ -173,11 +174,28 @@ pub struct Finished {
 /// thresholds allow; that of two means of 9 passed it at the first try.
 pub const NATIVE_RUNS: u32 = 36;
 
+/// How many times a measurement of the scenario `partial` counts its instructions: the figure is
+/// the counts' median. LLVM's work at Yuna's start differs from run to run, and `partial` allows
+/// 1,600 instructions a frame. On CI's machines, on 2026-12-29, one count a side passed that by
+/// chance about once in 27 runs, against a baseline whose counts have a standard deviation of 840;
+/// the medians of nine do about once in 500. The other scenarios' thresholds are wider than their
+/// spread.
+pub const PARTIAL_COUNTS: u32 = 9;
+
+/// How many runs of `scenario` under `tool`, of each length, make one measurement.
+pub fn runs_a_measurement(scenario: &str, tool: Tool) -> u32 {
+    match (scenario, tool) {
+        ("partial", Tool::Callgrind) => PARTIAL_COUNTS,
+        _ => 1,
+    }
+}
+
 /// How a figure's value comes from the runs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum From {
-    /// `tool`'s reading of the run of `2n` periods less that of `n`, over `n`; with `idle`, less
-    /// the same of the `idle` scenario: what an advance costs on its own.
+    /// `tool`'s reading of the run of `2n` periods less that of `n`, over `n`, the median of a
+    /// measurement's [`runs_a_measurement`]; with `idle`, less the same of the `idle` scenario:
+    /// what an advance costs on its own.
     Difference {
         tool: Tool,
         reading: &'static str,
@@ -1207,21 +1225,26 @@ fn values(
                     .map(|run| periods_of(run))
                     .min()
                     .ok_or_else(|| format!("no {} run of {name}", tool.name()))?;
-                measurements(runs.iter().map(|run| run.job.repeat))
-                    .into_iter()
-                    .map(|measurement| {
-                        let at = |periods: u32| -> Result<f64, String> {
-                            let run = runs
-                                .iter()
-                                .find(|r| periods_of(r) == periods && r.job.repeat == measurement)
-                                .ok_or_else(|| {
-                                    format!("no {} run of {name} of {periods} periods", tool.name())
-                                })?;
-                            reading_of(&run.outcome, reading)
-                        };
-                        Ok((at(2 * shorter)? - at(shorter)?) / f64::from(shorter))
-                    })
-                    .collect()
+                let mut measured: BTreeMap<u32, Vec<f64>> = BTreeMap::new();
+                for number in measurements(runs.iter().map(|run| run.job.repeat)) {
+                    let at = |periods: u32| -> Result<f64, String> {
+                        let run = runs
+                            .iter()
+                            .find(|r| periods_of(r) == periods && r.job.repeat == number)
+                            .ok_or_else(|| {
+                                format!("no {} run of {name} of {periods} periods", tool.name())
+                            })?;
+                        reading_of(&run.outcome, reading)
+                    };
+                    measured
+                        .entry((number - 1) / runs_a_measurement(name, tool))
+                        .or_default()
+                        .push((at(2 * shorter)? - at(shorter)?) / f64::from(shorter));
+                }
+                Ok(measured
+                    .values()
+                    .filter_map(|values| rule::median(values))
+                    .collect())
             };
             let mut values = per_frame(scenario.name)?;
             if less_idle && scenario.name != "idle" {
@@ -1576,6 +1599,39 @@ mod tests {
         let judged = judge(&finished, &[&base, &head]);
         let switches = figure(&judged, "partial: context switches a frame");
         assert_eq!(switches.values, [vec![2.75, 2.8], vec![3.0, 3.1]]);
+    }
+
+    #[test]
+    fn a_count_of_instructions_is_the_median_of_a_measurements_runs() {
+        let runs = |side, a_frame: &[f64]| -> Vec<Finished> {
+            let mut finished = Vec::new();
+            for (number, a_frame) in (1..).zip(a_frame) {
+                for periods in [40, 80] {
+                    let instructions = 1_000_000.0 + a_frame * f64::from(periods);
+                    let readings = [("instructions", instructions)];
+                    let tool = Instrument::Valgrind(Tool::Callgrind);
+                    let mut counted = run(side, "partial", tool, periods, &readings);
+                    counted.job.repeat = number;
+                    finished.push(counted);
+                }
+            }
+            finished
+        };
+        // Four counts far off on each side, as LLVM's start-up makes them, move nothing.
+        let near = [226_000.0, 226_050.0, 226_100.0, 226_150.0, 226_200.0];
+        let base = runs(Side::Base, &[near.as_slice(), &[222_000.0; 4]].concat());
+        let head = runs(Side::Head, &[[229_900.0; 4].as_slice(), &near].concat());
+        let mut finished = [base, head].concat();
+        let (base, head) = (built(), built());
+        let judged = judge(&finished, &[&base, &head]);
+        let counted = figure(&judged, "partial: instructions a frame");
+        assert_eq!(counted.values, [vec![226_000.0], vec![226_200.0]]);
+        assert_eq!(counted.verdict, Verdict::NoWorse);
+        // A run that failed leaves the figure void, never judged on those that are left.
+        finished[0].outcome.error = Some("Yuna ended with 101".to_owned());
+        let judged = judge(&finished, &[&base, &head]);
+        let verdict = &figure(&judged, "partial: instructions a frame").verdict;
+        assert!(matches!(verdict, Verdict::Void(_)), "{verdict:?}");
     }
 
     #[test]
