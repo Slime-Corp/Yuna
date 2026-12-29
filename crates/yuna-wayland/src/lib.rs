@@ -7,7 +7,8 @@
 //!
 //! - [`wire`]: the messages of each client, read and written, with its objects, its descriptors and
 //!   its buffers;
-//! - [`protocol`]: the protocols that it speaks, written from their official descriptions.
+//! - [`protocol`]: the protocols that it speaks, written from their official descriptions;
+//! - [`listening`]: the socket where clients come.
 //!
 //! Yuna's server-side Wayland types, per-protocol dispatch traits, and the single adaptor over
 //! `wayland-server`.
@@ -34,6 +35,7 @@
 //! - Never uses `unsafe` code.
 
 pub mod layer_shell;
+pub mod listening;
 pub mod protocol;
 mod types;
 mod wayland_rs;
