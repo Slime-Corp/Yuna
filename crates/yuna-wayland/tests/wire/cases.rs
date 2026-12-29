@@ -15,17 +15,18 @@
 //! | `versions` | `an_object_has_the_version_bound` |
 //! | `filtered_global_is_hidden`, `filtered_dynamic_global_is_hidden`, `bind_fails_on_filtered_global` | `a_global_hidden_from_a_client` |
 //! | `global_remove`, `global_remove_without_clients` | `a_global_withdrawn_then_forgotten` |
+//! | `ack_global_remove`, `no_ack_global_remove` | `fixes.rs` |
+//! | `scanner-test` | the tests of `yuna-wayland-generator`, and `tests/protocols.rs` in `references/wayland` |
+//! | `enum-validator-test` | `tests/protocols.rs` in `references/wayland` |
+//! | `protocol-logger-test` | `trace.rs` |
+//! | `socket-test` | `../listening.rs` |
 //!
 //! Left out, and why:
 //!
-//! - `ack_global_remove`, `no_ack_global_remove`: `wl_fixes`, which comes with the core protocol;
-//! - `scanner-test`: the generator, which comes with it;
-//! - `protocol-logger-test`: the trace of messages, which comes later;
-//! - `socket-test`: the listening socket, which comes later;
 //! - `compositor-introspection-test`: signals for a client's or an object's making. The compositor makes the clients
 //!   itself, and hears of each object by the request that made it;
 //! - `array-test`, `list-test`, `signal-test`, `newsignal-test`, `message-test`, `interface-test`, `os-wrappers-test`,
-//!   `headers-test`, `enum-validator-test`, `argument_from_va_list`, `connection_create`, `free_without_remove`,
+//!   `headers-test`, `argument_from_va_list`, `connection_create`, `free_without_remove`,
 //!   `display_destroy_listener`, `fixed_int_conversions`: C's own structures, conversions and memory;
 //! - `sanity-test`, `tc_leaks_tests`: the program that runs libwayland's tests;
 //! - `queue-test`, `proxy-test`, `closure_leaks`, `closure_leaks_after_error`, `zombie_fd`,
@@ -36,6 +37,7 @@
 
 use std::os::fd::AsFd;
 
+use yuna_wayland::protocol::wayland::{wl_callback, wl_shm, wl_surface};
 use yuna_wayland::wire::{Argument, Ended, Fixed, MAX_MESSAGE_BYTES, NotSent};
 
 use crate::client::{bind, content, file, get_registry, message, sync, text, words};
@@ -491,4 +493,24 @@ fn an_error_whose_text_holds_a_zero() {
         (events[0].word(1), events[0].text(2)),
         (23, "a\u{fffd}b".into())
     );
+}
+
+/// An event told as the type of another interface than its object's is a fault of the compositor, as a wrong argument is.
+#[test]
+fn an_event_of_another_interface_is_refused() {
+    let mut compositor = Compositor::new();
+    let (mut client, id, thing) = compositor.join(1);
+    let server = &mut compositor.server;
+    // The first event of each is a number: only their interfaces tell them apart.
+    let shm = server.create(id, wl_shm::INTERFACE, 1).expect("made");
+    let done = wl_callback::Event::Done { callback_data: 1 };
+    assert_eq!(server.tell(shm, done), Err(NotSent::Wrong));
+    // One of a later version than the object's.
+    let surface = server.create(id, wl_surface::INTERFACE, 5).expect("made");
+    let scale = wl_surface::Event::PreferredBufferScale { factor: 2 };
+    assert_eq!(server.tell(surface, scale), Err(NotSent::Wrong));
+    let output = wl_surface::Event::Enter { output: thing };
+    assert_eq!(server.tell(surface, output), Err(NotSent::Wrong));
+    compositor.round();
+    assert!(client.events().is_empty());
 }

@@ -4,10 +4,11 @@ use std::os::fd::OwnedFd;
 
 use yuna_wayland::wire::{
     Argument, ClientId, Ended, GlobalId, Handler, Interface, Kind, Message, NotSent, ObjectId,
-    Request, Server,
+    Received, Request, Server,
 };
 
 use crate::client::{RawClient, bind, get_registry};
+use crate::typed;
 
 const fn request(name: &'static str, since: u32, arguments: &'static [Kind]) -> Message {
     Message {
@@ -182,7 +183,7 @@ impl Handler<Trust> for Notes {
     fn request(&mut self, server: &mut Server<Trust>, request: Request<'_>) {
         let (object, name) = (request.object, request.message().name);
         let mut said = Vec::new();
-        for argument in request.into_arguments() {
+        let mut note = |argument: Received<'_>| {
             said.push(match argument {
                 Argument::Text(text) => format!("{:?}", text.map(String::from_utf8_lossy)),
                 Argument::Object(object) => format!("{:?}", object.map(ObjectId::number)),
@@ -199,6 +200,11 @@ impl Handler<Trust> for Notes {
                 Argument::Fixed(number) => f64::from(number).to_string(),
                 Argument::Array(array) => format!("{array:?}"),
             });
+        };
+        if request.interface.is(&THING) {
+            request.into_arguments().for_each(note);
+        } else {
+            assert!(typed::read(request, &mut note), "{name} has no type");
         }
         self.requests.push((object.number(), name, said));
         if let Some((other, code, message)) = self.refuse_next.take() {

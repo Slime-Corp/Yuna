@@ -133,11 +133,11 @@ pub(crate) enum Parsed {
 
 impl Parsed {
     /// The argument itself. Nothing for an object that was not made, or a descriptor that is not there.
-    pub fn argument<'a>(
+    pub fn argument<'a, D>(
         &self,
         body: &'a [u8],
-        descriptors: &mut impl Iterator<Item = OwnedFd>,
-    ) -> Option<Received<'a>> {
+        descriptors: &mut impl Iterator<Item = D>,
+    ) -> Option<Argument<'a, D>> {
         Some(match self {
             Self::Int(number) => Argument::Int(*number),
             Self::Uint(number) => Argument::Uint(*number),

@@ -15,6 +15,7 @@ pub struct Interface {
 
 impl Interface {
     /// Whether both describe the same kind of object. Two descriptions of one name do.
+    #[inline]
     pub fn is(&self, other: &Self) -> bool {
         std::ptr::eq(self, other) || self.name == other.name
     }
@@ -36,6 +37,32 @@ pub struct Message {
     pub destructor: bool,
     /// What it carries, in order.
     pub arguments: &'static [Kind],
+}
+
+impl Message {
+    /// A message that leaves its object as it is.
+    pub(crate) const fn new(name: &'static str, since: u32, arguments: &'static [Kind]) -> Self {
+        Self {
+            name,
+            since,
+            destructor: false,
+            arguments,
+        }
+    }
+
+    /// A message that ends its object.
+    pub(crate) const fn destructor(
+        name: &'static str,
+        since: u32,
+        arguments: &'static [Kind],
+    ) -> Self {
+        Self {
+            name,
+            since,
+            destructor: true,
+            arguments,
+        }
+    }
 }
 
 /// What one argument of a message is.
@@ -74,91 +101,24 @@ pub enum Kind {
     Descriptor,
 }
 
-/// The object 1 of every client, which it has from its connection.
-pub const WL_DISPLAY: Interface = Interface {
-    name: "wl_display",
-    version: 1,
-    requests: &[
-        Message {
-            name: "sync",
-            since: 1,
-            destructor: false,
-            arguments: &[Kind::NewObject {
-                interface: Some(&WL_CALLBACK),
-            }],
-        },
-        Message {
-            name: "get_registry",
-            since: 1,
-            destructor: false,
-            arguments: &[Kind::NewObject {
-                interface: Some(&WL_REGISTRY),
-            }],
-        },
-    ],
-    events: &[
-        Message {
-            name: "error",
-            since: 1,
-            destructor: false,
-            arguments: &[
-                Kind::Object {
-                    nullable: false,
-                    interface: None,
-                },
-                Kind::Uint,
-                Kind::Text { nullable: false },
-            ],
-        },
-        Message {
-            name: "delete_id",
-            since: 1,
-            destructor: false,
-            arguments: &[Kind::Uint],
-        },
-    ],
-};
+impl Kind {
+    pub(crate) const fn object(interface: &'static Interface) -> Self {
+        Self::Object {
+            nullable: false,
+            interface: Some(interface),
+        }
+    }
 
-/// The list of the globals, which tells its client of each as it comes and goes.
-pub const WL_REGISTRY: Interface = Interface {
-    name: "wl_registry",
-    version: 1,
-    requests: &[Message {
-        name: "bind",
-        since: 1,
-        destructor: false,
-        arguments: &[
-            Kind::Uint,
-            Kind::Text { nullable: false },
-            Kind::Uint,
-            Kind::NewObject { interface: None },
-        ],
-    }],
-    events: &[
-        Message {
-            name: "global",
-            since: 1,
-            destructor: false,
-            arguments: &[Kind::Uint, Kind::Text { nullable: false }, Kind::Uint],
-        },
-        Message {
-            name: "global_remove",
-            since: 1,
-            destructor: false,
-            arguments: &[Kind::Uint],
-        },
-    ],
-};
+    pub(crate) const fn object_or_none(interface: &'static Interface) -> Self {
+        Self::Object {
+            nullable: true,
+            interface: Some(interface),
+        }
+    }
 
-/// What tells a client that something it asked about is done.
-pub const WL_CALLBACK: Interface = Interface {
-    name: "wl_callback",
-    version: 1,
-    requests: &[],
-    events: &[Message {
-        name: "done",
-        since: 1,
-        destructor: true,
-        arguments: &[Kind::Uint],
-    }],
-};
+    pub(crate) const fn new_object(interface: &'static Interface) -> Self {
+        Self::NewObject {
+            interface: Some(interface),
+        }
+    }
+}

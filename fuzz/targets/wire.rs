@@ -9,6 +9,10 @@ mod client;
 #[allow(dead_code, reason = "shared with the wire's tests")]
 mod compositor;
 #[path = "../../crates/yuna-wayland/tests/wire/fuzzed.rs"]
+#[allow(dead_code, reason = "shared with the target `requests`")]
 mod fuzzed;
+#[path = "../../crates/yuna-wayland/tests/wire/typed.rs"]
+#[allow(dead_code, reason = "shared with the wire's tests")]
+mod typed;
 
 libfuzzer_sys::fuzz_target!(|bytes: &[u8]| fuzzed::replay(bytes));
