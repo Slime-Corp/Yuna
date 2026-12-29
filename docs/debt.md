@@ -543,7 +543,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - Yuna keeps no protocol trace of a client: wayland-rs has none, and a fork for it was not
   taken. `WAYLAND_DEBUG=client` is the client's own, in its log, for clients on libwayland or
   wayland-rs, set before the program starts. Kept: the client's own trace is enough; Stage 2a's parity
-  checks compare clients' traces. Looked at again at [M2.25](plan/m2.25-waylands-wire.md), whose wire is Yuna's own.
+  checks compare clients' traces. Paid at the switch of [M2.25](plan/m2.25-waylands-wire.md): Yuna's own wire has
+  [a trace](rules/waylands-wire.md#the-messages).
 - `slow` paces a program on real time: a manual clock does not, so a slowed program makes a
   manual-clock run depend on the machine's timing. Kept (the owner's choice, 2026-12-13): no
   clock of Yuna's makes a program's own speed exact; `spawn slow`'s description says so.

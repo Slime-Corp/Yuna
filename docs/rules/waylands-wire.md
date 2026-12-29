@@ -1,9 +1,13 @@
 # How Yuna reads and writes Wayland's messages
 
-Concerns: `crates/yuna-wayland/src/wire`, `crates/yuna-wayland/tests`, `references/wayland`, `fuzz/targets/wire.rs`
+Concerns: `crates/yuna-wayland/src/wire`, `crates/yuna-wayland/src/listening.rs`, `crates/yuna-wayland/tests`,
+`references/wayland`, `fuzz/targets/wire.rs`, `fuzz/targets/requests.rs`
 
-The server's side, in `yuna_wayland::wire`, whose documentation gives its use. No program of Yuna's uses it before
+The server's side: the messages in `yuna_wayland::wire`, whose types have [their page](wayland-protocols-code.md), and the
+socket where clients come in `yuna_wayland::listening`. Their documentation gives their use. No program of Yuna's uses them before
 [the switch](independence.md#the-proof).
+
+## The messages
 
 - **Each fault gives its client libwayland's answer**: the same code on the same object, found in the same order, so that a
   message with two faults says the same one. The words are Yuna's own. Checked by
@@ -32,7 +36,17 @@ The server's side, in `yuna_wayland::wire`, whose documentation gives its use. N
   row of arguments for each request, long enough for any. It was written first, and its copies cost nearly four times the
   instructions of the whole.
 
-## Not built yet
+- **`wl_fixes` is the wire's own**, once the compositor offers it: a registry ends, and a global withdrawn is forgotten once
+  every registry that heard of it has acknowledged it or ended. Few clients acknowledge: the compositor still forgets a global
+  itself, after a time that it chooses. An acknowledgement of what is not gone, or a second one, ends its client, as with
+  libwayland.
+- **The trace writes libwayland's lines**, those of `WAYLAND_DEBUG=server`, which whoever debugs a client knows; the control
+  characters of a text are escaped, since a client chooses them and a terminal obeys them. The compositor turns it on while
+  Yuna runs, and gives the lines their time and their place. Off, it costs one comparison a message.
 
-- **The generator from the protocols' XML, the listening socket, `wl_fixes` and a trace of the messages**: the trial's second
-  milestone brings them ([the plan](../plan/m2.25-waylands-wire.md)). Until then the interfaces are written by hand: the wire's own three, and those of the tests and the measure.
+## The socket where clients come
+
+- **A name is held as libwayland holds it**, by a lock on a file beside the socket: neither takes a name that the other
+  uses, and the socket of a program that died is taken again. What is not a socket is left there, and its name refused.
+- **It reads no variable of the environment, starts no thread and polls nothing**: the caller gives the folder and watches the
+  descriptor.
