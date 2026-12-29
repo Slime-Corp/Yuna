@@ -35,8 +35,9 @@ use crate::scrolling::{ColumnWidth, Scrolling};
 use crate::sizing::{Sizing, whole_size};
 use crate::workspace::{Arranged, TilingLayout, Workspace};
 use crate::{
-    Direction, Layer, LayoutError, OpenOptions, Options, OutputConfig, OutputId, Placed, SeatId,
-    ShownWorkspaces, Tiling, WindowId, WindowInfo, WindowPlace, WorkspaceId, WorkspaceInfo,
+    Direction, Layer, LayoutError, OpenOptions, Options, OutputConfig, OutputId, OutputInsets,
+    Placed, SeatId, ShownWorkspaces, Tiling, WindowId, WindowInfo, WindowPlace, WorkspaceId,
+    WorkspaceInfo,
 };
 use yuna_types::{EPSILON, Point, Rect, Scale, Size};
 
@@ -92,6 +93,7 @@ struct Seat {
 struct Output {
     id: OutputId,
     rect: Rect,
+    insets: OutputInsets,
     scale: Scale,
     /// Never empty after an operation: the model gives an output without one an unnamed one.
     workspaces: Vec<Workspace>,
@@ -103,7 +105,7 @@ struct Output {
 
 impl Output {
     fn area<'a>(&self, gap: f64, windows: &'a Windows) -> Area<'a> {
-        Area::new(self.rect, self.scale, gap, windows)
+        Area::new(self.rect, self.insets, self.scale, gap, windows)
     }
 }
 
@@ -495,6 +497,7 @@ impl Layout {
         seat_ref.outputs.push(Output {
             id: output,
             rect,
+            insets: OutputInsets::default(),
             scale,
             workspaces: Vec::new(),
             shown: 0,
@@ -629,6 +632,48 @@ impl Layout {
         // `tidy` places every workspace of the seat's outputs again in its output's area.
         self.tidy(si);
         Ok(())
+    }
+
+    /// Sets the space reserved along `output`'s edges by panels and bars (`OutputInsets`), in
+    /// logical units. Tiled and floating windows are arranged inside the resulting working area;
+    /// fullscreen windows still cover the whole output. A window whose asked size changes awaits
+    /// its next commit ([`Layout::awaits_commit`]), as after [`Layout::configure_output`].
+    /// Refused, changing nothing, for an unknown output or a non-finite or negative inset.
+    pub fn set_output_insets(
+        &mut self,
+        output: OutputId,
+        insets: OutputInsets,
+    ) -> Result<(), LayoutError> {
+        let valid = [insets.top, insets.right, insets.bottom, insets.left]
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.0);
+        if !valid {
+            return Err(LayoutError::InvalidValue);
+        }
+        let (si, oi) = self.output_index(output)?;
+        if self.seats[si].outputs[oi].insets == insets {
+            return Ok(());
+        }
+        let asked_before = self.asked_on_output(si, oi);
+        self.seats[si].outputs[oi].insets = insets;
+        for (window, asked) in self.asked_on_output(si, oi) {
+            if asked_before.get(&window) != Some(&asked)
+                && let Some(record) = self.windows.get_mut(&window)
+            {
+                record.sizing.committed = None;
+            }
+        }
+        self.tidy(si);
+        Ok(())
+    }
+
+    /// The working area of `output`, on its physical pixel grid: its rectangle shrunk by its
+    /// [`OutputInsets`].
+    pub fn working_area(&self, output: OutputId) -> Result<Rect, LayoutError> {
+        let (si, oi) = self.output_index(output)?;
+        Ok(self.seats[si].outputs[oi]
+            .area(self.options.gap, &self.windows)
+            .working)
     }
 
     /// Whether `window` is placed at the size it is asked rather than one its client committed:
@@ -2003,6 +2048,7 @@ impl Layout {
                     .windows
                     .get(&a.window)
                     .is_some_and(|r| r.fake_fullscreen),
+            fills_output: a.fullscreen,
             activated: focused == Some(a.window),
             workspace,
             layer: a.layer,
@@ -2733,6 +2779,7 @@ mod tests {
     use yuna_types::Point;
 
     const SEAT: SeatId = SeatId(1);
+    const OUTPUT: OutputId = OutputId(1);
 
     /// One seat with one output of 1920 × 1080 at scale 1, gaps of 16, `tiling` for new
     /// workspaces.
@@ -2864,5 +2911,101 @@ mod tests {
             .open_window(SEAT, WindowId(1), OpenOptions::default())
             .unwrap();
         assert_eq!(layout.asked_size(WindowId(1)), None);
+    }
+
+    /// Exclusive-zone insets shrink the working area for tiled and floating windows while
+    /// fullscreen windows still cover the full output; extreme insets clamp safely.
+    #[test]
+    fn output_insets_shrink_working_area_and_preserve_fullscreen() {
+        for tiling in [Tiling::Scrolling, Tiling::Dwindle] {
+            let mut layout = one_output(tiling);
+            let w1 = WindowId(1);
+            layout
+                .open_window(SEAT, w1, OpenOptions::default())
+                .unwrap();
+            let before = layout.arrange(OUTPUT).unwrap();
+            assert_eq!(before.len(), 1);
+            let initial_y = before[0].rect.y;
+            let initial_h = before[0].configure.h;
+
+            // Reserve a 40-unit top bar and 20-unit left dock.
+            let insets = OutputInsets {
+                top: 40.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 20.0,
+            };
+            layout.set_output_insets(OUTPUT, insets).unwrap();
+            layout.check_invariants().unwrap();
+            assert_eq!(
+                layout.working_area(OUTPUT).unwrap(),
+                Rect::new(20.0, 40.0, 1900.0, 1040.0)
+            );
+            let after = layout.arrange(OUTPUT).unwrap();
+            assert_eq!(after[0].rect.y, initial_y + 40.0);
+            assert_eq!(after[0].configure.h, initial_h - 40.0);
+            assert!(layout.awaits_commit(w1));
+
+            // Fullscreen still takes the entire output, not just the working area.
+            layout.set_fullscreen(w1, true).unwrap();
+            layout.check_invariants().unwrap();
+            let fs = layout.arrange(OUTPUT).unwrap();
+            assert_eq!(fs[0].rect, Rect::new(0.0, 0.0, 1920.0, 1080.0));
+            assert_eq!(
+                fs[0].configure,
+                Size {
+                    w: 1920.0,
+                    h: 1080.0
+                }
+            );
+            layout.set_fullscreen(w1, false).unwrap();
+
+            // Extreme insets larger than the output clamp safely without breaking invariants.
+            layout
+                .set_output_insets(
+                    OUTPUT,
+                    OutputInsets {
+                        top: 5000.0,
+                        right: 5000.0,
+                        bottom: 5000.0,
+                        left: 5000.0,
+                    },
+                )
+                .unwrap();
+            layout.check_invariants().unwrap();
+            let tiny = layout.working_area(OUTPUT).unwrap();
+            assert!(tiny.w >= 1.0 && tiny.h >= 1.0);
+
+            // Clearing insets restores the full working area.
+            layout
+                .set_output_insets(OUTPUT, OutputInsets::default())
+                .unwrap();
+            layout.check_invariants().unwrap();
+            let restored = layout.arrange(OUTPUT).unwrap();
+            assert_eq!(restored[0].rect.y, initial_y);
+            assert_eq!(restored[0].configure.h, initial_h);
+
+            // Negative or non-finite insets are refused without changing state.
+            assert_eq!(
+                layout.set_output_insets(
+                    OUTPUT,
+                    OutputInsets {
+                        top: -1.0,
+                        ..OutputInsets::default()
+                    },
+                ),
+                Err(LayoutError::InvalidValue)
+            );
+            assert_eq!(
+                layout.set_output_insets(
+                    OUTPUT,
+                    OutputInsets {
+                        left: f64::NAN,
+                        ..OutputInsets::default()
+                    },
+                ),
+                Err(LayoutError::InvalidValue)
+            );
+        }
     }
 }

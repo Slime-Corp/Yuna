@@ -596,7 +596,7 @@ impl Dwindle {
 
     /// The tree's slots alone, before fullscreen and maximise.
     fn arrange_tree(&self, area: &Area, out: &mut Vec<(WindowId, Rect)>) {
-        self.tree.arrange(area.working.shrunk(area.gap), area, out);
+        self.tree.arrange(area.working_inner(), area, out);
     }
 
     /// The window a new window splits, as [`Dwindle::add_window`] chooses: the focused one, or
@@ -613,9 +613,7 @@ impl Dwindle {
     /// [`Dwindle::arrange`] draws it; none when the tree is empty.
     pub fn opening_slot(&self, area: &Area) -> Option<Rect> {
         let target = self.opening_target()?;
-        let rect = self
-            .tree
-            .leaf_rect(target, area.working.shrunk(area.gap), area)?;
+        let rect = self.tree.leaf_rect(target, area.working_inner(), area)?;
         Some(area.scale.snap_rect(rect))
     }
 
@@ -624,7 +622,7 @@ impl Dwindle {
     /// area, gaps aside, in an empty tree. Its cost is a scan for the leaf it splits and that
     /// leaf's depth, not an arrangement of the tree.
     pub fn new_window_slot(&self, area: &Area) -> Rect {
-        let whole = area.working.shrunk(area.gap);
+        let whole = area.working_inner();
         let split = self
             .opening_target()
             .and_then(|target| self.tree.leaf_rect(target, whole, area));
@@ -652,7 +650,7 @@ impl Dwindle {
             && let Some(index) = slots.iter().position(|&(w, _)| w == maximized)
         {
             slots.remove(index);
-            let rect = area.scale.snap_rect(area.working.shrunk(area.gap));
+            let rect = area.scale.snap_rect(area.working_inner());
             slots.push((maximized, rect));
         }
         slots
@@ -761,6 +759,7 @@ mod tests {
         let records = crate::layout::Windows::default();
         let area = Area::new(
             Rect::new(0.0, 0.0, 2560.0, 1440.0),
+            crate::OutputInsets::default(),
             yuna_types::Scale::nearest(1.5).unwrap(),
             16.0,
             &records,

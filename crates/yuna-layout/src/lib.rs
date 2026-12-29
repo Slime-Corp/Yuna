@@ -129,6 +129,21 @@ pub struct OutputConfig {
     pub scale: yuna_types::Scale,
 }
 
+/// Space reserved along an output's four edges, in logical units, by panels and bars
+/// (`wlr-layer-shell-unstable-v1`'s exclusive zones). Tiled and floating windows are arranged in
+/// the working area inside these insets; fullscreen windows still cover the whole output.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct OutputInsets {
+    /// Reserved along the top edge.
+    pub top: f64,
+    /// Reserved along the right edge.
+    pub right: f64,
+    /// Reserved along the bottom edge.
+    pub bottom: f64,
+    /// Reserved along the left edge.
+    pub left: f64,
+}
+
 /// How a window opens.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OpenOptions {
@@ -236,6 +251,9 @@ pub struct Placed {
     pub tiled: bool,
     /// Whether its client is told it is fullscreen: it is, or it is fake fullscreen.
     pub fullscreen: bool,
+    /// Whether it is really fullscreen: its tile is as large as the output, the window centred on
+    /// it. A fake fullscreen window keeps its own place.
+    pub fills_output: bool,
     /// Whether it has its seat's focus.
     pub activated: bool,
     /// The workspace that holds it: for [`Layout::arrange`], the main workspace its output shows

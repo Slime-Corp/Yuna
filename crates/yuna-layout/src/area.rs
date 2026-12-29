@@ -1,8 +1,8 @@
 //! The space a workspace is laid out in, and how a window's sizes fit it.
 
-use crate::WindowId;
 use crate::layout::Windows;
 use crate::sizing::{Sizing, whole_size};
+use crate::{OutputInsets, WindowId};
 use yuna_types::{Rect, Scale, Size};
 
 /// Where a workspace is laid out: the output it is shown on, the part of it windows may tile in,
@@ -12,8 +12,8 @@ use yuna_types::{Rect, Scale, Size};
 pub(crate) struct Area<'a> {
     /// The whole output, in logical coordinates. Fullscreen windows take it.
     pub output: Rect,
-    /// The part of the output tiled windows go in. The whole output today; panels' reserved
-    /// zones will narrow it when layer shell arrives.
+    /// The part of the output tiled and floating windows go in: the output shrunk by its
+    /// [`OutputInsets`] and kept to at least one physical pixel on each axis.
     pub working: Rect,
     /// The output's scale.
     pub scale: Scale,
@@ -24,17 +24,43 @@ pub(crate) struct Area<'a> {
 }
 
 impl<'a> Area<'a> {
-    /// The area of an output covering `output`, in logical coordinates, at `scale`, with `gap`
-    /// between windows, reading sizes from `windows`. Negative gaps count as none.
-    pub fn new(output: Rect, scale: Scale, gap: f64, windows: &'a Windows) -> Area<'a> {
+    /// The area of an output covering `output`, in logical coordinates, shrunk by `insets`, at
+    /// `scale`, with `gap` between windows, reading sizes from `windows`. Negative gaps and
+    /// insets count as none; insets that leave no room are clamped so the working area keeps at
+    /// least one physical pixel inside `output` on each axis.
+    pub fn new(
+        output: Rect,
+        insets: OutputInsets,
+        scale: Scale,
+        gap: f64,
+        windows: &'a Windows,
+    ) -> Area<'a> {
         let output = scale.snap_rect(output);
+        let pixel = 1.0 / scale.get();
+        let left = scale.snap(insets.left.max(0.0));
+        let top = scale.snap(insets.top.max(0.0));
+        let right = scale.snap(insets.right.max(0.0));
+        let bottom = scale.snap(insets.bottom.max(0.0));
+        let x = scale.snap((output.x + left).min(output.right() - pixel));
+        let y = scale.snap((output.y + top).min(output.bottom() - pixel));
+        let max_w = scale.snap((output.right() - x).max(pixel));
+        let max_h = scale.snap((output.bottom() - y).max(pixel));
+        let w = scale.snap((output.w - left - right).clamp(pixel, max_w));
+        let h = scale.snap((output.h - top - bottom).clamp(pixel, max_h));
+        let working = Rect::new(x, y, w, h);
         Area {
             output,
-            working: output,
+            working,
             scale,
             gap: scale.snap(gap.max(0.0)),
             windows,
         }
+    }
+
+    /// The working area shrunk by the outer gap, kept inside `working` even when the gap is wider
+    /// than the working area.
+    pub fn working_inner(&self) -> Rect {
+        self.working.shrunk(self.gap).clipped_to(&self.working)
     }
 
     /// What decides `window`'s size; nothing, for a window the model does not know.

@@ -95,7 +95,7 @@ fn fake_fullscreen_tells_the_window_without_moving_it() {
     m.open(1);
     let before = m.rect(1);
     m.ok(|l| l.set_fake_fullscreen(w(1), true));
-    assert!(m.placement(1).fullscreen);
+    assert!(m.placement(1).fullscreen && !m.placement(1).fills_output);
     assert!(!m.info(1).fullscreen);
     assert_rect(m.rect(1), before);
     m.ok(|l| l.set_fake_fullscreen(w(1), false));
@@ -116,6 +116,7 @@ fn fullscreen_and_fake_fullscreen_exclude_each_other() {
     // Real fullscreen on a fake one: it stops being fake.
     m.ok(|l| l.set_fullscreen(w(1), true));
     assert!(m.info(1).fullscreen && !m.info(1).fake_fullscreen);
+    assert!(m.placement(1).fills_output);
     // A client leaving fullscreen while fake: it is told it is not fullscreen any more.
     m.ok(|l| l.set_fake_fullscreen(w(1), true));
     m.ok(|l| l.set_fullscreen(w(1), false));
