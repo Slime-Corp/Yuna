@@ -1020,6 +1020,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "yuna-seat"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "yuna-types",
+]
+
+[[package]]
 name = "yuna-surfaces"
 version = "0.1.0"
 dependencies = [

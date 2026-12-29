@@ -110,6 +110,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-scene` | the retained scene, fed from each frame ([ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)): nodes changed by batches, refused whole; views that latch recycled render lists and find their damage per entry and per buffer age; occlusion, ordered groups and the release of buffers in two steps; the lock, captures' filters, a capture's copy of its output and views rooted at a window; groups faded or rounded as one picture ([ADR-0217](adr/0217-a-group-faded-or-rounded-one-picture-an-image-only-where-its-layers-overlap.md)); snapshots of windows, within bounds, and live previews ([ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md), [ADR-0188](adr/0188-the-scenes-contract-recycled-lists-two-releases-refusal-and-its-bounds.md), [ADR-0193](adr/0193-the-scene-as-built-a-groups-box-clips-ordered-groups-draw-by-place-lists-name-their-scene.md), [ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md), [ADR-0202](adr/0202-snapshots-and-previews-as-built-a-frozen-copy-walked-as-its-window-yunas-own-bounds.md)) | `yuna-types`, `yuna-colour`, rustc-hash |
 | `yuna-render` | the Vulkan renderer, which alone draws ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)): draws the scene's render lists into images, a group whose layers show through one another apart and then joined once, copies the clients' pixels it is handed, and reads frames back ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)); level 2 of the map, with `unsafe` code | `ash`, `yuna-colour`, `yuna-scene`, `yuna-types`, drm-fourcc, rustc-hash; `glslangValidator` to build |
 | `yuna-surfaces` | the queue of commits and the surfaces' store, not yet wired ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md) to [ADR-0167](adr/0167-the-content-update-graph-where-the-text-is-silent-drops-and-merges.md)) | `yuna-types`, rustc-hash |
+| `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed, not yet wired ([rules](rules/seat.md)) | `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
 | `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-surfaces`, `yuna-types`, `yuna-wayland`, and the crates below |
@@ -134,7 +135,7 @@ One Cargo workspace; its crates live in `crates/`.
   lavapipe, or with `--gpu` the GPU's Vulkan driver, loaded; Xwayland, which draws with EGL on a GPU, found on `PATH`; and `dbus-daemon` for the seats' accessibility
   and session buses, named by `YUNA_DBUS_DAEMON`, else found on `PATH`. The development shell and
   Yuna's package give them all (`flake.nix`).
-- The rules: `yuna-types`, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-scene` and `yuna-surfaces` hold no
+- The rules: `yuna-types`, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-scene`, `yuna-seat` and `yuna-surfaces` hold no
   Wayland or Smithay object;
   `yuna-types` depends on nothing; no crate re-exports another's types: each names the crate
   that defines them (ADR-0146); `yuna-bench` depends on nothing of `yuna`, so that it measures Yuna as it measures the
@@ -218,6 +219,16 @@ an arrangement.
 - **Its settings.** Both headless modes run with animations off, each change instant;
   `--animations` and `--reduced-motion` turn them on
   ([ADR-0109](adr/0109-animations-and-effects-what-moves-reduced-motion-and-games.md)).
+
+## The seat's rules
+
+`yuna-seat` decides what a seat's clients are told of its pointer and its keyboard ([rules](rules/seat.md)). Its crate
+documentation, [`lib.rs`](../crates/yuna-seat/src/lib.rs), states its contract, its bounds and how it fails. It is built alone:
+Yuna still gives its devices to Smithay's seat, and M2.12e wires the crate.
+
+- **Its boundary.** It knows surfaces and clients by `yuna-types`' ids, and a drag, a keymap and a keyboard by a number that the core
+  gives. The core calls it for each input and each surface that goes, with a serial and a time; it answers with the list of events
+  to send, and asks the core what is under a place through the trait `Space`.
 
 ## The queue of commits
 
@@ -1360,6 +1371,8 @@ and each test file's documentation says what the file covers.
   behaviour, the column of three and the late fence among them; `properties.rs`, random
   sequences compared with a plain model of the protocol's text, and checked for safety and for
   liveness, every queue empty once every token is cleared.
+- **The seat's rules**: `crates/yuna-seat/tests/`: `scenarios.rs`, one test per rule; `properties.rs`, random sequences run twice,
+  with programs that stop reading and without, which must end alike. `references/seat/` compares random sequences with Smithay's seat.
 - **Wayland's messages**: `crates/yuna-wayland/tests/`: `wire/`, one test per behaviour, libwayland's own cases among them;
   `exhausted.rs`, a program of its own, whose limit of open files it changes; `listening.rs`, the socket. `references/wayland/`
   compares random sessions, the generated types and the trace with libwayland's. `crates/yuna-wayland-generator/tests/` reads
@@ -1475,12 +1488,14 @@ To add a test:
 - [`fuzz/`](../fuzz/Cargo.toml): the fuzz targets, a project of its own outside the workspace, so
   that nothing it brings enters Yuna. Each target calls one function, which the tests run too, on
   the target's seeds. The D-Bus ones are in the module they fuzz (`crates/yuna/src/dbus/fuzzing.rs`).
-  The input's reads steps of a pointer, a keyboard, virtual devices and two programs, runs them on a
+  `input` runs steps of devices, windows, popups and drags on `yuna-seat` alone. `input_whole` reads steps of a
+  pointer, a keyboard, virtual devices and two programs, runs them on a
   whole headless Yuna with the tests' own clients, and checks what each program was told
   (`crates/yuna/tests/headless/input_fuzzing.rs`). `scripts/fuzz.sh` runs them in the `fuzz` shell,
   on a pinned nightly toolchain, and `fuzz.yml` weekly.
 - [`references/`](../references/wayland/Cargo.toml): the libraries that judge what Yuna writes itself, in projects of their own as
-  `fuzz/` is. `wayland/` sends the same bytes to libwayland and to `yuna-wayland`, and measures what a message costs on each.
+  `fuzz/` is. `seat/` gives Smithay's seat and `yuna-seat` the same devices. `wayland/` sends the same bytes to libwayland
+  and to `yuna-wayland`, and measures what a message costs on each.
 - `deny.toml`: the dependency policy. `clippy.toml`: the rule that every event source goes
   through the rest auditor, and the refusal of `thread_local!`. `crates/map.toml`: the crate map.
 - The measuring examples, each documented in its file, their figures in

@@ -57,6 +57,7 @@ yuna-ipc = { level = 1 }
 # The queue of commits and the surfaces' store, pure, made at M2.6 (ADR-0159): records whose
 # types the core defines, never a module's.
 yuna-surfaces = { level = 1 }
+yuna-seat = { level = 1 }
 # One crate per outside library; they never depend on each other.
 yuna-wayland = { level = 2, unsafe-code = true }
 yuna-render = { level = 2, unsafe-code = true }
