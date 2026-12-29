@@ -315,9 +315,9 @@ pub(crate) struct VirtualOutput {
     pub drawings: Drawings,
     /// The windows it shows, bottom to top, as the layout last arranged them: their places.
     pub placed: Vec<Placed>,
-    /// Whether a fullscreen window covered it on its last frame ([`Stack::covered`]): the layer
-    /// surfaces under it get their frame callbacks at the hidden windows' rate, and their commits
-    /// arm no refresh.
+    /// Whether a fullscreen window covered it on its last frame ([`Stack::covered`]), told only
+    /// while there are layer surfaces: those under it get their frame callbacks at the hidden
+    /// windows' rate, and their commits arm no refresh.
     pub covered: bool,
     /// What its last frame drew, bottom to top, as the motion gave it: what a capture of that
     /// frame cuts.

@@ -487,7 +487,7 @@ impl State {
         let output_rect = self.outputs[index].rect;
         lists.show(&output_rect, &self.outputs[index].told);
         let shown = lists.shown.as_slice();
-        let covered = self.outputs[index].stack(shown).covered;
+        let covered = !self.layer_shell.is_empty() && self.outputs[index].stack(shown).covered;
         let covered_before = std::mem::replace(&mut self.outputs[index].covered, covered);
         let menus = self.x11_shown_menus(&self.outputs[index]);
         // What this frame shows; a cause noted from here on is the next frame's.

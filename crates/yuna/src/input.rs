@@ -368,6 +368,9 @@ impl State {
                 .find_map(hit_window)
         };
         let frame = self.motion.frame(output.id, at);
+        if self.layer_shell.is_empty() {
+            return hit_lone_menu().or_else(|| hit_windows(&frame.windows));
+        }
         let stack = output.stack(&frame.windows);
         let hit_under_fullscreen =
             |layer: Layer| (!stack.covered).then(|| hit_layer(layer)).flatten();

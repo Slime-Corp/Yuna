@@ -303,17 +303,18 @@ impl State {
     /// applies what they held just before it, or once this round's requests are handled if it is a
     /// synchronised subsurface's, which applies nothing by itself.
     pub(crate) fn commit_asked(&mut self, surface: &WlSurface) {
-        let (buffer, removed) = with_states(surface, |states| {
+        let (buffer, removed, is_layer_surface) = with_states(surface, |states| {
+            let is_layer_surface = states.role == Some(yuna_wayland::layer_shell::SURFACE_ROLE);
             let mut attributes = states.cached_state.get::<SurfaceAttributes>();
             match &attributes.pending().buffer {
-                Some(BufferAssignment::NewBuffer(buffer)) => (Some(buffer.clone()), false),
-                Some(BufferAssignment::Removed) => (None, true),
-                None => (None, false),
+                Some(BufferAssignment::NewBuffer(buffer)) => {
+                    (Some(buffer.clone()), false, is_layer_surface)
+                }
+                Some(BufferAssignment::Removed) => (None, true, is_layer_surface),
+                None => (None, false, is_layer_surface),
             }
         });
-        if smithay::wayland::compositor::get_role(surface)
-            == Some(yuna_wayland::layer_shell::SURFACE_ROLE)
-        {
+        if is_layer_surface {
             let change = match (&buffer, removed) {
                 (Some(_), _) => BufferChange::Attached,
                 (None, true) => BufferChange::Removed,

@@ -630,7 +630,7 @@ impl State {
     /// follow, so its window is drawn again without it here.
     fn subsurface_gone(&mut self, surface: &WlSurface, parent: &WlSurface) {
         let root = tree_root(parent);
-        let toplevel = crate::popups::popup_toplevel(&root).unwrap_or(root.clone());
+        let toplevel = crate::popups::popup_toplevel(&root).unwrap_or_else(|| root.clone());
         let shown_on = self
             .toplevels
             .get(&toplevel.id())
@@ -1129,6 +1129,9 @@ impl State {
     /// Those that output `index` shows: under a fullscreen window that covers it, the `overlay`
     /// layer's alone.
     pub(crate) fn shown_layer_surfaces_on(&self, index: usize) -> Vec<WlSurface> {
+        if self.layer_shell.is_empty() {
+            return Vec::new();
+        }
         let output = &self.outputs[index];
         self.layer_shell
             .mapped_surfaces_on(output.id)

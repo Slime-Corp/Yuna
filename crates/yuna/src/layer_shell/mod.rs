@@ -810,6 +810,11 @@ impl LayerShell {
         self.on_demand_focus.take().is_some()
     }
 
+    /// Whether no client has a layer surface: a frame then asks nothing more of this module.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_object.is_empty()
+    }
+
     /// Whether `surface` is a known layer surface (mapped or not).
     pub(crate) fn is_layer_surface(&self, surface: &ObjectId) -> bool {
         self.by_surface.contains_key(surface)

@@ -190,6 +190,12 @@ impl Reader {
         surfaces: &mut Vec<WlSurface>,
     ) {
         self.too_large = None;
+        // Most outputs of an agent's: its frames cost nothing more than their windows.
+        if state.layer_shell.is_empty() {
+            self.read_windows(state, output, shown, menus, picture, surfaces);
+            self.read_lone_menus(output, menus, picture, surfaces);
+            return;
+        }
         let stack = output.stack(shown);
         if !stack.covered {
             self.read_layers(state, output, Layer::Background, picture, surfaces);

@@ -38,6 +38,8 @@ Concerns: `crates/yuna/src/layer_shell`, `crates/yuna-wayland/src/layer_shell.rs
 - **An exclusive zone shrinks the working area, never a fullscreen window**, which would leave bars over games and films.
   `Overlay` is served first, then `Top`, `Bottom` and `Background`. A negative zone places the surface against the whole
   output. Checked by `top_bar_reserves_working_area_and_fullscreen_covers_it`.
+- **While nobody has a layer surface, a frame, a commit and a pointer's motion ask nothing of it**: agents' outputs have
+  none. The parity script holds it: without that, each frame ran 1 % more of Yuna's instructions.
 - **An explicit `set_exclusive_edge` is followed whatever the anchors**, even all four or two opposite ones, where a zone
   without it reserves nothing. Smithay and wlroots do the same.
 - **A size that the client gives is kept, and centred between opposite anchors**, as the protocol asks. Refused:
