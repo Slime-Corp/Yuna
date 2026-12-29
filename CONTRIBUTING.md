@@ -103,7 +103,7 @@ nix develop -c cargo build -p yuna-process  # yuna-init, which `yuna mcp`'s prog
 nix develop -c cargo test --workspace     # the tests alone
 nix develop -c cargo test --locked -p yuna --test headless <name>   # the stories whose name holds <name>
 nix develop -c scripts/check.sh only wlcs   # WLCS's tests expected to pass, the module built first
-nix develop -c scripts/check.sh only references   # Yuna's own Wayland messages beside libwayland's
+nix develop -c scripts/check.sh only references   # Yuna's own Wayland messages beside libwayland's, its seat beside Smithay's
 nix develop -c cargo run -p yuna-wayland-generator   # writes the protocols' code again from their descriptions
 nix develop .#parity -c references/wayland/cost.sh   # what one message costs on each, in instructions
 nix develop .#fuzz -c scripts/fuzz.sh     # the fuzz targets, a minute each, on a nightly toolchain
@@ -373,13 +373,14 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
 2. `format`, `cargo fmt --check`;
 3. `lints`, clippy over every target, warnings as errors, twice: the second time with the
    parity script's canaries (`--features yuna/parity-canary,…`), code no other build compiles; then over the fuzz
-   targets `input`, `requests` and `wire`, built from the tests' files, and over `references/wayland`;
+   targets `input`, `input_whole`, `requests` and `wire`, built from the tests' files, and over the projects of `references/`;
 4. `map`, `scripts/crate-map.py`: the crate map, `crates/map.toml`, against the code
    ([ADR-0151](docs/adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md));
 5. `first-tests` and `other-tests`, the build and the tests, in two halves for CI to run on two machines: the
    tests whose path holds a word of `FIRST_TESTS`, in the script, then all the others;
-6. `references`, what Yuna writes itself beside the library that judges it: `references/wayland`, a project of its own,
-   gives Yuna's messages and libwayland the same bytes ([the rule](docs/rules/independence.md));
+6. `references`, what Yuna writes itself beside the library that judges it, each in a project of its own: `references/wayland`
+   gives Yuna's messages and libwayland the same bytes, `references/seat` gives Yuna's seat and Smithay's the same devices
+   ([the rule](docs/rules/independence.md));
 7. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
    module built here ([ADR-0149](docs/adr/0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md));
 8. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
@@ -405,7 +406,7 @@ It is for the work under way, never enough for a push to `main` ([the rule](docs
 commit, breaks the clone one way at a time (a wrong `rust-version`, code not formatted, a
 warning, one in the canaries' code, an `unsafe` block without its comment, a wrong edge or owner
 in the crate map, `unsafe` or a `static` it does not list, a `thread_local!`, a thread started
-outside `tasks::spawn`, a failing test, a faulty message answered otherwise than by libwayland, a
+outside `tasks::spawn`, a failing test, a faulty message answered otherwise than by libwayland, a client told otherwise than by Smithay's seat, a
 contract or a protocol changed without its file, a broken link, a licence refused, `AGENTS.md` too
 long, an ADR added, a fragment misnamed, SlimeEngine's or Opium's job leaving out the
 drawing path, a step or a parity scenario that no job of CI runs), and expects the step that guards against it to fail, for that reason; then does the same with the fast
@@ -415,9 +416,9 @@ changing `check.sh` or a check, and before a release; it takes about as long as 
 building in `target/test-check`.
 
 Every cargo command of the check passes `--locked`: `Cargo.lock` changes only on purpose.
-`fuzz/Cargo.lock` and `references/wayland/Cargo.lock` follow it: once Yuna's dependencies change,
+`fuzz/Cargo.lock` and those of `references/` follow it: once Yuna's dependencies change,
 `cp Cargo.lock fuzz/ && cargo metadata --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null`
-updates the first, and the same with `references/wayland` the second.
+updates the first, and the same with `references/seat` and `references/wayland` the others.
 
 A new crate goes in `crates/` and its `Cargo.toml` holds the two lines `[lints]` and `workspace = true`, so
 that the workspace's lints (the `// SAFETY:` comment, documentation) reach it; the check refuses it

@@ -19,6 +19,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# What Yuna writes itself beside the library that judges it (docs/rules/independence.md).
+REFERENCES=(references/seat references/wayland)
+
 step() { printf '\n==> %s\n' "$*"; }
 
 # `rust-version` in Cargo.toml names the toolchain of rust-toolchain.toml (ADR-0016); Cargo cannot
@@ -53,7 +56,10 @@ check_rules() {
     # The projects apart read Yuna's code with the versions it ships: the fuzz targets, which bring
     # what the owner accepted alone, and the references that judge what Yuna writes itself.
     follows_the_lock fuzz '^(arbitrary|jobserver|libfuzzer-sys|yuna-fuzz) '
-    follows_the_lock references/wayland '^yuna-wayland-reference '
+    local project
+    for project in "${REFERENCES[@]}"; do
+        follows_the_lock "$project" '^yuna-[a-z]+-reference '
+    done
 }
 
 # `follows_the_lock <project> <its own packages>`: the project's Cargo.lock holds nothing else that
@@ -80,7 +86,10 @@ check_format() {
     step "Formatting"
     cargo fmt --all --check
     cargo fmt --manifest-path fuzz/Cargo.toml --check
-    cargo fmt --manifest-path references/wayland/Cargo.toml --check
+    local project
+    for project in "${REFERENCES[@]}"; do
+        cargo fmt --manifest-path "$project/Cargo.toml" --check
+    done
 }
 
 lint_workspace() {
@@ -99,9 +108,12 @@ check_lints() {
     # them broke one. The others read modules of `yuna` that `--cfg fuzzing` alone compiles, a flag
     # that would build every dependency again.
     cargo clippy --manifest-path fuzz/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
-        --bin input --bin requests --bin wire --locked -- -D warnings
-    cargo clippy --manifest-path references/wayland/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
-        --all-targets --locked -- -D warnings
+        --bin input --bin input_whole --bin requests --bin wire --locked -- -D warnings
+    local project
+    for project in "${REFERENCES[@]}"; do
+        cargo clippy --manifest-path "$project/Cargo.toml" --target-dir "${CARGO_TARGET_DIR:-target}" \
+            --all-targets --locked -- -D warnings
+    done
 }
 
 # The crate map (ADR-0151): scripts/crate-map.py compares crates/map.toml with the code. It guards
@@ -142,11 +154,14 @@ test_units() {
 }
 
 # What Yuna writes itself beside the library that judges it (docs/rules/independence.md): both are
-# given the same bytes, and must read, answer and end the same. A project of its own, so that no
-# lock nor program of Yuna's holds the library.
+# given the same input, and must do the same. Each is a project of its own, so that no lock nor
+# program of Yuna's holds the library for it.
 check_references() {
-    step "Yuna's own parts beside their references: Wayland's wire and libwayland"
-    cargo test --manifest-path references/wayland/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" --locked
+    local project
+    for project in "${REFERENCES[@]}"; do
+        step "Yuna's own part beside the library that judges it: $project"
+        cargo test --manifest-path "$project/Cargo.toml" --target-dir "${CARGO_TARGET_DIR:-target}" --locked
+    done
 }
 
 # WLCS's tests that crates/yuna-wlcs/expected.txt expects to pass, against the module built here
@@ -177,7 +192,10 @@ check_dependencies() {
     step "Dependencies: licences compatible with GPL-3.0-or-later, advisories, sources (deny.toml)"
     cargo deny --locked check
     cargo deny --locked --manifest-path fuzz/Cargo.toml --config deny.toml check
-    cargo deny --locked --manifest-path references/wayland/Cargo.toml --config deny.toml check
+    local project
+    for project in "${REFERENCES[@]}"; do
+        cargo deny --locked --manifest-path "$project/Cargo.toml" --config deny.toml check
+    done
 }
 
 check_links() {
