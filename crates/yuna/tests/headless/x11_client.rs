@@ -171,6 +171,8 @@ pub(crate) struct WindowSpec {
     /// Its `_GTK_FRAME_EXTENTS`, a toolkit's shadow around its window geometry, in X11 pixels:
     /// left, right, top and bottom.
     pub frame_extents: Option<[u32; 4]>,
+    /// The largest width its `WM_NORMAL_HINTS` give, in X11 pixels, frame included.
+    pub max_width: Option<u32>,
 }
 
 impl WindowSpec {
@@ -189,6 +191,7 @@ impl WindowSpec {
             pings: false,
             syncs: false,
             frame_extents: None,
+            max_width: None,
         }
     }
 
@@ -422,6 +425,22 @@ impl X11Client {
                     atoms._GTK_FRAME_EXTENTS,
                     AtomEnum::CARDINAL,
                     &extents,
+                )
+                .map_err(fail)?;
+        }
+        if let Some(width) = spec.max_width {
+            // ICCCM's WM_SIZE_HINTS: PMaxSize, then its width and height, the fields 7 and 8.
+            let mut hints = [0_u32; 18];
+            hints[0] = 1 << 5;
+            hints[7] = width;
+            hints[8] = i16::MAX as u32;
+            connection
+                .change_property32(
+                    PropMode::REPLACE,
+                    window,
+                    AtomEnum::WM_NORMAL_HINTS,
+                    AtomEnum::WM_SIZE_HINTS,
+                    &hints,
                 )
                 .map_err(fail)?;
         }

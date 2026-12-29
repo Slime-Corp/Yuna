@@ -4,7 +4,8 @@
 //! two builds of Yuna are given exactly the same work, frame by frame.
 //!
 //! It talks to the parity script through a Unix socket, `--control <socket>`, as lines: the first,
-//! `wayland <socket>`, names the compositor's socket. Until every window has drawn once, it
+//! `wayland <width> <socket>`, gives the most logical units its windows ask for in width, and names
+//! the compositor's socket. Until every window has drawn once, it
 //! answers the compositor in round trips: all it has to send in one go, then the compositor's
 //! answer to all of it. Then it says `ready <n>` and reads nothing more from the compositor until
 //! told: each line is a command, answered by one line. A configure is acknowledged when the window draws
@@ -216,9 +217,11 @@ pub fn run(count: usize, control: &Path) -> Result<(), String> {
         .next()
         .ok_or("the script's socket closed before it named the compositor's")?
         .map_err(said)?;
-    let socket = first
+    let (max_width, socket) = first
         .strip_prefix("wayland ")
-        .ok_or_else(|| format!("expected `wayland <socket>`, not {first:?}"))?;
+        .and_then(|rest| rest.split_once(' '))
+        .and_then(|(width, socket)| Some((width.parse::<i32>().ok()?, socket)))
+        .ok_or_else(|| format!("expected `wayland <width> <socket>`, not {first:?}"))?;
     let stream = UnixStream::connect(socket).map_err(|e| format!("{socket}: {e}"))?;
     let connection = Connection::from_socket(stream).map_err(|e| format!("Wayland: {e}"))?;
     let (globals, mut queue) =
@@ -254,6 +257,7 @@ pub fn run(count: usize, control: &Path) -> Result<(), String> {
         let toplevel = xdg_surface.get_toplevel(&qh, n);
         toplevel.set_title(format!("parity {}", n + 1));
         toplevel.set_app_id("yuna-bench-parity".to_owned());
+        toplevel.set_max_size(max_width, 0);
         let (viewport, fractional) = match (&viewporter, &fractional, scaled) {
             (Some(viewporter), Some(fractional), true) => (
                 Some(viewporter.get_viewport(&surface, &qh, ())),

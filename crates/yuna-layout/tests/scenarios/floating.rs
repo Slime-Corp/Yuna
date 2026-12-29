@@ -110,7 +110,7 @@ fn a_fullscreen_window_floated_takes_its_tiled_size_not_the_outputs() {
     m.ok(|l| l.set_fullscreen(w(1), true));
     m.ok(|l| l.set_floating(w(1), true));
     assert!(!m.info(1).fullscreen);
-    assert_eq!((m.rect(1).w, m.rect(1).h), (936.0, 1048.0));
+    assert_eq!((m.rect(1).w, m.rect(1).h), (1888.0, 1048.0));
 }
 
 /// niri: src/utils/mod.rs:525-535 (a window larger than the area shows from its top-left).

@@ -184,6 +184,8 @@ fn cycling_presets_goes_by_the_list_from_a_preset_and_by_width_from_any_other() 
         ..scrolling_options()
     });
     m.open(1);
+    // A second column, so that the first does not fill the output.
+    m.open(2);
     let width = |m: &Model| m.rect(1).w;
     assert_eq!(width(&m), 936.0);
     // From a width that is no preset: the first one wider than it.
@@ -214,6 +216,8 @@ fn cycling_from_full_width_goes_by_width_not_by_the_preset_the_column_had() {
         ..scrolling_options()
     });
     m.open(1);
+    // A second column, so that the first does not fill the output.
+    m.open(2);
     m.ok(|l| l.cycle_preset_width(w(1), true));
     m.ok(|l| l.cycle_preset_width(w(1), true));
     assert_eq!(m.rect(1).w, 936.0, "the half, the first preset");
@@ -236,12 +240,15 @@ fn cycling_from_full_width_goes_by_width_not_by_the_preset_the_column_had() {
 fn cycling_backward_from_no_preset_goes_to_the_last_narrower_one() {
     let mut m = Model::new();
     m.open(1);
+    // A second column, so that the first does not fill the output.
+    m.open(2);
     assert_eq!(m.rect(1).w, 936.0);
     m.ok(|l| l.cycle_preset_width(w(1), false));
     assert_eq!(m.rect(1).w, 619.0);
     // Forward from no preset: the first one wider, two thirds.
     let mut m = Model::new();
     m.open(1);
+    m.open(2);
     m.ok(|l| l.cycle_preset_width(w(1), true));
     assert_eq!(m.rect(1).w, 1253.0);
 }
@@ -260,6 +267,8 @@ fn widening_a_fixed_width_column_adds_to_the_share_it_already_is() {
             ..OpenOptions::default()
         },
     );
+    // A second column, so that the first does not fill the output.
+    m.open(2);
     assert_eq!(m.rect(1).w, 700.0);
     // (700 + 16) / 1904 of the working area, and a tenth more: 890.4, on the pixel grid.
     m.ok(|l| l.change_width(w(1), 0.1));
@@ -367,6 +376,8 @@ fn cycling_from_beyond_the_presets_goes_round_to_the_other_end() {
             ..OpenOptions::default()
         },
     );
+    // A second column, so that the first does not fill the output.
+    m.open(2);
     assert_eq!(m.rect(1).w, 300.0);
     m.ok(|l| l.cycle_preset_width(w(1), false));
     assert_eq!(m.rect(1).w, 1888.0);
@@ -379,6 +390,7 @@ fn cycling_from_beyond_the_presets_goes_round_to_the_other_end() {
             ..OpenOptions::default()
         },
     );
+    m.open(2);
     m.ok(|l| l.cycle_preset_width(w(1), true));
     assert_eq!(m.rect(1).w, 619.0);
 }

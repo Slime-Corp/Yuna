@@ -1178,7 +1178,7 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
 
 Each agent's seat may have two buses of its own, each a `dbus-daemon`: the accessibility bus, on
 which Yuna is the AT-SPI registry and the one reader, and a session bus given only to the programs
-started with accessibility, on which Yuna owns `org.a11y.Bus` and says that accessibility is on
+started with accessibility, on which Yuna owns `org.a11y.Bus` and says that accessibility is on and a screen reader runs
 ([ADR-0190](adr/0190-accessibility-a-session-bus-beside-each-seats-chromium-woken-nothing-awake-at-rest.md)).
 An agent reads the trees of the programs it started with `accessibility: true` through the
 `accessibility` tool. [`mcp/accessibility/mod.rs`](../crates/yuna/src/mcp/accessibility/mod.rs)
@@ -1665,7 +1665,8 @@ of a square, which fill the drawings Yuna keeps), `motion` (workspaces switched 
 moved on springs), `scaled` (a square at 4K and scale 1.5), `many` (a square among 30 windows),
 `input` (8 pointer motions) and `captured` (`partial`'s square, a client given a copy of each frame, whole, in
 `wl_shm`: on the manual clock, so that the loop makes it, with new memory each time, and not the captures' task). Their
-windows tile in scrolling columns, which the script asks of both builds, whatever their default. Popups
+windows tile in scrolling columns, which the script asks of both builds, whatever their default, and ask for half of the
+output at most. Popups
 and X11 are not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
 `crates/yuna-motion/examples/motion_operations.rs` and `crates/yuna-scene/examples/latch.rs`,
 print a digest of the work they did; two builds whose digests differ are not compared. The

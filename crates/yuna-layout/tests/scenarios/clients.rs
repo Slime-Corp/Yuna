@@ -58,7 +58,8 @@ fn the_first_configure_carries_the_size_the_window_will_have() {
     let before = format!("{:?}", m.layout);
     assert_eq!(
         m.layout.size_on_open(OWNER, &OpenOptions::default()),
-        Ok(size(936.0, 1048.0))
+        Ok(size(1888.0, 1048.0)),
+        "alone, it fills the working area"
     );
     assert_eq!(
         before,
@@ -66,7 +67,12 @@ fn the_first_configure_carries_the_size_the_window_will_have() {
         "asking changed the model"
     );
     m.open(1);
-    assert_eq!(configure(&m, 1), size(936.0, 1048.0));
+    assert_eq!(configure(&m, 1), size(1888.0, 1048.0));
+    assert_eq!(
+        m.layout.size_on_open(OWNER, &OpenOptions::default()),
+        Ok(size(936.0, 1048.0)),
+        "beside another, it takes the default width"
+    );
     let fullscreen = OpenOptions {
         fullscreen: true,
         ..OpenOptions::default()
@@ -125,6 +131,8 @@ fn configure_sizes_are_whole_logical_units() {
     };
     m.ok(|l| l.add_output(OWNER, MAIN, output));
     m.open(1);
+    // A second column, so that the first does not fill the output.
+    m.open(2);
     // (2560 - 16) × 0.45 - 16 = 1128.8, on the physical grid 1128.67: asked 1128.
     assert_eq!(configure(&m, 1), size(1128.0, 1408.0));
 }
@@ -169,6 +177,9 @@ fn a_column_follows_the_size_its_window_commits() {
 fn a_columns_width_respects_its_windows_minimums_and_maximums() {
     let mut m = Model::new();
     m.open(1);
+    // A second column, so that the first does not fill the output.
+    m.open(3);
+    m.ok(|l| l.focus_window(w(1)));
     m.ok(|l| l.set_size_limits(w(1), size(1200.0, 0.0), NONE));
     assert_eq!(configure(&m, 1).w, 1200.0);
     m.ok(|l| l.set_size_limits(w(1), NONE, size(600.0, 0.0)));
@@ -247,6 +258,8 @@ fn a_fixed_height_window_keeps_its_height_in_a_column() {
 fn a_dialog_opens_floating_centred_on_its_parent_at_its_own_size() {
     let mut m = Model::new();
     m.open(1);
+    // A second column, so that the first does not fill the output.
+    m.open(4);
     m.open_with(OWNER, 2, dialog(1, size(400.0, 300.0)));
     assert!(m.info(2).floating);
     assert_rect(

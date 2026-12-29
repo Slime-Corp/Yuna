@@ -126,6 +126,17 @@ pub(crate) fn open(compositor: &mut Compositor, client: &mut Client, colour: u32
     window
 }
 
+/// Opens a column of each colour, in order, each drawn at the width it has beside the others: the
+/// first filled the output while it was alone.
+fn open_columns(compositor: &mut Compositor, client: &mut Client, colours: &[u32]) {
+    let windows: Vec<usize> = colours
+        .iter()
+        .map(|&colour| open(compositor, client, colour))
+        .collect();
+    commit_as_asked(compositor, client, windows[0], colours[0]);
+    settle(compositor, |compositor| client.roundtrip(compositor));
+}
+
 /// Opens a column of each colour, in order, then makes each as wide as the working area and
 /// commits it at that size, so that every focus move scrolls: the client's windows 0, 1, 2…,
 /// whose ids are 1, 2, 3…, the last focused.
@@ -773,9 +784,7 @@ fn moves_during_a_motion_configure_each_window_at_most_once_each() {
 fn the_pointer_and_a_click_reach_the_window_drawn_under_them() {
     let (mut compositor, seat, output) = agent_compositor();
     let mut input = InputClient::connect(&mut compositor, seat, "agent-2");
-    for colour in [RED, GREEN, BLUE] {
-        open(&mut compositor, &mut input.client, colour);
-    }
+    open_columns(&mut compositor, &mut input.client, &[RED, GREEN, BLUE]);
     // The view shows the second and third columns; the pointer rests on the third.
     compositor
         .pointer_move(seat, Some(output), 1500.0, 500.0)
@@ -897,9 +906,7 @@ fn the_pointer_and_a_click_reach_the_window_drawn_under_them() {
 fn after_the_last_refresh_the_pointer_and_windows_see_the_rest() {
     let (mut compositor, seat, output) = agent_compositor();
     let mut input = InputClient::connect(&mut compositor, seat, "agent-2");
-    for colour in [RED, GREEN, BLUE] {
-        open(&mut compositor, &mut input.client, colour);
-    }
+    open_columns(&mut compositor, &mut input.client, &[RED, GREEN, BLUE]);
     let mut reference = Motion::new(animations());
     reference.update(compositor.layout(), compositor.now(), Change::Instant);
     compositor
@@ -941,9 +948,7 @@ fn after_the_last_refresh_the_pointer_and_windows_see_the_rest() {
 fn a_windows_capture_mid_scroll_is_where_its_frame_drew_it() {
     let (mut compositor, seat, output) = agent_compositor();
     let mut client = Client::connect_to(&mut compositor, seat);
-    for colour in [RED, GREEN, BLUE] {
-        open(&mut compositor, &mut client, colour);
-    }
+    open_columns(&mut compositor, &mut client, &[RED, GREEN, BLUE]);
     let second = WindowId(2);
     compositor
         .command(Caller::on_seat(seat), Command::FocusWindow(WindowId(1)))
@@ -1150,9 +1155,7 @@ fn with_animations_off_a_scroll_draws_one_frame_and_rests() {
         ..animations()
     });
     let mut client = Client::connect(&mut compositor);
-    for colour in [RED, GREEN, BLUE] {
-        open(&mut compositor, &mut client, colour);
-    }
+    open_columns(&mut compositor, &mut client, &[RED, GREEN, BLUE]);
     let frames = compositor.counters().frames_drawn;
     compositor
         .command(owner(), Command::FocusWindow(WindowId(1)))
@@ -1257,9 +1260,7 @@ fn mcp_windows_gives_the_drawn_rectangle_the_place_and_the_motions_end() {
     let created = mcp.call("seat", json!({"action": "create"}));
     let seat = created["json"]["seat"].as_u64().expect("a handle");
     let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
-    for colour in [RED, GREEN, BLUE] {
-        open(mcp.server.compositor(), &mut client, colour);
-    }
+    open_columns(mcp.server.compositor(), &mut client, &[RED, GREEN, BLUE]);
     settle_past_the_end(mcp.server.compositor(), |compositor| {
         client.roundtrip(compositor)
     });
@@ -1786,9 +1787,9 @@ fn a_window_closed_and_one_opened_mid_scroll_end_at_the_arrangement() {
 }
 
 /// Runs the deadlines armed up to a period from now, `client` reading after each: at least one
-/// refresh of each output.
+/// refresh of each output. [`crate::PERIOD`] is rounded down: the next refresh may come 1 ns after.
 fn run_a_period(compositor: &mut Compositor, client: &mut Client) {
-    let until = compositor.now() + crate::PERIOD;
+    let until = compositor.now() + crate::PERIOD + Duration::from_nanos(1);
     while let Some(at) = compositor.next_deadline().filter(|&at| at <= until) {
         advance_to(compositor, client, at);
     }

@@ -137,7 +137,11 @@ fn workspaces_are_stacked_and_relative_switches_stop_at_the_ends() {
 #[test]
 fn a_window_moved_to_another_workspace_keeps_its_column_width_and_full_width() {
     let mut m = desk();
+    // A column on each workspace, so that the one moved never fills the output, alone.
+    m.ok(|l| l.focus_workspace(OWNER, "3"));
+    m.open(2);
     m.ok(|l| l.focus_workspace(OWNER, "1"));
+    m.open(3);
     m.open(1);
     m.ok(|l| l.cycle_preset_width(w(1), true));
     let width = m.rect(1).w;

@@ -414,6 +414,11 @@ impl Dwindle {
         self.tree.windows()
     }
 
+    /// Whether `window` is the tree's one leaf.
+    pub fn is_alone(&self, window: WindowId) -> bool {
+        self.tree.slots.len() - self.tree.free.len() == 1 && self.contains(window)
+    }
+
     /// Whether `window` is a leaf.
     pub fn contains(&self, window: WindowId) -> bool {
         self.tree.contains(window)

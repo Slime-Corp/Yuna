@@ -537,7 +537,7 @@ fn top_bar_reserves_working_area_and_fullscreen_covers_it() {
         let first = &app_client.window(win).configures[0];
         (first.width, first.height)
     };
-    assert_eq!((first_w, first_h), (1256, 1348));
+    assert_eq!((first_w, first_h), (2528, 1348));
     app_client.ack(win);
     app_client.attach(win, first_w, first_h, RED);
     app_client.commit(win);
@@ -593,7 +593,7 @@ fn top_bar_reserves_working_area_and_fullscreen_covers_it() {
             .expect("back configure");
         (back.width, back.height)
     };
-    assert_eq!((back_w, back_h), (1256, 1348));
+    assert_eq!((back_w, back_h), (2528, 1348));
     app_client.ack(win);
     app_client.attach(win, back_w, back_h, RED);
     app_client.commit(win);
@@ -626,9 +626,9 @@ fn top_bar_reserves_working_area_and_fullscreen_covers_it() {
         .configures
         .last()
         .expect("restored configure");
-    assert_eq!((restored.width, restored.height), (1256, 1408));
+    assert_eq!((restored.width, restored.height), (2528, 1408));
     app_client.ack(win);
-    app_client.attach(win, 1256, 1408, RED);
+    app_client.attach(win, 2528, 1408, RED);
     app_client.commit(win);
     app_client.roundtrip(&mut compositor);
     run_armed_deadlines(&mut compositor);
@@ -692,7 +692,7 @@ fn visual_z_order_across_all_four_layers_and_fullscreen() {
 
     lc.roundtrip(&mut compositor);
 
-    // Open a normal window (starts at logical (16, 16) with size 1256x1408).
+    // Open a normal window (starts at logical (16, 16) with size 2528x1408).
     let win = open_and_commit(&mut compositor, &mut app, RED);
     run_armed_deadlines(&mut compositor);
 

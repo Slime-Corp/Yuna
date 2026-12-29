@@ -688,7 +688,8 @@ in accesskit_unix 0.24.1 and accesskit_atspi_common 0.21.1 (egui 0.37.0's), egui
 1.16.4, GLib of nixpkgs 27.05.20261209 and Chromium 159.0.8154.58; then run in a headless Yuna.
 
 - **AccessKit** opens the session bus first (`src/context.rs:58`) and watches `IsEnabled` of
-  `org.a11y.Status` on `org.a11y.Bus` (`:184-200`); only when it is true does it read
+  `org.a11y.Status` on `org.a11y.Bus` (`:184-200`), where accesskit_unix 0.21.1, egui 0.36.2's, watches
+  `ScreenReaderEnabled` (its `src/context.rs`, `run_event_loop`; read on 2026-12-29); only when the one it watches is true does it read
   `AT_SPI_BUS_ADDRESS`, else `GetAddress` (`src/atspi/bus.rs:43-45`). It sends its events with no
   listener asked (`:491`). Its window coordinates count from the window's content
   (`accesskit_atspi_common/src/util.rs:43-46`); egui scales its root by its pixels per point

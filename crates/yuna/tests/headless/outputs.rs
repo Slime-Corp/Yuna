@@ -272,6 +272,10 @@ fn an_output_made_smaller_places_its_windows_inside_it_and_is_captured_at_its_ne
     let second = open_at_asked_size(&mut compositor, &mut client, BLUE);
     run_armed_deadlines(&mut compositor);
     client.roundtrip(&mut compositor);
+    // The first filled the output; beside the second, it takes half of it.
+    commit_asked_size(&mut compositor, &mut client, first, RED);
+    run_armed_deadlines(&mut compositor);
+    client.roundtrip(&mut compositor);
     assert_eq!(
         places_on(&compositor, output),
         vec![(16.0, 16.0, 936.0, 1048.0), (968.0, 16.0, 936.0, 1048.0)]

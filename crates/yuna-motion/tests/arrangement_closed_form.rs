@@ -502,8 +502,8 @@ fn a_camera_left_still_by_a_focus_carries_the_column_focused_next() {
 /// While a floating window has the seat's focus, the strip remembers its focused column: when
 /// the next change leaves no column in place, the camera carries that column, window 2's.
 ///
-/// The change closes column 1 and tiles the floating window, 400 wide as it committed, right of
-/// column 2: column 2 moves 952 back along the strip, and the view goes from -16 to -552 to show
+/// The change tiles the floating window, 400 wide as it committed, right of column 2, and closes
+/// column 1: column 2 moves 952 back along the strip, and the view goes from -16 to -552 to show
 /// window 9, so that no column stays in place. Oracle: the camera, moved by column 2's shift to
 /// -968, goes to -552 and carries window 2 from 968 to 552; window 9 comes from its floating
 /// place, (500, 500), on its offset. Critical springs in closed form. Pins `remember_focus`
@@ -525,8 +525,9 @@ fn a_strip_remembers_its_focused_column_while_a_floating_window_has_the_focus() 
         "a focus on a floating window moves nothing"
     );
     rig.wait(ms(5));
-    rig.op(|l| l.close_window(w(1)));
+    // In this order, no column is ever alone, to fill the output.
     rig.op(|l| l.set_floating(w(9), false));
+    rig.op(|l| l.close_window(w(1)));
     rig.animated();
     assert_eq!(rig.view_x(), -552.0);
     assert_eq!((rig.place(2).rect.x, rig.place(9).rect.x), (552.0, 1504.0));

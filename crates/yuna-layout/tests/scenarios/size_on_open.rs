@@ -44,7 +44,7 @@ fn a_new_column_is_foretold_its_size() {
     let mut m = two_outputs(Tiling::Scrolling);
     assert_eq!(
         open_foretold(&mut m, 1, OpenOptions::default()),
-        size(936.0, 1048.0)
+        size(1888.0, 1048.0)
     );
     assert_eq!(
         open_foretold(&mut m, 2, OpenOptions::default()),
@@ -60,10 +60,15 @@ fn a_new_column_is_foretold_its_size() {
         ..OpenOptions::default()
     };
     assert_eq!(open_foretold(&mut m, 4, wide_minimum), size(1000.0, 1048.0));
-    // (1706.67 − 16) / 2 − 16 = 829.33 wide, floored; 960 − 2 × 16 tall.
+    // Alone, 1706.67 − 2 × 16 = 1674.67 wide, floored; 960 − 2 × 16 tall. Then two of
+    // (1706.67 − 16) / 2 − 16 = 829.33.
     m.ok(|l| l.focus_output(OWNER, SIDE));
     assert_eq!(
         open_foretold(&mut m, 5, OpenOptions::default()),
+        size(1674.0, 928.0)
+    );
+    assert_eq!(
+        open_foretold(&mut m, 6, OpenOptions::default()),
         size(829.0, 928.0)
     );
 }
@@ -125,7 +130,7 @@ fn a_window_on_a_special_workspace_is_foretold_its_size() {
     m.ok(|l| l.toggle_special(OWNER, "scratch"));
     assert_eq!(
         open_foretold(&mut m, 2, OpenOptions::default()),
-        size(936.0, 1048.0)
+        size(1888.0, 1048.0)
     );
     assert!(m.info(2).special);
     assert_eq!(

@@ -155,7 +155,7 @@ fn a_window_opened_fullscreen_and_tiled_stays_tiled_on_leaving_fullscreen() {
     m.ok(|l| l.set_fullscreen(w(1), false));
     assert!(!m.info(1).floating);
     assert!(m.placement(1).is_tiled());
-    assert_rect(m.rect(1), rect(16.0, 16.0, 936.0, 1048.0));
+    assert_rect(m.rect(1), rect(16.0, 16.0, 1888.0, 1048.0));
 }
 
 /// A floating window follows its client's commits until the compositor resizes it: moving it to a
@@ -231,6 +231,8 @@ fn a_dialog_is_kept_on_the_working_area_when_centring_it_would_leave_it() {
     m.open(1);
     m.open(2);
     m.ok(|l| l.consume_or_expel(OWNER, Direction::Left));
+    // Another column, so that this one does not fill the output.
+    m.open(4);
     assert_rect(m.rect(2), rect(16.0, 548.0, 936.0, 516.0));
     m.open_with(
         OWNER,
