@@ -9,6 +9,25 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.25, the trial's second milestone — A message read and written as its type (2026-12-29)
+
+The same program and the same conditions as [below](#m225-the-trials-first-milestone--a-message-on-yunas-own-wire-2026-12-29),
+the messages now read and written through the generated types. No allocation on Yuna's side.
+
+| Message | Yuna, in instructions | Before the types | libwayland |
+|---|---:|---:|---:|
+| `wl_surface.damage` | 690 | 636 | 3,504 |
+| `wl_surface.frame` and its event | 1,590 | 1,548 | 5,235 |
+| `wl_surface.preferred_buffer_scale` | 473 | 492 | 1,286 |
+
+A request costs some 50 instructions more: its values are taken one by one into its type, each checked to be of its kind. An
+event checks that its object is of its interface, and pays for it by a row that is no longer made for the descriptors it does
+not carry. The trace, off, costs 4 instructions a message.
+
+**Any request, read as its type**, from a client with an object of every interface: 506,731 inputs in ten minutes
+(`fuzz/targets/requests.rs`), and 399,088 of any bytes in any pieces beside them (`fuzz/targets/wire.rs`), on the high tier's
+desktop. None broke the wire nor left the other client without its answer.
+
 ## M2.25, the trial's first milestone — A message on Yuna's own wire (2026-12-29)
 
 `nix develop .#parity -c references/wayland/cost.sh`: instructions and allocations of the server's side for one message,
