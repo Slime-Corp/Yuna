@@ -354,7 +354,9 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
             }
             Some("--agent-seat") if !agent_seat => agent_seat = true,
             Some("--floating") if mcp => {
-                return invalid("mcp's seats open tiled: drop --floating".to_owned());
+                return invalid(
+                    "mcp's seats take floating at seat create: drop --floating".to_owned(),
+                );
             }
             Some("--floating") if !floating => floating = true,
             Some("--headless") if mcp => {

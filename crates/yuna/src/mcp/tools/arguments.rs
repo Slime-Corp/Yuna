@@ -33,6 +33,8 @@ pub enum SeatCall {
         scale: Option<f64>,
         vrr_min: Option<f64>,
         hdr: Option<bool>,
+        #[serde(default)]
+        floating: bool,
     },
     List {},
     Close {

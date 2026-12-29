@@ -1060,7 +1060,8 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   Every tool names it, `clock` and `rest` unless one seat alone is live; another seat's output,
   window or program is unknown there. Each seat's Yuna has its own clock, which moves alone when
   manual. The compositor has its seat from the start; `seat create` makes it live, once
-  (`SeatStage`), and a Yuna asked for a second refuses it.
+  (`SeatStage`), and a Yuna asked for a second refuses it. Its `floating` has the seat's windows open
+  floating ([rules](rules/layouts.md)).
 - **Two ways in** ([`mcp/client.rs`](../crates/yuna/src/mcp/client.rs), `asker.rs`,
   [`scripts.rs`](../crates/yuna/src/mcp/scripts.rs)). A tool's call comes from MCP's client or from a
   script, through the seat's [IPC socket](#the-ipc-socket); the call keeps its *asker*, to which its

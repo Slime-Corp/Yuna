@@ -1,5 +1,5 @@
-//! How windows open when nothing says otherwise, as programs meet Yuna: in dwindle
-//! ([rules](../../../../docs/rules/layouts.md)).
+//! How windows open when nothing says otherwise, as programs meet Yuna: in dwindle, and floating on
+//! a seat created so ([rules](../../../../docs/rules/layouts.md)).
 
 use serde_json::{Value, json};
 use yuna::{AGENT_SEAT, ClockMode, Compositor, Config, ServedSeat};
@@ -87,4 +87,29 @@ fn a_window_alone_fills_the_output_and_a_second_shares_it() {
         windows(&mut mcp, seat),
         [(json!(false), left), (json!(false), right)]
     );
+}
+
+/// On a seat created `floating`, a window chooses its own size and is centred; `false` is the
+/// default, and what is no boolean is refused, the seat still to be made.
+#[test]
+fn a_seat_created_floating_opens_windows_at_their_own_size() {
+    let mut mcp = server();
+    let refused = create(&mut mcp, &json!({"floating": "yes"}));
+    assert_eq!(refused["isError"], json!(true), "{refused}");
+    let created = create(&mut mcp, &json!({"floating": true}));
+    let seat = created["json"]["seat"].as_u64().expect("a handle");
+    let mut client = Client::connect_to(mcp.server.compositor(), AGENT_SEAT);
+    assert_eq!(open(&mut mcp, &mut client), (0, 0));
+    assert_eq!(
+        windows(&mut mcp, seat),
+        [(
+            json!(true),
+            json!({"x": 810.0, "y": 440.0, "width": 300.0, "height": 200.0})
+        )]
+    );
+
+    let mut mcp = server();
+    create(&mut mcp, &json!({"floating": false}));
+    let mut client = Client::connect_to(mcp.server.compositor(), AGENT_SEAT);
+    assert_eq!(open(&mut mcp, &mut client), (1888, 1048));
 }

@@ -125,9 +125,10 @@ impl Server {
                 scale,
                 vrr_min,
                 hdr,
+                floating,
             } => match self.mode_of(width, height, rate, scale, vrr_min, hdr) {
                 Ok(mode) => match self.check_output_size(&mode) {
-                    Ok(()) => self.create_seat(mode),
+                    Ok(()) => self.create_seat(mode, floating),
                     Err(failed) => failed,
                 },
                 Err(failed) => failed,
@@ -147,9 +148,10 @@ impl Server {
         })
     }
 
-    /// Makes the seat: its output and, with programs, its socket. Refused once it was made. The
-    /// seat is closed when a step fails, nothing left of it.
-    fn create_seat(&mut self, mode: OutputMode) -> ToolResult {
+    /// Makes the seat, whose windows open floating if `floating`: its output and, with programs,
+    /// its socket. Refused once it was made. The seat is closed when a step fails, nothing left
+    /// of it.
+    fn create_seat(&mut self, mode: OutputMode, floating: bool) -> ToolResult {
         let seat = self.seat;
         if self.seat_stage != SeatStage::NotMade {
             return ToolResult::failed(format!(
@@ -160,7 +162,13 @@ impl Server {
         let made = self
             .compositor
             .add_output(seat, mode)
-            .and_then(|_| match &self.programs {
+            .and_then(|_| {
+                // Before its socket: no window opens before the seat knows how.
+                self.compositor
+                    .set_seat_opens_floating(seat, floating)
+                    .map_err(|refused| crate::Error::Refused(refused.to_string()))
+            })
+            .and_then(|()| match &self.programs {
                 Some((programs, _)) => {
                     let path = programs.socket_path(seat);
                     self.compositor.listen_for_seat(seat, path.clone())?;

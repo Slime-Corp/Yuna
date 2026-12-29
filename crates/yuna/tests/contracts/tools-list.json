@@ -12,6 +12,10 @@
           ],
           "type": "string"
         },
+        "floating": {
+          "description": "create: true opens Wayland windows floating, at their own size; by default they tile, one alone filling the output",
+          "type": "boolean"
+        },
         "hdr": {
           "description": "create: true announces the HDR colours of the owner's monitor, a PG32UCDM; false, SDR; by default as the server's default output",
           "type": "boolean"

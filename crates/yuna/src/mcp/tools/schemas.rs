@@ -103,6 +103,9 @@ pub fn definitions() -> Value {
                             120th; default 1.5" },
                     "vrr_min": vrr_min(1, ""),
                     "hdr": hdr(""),
+                    "floating": { "type": "boolean",
+                        "description": "create: true opens Wayland windows floating, at their \
+                            own size; by default they tile, one alone filling the output" },
                     "seat": { "type": "integer", "minimum": 2, "description": "close: its handle" }
                 },
                 "required": ["action"],
