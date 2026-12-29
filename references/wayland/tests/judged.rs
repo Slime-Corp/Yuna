@@ -1,8 +1,10 @@
 //! libwayland judges Yuna's wire: both are sent the same bytes and told the same events, and each must
 //! read, answer and end the same.
 //!
-//! Bytes are compared whole, but for an error's text, which is Yuna's own. A random session has one client at a time:
-//! what one client does to another is in the wire's own tests.
+//! Bytes are compared whole, but for an error's text, which is Yuna's own. A random session has one client at a time,
+//! which reads all that it is told. In the wire's own tests alone: what one client does to another, a full socket, a
+//! client that leaves, a global that some clients do not see, a number made a [`Fixed`]. A message with a descriptor is
+//! never spoilt here.
 
 #[path = "../../../crates/yuna-wayland/tests/wire/client.rs"]
 #[allow(
@@ -24,7 +26,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 
 use proptest::prelude::*;
 use yuna_wayland::wire::{
-    Argument, ClientId, Fixed, GlobalId, Interface, ObjectId, Sent, WL_CALLBACK, WL_DISPLAY,
+    Argument, ClientId, Ended, Fixed, GlobalId, Interface, ObjectId, Sent, WL_CALLBACK, WL_DISPLAY,
     WL_REGISTRY,
 };
 use yuna_wayland_reference::libwayland::{
@@ -41,8 +43,8 @@ struct Both {
     yuna: Compositor,
     libwayland: Libwayland,
     globals: Vec<(GlobalId, JudgedGlobal)>,
-    /// Whether a request made two objects of one number: the one faulty message that libwayland lets pass, and Yuna
-    /// refuses. Nothing is compared any more.
+    /// Whether a request made two objects of one number: the one message that Yuna refuses and libwayland lets pass.
+    /// Nothing is compared any more.
     parted: bool,
 }
 
@@ -54,6 +56,8 @@ struct Pair {
     judged: JudgedClient,
     /// The numbers that a right client believes used.
     used: BTreeSet<u32>,
+    /// The numbers of its registries: a message that is spoilt may make one too.
+    registries: BTreeSet<u32>,
     /// The numbers told free by one of the two, and not yet by the other: each sends them with the next event,
     /// which comes in another round where the rounds are not of one size.
     ahead: [VecDeque<Event>; 2],
@@ -81,6 +85,7 @@ impl Both {
             id,
             judged: self.libwayland.connect(socket),
             used: BTreeSet::from([1]),
+            registries: BTreeSet::new(),
             ahead: Default::default(),
         }
     }
@@ -101,6 +106,10 @@ impl Both {
         if self.parted {
             return;
         }
+        // Those that may have heard of a global since the last comparison lived at its end.
+        let registries = self.living(pair, &WL_REGISTRY);
+        pair.registries
+            .extend(registries.iter().map(|(number, _)| number));
         // One round of Yuna's reads once, up to where descriptors came: the steps since the last comparison
         // sent fewer of these than so many.
         for _ in 0..70 {
@@ -110,18 +119,25 @@ impl Both {
             self.libwayland.round();
         }
         let judged = self.libwayland.take_requests();
-        self.parted = judged
+        let twice = judged
             .iter()
-            .any(|(_, name, said)| name == "make_two" && said[0] == said[1]);
-        if self.parted {
-            return;
-        }
+            .position(|(_, name, said)| name == "make_two" && said[0] == said[1]);
         let notes = &mut self.yuna.notes;
         let requests: Vec<_> = notes
             .requests
             .drain(..)
             .map(|(object, name, said)| (object, name.to_owned(), said))
             .collect();
+        if let Some(twice) = twice {
+            self.parted = true;
+            assert_eq!(requests, judged[..twice], "requests before it, {after}");
+            let ended = notes.ended.last();
+            assert!(
+                matches!(ended, Some((id, Ended::Error(_))) if *id == pair.id),
+                "{ended:?}, {after}"
+            );
+            return;
+        }
         assert_eq!(requests, judged, "requests, {after}");
         let destroyed: Vec<_> = notes.destroyed.drain(..).map(ObjectId::number).collect();
         assert_eq!(
@@ -141,8 +157,8 @@ impl Both {
         );
 
         let [ours, judged] = &mut pair.ahead;
-        ours.extend(comparable(pair.of_yuna.events()));
-        judged.extend(comparable(pair.of_libwayland.events()));
+        ours.extend(comparable(pair.of_yuna.events(), &pair.registries));
+        judged.extend(comparable(pair.of_libwayland.events(), &pair.registries));
         while let (Some(event), Some(right)) = (ours.front(), judged.front()) {
             assert_eq!(event, right, "events, {after}");
             ours.pop_front();
@@ -182,14 +198,14 @@ impl Both {
         Some(self.yuna.server.object(object)?.1)
     }
 
-    /// The things that live, by number.
-    fn things(&self, pair: &Pair) -> Vec<(u32, ObjectId)> {
+    /// The objects of this kind that live, by number.
+    fn living(&self, pair: &Pair, kind: &Interface) -> Vec<(u32, ObjectId)> {
         (1..64)
             .chain(SERVERS_FIRST..SERVERS_FIRST + 16)
             .filter_map(|number| {
                 let object = self.yuna.server.object_at(pair.id, number)?;
                 let (interface, _) = self.yuna.server.object(object)?;
-                interface.is(&THING).then_some((number, object))
+                interface.is(kind).then_some((number, object))
             })
             .collect()
     }
@@ -220,15 +236,15 @@ impl Pair {
 
 /// The events without what may differ: the text of each error, and so its length; and the order in which two
 /// registries of a client hear the same, which libwayland changes with the order of their making.
-fn comparable(mut events: Vec<Event>) -> Vec<Event> {
+fn comparable(mut events: Vec<Event>, registries: &BTreeSet<u32>) -> Vec<Event> {
     for event in &mut events {
         if (event.object, event.opcode) == (1, 0) {
             event.body.truncate(8);
         }
     }
-    // The display's own events are no registry's, though a number that is free may read as a global that is gone.
     let the_same = |one: &Event, next: &Event| {
-        one.object != 1 && next.object != 1 && (one.opcode, &one.body) == (next.opcode, &next.body)
+        let of_registries = [one, next].map(|event| registries.contains(&event.object));
+        of_registries == [true; 2] && (one.opcode, &one.body) == (next.opcode, &next.body)
     };
     for heard in events.chunk_by_mut(the_same) {
         heard.sort_by_key(|event| event.object);
@@ -275,8 +291,8 @@ fn each_faulty_message_has_libwaylands_answer() {
         assert!(faulty.of_libwayland.closed, "{name}");
         both.yuna.round();
         assert_eq!(
-            comparable(faulty.of_yuna.events()),
-            comparable(events),
+            comparable(faulty.of_yuna.events(), &faulty.registries),
+            comparable(events, &faulty.registries),
             "{name}"
         );
         both.compare(&mut faulty, name);
@@ -484,7 +500,7 @@ fn tell(both: &mut Both, pair: &Pair, thing: (u32, ObjectId), opcode: u16, argum
 
 /// What the client sends for a step, or nothing for one that is the compositor's, done here.
 fn play(both: &mut Both, pair: &mut Pair, step: &Step) -> Vec<u8> {
-    let things = both.things(pair);
+    let things = both.living(pair, &THING);
     if things.is_empty() {
         return Vec::new();
     }
