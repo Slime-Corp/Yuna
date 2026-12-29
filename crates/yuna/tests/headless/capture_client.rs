@@ -166,6 +166,20 @@ impl CaptureClient {
         &mut self,
         session: usize,
         format: Format,
+        size: (u32, u32),
+        stride: u32,
+        offset: u32,
+    ) -> usize {
+        let frame = self.attach(session, format, size, stride, offset);
+        self.request_capture(frame);
+        frame
+    }
+
+    /// Prepares a frame without asking the compositor to copy yet.
+    pub fn attach(
+        &mut self,
+        session: usize,
+        format: Format,
         (width, height): (u32, u32),
         stride: u32,
         offset: u32,
@@ -193,7 +207,6 @@ impl CaptureClient {
         let frame = state.sessions[session].0.create_frame(&qh, index);
         frame.attach_buffer(&buffer);
         frame.damage_buffer(0, 0, width as i32, height as i32);
-        frame.capture();
         state.frames.push(CaptureFrame {
             frame,
             buffer,
@@ -203,6 +216,10 @@ impl CaptureClient {
             events: FrameEvents::default(),
         });
         index
+    }
+
+    pub fn request_capture(&mut self, index: usize) {
+        self.state.frames[index].frame.capture();
     }
 
     /// Destroys session `index`, which leaves its frames.

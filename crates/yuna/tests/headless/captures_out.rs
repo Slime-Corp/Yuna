@@ -1091,6 +1091,17 @@ fn a_destroyed_buffer_ends_the_wait_for_damage() {
         ext.frame(another).failed,
         Some(FailureReason::BufferConstraints)
     );
+    // The buffer can also disappear between attach_buffer and capture, before
+    // Yuna has any pending request to withdraw.
+    ext.destroy_frame(another);
+    let late = ext.attach(session, Format::Xrgb8888, WHOLE, WHOLE.0 * 4, 0);
+    ext.destroy_buffer(late);
+    ext.request_capture(late);
+    ext.roundtrip(&mut story.compositor);
+    assert_eq!(
+        ext.frame(late).failed,
+        Some(FailureReason::BufferConstraints)
+    );
     assert_eq!(story.compositor.counters().frames_drawn, drawn);
     story.assert_over();
 }

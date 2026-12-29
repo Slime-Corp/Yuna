@@ -357,6 +357,11 @@ impl ImageCopyCaptureHandler for State {
     }
 
     fn frame(&mut self, session: &SessionRef, frame: Frame) {
+        // A buffer destroyed after attach_buffer but before capture had no wait to cancel.
+        if !frame.buffer().is_alive() {
+            frame.fail(CaptureFailureReason::BufferConstraints);
+            return;
+        }
         let mut sessions = self.screencopy.sessions.iter();
         let Some((_, output, last)) = sessions.find(|(kept, _, _)| *kept == *session) else {
             frame.fail(CaptureFailureReason::Stopped);
