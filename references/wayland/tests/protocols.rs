@@ -386,6 +386,14 @@ impl Session {
         let server = &mut self.both.yuna.server;
         // A request sent before may have ended it as another object was bound, and its number be that one's.
         server.object(object.1)?;
+        // So may one that the event names, as the next was bound.
+        let is_gone = |named: &Sent<'_>| match named {
+            Argument::Object(Some(named)) => server.object(*named).is_none(),
+            _ => false,
+        };
+        if ours.iter().any(is_gone) {
+            return None;
+        }
         // It is refused where libwayland does nothing either: for a client that ends.
         let _ = typed::tell(server, object.1, (interface.name, opcode), &ours);
         let values: Vec<_> = judged
@@ -565,6 +573,34 @@ proptest! {
     ) {
         play_all(&steps);
     }
+}
+
+/// `wl_data_device.enter` names a surface, and an offer, for which a global is bound: the server then hears that the
+/// surface ended. libwayland ends a client that it is asked to tell of an object that is gone, where Yuna refuses the
+/// compositor's event: a session must not come to it.
+#[test]
+fn no_event_names_an_object_that_ended_as_another_was_bound() {
+    let mut session = Session::new();
+    let seeds: Vec<_> = (0..8)
+        .map(|_| Seed {
+            number: 0,
+            bytes: Vec::new(),
+            odd: false,
+        })
+        .collect();
+    let device = wayland::wl_data_device::INTERFACE;
+    let device = (session.an_object(device, 0).expect("bound"), device);
+    let surface = session.an_object(wayland::wl_surface::INTERFACE, 0);
+    let (surface, _) = surface.expect("bound");
+    let place = |messages: &[Message], name| messages.iter().position(|it| it.name == name);
+    let destroy = place(wayland::wl_surface::INTERFACE.requests, "destroy").expect("one");
+    let destroy = u16::try_from(destroy).expect("a few");
+    session.pair.send(&message(surface, destroy, &[]));
+    let enter = place(device.1.events, "enter").expect("one");
+    let told = session.tell(device.0, device.1, enter, &seeds);
+    assert!(told.is_none());
+    session.compare("an event that could not be told");
+    assert!(!session.pair.of_yuna.closed);
 }
 
 proptest! {
