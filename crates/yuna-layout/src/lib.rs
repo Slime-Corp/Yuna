@@ -83,7 +83,7 @@ pub enum Layer {
 pub struct Options {
     /// The gap between tiled windows and around them, in logical units.
     pub gap: f64,
-    /// The width of a new column.
+    /// The width of a new column, beside others: one alone fills the output.
     pub default_width: ColumnWidth,
     /// The widths a column cycles through.
     pub preset_widths: Vec<ColumnWidth>,
@@ -99,8 +99,8 @@ pub struct Options {
 impl Default for Options {
     /// Dwindle on a new workspace, so that a window alone takes it whole
     /// ([rules](../../../docs/rules/layouts.md)). In scrolling columns, those of the owner's
-    /// configuration today: columns of half the width, presets of a third, a half, two thirds and
-    /// the whole.
+    /// configuration today: columns of half the width beside others, presets of a third, a half,
+    /// two thirds and the whole.
     fn default() -> Options {
         Options {
             gap: 16.0,
@@ -176,6 +176,11 @@ pub struct OpenOptions {
     /// it, it opens at the default floating size and keeps that corner when its first commit
     /// comes, so the compositor opens a window at its first buffer, its size known.
     pub committed: Option<Size>,
+    /// The size its first configure asked ([`Layout::size_on_open`]), which `committed` answers. If
+    /// the column it opens in is asked another width by then, another window having opened
+    /// meanwhile, a wider `committed` answers it no more: the window counts at the size it is asked
+    /// until it commits again ([`Layout::awaits_commit`]). None: `committed` stands.
+    pub foretold: Option<Size>,
 }
 
 /// Why an operation was refused: one variant per reason, so that a caller tells them apart
@@ -236,8 +241,8 @@ pub struct Placed {
     pub window: WindowId,
     /// Where it is drawn, in logical coordinates, on the output's physical grid: the window's
     /// top-left corner at the rectangle's, the window clipped to it. Its size is what the client
-    /// committed; before its first commit, or after its output's mode changed the size it is
-    /// asked until it commits again, the size it is asked, or for a floating window that
+    /// committed; while its commit is awaited ([`Layout::awaits_commit`]), before its first one
+    /// above all, the size it is asked, or for a floating window that
     /// chooses its own, the size it opened at; after the compositor asked a floating window a
     /// size once ([`Layout::set_floating_size`]), that size until it commits again. A dwindle
     /// window is clipped to its slot, a fullscreen one to the output. Columns scrolled out of

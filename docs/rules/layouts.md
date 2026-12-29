@@ -1,6 +1,6 @@
 # How windows are arranged when nobody asked
 
-Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna/src/compositor.rs`, `crates/yuna/src/mcp/seats.rs`,
+Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna-layout/src/scrolling.rs`, `crates/yuna/src/compositor.rs`, `crates/yuna/src/mcp/seats.rs`,
 `crates/yuna/tests/headless/tiling.rs`, `crates/yuna-bench/src/parity/scenario.rs`, `crates/yuna-motion/examples`
 
 `(owner)`: the owner decided it, and alone changes it.
@@ -10,6 +10,20 @@ Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna/src/compositor.rs`, `cra
   window alone took half of the width, and an agent asked for an output of 2,800 pixels to see one program as wide as its
   user does. They stay a workspace's choice, `set_tiling`. Checked by
   `a_window_alone_fills_the_output_and_a_second_shares_it`.
+- **In scrolling columns, a column alone fills the output less the gaps (owner).** Beside another it has its own width, half
+  by default, and it fills again once alone again. A width that its user gives it while it is alone holds for as long as it
+  is: minimised and back, fullscreen and back, moved to an empty workspace; floating it, or a turn in dwindle, ends the choice. Leaving full width,
+  at its user's request or its program's, gives it its own. Its window is told so at its first configure. Refused: niri's rule, a column at
+  its own width always, which leaves half of the screen empty beside one window. Checked by
+  `a_column_alone_fills_the_output_and_takes_its_own_width_back_beside_another` and the scenarios after it.
+- **A window wider than its column because it was drawn for more room counts at the width it is asked, before its client
+  answers.** It filled the output and another column comes, it leaves fullscreen, or it opens
+  drawn at the size it was told while the output was empty; not yet when it leaves full width ([debt](../debt.md)). Its picture is cut to that width until then,
+  as in dwindle. A client that answers with its old width is placed by it. Refused: placing it by the width it is about to
+  leave, as any other change of width, which slides it out of view and, with windows opened together, leaves half of the
+  screen empty for good; and showing all the columns that fit after a commit, which moves the view when nothing asked. Checked
+  by `crates/yuna-layout/tests/scenarios/lone_column.rs` and
+  `two_windows_started_together_in_columns_both_show_from_their_first_frame`.
 - **An agent may ask for a seat whose windows float: `floating` of `seat create` (owner).** Each then opens at the size its
   program chooses, as on most desktops. Refused as the default: windows cover each other, and Yuna does not press by its name an
   element under another window. It is given once, with the seat: no call after it carries more
@@ -19,7 +33,8 @@ Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna/src/compositor.rs`, `cra
   ([ADR-0169](../adr/0169-floating-an-agents-seat-whose-windows-float-at-their-own-size.md)); the tool's description says
   "Wayland windows".
 - **A test or a measure whose figures need columns asks for them.** The parity script asks both of its builds, so that they
-  draw one scene whatever their defaults. The random requests, the traces of the protocol and the real programs run on the
+  draw one scene whatever their defaults. There, as in a story whose window must leave room beside it, the window has a
+  maximum width, as its program would give it. The random requests, the traces of the protocol and the real programs run on the
   default, which is what users meet.
 
 What each layout does is in [ADR-0110](../adr/0110-the-layouts-and-their-behaviours.md) and the others that

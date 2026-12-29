@@ -2,8 +2,8 @@
 //! `wayland-client`, and exact figures (ADR-0023, ADR-0025, ADR-0026).
 //!
 //! Every story runs on the default output: 3840 × 2160 at 240 Hz and scale 1.5, so 2560 × 1440
-//! logical units, with gaps of 16. A new column is half the width: (2560 − 3 × 16) / 2 = 1256
-//! wide, 1440 − 2 × 16 = 1408 tall. Refresh boundary `k` comes `k / 240` s after the output was
+//! logical units, with gaps of 16. A column alone is 2560 − 2 × 16 = 2528 wide, one beside
+//! another half the width, (2560 − 3 × 16) / 2 = 1256; both 1440 − 2 × 16 = 1408 tall. Refresh boundary `k` comes `k / 240` s after the output was
 //! created, which is the clock's start: the manual clock does not move until a test moves it.
 //! `scale.rs` and `dmabuf.rs` hold the stories of viewporter, fractional scale and linux-dmabuf.
 
@@ -102,7 +102,10 @@ use yuna::{
 use yuna_ipc::{Caller, Command};
 use yuna_types::{OutputId, PixelRect, Tiling, WindowId};
 
+/// A column of half the width of the default output, 2560 × 1440 logical units.
 const TILE: (i32, i32) = (1256, 1408);
+/// A column alone there, which fills it less the gaps.
+const WHOLE: (i32, i32) = (2528, 1408);
 const RED: u32 = 0xFF_FF_00_00;
 const BLUE: u32 = 0xFF_00_00_FF;
 /// 1 s / 240, to the nanosecond below.
@@ -153,7 +156,8 @@ pub(crate) fn in_its_own_process(story: &str, variables: &[(&str, &str)]) -> boo
 }
 
 /// The configuration the stories start from: each frame checked against Yuna's scene
-/// (ADR-0205), and windows in columns of half the width, where the stories' figures put them.
+/// (ADR-0205), and windows in columns, where the stories' figures put them: one alone fills the
+/// output, several take half of the width each.
 /// `tiling.rs` and `random_requests.rs` hold the default tiling.
 fn checked() -> Config {
     Config {
@@ -323,7 +327,7 @@ fn activity(before: Counters, after: Counters) -> (u64, u64, u64, u64) {
     )
 }
 
-/// Story 1: a toplevel's first configure is its tile, 1256 × 1408, tiled on four edges, with
+/// Story 1: a toplevel's first configure is its tile, alone 2528 × 1408, tiled on four edges, with
 /// server-side decorations; once it is mapped, it is told it is activated.
 #[test]
 fn the_first_configure_is_the_tile_and_mapping_activates() {
@@ -335,12 +339,12 @@ fn the_first_configure_is_the_tile_and_mapping_activates() {
     let window = client.window(w);
     assert_eq!(window.configures.len(), 1);
     let first = &window.configures[0];
-    assert_eq!((first.width, first.height), TILE);
+    assert_eq!((first.width, first.height), WHOLE);
     assert_eq!(first.states, tiled());
     assert_eq!(window.decoration_mode, Some(Mode::ServerSide));
 
     client.ack(w);
-    client.attach(w, TILE.0, TILE.1, RED);
+    client.attach(w, WHOLE.0, WHOLE.1, RED);
     client.commit(w);
     client.roundtrip(&mut compositor);
     // The layout is arranged at the boundary, not at the commit.
@@ -350,7 +354,7 @@ fn the_first_configure_is_the_tile_and_mapping_activates() {
     let window = client.window(w);
     assert_eq!(window.configures.len(), 2);
     let mapped = &window.configures[1];
-    assert_eq!((mapped.width, mapped.height), TILE);
+    assert_eq!((mapped.width, mapped.height), WHOLE);
     assert_eq!(mapped.states, tiled_and(&[State::Activated]));
     assert_eq!(compositor.layout().focused(OWNER_SEAT), Some(WindowId(1)));
 }
@@ -819,7 +823,7 @@ fn a_second_window_takes_the_activation_and_gives_it_back() {
     let window_a = client.window(a);
     assert_eq!(window_a.configures.len(), 4);
     let a_back = &window_a.configures[3];
-    assert_eq!((a_back.width, a_back.height), TILE);
+    assert_eq!((a_back.width, a_back.height), WHOLE);
     assert_eq!(a_back.states, tiled_and(&[State::Activated]));
 
     // Window ids are never reused: the next window is the third.
@@ -858,7 +862,7 @@ fn a_hidden_window_is_suspended_and_called_once_a_second() {
         .expect("the window moves");
     advance_to(&mut compositor, &mut client, boundary(start, 2));
     let hidden = client.window(w).configures.last().expect("a configure");
-    assert_eq!((hidden.width, hidden.height), TILE);
+    assert_eq!((hidden.width, hidden.height), WHOLE);
     assert_eq!(hidden.states, tiled_and(&[State::Suspended]));
     let drawn_when_hidden = compositor.counters().frames_drawn;
 
@@ -942,7 +946,7 @@ fn a_window_is_drawn_at_the_size_its_client_committed() {
     // Asked the tile still: a client may draw smaller (ADR-0026).
     assert_eq!(
         (placed[0].configure.w, placed[0].configure.h),
-        (1256.0, 1408.0)
+        (2528.0, 1408.0)
     );
 
     let (x, y) = ((rect.x * 1.5).round() as i32, (rect.y * 1.5).round() as i32);

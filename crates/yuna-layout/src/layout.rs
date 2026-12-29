@@ -31,8 +31,8 @@ use rustc_hash::FxHashMap;
 use crate::area::Area;
 use crate::floating::Floating;
 use crate::ids::Ids;
-use crate::scrolling::{ColumnWidth, Scrolling};
-use crate::sizing::{Sizing, whole_size};
+use crate::scrolling::{ColumnShape, ColumnWidth};
+use crate::sizing::{DrawnFor, Sizing, whole_size};
 use crate::workspace::{Arranged, TilingLayout, Workspace};
 use crate::{
     Direction, Layer, LayoutError, OpenOptions, Options, OutputConfig, OutputId, OutputInsets,
@@ -133,8 +133,8 @@ struct Moving {
     window: WindowId,
     floating: Option<Rect>,
     fullscreen: bool,
-    /// Its column's width and full width, kept as niri keeps them.
-    column: Option<(ColumnWidth, bool)>,
+    /// Its column's shape, kept as niri keeps its width and full width.
+    column: Option<ColumnShape>,
 }
 
 impl Layout {
@@ -677,15 +677,23 @@ impl Layout {
     }
 
     /// Whether `window` is placed at the size it is asked rather than one its client committed:
-    /// before its first commit, and after its output's change of mode asked it another size or
-    /// [`Layout::set_floating_size`] asked it one, until the next commit given to
-    /// [`Layout::commit_size`]. The compositor then gives the commit that answers that size
+    /// before its first commit, after its output's change of mode asked it another size or
+    /// [`Layout::set_floating_size`] asked it one, and once its scrolling column has less room than
+    /// it was drawn for, fullscreen or alone there; until the next commit given to
+    /// [`Layout::commit_size`]. Of the last, one drawn narrower than it is then asked is placed as
+    /// it drew all the same: its answer changes nothing. The compositor then gives the commit that answers that size
     /// whatever its size, so that a client that keeps its own is placed by it again. False for a
     /// window the model does not know.
     pub fn awaits_commit(&self, window: WindowId) -> bool {
-        self.windows
-            .get(&window)
-            .is_some_and(|record| record.sizing.committed.is_none())
+        let Some(record) = self.windows.get(&window) else {
+            return false;
+        };
+        record.sizing.committed.is_none()
+            || (record.sizing.drawn_for != DrawnFor::Itself
+                && self.find_window(window).is_ok_and(|(si, slot)| {
+                    self.workspace(si, slot)
+                        .has_less_room(window, record.sizing.drawn_for)
+                }))
     }
 
     /// The size each window of output `oi` of seat `si` is asked, on every workspace it holds:
@@ -1079,7 +1087,7 @@ impl Layout {
     ) {
         let (from, area) = self.workspace_mut(si, source);
         let fullscreen = from.is_fullscreen(window);
-        let column = from.column_width(window);
+        let column = from.column_shape(window);
         let Some(removed) = from.remove(window, area.as_ref()) else {
             return;
         };
@@ -1127,10 +1135,17 @@ impl Layout {
                 workspace.add_floating(moving.window, Some(rect), rect.size(), area.as_ref(), true);
             }
             None => {
-                let (width, full_width) = moving.column.unwrap_or((options.default_width, false));
+                let width = moving.column.map_or(options.default_width, |c| c.width);
                 workspace.add_tiled(moving.window, width, area.as_ref(), ids);
-                if let (true, TilingLayout::Scrolling(s)) = (full_width, &mut workspace.tiling) {
-                    s.set_full_width(moving.window, true, area.as_ref());
+                if let (Some(column), TilingLayout::Scrolling(s)) =
+                    (moving.column, &mut workspace.tiling)
+                {
+                    if column.sized_alone {
+                        s.keep_width_alone();
+                    }
+                    if column.full_width {
+                        s.set_full_width(moving.window, true, area.as_ref());
+                    }
                 }
                 if moving.fullscreen {
                     workspace.set_tiled_fullscreen(moving.window, true, area.as_ref(), ids);
@@ -1204,7 +1219,7 @@ impl Layout {
             Slot::Output { output, .. } => Some(self.seats[si].outputs[output].id),
             _ => None,
         };
-        let default_width = self.options.default_width;
+        let width = options.width.unwrap_or(self.options.default_width);
         let size = options
             .size
             .or(committed)
@@ -1215,10 +1230,29 @@ impl Layout {
         let parent_here = options
             .parent
             .filter(|&p| self.workspace(si, slot).contains(p));
-        let (floats, fullscreen) = {
+        let (floats, fullscreen, answers_no_more) = {
             let area = self.slot_area(si, slot);
-            opening_shape(self.workspace(si, slot), &options, &sizing, area.as_ref())
+            let workspace = self.workspace(si, slot);
+            let (floats, fullscreen) = opening_shape(workspace, &options, &sizing, area.as_ref());
+            let column = match &workspace.tiling {
+                TilingLayout::Scrolling(strip) if !floats && !fullscreen => {
+                    // As `size_on_open` asks it: from the active output off every output.
+                    let seat = &self.seats[si];
+                    let active = seat.outputs.get(seat.active);
+                    area.or_else(|| Some(active?.area(self.options.gap, &self.windows)))
+                        .map(|area| strip.opening_size(width, sizing, &area))
+                }
+                _ => None,
+            };
+            let answers_no_more = match (options.foretold, committed, column) {
+                (Some(foretold), Some(drawn), Some(now)) => foretold.w != now.w && drawn.w > now.w,
+                _ => false,
+            };
+            (floats, fullscreen, answers_no_more)
         };
+        if answers_no_more && let Some(record) = self.windows.get_mut(&window) {
+            record.sizing.committed = None;
+        }
         let (workspace, area, ids) = self.workspace_and_ids_mut(si, slot);
         if let Some(home) = home {
             workspace.settle_on(home);
@@ -1242,13 +1276,14 @@ impl Layout {
                 workspace.focus_window(window, area.as_ref());
             }
         } else {
-            let width = options.width.unwrap_or(default_width);
             workspace.add_tiled(window, width, area.as_ref(), ids);
             if fullscreen {
                 workspace.set_tiled_fullscreen(window, true, area.as_ref(), ids);
             }
         }
+        let drawn_for = workspace.room_of(window);
         if let Some(record) = self.windows.get_mut(&window) {
+            record.sizing.drawn_for = drawn_for;
             record.float_after_fullscreen = float_after;
             record.floating_rect = floating_rect;
             // A rule's size is a floating size: a window opening tiled keeps following commits
@@ -1334,7 +1369,7 @@ impl Layout {
             };
         }
         match &workspace.tiling {
-            TilingLayout::Scrolling(_) => Scrolling::opening_size(
+            TilingLayout::Scrolling(strip) => strip.opening_size(
                 options.width.unwrap_or(self.options.default_width),
                 sizing,
                 asked,
@@ -1675,9 +1710,11 @@ impl Layout {
         }
         let (si, slot) = self.find_window(window)?;
         let held = self.view_from_focused(si, slot);
+        let drawn_for = self.workspace(si, slot).room_of(window);
         let mut follows = false;
         if let Some(record) = self.windows.get_mut(&window) {
             record.sizing.committed = Some(size);
+            record.sizing.drawn_for = drawn_for;
             // The commit that answers a size asked once, or any later one, ends the ask.
             record.sizing.floating_size_asked = None;
             follows = !record.sizing.floating_size_set;
@@ -2680,6 +2717,7 @@ fn opening_sizing(options: &OpenOptions) -> Sizing {
         min: options.min_size,
         max: options.max_size,
         committed: options.committed,
+        drawn_for: DrawnFor::Itself,
         floating_size_set: false,
         floating_size_asked: None,
     }
@@ -2855,33 +2893,21 @@ mod tests {
     }
 
     /// A window opening on a named workspace that does not exist yet opens on it, made on the
-    /// active output and not shown, as a new column of an empty workspace; in dwindle, the whole
-    /// working area.
+    /// active output and not shown, alone there: in every tiling, on the whole working area.
     #[test]
     fn a_window_on_a_workspace_not_made_yet_is_foretold_its_size() {
-        for (tiling, expected) in [
-            (
-                Tiling::Scrolling,
-                Size {
-                    w: 936.0,
-                    h: 1048.0,
-                },
-            ),
-            (
-                Tiling::Dwindle,
-                Size {
-                    w: 1888.0,
-                    h: 1048.0,
-                },
-            ),
-        ] {
+        let whole = Size {
+            w: 1888.0,
+            h: 1048.0,
+        };
+        for tiling in [Tiling::Scrolling, Tiling::Dwindle] {
             let mut layout = one_output(tiling);
             open_foretold(&mut layout, 1, OpenOptions::default());
             let elsewhere = OpenOptions {
                 workspace: Some("elsewhere".to_owned()),
                 ..OpenOptions::default()
             };
-            assert_eq!(open_foretold(&mut layout, 2, elsewhere), expected);
+            assert_eq!(open_foretold(&mut layout, 2, elsewhere), whole);
             assert_eq!(
                 layout.window(WindowId(2)).unwrap().workspace.as_deref(),
                 Some("elsewhere")

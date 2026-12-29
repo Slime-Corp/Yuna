@@ -75,6 +75,10 @@ const URI_LIST: &str = "text/uri-list";
 /// A file's URI as `text/uri-list` carries it: its space escaped, its line ended by CR LF.
 const URI: &[u8] = b"file:///tmp/Yuna%20drag/notes.txt\r\n";
 
+/// The most a story's window asks for, in logical units: half of its output, so that one alone
+/// leaves room, and another that opens beside it moves nothing under the pointer.
+const HALF_WIDTH: i32 = 936;
+
 /// A place of the seat's pointer: its output, and the point from the output's corner, in
 /// logical units.
 type Spot = (OutputId, f64, f64);
@@ -238,10 +242,27 @@ impl DragSeat {
         (id, self.wl.client.state.windows.len() - 1)
     }
 
+    /// [`HALF_WIDTH`] in X11 pixels.
+    fn half_in_x11(&self) -> u32 {
+        (f64::from(HALF_WIDTH) * self.x11_scale()).round() as u32
+    }
+
+    /// X11 pixels per logical unit: the largest scale of the seat's outputs.
+    fn x11_scale(&self) -> f64 {
+        let outputs = self.seat.compositor.output_descriptions();
+        outputs
+            .iter()
+            .map(|output| output.mode.scale())
+            .fold(1.0, |largest: f64, scale| largest.max(scale.get()))
+    }
+
     /// Opens a drawn X11 window titled `title` of a new X11 program; returns the program, its
     /// window and the window's id.
     fn open_x11(&mut self, title: &str) -> (X11Client, Window, WindowId) {
-        self.open_x11_as(&WindowSpec::named(title))
+        self.open_x11_as(&WindowSpec {
+            max_width: Some(self.half_in_x11()),
+            ..WindowSpec::named(title)
+        })
     }
 
     /// Opens a drawn X11 window as `spec` says, of a new X11 program; returns the program, its
@@ -256,11 +277,7 @@ impl DragSeat {
     /// Waits until X11 has `window` where Yuna draws it. Until its manager has moved it there, a
     /// window just opened may cover another in X11, and take its presses (`docs/debt.md`).
     fn placed_in_x11(&mut self, client: X11Client, window: Window, id: WindowId) -> X11Client {
-        let outputs = self.seat.compositor.output_descriptions();
-        let scale = outputs
-            .iter()
-            .map(|output| output.mode.scale())
-            .fold(1.0, |largest: f64, scale| largest.max(scale.get()));
+        let scale = self.x11_scale();
         let (output, rect) = self.drawn(id);
         let corner = self.seat.output_rect(output);
         let wanted = [corner.x + rect.x, corner.y + rect.y].map(|at| (at * scale).round() as i32);
@@ -2468,6 +2485,7 @@ fn a_centred_fullscreen_x11_windows_point_is_read_where_it_is_drawn() {
     drag.seat.open_on(at_one_and_a_half);
     let (client, window, onto) = drag.open_x11_as(&WindowSpec {
         syncs: true,
+        max_width: Some(drag.half_in_x11()),
         ..WindowSpec::named("target")
     });
     let watcher = drag.seat.client();

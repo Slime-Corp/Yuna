@@ -149,6 +149,8 @@ impl Story {
 /// Opens a window at the size it is given, that [`draw`] can draw again in part.
 fn open_marked(client: &mut Client, mcp: &mut Mcp) -> usize {
     let window = client.create_window();
+    // Half of the output: another window opens beside it.
+    client.set_max_size(window, 296, 0);
     client.commit(window);
     client.roundtrip(mcp.server.compositor());
     client.ack(window);

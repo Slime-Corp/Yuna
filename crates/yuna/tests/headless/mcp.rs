@@ -1243,7 +1243,7 @@ fn outputs_are_configured_whole_or_not_at_all() {
 
 /// An output configured while a `windows` call waits leaves the call waiting, unanswered until
 /// its window comes; it is then answered with the window where the new mode places it: at
-/// scale 2, half of 1920 units less the gaps, 936 wide.
+/// scale 2, alone on 1920 units less the gaps, 1888 wide.
 #[test]
 fn a_waiting_windows_call_outlives_its_outputs_new_mode() {
     let mut mcp = Mcp::new(ClockMode::Manual);
@@ -1276,7 +1276,7 @@ fn a_waiting_windows_call_outlives_its_outputs_new_mode() {
         .last()
         .expect("a configure")
         .clone();
-    assert_eq!((asked.width, asked.height), (936, 1048));
+    assert_eq!((asked.width, asked.height), (1888, 1048));
     client.ack(window);
     client.attach(window, asked.width, asked.height, RED);
     client.commit(window);
@@ -1287,7 +1287,7 @@ fn a_waiting_windows_call_outlives_its_outputs_new_mode() {
     assert_eq!(windows[0]["app_id"], json!("org.example.Late"));
     assert_eq!(
         windows[0]["rect"],
-        json!({"x": 16.0, "y": 16.0, "width": 936.0, "height": 1048.0})
+        json!({"x": 16.0, "y": 16.0, "width": 1888.0, "height": 1048.0})
     );
 }
 
@@ -1341,7 +1341,7 @@ fn vrr_min_0_turns_vrr_off_in_configure_alone() {
 
 /// A `windows` call waiting for a window that is mapped but not yet placed is answered at the
 /// arrangement that places it, after its output's change: with the place the new mode gives
-/// it, at scale 2 half of 1920 units less the gaps, though the window opened at scale 1.5.
+/// it, at scale 2 the 1920 units less the gaps, though the window opened at scale 1.5.
 #[test]
 fn a_waiting_windows_call_on_a_mapped_window_gets_its_place_in_the_new_mode() {
     let mut mcp = Mcp::new(ClockMode::Manual);
@@ -1373,7 +1373,7 @@ fn a_waiting_windows_call_on_a_mapped_window_gets_its_place_in_the_new_mode() {
     assert_eq!(windows[0]["app_id"], json!("org.example.Mapped"));
     assert_eq!(
         windows[0]["place"],
-        json!({"x": 16.0, "y": 16.0, "width": 936.0, "height": 1048.0})
+        json!({"x": 16.0, "y": 16.0, "width": 1888.0, "height": 1048.0})
     );
 }
 

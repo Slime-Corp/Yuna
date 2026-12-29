@@ -4,7 +4,8 @@ use crate::area::Area;
 use crate::dwindle::Dwindle;
 use crate::floating::Floating;
 use crate::ids::Ids;
-use crate::scrolling::{ColumnWidth, Scrolling, StripPlace};
+use crate::scrolling::{ColumnShape, ColumnWidth, Scrolling, StripPlace};
+use crate::sizing::DrawnFor;
 use crate::{ColumnId, Direction, Layer, OutputId, Tiling, WindowId, WorkspaceId, WorkspaceView};
 use yuna_types::{Rect, Size};
 
@@ -343,11 +344,30 @@ impl Workspace {
         }
     }
 
-    /// The width of `window`'s column and whether it is full width, in scrolling columns.
-    pub fn column_width(&self, window: WindowId) -> Option<(ColumnWidth, bool)> {
+    /// The shape of `window`'s column, in scrolling columns.
+    pub fn column_shape(&self, window: WindowId) -> Option<ColumnShape> {
         match &self.tiling {
-            TilingLayout::Scrolling(s) => s.column_width(window),
+            TilingLayout::Scrolling(s) => s.column_shape(window),
             TilingLayout::Dwindle(_) => None,
+        }
+    }
+
+    /// The room `window` has here, for the size it commits now.
+    pub fn room_of(&self, window: WindowId) -> DrawnFor {
+        match &self.tiling {
+            TilingLayout::Scrolling(s) => s.room_of(window).unwrap_or_default(),
+            TilingLayout::Dwindle(d) if d.fullscreen_window() == Some(window) => DrawnFor::Output,
+            TilingLayout::Dwindle(d) if d.is_alone(window) => DrawnFor::WorkingArea,
+            TilingLayout::Dwindle(_) => DrawnFor::Itself,
+        }
+    }
+
+    /// Whether `window` is in a scrolling column with less room than it was drawn for. In dwindle,
+    /// its slot clips it: nothing is placed by its size.
+    pub fn has_less_room(&self, window: WindowId, drawn_for: DrawnFor) -> bool {
+        match &self.tiling {
+            TilingLayout::Scrolling(s) => s.has_less_room(window, drawn_for),
+            TilingLayout::Dwindle(_) => false,
         }
     }
 

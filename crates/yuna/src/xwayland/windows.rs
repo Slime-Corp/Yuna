@@ -72,7 +72,7 @@ use crate::activation::TokenOrigin;
 use crate::command::refusal;
 use crate::input::window_of_surface;
 use crate::output::VirtualOutput;
-use crate::render::x11_surface_size;
+use crate::render::{x11_buffer_size, x11_surface_size};
 use crate::shell::{Shell, Told, Toplevel, has_buffer};
 use crate::state::State;
 
@@ -187,10 +187,10 @@ pub(super) struct X11Window {
     state: Option<NetState>,
     /// The size last given to the layout, in logical units.
     committed: Option<Size>,
-    /// Yuna told it a size while the layout awaits its commit, after its output's change of mode
-    /// asked it another size, or the command `SetFloatingSize` asked it one: its next commit
-    /// reaches the layout whatever its size. X11 acknowledges no configure, so the first commit
-    /// after it answers.
+    /// Yuna told it a size while the layout awaits its commit
+    /// ([`Layout::awaits_commit`](yuna_layout::Layout::awaits_commit) says when): the commit that
+    /// answers reaches the layout whatever its size. X11 acknowledges no configure
+    /// ([`State::x11_answer_size_asked`] says which one does).
     size_asked: bool,
     /// Where it is drawn while it is an override-redirect window shown (`menus.rs`).
     pub(super) menu: Option<MenuPlace>,
@@ -581,6 +581,15 @@ fn committed_size(x11_size: (i32, i32), extents: FrameExtents, scale: f64) -> Op
     (valid(size.w) && valid(size.h)).then_some(size)
 }
 
+/// Whether the commit of an X11 window whose buffer is `buffer` X11 pixels answers the last
+/// configure, which `told` its rectangle; `resized` says whether its size changed with the commit.
+/// X11 acknowledges no configure, but has the window at the size told, whatever its client wants:
+/// a buffer still at another, as before, was sent by Xwayland before it took the configure. A
+/// changed size is given to the layout in any case, which places the window by it.
+fn answers(told: Option<X11Rect>, buffer: Option<(i32, i32)>, resized: bool) -> bool {
+    resized || told.is_none_or(|told| buffer == Some((to_i32(told.width), to_i32(told.height))))
+}
+
 fn to_i32(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
@@ -933,16 +942,16 @@ impl State {
     }
 
     /// What the layout needs to open `x11`'s window, from its properties: its limits, its parent,
-    /// whether it asked for fullscreen, and the size it committed.
+    /// whether it asked for fullscreen, the size it committed and the one it was asked.
     pub(crate) fn x11_open_options(&self, x11: &X11Toplevel) -> OpenOptions {
         let fullscreen = self
             .toplevels
             .get(&x11.surface.id())
             .is_some_and(|toplevel| toplevel.wants_fullscreen);
         let mut options = self.x11_options(x11.server, x11.window, fullscreen);
-        let extents = self
-            .x11
-            .window(x11)
+        let window = self.x11.window(x11);
+        options.foretold = window.and_then(|window| window.asked);
+        let extents = window
             .map(|window| window.properties.frame_extents)
             .unwrap_or_default();
         options.committed = x11_surface_size(&x11.surface, x11.scale)
@@ -1066,9 +1075,10 @@ impl State {
         }
     }
 
-    /// A commit of the open X11 window of `root` that answers the size its output's change of
-    /// mode, or the command `SetFloatingSize`, asked: the size it last gave the layout is
-    /// forgotten, so that [`State::x11_update_window`] gives it again, changed or not.
+    /// A commit of the open X11 window of `root` that answers a size the layout awaits
+    /// ([`Layout::awaits_commit`](yuna_layout::Layout::awaits_commit)): the size it last gave the
+    /// layout is forgotten, so that [`State::x11_update_window`] gives it again, changed or not.
+    /// [`answers`] says whether it does.
     fn x11_answer_size_asked(&mut self, root: &WlSurface) {
         let Some(x11) = self
             .toplevels
@@ -1077,9 +1087,13 @@ impl State {
         else {
             return;
         };
-        if let Some(record) = self.x11_window_mut(x11.server, x11.window)
-            && std::mem::take(&mut record.size_asked)
-        {
+        let committed = self.x11_open_options(&x11).committed;
+        let buffer = x11_buffer_size(&x11.surface).map(|size| (size.w, size.h));
+        let Some(record) = self.x11_window_mut(x11.server, x11.window) else {
+            return;
+        };
+        if record.size_asked && answers(record.told, buffer, committed != record.committed) {
+            record.size_asked = false;
             record.committed = None;
         }
     }
@@ -1670,6 +1684,24 @@ mod tests {
         top: 0,
         bottom: 0,
     };
+
+    /// A frame at the size before the configure answers nothing, at whatever moment it comes; one
+    /// at the size told answers, a size that did not change included, as an emulated mode's does.
+    #[test]
+    fn a_frame_from_before_the_configure_does_not_answer_it() {
+        let told = X11Rect {
+            x: 24,
+            y: 24,
+            width: 1404,
+            height: 1572,
+        };
+        assert!(!answers(Some(told), Some((2832, 1572)), false));
+        assert!(answers(Some(told), Some((1404, 1572)), true));
+        assert!(answers(Some(told), Some((1404, 1572)), false));
+        // The answer to an earlier configure, or Yuna told it nothing yet.
+        assert!(answers(Some(told), Some((900, 600)), true));
+        assert!(answers(None, Some((2832, 1572)), false));
+    }
 
     /// The window's own size, where no axis is left to it.
     const NO_OWN: (u32, u32) = (0, 0);

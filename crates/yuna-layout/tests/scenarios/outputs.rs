@@ -398,14 +398,20 @@ fn the_outputs_on_its_right_move_with_its_right_edge_and_no_other_seats() {
     m.open(2);
     m.ok(|l| l.add_seat(AGENT));
     m.ok(|l| l.add_output(AGENT, AGENTS_OUTPUT, output(1920.0, 1920, 1080, 1.0)));
-    assert_eq!(place(&m, 2), ((1936.0, 16.0, 616.0, 768.0), (616.0, 768.0)));
+    assert_eq!(
+        place(&m, 2),
+        ((1936.0, 16.0, 1248.0, 768.0), (1248.0, 768.0))
+    );
 
     m.ok(|l| l.configure_output(MAIN, 2560, 1440, scale(1.0)));
     assert_rect(
         m.layout.output_rect(SIDE).expect("the output exists"),
         rect(2560.0, 0.0, 1280.0, 800.0),
     );
-    assert_eq!(place(&m, 2), ((2576.0, 16.0, 616.0, 768.0), (616.0, 768.0)));
+    assert_eq!(
+        place(&m, 2),
+        ((2576.0, 16.0, 1248.0, 768.0), (1248.0, 768.0))
+    );
     assert_rect(
         m.layout
             .output_rect(AGENTS_OUTPUT)
@@ -419,7 +425,10 @@ fn the_outputs_on_its_right_move_with_its_right_edge_and_no_other_seats() {
         m.layout.output_rect(SIDE).expect("the output exists"),
         rect(1280.0, 0.0, 1280.0, 800.0),
     );
-    assert_eq!(place(&m, 2), ((1296.0, 16.0, 616.0, 768.0), (616.0, 768.0)));
+    assert_eq!(
+        place(&m, 2),
+        ((1296.0, 16.0, 1248.0, 768.0), (1248.0, 768.0))
+    );
 
     // The output on the right changed: nothing on its left moves.
     m.ok(|l| l.configure_output(SIDE, 2560, 1600, scale(1.0)));

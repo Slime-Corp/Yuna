@@ -61,6 +61,8 @@ fn seat_with_a_window(colour: u32) -> (Mcp, u64, Client, u64) {
     let seat = created["json"]["seat"].as_u64().expect("a handle");
     let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
     let window = client.create_window();
+    // It asks for half of the output, so that the background shows beside it.
+    client.set_max_size(window, 296, 0);
     client.commit(window);
     client.roundtrip(mcp.server.compositor());
     client.ack(window);

@@ -49,16 +49,19 @@ pub(crate) fn at_1() -> OutputMode {
     OutputMode::new(1920, 1080, 60.0, 1.0).expect("a valid mode")
 }
 
-/// A window's place on either output, from the output's corner, in logical units.
+/// The place of a window alone on either output, from the output's corner, in logical units.
 pub(crate) const TILE: Rect = Rect {
     x: 16.0,
     y: 16.0,
-    w: 936.0,
+    w: 1888.0,
     h: 1048.0,
 };
 
-/// The tile in X11 pixels at S = 1.5: 1404 × 1572, its corner at (24, 24) from the output's.
-const X11_TILE: (u32, u32) = (1404, 1572);
+/// The tile in X11 pixels at S = 1.5: 2832 × 1572, its corner at (24, 24) from the output's.
+const X11_TILE: (u32, u32) = (2832, 1572);
+
+/// The width of a column beside another in X11 pixels: 936 × 1.5.
+const X11_HALF: u32 = 1404;
 
 /// A story's folder, for its seat's socket and cookie, removed when it drops.
 pub(crate) struct Folder(pub PathBuf);
@@ -901,7 +904,7 @@ fn an_x11_window_slides_with_the_motion() {
         (
             (rect.x * 1.5).round() as i16,
             (rect.y * 1.5).round() as i16,
-            X11_TILE.0 as u16,
+            X11_HALF as u16,
             X11_TILE.1 as u16,
         )
     };
@@ -1721,20 +1724,25 @@ fn a_resize_waits_for_the_sync_counter_and_never_past_the_timeout() {
     };
     let (client, window, described, _) = open_drawn(&mut seat.compositor, client, &spec);
 
-    // Yuna widens it: a sync request comes before the configure, and Xwayland holds its
-    // commits. Its client draws red at the new size first, which never shows.
+    // Yuna narrows it: alone, it fills the output, and leaving full width it takes its own. A sync
+    // request comes before the configure, and Xwayland holds its commits. Its client draws red at
+    // the new size first, which never shows.
     let id = described.id;
+    let full_width = |seat: &mut X11Seat, window, on| {
+        seat.compositor
+            .command(
+                Caller::on_seat(seat.seat),
+                Command::SetFullWidth {
+                    window: Some(window),
+                    on,
+                },
+            )
+            .expect("full width");
+    };
+    full_width(&mut seat, id, true);
     let changed = seat.compositor.now();
     let limit = changed + X11_SYNC_TIMEOUT - Duration::from_millis(10);
-    seat.compositor
-        .command(
-            Caller::on_seat(seat.seat),
-            Command::SetFullWidth {
-                window: Some(id),
-                on: true,
-            },
-        )
-        .expect("full width");
+    full_width(&mut seat, id, false);
     let pump = move |compositor: &mut Compositor| pump_before(compositor, limit);
     let (client, SyncSeen { value, size, held }) =
         step_pumping(&mut seat.compositor, client, pump, move |client| {
@@ -1744,7 +1752,7 @@ fn a_resize_waits_for_the_sync_counter_and_never_past_the_timeout() {
         });
     assert_eq!(value, 1, "the first sync request's value");
     assert_eq!(held, Some(0), "Xwayland holds its commits");
-    assert!(size.0 > X11_TILE.0);
+    assert_eq!(size.0, X11_HALF);
     let settled = Instant::now() + Duration::from_millis(100);
     while Instant::now() < settled {
         pump_before(&mut seat.compositor, limit);
@@ -1797,19 +1805,11 @@ fn a_resize_waits_for_the_sync_counter_and_never_past_the_timeout() {
     let id = described.id;
     let changed = seat.compositor.now();
     let limit = changed + X11_SYNC_TIMEOUT - Duration::from_millis(10);
-    seat.compositor
-        .command(
-            Caller::on_seat(seat.seat),
-            Command::SetFullWidth {
-                window: Some(id),
-                on: true,
-            },
-        )
-        .expect("full width");
+    full_width(&mut seat, id, true);
     let pump = move |compositor: &mut Compositor| pump_before(compositor, limit);
     let (client, SyncSeen { held, .. }) =
         step_pumping(&mut seat.compositor, client, pump, move |client| {
-            let seen = sync_request_of(client, silent, X11_TILE.0)?;
+            let seen = sync_request_of(client, silent, X11_HALF)?;
             client.draw(silent, &solid(seen.size.0, seen.size.1, [255, 0, 0]))?;
             Ok(seen)
         });

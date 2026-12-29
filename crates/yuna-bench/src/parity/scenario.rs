@@ -193,6 +193,14 @@ pub const SCENARIOS: [Scenario; 8] = [
     },
 ];
 
+/// The width of a column of half an output `width` logical units wide, less the gaps of 16: the
+/// most the client's windows ask for. Two builds then draw one scene, though a column alone fills
+/// its output in one of them and takes half of it in the other.
+fn half_column(width: f64) -> u32 {
+    const GAP: f64 = 16.0;
+    ((width - GAP) / 2.0 - GAP) as u32
+}
+
 /// The scenario named `name`.
 pub fn named(name: &str) -> Option<&'static Scenario> {
     SCENARIOS.iter().find(|scenario| scenario.name == name)
@@ -766,7 +774,9 @@ impl Run {
         self.ipc_socket = PathBuf::from(ipc_socket);
         self.scroll()?;
         let mut client = accept(control, CALL_TIMEOUT)?;
-        writeln!(client, "wayland {socket}").map_err(|e| format!("the client's socket: {e}"))?;
+        let max_width = half_column(f64::from(width) / scale);
+        writeln!(client, "wayland {max_width} {socket}")
+            .map_err(|e| format!("the client's socket: {e}"))?;
         let reader = client
             .try_clone()
             .map_err(|e| format!("the client's socket: {e}"))?;
