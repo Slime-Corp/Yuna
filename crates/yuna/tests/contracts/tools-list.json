@@ -61,7 +61,7 @@
     "title": "Seats"
   },
   {
-    "description": "List, create, configure or remove a seat's virtual outputs: screens no monitor shows, drawn at their own size, rate and scale, at a fixed rate or under VRR, announcing SDR or HDR colours. Windows open on the seat's focused output. Coordinates are logical: physical pixels divided by the scale. A seat keeps one output at least. An output's side is 8192 pixels at most, and a seat's outputs hold 132710400 pixels at most together, those of 16 at 3840 × 2160. list gives each output's VRR range in Hz and the monitor whose HDR colours it announces, each null when it has none. configure changes an output as a monitor set to another mode, whole or not at all: it keeps its top-left corner, the seat's outputs on its right move with its right edge so that none overlaps it, and its windows are placed again in it; X11 windows keep the scale their X server started with. create and configure answer with the output as list gives it.",
+    "description": "List, create, configure or remove a seat's virtual outputs: screens no monitor shows, drawn at their own size, rate and scale, at a fixed rate or under VRR, announcing SDR or HDR colours. Windows open on the seat's focused output. Coordinates are logical: physical pixels divided by the scale. A seat keeps one output at least. An output's side is 8192 pixels at most, and a seat's outputs hold 132710400 pixels at most together, those of 16 at 3840 × 2160. list gives each output's VRR range in Hz and the monitor whose HDR colours it announces, each null when it has none. configure changes an output as a monitor set to another mode, whole or not at all: it keeps its top-left corner, the seat's outputs on its right move with its right edge so that none overlaps it, and its windows are placed again in it; X11 windows keep the scale their X server started with. create and configure answer with the output as list gives it. lose_gpu has Yuna lose the GPU that it draws the seat with, as a driver's reset does, to test what a program does then: the next frame or capture fails, once, then all is drawn again and every window keeps its picture. A program's own GPU context is not reset.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -70,7 +70,8 @@
             "list",
             "create",
             "configure",
-            "remove"
+            "remove",
+            "lose_gpu"
           ],
           "type": "string"
         },

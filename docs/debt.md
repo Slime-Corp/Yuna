@@ -230,11 +230,6 @@ read again.
 - An offer of a selection stays readable after its client loses the focus, where
   `wl_data_device` ends it. Kept: a program that pastes while its window loses the focus pastes
   what it showed, and it reads only what it was offered (`selection/protocol.rs`).
-- The bound on a failing renderer's log is tested on `FailedDrawings` alone: no test makes a
-  drawing fail (`frames.rs`, `State::draw`), which needs a renderer a test can break. Stage 2a,
-  M2.10 (captures and the GPU's loss), loses the GPU on demand
-  ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)
-  item 22).
 - On the manual clock, removed outputs' globals wait until the clock is
   stepped 10 s. Kept: only a test that makes and removes many and never steps the clock keeps
   them all, disabled.
@@ -753,9 +748,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - `SpringParams::time_to_rest` and `Motion::set_settings` have no caller but tests: the 1.5 s
   refusal of [ADR-0053](adr/0053-springs-in-closed-form-keeping-their-velocity.md) comes with the
   configuration file at Stage 2b, settings changed live at Stage 2c.
-- A failed drawing of a motion's last frame is drawn again at the next boundary; no test covers
-  it, since a drawing cannot be made to fail headless. Stage 2a, M2.10 (captures and the GPU's
-  loss), loses the GPU on demand (ADR-0082 item 22).
 - On a VRR output, a motion that starts after a pause shows its second frame about 12 ms after
   its first, amdgpu's insertion of refreshes after a pause, as `vrr.rs` emulates it; then every
   shortest refresh. Kept: it is what amdgpu does, and the desktop runs at a fixed rate
@@ -1413,15 +1405,11 @@ and Yuna drawing with it
 - A client that commits a buffer again while a frame that shows it is in flight, another
   shown between the two, is told it may draw in it when that frame ends, though its surface shows it:
   Smithay tells so for each commit. No program known does. Paid at M2.16, which owns the buffers.
-- After a frame that failed, the output shows nothing new until something changes or is captured:
-  nothing draws it again by itself; an overdue one is drawn again. No test has the
-  renderer refuse a frame in Yuna. Paid at M2.10, with the GPU lost on demand.
-- No test sees six faults of Yuna's own: an overdue frame's causes lost, and what a
-  frame of the size or scale before says it holds (`Flight::superseded`), another check
-  standing beside it (`crates/yuna/src/flights.rs`); a frame overdue by its 5 seconds, which the tests make so at once
-  (`render/watch.rs`); a buffer too large not logged (`scene/mod.rs`); a dmabuf's memory
-  allocated without saying which image it is for, and imports let go but not yet freed left out of
-  their count (`crates/yuna-render`). Paid at M2.10, with the frames that fail on demand.
+- No test sees two faults of Yuna's own: what a frame of the size or scale before says it holds
+  (`Flight::superseded`), since another check stands beside it (`crates/yuna/src/flights.rs`); a dmabuf's
+  memory allocated without saying which image it is for (`crates/yuna-render`), which lavapipe takes as
+  well. Kept: the first is a second guard, and `scripts/compare-devices.py` meets the second on a GPU
+  whose driver asks for it.
 - A surface hidden keeps the buffer it showed last, one, its pool mapped, though its client
   destroyed it: the feed reads what shows alone. Paid at M2.16 (the store, wired), which owns the
   buffers.
@@ -1446,8 +1434,7 @@ and Yuna drawing with it
   memory freed a frame early: the validation layer says nothing, and lavapipe draws right, but for a
   client's dmabuf, whose memory freed early crashes the `headless` tests two runs in five. Nor does
   one see a dmabuf not taken from its client, or not given back: the layer does not follow the
-  layout of an imported image. Nor does one fail a frame half way, lose the device, hang it or
-  exhaust its memory. Paid at M2.10 (captures and the GPU's loss), which loses the GPU on demand.
+  layout of an imported image. Kept: no layer tells it, and a GPU alone would show it.
 - lavapipe turns a pipeline into machine code when it is first drawn with, unless its cache on disk
   holds it: an agent's Yuna given an empty cache pays 10 ms at its first frame, and at 4K 15 more when
   its first window is resampled ([measurements](measurements.md)). Accepted: the start keeps its budget

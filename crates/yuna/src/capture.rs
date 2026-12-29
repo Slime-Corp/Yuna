@@ -31,6 +31,7 @@ use crate::captures_out::bytes_of;
 use crate::changes::Watch;
 use crate::clock::Deadline;
 use crate::output::{OutputMode, RefreshAt};
+use crate::recovery::CAPTURE_AGAIN;
 use crate::screencopy::ClientFrame;
 use crate::state::State;
 use crate::wlr_screencopy::{WlrBuffer, WlrFrame};
@@ -794,7 +795,10 @@ impl State {
             }
             Err(error) => {
                 pending.memory = Memory::NotNeeded;
-                let why = format!("no memory for its pixels: {error}");
+                let why = match error {
+                    RenderError::DeviceLost => CAPTURE_AGAIN.to_owned(),
+                    error => format!("no memory for its pixels: {error}"),
+                };
                 self.fail_capture(capture, &why, Failure::ForNow);
             }
         }
@@ -940,6 +944,13 @@ impl State {
     /// Fails every capture that waits on output `id`, saying `why`.
     pub(crate) fn fail_captures(&mut self, id: OutputId, why: &str, failure: Failure) {
         for destination in self.withdraw_captures(|pending| pending.output == Some(id)) {
+            fail(&mut self.captured, destination, why, failure);
+        }
+    }
+
+    /// Fails every capture that waits, saying `why`.
+    pub(crate) fn fail_all_captures(&mut self, why: &str, failure: Failure) {
+        for destination in self.withdraw_captures(|_| true) {
             fail(&mut self.captured, destination, why, failure);
         }
     }

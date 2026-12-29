@@ -63,6 +63,28 @@ impl CapturesOut {
         }
     }
 
+    /// What finishes the copies `renderer` makes, by a clock of `mode`: a task, or the loop on the
+    /// manual one.
+    pub(crate) fn task_of(
+        &self,
+        renderer: &Renderer,
+        mode: ClockMode,
+    ) -> Result<CaptureTask, Error> {
+        let (waiter, bound) = (renderer.waiter(), frame_bound(renderer));
+        match &self.answered {
+            Some(answered) if mode == ClockMode::Real => {
+                CaptureTask::start(waiter, bound, answered.clone())
+                    .map_err(|e| Error::Renderer(format!("no thread to finish captures on: {e}")))
+            }
+            _ => Ok(CaptureTask::inline(waiter, bound)),
+        }
+    }
+
+    /// Has `task` finish the copies given from now on; none is out.
+    pub(crate) fn replace_task(&mut self, task: CaptureTask) {
+        self.task = task;
+    }
+
     fn number(&mut self) -> u64 {
         self.next += 1;
         self.next
@@ -216,13 +238,11 @@ impl State {
     /// Has captures finished off the loop, which `answered` wakes, unless the clock is manual.
     pub(crate) fn finish_captures_apart(&mut self, answered: Ping) -> Result<(), Error> {
         // Kept whatever the clock: a ping dropped wakes the loop once.
-        self.captures_out.answered = Some(answered.clone());
-        if self.clock.mode() == ClockMode::Manual {
-            return Ok(());
-        }
-        let bound = frame_bound(&self.renderer);
-        self.captures_out.task = CaptureTask::start(self.renderer.waiter(), bound, answered)
-            .map_err(|e| Error::Renderer(format!("no thread to finish captures on: {e}")))?;
+        self.captures_out.answered = Some(answered);
+        let task = self
+            .captures_out
+            .task_of(&self.renderer, self.clock.mode())?;
+        self.captures_out.replace_task(task);
         Ok(())
     }
 
@@ -297,6 +317,14 @@ impl State {
         self.captures_out.task = CaptureTask::inline(self.renderer.waiter(), bound);
         self.fail_copies_out("the task that finishes captures ended");
         self.ask_memory_again();
+    }
+
+    /// Fails every copy given to the GPU, which was lost with them.
+    pub(crate) fn fail_lost_copies(&mut self, why: &str) {
+        if let Some(held) = &mut self.captures_out.held {
+            held.clear();
+        }
+        self.fail_copies_out(why);
     }
 
     /// Fails every copy the GPU was given.

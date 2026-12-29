@@ -386,7 +386,7 @@ fn a_dmabuf_in_a_file_sealed_against_shrinking_is_drawn() {
 }
 
 /// A buffer of `colour`, 256 × 256 pixels, in a file of its own that never shrinks.
-fn shared_buffer(client: &mut Client, colour: u32) -> WlBuffer {
+pub(crate) fn shared_buffer(client: &mut Client, colour: u32) -> WlBuffer {
     let file = sealed_memory_file(&vec![colour; SHARED_FILE_SIZE as usize / 4]);
     let params = client.create_dmabuf_params();
     add_shared_plane(&params, &file);
@@ -394,7 +394,12 @@ fn shared_buffer(client: &mut Client, colour: u32) -> WlBuffer {
 }
 
 /// Commits `buffer` to `window`, and runs the frame that shows it.
-fn show(compositor: &mut Compositor, client: &mut Client, window: usize, buffer: &WlBuffer) {
+pub(crate) fn show(
+    compositor: &mut Compositor,
+    client: &mut Client,
+    window: usize,
+    buffer: &WlBuffer,
+) {
     client.attach_buffer(window, buffer, SHARED_SIDE, SHARED_SIDE);
     client.commit(window);
     client.roundtrip(compositor);

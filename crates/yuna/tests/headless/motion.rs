@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use yuna::mcp::Server;
 use yuna::{
-    AGENT_SEAT, BUTTON_LEFT, CaptureSize, CaptureTarget, ClockMode, Compositor, Config, OWNER_SEAT,
-    OutputMode,
+    AGENT_SEAT, BUTTON_LEFT, CaptureSize, CaptureTarget, ClockMode, Compositor, Config, Fault,
+    FrameOutcome, FrameRecord, OWNER_SEAT, OutputMode, PageLimits,
 };
 use yuna_ipc::{Caller, Command};
 use yuna_motion::{Change, Drawn, Motion, Settings, SpringParams};
@@ -290,6 +290,75 @@ fn each_boundary_draws_the_motion_sampled_there_until_the_arrangement() {
     );
     assert_eq!(compositor.layout().focused(OWNER_SEAT), Some(WindowId(1)));
     assert_rests(&mut compositor);
+}
+
+/// The last frame of a scroll fails: it is drawn again a second later, and the output ends as the
+/// arrangement. If the GPU goes on failing, it is asked no more than for any other frame that fails: a
+/// try a second, ten at most, never one a boundary.
+#[test]
+fn the_last_frame_of_a_motion_that_fails_is_drawn_again() {
+    // Scrolls, `fails` frames failing from the one numbered `from`: the frames drawn, what shows once
+    // nothing is armed, and how long it took.
+    let scroll = |from: u64, fails: u32| {
+        let mut compositor = compositor_with(animations());
+        let mut client = Client::connect(&mut compositor);
+        open_full_width_columns(&mut compositor, &mut client, &[RED, GREEN]);
+        let before = compositor.counters().frames_drawn;
+        compositor
+            .command(owner(), Command::Focus(Direction::Left))
+            .expect("the focus moves left");
+        let began = compositor.now();
+        let mut left = fails;
+        let mut failed_before = 0;
+        while let Some(at) = compositor.next_deadline() {
+            let failed = failed_frames(&compositor);
+            if compositor.counters().frames_drawn - before == from
+                && left > 0
+                && (left == fails || failed > failed_before)
+            {
+                compositor.fail_renderer(Fault::Submission);
+                left -= 1;
+            }
+            failed_before = failed;
+            advance_to(&mut compositor, &mut client, at);
+        }
+        assert_rests(&mut compositor);
+        let whole = PixelRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let pixels = compositor.read_pixels(OUTPUT, whole).ok();
+        let drawn = compositor.counters().frames_drawn - before;
+        (drawn, pixels, compositor.now() - began, left)
+    };
+    let (frames, sound, took, _) = scroll(0, 0);
+    assert!(frames > 60, "{frames}");
+    let (drawn, pixels, took_once, _) = scroll(frames - 1, 1);
+    assert_eq!(drawn, frames);
+    assert!(pixels.is_some() && pixels == sound, "not the arrangement");
+    let later = took_once - took;
+    assert!(later <= Duration::from_millis(1_050), "{later:?}");
+
+    let (drawn, _, took_failing, left) = scroll(frames - 1, 50);
+    assert_eq!(drawn, frames - 1, "a frame that failed is counted as drawn");
+    let tried = 50 - left;
+    assert!((11..=14).contains(&tried), "{tried} tries");
+    let later = took_failing - took;
+    assert!(later >= Duration::from_secs(9), "{later:?}");
+}
+
+/// How many of the output's frames failed.
+fn failed_frames(compositor: &Compositor) -> usize {
+    let limits = PageLimits {
+        frames: 1_000,
+        records: 1_000,
+    };
+    let frames = compositor.frames(compositor.seat().id(), OUTPUT, 0, limits);
+    let frames = frames.expect("the output's frames").frames;
+    let failed = |frame: &&FrameRecord| frame.outcome == FrameOutcome::Failed;
+    frames.iter().filter(failed).count()
 }
 
 /// Moves the focus left 2 ms after a boundary k that comes after the output's last refresh, so

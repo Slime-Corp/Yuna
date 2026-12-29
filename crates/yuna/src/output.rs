@@ -304,6 +304,8 @@ pub(crate) struct VirtualOutput {
     /// The same of its captures' copies, whose run never ends: one part may fail while another is
     /// copied, and clients choose the parts.
     pub failed_copies: FailedDrawings,
+    /// How it is drawn again after a frame that failed (`recovery.rs`).
+    pub tries: crate::recovery::Tries,
     /// The latest refresh a refresh of it aimed at or was presented at; refresh 0, its
     /// creation, at first.
     pub last_refresh: RefreshAt,
@@ -464,6 +466,7 @@ impl State {
             content_misses: 0,
             failed_drawings: FailedDrawings::default(),
             failed_copies: FailedDrawings::default(),
+            tries: crate::recovery::Tries::default(),
             last_refresh: creation,
             held_feedback: Vec::new(),
             drawings: Drawings::default(),

@@ -125,12 +125,15 @@ pub fn definitions() -> Value {
                 keeps its top-left corner, the seat's outputs on its right move with its right \
                 edge so that none overlaps it, and its windows are placed again in it; X11 \
                 windows keep the scale their X server started with. create and configure \
-                answer with the output as list gives it."),
+                answer with the output as list gives it. lose_gpu has Yuna lose the GPU that it \
+                draws the seat with, as a driver's reset does, to test what a program does then: \
+                the next frame or capture fails, once, then all is drawn again and every window \
+                keeps its picture. A program's own GPU context is not reset."),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": { "type": "string",
-                        "enum": ["list", "create", "configure", "remove"] },
+                        "enum": ["list", "create", "configure", "remove", "lose_gpu"] },
                     "seat": seat,
                     "width": { "type": "integer", "minimum": 1, "maximum": MAX_OUTPUT_SIDE,
                         "description": format!("create: physical pixels; default 3840{own}") },

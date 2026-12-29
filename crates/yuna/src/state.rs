@@ -234,6 +234,8 @@ pub(crate) struct State {
     pub frame_lists: crate::frames::FrameLists,
     /// The frames the GPU draws, beside those their outputs hold (`flights.rs`).
     pub frames_out: crate::flights::FramesOut,
+    /// What was tried since the last frame drawn, of what failed (`recovery.rs`).
+    pub recovery: crate::recovery::Recovery,
     /// The commits that wait for their buffer to be drawn.
     pub waits: crate::waits::Waits,
 }
@@ -378,6 +380,7 @@ impl State {
             scene_feed: None,
             frame_lists: crate::frames::FrameLists::default(),
             frames_out: crate::flights::FramesOut::new(),
+            recovery: crate::recovery::Recovery::new(device.clone()),
             waits: crate::waits::Waits::new().map_err(|e| Error::EventLoop(e.to_string()))?,
         };
         if served != ServedSeat::Owner {

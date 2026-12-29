@@ -91,6 +91,8 @@ starts through `tasks::spawn`, which names it `yuna-…`
 - A panic of an encoder fails its capture alone. A panic, failure or stall of an X11 window
   manager ends its Xwayland. An Xwayland that ends takes its seat's X11 programs with it; the
   next X11 connection starts another.
+- A GPU that is lost is opened again, and every window keeps its picture; one that does not come back
+  ends Yuna ([the rules](rules/frames-that-fail.md)).
 - A seat's socket that cannot accept a connection pauses, and a seat whose X display cannot be
   made goes without X11: neither stops Yuna.
 
@@ -275,6 +277,7 @@ wires the crate behind a switch.
 | [`sent_actions.rs`](../crates/yuna/src/sent_actions.rs) | the last keys and buttons each seat's clients were sent |
 | [`selection/`](../crates/yuna/src/selection/mod.rs) | the clipboard, the primary selection, data control and a drag's data; the selections Yuna holds itself |
 | [`flights.rs`](../crates/yuna/src/flights.rs), [`render/watch.rs`](../crates/yuna/src/render/watch.rs) | a frame from its drawing to its end, with Vulkan while the GPU draws it; the task that waits for the GPU |
+| [`recovery.rs`](../crates/yuna/src/recovery.rs) | what follows a frame that failed: the output drawn again, the GPU opened again if it was lost |
 | [`capture.rs`](../crates/yuna/src/capture.rs) | captures: which frame, which pixels, the image's mapping |
 | [`captures_out.rs`](../crates/yuna/src/captures_out.rs), [`capture_task.rs`](../crates/yuna/src/capture_task.rs) | captures from their frame's end to their answer: the copies given to the GPU; the task that finishes them |
 | [`screencopy.rs`](../crates/yuna/src/screencopy.rs) | `ext-image-copy-capture-v1`, on captures |
@@ -399,8 +402,9 @@ step; in short:
   brings them back; the frame callbacks they asked meanwhile come at the first refresh that
   shows them.
 - **How it fails.** A drawing the renderer fails is logged, once every
-  `FAILED_DRAWINGS_LOG_PERIOD` at most; its presentation feedback is discarded and the captures
-  waiting on it fail. A client's buffer that fails to draw is left out of the frame by the
+  `FAILED_DRAWINGS_LOG_PERIOD` at most; its presentation feedback is discarded, the captures
+  waiting on it fail, and the output is drawn again
+  ([`recovery.rs`](../crates/yuna/src/recovery.rs)). A client's buffer that fails to draw is left out of the frame by the
   renderer, and Yuna logs it.
 
 ### The scene, fed and checked
@@ -456,7 +460,13 @@ feedback until its boundary, and arms the refresh asked meanwhile. On the manual
 A frame that lacked a client's pixels has the next one drawn whole. One not done after 5 seconds
 on a GPU, 60 on the processor (`frame_bound`), is *overdue*: its refresh has failed, the next ones
 arrange and call back but draw nothing, and the output is drawn again once it is done. After one that
-failed, the image holds none until the next change or an agent's capture.
+failed, the image holds none until the output is drawn again, a second later at most.
+
+When a call says that the GPU is lost, [`recovery.rs`](../crates/yuna/src/recovery.rs) ends all it was
+given, frames and captures, before another request is read; it opens the same device again, gives the
+outputs new images and the two tasks the new device to wait for, and has every output drawn whole, from
+the buffers the clients gave last. `Compositor::lose_gpu`, and an agent through `outputs`, lose it on
+demand ([the rules](rules/frames-that-fail.md)).
 
 No test draws on a GPU: `scripts/compare-devices.py`, which an agent runs when the renderer changes,
 draws the renderer's tests and real programs on one, and compares them with lavapipe's.
@@ -968,8 +978,8 @@ drew the frame.
   later frame waits for a refresh that draws something, so that a recorder costs nothing at rest.
   Each client, and all of them together, keep a bounded number of captures waiting
   (`MAX_CAPTURE_SESSIONS_PER_CLIENT`, `MAX_CAPTURE_SESSIONS`).
-- **How it fails.** A frame that could not be drawn or read fails its captures, which the client
-  may ask again; a removed output stops them.
+- **How it fails.** A frame that could not be drawn or read, or a GPU lost, fails its captures, which
+  the client or the agent may ask again; a removed output stops them.
 
 ### The rest auditor
 

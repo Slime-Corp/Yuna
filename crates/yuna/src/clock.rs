@@ -44,6 +44,9 @@ pub(crate) enum Deadline {
     /// drag's, as the manager last told Yuna (`xwayland/manager/`). An advance stops at it, a
     /// wake named, and sends the manager the time it reaches, at its end.
     X11Manager(SeatId),
+    /// When what failed is tried again: an output's drawing, or opening a GPU that was lost
+    /// (`recovery.rs`).
+    Again,
 }
 
 /// `CLOCK_MONOTONIC`'s time, as [`Clock::real_now`] reads it, for a thread that holds no clock:

@@ -5,12 +5,12 @@ use std::os::fd::AsFd;
 
 use drm_fourcc::{DrmFormat, DrmFourcc, DrmModifier};
 use yuna_colour::steps::BlendFormat;
-use yuna_render::{Dmabuf, RenderError};
+use yuna_render::{Dmabuf, Fault, RenderError};
 use yuna_types::{BufferRect, DeviceId, Rect, Transform};
 
 use crate::common::{
-    Buffer, Shared, SharedMemory, Stage, all, assert_valid, draw, imports, noise, renderer, stride,
-    unnamed_file,
+    Buffer, PATIENCE, Shared, SharedMemory, Stage, all, assert_valid, draw, imports, noise,
+    renderer, stride, unnamed_file,
 };
 
 const SIZE: (u32, u32) = (40, 30);
@@ -217,6 +217,47 @@ fn lavapipe_imports_linear_memory_in_the_formats_drawn() {
             .iter()
             .all(|format| format.modifier == DrmModifier::Linear)
     );
+}
+
+/// A dmabuf let go while the GPU still reads it is freed, and counted no more, once the GPU is done: a
+/// frame drawn meanwhile says that two are imported.
+#[test]
+fn a_dmabuf_let_go_while_it_is_read_counts_until_the_gpu_is_done() {
+    let mut renderer = renderer(&[BlendFormat::Unorm8]);
+    if !imports(&renderer) {
+        return;
+    }
+    let mut stage = Stage::new(SIZE, 120);
+    let node = stage.surface(PLACE, 1, noisy(5));
+    stage.share(1, 0, 0);
+    let mut canvas = renderer
+        .canvas(SIZE, BlendFormat::Unorm8, 2)
+        .expect("a canvas");
+    let list = stage.latch().expect("a frame");
+    renderer.fail(Fault::Hang(true));
+    renderer
+        .draw(&list, &mut canvas, &mut stage.buffers)
+        .expect("given to the GPU");
+    let one = renderer.memory().imported;
+    renderer.forget(stage.name(1));
+    assert_eq!(renderer.memory().imported, one, "still read");
+    stage.give_back(list);
+
+    stage.attach(node, 2, noisy(6), &[all(SIZE)]);
+    stage.share(2, 0, 0);
+    let list = stage.latch().expect("another frame");
+    let frame = renderer
+        .draw(&list, &mut canvas, &mut stage.buffers)
+        .expect("given to the GPU");
+    assert_eq!((frame.missing, frame.imported), (0, 2));
+    assert_eq!(renderer.memory().imported, 2 * one);
+
+    renderer.fail(Fault::Hang(false));
+    renderer.wait(&frame, PATIENCE).expect("done");
+    renderer.collect();
+    assert_eq!(renderer.memory().imported, one);
+    stage.give_back(list);
+    assert_valid();
 }
 
 /// A buffer in a GPU's own layout is imported from a file of exactly its size, and refused from one

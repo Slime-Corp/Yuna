@@ -392,6 +392,7 @@ impl Commands {
 
     /// Ends the recording and submits it as the timeline's `number`.
     pub(crate) fn submit(&self, number: u64) -> Result<(), RenderError> {
+        self.gpu.check_alive()?;
         self.gpu.faults.submission()?;
         let device = &self.gpu.device;
         let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(self.buffer)];
@@ -405,12 +406,13 @@ impl Commands {
         // SAFETY: the buffer is being recorded, and is submitted once; the queue is used by the one
         // renderer of the device, borrowed `&mut` whenever it submits; numbers only grow, each
         // given to one submission.
-        unsafe {
+        let submitted = unsafe {
             device
                 .end_command_buffer(self.buffer)
                 .and_then(|()| device.queue_submit2(self.gpu.queue, &info, vk::Fence::null()))
-        }
-        .map_err(RenderError::at("submit a frame"))
+        };
+        self.gpu
+            .heard(submitted.map_err(RenderError::at("submit a frame")))
     }
 }
 

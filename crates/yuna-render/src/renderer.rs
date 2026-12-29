@@ -519,6 +519,12 @@ impl Renderer {
         })
     }
 
+    /// Whether its device is known lost: some call said so ([`RenderError::DeviceLost`]). It draws
+    /// nothing more, and all it was given has ended.
+    pub fn is_lost(&self) -> bool {
+        self.gpu.is_known_lost()
+    }
+
     /// Whether the GPU is done with `frame`, one of this renderer's: its list may go back to its
     /// scene, its image shows it whole.
     pub fn is_done(&self, frame: &Frame) -> Result<bool, RenderError> {
@@ -672,7 +678,7 @@ impl Renderer {
             // What a lost device used may be freed at once: nothing of this one's is left in use.
             let _ = self.gpu.wait(self.submitted, LAST_WAIT);
         }
-        self.gpu.faults.ask(fault);
+        self.gpu.faults.ask(fault, self.submitted);
     }
 
     /// Lets the texture of `buffer` go: at once if the GPU is done with it, else at a later call of

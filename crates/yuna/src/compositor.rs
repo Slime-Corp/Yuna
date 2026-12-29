@@ -1058,6 +1058,9 @@ impl Compositor {
         while let Some((_, deadline)) = self.state.clock.take_due(now) {
             self.state.fire(deadline);
         }
+        // A frame's end, or a capture's, may have told of a loss.
+        self.state.recover_from_a_loss();
+        self.state.check_the_gpu_came_back()?;
         if std::mem::take(&mut self.state.woke) {
             self.state.counters.wakeups += 1;
         }
@@ -1242,6 +1245,7 @@ impl Compositor {
             }
             self.state.fire(deadline);
         }
+        self.state.check_the_gpu_came_back()?;
         self.state.clock.move_to(target);
         self.arm_rest_second();
         self.flush();
@@ -1756,6 +1760,32 @@ impl Compositor {
     /// then chooses what happens meanwhile.
     pub fn hold_frames(&mut self, held: HeldFrames) {
         self.state.hold_frames(held);
+    }
+
+    /// Has the renderer lose its GPU, as a reset of it does, once what it was given is drawn: Yuna
+    /// learns it from the next frame or capture, which fails; it opens the device again and draws
+    /// every output again.
+    pub fn lose_gpu(&mut self) {
+        self.state.fail_renderer(yuna_render::Fault::DeviceLost);
+    }
+
+    /// Has the renderer fail as `fault` says: a test's.
+    #[doc(hidden)]
+    pub fn fail_renderer(&mut self, fault: yuna_render::Fault) {
+        self.state.fail_renderer(fault);
+    }
+
+    /// Has a frame be overdue once the GPU draws it for longer than `bound`, in place of the seconds
+    /// it has: a test's, while no frame is drawn.
+    #[doc(hidden)]
+    pub fn bound_frames(&mut self, bound: Duration) -> Result<(), Error> {
+        self.state.bound_frames(bound)
+    }
+
+    /// Has the renderers opened again after a loss, from now on, be `reopened`: a test's.
+    #[doc(hidden)]
+    pub fn have_renderers_open(&mut self, reopened: crate::Reopened) {
+        self.state.have_renderers_open(reopened);
     }
 
     /// The bytes the renderer holds of what its clients show.

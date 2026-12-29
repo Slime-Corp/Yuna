@@ -40,7 +40,9 @@ fn a_lost_device_says_so_to_all_and_another_draws_on() {
     lost.fail(Fault::DeviceLost);
 
     let gone = RenderError::DeviceLost;
+    assert!(!lost.is_lost(), "no call has said so");
     assert_eq!(lost.is_done(&frame), Err(gone.clone()));
+    assert!(lost.is_lost());
     assert_eq!(lost.wait(&frame, PATIENCE), Err(gone.clone()));
     assert_eq!(lost.waiter().wait(copy, PATIENCE), Err(gone.clone()));
     assert_eq!(readback.pixels(), Err(gone.clone()));

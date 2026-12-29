@@ -6236,6 +6236,30 @@ fn a_homes_folder_is_made_whatever_folder_another_user_put_in_its_way() {
     assert!(status.success(), "{status}\n{}", yuna.log());
 }
 
+/// An agent has its seat lose the GPU: the next capture says to be asked again, and the one after shows
+/// the same picture.
+#[test]
+fn a_seats_gpu_is_lost_on_demand() {
+    let mut yuna = Yuna::start("gpu-lost");
+    let picture = |captured: &Value| {
+        let parts = captured["content"].as_array().expect("its parts");
+        let image = parts.iter().find(|part| part["type"] == json!("image"));
+        image.expect("an image")["data"].clone()
+    };
+    let before = picture(&yuna.call("capture", json!({"seat": SEAT})));
+    let lost = yuna.call("outputs", json!({"action": "lose_gpu", "seat": SEAT}));
+    assert_eq!(lost["json"], json!({"gpu_lost": true}), "{lost}");
+    let failed = yuna.call("capture", json!({"seat": SEAT}));
+    assert_eq!(failed["isError"], json!(true), "{failed}");
+    let why = failed["content"][0]["text"].as_str().expect("a reason");
+    assert!(why.contains("capture again"), "{why}");
+    let after = yuna.call("capture", json!({"seat": SEAT}));
+    assert_eq!(after["isError"], json!(false), "{after}\n{}", yuna.log());
+    assert!(picture(&after) == before, "the picture changed");
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
+}
+
 /// A capture's encoder that panics fails its capture alone
 /// ([ADR-0080](../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)): the
 /// call is answered with `isError`, the encoder is no longer counted, and Yuna goes on. The

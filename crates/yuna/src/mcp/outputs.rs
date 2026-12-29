@@ -1,5 +1,5 @@
-//! The `outputs` and `workspaces` tools: a seat's virtual outputs listed, created, configured and
-//! removed ([ADR-0049](../../../../docs/adr/0049-vrr-and-hdr-outputs-through-mcp.md),
+//! The `outputs` and `workspaces` tools: a seat's virtual outputs listed, created, configured,
+//! removed, and drawn by a GPU lost on demand ([ADR-0049](../../../../docs/adr/0049-vrr-and-hdr-outputs-through-mcp.md),
 //! [ADR-0090](../../../../docs/adr/0090-an-outputs-mode-and-scale-changed-whole-through-mcp.md)),
 //! and its workspaces listed, created, removed, shown, and given a window.
 //!
@@ -70,7 +70,8 @@ impl Server {
             OutputsCall::List { seat }
             | OutputsCall::Create { seat, .. }
             | OutputsCall::Configure { seat, .. }
-            | OutputsCall::Remove { seat, .. } => *seat,
+            | OutputsCall::Remove { seat, .. }
+            | OutputsCall::LoseGpu { seat } => *seat,
         };
         let seat = match self.agent_seat(seat) {
             Ok(seat) => seat,
@@ -138,6 +139,11 @@ impl Server {
                     Ok(_) => ToolResult::done(json!({ "removed": output })),
                     Err(refused) => ToolResult::failed(refused.to_string()),
                 }
+            }
+            // The seat has a Yuna of its own, whose GPU context no other seat draws with.
+            OutputsCall::LoseGpu { .. } => {
+                self.compositor.lose_gpu();
+                ToolResult::done(json!({ "gpu_lost": true }))
             }
         }
     }

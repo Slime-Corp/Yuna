@@ -72,6 +72,9 @@ pub enum OutputsCall {
         seat: u64,
         output: u64,
     },
+    LoseGpu {
+        seat: u64,
+    },
 }
 
 /// `workspaces`' arguments.

@@ -53,6 +53,8 @@ pub(crate) struct Gpu {
     most_pieces: u32,
     /// The bytes of the largest buffer the device makes.
     largest_buffer: u64,
+    /// Whether the driver said that the device is lost ([`Gpu::is_known_lost`]).
+    lost: AtomicBool,
     /// What fails on demand.
     pub(crate) faults: Faults,
 }
@@ -90,6 +92,8 @@ pub enum Fault {
     NoTransferMemoryPast(u64),
     /// Whether there is no memory for another image to draw into.
     NoTargetMemory(bool),
+    /// Whether the GPU hangs: what it is given from now on is not known done until it hangs no more.
+    Hang(bool),
 }
 
 /// The faults asked for ([`Fault`]).
@@ -98,6 +102,8 @@ pub(crate) struct Faults {
     submission: AtomicBool,
     transfers_past: AtomicU64,
     targets: AtomicBool,
+    /// The last submission told done, while it hangs.
+    hangs_after: AtomicU64,
 }
 
 impl Faults {
@@ -107,11 +113,13 @@ impl Faults {
             submission: AtomicBool::new(false),
             transfers_past: AtomicU64::new(u64::MAX),
             targets: AtomicBool::new(false),
+            hangs_after: AtomicU64::new(u64::MAX),
         }
     }
 
-    /// Fails as `fault` says. A device lost has no work left: its caller waited for it.
-    pub(crate) fn ask(&self, fault: Fault) {
+    /// Fails as `fault` says, `submitted` the last submission. A device lost has no work left: its
+    /// caller waited for it.
+    pub(crate) fn ask(&self, fault: Fault, submitted: u64) {
         match fault {
             Fault::DeviceLost => self.lost.store(true, Ordering::Release),
             Fault::Submission => self.submission.store(true, Ordering::Release),
@@ -119,6 +127,10 @@ impl Faults {
                 self.transfers_past.store(bytes, Ordering::Release);
             }
             Fault::NoTargetMemory(none) => self.targets.store(none, Ordering::Release),
+            Fault::Hang(hangs) => {
+                let after = if hangs { submitted } else { u64::MAX };
+                self.hangs_after.store(after, Ordering::Release);
+            }
         }
     }
 
@@ -131,7 +143,6 @@ impl Faults {
 
     /// Whether a submission goes to the GPU.
     pub(crate) fn submission(&self) -> Result<(), RenderError> {
-        self.device()?;
         if self.submission.swap(false, Ordering::AcqRel) {
             return Err(RenderError::at("submit a frame")(vk::Result::ERROR_UNKNOWN));
         }
@@ -139,7 +150,6 @@ impl Faults {
     }
 
     fn memory(&self, held: Use, bytes: u64) -> Result<(), RenderError> {
-        self.device()?;
         let none = match held {
             Use::Transfer => bytes > self.transfers_past.load(Ordering::Acquire),
             Use::Target => self.targets.load(Ordering::Acquire),
@@ -301,6 +311,7 @@ impl Gpu {
             pieces: AtomicU32::new(0),
             most_pieces: limits.max_memory_allocation_count,
             largest_buffer: properties13.max_buffer_size,
+            lost: AtomicBool::new(false),
             faults: Faults::none(),
             vulkan,
         })
@@ -343,12 +354,35 @@ impl Gpu {
         }
     }
 
+    /// Whether the driver said that the device is lost.
+    pub(crate) fn is_known_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
+    /// `result`, of a call on the device. Once one says that the device is lost, every wait and
+    /// submission says so: a driver may still count as done the work that the loss ended.
+    pub(crate) fn heard<T>(&self, result: Result<T, RenderError>) -> Result<T, RenderError> {
+        if matches!(result, Err(RenderError::DeviceLost)) {
+            self.lost.store(true, Ordering::Release);
+        }
+        result
+    }
+
+    /// Fails once the device is known lost, or a test had it lost.
+    pub(crate) fn check_alive(&self) -> Result<(), RenderError> {
+        if self.is_known_lost() {
+            return Err(RenderError::DeviceLost);
+        }
+        self.heard(self.faults.device())
+    }
+
     /// The submissions done.
     pub(crate) fn done(&self) -> Result<u64, RenderError> {
-        self.faults.device()?;
+        self.check_alive()?;
         // SAFETY: the timeline is the device's, both alive.
-        unsafe { self.device.get_semaphore_counter_value(self.timeline) }
-            .map_err(RenderError::at("read the timeline"))
+        let value = unsafe { self.device.get_semaphore_counter_value(self.timeline) };
+        let done = self.heard(value.map_err(RenderError::at("read the timeline")))?;
+        Ok(done.min(self.faults.hangs_after.load(Ordering::Acquire)))
     }
 
     /// Waits until submission `number` is done, `timeout` at most.
@@ -358,10 +392,14 @@ impl Gpu {
             .semaphores(&semaphores)
             .values(&values);
         let timeout = u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX);
-        self.faults.device()?;
+        self.check_alive()?;
+        if number > self.faults.hangs_after.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_nanos(timeout));
+            return Err(RenderError::TimedOut);
+        }
         // SAFETY: the timeline is the device's, both alive; `info` lives for the call.
-        unsafe { self.device.wait_semaphores(&info, timeout) }
-            .map_err(RenderError::at("wait for the GPU"))
+        let waited = unsafe { self.device.wait_semaphores(&info, timeout) };
+        self.heard(waited.map_err(RenderError::at("wait for the GPU")))
     }
 
     /// Whether what submission `number` uses may be destroyed: it is done, waited for if needed,
@@ -387,6 +425,7 @@ impl Gpu {
         held: Use,
         info: vk::MemoryAllocateInfo<'_>,
     ) -> Result<Memory, RenderError> {
+        self.check_alive()?;
         self.faults.memory(held, needs.size)?;
         let types = self.memory_types.memory_types_as_slice();
         let fits = |flags: vk::MemoryPropertyFlags| {

@@ -1,0 +1,419 @@
+//! The GPU lost on demand ([`Compositor::lose_gpu`]) and frames that fail (`src/recovery.rs`): every
+//! window keeps its picture, captures fail in a way that may be asked again, and Yuna tries again a
+//! bounded number of times. lavapipe, which nothing resets, plays the GPU.
+//!
+//! The compositor is `captures_out.rs`'s, a window in the first column of an output of 640 × 360.
+
+use std::time::{Duration, Instant};
+
+use rustix::fs::SealFlags;
+use yuna::{
+    AGENT_SEAT, ClockMode, Compositor, Fault, FrameOutcome, FrameRecord, HeldFrames, PageLimits,
+    Reopened,
+};
+use yuna_types::PixelRect;
+
+use crate::capture_client::{FailureReason, Format};
+use crate::captures_out::{
+    PATIENCE, RED_IN_MEMORY, Story, WHOLE, XRGB8888, colour_of, shared, small_output,
+};
+use crate::client::memory_file_sealed_with;
+use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
+
+const RED_SHOWN: [u8; 4] = [255, 0, 0, 255];
+const BLUE_SHOWN: [u8; 4] = [0, 0, 255, 255];
+
+impl Story {
+    /// The pixel at (`x`, `y`) of the output: R, G, B, A.
+    fn shown_at(&mut self, x: u32, y: u32) -> [u8; 4] {
+        let pixels = self
+            .compositor
+            .read_pixels(self.output, PixelRect::pixel(x, y));
+        pixels.expect("it holds a frame")[..4]
+            .try_into()
+            .expect("a pixel")
+    }
+
+    /// Commits the window filled with `colour`, and lets nothing be drawn yet.
+    pub(crate) fn commit(&mut self, colour: u32) {
+        self.client.attach(0, 296, 328, colour);
+        self.client.request_frame(0);
+        self.client.commit(0);
+        self.client.roundtrip(&mut self.compositor);
+    }
+
+    fn drawn(&self) -> u64 {
+        self.compositor.counters().frames_drawn
+    }
+
+    /// The output's last frames, the oldest first.
+    fn frames(&self) -> Vec<FrameRecord> {
+        let limits = PageLimits {
+            frames: 100,
+            records: 100,
+        };
+        self.compositor
+            .frames(AGENT_SEAT, self.output, 0, limits)
+            .expect("the output's frames")
+            .frames
+    }
+
+    /// How they ended.
+    fn outcomes(&self) -> Vec<FrameOutcome> {
+        self.frames().iter().map(|frame| frame.outcome).collect()
+    }
+
+    /// How many of them failed.
+    pub(crate) fn failed(&self) -> usize {
+        let outcomes = self.outcomes();
+        let failed = |outcome: &&FrameOutcome| **outcome == FrameOutcome::Failed;
+        outcomes.iter().filter(failed).count()
+    }
+}
+
+/// Lost at rest, the GPU is missed by the next frame alone: nothing asked it meanwhile. That frame
+/// fails, and the output is drawn at once by the device opened again, its client asked nothing.
+#[test]
+fn a_gpu_lost_at_rest_is_missed_by_the_next_frame_which_is_drawn_again() {
+    let mut story = Story::new(ClockMode::Manual);
+    story.compositor.lose_gpu();
+    assert_rests(&mut story.compositor);
+    let drawn = story.drawn();
+    let called_back = story.client.window(0).frames.len();
+    story.commit(BLUE);
+    let before = story.compositor.now();
+    story.settle();
+    assert!(story.compositor.now() - before < Duration::from_millis(100));
+    assert_eq!(story.drawn(), drawn + 1);
+    assert_eq!(story.shown_at(100, 100), BLUE_SHOWN);
+    let outcomes = story.outcomes();
+    assert!(
+        outcomes.ends_with(&[FrameOutcome::Failed, FrameOutcome::Drawn]),
+        "{outcomes:?}"
+    );
+    assert_eq!(story.client.window(0).frames.len(), called_back + 1);
+    assert_rests(&mut story.compositor);
+}
+
+/// The windows keep their pictures, whichever way their client gave them, on every output, though none
+/// of them draws; those hidden have theirs once shown.
+#[test]
+fn every_window_keeps_its_picture() {
+    let mut story = Story::new(ClockMode::Manual);
+    let second = story.client.open_window(&mut story.compositor);
+    story.client.ack(second);
+    let has_dmabufs = story.compositor.dmabuf_format_count() > 0;
+    if has_dmabufs {
+        let buffer = crate::dmabuf::shared_buffer(&mut story.client, BLUE);
+        crate::dmabuf::show(&mut story.compositor, &mut story.client, second, &buffer);
+    } else {
+        story.client.attach(second, 296, 328, BLUE);
+        story.client.commit(second);
+        story.settle();
+    }
+    let other = story
+        .compositor
+        .add_output(AGENT_SEAT, small_output())
+        .expect("another output");
+    story.settle();
+    let whole = PixelRect {
+        x: 0,
+        y: 0,
+        width: WHOLE.0,
+        height: WHOLE.1,
+    };
+    let picture = |story: &mut Story, output| {
+        story
+            .compositor
+            .read_pixels(output, whole)
+            .expect("a frame")
+    };
+    let before = [story.output, other].map(|output| picture(&mut story, output));
+    let commits = story.compositor.counters().commits;
+
+    story.compositor.lose_gpu();
+    // A capture alone misses it.
+    story.capture().expect("a capture is taken");
+    let why = story.captured().expect_err("the GPU was lost");
+    assert!(why.contains("capture again"), "{why}");
+    story.settle();
+    let after = [story.output, other].map(|output| picture(&mut story, output));
+    assert!(before == after, "a picture changed");
+    assert_eq!(story.compositor.counters().commits, commits);
+    assert_rests(&mut story.compositor);
+}
+
+/// Lost while a frame is drawn and captures of every kind are copied or wait, the GPU fails them all,
+/// each once, and nothing is written into their buffers; asked again, they are right.
+#[test]
+fn captures_fail_at_a_loss_and_may_be_asked_again() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let (mut wlr, mut ext) = (story.wlr(), story.ext());
+    let session = ext.start_session(&name);
+    let blank = vec![0; (WHOLE.0 * WHOLE.1) as usize];
+    let has_dmabufs = {
+        let frame = wlr.frame(&name, None);
+        wlr.roundtrip(&mut story.compositor);
+        let told = wlr.events(frame).dmabuf.is_some();
+        wlr.destroy(frame);
+        told
+    };
+    let into_dmabuf = |wlr: &mut crate::wlr_capture_client::WlrCaptureClient, with_damage| {
+        let frame = wlr.frame(&name, None);
+        let file = memory_file_sealed_with(&blank, SealFlags::SHRINK);
+        let buffer = shared(wlr, &file, WHOLE, XRGB8888);
+        wlr.copy_into(frame, &buffer, (file, WHOLE.0 * 4), with_damage);
+        frame
+    };
+    // What the client copied already, so that a copy with damage waits for a new frame.
+    let first = wlr.frame(&name, None);
+    wlr.copy(first, Format::Xrgb8888, WHOLE, false);
+    story.serve_wlr(&mut wlr);
+
+    // Copied.
+    story.compositor.hold_captures(true);
+    story.capture().expect("a capture is taken");
+    let of_wlr = wlr.frame(&name, None);
+    wlr.copy(of_wlr, Format::Xrgb8888, WHOLE, false);
+    let of_ext = ext.capture(session, Format::Argb8888, WHOLE.0, WHOLE.1);
+    let written = has_dmabufs.then(|| into_dmabuf(&mut wlr, false));
+    let mut lost = vec![of_wlr];
+    lost.extend(written);
+    wlr.roundtrip(&mut story.compositor);
+    story.serve_ext(&mut ext);
+    assert_eq!(
+        story.compositor.captures_copied(),
+        2 + usize::from(has_dmabufs)
+    );
+    // Waiting for a new frame, then for the one in flight.
+    let waiting = wlr.frame(&name, None);
+    wlr.copy(waiting, Format::Xrgb8888, WHOLE, true);
+    lost.push(waiting);
+    if has_dmabufs {
+        lost.push(into_dmabuf(&mut wlr, true));
+    }
+    wlr.roundtrip(&mut story.compositor);
+    story.compositor.hold_frames(HeldFrames::InFlight);
+    story.commit(BLUE);
+    run_armed_deadlines(&mut story.compositor);
+    assert_eq!(story.compositor.frames_out(), 1);
+
+    story.compositor.lose_gpu();
+    story.compositor.hold_frames(HeldFrames::Free);
+    story.compositor.hold_captures(false);
+    story.settle();
+    wlr.roundtrip(&mut story.compositor);
+    ext.roundtrip(&mut story.compositor);
+    story.captured().expect_err("the GPU was lost");
+    for &frame in &lost {
+        let events = wlr.events(frame);
+        assert!(events.failed && !events.ready(), "{frame}: {events:?}");
+        // The GPU had written the first dmabuf.
+        if Some(frame) != written {
+            assert_eq!(wlr.pixel(frame, 100, 100), [0; 4], "{frame}");
+        }
+    }
+    assert_eq!(ext.frame(of_ext).failed, Some(FailureReason::Unknown));
+    assert_eq!(ext.pixel(of_ext, 100, 100), [0; 4]);
+    ext.destroy_frame(of_ext);
+    assert_eq!(story.compositor.pending_captures(), 0);
+    assert_eq!(story.compositor.captures_copied(), 0);
+
+    story.capture().expect("a capture is taken");
+    let of_wlr = wlr.frame(&name, None);
+    wlr.copy(of_wlr, Format::Xrgb8888, WHOLE, true);
+    let of_ext = ext.capture(session, Format::Argb8888, WHOLE.0, WHOLE.1);
+    let mut asked = vec![of_wlr];
+    if has_dmabufs {
+        asked.push(into_dmabuf(&mut wlr, false));
+    }
+    story.serve_wlr(&mut wlr);
+    story.serve_ext(&mut ext);
+    let capture = story.captured().expect("an image");
+    assert_eq!(colour_of(&capture), [0, 0, 255]);
+    assert_eq!(wlr.events(of_wlr).damage, [(0, 0, WHOLE.0, WHOLE.1)]);
+    let blue = [255, 0, 0];
+    for frame in asked {
+        assert!(wlr.events(frame).ready(), "{:?}", wlr.events(frame));
+        assert_eq!(wlr.pixel(frame, 100, 100)[..3], blue);
+    }
+    assert_eq!(ext.pixel(of_ext, 100, 100)[..3], blue);
+    story.assert_over();
+}
+
+/// On the real clock, the tasks that wait for the GPU tell of the loss, and wait for the device opened
+/// again: frames and captures go on.
+#[test]
+fn on_the_real_clock_frames_and_captures_go_on() {
+    let mut story = Story::new(ClockMode::Real);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    for round in 0..2 {
+        story.compositor.lose_gpu();
+        for (colour, shown) in [(BLUE, BLUE_SHOWN), (RED, RED_SHOWN)] {
+            story.paint(colour);
+            assert_eq!(story.shown_at(100, 100), shown, "{round}");
+        }
+        let frame = wlr.frame(&name, None);
+        wlr.copy(frame, Format::Xrgb8888, WHOLE, false);
+        let until = Instant::now() + PATIENCE;
+        while !wlr.events(frame).ready() {
+            assert!(!wlr.events(frame).failed && Instant::now() < until);
+            wlr.roundtrip(&mut story.compositor);
+        }
+        assert_eq!(wlr.pixel(frame, 100, 100), RED_IN_MEMORY);
+        story.capture().expect("a capture is taken");
+        let capture = story.captured().expect("an image");
+        assert_eq!(colour_of(&capture), [255, 0, 0]);
+    }
+    story.settle();
+    story.assert_over();
+}
+
+/// A frame whose submission is refused is drawn again a second later, though nothing changes, with
+/// the causes of the one that failed.
+#[test]
+fn a_frame_that_failed_is_drawn_again_by_itself() {
+    let mut story = Story::new(ClockMode::Manual);
+    let drawn = story.drawn();
+    story.compositor.fail_renderer(Fault::Submission);
+    story.commit(BLUE);
+    let failed_at = story.compositor.now();
+    let next = |story: &Story| story.compositor.next_deadline().expect("it is tried again");
+    while next(&story) < failed_at + Duration::from_millis(500) {
+        let wait = next(&story) - story.compositor.now();
+        story.compositor.advance(wait).expect("the clock moves");
+    }
+    assert_eq!(story.drawn(), drawn);
+    let again = next(&story) - failed_at;
+    assert!(again <= Duration::from_millis(1_050), "{again:?}");
+    story.settle();
+    assert_eq!(story.drawn(), drawn + 1);
+    assert_eq!(story.shown_at(100, 100), BLUE_SHOWN);
+    let frames = story.frames();
+    let [.., failed, last] = frames.as_slice() else {
+        panic!("two frames at least");
+    };
+    assert_eq!(failed.outcome, FrameOutcome::Failed);
+    assert_eq!(last.outcome, FrameOutcome::Drawn);
+    assert!(last.causes == failed.causes, "{last:?}");
+    assert_rests(&mut story.compositor);
+}
+
+/// An output whose frames keep failing is drawn again ten times, then waits for something to change:
+/// it wakes nothing for ever.
+#[test]
+fn an_output_that_keeps_failing_is_drawn_again_ten_times() {
+    let mut story = Story::new(ClockMode::Manual);
+    story.compositor.fail_renderer(Fault::Submission);
+    story.commit(BLUE);
+    let mut before = 0;
+    while let Some(at) = story.compositor.next_deadline() {
+        let wait = at.saturating_sub(story.compositor.now());
+        story.compositor.advance(wait).expect("the clock moves");
+        if story.failed() > before {
+            before = story.failed();
+            story.compositor.fail_renderer(Fault::Submission);
+        }
+        assert!(before < 20, "it never stops");
+    }
+    assert_eq!(before, 11, "the frame, then ten tries");
+    assert_rests(&mut story.compositor);
+    // One more fault waits: this frame meets it, and the one drawn again a second later is right.
+    story.commit(RED);
+    story.settle();
+    assert_eq!(story.shown_at(100, 100), RED_SHOWN);
+    assert_rests(&mut story.compositor);
+}
+
+/// A GPU that opens again at the third try: Yuna goes on. One that does not come back ends Yuna, with
+/// the reason, ten seconds later.
+#[test]
+fn a_gpu_that_does_not_come_back_ends_yuna() {
+    let mut story = Story::new(ClockMode::Manual);
+    let advance = |compositor: &mut Compositor| compositor.advance(Duration::from_secs(1));
+    story.compositor.have_renderers_open(Reopened::Refused);
+    story.compositor.lose_gpu();
+    story.commit(BLUE);
+    for _ in 0..3 {
+        advance(&mut story.compositor).expect("it tries");
+    }
+    // A capture asked meanwhile fails at once.
+    story.capture().expect("a capture is taken");
+    story.captured().expect_err("no GPU");
+    story.compositor.have_renderers_open(Reopened::Sound);
+    advance(&mut story.compositor).expect("it is back");
+    story.settle();
+    assert_eq!(story.shown_at(100, 100), BLUE_SHOWN);
+
+    story.compositor.have_renderers_open(Reopened::Refused);
+    story.compositor.lose_gpu();
+    story.commit(RED);
+    let tries = (1..30).find_map(|second| {
+        let ended = advance(&mut story.compositor).err();
+        ended.map(|error| (second, error.to_string()))
+    });
+    let (second, why) = tries.expect("it stops trying");
+    assert!((9..=12).contains(&second), "{second}");
+    assert!(why.contains("the GPU was lost"), "{why}");
+}
+
+/// A GPU that opens again but draws nothing: one try a second at most, then the end.
+#[test]
+fn a_gpu_lost_again_and_again_ends_yuna() {
+    let mut story = Story::new(ClockMode::Manual);
+    story.compositor.have_renderers_open(Reopened::Lost);
+    story.compositor.lose_gpu();
+    story.commit(BLUE);
+    let started = story.compositor.now();
+    let why = loop {
+        let at = story.compositor.next_deadline().expect("it tries");
+        let wait = at.saturating_sub(story.compositor.now());
+        if let Err(error) = story.compositor.advance(wait) {
+            break error;
+        }
+    };
+    let took = story.compositor.now() - started;
+    assert!((9..=11).contains(&took.as_secs()), "{took:?}: {why}");
+}
+
+/// A GPU that hangs, on the real clock: the task that waits for its frame says that it is overdue, the
+/// refresh fails and its capture with it, and the window is called back. Once the GPU goes on, the
+/// output is drawn again, with the causes of the frame that failed among its own.
+#[test]
+fn a_frame_the_gpu_hangs_with_is_overdue_then_drawn_again() {
+    let mut story = Story::new(ClockMode::Real);
+    story
+        .compositor
+        .bound_frames(Duration::from_millis(50))
+        .expect("the task starts again");
+    story.compositor.fail_renderer(Fault::Hang(true));
+    let drawn = story.drawn();
+    story.commit(BLUE);
+    let until = Instant::now() + PATIENCE;
+    while !story.outcomes().ends_with(&[FrameOutcome::Failed]) {
+        assert!(Instant::now() < until, "it is never overdue");
+        story
+            .compositor
+            .dispatch(Some(Duration::from_millis(5)))
+            .expect("the compositor dispatches");
+    }
+    assert!(story.compositor.is_drawing());
+    let failed = story.frames().pop().expect("the frame");
+
+    story.compositor.fail_renderer(Fault::Hang(false));
+    while story.drawn() == drawn {
+        assert!(Instant::now() < until, "it is never drawn again");
+        story
+            .compositor
+            .dispatch(Some(Duration::from_millis(5)))
+            .expect("the compositor dispatches");
+    }
+    story.settle();
+    assert_eq!(story.shown_at(100, 100), BLUE_SHOWN);
+    let last = story.frames().pop().expect("the frame drawn again");
+    assert_eq!(last.outcome, FrameOutcome::Drawn);
+    assert!(last.causes == failed.causes, "{failed:?}, then {last:?}");
+    story.settle();
+}

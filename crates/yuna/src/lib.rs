@@ -51,6 +51,7 @@ mod locks;
 pub mod mcp;
 mod output;
 mod popups;
+mod recovery;
 mod render;
 pub mod rest;
 mod scale;
@@ -105,6 +106,8 @@ pub use input::{
 pub use keymap::{KeyboardLayout, MAX_LAYOUT_NAME};
 pub use output::{InvalidOutput, MAX_OUTPUTS, OutputMode, RETIRED_GLOBAL_LIFETIME, RefreshAt};
 pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
+#[doc(hidden)]
+pub use recovery::Reopened;
 pub use render::Device;
 pub use screencopy::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
 pub use seats::{AGENT_KEYBOARD_LAYOUT, MAX_CLIENTS_PER_SEAT, ServedSeat};
@@ -124,6 +127,8 @@ pub use xwayland::{
 pub use xwayland::{MANAGER_STALL, STALL_RECHECK};
 #[cfg(debug_assertions)]
 pub use xwayland::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
+#[doc(hidden)]
+pub use yuna_render::Fault;
 
 /// Why the compositor could not start, or refused a request.
 #[derive(Debug)]

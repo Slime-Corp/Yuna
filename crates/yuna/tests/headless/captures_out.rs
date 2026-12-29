@@ -25,25 +25,25 @@ use crate::dmabuf::LINEAR;
 use crate::wlr_capture_client::WlrCaptureClient;
 use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
 
-const PATIENCE: Duration = Duration::from_secs(60);
-const WHOLE: (u32, u32) = (640, 360);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
+pub(crate) const WHOLE: (u32, u32) = (640, 360);
 /// XRGB8888's fourcc.
-const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
+pub(crate) const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 /// Colours as a buffer holds them: B, G, R, and an opaque alpha.
-const RED_IN_MEMORY: [u8; 4] = [0, 0, 255, 255];
+pub(crate) const RED_IN_MEMORY: [u8; 4] = [0, 0, 255, 255];
 const BLUE_IN_MEMORY: [u8; 4] = [255, 0, 0, 255];
 /// The window, in its output's pixels.
 const WINDOW: (u32, u32, u32, u32) = (16, 16, 296, 328);
 
 /// An agent's seat of one small output, whose window is red.
-struct Story {
-    compositor: Compositor,
-    output: OutputId,
-    client: Client,
+pub(crate) struct Story {
+    pub(crate) compositor: Compositor,
+    pub(crate) output: OutputId,
+    pub(crate) client: Client,
 }
 
 impl Story {
-    fn new(clock: ClockMode) -> Story {
+    pub(crate) fn new(clock: ClockMode) -> Story {
         let mut compositor = Compositor::new(Config {
             clock,
             ..crate::of_an_agents_seat()
@@ -65,14 +65,14 @@ impl Story {
     }
 
     /// Draws the window filled with `colour`.
-    fn paint(&mut self, colour: u32) {
+    pub(crate) fn paint(&mut self, colour: u32) {
         self.client.attach(0, 296, 328, colour);
         self.client.commit(0);
         self.settle();
     }
 
     /// Runs until nothing is asked, drawn nor due, the copies held apart.
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         let until = Instant::now() + PATIENCE;
         self.client.roundtrip(&mut self.compositor);
         loop {
@@ -91,7 +91,7 @@ impl Story {
     }
 
     /// Asks an agent's capture of the whole output.
-    fn capture(&mut self) -> Result<CaptureTicket, yuna::Error> {
+    pub(crate) fn capture(&mut self) -> Result<CaptureTicket, yuna::Error> {
         let target = CaptureTarget::Output {
             output: Some(self.output),
             region: None,
@@ -101,7 +101,7 @@ impl Story {
     }
 
     /// The one capture answered, waited for.
-    fn captured(&mut self) -> Result<CapturedFrame, String> {
+    pub(crate) fn captured(&mut self) -> Result<CapturedFrame, String> {
         let until = Instant::now() + PATIENCE;
         loop {
             let mut captured = self.compositor.take_captures();
@@ -116,33 +116,33 @@ impl Story {
         }
     }
 
-    fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         format!("HEADLESS-{}", self.output.0)
     }
 
-    fn wlr(&mut self) -> WlrCaptureClient {
+    pub(crate) fn wlr(&mut self) -> WlrCaptureClient {
         WlrCaptureClient::connect(&mut self.compositor, AGENT_SEAT)
     }
 
-    fn ext(&mut self) -> CaptureClient {
+    pub(crate) fn ext(&mut self) -> CaptureClient {
         CaptureClient::connect(&mut self.compositor, AGENT_SEAT)
     }
 
     /// `capture`'s requests read, and what they ask done.
-    fn serve_wlr(&mut self, capture: &mut WlrCaptureClient) {
+    pub(crate) fn serve_wlr(&mut self, capture: &mut WlrCaptureClient) {
         capture.roundtrip(&mut self.compositor);
         self.settle();
         capture.roundtrip(&mut self.compositor);
     }
 
-    fn serve_ext(&mut self, capture: &mut CaptureClient) {
+    pub(crate) fn serve_ext(&mut self, capture: &mut CaptureClient) {
         capture.roundtrip(&mut self.compositor);
         self.settle();
         capture.roundtrip(&mut self.compositor);
     }
 
     /// Nothing of a capture is left, and Yuna rests.
-    fn assert_over(&mut self) {
+    pub(crate) fn assert_over(&mut self) {
         assert_eq!(self.compositor.pending_captures(), 0);
         assert_eq!(self.compositor.captures_copied(), 0);
         if self.compositor.clock_mode() == ClockMode::Manual {
@@ -151,12 +151,12 @@ impl Story {
     }
 }
 
-fn small_output() -> OutputMode {
+pub(crate) fn small_output() -> OutputMode {
     OutputMode::new(WHOLE.0, WHOLE.1, 60.0, 1.0).expect("a mode")
 }
 
 /// The red, green and blue of the pixel at (100, 100) of `capture`'s image, inside the window.
-fn colour_of(capture: &CapturedFrame) -> [u8; 3] {
+pub(crate) fn colour_of(capture: &CapturedFrame) -> [u8; 3] {
     let at = ((100 * capture.mapping.width + 100) * 3) as usize;
     let image = capture.image();
     [image[at], image[at + 1], image[at + 2]]
@@ -551,7 +551,7 @@ fn a_frame_refused_gives_its_buffer_back() {
 }
 
 /// A buffer of `size` in `file`, sealed against shrinking, as a dmabuf of `format`.
-fn shared(
+pub(crate) fn shared(
     client: &mut WlrCaptureClient,
     file: &File,
     (width, height): (u32, u32),

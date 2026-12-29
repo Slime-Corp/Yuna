@@ -405,6 +405,7 @@ impl State {
             Deadline::Refresh(output) => of_output(Source::ClockRefresh, output),
             Deadline::Presentation(output) => of_output(Source::ClockPresentation, output),
             Deadline::HiddenFrames => Wake::of(Source::ClockHiddenFrames),
+            Deadline::Again => Wake::of(Source::ClockRefresh),
             Deadline::X11Answers => Wake::of(Source::ClockX11Answers),
             Deadline::Drags => Wake::of(Source::ClockDrags),
             Deadline::X11Manager(seat) => Wake::of_seat(Source::ClockX11Manager, seat),
@@ -422,7 +423,9 @@ impl State {
             // Yuna's state holds no manager: the advance's end sends it the time it reaches,
             // this limit or past it (`Xwayland::send_commands`).
             Deadline::X11Manager(_) => {}
+            Deadline::Again => self.try_again(),
         }
+        self.recover_from_a_loss();
     }
 
     /// An output's refresh. See the module's documentation.
@@ -461,10 +464,14 @@ impl State {
         let held = self.outputs[index].sampled_at;
         if self.motion.end(output, held).is_some() {
             // The next boundary has a frame of its own, whether this one drew, found nothing
-            // changed or failed: a motion never stops short of its end, and a failed drawing of
-            // its last frame is drawn again.
+            // changed or failed: a motion never stops short of its end. Once its time is over, one
+            // that failed is drawn again later, as any other: a GPU that keeps failing would else be
+            // asked at each boundary for ever.
             self.outputs[index].in_motion = true;
-            self.schedule_refresh_for_content(output, DrawCause::Motion);
+            let runs = self.motion.end(output, self.clock.now()).is_some();
+            if runs || !self.is_failing(index) {
+                self.schedule_refresh_for_content(output, DrawCause::Motion);
+            }
         } else if std::mem::take(&mut self.outputs[index].in_motion) {
             self.tell_motion_ended(output, held);
         }
@@ -536,6 +543,7 @@ impl State {
         match drawing {
             Ok(Some(given)) => self.frame_given(index, refreshed, given),
             Ok(None) => {
+                self.need_not_draw_again(index, false);
                 let output = &mut self.outputs[index];
                 if let Some(failed) = output.failed_drawings.drew() {
                     tracing::info!(output = output.id.0, failed, "frames are drawn again");
@@ -557,15 +565,17 @@ impl State {
             Err(error) => {
                 let crowded = self.too_many_frames_out();
                 let output = &mut self.outputs[index];
-                if output.flight.is_some() || crowded {
-                    // It waits for a frame to end: the next one drawn has the causes of both.
-                    output.draw_causes.put_back(refreshed.causes.clone());
-                }
+                // The next one drawn has the causes of both.
+                output.draw_causes.put_back(refreshed.causes.clone());
                 if crowded {
                     output.refresh_wanted.get_or_insert(now);
                 }
+                let waits_for_a_frame = output.flight.is_some() || crowded;
                 self.log_failed_drawing(index, &error);
                 self.fail_refresh(index, refreshed);
+                if !waits_for_a_frame {
+                    self.draw_again_later(index);
+                }
             }
         }
     }

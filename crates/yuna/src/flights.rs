@@ -26,7 +26,7 @@
 //! A frame still not done after [`frame_bound`] is *overdue*: its refresh has failed, and the ones that
 //! follow arrange the windows, call their clients back and fail to draw, so that a GPU that hangs
 //! holds the picture alone. The GPU keeps what it may still use; once it is done, the output is
-//! drawn again.
+//! drawn again. One that fails otherwise has its output drawn again too (`recovery.rs`).
 //!
 //! What changes under a frame in flight:
 //!
@@ -41,7 +41,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use calloop::ping::Ping;
-use yuna_render::RenderError;
+use yuna_render::{RenderError, Renderer};
 use yuna_types::{FrameId, OutputId};
 
 use crate::Error;
@@ -150,7 +150,11 @@ struct Ended {
 pub(crate) struct FramesOut {
     /// What waits for them; none before [`State::watch_frames`].
     watch: Option<FrameWatch>,
+    /// Wakes the loop at each frame's end.
+    done: Option<Ping>,
     held: HeldFrames,
+    /// How long a frame may be drawn, in place of [`frame_bound`]: a test's.
+    bound: Option<Duration>,
     /// Those of outputs that went, each with the image it is drawn into.
     aside: Vec<(GivenFrame, Target)>,
 }
@@ -159,18 +163,53 @@ impl FramesOut {
     pub(crate) fn new() -> FramesOut {
         FramesOut {
             watch: None,
+            done: None,
             held: HeldFrames::Free,
+            bound: None,
             aside: Vec::new(),
         }
+    }
+
+    fn bound(&self, renderer: &Renderer) -> Duration {
+        self.bound.unwrap_or_else(|| frame_bound(renderer))
+    }
+
+    /// What waits for the frames of `renderer`; none before [`State::watch_frames`].
+    pub(crate) fn watch_of(&self, renderer: &Renderer) -> Result<Option<FrameWatch>, Error> {
+        let start =
+            |done: &Ping| FrameWatch::start(renderer.waiter(), self.bound(renderer), done.clone());
+        self.done.as_ref().map(start).transpose()
+    }
+
+    /// Has `watch` wait for the frames given from now on; none is out.
+    pub(crate) fn replace_watch(&mut self, watch: Option<FrameWatch>) {
+        self.watch = watch;
     }
 }
 
 impl State {
     /// Has frames waited for off the loop, which `done` wakes.
     pub(crate) fn watch_frames(&mut self, done: Ping) -> Result<(), Error> {
-        let bound = frame_bound(&self.renderer);
-        self.frames_out.watch = Some(FrameWatch::start(self.renderer.waiter(), bound, done)?);
+        self.frames_out.done = Some(done);
+        self.frames_out.watch = self.frames_out.watch_of(&self.renderer)?;
         Ok(())
+    }
+
+    /// Has a frame be overdue once it is drawn for longer than `bound`: a test's, before any is given.
+    pub(crate) fn bound_frames(&mut self, bound: Duration) -> Result<(), Error> {
+        self.frames_out.bound = Some(bound);
+        self.frames_out.watch = self.frames_out.watch_of(&self.renderer)?;
+        Ok(())
+    }
+
+    /// Ends every frame given to the GPU, which was lost with them: each fails.
+    pub(crate) fn end_lost_frames(&mut self) {
+        for (given, _image) in std::mem::take(&mut self.frames_out.aside) {
+            self.take_back(given);
+        }
+        for index in 0..self.outputs.len() {
+            self.end_flight(index);
+        }
     }
 
     /// Whether output `index` is to refresh only once its last frame has ended: the GPU draws it,
@@ -229,7 +268,7 @@ impl State {
         if watched.is_none() || self.clock.mode() == ClockMode::Manual {
             let renderer = &self.renderer;
             // Whether it was done in time is asked below, a wait that failed being no answer.
-            let _ = renderer.wait(&frame, frame_bound(renderer));
+            let _ = renderer.wait(&frame, self.frames_out.bound(renderer));
             if renderer.is_done(&frame) != Ok(false) {
                 self.end_flight(index);
                 return;
@@ -248,7 +287,7 @@ impl State {
     pub(crate) fn hold_frames(&mut self, held: HeldFrames) {
         self.frames_out.held = held;
         if held == HeldFrames::Free {
-            let bound = frame_bound(&self.renderer);
+            let bound = self.frames_out.bound(&self.renderer);
             let flights = self
                 .outputs
                 .iter()
@@ -276,7 +315,7 @@ impl State {
         }
         let watched = self.frames_are_watched();
         let renderer = &self.renderer;
-        let bound = frame_bound(renderer);
+        let bound = self.frames_out.bound(renderer);
         if !watched {
             // The task ended with frames in flight, which nothing will tell done.
             let flights = self.outputs.iter().filter_map(|o| o.flight.as_ref());
@@ -347,7 +386,7 @@ impl State {
     /// library's that reads its pixels.
     pub(crate) fn wait_for_flight(&mut self, index: usize) {
         if let Some(flight) = &self.outputs[index].flight {
-            let bound = frame_bound(&self.renderer);
+            let bound = self.frames_out.bound(&self.renderer);
             let _ = self.renderer.wait(&flight.given.frame, bound);
             self.end_frames_done();
         }
@@ -439,8 +478,11 @@ impl State {
                 self.frame_drawn(index, refreshed, damaged, &ended, retimed);
             }
             Err(error) => {
+                let causes = refreshed.causes.clone();
+                self.outputs[index].draw_causes.put_back(causes);
                 self.log_failed_drawing(index, &crate::scene::not_drawn(id, error));
                 self.fail_refresh(index, refreshed);
+                self.draw_again_later(index);
             }
         }
         self.arm_refresh_if_wanted(id, since);
@@ -529,6 +571,7 @@ impl State {
             presented_at_us = micros(presented.at),
             "frame drawn"
         );
+        self.need_not_draw_again(index, true);
         self.end_refresh(index, refreshed, Some(ended.at), presented);
     }
 
