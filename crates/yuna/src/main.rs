@@ -27,7 +27,7 @@
 //!   was presented at;
 //! - `counters` (`compositor.rs`), after each round that woke: frames drawn, frame callbacks,
 //!   configures, commits and wake-ups so far;
-//! - `capture copied` (`capture.rs`) and `capture encoded` (`mcp/captures.rs`), each with its
+//! - `capture copied` (`captures_out.rs`) and `capture encoded` (`mcp/captures.rs`), each with its
 //!   `took_us`.
 
 // The one `thread_local!` ADR-0151 allows, `fatal.rs`'s `STATE_THREAD`: the panic hook runs on

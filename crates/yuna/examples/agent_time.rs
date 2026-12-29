@@ -11,8 +11,9 @@
 //!    capture, and a window of captures of the whole output at the logical size, one after the
 //!    other. For each window, the frames drawn and those presented after the boundary they aimed
 //!    at, *missed* (ADR-0031), from Yuna's `frame drawn` lines; for the captures, each call's
-//!    time, and from Yuna's log, the copy of its pixels on the main thread (`capture copied`)
-//!    and the encoding of its PNG on a thread of its own (`capture encoded`).
+//!    time, and from Yuna's log, what the copy of its pixels takes of the main thread, which gives
+//!    it to the GPU (`capture copied`), and the encoding of its PNG on a thread of its own
+//!    (`capture encoded`).
 //! 3. A few captures at the physical size, which may pass the 5 MB an image's base64 may have.
 //!
 //! Build it and Yuna for release, then run it in the development shell, alone among

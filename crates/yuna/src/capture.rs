@@ -473,6 +473,7 @@ fn narrow_row(source: &[u8], columns: &[(usize, Vec<f32>)], out: &mut [f32]) {
 }
 
 /// Where a capture's pixels go once copied.
+#[derive(Debug)]
 pub(crate) enum Destination {
     /// An agent's capture, through MCP.
     Agent {
@@ -523,6 +524,7 @@ impl Memory {
 }
 
 /// A capture waiting for its memory, then for its output's refresh.
+#[derive(Debug)]
 pub(crate) struct PendingCapture {
     /// Its number, by which its memory comes.
     pub capture: u64,
@@ -876,7 +878,7 @@ impl State {
         {
             let last = shown.last_refresh;
             let capture = self.pending_captures.remove(at);
-            self.copy(index, vec![capture], last);
+            self.copy(index, &mut vec![capture], last);
         } else {
             self.schedule_refresh(output, crate::rest::DrawCause::Capture);
         }
@@ -903,25 +905,31 @@ impl State {
     /// frame `frame`, those that wait for new content only if it `drew`. A window's capture that
     /// waited for the arrangement takes its window's output now, or fails if the window is hidden.
     pub(crate) fn claim_captures(&mut self, id: OutputId, drew: bool, frame: FrameId) {
-        if self.pending_captures.is_empty() {
-            return;
-        }
-        for mut pending in std::mem::take(&mut self.pending_captures) {
-            if pending.is_queued() {
-                if pending.output.is_none() {
-                    match self.output_of_window(&pending) {
-                        Ok(output) => pending.output = Some(output),
-                        Err(why) => {
-                            self.fail_pending(pending, &why, Failure::ForNow);
-                            continue;
-                        }
+        let mut at = 0;
+        while at < self.pending_captures.len() {
+            let pending = &self.pending_captures[at];
+            if !pending.is_queued() {
+                at += 1;
+                continue;
+            }
+            let output = match pending.output {
+                Some(output) => Ok(output),
+                None => self.output_of_window(pending),
+            };
+            match output {
+                Ok(output) => {
+                    let pending = &mut self.pending_captures[at];
+                    pending.output = Some(output);
+                    if output == id && (drew || !pending.new_content) {
+                        pending.frame = Some(frame);
                     }
+                    at += 1;
                 }
-                if pending.output == Some(id) && (drew || !pending.new_content) {
-                    pending.frame = Some(frame);
+                Err(why) => {
+                    let pending = self.pending_captures.remove(at);
+                    self.fail_pending(pending, &why, Failure::ForNow);
                 }
             }
-            self.pending_captures.push(pending);
         }
     }
 
@@ -931,14 +939,14 @@ impl State {
         if self.pending_captures.is_empty() {
             return;
         }
-        let (due, waiting): (Vec<PendingCapture>, Vec<PendingCapture>) =
-            std::mem::take(&mut self.pending_captures)
-                .into_iter()
-                .partition(|pending| pending.frame == Some(frame));
-        self.pending_captures = waiting;
+        let is_due = |pending: &mut PendingCapture| pending.frame == Some(frame);
+        let mut due = std::mem::take(&mut self.captures_out.due);
+        due.extend(self.pending_captures.extract_if(.., is_due));
         if let Some(index) = self.output_index(id) {
-            self.copy(index, due, presented);
+            self.copy(index, &mut due, presented);
         }
+        due.clear();
+        self.captures_out.due = due;
     }
 
     /// Fails every capture that waits on output `id`, saying `why`.

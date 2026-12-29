@@ -46,6 +46,10 @@ pub(crate) struct CapturesOut {
     /// The next capture's or copy's number.
     next: u64,
     out: Vec<CopyOut>,
+    /// Empty but while captures are copied: their room is kept, so that a recorder has none made at
+    /// each frame.
+    pub(crate) due: Vec<PendingCapture>,
+    shared: Vec<SharedCopy>,
     /// The copies a test keeps from ending
     /// ([`Compositor::hold_captures`](crate::Compositor::hold_captures)).
     held: Option<Vec<GivenCopy>>,
@@ -59,6 +63,8 @@ impl CapturesOut {
             answered: None,
             next: 0,
             out: Vec::new(),
+            due: Vec::new(),
+            shared: Vec::new(),
             held: None,
         }
     }
@@ -227,6 +233,7 @@ fn damage_since(last: Option<&LastCopy>, size: (u32, u32), part: PixelRect) -> V
 }
 
 /// The clients' `wl_shm` frames that show one part of an output.
+#[derive(Debug)]
 struct SharedCopy {
     part: PixelRect,
     memory: Option<Readback>,
@@ -382,12 +389,12 @@ impl State {
     pub(crate) fn copy(
         &mut self,
         index: usize,
-        captures: Vec<PendingCapture>,
+        captures: &mut Vec<PendingCapture>,
         presented: RefreshAt,
     ) {
         let output = &self.outputs[index];
         if !output.target.holds_a_frame() {
-            for capture in captures {
+            for capture in captures.drain(..) {
                 let why = "its output has drawn no frame yet";
                 self.fail_pending(capture, why, Failure::ForNow);
             }
@@ -400,8 +407,8 @@ impl State {
             width,
             height,
         };
-        let mut shared: Vec<SharedCopy> = Vec::new();
-        for capture in captures {
+        let mut shared = std::mem::take(&mut self.captures_out.shared);
+        for capture in captures.drain(..) {
             let memory = capture.memory.held();
             match capture.destination {
                 Destination::Agent {
@@ -457,11 +464,12 @@ impl State {
                 Destination::Nobody(_) => self.take_back_memory(memory),
             }
         }
-        for copy in shared {
+        for copy in shared.drain(..) {
             let given = self.give_copy(index, copy.part, copy.memory);
             let to = (CopiedTo::Clients(copy.clients), copy.writes);
             self.copy_given(index, given, copy.part, to, presented);
         }
+        self.captures_out.shared = shared;
     }
 
     /// Gives the GPU a copy of `part` of output `index`'s last frame, into `memory` if it holds as
@@ -560,7 +568,7 @@ impl State {
             to,
             ..
         } = out.remove(at);
-        let (written, pixels) = match ended.ended {
+        let (writes, pixels) = match ended.ended {
             Ok(ended) => ended,
             Err(error) => return self.copy_failed(output, to, &error),
         };
@@ -586,13 +594,13 @@ impl State {
                 self.reuse_memory(pixels, keep);
                 for (index, client) in clients.into_iter().enumerate() {
                     // The GPU writes a dmabuf itself.
-                    let written = written.get(index).copied().unwrap_or(true);
+                    let written = writes.get(index).is_none_or(|write| write.made);
                     match client.waiting {
                         None => {}
                         Some(ClientEnd::Ext(frame)) if written => {
                             let copied = client.copied;
                             self.screencopy
-                                .finish(frame, &client.damage, copied, presented_at);
+                                .finish(frame, client.damage, copied, presented_at);
                         }
                         Some(ClientEnd::Wlr(frame)) if written => {
                             let copies = &mut self.wlr_copies;
@@ -655,6 +663,7 @@ fn share(
     let write = ShmWrite {
         buffer,
         abandoned: Arc::clone(&copy.abandoned),
+        made: false,
     };
     match shared.iter_mut().find(|shared| shared.part == part) {
         Some(shared) => {

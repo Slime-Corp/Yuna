@@ -96,12 +96,12 @@ impl ScreencopyState {
     pub(crate) fn finish(
         &mut self,
         frame: ClientFrame,
-        damage: &[PixelRect],
+        damage: Vec<PixelRect>,
         copied: LastCopy,
         presented_at: Duration,
     ) {
         let ClientFrame { frame, session } = frame;
-        let damage = damage.iter().copied().map(in_a_buffer).collect();
+        let damage = damage.into_iter().map(in_a_buffer).collect();
         frame.success(Transform::Normal, Some(damage), presented_at);
         let mut sessions = self.sessions.iter_mut();
         if let Some((_, _, last)) = sessions.find(|(kept, _, _)| **kept == session) {
@@ -235,23 +235,18 @@ pub(crate) fn copy_into_shm(
                 }
                 for (y, source) in source.chunks_exact(row).enumerate() {
                     let start = offset + (band * rows_at_once + y) * stride;
-                    for (x, &[blue, green, red, _]) in source.as_chunks::<4>().0.iter().enumerate()
-                    {
-                        // SAFETY: Smithay gives `memory` as the client's pool, `length` bytes
-                        // long, mapped while this closure runs, and turns a SIGBUS while it is
-                        // written into an error. The row, `row` bytes at `start`, lies within it,
-                        // checked above for the last one, and `x` is below `width`, so that the
-                        // pixel lies in the row. An array of bytes needs no alignment. No
-                        // reference into the pool is made, so a client writing it meanwhile
-                        // spoils only its own buffer.
-                        unsafe {
-                            memory.add(start + x * 4).cast::<[u8; 4]>().write([
-                                blue,
-                                green,
-                                red,
-                                u8::MAX,
-                            ]);
-                        }
+                    // SAFETY: Smithay gives `memory` as the client's pool, `length` bytes long,
+                    // mapped while this closure runs. The row, `row` bytes at `start`, lies within
+                    // it, checked above for the last one.
+                    let to = unsafe { memory.add(start) }.cast::<u32>();
+                    // Whole words, several of which the compiler writes at once.
+                    for (x, &pixel) in source.as_chunks::<4>().0.iter().enumerate() {
+                        let opaque = u32::from_le_bytes(pixel) | 0xff00_0000;
+                        // SAFETY: `x` is below `width`, so that the pixel lies in the row, and it is
+                        // written whatever its alignment. Smithay turns a SIGBUS while the pool is
+                        // written into an error. No reference into the pool is made, so a client
+                        // writing it meanwhile spoils only its own buffer.
+                        unsafe { to.add(x).write_unaligned(opaque.to_le()) };
                     }
                 }
                 true

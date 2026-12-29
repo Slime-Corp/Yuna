@@ -53,6 +53,8 @@ impl Abandoned {
 pub(crate) struct ShmWrite {
     pub buffer: WlBuffer,
     pub abandoned: Arc<Abandoned>,
+    /// Whether it was written whole.
+    pub made: bool,
 }
 
 /// A copy given to the GPU, to wait for and write.
@@ -100,9 +102,9 @@ pub(crate) enum Answer {
 #[derive(Debug)]
 pub(crate) struct EndedCopy {
     pub copy: u64,
-    /// Whether each of its writes was made whole, and its pixels, to read or give back, none of a
-    /// copy into a dmabuf; or why it failed.
-    pub ended: Result<(Vec<bool>, Option<Readback>), RenderError>,
+    /// Its writes, none of a copy into a dmabuf, each told whether it was made; and its pixels, to
+    /// read or give back, none of such a copy either; or why it failed.
+    pub ended: Result<(Vec<ShmWrite>, Option<Readback>), RenderError>,
 }
 
 /// What does the jobs, on whichever thread.
@@ -147,21 +149,20 @@ impl Worker {
             submission,
             into,
             size,
-            writes,
+            mut writes,
         } = given;
         let ended = self.wait(submission).and_then(|()| match into {
             CopiedInto::Memory(memory) => {
                 let pixels = memory.pixels()?;
-                let written = writes
-                    .iter()
-                    .map(|write| copy_into_shm(&write.buffer, pixels, size, &write.abandoned))
-                    .collect();
-                Ok((written, Some(memory)))
+                for write in &mut writes {
+                    write.made = copy_into_shm(&write.buffer, pixels, size, &write.abandoned);
+                }
+                Ok((writes, Some(memory)))
             }
             CopiedInto::Dmabuf(target) => {
                 // Its client's again.
                 drop(target);
-                Ok((Vec::new(), None))
+                Ok((writes, None))
             }
         });
         EndedCopy { copy, ended }
