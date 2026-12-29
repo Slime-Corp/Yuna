@@ -24,7 +24,7 @@ fn floating_windows_open_centred_over_the_tiles_and_do_not_scroll() {
         vec![1, 2],
         "floating windows are drawn over the tiled ones"
     );
-    assert!(!m.placement(2).tiled);
+    assert!(!m.placement(2).is_tiled());
     // Tiled windows opening and scrolling move the strip, not the floating window.
     m.ok(|l| l.switch_focus_floating(OWNER));
     m.open(3);
@@ -44,7 +44,7 @@ fn a_window_floats_and_tiles_back_and_floats_again_where_it_was() {
     assert_eq!(m.focused(), Some(2));
     m.ok(|l| l.set_floating_rect(w(2), rect(10.0, 20.0, 300.0, 200.0)));
     m.ok(|l| l.set_floating(w(2), false));
-    assert!(m.placement(2).tiled);
+    assert!(m.placement(2).is_tiled());
     assert_eq!(m.focused(), Some(2));
     m.ok(|l| l.set_floating(w(2), true));
     assert_rect(m.rect(2), rect(10.0, 20.0, 300.0, 200.0));
@@ -189,7 +189,7 @@ fn a_rule_size_on_a_tiled_window_does_not_pin_it_when_it_floats() {
         ..yuna_layout::OpenOptions::default()
     };
     m.open_with(OWNER, 1, sized);
-    assert!(m.placement(1).tiled);
+    assert!(m.placement(1).is_tiled());
     m.ok(|l| l.set_floating(w(1), true));
     m.ok(|l| l.commit_size(w(1), Size { w: 300.0, h: 200.0 }));
     assert_eq!(m.rect(1).w, 300.0);
@@ -416,7 +416,7 @@ fn tiling_a_window_before_it_answers_ends_the_ask() {
     let asked = Size { w: 640.0, h: 480.0 };
     m.ok(|l| l.set_floating_size(w(1), asked));
     m.ok(|l| l.set_floating(w(1), false));
-    assert!(m.placement(1).tiled);
+    assert!(m.placement(1).is_tiled());
     assert_ne!(m.placement(1).configure, asked);
     m.ok(|l| l.set_floating(w(1), true));
     assert!(m.info(1).floating);

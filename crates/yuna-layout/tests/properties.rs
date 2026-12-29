@@ -493,8 +493,8 @@ fn check_layer(p: &Placed, scrolling: bool) -> Result<(), String> {
         Layer::Tiles
     };
     let layer_fits = match p.layer {
-        Layer::Strip | Layer::Tiles => p.tiled && p.layer == tiled_layer,
-        Layer::Floating | Layer::Pinned => !p.tiled,
+        Layer::Strip | Layer::Tiles => p.is_tiled() && p.layer == tiled_layer,
+        Layer::Floating | Layer::Pinned => !p.is_tiled(),
     };
     if !layer_fits || p.column.is_some() != (p.layer == Layer::Strip) {
         return Err(format!(

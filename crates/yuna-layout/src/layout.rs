@@ -2042,7 +2042,6 @@ impl Layout {
             window: a.window,
             rect: a.rect,
             configure: a.configure,
-            tiled: matches!(a.layer, Layer::Strip | Layer::Tiles),
             fullscreen: a.fullscreen
                 || self
                     .windows
@@ -2518,13 +2517,13 @@ impl Layout {
         for (workspace, placed) in layers {
             let dwindle = workspace.tiling_kind() == Tiling::Dwindle;
             for p in &placed {
-                if !p.rect.has_area() && !(dwindle && p.tiled) {
+                if !p.rect.has_area() && !(dwindle && p.is_tiled()) {
                     return Err(format!("{:?} is drawn empty at {:?}", p.window, p.rect));
                 }
             }
             let tiled: Vec<&&Placed> = placed
                 .iter()
-                .filter(|p| p.tiled && !workspace.is_maximized(p.window))
+                .filter(|p| p.is_tiled() && !workspace.is_maximized(p.window))
                 .collect();
             for p in &tiled {
                 if workspace.is_fullscreen(p.window) {
@@ -2550,7 +2549,8 @@ impl Layout {
 /// Checks the size a window is asked: finite and whole on each axis, at least 1, or 0 for a
 /// floating window that chooses that axis itself.
 fn check_configure(p: &Placed) -> Result<(), String> {
-    let axis = |v: f64| v.is_finite() && v == v.round() && (v >= 1.0 || (!p.tiled && v == 0.0));
+    let axis =
+        |v: f64| v.is_finite() && v == v.round() && (v >= 1.0 || (!p.is_tiled() && v == 0.0));
     if !(axis(p.configure.w) && axis(p.configure.h)) {
         return Err(format!("{:?} is asked {:?}", p.window, p.configure));
     }

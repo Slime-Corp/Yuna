@@ -78,7 +78,7 @@ fn tiling_the_focused_floating_window_keeps_the_focus_on_it() {
     assert_eq!(m.focused(), Some(2));
     m.ok(|l| l.set_floating(w(2), false));
     assert_eq!(m.focused(), Some(2));
-    assert!(m.placement(2).tiled);
+    assert!(m.placement(2).is_tiled());
 }
 
 /// Full width and fullscreen of a tiled window that is not the focused one leave the focus where
@@ -154,7 +154,7 @@ fn a_window_opened_fullscreen_and_tiled_stays_tiled_on_leaving_fullscreen() {
     assert!(m.info(1).fullscreen);
     m.ok(|l| l.set_fullscreen(w(1), false));
     assert!(!m.info(1).floating);
-    assert!(m.placement(1).tiled);
+    assert!(m.placement(1).is_tiled());
     assert_rect(m.rect(1), rect(16.0, 16.0, 936.0, 1048.0));
 }
 

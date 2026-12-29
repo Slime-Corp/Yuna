@@ -57,7 +57,7 @@ fn a_workspace_not_shown_is_arranged_as_its_output_showed_it() {
         assert_eq!(seen.window, was.window);
         assert_eq!(seen.rect, was.rect);
         assert_eq!(seen.configure, was.configure);
-        assert_eq!(seen.tiled, was.tiled);
+        assert_eq!(seen.is_tiled(), was.is_tiled());
         assert!(!seen.activated, "the seat's focus is on window 4");
     }
     for p in &peeked {

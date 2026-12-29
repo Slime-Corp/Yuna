@@ -214,7 +214,7 @@ fn a_window_moved_to_an_output_lands_on_the_workspace_it_shows() {
     m.ok(|l| l.move_to_output(OWNER, SIDE));
     assert_eq!(m.info(2).output, Some(SIDE));
     assert_eq!(m.placement(2).workspace, side_workspace);
-    assert!(m.placement(2).tiled);
+    assert!(m.placement(2).is_tiled());
     assert_eq!(m.layout.active_output(OWNER), Some(SIDE));
     assert_eq!(m.focused(), Some(2));
     assert_eq!((m.shown(MAIN), m.shown(SIDE)), (vec![1], vec![2]));

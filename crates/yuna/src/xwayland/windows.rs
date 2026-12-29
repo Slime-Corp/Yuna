@@ -1608,7 +1608,7 @@ impl State {
                     .and_then(Toplevel::x11);
                 if let Some(x11) = x11 {
                     let (tiled, over) = shown.entry(x11.server).or_default();
-                    if placed.tiled && !placed.fullscreen {
+                    if placed.is_tiled() && !placed.fullscreen {
                         tiled.push(x11.window);
                     } else {
                         over.push(x11.window);

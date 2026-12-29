@@ -23,6 +23,22 @@ pub(crate) struct Area<'a> {
     windows: &'a Windows,
 }
 
+/// `output`, on its pixel grid, shrunk by `insets`, down to one physical pixel on each axis.
+fn working_area(output: Rect, insets: OutputInsets, scale: Scale) -> Rect {
+    let pixel = 1.0 / scale.get();
+    let left = scale.snap(insets.left.max(0.0));
+    let top = scale.snap(insets.top.max(0.0));
+    let right = scale.snap(insets.right.max(0.0));
+    let bottom = scale.snap(insets.bottom.max(0.0));
+    let x = scale.snap((output.x + left).min(output.right() - pixel));
+    let y = scale.snap((output.y + top).min(output.bottom() - pixel));
+    let max_w = scale.snap((output.right() - x).max(pixel));
+    let max_h = scale.snap((output.bottom() - y).max(pixel));
+    let w = scale.snap((output.w - left - right).clamp(pixel, max_w));
+    let h = scale.snap((output.h - top - bottom).clamp(pixel, max_h));
+    Rect::new(x, y, w, h)
+}
+
 impl<'a> Area<'a> {
     /// The area of an output covering `output`, in logical coordinates, shrunk by `insets`, at
     /// `scale`, with `gap` between windows, reading sizes from `windows`. Negative gaps and
@@ -36,18 +52,12 @@ impl<'a> Area<'a> {
         windows: &'a Windows,
     ) -> Area<'a> {
         let output = scale.snap_rect(output);
-        let pixel = 1.0 / scale.get();
-        let left = scale.snap(insets.left.max(0.0));
-        let top = scale.snap(insets.top.max(0.0));
-        let right = scale.snap(insets.right.max(0.0));
-        let bottom = scale.snap(insets.bottom.max(0.0));
-        let x = scale.snap((output.x + left).min(output.right() - pixel));
-        let y = scale.snap((output.y + top).min(output.bottom() - pixel));
-        let max_w = scale.snap((output.right() - x).max(pixel));
-        let max_h = scale.snap((output.bottom() - y).max(pixel));
-        let w = scale.snap((output.w - left - right).clamp(pixel, max_w));
-        let h = scale.snap((output.h - top - bottom).clamp(pixel, max_h));
-        let working = Rect::new(x, y, w, h);
+        // Every operation reads its areas: without a panel, the usual case, it costs no more.
+        let working = if insets == OutputInsets::default() {
+            output
+        } else {
+            working_area(output, insets, scale)
+        };
         Area {
             output,
             working,

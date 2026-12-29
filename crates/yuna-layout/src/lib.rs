@@ -247,8 +247,6 @@ pub struct Placed {
     /// fixed by its minimum and maximum, but the size the compositor asked it once until its next
     /// commit ([`Layout::set_floating_size`]).
     pub configure: Size,
-    /// Whether it is tiled; floating otherwise.
-    pub tiled: bool,
     /// Whether its client is told it is fullscreen: it is, or it is fake fullscreen.
     pub fullscreen: bool,
     /// Whether it is really fullscreen: its tile is as large as the output, the window centred on
@@ -266,6 +264,13 @@ pub struct Placed {
     pub layer: Layer,
     /// Its column: some exactly for [`Layer::Strip`].
     pub column: Option<ColumnId>,
+}
+
+impl Placed {
+    /// Whether it is tiled; floating otherwise.
+    pub fn is_tiled(&self) -> bool {
+        matches!(self.layer, Layer::Strip | Layer::Tiles)
+    }
 }
 
 /// Where a window is, without its state, as [`Layout::window_place`] gives it.

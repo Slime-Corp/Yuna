@@ -122,7 +122,7 @@ fn a_floating_window_comes_back_at_its_rectangle_and_a_pinned_one_pinned() {
     assert_eq!(m.focused(), Some(2));
     assert_rect(m.rect(2), drawn);
     assert!(m.info(2).pinned);
-    assert!(!m.placement(2).tiled);
+    assert!(!m.placement(2).is_tiled());
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn a_window_comes_back_into_the_tiling_its_workspace_has_now() {
     m.ok(|l| l.minimise(w(1)));
     m.ok(|l| l.set_tiling(OWNER, Tiling::Dwindle));
     m.ok(|l| l.focus_window(w(1)));
-    assert!(m.placement(1).tiled);
+    assert!(m.placement(1).is_tiled());
     m.ok(|l| l.minimise(w(1)));
     m.ok(|l| l.set_tiling(OWNER, Tiling::Scrolling));
     m.ok(|l| l.focus_window(w(1)));
