@@ -35,7 +35,35 @@ nix run github:HoneySlatt/Yuna#compose -- --device 0 --size 3840x2160 > gpu-comp
 Bring back both files, and what the terminal says if a command fails. The steps for the desktop are
 added here at Stage 2b.
 
-## 3. The tours
+## 3. The GPU hung by another program
+
+What Yuna keeps when a program hangs the GPU, on the desktop with the AMD card. Tests lose Yuna's own device on
+demand; only a real hang tells what the kernel's recovery takes from the programs that did nothing: a pause, or their
+device too. That decides at Stage 2c whether an interface that hangs in a device of its own spares Yuna's.
+
+**It may end the whole session, and in the worst case ask for a restart.** Save everything and close every program first,
+then log in on a text console (Ctrl+Alt+F3). About two minutes, once built. In Yuna's folder:
+
+```sh
+nix develop
+cargo build --release --bin yuna && cargo build --release -p yuna-render --example hang
+export VK_DRIVER_FILES=$YUNA_VULKAN_DRIVERS
+target/release/examples/hang /dev/dri/renderD128                    # a rehearsal: it must say "its shader ended"
+
+target/release/yuna --headless --agent-seat --gpu > hang-yuna.log 2>&1 &
+sleep 2; export YUNA_SOCKET=$(sed -n 's/^YUNA_SOCKET=//p' hang-yuna.log)
+target/release/yuna msg call capture --to hang-before.png
+
+target/release/examples/hang /dev/dri/renderD128 --hang > hang.txt 2>&1      # for real: 10 to 40 s
+target/release/yuna msg call capture --to hang-after.png                     # if it says "capture again", again
+target/release/yuna msg call capture --to hang-after.png
+kill %1; journalctl -k -b --since -3min > hang-kernel.txt
+```
+
+Bring back `hang.txt`, `hang-yuna.log` and `hang-kernel.txt`, and say whether the two pictures are alike and what became of the
+desktop on its own console. `renderD128` is the card on that machine; `ls -l /dev/dri/by-path` tells it.
+
+## 4. The tours
 
 At Stage 2's exit, with Yuna among the rivals: one command that runs every rival on the real
 display in turn ([ADR-0075](adr/0075-the-rivals-measured-headless-now-on-a-real-display-at-stage-2s-exit.md)).
