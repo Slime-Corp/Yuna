@@ -29,6 +29,7 @@ The shell gives:
   package sets the same;
 - `YUNA_UNSHARE`, the absolute path of util-linux's `unshare`, which the Opium test uses to put
   Opium in a network namespace, never the host's;
+- `YUNA_LIBWAYLAND`, the folder of nixpkgs' libwayland, which judges Yuna's own messages in `references/wayland`;
 - `YUNA_DEV_SHELL`, which `scripts/check.sh` requires;
 - what Yuna draws with, loaded at run time: `LD_LIBRARY_PATH` names Vulkan's loader, and
   `VK_DRIVER_FILES` the shell's own lavapipe alone, so that Yuna and its tests draw on the processor,
@@ -99,6 +100,8 @@ nix develop -c cargo build -p yuna-process  # yuna-init, which `yuna mcp`'s prog
 nix develop -c cargo test --workspace     # the tests alone
 nix develop -c cargo test --locked -p yuna --test headless <name>   # the stories whose name holds <name>
 nix develop -c scripts/check.sh only wlcs   # WLCS's tests expected to pass, the module built first
+nix develop -c scripts/check.sh only references   # Yuna's own Wayland messages beside libwayland's
+nix develop .#parity -c references/wayland/cost.sh   # what one message costs on each, in instructions
 nix develop .#fuzz -c scripts/fuzz.sh     # the fuzz targets, a minute each, on a nightly toolchain
 nix develop -c cargo fmt --all            # formats, as the check's `format` step wants
 nix develop -c cargo run --release -p yuna-layout --example timing   # the layout's timings
@@ -366,24 +369,26 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
 2. `format`, `cargo fmt --check`;
 3. `lints`, clippy over every target, warnings as errors, twice: the second time with the
    parity script's canaries (`--features yuna/parity-canary,…`), code no other build compiles; then over the fuzz
-   target `input`, built from the tests' files;
+   targets `input` and `wire`, built from the tests' files, and over `references/wayland`;
 4. `map`, `scripts/crate-map.py`: the crate map, `crates/map.toml`, against the code
    ([ADR-0151](docs/adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md));
 5. `first-tests` and `other-tests`, the build and the tests, in two halves for CI to run on two machines: the
    tests whose path holds a word of `FIRST_TESTS`, in the script, then all the others;
-6. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
+6. `references`, what Yuna writes itself beside the library that judges it: `references/wayland`, a project of its own,
+   gives Yuna's messages and libwayland the same bytes ([the rule](docs/rules/independence.md));
+7. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
    module built here ([ADR-0149](docs/adr/0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md));
-7. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
-8. `dependencies`, `cargo deny`: licences compatible with GPL-3.0-or-later; every RustSec advisory
+8. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
+9. `dependencies`, `cargo deny`: licences compatible with GPL-3.0-or-later; every RustSec advisory
    and every yanked crate, on any dependency, direct or not; the sources of the dependencies. It
    reads the advisory database from the network;
-9. `links`, between the tracked Markdown files, offline, anchors included;
-10. `lengths`, of `AGENTS.md` (120 lines, 1,500 words) and `docs/PLAN.md` (1,500 words), read at every
+10. `links`, between the tracked Markdown files, offline, anchors included;
+11. `lengths`, of `AGENTS.md` (120 lines, 1,500 words) and `docs/PLAN.md` (1,500 words), read at every
     session;
-11. `indexes`: the ADRs those of their index and no more, the changelog's fragments' form, and the
+12. `indexes`: the ADRs those of their index and no more, the changelog's fragments' form, and the
     pages of rules': a page names only files and names that exist (`scripts/rules.py`, which also
     lists the pages that concern the files given to it);
-12. `script-tests`: the tests of those scripts and of the crate map's, and of the workflows: every step
+13. `script-tests`: the tests of those scripts and of the crate map's, and of the workflows: every step
     and every parity scenario is in a job of CI, the tests' two halves leave none out, and the path
     filters of SlimeEngine's and Opium's jobs.
 
@@ -396,7 +401,7 @@ It is for the work under way, never enough for a push to `main` ([the rule](docs
 commit, breaks the clone one way at a time (a wrong `rust-version`, code not formatted, a
 warning, one in the canaries' code, an `unsafe` block without its comment, a wrong edge or owner
 in the crate map, `unsafe` or a `static` it does not list, a `thread_local!`, a thread started
-outside `tasks::spawn`, a failing test, a
+outside `tasks::spawn`, a failing test, a faulty message answered otherwise than by libwayland, a
 contract or a protocol changed without its file, a broken link, a licence refused, `AGENTS.md` too
 long, an ADR added, a fragment misnamed, SlimeEngine's or Opium's job leaving out the
 drawing path, a step or a parity scenario that no job of CI runs), and expects the step that guards against it to fail, for that reason; then does the same with the fast
@@ -406,9 +411,9 @@ changing `check.sh` or a check, and before a release; it takes about as long as 
 building in `target/test-check`.
 
 Every cargo command of the check passes `--locked`: `Cargo.lock` changes only on purpose.
-`fuzz/Cargo.lock` follows it: once Yuna's dependencies change,
+`fuzz/Cargo.lock` and `references/wayland/Cargo.lock` follow it: once Yuna's dependencies change,
 `cp Cargo.lock fuzz/ && cargo metadata --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null`
-updates it.
+updates the first, and the same with `references/wayland` the second.
 
 A new crate goes in `crates/` and its `Cargo.toml` holds the two lines `[lints]` and `workspace = true`, so
 that the workspace's lints (the `// SAFETY:` comment, documentation) reach it; the check refuses it

@@ -1,0 +1,35 @@
+# libwayland, in C, beside Yuna's own wire (crates/yuna-wayland): the tests send both the same bytes
+# and compare what each reads, answers and ends (docs/rules/independence.md). wayland-rs, which the
+# wire is to replace, is here to be measured beside them, never to judge.
+#
+#   nix develop -c scripts/check.sh only references
+#
+# A project of its own, outside Yuna's workspace, as fuzz/ is, with its own Cargo.lock: neither a
+# program of Yuna's nor its lock holds these references. Its Cargo.lock holds Yuna's versions of the
+# rest, and `scripts/check.sh only rules` says when it no longer does.
+[package]
+name = "yuna-wayland-reference"
+description = "libwayland and wayland-rs beside Yuna's own Wayland wire"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+yuna-wayland = { path = "../../crates/yuna-wayland" }
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+# The raw client of the wire's own tests, which these share.
+rustix = { version = "1.1.6", features = ["use-libc-auxv", "net"] }
+# Measured alone, by `examples/cost`.
+wayland-server = { version = "0.31.14", features = ["libwayland_1_23"] }
+
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+
+[workspace]

@@ -119,6 +119,10 @@
         # sources: the patch leaves them alone. Its runner is in the `wlcs` shell.
         YUNA_WLCS_INCLUDE = "${wlcs.src}/include";
 
+        # libwayland, in C, whose answers judge Yuna's own wire (references/wayland,
+        # docs/rules/independence.md): that project alone links it.
+        YUNA_LIBWAYLAND = "${pkgs.lib.getLib pkgs.wayland}/lib";
+
         # What the applications' tests give each application, so that it draws the same on every
         # machine, on the CPU (crates/yuna/tests/applications.rs, ADR-0025). Its PATH, of the
         # store alone: a terminal, GTK 4's and GTK 3's demos (in GTK's development outputs), Qt's

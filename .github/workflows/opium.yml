@@ -28,6 +28,7 @@ on:
       - ".github/workflows/wlcs-record.yml"
       - "crates/yuna-wlcs/**"
       - "fuzz/**"
+      - "references/**"
       - ".github/workflows/slimeengine.yml"
       - "crates/yuna/examples/**"
       - "crates/yuna/tests/headless/**"

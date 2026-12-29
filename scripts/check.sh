@@ -50,15 +50,22 @@ check_rules() {
         echo "$named"
         return 1
     fi
-    # The fuzz targets, a project of their own (fuzz/Cargo.toml), read Yuna with the versions it
-    # ships, and bring what the owner accepted alone.
-    local other
-    other=$(LC_ALL=C comm -13 <(locked_versions Cargo.lock) <(locked_versions fuzz/Cargo.lock) |
-        grep -Ev '^(arbitrary|jobserver|libfuzzer-sys|yuna-fuzz) ' || true)
+    # The projects apart read Yuna's code with the versions it ships: the fuzz targets, which bring
+    # what the owner accepted alone, and the references that judge what Yuna writes itself.
+    follows_the_lock fuzz '^(arbitrary|jobserver|libfuzzer-sys|yuna-fuzz) '
+    follows_the_lock references/wayland '^yuna-wayland-reference '
+}
+
+# `follows_the_lock <project> <its own packages>`: the project's Cargo.lock holds nothing else that
+# Yuna's does not.
+follows_the_lock() {
+    local project=$1 its_own=$2 other
+    other=$(LC_ALL=C comm -13 <(locked_versions Cargo.lock) <(locked_versions "$project/Cargo.lock") |
+        grep -Ev "$its_own" || true)
     if [ -n "$other" ]; then
-        echo "fuzz/Cargo.lock holds what Cargo.lock does not:"
+        echo "$project/Cargo.lock holds what Cargo.lock does not:"
         echo "$other"
-        echo "take Yuna's versions: cp Cargo.lock fuzz/ && cargo metadata --manifest-path fuzz/Cargo.toml"
+        echo "take Yuna's versions: cp Cargo.lock $project/ && cargo metadata --manifest-path $project/Cargo.toml"
         return 1
     fi
 }
@@ -73,6 +80,7 @@ check_format() {
     step "Formatting"
     cargo fmt --all --check
     cargo fmt --manifest-path fuzz/Cargo.toml --check
+    cargo fmt --manifest-path references/wayland/Cargo.toml --check
 }
 
 lint_workspace() {
@@ -87,11 +95,13 @@ check_lints() {
     cargo clippy --workspace --all-targets --locked \
         --features yuna/parity-canary,yuna-layout/parity-canary,yuna-motion/parity-canary \
         -- -D warnings
-    # The fuzz target built from the tests' files: only its weekly run would tell that a change to
-    # them broke it. The others read modules of `yuna` that `--cfg fuzzing` alone compiles, a flag
+    # The fuzz targets built from the tests' files: only their weekly run would tell that a change to
+    # them broke one. The others read modules of `yuna` that `--cfg fuzzing` alone compiles, a flag
     # that would build every dependency again.
     cargo clippy --manifest-path fuzz/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
-        --bin input --locked -- -D warnings
+        --bin input --bin wire --locked -- -D warnings
+    cargo clippy --manifest-path references/wayland/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
+        --all-targets --locked -- -D warnings
 }
 
 # The crate map (ADR-0151): scripts/crate-map.py compares crates/map.toml with the code. It guards
@@ -131,6 +141,14 @@ test_units() {
     cargo test --workspace --lib --bins --locked
 }
 
+# What Yuna writes itself beside the library that judges it (docs/rules/independence.md): both are
+# given the same bytes, and must read, answer and end the same. A project of its own, so that no
+# lock nor program of Yuna's holds the library.
+check_references() {
+    step "Yuna's own parts beside their references: Wayland's wire and libwayland"
+    cargo test --manifest-path references/wayland/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" --locked
+}
+
 # WLCS's tests that crates/yuna-wlcs/expected.txt expects to pass, against the module built here
 # (ADR-0149): one that no longer passes, or a crash, a hang or a fault of the module in any of
 # them, stops the check. CI's `wlcs` job runs this step, then every test, a new pass included
@@ -159,6 +177,7 @@ check_dependencies() {
     step "Dependencies: licences compatible with GPL-3.0-or-later, advisories, sources (deny.toml)"
     cargo deny --locked check
     cargo deny --locked --manifest-path fuzz/Cargo.toml --config deny.toml check
+    cargo deny --locked --manifest-path references/wayland/Cargo.toml --config deny.toml check
 }
 
 check_links() {
@@ -228,12 +247,12 @@ fast_checks() {
     done
     step "The fast checks passed, which is not the whole check"
     echo "Not run: ${not_run[*]}."
-    echo "Run in part: lints, without the canaries' code nor the fuzz target; first-tests and other-tests, the unit tests alone."
+    echo "Run in part: lints, without the canaries' code, the fuzz targets nor the references; first-tests and other-tests, the unit tests alone."
     echo "Before a push to main, and to say that the work is done: scripts/check.sh"
 }
 
 DOCUMENT_STEPS=(links lengths indexes script-tests)
-CODE_STEPS=(rules format lints map first-tests other-tests wlcs rustdoc dependencies)
+CODE_STEPS=(rules format lints map first-tests other-tests references wlcs rustdoc dependencies)
 # Those of the code's steps that `--fast` runs whole.
 FAST_CODE_STEPS=(rules format)
 
@@ -245,6 +264,7 @@ run_step() {
     map) check_map ;;
     first-tests) check_first_tests ;;
     other-tests) check_other_tests ;;
+    references) check_references ;;
     wlcs) check_wlcs ;;
     rustdoc) check_rustdoc ;;
     dependencies) check_dependencies ;;

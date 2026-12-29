@@ -33,6 +33,7 @@ on:
       - ".github/workflows/wlcs-record.yml"
       - "crates/yuna-wlcs/**"
       - "fuzz/**"
+      - "references/**"
       - "crates/yuna/examples/**"
       - "crates/yuna/tests/headless/**"
       - "crates/yuna/tests/fixtures/**"
