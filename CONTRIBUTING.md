@@ -369,7 +369,8 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
    target `input`, built from the tests' files;
 4. `map`, `scripts/crate-map.py`: the crate map, `crates/map.toml`, against the code
    ([ADR-0151](docs/adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md));
-5. `tests`, the build and the tests;
+5. `first-tests` and `other-tests`, the build and the tests, in two halves for CI to run on two machines: the
+   tests whose path holds a word of `FIRST_TESTS`, in the script, then all the others;
 6. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
    module built here ([ADR-0149](docs/adr/0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md));
 7. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
@@ -382,8 +383,9 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
 11. `indexes`: the ADRs those of their index and no more, the changelog's fragments' form, and the
     pages of rules': a page names only files and names that exist (`scripts/rules.py`, which also
     lists the pages that concern the files given to it);
-12. `script-tests`: the tests of those scripts and of the crate map's, and of the path filters of
-    SlimeEngine's and Opium's jobs.
+12. `script-tests`: the tests of those scripts and of the crate map's, and of the workflows: every step
+    and every parity scenario is in a job of CI, the tests' two halves leave none out, and the path
+    filters of SlimeEngine's and Opium's jobs.
 
 `scripts/check.sh --fast` runs the documents' steps, `rules` and `format`, then clippy over the workspace alone and the
 crates' unit tests (`cargo test --lib --bins`), without the tests of `crates/*/tests`. It ends by naming what it left out.
@@ -397,8 +399,9 @@ in the crate map, `unsafe` or a `static` it does not list, a `thread_local!`, a 
 outside `tasks::spawn`, a failing test, a
 contract or a protocol changed without its file, a broken link, a licence refused, `AGENTS.md` too
 long, an ADR added, a fragment misnamed, SlimeEngine's or Opium's job leaving out the
-drawing path), and expects the step that guards against it to fail, for that reason; then does the same with the fast
-checks, and that they name what they leave out. Run it after
+drawing path, a step or a parity scenario that no job of CI runs), and expects the step that guards against it to fail, for that reason; then does the same with the fast
+checks, and that they name what they leave out; and compares the tests that the two halves list with
+the whole list. Run it after
 changing `check.sh` or a check, and before a release; it takes about as long as `check.sh` twice,
 building in `target/test-check`.
 
@@ -431,9 +434,10 @@ commits not pushed yet, `HEAD` for a tree's uncommitted changes. It tells the sc
 of the baseline are the head's own (below). It is needed against the pinned baseline, whose own
 file cannot hold the move to itself; against a base `--base` names, without it no move is the
 head's own. `--scenario` picks scenarios (`idle`, `partial`, `full`, `motion`,
-`scaled`, `many`, `input`, `captured`, and `operations` for the counted programs: the layout's and motion's
-operations and the scene's latch), `--repeat <n>`
-measures each figure `n` times on each side, `--jobs` runs that many at once (by default the
+`scaled`, `many`, `input`, `captured`, and the counted programs: `operations`, the layout's,
+`motion_operations`, and `latch`, the scene's), `--repeat <n>` measures each figure `n` times on each
+side; only the programs that the scenarios picked use are built, both sides at once. `--jobs` runs that
+many at once (by default the
 processors, 4 at most), `--seed` replays an order. It writes `target/parity/parity-<time>.json`
 and its report, `.md`, beside it (`--out` for another file). Its work folder holds the trees,
 their builds and each run's logs: by default `target/parity/work-<pid>-<time>`, removed at the
@@ -497,7 +501,8 @@ the move. Run it again by hand, with `--before` the commit before the move, and 
 top of a red or cancelled move check. No later push can correct a move; if the check fails by
 hand too, the owner decides how to repair it.
 
-When CI's `parity` job fails, it prints the report and, from the DHAT files its work folder kept,
+CI spreads the scenarios over several machines, each with its own base and head; the `--scenario` in a
+failed job's log runs the same here. When CI's `parity` job fails, it prints the report and, from the DHAT files its work folder kept,
 where the head allocates more a frame than the base, site by site
 ([`scripts/parity-alloc-sites.py`](scripts/parity-alloc-sites.py)); the same reads a local work
 folder kept with `--keep`.
@@ -619,10 +624,11 @@ parity baseline does.
 ## Continuous integration
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `scripts/check.sh` in the same shell, on
-each push to `main`, each pull request, and every Monday, in two jobs: `wlcs` runs the
-step `wlcs`, then every test of [WLCS](#wlcs), and `check` every other step, which leaves it room under its 20 minutes; beside them, the `package` job builds Yuna's
+each push to `main`, each pull request, and every Monday, its steps in four jobs: `tests` runs
+`first-tests` on one machine and `other-tests` on another, `wlcs` the step `wlcs`, then every test of
+[WLCS](#wlcs), and `check` every other step; beside them, the `package` job builds Yuna's
 package, and the `parity` job runs [the parity script](#the-parity-script), HEAD against the pinned
-baseline, with the whole history checked out.
+baseline, with the whole history checked out, its scenarios spread over several machines.
 [`.github/workflows/wlcs-record.yml`](.github/workflows/wlcs-record.yml) records WLCS's outcomes
 on GitHub's runner, on demand and on a pull request that changes the module. A change of Markdown files alone skips them:
 [`.github/workflows/docs.yml`](.github/workflows/docs.yml) runs `scripts/check.sh docs`: their

@@ -8,7 +8,7 @@ scripts/rules.py <path>...   # the pages that concern these files: read them bef
 scripts/rules.py             # checks the pages; scripts/check.sh runs it
 ```
 
-The pages so far: [the checks and CI](checks.md), [the agents' tools](agents-tools.md), [what Yuna writes
+The pages so far: [the checks](checks.md), [CI](ci.md), [the agents' tools](agents-tools.md), [what Yuna writes
 itself](independence.md), [captures](captures.md), [frames that fail and the GPU's
 loss](frames-that-fail.md). For any other topic, the [older
 records of decisions](../adr/README.md#topics-without-a-page), the ADRs, still rule: that table names them. The

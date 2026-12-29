@@ -1,8 +1,9 @@
 # Runs scripts/check.sh, every automated check of the definition of done (AGENTS.md), in the same
-# Nix development shell that agents and the owner use (ADR-0036), its steps in two jobs, one of
-# which runs WLCS's whole suite too; beside them, the parity script; and builds Yuna's Nix package,
-# a contract the owner's other projects use (ADR-0058, ADR-0089). Actions are pinned to commit SHAs,
-# their release in a comment.
+# Nix development shell that agents and the owner use (ADR-0036), its steps over four machines, one of
+# which runs WLCS's whole suite too; beside them, the parity script in five; and builds Yuna's Nix
+# package, a contract the owner's other projects use (ADR-0058, ADR-0089). scripts/test_workflows.py
+# checks that every step and every scenario is in a job. Actions are pinned to commit SHAs, their
+# release in a comment.
 name: CI
 
 on:
@@ -27,12 +28,32 @@ permissions:
   contents: read
 
 jobs:
+  # Every step but those with a job of their own below: a new step runs here.
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # No later step pushes: the token need not stay in the checkout's configuration.
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      # Without the flag, an incomplete flake.lock would be completed with an unpinned revision.
+      - run: nix develop --no-update-lock-file --command scripts/check.sh except first-tests other-tests wlcs
+
+  # The tests, half on each machine: together they take most of the check's time.
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      # A half that fails does not hide what the other finds.
+      fail-fast: false
+      matrix:
+        half: [first-tests, other-tests]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
@@ -48,20 +69,26 @@ jobs:
       # kernel, and the tests of imports fail in CI rather than skip (ADR-0210).
       - name: Let lavapipe import dmabufs
         run: sudo chmod 0666 /dev/udmabuf
-      # Without the flag, an incomplete flake.lock would be completed with an unpinned revision.
-      # Every step but WLCS, which the job `wlcs` runs.
-      - run: nix develop --no-update-lock-file --command scripts/check.sh except wlcs
+      - run: nix develop --no-update-lock-file --command scripts/check.sh only ${{ matrix.half }}
         env:
           YUNA_REQUIRE_NAMESPACES: "1"
 
   # The parity script (ADR-0142, docs/ARCHITECTURE.md): HEAD against the pinned baseline of
   # crates/yuna-bench/parity-baseline.toml, both built and measured on this runner, on figures its
-  # load does not move. A figure worse (exit 1) or void (exit 2) fails the job.
+  # load does not move. A figure worse (exit 1) or void (exit 2) fails the job. Its scenarios are
+  # spread over five machines: a figure's base and head are always built and run on one, with
+  # `idle`, which every scenario subtracts and `parity run` adds. `motion_operations` is alone, so
+  # that its longest counts, of some minutes each, start together.
   parity:
     runs-on: ubuntu-24.04
-    # 18 to 29 minutes, 13 more for a push that moves the baseline, and a figure called worse has the
+    # A push that moves the baseline builds and runs a third side, and a figure called worse has the
     # push before built and run too.
     timeout-minutes: 60
+    strategy:
+      # A machine whose figures fail does not hide what the others find.
+      fail-fast: false
+      matrix:
+        scenarios: ["motion_operations", "operations,latch", "idle,partial,captured", "motion,full", "scaled,many,input"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # The whole history: the baseline is a commit of it, checked out beside HEAD.
@@ -86,7 +113,7 @@ jobs:
       - run: >-
           nix develop .#parity --no-update-lock-file --command
           cargo run --release --locked -p yuna-bench -- parity run --base baseline --head HEAD
-          --tier ci
+          --tier ci --scenario ${{ matrix.scenarios }}
           --before "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event_name == 'schedule' && github.sha || github.event.before }}"
           --work /home/runner/parity --keep
       # The report's verdicts in the log, so that a figure flagged here can be read, and where the

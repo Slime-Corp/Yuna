@@ -63,9 +63,6 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   exists, so that the check refuses an entry added without one.
 - Cargo's `profile.trim-paths`, since Rust 1.101, for the first program published outside Nix: it takes the builder's paths
   out of it ([survey](survey.md#field-watch-of-2026-12-28)).
-- CI in about 10 minutes in place of 18, estimated and not measured, with nothing left out: `check` cut in two jobs, the
-  tests and the rest; the headless tests, 440 s of its 17 minutes, over two runners; the parity scenarios over two jobs.
-  For the owner.
 
 ## Known debt
 

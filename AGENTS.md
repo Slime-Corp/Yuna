@@ -39,7 +39,7 @@ nix develop -c cargo run -- --help
 ```
 
 Only a state that passes every check is pushed to `main`, and its CI is followed to the end. A check that fails on
-`main` is fixed before any new work ([the checks and CI](docs/rules/checks.md)).
+`main` is fixed before any new work ([the checks](docs/rules/checks.md), [CI](docs/rules/ci.md)).
 
 ## Never
 

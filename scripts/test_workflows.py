@@ -1,14 +1,22 @@
-"""Tests of the workflows' path filters, on Python's standard library alone: the jobs that run real
-applications in Yuna beside CI, SlimeEngine's (.github/workflows/slimeengine.yml) and Opium's
-(.github/workflows/opium.yml), each run on every push that changes a file its test builds or
-reads. Each names what it leaves out (`paths-ignore`), so that a file added to Yuna runs it until
-someone says it cannot matter; this test checks that nothing it needs is left out.
+"""Tests of the workflows, on Python's standard library alone.
+
+CI (.github/workflows/ci.yml) spreads the steps of scripts/check.sh and the parity script's scenarios
+over several jobs: each step and each scenario is in one, and the two steps of the tests leave none
+out.
+
+The jobs that run real applications in Yuna beside CI, SlimeEngine's
+(.github/workflows/slimeengine.yml) and Opium's (.github/workflows/opium.yml), each run on every push
+that changes a file its test builds or reads. Each names what it leaves out (`paths-ignore`), so that
+a file added to Yuna runs it until someone says it cannot matter; this test checks that nothing it
+needs is left out.
 
     python3 -I -m unittest discover -s scripts -p 'test_*.py'
 """
 
+import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -107,6 +115,91 @@ def glob_regex(pattern):
 def runs_on(kind, patterns, name):
     matched = any(glob_regex(pattern).fullmatch(name) for pattern in patterns)
     return matched if kind == "paths" else not matched
+
+
+def asked(workflow_text, command):
+    """What follows `command` on each line of a workflow that runs it, in words; once for each
+    machine of its job, where it names a value of the job's matrix (`${{ matrix.<key> }}`, its
+    values listed on one line)."""
+    found = []
+    for job in re.split(r"(?m)^(?=  [a-z-]+:$)", workflow_text):
+        for line in job.splitlines():
+            if line.strip().startswith("#") or command not in line:
+                continue
+            rest = line.split(command, 1)[1]
+            named = re.search(r"\$\{\{ matrix\.([a-z]+) \}\}", rest)
+            if named is None:
+                found.append(rest.split())
+                continue
+            values = re.search(rf"(?m)^        {named.group(1)}: \[(.*)\]$", job).group(1)
+            for value in re.findall(r'"[^"]*"|[^\s,"]+', values):
+                found.append(rest.replace(named.group(0), value.strip('"')).split())
+    return found
+
+
+def check_steps():
+    """The steps of scripts/check.sh, those its whole run takes."""
+    text = (ROOT / "scripts/check.sh").read_text(encoding="utf-8")
+    lists = dict(re.findall(r"(?m)^([A-Z_]+_STEPS)=\((.*)\)$", text))
+    return lists["DOCUMENT_STEPS"].split() + lists["CODE_STEPS"].split()
+
+
+def parity_parts():
+    """What the parity script's CI tier measures: its scenarios, and the counted programs."""
+    parts = []
+    for file, table in [("scenario.rs", "SCENARIOS: [Scenario"), ("build.rs", "EXAMPLES: [Example")]:
+        text = (ROOT / "crates/yuna-bench/src/parity" / file).read_text(encoding="utf-8")
+        count, body = re.search(rf"(?s)const {re.escape(table)}; (\d+)\] = \[\n(.*?)\n\];", text).groups()
+        names = re.findall(r'(?m)^        name: "([a-z_-]+)",$', body)
+        assert len(names) == int(count), f"this test does not read {table} any more"
+        parts += names
+    return parts
+
+
+class CiJobs(unittest.TestCase):
+    def setUp(self):
+        self.ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+
+    def test_every_step_of_the_check_is_in_one_job(self):
+        steps, run = check_steps(), []
+        for how, *named in asked(self.ci, "scripts/check.sh"):
+            self.assertTrue(named and set(named) <= set(steps), f"no such steps: {named}")
+            if how == "except":
+                run += [step for step in steps if step not in named]
+            else:
+                self.assertEqual((how, len(named)), ("only", 1), named)
+                run += named
+        self.assertEqual(sorted(run), sorted(steps), "each step runs in one job of CI, once")
+
+    def test_every_scenario_of_the_parity_script_is_in_one_job(self):
+        run = [part for words in asked(self.ci, "--scenario") for part in words[0].split(",")]
+        self.assertEqual(sorted(run), sorted(parity_parts()),
+                         "each scenario runs in one job of CI, once")
+
+    def test_no_job_is_skipped_nor_passes_whatever_it_finds(self):
+        self.assertNotIn("continue-on-error", self.ci)
+        self.assertNotRegex(self.ci, r"(?m)^    if:")
+
+    def test_the_two_steps_of_the_tests_leave_none_out(self):
+        """The first runs the tests that hold one of its words, the other all but those: read from
+        what each asks of cargo, given in its place a program that writes its arguments."""
+        given = {}
+        with tempfile.TemporaryDirectory() as folder:
+            cargo = Path(folder) / "cargo"
+            cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            cargo.chmod(0o755)
+            environment = {"PATH": f"{folder}:{os.environ['PATH']}", "YUNA_DEV_SHELL": "1"}
+            for step in ["first-tests", "other-tests"]:
+                ran = subprocess.run(["bash", ROOT / "scripts/check.sh", "only", step],
+                                     env=environment, capture_output=True, text=True, check=True)
+                given[step] = ran.stdout.split("\ntest\n", 1)[1].split("\n--\n")
+        for step, parts in given.items():
+            self.assertEqual(parts[0].split("\n"), ["--workspace", "--locked"], step)
+        words = given["first-tests"][1].split()
+        self.assertTrue(words)
+        self.assertFalse([word for word in words if word.startswith("-")])
+        self.assertEqual(given["other-tests"][1].split(),
+                         [part for word in words for part in ("--skip", word)])
 
 
 class ApplicationJobs(unittest.TestCase):

@@ -920,15 +920,16 @@ Yuna's code were not traced, but where one is named.
   or rewriting history, is the owner's decision when it first happens. Kept: a move is tried first in
   a pull request, whose run checks it on the same runner without `main`
   ([CONTRIBUTING](../CONTRIBUTING.md)).
-- The parity script's `parity` job takes 18 to 29 minutes on GitHub's runner, over the method's bar
-  of 20 for a CI job, in 4 of M2.2's 8 runs; its thresholds come from the desktop's spreads alone,
-  and every run on the runner from M2.1 to M2.8e passed ([measurements](measurements.md)). A figure
-  called worse has the job build and run the push before too: on 2026-12-25, five scenarios so
-  called took one run past the job's timeout, 40 minutes then, its report lost. The runs take most of
-  it: a side's build takes 1.4 to 2 minutes, so caching the baseline's build would save about 2. A push
-  that moves the baseline also builds and runs the old one, about 13 minutes more. The timeout is 60
-  minutes since 2026-12-28, the owner's choice. Looked at again once both sides draw with Vulkan, whose
-  whole frames count thirty times fewer instructions.
+- The parity script's `partial: instructions a frame` is called worse by chance on GitHub's runner. On
+  2026-12-29, one Yuna built on both sides, counted six times a side on eight machines, spread by 0.8 to
+  1.5 %, 1,850 to 3,540 instructions, for 1,600 allowed: LLVM's start-up counts, which spread by 519 on
+  the desktop, where the threshold was set. By these spreads about one run in seven fails for nothing,
+  as one did that day; `partial: instructions a frame, yuna` then holds, and the job is run again. The
+  other scenarios' spreads on the runner are not measured. For the owner: the figure's median over
+  several counts, the threshold kept, or a wider threshold.
+- A push that moves the parity baseline has each machine of the `parity` job build and run a third side,
+  and a figure called worse the push before; neither has been timed since the scenarios are spread over
+  several machines. The job's timeout stays at 60 minutes, the owner's choice of 2026-12-28.
 - The parity script's GPU tier has no control for its memory, nor the timed tier for the soak; inside
   `agent-headless` the other programs' GPU load cannot be read, so a timed case on the GPU is void
   unless asked by hand. Kept: CI counts the instructions of the same frames.
