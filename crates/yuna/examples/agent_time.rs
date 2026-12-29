@@ -10,7 +10,9 @@
 //!    after a warm-up: the same `clock now` calls under that load; then a window with no
 //!    capture, and a window of captures of the whole output at the logical size, one after the
 //!    other. For each window, the frames drawn and those presented after the boundary they aimed
-//!    at, *missed* (ADR-0031), from Yuna's `frame drawn` lines; for the captures, each call's
+//!    at, *missed* (ADR-0118), from Yuna's `frame drawn` lines. Count gaps between presentations
+//!    too: a late start may skip a refresh without missing its aim, and the last call can extend
+//!    the window. Read the other programs' load alongside each window. For captures, each call's
 //!    time, and from Yuna's log, what the copy of its pixels takes of the main thread, which gives
 //!    it to the GPU (`capture copied`), and the encoding of its PNG on a thread of its own
 //!    (`capture encoded`).
@@ -35,6 +37,8 @@
 )]
 
 mod common;
+#[path = "common/load.rs"]
+mod load;
 #[path = "common/tool_result.rs"]
 mod tool_result;
 #[path = "common/vkcube_environment.rs"]
@@ -130,7 +134,7 @@ fn measure(run: &Run, options: &Options) -> Result<(), String> {
     println!(
         "agent_time: yuna mcp, output {}, {}",
         options.output,
-        if options.gpu { "--gpu" } else { "llvmpipe" }
+        if options.gpu { "--gpu" } else { "lavapipe" }
     );
     let seat = tool_result::result_json(&yuna.call("seat", json!({"action": "create"}))?)?["seat"]
         .as_u64()
@@ -191,15 +195,18 @@ fn measure(run: &Run, options: &Options) -> Result<(), String> {
     );
 
     let window = Duration::from_secs(options.seconds);
+    let watch = load::LoadWatch::start();
     let start = yuna.log_length()?;
     std::thread::sleep(window);
     let quiet = yuna.log_since(start)?;
+    println!("  {}", watch.finish());
     println!(
         "  {} s without captures: {}",
         options.seconds,
         frames(&quiet)
     );
 
+    let watch = load::LoadWatch::start();
     let start = yuna.log_length()?;
     let began = Instant::now();
     let mut capture_times = Vec::new();
@@ -208,10 +215,12 @@ fn measure(run: &Run, options: &Options) -> Result<(), String> {
         yuna.call("capture", json!({"seat": seat}))?;
         capture_times.push(asked.elapsed().as_micros() as u64);
     }
+    let elapsed = began.elapsed();
     let captured = yuna.log_since(start)?;
+    println!("  {}", watch.finish());
     println!(
-        "  {} s of captures one after the other, {} captures: {}",
-        options.seconds,
+        "  {:.3} s of captures one after the other, {} captures: {}",
+        elapsed.as_secs_f64(),
         capture_times.len(),
         frames(&captured)
     );
@@ -431,6 +440,13 @@ fn frames(log: &str) -> String {
                      (Some(aimed), Some(presented)) if presented > aimed)
         })
         .count();
+    let mut previous = None;
+    let mut skipped = 0;
+    for presented in drawn.iter().filter_map(|line| field(line, "presented")) {
+        if let Some(last) = previous.replace(presented) {
+            skipped += presented.saturating_sub(last).saturating_sub(1);
+        }
+    }
     let mut took: Vec<u64> = drawn
         .iter()
         .filter_map(|line| field(line, "took_us"))
@@ -442,7 +458,7 @@ fn frames(log: &str) -> String {
         percentile(&took, 50.0)
     };
     format!(
-        "{} frames drawn, {missed} missed ({:.1} %), a drawing's median {median} µs",
+        "{} frames drawn, {missed} missed ({:.1} %), {skipped} skipped refreshes, a drawing's median {median} µs",
         drawn.len(),
         if drawn.is_empty() {
             0.0
@@ -471,6 +487,15 @@ fn spread(times: &[u64]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refresh_can_be_skipped_even_when_every_drawing_was_on_time() {
+        let log = "frame drawn boundary=98 presented=98\n\
+                   frame drawn boundary=101 presented=101\n\
+                   frame drawn boundary=102 presented=102\n";
+        assert!(frames(log).contains("0 missed"));
+        assert!(frames(log).contains("2 skipped refreshes"));
+    }
 
     #[test]
     fn frames_missed_and_logged_times_are_read() {
