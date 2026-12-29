@@ -192,8 +192,13 @@ expect_stopped script-tests "a half of the tests that leaves out more than the o
 # The two halves of the tests, on the tests themselves: together they list what the whole list
 # holds, each once. A test without cargo's harness lists nothing and is in none of the three.
 tests_listed() {
-    (cd "$scratch" && cargo test --quiet --workspace --locked -- "$@" --list --format terse) |
-        sed -n 's/: test$//p' | LC_ALL=C sort
+    if ! (cd "$scratch" && cargo test --quiet --workspace --locked -- "$@" --list --format terse) \
+        >"$work/listed" 2>"$work/log"; then
+        echo "NOT LISTED: the tests of: ${*:-the whole}" >&2
+        tail -n 20 "$work/log" >&2
+        return 1
+    fi
+    sed -n 's/: test$//p' "$work/listed" | LC_ALL=C sort
 }
 eval "$(sed -n '/^FIRST_TESTS=(.*)$/p' "$root/scripts/check.sh")"
 others=()
