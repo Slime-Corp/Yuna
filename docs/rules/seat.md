@@ -59,8 +59,8 @@ alone, with no Wayland object; Yuna uses them [from M2.12e](#not-built-yet).
 ## Beside Smithay's seat
 
 Two comparisons, until M2.12e: `references/seat` gives both the same devices over the same windows, and compares all that clients
-are told; `Config::check_seat` has the rules follow Yuna's own seat in its tests, WLCS and the fuzz target `input_whole`. A difference
-outside these lists fails. Each has its test: the module `differences` for the first.
+are told; `Config::check_seat` has the rules follow Yuna's own seat in its tests, WLCS and the fuzz target `input_whole`: who holds
+what, not each message. A difference outside these lists fails. Each has its test: the module `differences` for the first.
 
 - **A button is released, or a drag ends**: Yuna looks at once at what is under the pointer, Smithay at the next motion.
 - **A window moves under a held button**: Smithay gives places from where it was.
@@ -68,9 +68,9 @@ outside these lists fails. Each has its test: the module `differences` for the f
 
 In Yuna itself, named by `SeatDifference`, whose documentation says why: `LooksAtTheRelease`, `ReleaseWithoutItsPress`,
 `ButtonOfTwoDevices`, `DragFromAMenu`, `DragEndsWithItsSurface`, `PopupOverOneWithoutGrab`, `PressThatClosesMenus`,
-`KeyNotSent`, `MenuOfItsMenusSerial`, `KeysOfAKeymap`. A story of the headless tests shows each.
+`KeyNotSent`, `MenuOfItsMenusSerial`, `KeysOfAKeymap`. A headless story shows each.
 
-After a change of the rules, run by hand some 100,000 sequences (`PROPTEST_CASES`) and the fuzz target `input` for a few minutes: a
+After a change of the rules, run some 100,000 sequences (`PROPTEST_CASES`) and the fuzz target `input` for a few minutes: a
 few hundred sequences have let faults pass.
 
 ## Not built yet

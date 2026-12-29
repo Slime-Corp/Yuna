@@ -24,7 +24,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   exclusive zones, z-order and keyboard interactivity without naming Smithay, wayland-rs or `State`;
   `crates/map.toml` guards every field of `State` and every file outside `yuna-wayland` naming
   wayland-rs. Popups of layer surfaces come with M2.13.
-- **Next, at the owner's go: [M2.12d, M2.12e and M2.12f](plan/m2.12-seats-and-input.md)**, the seat.
+- **M2.12d, the seat's rules beside Smithay's**, in progress since 2026-12-29, merged in two parts: `yuna-seat` is written and
+  compared ([the seat](rules/seat.md)); `yuna-input`, the keymaps and the input's one chain, comes next. Then
+  [M2.12e and M2.12f](plan/m2.12-seats-and-input.md).
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
