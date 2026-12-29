@@ -1215,7 +1215,6 @@ fn a_fullscreen_x11_window_keeps_its_emulated_mode() {
             height: 1080,
         },
     );
-    drop(client);
     let frame = capture_until(
         &mut seat.compositor,
         seat.seat,
@@ -1224,6 +1223,8 @@ fn a_fullscreen_x11_window_keeps_its_emulated_mode() {
         |frame| is_exactly(frame, &image),
     );
     assert!(is_exactly(&frame, &image));
+    // Disconnecting destroys the window. Keep it until the second capture has seen it.
+    drop(client);
 }
 
 /// debt.md, The headless compositor: "No test drives an X11 window that keeps its size across an
