@@ -143,7 +143,7 @@ impl ClientFrame {
         self.frame.buffer()
     }
 
-    /// The client it belongs to; none once it left.
+    /// The client it belongs to, though it left.
     pub(crate) fn client(&self) -> &ClientId {
         &self.client
     }

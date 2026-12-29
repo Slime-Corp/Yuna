@@ -837,6 +837,80 @@ fn only_a_delivered_picture_makes_the_next_copy_wait() {
     }
 }
 
+/// Asks for `parts` of the output with damage, in one round, each into a dmabuf if `dmabuf`: the
+/// frames, and the dmabufs' files. None where Yuna copies into no dmabuf.
+fn ask_together(
+    story: &mut Story,
+    wlr: &mut WlrCaptureClient,
+    parts: [(i32, i32, i32, i32); 2],
+    dmabuf: bool,
+) -> Option<([usize; 2], Vec<File>)> {
+    let name = story.name();
+    let sizes = parts.map(|(_, _, width, height)| (width as u32, height as u32));
+    let frames = parts.map(|part| wlr.frame(&name, Some(part)));
+    wlr.roundtrip(&mut story.compositor);
+    if !dmabuf {
+        for (frame, size) in frames.into_iter().zip(sizes) {
+            wlr.copy(frame, Format::Xrgb8888, size, true);
+        }
+        return Some((frames, Vec::new()));
+    }
+    wlr.events(frames[0]).dmabuf?;
+    let mut files = Vec::new();
+    let buffers = sizes.map(|size| {
+        let blank = vec![0; (size.0 * size.1) as usize];
+        let file = memory_file_sealed_with(&blank, SealFlags::SHRINK);
+        files.push(file.try_clone().expect("a copy"));
+        (shared(wlr, &file, size, XRGB8888), file)
+    });
+    wlr.roundtrip(&mut story.compositor);
+    for ((frame, size), (buffer, file)) in frames.into_iter().zip(sizes).zip(buffers) {
+        wlr.copy_into(frame, &buffer, (file, size.0 * 4), true);
+    }
+    Some((frames, files))
+}
+
+/// Two regions asked in one round are two pictures: neither waits for the other, whatever they are
+/// copied into. The same region asked twice is one picture: the second frame waits for a change.
+#[test]
+fn only_the_same_region_asked_again_waits() {
+    let left = (0, 0, 320, 360);
+    let right = (320, 0, 320, 360);
+    for dmabuf in [false, true] {
+        for (parts, at_once) in [([left, right], true), ([left, left], false)] {
+            let mut story = Story::new(ClockMode::Manual);
+            let mut wlr = story.wlr();
+            let Some((frames, _)) = ask_together(&mut story, &mut wlr, parts, dmabuf) else {
+                return;
+            };
+            story.serve_wlr(&mut wlr);
+            let ready = frames.map(|frame| wlr.events(frame).ready());
+            assert_eq!(ready, [true, at_once], "dmabuf: {dmabuf}, {parts:?}");
+            story.paint(BLUE);
+            story.serve_wlr(&mut wlr);
+            assert!(wlr.events(frames[1]).ready());
+            story.assert_over();
+        }
+    }
+}
+
+/// The first of two frames of one region cannot be copied: the second has the picture at once,
+/// though nothing changes.
+#[test]
+fn a_frame_refused_leaves_its_picture_to_the_next() {
+    let mut story = Story::new(ClockMode::Manual);
+    let mut wlr = story.wlr();
+    let whole = (0, 0, WHOLE.0 as i32, WHOLE.1 as i32);
+    let Some((frames, files)) = ask_together(&mut story, &mut wlr, [whole; 2], true) else {
+        return;
+    };
+    fcntl_add_seals(&files[0], SealFlags::FUTURE_WRITE).expect("the memfd takes a seal");
+    story.serve_wlr(&mut wlr);
+    assert!(wlr.events(frames[0]).failed);
+    assert!(wlr.events(frames[1]).ready());
+    story.assert_over();
+}
+
 /// A client that leaves while the memory of its captures is made takes none of the agents' places.
 #[test]
 fn a_client_that_left_is_no_agent() {

@@ -7,12 +7,11 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
 ## When and how
 
 - **A capture shows a frame that was drawn anyway**: the one its output is about to draw, or else the last. Nothing is drawn
-  for it, so that a recorder costs nothing at rest: its next copy waits for the next change.
+  for it: at rest, a recorder's next copy waits for the next change, and costs nothing.
 - **No frame waits for a capture.** The GPU copies the image after the frame and before the next one; a task waits for the copy
   and writes it out. Refused: reading on the loop, as before, which cost an agent's program 6 % of its frames; a second
   queue of the GPU, which not every GPU has, kept for the day a measure shows a frame lost.
-- **Clients that ask the same part of one output in `wl_shm` share its copy**, one a refresh at most, so that asking again and
-  again costs one copy a refresh. A dmabuf has a copy of its own, which the GPU writes there itself.
+- **Clients that ask the same part of one output in `wl_shm` share its copy**, one a refresh at most, however often they ask. A dmabuf has a copy of its own, which the GPU writes there itself.
 - **A client's dmabuf is imported for its copy alone, and given to the GPU once no program uses it.** A driver may have every
   frame wait for what a program does in any buffer imported, a recorder's encoder for instance
   ([ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).
@@ -20,7 +19,7 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
   `a_dmabuf_that_waits_is_not_imported` and `a_dmabuf_still_used_is_copied_into_once_it_is_not`.
 - **A capture that waits keeps its memory**, 33 MB for a 4K output, and those of an agent and of clients are bounded apart
   (`MAX_CAPTURE_SESSIONS`). A frame counts for its client until its copy ends, though the client destroyed it, or its
-  session. An open session must still fit its next frame within both limits. Refused: one buffer for all, which the
+  session. Refused: one buffer for all, which the
   slowest reader would hold.
 - **A refused copy gives its client's buffer back at once.** wlroots kept it for ever. Checked by
   `a_frame_refused_gives_its_buffer_back`.
@@ -42,7 +41,9 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
 - **Both protocols, for every client outside a sandbox, on its own seat's outputs.** `wlr-screencopy` stays while a tool of the
   owner's speaks it alone. Refused: agents' seats alone, where other projects' tests, which run `yuna --headless`, would
   lose them.
-- **A failed or abandoned copy consumes no damage.** A second request can then take the same picture, even at rest.
+- **A failed or abandoned copy consumes no damage**: the next request has the same picture, even at rest. Checked by
+  `only_a_delivered_picture_makes_the_next_copy_wait` and `a_frame_refused_leaves_its_picture_to_the_next`.
+- **Several regions asked in one round never wait for one another.** Checked by `only_the_same_region_asked_again_waits`.
 
 ## What the scene hides from a capture
 

@@ -344,6 +344,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   attached or damaged after `capture`, a damage of no area, a second `capture`; a `capture`
   without a buffer fails the frame rather than end the client with `no_buffer`. Fixing it needs
   a patch to Smithay.
+- No test covers a dmabuf that its client's GPU uses again between Yuna's wait for it and the copy, which refuses it
+  (`ClientDmabuf::copy_target`): the tests' dmabufs carry no fence of their own. Kept until a test can hold one busy.
 - On a manual clock, a capture copied has no time limit until the clock reaches its frame's
   boundary. Kept: the agent advances it.
 - An agent's capture of a 4K output takes 49 to 64 ms to encode in a release build, on its own

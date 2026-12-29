@@ -382,8 +382,8 @@ impl Gpu {
         result
     }
 
-    /// The error of a call on the device, met at `step`: each goes through here, since whichever comes
-    /// first after a loss is the one that tells it.
+    /// The error of a call on the device, met at `step`: each goes through here or
+    /// [`Gpu::heard`], since whichever comes first after a loss is the one that tells it.
     pub(crate) fn at(&self, step: &'static str) -> impl Fn(vk::Result) -> RenderError {
         let error = RenderError::at(step);
         move |result| {

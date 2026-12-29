@@ -977,8 +977,9 @@ within a second, the task keeps up to two buffers in all. Each goes after one se
   ([`screencopy.rs`](../crates/yuna/src/screencopy.rs)) or `wlr-screencopy-unstable-v1`
   ([`wlr_screencopy.rs`](../crates/yuna/src/wlr_screencopy.rs)). Every client outside a
   sandbox sees the globals. Frames in `wl_shm` that wait for the same part of an output share one
-  copy at a refresh. Each dmabuf gets a copy of its own. A recorder asking for damage waits until
-  the output draws something new since its last successful copy, so it costs nothing at rest.
+  copy at a refresh. Each dmabuf gets a copy of its own. An `ext-image-copy-capture` session from its
+  second frame, and a `wlr-screencopy` frame asked with damage, wait until the output draws something
+  new since their last successful copy: a recorder costs nothing at rest.
   Each client, and all of them together, keep a bounded number of captures waiting
   (`MAX_CAPTURE_SESSIONS_PER_CLIENT`, `MAX_CAPTURE_SESSIONS`).
 - **How it fails.** A frame that could not be drawn or read, or a GPU lost, fails its captures, which

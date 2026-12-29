@@ -1007,16 +1007,26 @@ impl State {
     /// A manager waiting behind a copy that failed or was abandoned can still use the
     /// current picture. No new damage will wake it on an idle output.
     pub(crate) fn reconsider_wlr_captures(&mut self) {
-        for at in 0..self.pending_captures.len() {
-            let pending = &self.pending_captures[at];
-            if pending.new_content
+        let may_go = |pending: &&PendingCapture| {
+            let Destination::Wlr(request, _) = &pending.destination else {
+                return false;
+            };
+            let index = pending.output.and_then(|id| self.output_index(id));
+            pending.new_content
                 && pending.frame.is_none()
-                && let Destination::Wlr(request, _) = &pending.destination
-                && let Some(index) = pending.output.and_then(|id| self.output_index(id))
-                && request.last_picture(self) != Some(self.outputs[index].drawn_frames)
-            {
-                self.capture_ready(pending.capture);
-            }
+                && index.is_some_and(|index| {
+                    request.last_picture(self) != Some(self.outputs[index].drawn_frames)
+                })
+        };
+        // Their numbers first: one made ready may end others.
+        let waiting: Vec<u64> = self
+            .pending_captures
+            .iter()
+            .filter(may_go)
+            .map(|pending| pending.capture)
+            .collect();
+        for capture in waiting {
+            self.capture_ready(capture);
         }
     }
 

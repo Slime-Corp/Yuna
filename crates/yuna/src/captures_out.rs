@@ -128,7 +128,9 @@ impl CapturesOut {
             CopiedTo::Clients(copies) => copies.as_slice(),
             CopiedTo::Agent(_) => &[],
         });
-        let its = copies.filter(|copy| copy.for_manager(manager));
+        let its = copies.filter(|copy| {
+            matches!(&copy.waiting, Some(ClientEnd::Wlr(frame)) if Arc::ptr_eq(frame.manager(), manager))
+        });
         its.map(|copy| copy.copied.drawn_frames).max()
     }
 
@@ -189,12 +191,6 @@ struct ClientCopy {
     /// Whether it had one.
     copied_before: bool,
     copied: LastCopy,
-}
-
-impl ClientCopy {
-    fn for_manager(&self, manager: &Arc<Manager>) -> bool {
-        matches!(&self.waiting, Some(ClientEnd::Wlr(frame)) if Arc::ptr_eq(frame.manager(), manager))
-    }
 }
 
 /// A client's frame, of either protocol.
@@ -441,26 +437,8 @@ impl State {
             height,
         };
         let mut shared = std::mem::take(&mut self.captures_out.shared);
-        let drawn = output.drawn_frames;
-        let mut deferred = false;
-        for mut capture in captures.drain(..) {
-            // A manager may ask several regions together, but a second request for
-            // damage to the same part waits even before the shm copy reaches the GPU.
-            if let Destination::Wlr(request, _) = &capture.destination
-                && request.with_damage()
-                && (request.last_picture(self) == Some(drawn)
-                    || shared
-                        .iter()
-                        .filter(|part| part.part == request.part())
-                        .flat_map(|part| &part.clients)
-                        .any(|copy| copy.for_manager(request.manager())))
-            {
-                capture.frame = None;
-                capture.new_content = true;
-                self.pending_captures.push(capture);
-                deferred = true;
-                continue;
-            }
+        let deferred = self.defer_same_pictures(output.drawn_frames, captures);
+        for capture in captures.drain(..) {
             let memory = capture.memory.held();
             match capture.destination {
                 Destination::Agent {
@@ -518,6 +496,37 @@ impl State {
         if deferred {
             self.reconsider_wlr_captures();
         }
+    }
+
+    /// Queues again, for a frame that changes something, those of `captures` that ask what changed of a
+    /// picture their manager has, the output's frame number `drawn`, or is about to have: that of the
+    /// same part, asked before it in this round. Decided before any copy of the round is made, which
+    /// would count for the manager's other regions. Whether there were any.
+    fn defer_same_pictures(&mut self, drawn: u64, captures: &mut Vec<PendingCapture>) -> bool {
+        let before = captures.len();
+        let mut at = 0;
+        while at < captures.len() {
+            let has_it = match &captures[at].destination {
+                Destination::Wlr(request, _) if request.with_damage() => {
+                    request.last_picture(self) == Some(drawn)
+                        || captures[..at].iter().any(|earlier| {
+                            matches!(&earlier.destination, Destination::Wlr(other, _)
+                                if other.part() == request.part()
+                                    && Arc::ptr_eq(other.manager(), request.manager()))
+                        })
+                }
+                _ => false,
+            };
+            if has_it {
+                let mut capture = captures.remove(at);
+                capture.frame = None;
+                capture.new_content = true;
+                self.pending_captures.push(capture);
+            } else {
+                at += 1;
+            }
+        }
+        captures.len() < before
     }
 
     /// Has the GPU copy, for `frame`, output `index`'s last frame into its client's `dmabuf`, imported
