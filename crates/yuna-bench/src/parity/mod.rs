@@ -5,8 +5,8 @@
 //!
 //! - [`build`]: each side built from its own tree, in its own development shell.
 //! - [`scenario`]: the scenarios, and one run of one of them: Yuna on the manual clock, driven by
-//!   the script's MCP client ([`mcp`]) and its lockstep client ([`lockstep`]), natively or under
-//!   valgrind ([`valgrind`]).
+//!   the script's MCP client ([`mcp`]) and its lockstep client ([`lockstep`], its copies in
+//!   `copies.rs`), natively or under valgrind ([`valgrind`]).
 //! - [`operations`]: the counted programs: the layout's and motion's operations, counted by
 //!   callgrind, and the scene's latch, counted by callgrind and DHAT.
 //! - [`figures`]: the figures from the runs, their classes and thresholds; [`rule`]: the verdicts.
@@ -24,6 +24,7 @@
 
 pub mod baseline;
 pub mod build;
+mod copies;
 pub mod figures;
 pub mod launch;
 pub mod lockstep;
@@ -88,9 +89,9 @@ Options:
                               spin, spin-total, allocate, leak, memory, wake, frame-wake,
                               round, layout, motion; for the timed tier, spin-draw (a busy wait
                               in each frame's drawing) and start (a sleep as Yuna starts)
-  --scenario <list>           ci and gpu: idle, partial, full, motion, scaled, many, input, and
-                              for ci operations, the counted programs: the layout's, motion's
-                              and the latch's (default: all; with ci, idle is always run, the
+  --scenario <list>           ci and gpu: idle, partial, full, motion, scaled, many, input,
+                              captured, and for ci operations, the counted programs: the
+                              layout's, motion's and the latch's (default: all; with ci, idle is always run, the
                               others subtract it); timed: partial, scaled, full-4k,
                               start-1080p, start-4k, soak (default: all)
   --repeat <n>                ci and gpu: measure each figure n times on each side (default: 1)
@@ -1614,7 +1615,7 @@ mod tests {
         let options = read(&[]).unwrap();
         assert_eq!(options.base, None);
         assert_eq!(options.head, Source::Revision("HEAD".to_owned()));
-        assert_eq!(options.scenarios.len(), 8);
+        assert_eq!(options.scenarios.len(), 9);
         assert_eq!(options.repeat, 1);
         let options = read(&[
             "--base",

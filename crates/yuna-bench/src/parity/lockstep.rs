@@ -10,15 +10,17 @@
 //! told: each line is a command, answered by one line. A configure is acknowledged when the window draws
 //! it, in the same batch, as a client that draws at its own pace does.
 //!
-//! - `step none`, `step square <i>` or `step full`: reads what the compositor sent since the last
-//!   step (configures, frame callbacks, buffer releases, pointer events), draws again each window
-//!   given a new size or scale, then draws window `i`'s 64 × 64 square in its other colour
-//!   (`square`), or every window whole in its other colour (`full`). Each commit asks a frame
+//! - `step none`, `step square <i>`, `step copied <i>` or `step full`: reads what the compositor
+//!   sent since the last step (configures, frame callbacks, buffer releases, pointer events),
+//!   draws again each window given a new size or scale, then draws window `i`'s 64 × 64 square in
+//!   its other colour (`square`; `copied`, after it asked a copy of the output's next frame,
+//!   `copies.rs`), or every window whole in its other colour (`full`). Each commit asks a frame
 //!   callback. If it committed anything, it makes a `wl_display.sync` round trip, so that the
 //!   compositor has read every commit before the answer; with nothing to commit it sends nothing,
 //!   and wakes nothing. It answers `stepped commits=<c> callbacks=<f> pointer=<p>
-//!   configures=<g> buffers=<b>`: its commits, the frame callbacks done, the pointer events
-//!   received, the configures received and the buffers made, since it started.
+//!   configures=<g> buffers=<b> copies=<o>`: its commits, the frame callbacks done, the pointer
+//!   events received, the configures received, the buffers made and the copies received, since it
+//!   started.
 //! - `quit`, or its input closed: it disconnects and ends.
 //!
 //! No test of this crate runs it against a headless Yuna: `yuna-bench` depends on nothing of
@@ -40,7 +42,7 @@ use std::path::Path;
 
 use rustix::fs::{MemfdFlags, memfd_create};
 use wayland_client::backend::WaylandError;
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
     wl_surface,
@@ -51,6 +53,8 @@ use wayland_protocols::wp::fractional_scale::v1::client::{
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+use super::copies::Copies;
 
 /// The size a window takes when the compositor lets it choose, in logical pixels.
 const DEFAULT_SIZE: (i32, i32) = (640, 480);
@@ -80,6 +84,8 @@ pub enum Damage {
     None,
     /// Window `0`-based `n`'s square, in its other look.
     Square(usize),
+    /// As [`Damage::Square`], once a copy of the output's next frame is asked.
+    CopiedSquare(usize),
     /// Every window, whole, in its other look.
     Full,
 }
@@ -96,14 +102,13 @@ pub enum Command {
 /// Reads one command line; `None` if it is not one.
 pub fn parse_command(line: &str) -> Option<Command> {
     let words: Vec<&str> = line.split_whitespace().collect();
+    // Windows count from 1, as their titles do.
+    let window = |n: &str| n.parse::<usize>().ok()?.checked_sub(1);
     match words[..] {
         ["step", "none"] => Some(Command::Step(Damage::None)),
         ["step", "full"] => Some(Command::Step(Damage::Full)),
-        ["step", "square", n] => n
-            .parse::<usize>()
-            .ok()
-            .filter(|n| *n >= 1)
-            .map(|n| Command::Step(Damage::Square(n - 1))),
+        ["step", "square", n] => window(n).map(|n| Command::Step(Damage::Square(n))),
+        ["step", "copied", n] => window(n).map(|n| Command::Step(Damage::CopiedSquare(n))),
         ["quit"] => Some(Command::Quit),
         _ => None,
     }
@@ -122,14 +127,16 @@ pub struct Counts {
     pub configures: u64,
     /// Buffers made.
     pub buffers: u64,
+    /// Copies of the output's frames received.
+    pub copies: u64,
 }
 
 impl Counts {
     /// The answer line of a step.
     pub fn line(&self) -> String {
         format!(
-            "stepped commits={} callbacks={} pointer={} configures={} buffers={}",
-            self.commits, self.callbacks, self.pointer, self.configures, self.buffers
+            "stepped commits={} callbacks={} pointer={} configures={} buffers={} copies={}",
+            self.commits, self.callbacks, self.pointer, self.configures, self.buffers, self.copies
         )
     }
 
@@ -147,12 +154,13 @@ impl Counts {
                 "pointer" => &mut counts.pointer,
                 "configures" => &mut counts.configures,
                 "buffers" => &mut counts.buffers,
+                "copies" => &mut counts.copies,
                 _ => return None,
             };
             *slot = value;
             seen.insert(key);
         }
-        (seen.len() == 5).then_some(counts)
+        (seen.len() == 6).then_some(counts)
     }
 }
 
@@ -187,13 +195,15 @@ struct Window {
     colour: u32,
 }
 
-struct Lockstep {
-    shm: wl_shm::WlShm,
+pub(super) struct Lockstep {
+    pub(super) shm: wl_shm::WlShm,
     windows: Vec<Window>,
     pointer: Option<wl_pointer::WlPointer>,
-    counts: Counts,
+    /// The session of copies, once a step asked one.
+    pub(super) copies: Option<Copies>,
+    pub(super) counts: Counts,
     next_buffer: u64,
-    error: Option<String>,
+    pub(super) error: Option<String>,
 }
 
 /// Runs the lockstep client with `count` windows, told what to do through the script's socket
@@ -233,6 +243,7 @@ pub fn run(count: usize, control: &Path) -> Result<(), String> {
         shm,
         windows: Vec::with_capacity(count),
         pointer: None,
+        copies: None,
         counts: Counts::default(),
         next_buffer: 0,
         error: None,
@@ -276,7 +287,7 @@ pub fn run(count: usize, control: &Path) -> Result<(), String> {
         let Command::Step(damage) = command else {
             break;
         };
-        step(&mut queue, &mut client, &qh, damage)?;
+        step(&globals, &mut queue, &mut client, &qh, damage)?;
         writeln!(script, "{}", client.counts.line()).map_err(said)?;
     }
     Ok(())
@@ -308,16 +319,25 @@ fn settle(
 /// One step: reads what came, draws what it asks and what `damage` asks, and makes sure the
 /// compositor read it.
 fn step(
+    globals: &GlobalList,
     queue: &mut EventQueue<Lockstep>,
     client: &mut Lockstep,
     qh: &QueueHandle<Lockstep>,
     damage: Damage,
 ) -> Result<(), String> {
     read_waiting(queue, client)?;
+    client.check()?;
+    if let Damage::CopiedSquare(_) = damage {
+        if client.copies.is_none() {
+            Copies::start(globals, queue, client)?;
+        }
+        let copies = client.copies.as_mut().ok_or("no session of copies")?;
+        copies.ask(qh)?;
+    }
     let commits_before = client.counts.commits;
     match damage {
         Damage::None => {}
-        Damage::Square(n) => {
+        Damage::Square(n) | Damage::CopiedSquare(n) => {
             if n >= client.windows.len() {
                 return Err(format!("no window {}", n + 1));
             }
@@ -720,6 +740,10 @@ mod tests {
             Some(Command::Step(Damage::Square(1)))
         );
         assert_eq!(
+            parse_command("step copied 1"),
+            Some(Command::Step(Damage::CopiedSquare(0)))
+        );
+        assert_eq!(
             parse_command("step full"),
             Some(Command::Step(Damage::Full))
         );
@@ -739,11 +763,12 @@ mod tests {
             pointer: 40,
             configures: 3,
             buffers: 4,
+            copies: 5,
         };
         assert_eq!(Counts::parse(&counts.line()), Some(counts));
         assert_eq!(Counts::parse("stepped commits=1"), None);
         assert_eq!(
-            Counts::parse("stepped commits=1 callbacks=1 pointer=1 configures=1 bufers=1"),
+            Counts::parse("stepped commits=1 callbacks=1 pointer=1 configures=1 bufers=1 copies=1"),
             None
         );
         assert_eq!(Counts::parse("ready 2"), None);

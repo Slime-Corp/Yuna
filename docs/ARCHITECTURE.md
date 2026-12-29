@@ -1637,9 +1637,9 @@ A run of the CI tier:
 advance alone), `partial` (a 64 × 64 square at 1080p), `full` (two whole windows; its runs,
 shorter than the half second of drawings Yuna keeps to predict its lead, start after 121 periods
 of a square, which fill the drawings Yuna keeps), `motion` (workspaces switched and a window
-moved on springs), `scaled` (a square at 4K and scale 1.5), `many` (a square among 30 windows)
-and `input` (8 pointer motions). Popups, X11 and captures
-are not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
+moved on springs), `scaled` (a square at 4K and scale 1.5), `many` (a square among 30 windows),
+`input` (8 pointer motions) and `captured` (`partial`'s square, a client given a copy of each frame, whole, in
+`wl_shm`). Popups and X11 are not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
 `crates/yuna-motion/examples/motion_operations.rs` and `crates/yuna-scene/examples/latch.rs`,
 print a digest of the work they did; two builds whose digests differ are not compared. The
 latch's cases are ADR-0189's seven on its four scenes: 15, 150 and 1,500 windows drawn in a grid,

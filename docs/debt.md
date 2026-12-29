@@ -932,9 +932,9 @@ Yuna's code were not traced, but where one is named.
   budget is judged on an empty `TMPDIR` (the owner's choice, 2026-11-21), where the longest of 20
   was 82.6 to 96.0 ms. To look into by a timed run at the owner's go, now that each wake is
   named and each frame recorded (M2.4d); followed by Stage 2a, M2.18a (the programs contained).
-- The parity script has no scenario for popups, X11 windows, captures or subsurfaces; the held
+- The parity script has no scenario for popups, X11 windows or subsurfaces; the held
   captures (`captures_held/`) hold how they look, not what they cost. Paid before the milestones
-  that rewrite them: subsurfaces at M2.16 (the store, wired), captures at M2.10, popups at M2.13;
+  that rewrite them: subsurfaces at M2.16 (the store, wired), popups at M2.13;
   X11 windows at M2.17 (the X11 manager, a task), whose manager runs inline: on a thread of its
   own, as today, its work falls in one period or the next, and two runs' counts differ.
 - Two X11 stories absorb a race between the manager's thread and the story by retrying:

@@ -79,6 +79,8 @@ pub enum Action {
     Idle,
     /// One window's 64 × 64 square changes.
     Square,
+    /// As `Square`, the client given a copy of each frame.
+    CopiedSquare,
     /// Every window changes whole.
     Full,
     /// A workspace switch, then a window moved to the other workspace, both ways, on springs.
@@ -113,7 +115,7 @@ pub struct Scenario {
 }
 
 /// Every scenario, in the order the report gives them.
-pub const SCENARIOS: [Scenario; 7] = [
+pub const SCENARIOS: [Scenario; 8] = [
     Scenario {
         name: "idle",
         summary: "two still windows; each period an advance alone, what the others subtract",
@@ -178,6 +180,16 @@ pub const SCENARIOS: [Scenario; 7] = [
         animations: false,
         action: Action::Input,
         periods: 60,
+    },
+    Scenario {
+        name: "captured",
+        summary: "1080p, two windows, one 64 × 64 square changes each frame, of which a client gets \
+                  a copy",
+        output: (1920, 1080, 1.0),
+        windows: 2,
+        animations: false,
+        action: Action::CopiedSquare,
+        periods: 120,
     },
 ];
 
@@ -907,6 +919,7 @@ impl Run {
         let step = match scenario.action {
             Action::Idle | Action::Motion => "step none".to_owned(),
             Action::Square => format!("step square {}", self.square_window),
+            Action::CopiedSquare => format!("step copied {}", self.square_window),
             Action::Full => "step full".to_owned(),
             Action::Input => {
                 let (width, height, scale) = scenario.output;
@@ -1308,6 +1321,7 @@ fn difference(after: Counts, before: Counts) -> Counts {
         pointer: after.pointer.saturating_sub(before.pointer),
         configures: after.configures.saturating_sub(before.configures),
         buffers: after.buffers.saturating_sub(before.buffers),
+        copies: after.copies.saturating_sub(before.copies),
     }
 }
 
