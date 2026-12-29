@@ -925,7 +925,8 @@ Yuna's code were not traced, but where one is named.
   1.5 %, 1,850 to 3,540 instructions, for 1,600 allowed: LLVM's start-up counts, which spread by 519 on
   the desktop, where the threshold was set. By these spreads about one run in seven fails for nothing,
   as one did that day; `partial: instructions a frame, yuna` then holds, and the job is run again. The
-  other scenarios' spreads on the runner are not measured. For the owner: the figure's median over
+  other scenarios' spreads on the runner are not measured. `full: heap growth a frame` was called worse once too,
+  the same day on `main`, 5 bytes a frame for 2 allowed, and passed when run again. For the owner: the figure's median over
   several counts, the threshold kept, or a wider threshold.
 - A push that moves the parity baseline has each machine of the `parity` job build and run a third side,
   and a figure called worse the push before; neither has been timed since the scenarios are spread over
@@ -1268,6 +1269,12 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 `yuna-scene`, which the program draws, checked in the tests
 ([ADR-0236](adr/0236-the-scene-checked-in-the-tests-without-gles-by-places-and-by-a-copy-of-each-content.md)).
 
+- The random requests with animations and images drawn late find now and then a frame whose scene draws
+  again only what an opaque window hides, where Smithay draws nothing: the check of
+  `crates/yuna/src/scene/check` stops, and the test fails
+  ([#57](https://github.com/Slime-Corp/Yuna/issues/57), with the case). Seen once, on 2026-12-29, and older than
+  M2.10; its cause is not looked for. For the owner: its milestone. Until then, a CI job that
+  fails on this message, compared with the ticket's, is run again.
 - A latch walks every visible node and compares each entry with its record, so that a change of
   one window among 1,500 drawn costs about 3.5 million instructions, a moving camera 6.9 million
   ([measurements](measurements.md)): a cost in proportion to what is drawn, not to what changed

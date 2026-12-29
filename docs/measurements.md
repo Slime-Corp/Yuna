@@ -9,6 +9,27 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## CI's duration, its work spread over more machines (2026-12-29)
+
+GitHub's `ubuntu-24.04` runners, 4 processors each. A run lasts from its start to the end of its last job.
+
+**Before**, 42 runs that succeeded at once: 24.2 min in the median, 17.9 to 37.2. The `parity` job ended last in
+all of them, 17.8 to 37 min; `check` took 10.8 to 17.4. The last such run of a pull request, M2.10's, took 25.2.
+
+**After**, eight runs, as the spread of the `parity` job was tried:
+
+| Machines for `parity` | Runs, minutes | The machines' time together, minutes |
+|---|---|---:|
+| 3 | 8.7, 13.3, 8.6, 13.3 | 49 to 62, against 48 |
+| 4, `motion_operations` alone | 10.2, 8.8 | |
+| 5, once `captured` came with M2.10: what is kept | 10.8, 9.7 | 66 and 69 |
+
+One of the 13.3 and the 10.8 are of runs where a check failed; every job still ran to its end.
+
+Nothing is lost: the parity script makes the same 988 measures in M2.10's run and in the last one, where `idle`'s 80
+are made on each of the three machines that run scenarios. The two halves of the tests hold 414 and 2,390 tests, the
+2,804 of the whole list. No run after moved the parity baseline: that case is not timed.
+
 ## M2.10 — Captures while two programs draw (2026-12-29)
 
 High tier, Linux 7.3.9, Mesa 26.3.3, rustc 1.101.0, release. As at M1.5, two `vkcube` on lavapipe cover the output
