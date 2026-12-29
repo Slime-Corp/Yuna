@@ -1,24 +1,24 @@
 //! The clients, what Yuna offers them, and the handling of their requests.
 
+use std::collections::BTreeSet;
 use std::os::fd::{BorrowedFd, OwnedFd};
+use std::ptr;
 
-use super::client::{Client, ClientId, Ended, NotSent, ProtocolError};
+use super::client::{Client, ClientId, Ended, NotSent, ProtocolError, Writer};
 use super::incoming::{Incoming, Reading, Taken};
-use super::interface::{Interface, Message, WL_DISPLAY, WL_REGISTRY};
-use super::message::{
-    Argument, Arguments, HEADER_BYTES, Header, MAX_MESSAGE_BYTES, Parsed, Received, Sent,
-};
+use super::interface::{Interface, Message};
+use super::message::{Arguments, HEADER_BYTES, Header, MAX_MESSAGE_BYTES, Parsed, Sent};
 use super::objects::ObjectId;
+use super::trace::{Trace, Traced};
+use super::typed::{TypedEvent, TypedRequest, Values};
+use crate::protocol::wayland::{wl_callback, wl_display, wl_fixes, wl_registry};
 
 /// The number of `wl_display`, which every client has from its connection.
 pub(crate) const DISPLAY: u32 = 1;
 
-/// `wl_display.sync`, the first of its two requests.
-const SYNC: u16 = 0;
-
 /// The codes of `wl_display.error` that concern any object.
-const INVALID_OBJECT: u32 = 0;
-const INVALID_METHOD: u32 = 1;
+const INVALID_OBJECT: u32 = wl_display::Error::InvalidObject as u32;
+const INVALID_METHOD: u32 = wl_display::Error::InvalidMethod as u32;
 
 /// The longest text of an error, in bytes: enough for a sentence, and always room for it in a message.
 const MAX_ERROR_TEXT: usize = 1000;
@@ -39,8 +39,16 @@ struct Global<C> {
     interface: &'static Interface,
     version: u32,
     visible: fn(&C) -> bool,
-    /// Whether clients were told that it is gone. One that had not read so yet may still bind it.
-    withdrawn: bool,
+    /// Once clients are told that it is gone: the registries from which it may still be bound, since their client has
+    /// neither said that it knows nor destroyed them.
+    withdrawn: Option<BTreeSet<ObjectId>>,
+}
+
+impl<C> Global<C> {
+    /// Whether it is gone and no client may bind it any more.
+    fn is_over(&self) -> bool {
+        self.withdrawn.as_ref().is_some_and(BTreeSet::is_empty)
+    }
 }
 
 /// A request that a client made, checked: it is one of its object's, in its version, and its arguments are
@@ -63,10 +71,22 @@ impl<'a> Request<'a> {
     }
 
     /// Its arguments, in order. A descriptor that is not taken is closed.
-    pub fn into_arguments(self) -> impl Iterator<Item = Received<'a>> {
-        let mut descriptors = self.arguments.descriptors.drain(..);
-        let values = self.arguments.values.iter();
-        values.filter_map(move |value| value.argument(self.body, &mut descriptors))
+    #[inline]
+    pub fn into_arguments(self) -> Values<'a> {
+        Values {
+            body: self.body,
+            values: self.arguments.values.iter(),
+            descriptors: self.arguments.descriptors.drain(..),
+        }
+    }
+
+    /// The request as its type. Nothing if its object is of another interface.
+    #[inline]
+    pub fn read<R: TypedRequest<'a>>(self) -> Option<R> {
+        if !self.interface.is(R::INTERFACE) {
+            return None;
+        }
+        R::read(self.opcode, &mut self.into_arguments())
     }
 }
 
@@ -109,8 +129,7 @@ pub struct Server<C> {
     next_global: u32,
     serial: u32,
     unread_limit: usize,
-    /// Where an event is written before it is queued.
-    scratch: Vec<u8>,
+    writer: Writer,
 }
 
 impl<C> Server<C> {
@@ -123,8 +142,14 @@ impl<C> Server<C> {
             next_global: 1,
             serial: 0,
             unread_limit: unread_limit.max(MAX_MESSAGE_BYTES),
-            scratch: Vec::new(),
+            writer: Writer::default(),
         }
+    }
+
+    /// Has `trace` told of every message, read or written, or none: as libwayland's `WAYLAND_DEBUG=server`. A request
+    /// of a wrong form is not told, but the error that answers it is. What a client says in it is made harmless to read.
+    pub fn set_trace(&mut self, trace: Option<Trace>) {
+        self.writer.trace = trace;
     }
 
     // The clients.
@@ -147,7 +172,11 @@ impl<C> Server<C> {
         let mut client = Client::new(id, socket, data, self.unread_limit);
         client
             .objects
-            .insert(DISPLAY, &WL_DISPLAY, WL_DISPLAY.version)
+            .insert(
+                DISPLAY,
+                wl_display::INTERFACE,
+                wl_display::INTERFACE.version,
+            )
             .expect("a new client has no object");
         slot.client = Some(client);
         id
@@ -161,10 +190,16 @@ impl<C> Server<C> {
     }
 
     fn client_mut(&mut self, id: ClientId) -> Option<&mut Client<C>> {
+        self.client_and_writer(id).map(|(client, _)| client)
+    }
+
+    fn client_and_writer(&mut self, id: ClientId) -> Option<(&mut Client<C>, &mut Writer)> {
         let slot = self.slots.get_mut(id.slot as usize)?;
-        slot.client
+        let client = slot
+            .client
             .as_mut()
-            .filter(|_| slot.generation == id.generation)
+            .filter(|_| slot.generation == id.generation)?;
+        Some((client, &mut self.writer))
     }
 
     /// The clients that are connected.
@@ -232,10 +267,15 @@ impl<C> Server<C> {
 
     /// Ends an object. Whether it lived.
     pub fn destroy(&mut self, object: ObjectId) -> bool {
-        self.with_client(object.client(), |client, scratch| {
-            client.destroy(object, scratch)
-        })
-        .unwrap_or(false)
+        let Some((client, writer)) = self.client_and_writer(object.client()) else {
+            return false;
+        };
+        let was_a_registry = client.registries.remove(&object);
+        let lived = client.destroy(object, writer);
+        if was_a_registry {
+            self.forget_registries([object]);
+        }
+        lived
     }
 
     // What clients are told.
@@ -247,10 +287,18 @@ impl<C> Server<C> {
         opcode: u16,
         arguments: &[Sent<'_>],
     ) -> Result<(), NotSent> {
-        self.with_client(object.client(), |client, scratch| {
-            client.send(object, opcode, arguments, scratch)
-        })
-        .unwrap_or(Err(NotSent::Gone))
+        let (client, writer) = self
+            .client_and_writer(object.client())
+            .ok_or(NotSent::Gone)?;
+        client.send(object, None, opcode, arguments, writer)
+    }
+
+    /// Queues an event given as its type, as [`Self::send`] does.
+    pub fn tell<E: TypedEvent>(&mut self, object: ObjectId, event: E) -> Result<(), NotSent> {
+        let (client, writer) = self
+            .client_and_writer(object.client())
+            .ok_or(NotSent::Gone)?;
+        client.tell(object, event, writer)
     }
 
     /// Tells a client that it broke the protocol, then ends it, at the end of its round or at the next
@@ -258,42 +306,34 @@ impl<C> Server<C> {
     /// the client could not recognise, it is told of `wl_display` with its code for a wrong object. A
     /// client that ends already is told nothing more.
     pub fn error(&mut self, object: ObjectId, code: u32, message: &str) {
-        const ERROR: u16 = 0;
         let end = message.floor_char_boundary(MAX_ERROR_TEXT);
         let text = message[..end].replace('\0', "\u{fffd}");
-        self.with_client(object.client(), |client, scratch| {
-            let Some((display, its_own)) = client.objects.at(DISPLAY) else {
-                return;
-            };
-            let (object, culprit, code) = match client.objects.get(object) {
-                Some(culprit) => (object, culprit, code),
-                None => (display, its_own, INVALID_OBJECT),
-            };
-            let arguments = [
-                Argument::Object(Some(object)),
-                Argument::Uint(code),
-                Argument::Text(Some(text.as_bytes())),
-            ];
-            // It fails for a client that ends already.
-            let _ = client.send(display, ERROR, &arguments, scratch);
-            client.end(Ended::Error(ProtocolError {
-                object: object.number(),
-                interface: culprit.interface.name,
-                code,
-                message: text.clone(),
-            }));
-        });
-    }
-
-    fn with_client<T>(
-        &mut self,
-        id: ClientId,
-        act: impl FnOnce(&mut Client<C>, &mut Vec<u8>) -> T,
-    ) -> Option<T> {
-        let mut scratch = std::mem::take(&mut self.scratch);
-        let done = self.client_mut(id).map(|client| act(client, &mut scratch));
-        self.scratch = scratch;
-        done
+        let Some((client, writer)) = self.client_and_writer(object.client()) else {
+            return;
+        };
+        if client.ending.is_some() {
+            return;
+        }
+        let Some((display, its_own)) = client.objects.at(DISPLAY) else {
+            return;
+        };
+        let (object_id, culprit, code) = match client.objects.get(object) {
+            Some(culprit) => (object, culprit, code),
+            None => (display, its_own, INVALID_OBJECT),
+        };
+        let error = wl_display::Event::Error {
+            object_id,
+            code,
+            message: text.as_bytes(),
+        };
+        // One that reads nothing may have no room for it, and is then said to end for that: its fault is the reason still.
+        let _ = client.tell(display, error, writer);
+        client.ending = Some(Ended::Error(ProtocolError {
+            object: object_id.number(),
+            interface: culprit.interface.name,
+            code,
+            message: text,
+        }));
     }
 
     /// The number of the last thing that happened, which `wl_display.sync` gives its client.
@@ -311,6 +351,9 @@ impl<C> Server<C> {
 
     /// Offers a global, and tells every client that may see it. `version` is from 1 to the interface's own: another is
     /// taken for the nearest of these. `visible` answers the same for the whole life of a client.
+    ///
+    /// The wire answers the objects of [`wl_fixes`] itself, once the compositor offers it: they are not told to the
+    /// handler.
     pub fn offer(
         &mut self,
         interface: &'static Interface,
@@ -328,32 +371,38 @@ impl<C> Server<C> {
             interface,
             version,
             visible,
-            withdrawn: false,
+            withdrawn: None,
         });
-        self.tell_registries(visible, |client, registry, scratch| {
-            announce(client, registry, id, interface, version, scratch);
-        });
+        self.tell_registries(visible, announcement(id, interface, version));
         id
     }
 
-    /// Tells the clients that a global is gone. One that had not heard so may still bind it, until
-    /// [`Self::forget`].
+    /// Tells the clients that a global is gone. One that had not heard so may still bind it, until each has said that
+    /// it knows, by `wl_fixes.ack_global_remove`, or left: the global is then forgotten. Few clients say so: the
+    /// compositor calls [`Self::forget`] after a time that it chooses, long enough for those that do: one that
+    /// acknowledges a global forgotten breaks the protocol.
     pub fn withdraw(&mut self, global: GlobalId) {
-        const GLOBAL_REMOVE: u16 = 1;
         let Some(known) = self
             .globals
             .iter_mut()
-            .find(|known| known.id == global && !known.withdrawn)
+            .find(|known| known.id == global && known.withdrawn.is_none())
         else {
             return;
         };
-        known.withdrawn = true;
         let visible = known.visible;
-        self.tell_registries(visible, |client, registry, scratch| {
-            let number = [Argument::Uint(global.0)];
-            // It fails for a client that ends.
-            let _ = client.send(registry, GLOBAL_REMOVE, &number, scratch);
-        });
+        let clients = self.slots.iter().filter_map(|slot| slot.client.as_ref());
+        // Each was told of the global, when it was offered or when the registry was made.
+        let told = clients
+            .filter(|client| visible(&client.data))
+            .flat_map(|client| client.registries.iter().copied());
+        known.withdrawn = Some(told.collect());
+        self.tell_registries(visible, wl_registry::Event::GlobalRemove { name: global.0 });
+        self.globals.retain(|known| !known.is_over());
+    }
+
+    /// Whether the global is offered, or withdrawn and not forgotten yet: a client may still bind it.
+    pub fn is_known(&self, global: GlobalId) -> bool {
+        self.globals.iter().any(|known| known.id == global)
     }
 
     /// Forgets a global, withdrawn first if it was not: a client that binds it from now on breaks the protocol.
@@ -362,21 +411,45 @@ impl<C> Server<C> {
         self.globals.retain(|known| known.id != global);
     }
 
-    fn tell_registries(
-        &mut self,
-        visible: fn(&C) -> bool,
-        mut tell: impl FnMut(&mut Client<C>, ObjectId, &mut Vec<u8>),
-    ) {
+    fn tell_registries(&mut self, visible: fn(&C) -> bool, event: wl_registry::Event<'_>) {
         let clients = self
             .slots
             .iter_mut()
             .filter_map(|slot| slot.client.as_mut());
         for client in clients.filter(|client| visible(&client.data)) {
-            for at in 0..client.registries.len() {
-                let registry = client.registries[at];
-                tell(client, registry, &mut self.scratch);
+            // An event ends no registry.
+            let registries = std::mem::take(&mut client.registries);
+            for &registry in &registries {
+                // It fails for a client that ends.
+                let _ = client.tell(registry, event, &mut self.writer);
+            }
+            client.registries = registries;
+        }
+    }
+
+    /// Takes the registries that ended from those that may still bind a global that is gone.
+    fn forget_registries(&mut self, ended: impl IntoIterator<Item = ObjectId>) {
+        // By their names: a client may have a great many, and the others' are not to be looked at.
+        for registry in ended {
+            for registries in self
+                .globals
+                .iter_mut()
+                .filter_map(|it| it.withdrawn.as_mut())
+            {
+                registries.remove(&registry);
             }
         }
+        self.globals.retain(|global| !global.is_over());
+    }
+
+    /// `wl_fixes.ack_global_remove`: no client binds the global of this number from this registry any more. Whether the
+    /// global was gone, and that not said yet.
+    fn acknowledge(&mut self, registry: ObjectId, name: u32) -> bool {
+        let global = self.globals.iter_mut().find(|global| global.id.0 == name);
+        let registries = global.and_then(|global| global.withdrawn.as_mut());
+        let acknowledged = registries.is_some_and(|registries| registries.remove(&registry));
+        self.globals.retain(|global| !global.is_over());
+        acknowledged
     }
 
     // The rounds.
@@ -473,10 +546,12 @@ impl<C> Server<C> {
             socket,
             objects,
             ending,
+            registries,
             ..
         } = client;
         // Before the handler runs, which may take long: the client learns at once that it ended.
         drop(socket);
+        self.forget_registries(registries);
         for (object, known) in objects.iter() {
             if !is_the_wires(known.interface) {
                 handler.destroyed(self, object, known.interface);
@@ -519,7 +594,7 @@ impl<C> Server<C> {
         header: Header,
         incoming: &'a mut Incoming,
     ) -> Result<Option<Checked<'a>>, Fault> {
-        let Some(state) = self.client_mut(client) else {
+        let Some((state, writer)) = self.client_and_writer(client) else {
             return Ok(None);
         };
         let Some((display, _)) = state.objects.at(DISPLAY) else {
@@ -576,36 +651,40 @@ impl<C> Server<C> {
         state
             .read(message, target.version, body, waiting, arguments)
             .ok_or_else(wrong_form)?;
-        if target.interface.is(&WL_DISPLAY) {
-            let [Parsed::NewObject(made)] = arguments.values[..] else {
-                return Err(wrong_form());
+        let interface = target.interface;
+        if let Some(trace) = &mut writer.trace {
+            let traced = Traced {
+                object,
+                interface,
+                message,
             };
-            return Ok(Some(if header.opcode == SYNC {
-                Checked::Sync(made)
-            } else {
-                Checked::Registry(made)
-            }));
+            traced.request(trace, body, arguments, &state.objects);
         }
-        if target.interface.is(&WL_REGISTRY) {
-            let (global, object) =
-                self.bind(object, body, arguments)
-                    .map_err(|refusal| match refusal {
-                        Refusal::WrongForm => wrong_form(),
-                        Refusal::Global(text) => Fault {
-                            object,
-                            code: INVALID_OBJECT,
-                            text,
-                        },
-                    })?;
-            return Ok(Some(Checked::Bound(global, object)));
+        if ptr::eq(interface, wl_registry::INTERFACE) {
+            return match self.bind(object, body, arguments) {
+                Ok((global, object)) => Ok(Some(Checked::Bound(global, object))),
+                Err(Refusal::WrongForm) => Err(wrong_form()),
+                Err(Refusal::Global(text)) => Err(Fault {
+                    object,
+                    code: INVALID_OBJECT,
+                    text,
+                }),
+            };
         }
-        Ok(Some(Checked::Request(Request {
+        let request = Request {
             object,
-            interface: target.interface,
+            interface,
             opcode: header.opcode,
             body,
             arguments,
-        })))
+        };
+        Ok(Some(if ptr::eq(interface, wl_display::INTERFACE) {
+            Checked::Display(request.read().ok_or_else(wrong_form)?)
+        } else if ptr::eq(interface, wl_fixes::INTERFACE) {
+            Checked::Fixes(object, request.read().ok_or_else(wrong_form)?)
+        } else {
+            Checked::Request(request)
+        }))
     }
 
     /// Checks `wl_registry.bind`, its only request, and makes the object.
@@ -631,22 +710,21 @@ impl<C> Server<C> {
             .get_mut(registry.client().slot as usize)
             .and_then(|slot| slot.client.as_mut())
             .ok_or(Refusal::WrongForm)?;
-        if !state.objects.accepts(number) {
-            return Err(Refusal::WrongForm);
-        }
         let known = globals
             .iter()
             .find(|global| global.id.0 == name && (global.visible)(&state.data));
         let asked = String::from_utf8_lossy(asked);
+        // What the client chose goes in the error, which the compositor may write where a terminal reads it.
+        let shown = asked.escape_debug();
         let global = match known {
-            None => Err(format!("no global {name} ({asked})")),
+            None => Err(format!("no global {name} ({shown})")),
             Some(global) if global.interface.name != asked => Err(format!(
-                "global {name} is {}, not {asked}",
+                "global {name} is {}, not {shown}",
                 global.interface.name
             )),
-            Some(_) if version == 0 => Err(format!("global {name} ({asked}) has no version 0")),
+            Some(_) if version == 0 => Err(format!("global {name} ({shown}) has no version 0")),
             Some(global) if version > global.version => Err(format!(
-                "global {name} ({asked}) has versions up to {}, not {version}",
+                "global {name} ({shown}) has versions up to {}, not {version}",
                 global.version
             )),
             Some(global) => Ok(global),
@@ -662,9 +740,23 @@ impl<C> Server<C> {
     /// Does what a request asks: the wire's own here, the others by the compositor.
     fn handle(&mut self, checked: Checked<'_>, handler: &mut impl Handler<C>) {
         match checked {
-            Checked::Sync(callback) => self.answer_sync(callback),
-            Checked::Registry(registry) => self.fill_registry(registry),
-            Checked::Bound(global, object) => handler.bound(self, global, object),
+            Checked::Display(wl_display::Request::Sync { callback }) => {
+                let callback_data = self.serial;
+                // It fails for a client that ends.
+                let _ = self.tell(callback, wl_callback::Event::Done { callback_data });
+            }
+            Checked::Display(wl_display::Request::GetRegistry { registry }) => {
+                self.fill_registry(registry);
+            }
+            Checked::Bound(global, object) => {
+                if !self
+                    .object(object)
+                    .is_some_and(|(interface, _)| is_the_wires(interface))
+                {
+                    handler.bound(self, global, object);
+                }
+            }
+            Checked::Fixes(fixes, request) => self.fix(fixes, request),
             Checked::Request(request) => {
                 let (object, interface) = (request.object, request.interface);
                 let destructor = request.message().destructor;
@@ -676,11 +768,26 @@ impl<C> Server<C> {
         }
     }
 
-    fn answer_sync(&mut self, callback: ObjectId) {
-        const DONE: u16 = 0;
-        let serial = [Argument::Uint(self.serial)];
-        // It fails for a client that ends.
-        let _ = self.send(callback, DONE, &serial);
+    /// Does what a request of `wl_fixes` asks.
+    fn fix(&mut self, fixes: ObjectId, request: wl_fixes::Request) {
+        match request {
+            wl_fixes::Request::Destroy => {
+                self.destroy(fixes);
+            }
+            wl_fixes::Request::DestroyRegistry { registry } => {
+                self.destroy(registry);
+            }
+            wl_fixes::Request::AckGlobalRemove { registry, name } => {
+                if !self.acknowledge(registry, name) {
+                    let number = registry.number();
+                    let text = format!(
+                        "wl_registry#{number} knows no global {name} that is gone and not acknowledged"
+                    );
+                    let code = wl_fixes::Error::InvalidAckRemove as u32;
+                    self.error(fixes, code, &text);
+                }
+            }
+        }
     }
 
     /// Tells a new registry of every global that its client may see.
@@ -693,12 +800,12 @@ impl<C> Server<C> {
         else {
             return;
         };
-        client.registries.push(registry);
+        client.registries.insert(registry);
         for global in &self.globals {
-            if !global.withdrawn && (global.visible)(&client.data) {
-                let (id, interface) = (global.id, global.interface);
-                let version = global.version;
-                announce(client, registry, id, interface, version, &mut self.scratch);
+            if global.withdrawn.is_none() && (global.visible)(&client.data) {
+                let event = announcement(global.id, global.interface, global.version);
+                // It fails for a client that ends.
+                let _ = client.tell(registry, event, &mut self.writer);
             }
         }
     }
@@ -706,12 +813,12 @@ impl<C> Server<C> {
 
 /// A request that may be handled, its new objects made.
 enum Checked<'a> {
-    /// `wl_display.sync`, and its callback.
-    Sync(ObjectId),
-    /// `wl_display.get_registry`, and the registry.
-    Registry(ObjectId),
+    /// One of `wl_display`.
+    Display(wl_display::Request),
     /// A global that a client bound, and its object.
     Bound(GlobalId, ObjectId),
+    /// One of a `wl_fixes` object.
+    Fixes(ObjectId, wl_fixes::Request),
     /// Any other.
     Request(Request<'a>),
 }
@@ -733,25 +840,24 @@ enum Refusal {
 
 /// Whether the wire handles the objects of this interface itself. Its callbacks end as soon as they are made:
 /// those that live are the compositor's.
-fn is_the_wires(interface: &Interface) -> bool {
-    interface.is(&WL_DISPLAY) || interface.is(&WL_REGISTRY)
+fn is_the_wires(interface: &'static Interface) -> bool {
+    let its_own = [
+        wl_display::INTERFACE,
+        wl_registry::INTERFACE,
+        wl_fixes::INTERFACE,
+    ];
+    its_own.iter().any(|own| ptr::eq(*own, interface))
 }
 
-/// Tells a registry of a global.
-fn announce<C>(
-    client: &mut Client<C>,
-    registry: ObjectId,
+/// What tells a registry of a global.
+fn announcement(
     global: GlobalId,
     interface: &'static Interface,
     version: u32,
-    scratch: &mut Vec<u8>,
-) {
-    const GLOBAL: u16 = 0;
-    let arguments = [
-        Argument::Uint(global.0),
-        Argument::Text(Some(interface.name.as_bytes())),
-        Argument::Uint(version),
-    ];
-    // It fails for a client that ends.
-    let _ = client.send(registry, GLOBAL, &arguments, scratch);
+) -> wl_registry::Event<'static> {
+    wl_registry::Event::Global {
+        name: global.0,
+        interface: interface.name.as_bytes(),
+        version,
+    }
 }

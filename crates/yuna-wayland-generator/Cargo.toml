@@ -1,0 +1,17 @@
+[package]
+name = "yuna-wayland-generator"
+description = "Writes Yuna's code of a Wayland protocol from the protocol's official description"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+uwui-xml = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

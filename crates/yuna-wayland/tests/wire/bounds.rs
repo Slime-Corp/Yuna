@@ -263,3 +263,22 @@ fn a_clients_descriptors_close_on_exec() {
     let flags = fcntl_getfd(&compositor.notes.descriptors[0]).expect("its flags");
     assert!(flags.contains(FdFlags::CLOEXEC));
 }
+
+/// The error has no room, and the compositor hears of the fault all the same.
+#[test]
+fn a_fault_of_a_client_that_reads_nothing_is_still_the_reason_of_its_end() {
+    let mut compositor = Compositor::new();
+    let (mut client, id, thing) = compositor.join(1);
+    fill(&mut compositor, thing);
+    let waiting = |compositor: &Compositor| compositor.server.unread(id).expect("a client").0;
+    while waiting(&compositor) <= UNREAD_LIMIT - 12 {
+        tick(&mut compositor, thing, 0).expect("room");
+    }
+    client.send(&message(THING_NUMBER, LATE, &[]));
+    compositor.round();
+    let ended = &compositor.notes.ended[..];
+    assert!(
+        matches!(ended, [(ended, Ended::Error(_))] if *ended == id),
+        "{ended:?}"
+    );
+}

@@ -1,6 +1,6 @@
 //! One client's side of the wire: its socket, its buffers, its objects, and why it ends.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 use rustix::net::{Shutdown, shutdown};
@@ -10,6 +10,9 @@ use super::interface::{Interface, Kind, Message};
 use super::message::{self, Argument, Arguments, MAX_MESSAGE_BYTES, Parsed, Sent, Unwritable};
 use super::objects::{ObjectId, Objects};
 use super::outgoing::{Flushing, Outgoing};
+use super::trace::{Trace, Traced};
+use super::typed::TypedEvent;
+use crate::protocol::wayland::wl_display;
 
 /// A client, from its connection to its end. It never names another one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -73,6 +76,15 @@ pub enum NotSent {
     TooLong,
 }
 
+/// What writes the events of every client.
+#[derive(Default)]
+pub(crate) struct Writer {
+    /// Where an event is written before it is queued. Its memory serves for the next.
+    bytes: Vec<u8>,
+    /// Told of each message, if the compositor asked for it.
+    pub trace: Option<Trace>,
+}
+
 pub(crate) struct Client<C> {
     pub data: C,
     pub socket: OwnedFd,
@@ -89,7 +101,7 @@ pub(crate) struct Client<C> {
     /// Whether the compositor was told so.
     pub told_full: bool,
     /// Its `wl_registry` objects, one or two for most: kept apart from the others, which may be many.
-    pub registries: Vec<ObjectId>,
+    pub registries: BTreeSet<ObjectId>,
     /// Whether it takes no event any more, though requests that it sent may wait.
     deaf: bool,
     /// Why it is to end, as soon as nothing uses it.
@@ -107,7 +119,7 @@ impl<C> Client<C> {
             urgent: false,
             full: false,
             told_full: false,
-            registries: Vec::new(),
+            registries: BTreeSet::new(),
             deaf: false,
             ending: None,
         }
@@ -122,18 +134,34 @@ impl<C> Client<C> {
         self.ending.get_or_insert(reason);
     }
 
-    /// Queues an event of `object`. `scratch` is where it is written first.
+    /// Queues an event of `object`, whose interface must be the event's.
+    pub fn tell<E: TypedEvent>(
+        &mut self,
+        object: ObjectId,
+        event: E,
+        writer: &mut Writer,
+    ) -> Result<(), NotSent> {
+        event.write(|opcode, arguments| {
+            self.send(object, Some(E::INTERFACE), opcode, arguments, writer)
+        })
+    }
+
+    /// Queues an event of `object`, of the interface `expected` if one is.
     pub fn send(
         &mut self,
         object: ObjectId,
+        expected: Option<&'static Interface>,
         opcode: u16,
         arguments: &[Sent<'_>],
-        scratch: &mut Vec<u8>,
+        writer: &mut Writer,
     ) -> Result<(), NotSent> {
         if self.ending.is_some() {
             return Err(NotSent::Gone);
         }
         let sender = self.objects.get(object).ok_or(NotSent::Gone)?;
+        if expected.is_some_and(|expected| !sender.interface.is(expected)) {
+            return Err(NotSent::Wrong);
+        }
         let event = sender
             .interface
             .events
@@ -141,7 +169,7 @@ impl<C> Client<C> {
             .filter(|event| event.since <= sender.version)
             .ok_or(NotSent::Wrong)?;
         message::write(
-            scratch,
+            &mut writer.bytes,
             object.number(),
             opcode,
             event.arguments,
@@ -153,11 +181,19 @@ impl<C> Client<C> {
             Unwritable::TooLong => NotSent::TooLong,
         })?;
         if !self.deaf {
-            self.queue(scratch, arguments);
+            if let Some(trace) = &mut writer.trace {
+                let traced = Traced {
+                    object,
+                    interface: sender.interface,
+                    message: event,
+                };
+                traced.event(trace, arguments, &self.objects);
+            }
+            self.queue(&writer.bytes, arguments);
             self.urgent = true;
         }
         if event.destructor {
-            self.destroy(object, scratch);
+            self.destroy(object, writer);
         }
         if self.deaf || self.ending.is_some() {
             return Err(NotSent::Gone);
@@ -181,16 +217,20 @@ impl<C> Client<C> {
             self.suits(object, interface).then_some(object)
         })?;
         for (kind, value) in message.arguments.iter().zip(&mut arguments.values) {
-            if let (Kind::NewObject { interface }, Parsed::ToMake(number)) = (kind, &*value)
+            let (Kind::NewObject { interface }, Parsed::ToMake(number)) = (kind, &*value) else {
+                continue;
+            };
+            let made = match interface {
+                Some(interface) => self.objects.insert(*number, interface, version).ok(),
                 // `wl_registry.bind` alone names none: the server makes its object, once the global is known.
-                && let Some(interface) = interface
-            {
-                let Ok(made) = self.objects.insert(*number, interface, version) else {
-                    self.unmake(arguments);
-                    return None;
-                };
-                *value = Parsed::NewObject(made);
-            }
+                None if self.objects.accepts(*number) => continue,
+                None => None,
+            };
+            let Some(made) = made else {
+                self.unmake(arguments);
+                return None;
+            };
+            *value = Parsed::NewObject(made);
         }
         Some(())
     }
@@ -237,8 +277,7 @@ impl<C> Client<C> {
     }
 
     /// Ends an object, and tells its client that a number of its own is free. Whether the object lived.
-    pub fn destroy(&mut self, object: ObjectId, scratch: &mut Vec<u8>) -> bool {
-        const DELETE_ID: u16 = 1;
+    pub fn destroy(&mut self, object: ObjectId, writer: &mut Writer) -> bool {
         if self.objects.remove(object).is_none() {
             return false;
         }
@@ -246,9 +285,9 @@ impl<C> Client<C> {
             && let Some((display, _)) = self.objects.at(super::server::DISPLAY)
         {
             let urgent = self.urgent;
-            let number = [Argument::Uint(object.number())];
+            let id = object.number();
             // It fails for a client that ends, which has nothing to learn.
-            let _ = self.send(display, DELETE_ID, &number, scratch);
+            let _ = self.tell(display, wl_display::Event::DeleteId { id }, writer);
             // Hundreds of numbers are worth it, so that none waits without end.
             self.urgent = urgent || self.outgoing.len() > MAX_MESSAGE_BYTES;
         }

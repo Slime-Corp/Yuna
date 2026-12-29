@@ -56,6 +56,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "requests"
+path = "targets/requests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "wire"
 path = "targets/wire.rs"
 test = false

@@ -1,9 +1,14 @@
-//! A compositor on libwayland that offers the tests' interface and notes what it is told, as the tests'
+//! A compositor on libwayland that offers what the tests ask and notes what it is told, as the tests'
 //! compositor on Yuna's wire does.
+//!
+//! The interfaces are those that `wayland-scanner` describes in C, but for the tests' own, `test_thing`, described from
+//! Yuna's. Yuna's say one thing more, which C does not: which messages end their object.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_int, c_void};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::ptr;
 
 use yuna_wayland::wire::{Argument, Interface, Kind, Sent};
@@ -44,22 +49,29 @@ pub struct JudgedClient {
     watch: *const Watch,
 }
 
-/// A global of the judge's.
+/// A global of the judge's, by its place among them.
 #[derive(Clone, Copy)]
-pub struct JudgedGlobal(*mut ffi::Global);
+pub struct JudgedGlobal(usize);
+
+/// What a global is made of, which libwayland gives back when a client binds it.
+struct Offered {
+    interface: &'static Interface,
+    /// Null once it is forgotten.
+    global: Cell<*mut ffi::Global>,
+    notes: *const Notes,
+}
 
 /// The server.
 pub struct Libwayland {
     display: *mut ffi::Display,
     notes: Box<Notes>,
-    interface: *const ffi::Interface,
+    globals: Vec<*mut Offered>,
     watches: Vec<*mut Watch>,
 }
 
 impl Libwayland {
-    /// A server that offers nothing yet. `interface` is that of its globals. A client may leave `unread_limit` bytes
-    /// of events unread.
-    pub fn new(interface: &'static Interface, unread_limit: usize) -> Self {
+    /// A server that offers nothing yet. A client may leave `unread_limit` bytes of events unread.
+    pub fn new(unread_limit: usize) -> Self {
         // SAFETY: the handler ignores its arguments.
         unsafe { ffi::wl_log_set_handler_server(keep_quiet) };
         // SAFETY: it takes nothing.
@@ -70,33 +82,68 @@ impl Libwayland {
         Self {
             display,
             notes: Box::default(),
-            interface: described(interface),
+            globals: Vec::new(),
             watches: Vec::new(),
         }
     }
 
-    /// Offers the interface in this version.
-    pub fn offer(&mut self, version: u32) -> JudgedGlobal {
-        let notes = ptr::from_ref(&*self.notes).cast_mut().cast();
+    /// Listens at this path, a whole one. Whether it could.
+    pub fn listen(&mut self, path: &Path) -> bool {
+        let path = CString::new(path.as_os_str().as_bytes()).expect("no zero");
+        // SAFETY: the display lives, and copies the text.
+        unsafe { ffi::wl_display_add_socket(self.display, path.as_ptr()) == 0 }
+    }
+
+    /// Offers an interface in this version.
+    pub fn offer(&mut self, interface: &'static Interface, version: u32) -> JudgedGlobal {
+        let offered = Box::into_raw(Box::new(Offered {
+            interface,
+            global: Cell::new(ptr::null_mut()),
+            notes: &raw const *self.notes,
+        }));
         let version = c_int::try_from(version).expect("a small version");
-        // SAFETY: the display lives; the interface is leaked and the notes are boxed, which both outlive it.
-        // `bind` reads its data as these notes.
-        let global =
-            unsafe { ffi::wl_global_create(self.display, self.interface, version, notes, bind) };
-        assert!(!global.is_null(), "no global");
-        JudgedGlobal(global)
+        // SAFETY: the display lives; the interface is leaked or C's constant; what is offered is freed after the
+        // display's end alone, and the notes are boxed for as long. `bind` and `withdrawn` read its data as such.
+        unsafe {
+            let global =
+                ffi::wl_global_create(self.display, in_c(interface), version, offered.cast(), bind);
+            assert!(!global.is_null(), "no global");
+            ffi::wl_global_set_withdrawn_listener(global, withdrawn);
+            (*offered).global.set(global);
+        }
+        self.globals.push(offered);
+        JudgedGlobal(self.globals.len() - 1)
     }
 
-    /// Tells the clients that a global is gone.
+    fn global(&self, global: JudgedGlobal) -> Option<*mut ffi::Global> {
+        // SAFETY: what is offered lives as long as the server.
+        let global = unsafe { (*self.globals[global.0]).global.get() };
+        (!global.is_null()).then_some(global)
+    }
+
+    /// Whether the global is not forgotten: as libwayland's documentation asks, it is once libwayland says that no
+    /// client may bind it any more.
+    pub fn is_known(&self, global: JudgedGlobal) -> bool {
+        self.global(global).is_some()
+    }
+
+    /// Tells the clients that a global is gone, once.
     pub fn withdraw(&mut self, global: JudgedGlobal) {
-        // SAFETY: the caller has not forgotten the global.
-        unsafe { ffi::wl_global_remove(global.0) }
+        if let Some(global) = self.global(global) {
+            // SAFETY: the global is not forgotten.
+            unsafe { ffi::wl_global_remove(global) }
+        }
     }
 
-    /// Forgets a global, never used again.
+    /// Forgets a global.
     pub fn forget(&mut self, global: JudgedGlobal) {
-        // SAFETY: as above.
-        unsafe { ffi::wl_global_destroy(global.0) }
+        if let Some(known) = self.global(global) {
+            // SAFETY: as above, and its pointer is not used again.
+            unsafe {
+                ffi::wl_global_destroy(known);
+                (*self.globals[global.0]).global.set(ptr::null_mut());
+            }
+        }
     }
 
     /// Takes a client's connected socket.
@@ -166,14 +213,19 @@ impl Libwayland {
     }
 
     /// Makes an object, whose number is the server's.
-    pub fn create(&mut self, client: JudgedClient, version: u32) -> Option<u32> {
+    pub fn create(
+        &mut self,
+        client: JudgedClient,
+        interface: &'static Interface,
+        version: u32,
+    ) -> Option<u32> {
         if self.is_gone(client) {
             return None;
         }
         let version = c_int::try_from(version).expect("a small version");
         let notes = &raw const *self.notes;
         // SAFETY: the client has not ended; the interface and the notes outlive its resources.
-        let made = unsafe { make(client.client, self.interface, version, 0, notes) };
+        let made = unsafe { make(client.client, interface, version, 0, notes) };
         // SAFETY: the resource was just made.
         Some(unsafe { ffi::wl_resource_get_id(made) })
     }
@@ -183,10 +235,11 @@ impl Libwayland {
         let Some(resource) = self.resource(client, number) else {
             return false;
         };
+        let noted = self.notes.destroyed.borrow().len();
         // SAFETY: the resource lives.
         unsafe { ffi::wl_resource_destroy(resource) };
         // As Yuna's wire: what the compositor ends itself is not told.
-        self.notes.destroyed.borrow_mut().pop();
+        self.notes.destroyed.borrow_mut().truncate(noted);
         true
     }
 
@@ -209,8 +262,8 @@ impl Libwayland {
         self.notes.refuse_next.set(None);
     }
 
-    /// Queues an event of the client's object of this number. The arguments must be the event's own: C checks
-    /// nothing.
+    /// Queues an event of the client's object of this number, and ends the object if the event does. The arguments must
+    /// be the event's own: C checks nothing.
     pub fn send(&mut self, client: JudgedClient, number: u32, opcode: u16, values: &[Value<'_>]) {
         let Some(resource) = self.resource(client, number) else {
             return;
@@ -258,6 +311,11 @@ impl Libwayland {
         // to is kept above until the call returns.
         unsafe {
             ffi::wl_resource_post_event_array(resource, u32::from(opcode), arguments.as_mut_ptr());
+            // `make` gave it to every object that a compositor tells something.
+            let made = &*ffi::wl_resource_get_user_data(resource).cast::<Made>();
+            if made.interface.events[usize::from(opcode)].destructor {
+                self.destroy(client, number);
+            }
         }
     }
 
@@ -294,6 +352,10 @@ impl Drop for Libwayland {
             // SAFETY: each was made by `Box::into_raw`, and nothing uses it once the display has ended.
             drop(unsafe { Box::from_raw(watch) });
         }
+        for offered in self.globals.drain(..) {
+            // SAFETY: as above.
+            drop(unsafe { Box::from_raw(offered) });
+        }
     }
 }
 
@@ -309,69 +371,115 @@ unsafe extern "C" fn client_gone(listener: *mut ffi::Listener, _: *mut c_void) {
     }
 }
 
-/// Makes an object that notes its requests and its end.
+/// What an object is made of, its resource's data.
+struct Made {
+    interface: &'static Interface,
+    notes: *const Notes,
+}
+
+/// Makes an object that notes its requests and its end, or one of `wl_fixes`, which answers its own.
 ///
 /// # Safety
 ///
-/// The client lives, and `interface` and `notes` outlive its resources.
+/// The client lives, and `notes` outlives its resources.
 unsafe fn make(
     client: *mut ffi::Client,
-    interface: *const ffi::Interface,
+    interface: &'static Interface,
     version: c_int,
     number: u32,
     notes: *const Notes,
 ) -> *mut ffi::Resource {
-    // SAFETY: as promised. The resource keeps its interface as its implementation, which `note_request` reads.
+    let made = Box::into_raw(Box::new(Made { interface, notes })).cast();
+    // SAFETY: as promised. `note_end` frees the data, once libwayland has ended the resource.
     unsafe {
-        let resource = ffi::wl_resource_create(client, interface, version, number);
+        // An object made by another takes its version, which its own interface may not have: a compositor in C chooses,
+        // and Yuna's wire gives it its interface's latest.
+        let version = version.min(interface.version.cast_signed());
+        let resource = ffi::wl_resource_create(client, in_c(interface), version, number);
         assert!(!resource.is_null(), "no resource");
-        let data = notes.cast_mut().cast();
-        ffi::wl_resource_set_dispatcher(
-            resource,
-            note_request,
-            interface.cast(),
-            data,
-            Some(note_end),
-        );
+        let dispatcher = if interface.name == "wl_fixes" {
+            fix
+        } else {
+            note_request
+        };
+        ffi::wl_resource_set_dispatcher(resource, dispatcher, ptr::null(), made, Some(note_end));
         resource
     }
 }
 
-unsafe extern "C" fn bind(client: *mut ffi::Client, notes: *mut c_void, version: u32, number: u32) {
-    let interface = THING_IN_C.get().expect("described before it is offered").0;
-    // SAFETY: libwayland gives a client that lives, and the notes that the global was given.
+unsafe extern "C" fn bind(
+    client: *mut ffi::Client,
+    offered: *mut c_void,
+    version: u32,
+    number: u32,
+) {
+    // SAFETY: libwayland gives a client that lives, and what the global was given, which lives as long as the server.
     unsafe {
-        make(
-            client,
-            interface,
-            version.cast_signed(),
-            number,
-            notes.cast(),
-        )
-    };
-}
-
-unsafe extern "C" fn note_end(resource: *mut ffi::Resource) {
-    // SAFETY: libwayland gives a resource that lives until this returns, whose data are the notes.
-    unsafe {
-        let notes = &*ffi::wl_resource_get_user_data(resource).cast::<Notes>();
-        let number = ffi::wl_resource_get_id(resource);
-        notes.destroyed.borrow_mut().push(number);
+        let offered = &*offered.cast::<Offered>();
+        let version = version.cast_signed();
+        make(client, offered.interface, version, number, offered.notes);
     }
 }
 
+unsafe extern "C" fn withdrawn(global: *mut ffi::Global) {
+    // SAFETY: libwayland gives a global that lives, whose data is what it was offered with, and allows its end here.
+    unsafe {
+        let offered = &*ffi::wl_global_get_user_data(global).cast::<Offered>();
+        ffi::wl_global_destroy(global);
+        offered.global.set(ptr::null_mut());
+    }
+}
+
+unsafe extern "C" fn note_end(resource: *mut ffi::Resource) {
+    // SAFETY: libwayland gives a resource that lives until this returns, whose data `make` gave it. Nothing reads them
+    // after its end.
+    unsafe {
+        let made = Box::from_raw(ffi::wl_resource_get_user_data(resource).cast::<Made>());
+        let number = ffi::wl_resource_get_id(resource);
+        if made.interface.name != "wl_fixes" {
+            (*made.notes).destroyed.borrow_mut().push(number);
+        }
+    }
+}
+
+/// Answers a request of `wl_fixes` as libwayland's documentation asks.
+unsafe extern "C" fn fix(
+    _: *const c_void,
+    fixes: *mut c_void,
+    opcode: u32,
+    _: *const ffi::Message,
+    arguments: *mut ffi::Argument,
+) -> c_int {
+    let fixes = fixes.cast::<ffi::Resource>();
+    // SAFETY: libwayland gives a resource that lives, and the arguments of its request, whose objects live.
+    unsafe {
+        match opcode {
+            0 => ffi::wl_resource_destroy(fixes),
+            1 => ffi::wl_resource_destroy((*arguments).o),
+            _ => {
+                let (registry, name) = ((*arguments).o, (*arguments.add(1)).u);
+                ffi::wl_fixes_handle_ack_global_remove(fixes, registry, name);
+            }
+        }
+    }
+    0
+}
+
 unsafe extern "C" fn note_request(
-    interface: *const c_void,
+    _: *const c_void,
     resource: *mut c_void,
-    _: u32,
+    opcode: u32,
     message: *const ffi::Message,
     arguments: *mut ffi::Argument,
 ) -> c_int {
     let resource = resource.cast::<ffi::Resource>();
-    // SAFETY: libwayland gives a resource that lives, whose data are the notes, the message of its request, and an argument
-    // for each letter of the signature, of the kind that the letter says.
+    // SAFETY: libwayland gives a resource that lives, whose data `make` gave it, the message of its request, and an
+    // argument for each letter of the signature, of the kind that the letter says.
     unsafe {
-        let notes = &*ffi::wl_resource_get_user_data(resource).cast::<Notes>();
+        let Made { interface, notes } = &*ffi::wl_resource_get_user_data(resource).cast::<Made>();
+        let request = &interface.requests[opcode as usize];
+        let notes_of_all = *notes;
+        let notes = &*notes_of_all;
         let name = CStr::from_ptr((*message).name).to_string_lossy();
         let signature = CStr::from_ptr((*message).signature).to_bytes();
         let kinds = signature
@@ -396,7 +504,13 @@ unsafe extern "C" fn note_request(
                 b'n' => {
                     let client = ffi::wl_resource_get_client(resource);
                     let version = ffi::wl_resource_get_version(resource);
-                    make(client, interface.cast(), version, argument.n, notes);
+                    let Kind::NewObject {
+                        interface: Some(interface),
+                    } = request.arguments[at]
+                    else {
+                        panic!("{name} makes no object");
+                    };
+                    make(client, interface, version, argument.n, notes_of_all);
                     argument.n.to_string()
                 }
                 b'a' => {
@@ -420,7 +534,7 @@ unsafe extern "C" fn note_request(
         if let Some(code) = notes.refuse_next.take() {
             ffi::wl_resource_post_error(resource, code, c"refused".as_ptr());
         }
-        if name == "destroy" {
+        if request.destructor {
             ffi::wl_resource_destroy(resource);
         }
     }
@@ -437,8 +551,27 @@ unsafe impl Sync for InC {}
 
 static THING_IN_C: std::sync::OnceLock<InC> = std::sync::OnceLock::new();
 
-/// The interface as C's structures, whose messages name no interface but itself.
+/// The interfaces that `wayland-scanner` describes in C: libwayland's own for the core.
+fn scanned() -> &'static [*const ffi::Interface] {
+    // SAFETY: C's constants, an array of this length.
+    unsafe { std::slice::from_raw_parts(ffi::yuna_interfaces, ffi::yuna_interface_count) }
+}
+
+/// The interface as C has it.
+fn in_c(interface: &'static Interface) -> *const ffi::Interface {
+    let mut scanned = scanned().iter().copied();
+    // SAFETY: C's constants, whose names end with a zero.
+    let its_own = |known: &*const ffi::Interface| unsafe {
+        CStr::from_ptr((**known).name).to_bytes() == interface.name.as_bytes()
+    };
+    scanned
+        .find(its_own)
+        .unwrap_or_else(|| described(interface))
+}
+
+/// The tests' interface as C's structures, whose messages name no interface but itself.
 fn described(interface: &'static Interface) -> *const ffi::Interface {
+    assert_eq!(interface.name, "test_thing", "no other is unknown to C");
     THING_IN_C
         .get_or_init(|| {
             let text = |text: &str| CString::new(text).expect("no zero").into_raw().cast_const();
@@ -512,32 +645,36 @@ pub fn signature(message: &yuna_wayland::wire::Message) -> String {
     signature
 }
 
-/// What libwayland says of an interface: its name, its version, and the name and the signature of each request and
-/// each event.
-pub type Description = (String, u32, Vec<(String, String)>, Vec<(String, String)>);
+/// An interface: its name, its version, its requests and its events.
+pub type Description = (String, u32, Vec<Described>, Vec<Described>);
 
-/// libwayland's own descriptions of `wl_display`, `wl_registry` and `wl_callback`.
-pub fn the_wires_own() -> [Description; 3] {
-    // SAFETY: libwayland's constants, whose texts end with a zero and whose counts are those of their arrays.
-    unsafe {
-        [
-            description(&raw const ffi::wl_display_interface),
-            description(&raw const ffi::wl_registry_interface),
-            description(&raw const ffi::wl_callback_interface),
-        ]
-    }
+/// A message: its name, its signature, and the interface that each of its arguments names.
+pub type Described = (String, String, Vec<Option<String>>);
+
+/// What `wayland-scanner` says of each interface.
+pub fn descriptions() -> Vec<Description> {
+    // SAFETY: C's constants, whose texts end with a zero and whose counts are those of their arrays.
+    let described = scanned().iter().map(|&it| unsafe { description(it) });
+    described.collect()
 }
 
 /// # Safety
 ///
-/// `interface` is one of libwayland's constants.
+/// `interface` is one of C's constants.
 unsafe fn description(interface: *const ffi::Interface) -> Description {
     let messages = |first: *const ffi::Message, count: c_int| {
         (0..usize::try_from(count).expect("a count"))
             .map(|at| {
                 // SAFETY: as promised, `first` begins an array of `count`.
                 let message = unsafe { &*first.add(at) };
-                (text(message.name), text(message.signature))
+                let signature = text(message.signature);
+                let arguments = signature.chars().filter(char::is_ascii_alphabetic).count();
+                // SAFETY: as many types as arguments, each null or one of C's constants.
+                let types = (0..arguments).map(|at| unsafe {
+                    let named = *message.types.add(at);
+                    (!named.is_null()).then(|| text((*named).name))
+                });
+                (text(message.name), signature, types.collect())
             })
             .collect()
     };
@@ -551,8 +688,25 @@ unsafe fn description(interface: *const ffi::Interface) -> Description {
     )
 }
 
+/// Every enumeration that `wayland-scanner` describes: its name after its interface's, such as `wl_seat_capability`, and
+/// whether a number means something of it in a version.
+pub fn enumerations() -> Vec<(String, impl Fn(u32, u32) -> bool)> {
+    // SAFETY: C's constants, an array of this length.
+    let known =
+        unsafe { std::slice::from_raw_parts(ffi::yuna_enumerations, ffi::yuna_enumeration_count) };
+    known
+        .iter()
+        .map(|known| {
+            let is_valid = known.is_valid;
+            // SAFETY: a function of two numbers, that reads nothing else.
+            let is_valid = move |raw, version| unsafe { is_valid(raw, version) };
+            (text(known.name), is_valid)
+        })
+        .collect()
+}
+
 fn text(start: *const std::ffi::c_char) -> String {
-    // SAFETY: given by `description` alone, a text of libwayland's constants.
+    // SAFETY: given above alone, a text of C's constants.
     unsafe { CStr::from_ptr(start) }
         .to_string_lossy()
         .into_owned()

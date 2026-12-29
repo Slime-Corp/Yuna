@@ -7,6 +7,9 @@ mod client;
 #[path = "wire/compositor.rs"]
 #[allow(dead_code, reason = "shared with the wire's tests")]
 mod compositor;
+#[path = "wire/typed.rs"]
+#[allow(dead_code, reason = "shared with the wire's tests")]
+mod typed;
 
 use std::os::fd::{AsFd, OwnedFd};
 

@@ -8,5 +8,12 @@ mod client;
 mod compositor;
 mod fault_list;
 mod faults;
+mod fixes;
 mod fuzzed;
 mod handler;
+mod trace;
+#[allow(
+    dead_code,
+    reason = "shared with `references/wayland`, which uses the rest"
+)]
+mod typed;

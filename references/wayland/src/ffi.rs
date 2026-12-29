@@ -65,12 +65,24 @@ pub type Bind = unsafe extern "C" fn(*mut Client, *mut c_void, u32, u32);
 pub type Dispatcher =
     unsafe extern "C" fn(*const c_void, *mut c_void, u32, *const Message, *mut Argument) -> c_int;
 pub type ResourceDestroy = unsafe extern "C" fn(*mut Resource);
+pub type Withdrawn = unsafe extern "C" fn(*mut Global);
 /// Its second argument is a `va_list`, which nothing here reads.
 pub type Log = unsafe extern "C" fn(*const c_char, *mut c_void);
 
+/// An enumeration, and `wayland-scanner`'s function that says whether a number means something in a version.
+#[repr(C)]
+pub struct Enumeration {
+    pub name: *const c_char,
+    pub is_valid: unsafe extern "C" fn(u32, u32) -> bool,
+}
+
 unsafe extern "C" {
-    pub static wl_display_interface: Interface;
-    pub static wl_registry_interface: Interface;
+    // Written by `build.rs`.
+    pub static yuna_interfaces: *const *const Interface;
+    pub static yuna_interface_count: usize;
+    pub static yuna_enumerations: *const Enumeration;
+    pub static yuna_enumeration_count: usize;
+
     pub static wl_callback_interface: Interface;
     pub static wl_compositor_interface: Interface;
     pub static wl_surface_interface: Interface;
@@ -80,6 +92,7 @@ unsafe extern "C" {
     pub fn wl_display_destroy(display: *mut Display);
     pub fn wl_display_destroy_clients(display: *mut Display);
     pub fn wl_display_get_event_loop(display: *mut Display) -> *mut EventLoop;
+    pub fn wl_display_add_socket(display: *mut Display, name: *const c_char) -> c_int;
     pub fn wl_display_flush_clients(display: *mut Display);
     pub fn wl_display_next_serial(display: *mut Display) -> u32;
     pub fn wl_display_set_default_max_buffer_size(display: *mut Display, size: usize);
@@ -98,6 +111,13 @@ unsafe extern "C" {
     ) -> *mut Global;
     pub fn wl_global_remove(global: *mut Global);
     pub fn wl_global_destroy(global: *mut Global);
+    pub fn wl_global_set_withdrawn_listener(global: *mut Global, withdrawn: Withdrawn);
+    pub fn wl_global_get_user_data(global: *const Global) -> *mut c_void;
+    pub fn wl_fixes_handle_ack_global_remove(
+        fixes: *mut Resource,
+        registry: *mut Resource,
+        name: u32,
+    );
 
     pub fn wl_resource_create(
         client: *mut Client,

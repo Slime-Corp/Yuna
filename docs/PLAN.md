@@ -15,9 +15,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **M2.10, captures off the loop, and the GPU's loss**: done on 2026-12-29 ([captures](rules/captures.md),
   [failures](rules/frames-that-fail.md)). An agent that captures without pause costs no frame at 4K on the GPU, nor at 1080p
   on the processor. The cursor in a capture moves to M2.12f.
-- **The trial of [Wayland's wire](plan/m2.25-waylands-wire.md)**, beside the other milestones: its first, the messages, done on
-  2026-12-29 ([rules](rules/waylands-wire.md)), compared with libwayland, in no program yet. Its second, the generator and
-  `xdg-shell`, waits for the owner's go.
+- **The trial of [Wayland's wire](plan/m2.25-waylands-wire.md)**, beside the other milestones, done on 2026-12-29: the
+  [messages](rules/waylands-wire.md), then [their types](rules/wayland-protocols-code.md), written from the official
+  descriptions, compared with libwayland, in no program yet. The rest waits for M2.19, and for the owner's go.
 - **M2.21, layer-shell, and the shape of a protocol module**: done on 2026-12-29
   ([protocol modules](rules/protocol-modules.md), [layer shell](rules/layer-shell.md)). `yuna-wayland`
   wraps wayland-rs behind per-protocol traits and one adaptor; `layer-shell` v5 works headless with

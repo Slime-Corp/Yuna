@@ -64,16 +64,17 @@ impl Outgoing {
             && self.descriptors.len() + descriptors <= MAX_WAITING_DESCRIPTORS
     }
 
-    /// Adds a whole message, which [`Self::has_room`] for, and copies of its descriptors. Nothing of it when one cannot
-    /// be copied, so that no message goes without them.
+    /// Adds a whole message, which [`Self::has_room`] for, and copies of its descriptors. When one cannot be
+    /// copied, the message is not added, and the client must end: the copies of the others stay.
     pub fn push<'a>(
         &mut self,
         message: &[u8],
         descriptors: impl Iterator<Item = BorrowedFd<'a>>,
     ) -> rustix::io::Result<()> {
-        let copies: Vec<_> = descriptors
-            .map(|descriptor| rustix::io::fcntl_dupfd_cloexec(descriptor, 0))
-            .collect::<Result<_, _>>()?;
+        for descriptor in descriptors {
+            let copy = rustix::io::fcntl_dupfd_cloexec(descriptor, 0)?;
+            self.descriptors.push_back(copy);
+        }
         let needed = self.bytes.len() + message.len();
         if needed > self.bytes.capacity() {
             // Doubled, as it would be by itself, but never past the limit.
@@ -81,7 +82,6 @@ impl Outgoing {
             self.bytes.reserve_exact(capacity - self.bytes.len());
         }
         self.bytes.extend(message);
-        self.descriptors.extend(copies);
         Ok(())
     }
 
