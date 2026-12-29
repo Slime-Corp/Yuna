@@ -1,7 +1,7 @@
 # What Yuna writes itself, and what proves it
 
 Concerns: `Cargo.toml`, `deny.toml`, `crates/map.toml`, `crates/yuna/Cargo.toml`, `crates/yuna-render/Cargo.toml`, `crates/yuna/src/dbus`,
-`crates/yuna/src/xwayland`, `crates/yuna/src/keymap.rs`, `crates/yuna/src/rest.rs`
+`crates/yuna/src/xwayland`, `crates/yuna/src/keymap.rs`, `crates/yuna/src/rest.rs`, `references`
 
 Which parts of a compositor Yuna writes, which it takes from uwui or keeps for good, and what a part of its own must prove
 before it takes a library's place. The owner's choice of 2026-12-29: independence, with the highest bar, as for
@@ -13,6 +13,9 @@ objects that they name.
 
 - **A library stays until its part has proved itself, whatever the date.** Nothing below forbids a library in use today, nor
   its new versions. No milestone under way waits for a replacement (owner).
+- **The references are apart, in `references/`**: a project for each part, with its own `Cargo.lock`, as `fuzz/` is, so that
+  neither a program nor Yuna's own lock holds them. The step `references` of the check gives a part and its judge the same bytes.
+- **How Yuna's messages work, and where they differ from libwayland on purpose**, has [its page](waylands-wire.md).
 
 ## Not built yet
 
@@ -60,8 +63,8 @@ cost; the stop at twice that cost, where the owner decides. What a compositor ch
   kept behind a switch during the week.
 - **The figures** are Yuna's [budgets](../budgets.md) and the parity script's, on the high tier, on the laptop and on the
   processor alone.
-- **A replaced library stays as a reference** in a project apart with its own `Cargo.lock`, as `fuzz/` is, so that neither a
-  program nor Yuna's own lock holds it. The clients of the tests and the bench are the exception, above.
+- **A replaced library stays as a reference** in `references/`, beside the judge. The clients of the tests and the bench are
+  the exception, above.
 - **A part estimated at two milestones or fewer is its own trial**: it stops at twice its estimate.
 
 ### Shared parts

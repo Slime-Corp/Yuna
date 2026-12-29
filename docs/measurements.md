@@ -9,6 +9,31 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.25, the trial's first milestone — A message on Yuna's own wire (2026-12-29)
+
+`nix develop .#parity -c references/wayland/cost.sh`: instructions and allocations of the server's side for one message,
+read by valgrind, so that the machine's load does not change them. Each figure is the difference of a run of 20,000
+messages and one of 10,000. libwayland 1.26.0, `wayland-server` 0.31.14 on its Rust backend, rustc 1.101.0, a release build.
+
+| Message | | Instructions | Allocations | Bytes allocated |
+|---|---|---:|---:|---:|
+| `wl_surface.damage`, a request of four numbers | Yuna | 636 | 0 | 0 |
+| | libwayland | 3,505 | 1 | 232 |
+| | wayland-rs | 2,141 | 0.01 | 3 |
+| `wl_surface.frame`, a request that makes an object, and the event that ends it | Yuna | 1,543 | 0 | 0 |
+| | libwayland | 5,235 | 6 | 788 |
+| | wayland-rs | 4,358 | 2.07 | 156 |
+| `wl_surface.preferred_buffer_scale`, an event of one number | Yuna | 492 | 0 | 0 |
+| | libwayland | 1,286 | 2 | 220 |
+| | wayland-rs | 943 | 0.01 | 3 |
+
+The figures hold the client's part, small and the same for all, and none of the kernel's, where
+each makes its own number of reads. Not measured: times, which want a quiet
+machine, and the laptop. What it is worth in a whole Yuna is known at the switch, by the parity script.
+
+**Any bytes in any pieces**, from one client, with events between them: 251,235 inputs in ten minutes (`fuzz/targets/wire.rs`,
+the high tier's desktop, other work beside it), none that broke the wire or left the other client without its answer.
+
 ## CI's duration, its work spread over more machines (2026-12-29)
 
 GitHub's `ubuntu-24.04` runners, 4 processors each. A run lasts from its start to the end of its last job.
