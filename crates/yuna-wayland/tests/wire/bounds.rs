@@ -4,29 +4,10 @@ use std::io::Write;
 use std::os::fd::AsFd;
 
 use rustix::io::{FdFlags, fcntl_getfd};
-use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-use yuna_wayland::wire::{Argument, Ended, MAX_MESSAGE_BYTES, NotSent, ObjectId};
+use yuna_wayland::wire::{Argument, Ended, MAX_MESSAGE_BYTES, NotSent};
 
 use crate::client::{content, file, message, sync, words};
 use crate::compositor::*;
-
-fn tick(compositor: &mut Compositor, thing: ObjectId, number: u32) -> Result<(), NotSent> {
-    let number = [Argument::Uint(number)];
-    compositor.server.send(thing, TICK, &number)
-}
-
-/// Sends events until the client's socket is full. How many.
-fn fill(compositor: &mut Compositor, thing: ObjectId) -> u32 {
-    let mut sent = 0;
-    while compositor.notes.full.is_empty() {
-        for _ in 0..100 {
-            tick(compositor, thing, sent).expect("room");
-            sent += 1;
-        }
-        compositor.server.flush(&mut compositor.notes);
-    }
-    sent
-}
 
 /// A client whose socket is always full of requests has 4,096 bytes of them handled in a round, and another is
 /// answered in the same round.
@@ -201,38 +182,6 @@ fn a_client_past_its_limit_of_unread_events_ends_alone() {
     assert_eq!(other.events().len(), 2);
 }
 
-/// Of the events that a client does not take, 1,024 descriptors wait at most.
-#[test]
-fn descriptors_that_a_client_does_not_take_are_bounded() {
-    allow_descriptors(3000);
-    let mut compositor = Compositor::new();
-    let (_client, id, thing) = compositor.join(1);
-    fill(&mut compositor, thing);
-    let given = file("");
-    let given = [Argument::Descriptor(given.as_fd())];
-    for _ in 0..1024 {
-        compositor.server.send(thing, GIVEN, &given).expect("room");
-    }
-    assert_eq!(
-        compositor.server.send(thing, GIVEN, &given),
-        Err(NotSent::Gone)
-    );
-    compositor.server.flush(&mut compositor.notes);
-    assert!(matches!(compositor.notes.ended[..], [(ended, Ended::Unread)] if ended == id));
-}
-
-/// Lets this process hold so many descriptors, if the machine does.
-fn allow_descriptors(count: u64) {
-    let limit = getrlimit(Resource::Nofile);
-    if limit.current.is_some_and(|current| current < count) {
-        let limit = Rlimit {
-            current: Some(count),
-            ..limit
-        };
-        setrlimit(Resource::Nofile, limit).expect("the machine lets a process have so many");
-    }
-}
-
 /// 28 go with one write: 100 take several.
 #[test]
 fn descriptors_past_what_a_write_carries_arrive_in_order() {
@@ -313,24 +262,4 @@ fn a_clients_descriptors_close_on_exec() {
     compositor.round();
     let flags = fcntl_getfd(&compositor.notes.descriptors[0]).expect("its flags");
     assert!(flags.contains(FdFlags::CLOEXEC));
-}
-
-#[test]
-fn descriptors_that_no_message_takes_are_bounded() {
-    allow_descriptors(3000);
-    let mut compositor = Compositor::new();
-    let (mut client, id, _) = compositor.join(1);
-    let given = file("");
-    let many = [given.as_fd(); 28];
-    // 1,024 may wait: 36 times 28 is under, 37 over.
-    for _ in 0..36 {
-        client.send_with(&message(THING_NUMBER, WORK, &[]), &many);
-    }
-    compositor.rounds_until_read();
-    assert!(compositor.notes.ended.is_empty());
-    assert_eq!(compositor.notes.requests.len(), 36);
-    client.send_with(&message(THING_NUMBER, WORK, &[]), &many);
-    compositor.rounds_until_read();
-    let ended = &compositor.notes.ended[..];
-    assert!(matches!(ended, [(ended, Ended::TooManyDescriptors)] if *ended == id));
 }

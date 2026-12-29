@@ -1,6 +1,6 @@
 # How Yuna reads and writes Wayland's messages
 
-Concerns: `crates/yuna-wayland/src/wire`, `crates/yuna-wayland/tests/wire`, `references/wayland`, `fuzz/targets/wire.rs`
+Concerns: `crates/yuna-wayland/src/wire`, `crates/yuna-wayland/tests`, `references/wayland`, `fuzz/targets/wire.rs`
 
 The server's side, in `yuna_wayland::wire`, whose documentation gives its use. No program of Yuna's uses it before
 [the switch](independence.md#the-proof).
@@ -8,17 +8,17 @@ The server's side, in `yuna_wayland::wire`, whose documentation gives its use. N
 - **Each fault gives its client libwayland's answer**: the same code on the same object, found in the same order, so that a
   message with two faults says the same one. The words are Yuna's own. Checked by
   `each_faulty_message_has_libwaylands_answer`, and by random sessions beside libwayland.
-- **A request that makes two objects of one number is refused**, the one faulty message that libwayland lets pass: it would put
-  the second in the place of the first. No request of the published protocols makes two objects.
+- **A request that makes two objects of one number is refused**, the one message that Yuna refuses and libwayland lets pass:
+  it puts the second in the place of the first. No request of the published protocols makes two objects.
 - **An error that the compositor finds ends its client at once.** While a request is handled, libwayland does the same; between
   two rounds, it waits for one more request of that client and has it handled: nothing can rely on it.
 - **A round reads a client's socket once, 4,096 bytes at most**, then the others have their turn. libwayland reads until its
   buffer is full, 4,096 bytes too unless the compositor asks for more.
 - **The last requests of a client that left are handled**, up to its last whole message: they were sent. libwayland forgets
-  them when the socket's end is seen with them. A client that shuts its reading side alone ends the same way: Yuna
-  shuts the other.
-- **A client is never kept that cannot be told**: a socket that fails, or no descriptor left for its message, ends it with
-  the reason in the compositor's log, and no protocol error, since it did nothing wrong. The program raises its limit
+  them when the socket's end is seen with them. A client that shuts its reading side alone ends the same way, at the first
+  event that it cannot be told: Yuna shuts the other.
+- **A client is never kept that cannot be told**: a socket that fails, or no descriptor left for its message, ends it, gives
+  the compositor the reason, and tells no protocol error, since it did nothing wrong. The program raises its limit
   of open files at its start, so that one client's 1,024 descriptors do not take the others'.
 - **A client may leave 1 MiB of events unread, then it ends**: the limit is given by the compositor, the memory comes as it is
   needed, never past that limit, and is given back once the client reads. A full socket is watched until it drains, never polled.

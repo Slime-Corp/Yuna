@@ -3,8 +3,8 @@
 use std::os::fd::OwnedFd;
 
 use yuna_wayland::wire::{
-    Argument, ClientId, Ended, GlobalId, Handler, Interface, Kind, Message, ObjectId, Request,
-    Server,
+    Argument, ClientId, Ended, GlobalId, Handler, Interface, Kind, Message, NotSent, ObjectId,
+    Request, Server,
 };
 
 use crate::client::{RawClient, bind, get_registry};
@@ -272,4 +272,22 @@ impl Compositor {
             self.round();
         }
     }
+}
+
+pub fn tick(compositor: &mut Compositor, thing: ObjectId, number: u32) -> Result<(), NotSent> {
+    let number = [Argument::Uint(number)];
+    compositor.server.send(thing, TICK, &number)
+}
+
+/// Sends events until the client's socket is full. How many.
+pub fn fill(compositor: &mut Compositor, thing: ObjectId) -> u32 {
+    let mut sent = 0;
+    while compositor.notes.full.is_empty() {
+        for _ in 0..100 {
+            tick(compositor, thing, sent).expect("room");
+            sent += 1;
+        }
+        compositor.server.flush(&mut compositor.notes);
+    }
+    sent
 }
