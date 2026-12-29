@@ -29,6 +29,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +65,29 @@ pub const EXAMPLES: [Example; 3] = [
         source: "crates/yuna-scene/examples/latch.rs",
     },
 ];
+
+/// The programs a run builds on each side: those that the parts it measures use, no more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Programs {
+    /// `yuna`, which every scenario runs.
+    pub yuna: bool,
+    /// The counted programs, [`EXAMPLES`], those the side's tree has.
+    pub counted: bool,
+}
+
+impl Programs {
+    /// What `parts` use, as `--scenario` names them.
+    pub fn of(parts: &[String]) -> Programs {
+        Programs {
+            yuna: parts.iter().any(|part| part != super::OPERATIONS),
+            counted: parts.iter().any(|part| part == super::OPERATIONS),
+        }
+    }
+}
+
+/// Held while a side's tree is checked out: the sides are built at once, and git's worktrees of one
+/// repository are listed in one folder, which `git worktree prune` cleans.
+static CHECKING_OUT: Mutex<()> = Mutex::new(());
 
 /// Where a side comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,7 +213,10 @@ pub struct SideInfo {
 pub struct Built {
     /// What the run file records.
     pub info: SideInfo,
-    /// Each program it has, copied out: `yuna`, and those of [`EXAMPLES`] its tree has.
+    /// What was asked of its build.
+    pub asked: Programs,
+    /// Each program it has, copied out: of those asked, `yuna`, and those of [`EXAMPLES`] its
+    /// tree has.
     pub programs: BTreeMap<String, PathBuf>,
     /// The cases each of its operations programs lists, or why it could not list them.
     pub cases: BTreeMap<String, Result<Vec<String>, String>>,
@@ -214,14 +241,16 @@ const RUN_VARIABLES: [&str; 6] = [
     "YUNA_DBUS_DAEMON",
 ];
 
-/// Builds `side` from `source` in `folder`: its tree, its target folder, its programs and its
-/// log. A revision is checked out from `repository`; `canary`, for the head, is built in.
+/// Builds the programs `asked` of `side` from `source` in `folder`: its tree, its target folder, its
+/// programs and its log. A revision is checked out from `repository`; `canary`, for the head, is
+/// built in.
 pub fn build(
     side: &str,
     source: &Source,
     repository: &Path,
     folder: &Path,
     canary: Option<Canary>,
+    asked: Programs,
 ) -> Built {
     let mut info = SideInfo {
         side: side.to_owned(),
@@ -230,6 +259,7 @@ pub fn build(
     };
     let mut built = Built {
         info: SideInfo::default(),
+        asked,
         programs: BTreeMap::new(),
         cases: BTreeMap::new(),
         thresholds: None,
@@ -255,6 +285,9 @@ fn build_into(
     let tree = match source {
         Source::Revision(revision) => {
             info.asked = revision.clone();
+            let _alone = CHECKING_OUT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let commit = commit_of(repository, revision)?;
             let tree = folder.join("tree");
             if tree.exists() && !tree_is_at(&tree, &commit) {
@@ -362,23 +395,9 @@ fn build_into(
         .map_err(|e| format!("rustc: {e}"))?;
     info.rustc = Some(String::from_utf8_lossy(&rustc.stdout).trim().to_owned());
 
+    let asked = built.asked;
     let programs = folder.join("bin");
     fs::create_dir_all(&programs).map_err(|e| format!("{}: {e}", programs.display()))?;
-    let mut features = vec!["rustix/use-libc-auxv"];
-    if canary.is_some_and(|c| c.package() == "yuna") {
-        features.push("parity-canary");
-    }
-    cargo(&[
-        "build",
-        "--release",
-        "--locked",
-        "-p",
-        "yuna",
-        "--bin",
-        "yuna",
-        "--features",
-        &features.join(","),
-    ])?;
     let mut copy = |name: &str, from: PathBuf| -> Result<(), String> {
         let to = programs.join(name);
         fs::copy(&from, &to).map_err(|e| format!("{}: {e}", from.display()))?;
@@ -389,9 +408,26 @@ fn build_into(
         built.programs.insert(name.to_owned(), to);
         Ok(())
     };
-    copy("yuna", target.join("release/yuna"))?;
+    if asked.yuna {
+        let mut features = vec!["rustix/use-libc-auxv"];
+        if canary.is_some_and(|c| c.package() == "yuna") {
+            features.push("parity-canary");
+        }
+        cargo(&[
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "yuna",
+            "--bin",
+            "yuna",
+            "--features",
+            &features.join(","),
+        ])?;
+        copy("yuna", target.join("release/yuna"))?;
+    }
     for example in EXAMPLES {
-        if !tree.join(example.source).exists() {
+        if !asked.counted || !tree.join(example.source).exists() {
             continue;
         }
         let mut arguments = vec![

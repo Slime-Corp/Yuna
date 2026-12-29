@@ -49,7 +49,7 @@ use std::process::{Command, ExitCode};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use build::{Built, Canary, Source};
+use build::{Built, Canary, Programs, Source};
 use figures::{Finished, Job, NATIVE_RUNS, Side, What};
 use record::{FigureRecord, RunFile, RunRecord};
 use rule::PairLimits;
@@ -212,12 +212,15 @@ pub struct Options {
     pub keep: bool,
 }
 
-/// The scenarios' names, and `operations`.
+/// The part of the CI tier that is no scenario: the counted programs, as `--scenario` names them.
+const OPERATIONS: &str = "operations";
+
+/// The scenarios' names, and [`OPERATIONS`].
 fn every_part() -> Vec<String> {
     SCENARIOS
         .iter()
         .map(|s| s.name.to_owned())
-        .chain(["operations".to_owned()])
+        .chain([OPERATIONS.to_owned()])
         .collect()
 }
 
@@ -353,7 +356,7 @@ pub fn read_options(arguments: &[String]) -> Result<Options, String> {
     // The CI tier's allocations a frame subtract idle's.
     if options.tiers.ci
         && !options.scenarios.iter().any(|s| s == "idle")
-        && options.scenarios.iter().any(|s| s != "operations")
+        && options.scenarios.iter().any(|s| s != OPERATIONS)
     {
         options.scenarios.insert(0, "idle".to_owned());
     }
@@ -467,7 +470,7 @@ fn plan_side(side: Side, built: &Built, parts: &[String], repeat: u32) -> Vec<Jo
                 });
             }
         }
-        if !parts.iter().any(|s| s == "operations") {
+        if !parts.iter().any(|s| s == OPERATIONS) {
             continue;
         }
         // A program whose cases could not be listed runs nothing: its figure is void
@@ -646,10 +649,20 @@ fn run(arguments: &[String]) -> Result<u8, String> {
         work: &work,
     };
 
-    eprintln!("yuna-bench parity: building the base");
-    let base_built = runs.build(Side::Base, &base, None, &mut file);
-    eprintln!("yuna-bench parity: building the head");
-    let head_built = runs.build(Side::Head, &options.head, options.canary, &mut file);
+    eprintln!("yuna-bench parity: building the base and the head");
+    let programs = Programs::of(&options.scenarios);
+    // At once: a side's last crates, its largest, are compiled each on one processor.
+    let (base_built, head_built) = std::thread::scope(|scope| {
+        let base_built = scope.spawn(|| runs.build(Side::Base, &base, None, programs));
+        let head_built = runs.build(Side::Head, &options.head, options.canary, programs);
+        let base_built = base_built
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (base_built, head_built)
+    });
+    eprintln!("yuna-bench parity: built");
+    file.sides
+        .extend([base_built.info.clone(), head_built.info.clone()]);
     for side in [&base_built, &head_built] {
         if let Some(error) = &side.info.error {
             eprintln!(
@@ -837,24 +850,17 @@ struct Runs<'a> {
 }
 
 impl Runs<'_> {
-    /// Builds `side` from `source`, `canary` built in, in the work folder's `<side>`, and records
-    /// it in `file`.
-    fn build(
-        &self,
-        side: Side,
-        source: &Source,
-        canary: Option<Canary>,
-        file: &mut RunFile,
-    ) -> Built {
-        let built = build::build(
+    /// Builds the programs `asked` of `side` from `source`, `canary` built in, in the work folder's
+    /// `<side>`.
+    fn build(&self, side: Side, source: &Source, canary: Option<Canary>, asked: Programs) -> Built {
+        build::build(
             side.name(),
             source,
             self.repository,
             &self.work.join(side.name()),
             canary,
-        );
-        file.sides.push(built.info.clone());
-        built
+            asked,
+        )
     }
 
     /// Makes the runs of `parts` on `side`, built as `built`, in a random order from the seed.
@@ -1168,7 +1174,9 @@ fn check_move(
         "yuna-bench parity: building the old baseline, {}",
         short(old)
     );
-    let old_built = runs.build(Side::Old, &Source::Revision(old.to_owned()), None, file);
+    let programs = Programs::of(&runs.options.scenarios);
+    let old_built = runs.build(Side::Old, &Source::Revision(old.to_owned()), None, programs);
+    file.sides.push(old_built.info.clone());
     let mut check = record::MoveCheck {
         old: old.to_owned(),
         named: moves.figures.iter().flatten().cloned().collect(),
@@ -1254,22 +1262,26 @@ fn which_push(
         "yuna-bench parity: building the push before, {}",
         short(&before.commit)
     );
+    let mut parts: Vec<String> = worse
+        .iter()
+        .map(|figure| match figure.group.as_str() {
+            "operations" | "motion_operations" | "latch" => OPERATIONS.to_owned(),
+            scenario => scenario.to_owned(),
+        })
+        .collect();
+    // What the scenarios subtract; the counted programs do not.
+    if parts.iter().any(|part| part != OPERATIONS) {
+        parts.push("idle".to_owned());
+    }
+    parts.sort();
+    parts.dedup();
     let before_built = runs.build(
         Side::Before,
         &Source::Revision(before.commit.clone()),
         None,
-        file,
+        Programs::of(&parts),
     );
-    let mut parts: Vec<String> = worse
-        .iter()
-        .map(|figure| match figure.group.as_str() {
-            "operations" | "motion_operations" | "latch" => "operations".to_owned(),
-            scenario => scenario.to_owned(),
-        })
-        .collect();
-    parts.push("idle".to_owned());
-    parts.sort();
-    parts.dedup();
+    file.sides.push(before_built.info.clone());
     let against_before = if before_built.info.error.is_none() {
         finished.extend(runs.measure(Side::Before, &before_built, &parts, file)?);
         figures::judge_all(
@@ -1319,8 +1331,10 @@ fn run_jobs(
     out: &Path,
     file: &mut RunFile,
 ) -> Result<Vec<Finished>, String> {
+    // None for a side that failed to build, nor where no scenario was asked: it runs none.
     let builds: BTreeMap<Side, Build> = built
         .iter()
+        .filter(|(_, built)| built.programs.contains_key("yuna"))
         .map(|(side, built)| Ok((*side, build_of(built)?)))
         .collect::<Result<_, String>>()?;
     let queue = Mutex::new(jobs.iter().cloned().enumerate().collect::<VecDeque<_>>());
@@ -1646,6 +1660,19 @@ mod tests {
         assert!(read(&["--repeat", "0"]).is_err());
         assert!(read(&["--jobs", "0"]).is_err());
         assert!(read(&["--seed"]).is_err());
+    }
+
+    #[test]
+    fn a_run_builds_only_what_its_parts_use() {
+        let programs = |arguments: &[&str]| {
+            let asked = Programs::of(&read(arguments).unwrap().scenarios);
+            (asked.yuna, asked.counted)
+        };
+        assert_eq!(programs(&[]), (true, true));
+        assert_eq!(programs(&["--scenario", "operations"]), (false, true));
+        assert_eq!(programs(&["--scenario", "partial"]), (true, false));
+        assert_eq!(programs(&["--scenario", "full,operations"]), (true, true));
+        assert_eq!(programs(&["--tier", "timed"]), (true, false));
     }
 
     fn moved(commit: &str, figures: &[&str]) -> baseline::Move {
@@ -2043,6 +2070,7 @@ mod tests {
     fn the_plan_runs_each_scenario_five_ways_on_each_side_in_a_seeded_order() {
         let built = Built {
             info: build::SideInfo::default(),
+            asked: Programs::of(&every_part()),
             programs: BTreeMap::from([("yuna".to_owned(), PathBuf::from("/w/yuna"))]),
             cases: BTreeMap::new(),
             thresholds: None,
@@ -2068,6 +2096,7 @@ mod tests {
     fn the_latchs_cases_run_under_callgrind_and_dhat_twice_each() {
         let mut built = Built {
             info: build::SideInfo::default(),
+            asked: Programs::of(&every_part()),
             programs: BTreeMap::from([("yuna".to_owned(), PathBuf::from("/w/yuna"))]),
             cases: BTreeMap::new(),
             thresholds: None,
@@ -2144,6 +2173,7 @@ mod tests {
         }
         let mut head = Built {
             info: build::SideInfo::default(),
+            asked: Programs::of(&every_part()),
             programs: BTreeMap::from([
                 ("yuna".to_owned(), PathBuf::from("/w/yuna")),
                 ("latch".to_owned(), PathBuf::from("/w/latch")),

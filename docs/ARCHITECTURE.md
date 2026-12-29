@@ -1537,7 +1537,8 @@ A run of the CI tier:
    develop <tree>`, with its own toolchain and Mesa, both recorded, for release with line tables
    and in one codegen unit, so that a change elsewhere in a crate does not move what is inlined
    ([ADR-0148](adr/0148-parity-builds-each-side-in-one-codegen-unit.md)), in a target folder of
-   its own, its paths remapped: one tree built twice gives the same binary,
+   its own, its paths remapped. The base and the head are built at once, and only the programs that
+   the scenarios asked for use: `yuna`, the counted programs, or both. One tree built twice gives the same binary,
    and two trees of one revision the same code (`.text`), their files differing only by the run
    path the shell's linker wrapper writes. `yuna` is built with rustix's `use-libc-auxv`, so that
    valgrind can run it. Each tree's thresholds file is read with it. The baseline files of the
