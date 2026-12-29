@@ -2,9 +2,13 @@
 //!
 //! Two parts, until the second takes the place of the library under the first
 //! ([the plan](../../../docs/plan/m2.25-waylands-wire.md)): the types, the traits and the adaptor over
-//! `wayland-server` that Yuna's protocol modules use; and [`wire`], Yuna's own messages of each client,
-//! read and written, with its objects, its descriptors and its buffers, which no program uses yet
-//! ([the rule](../../../docs/rules/independence.md)).
+//! `wayland-server` that Yuna's protocol modules use; and Yuna's own side of the connection, which no
+//! program uses yet ([the rule](../../../docs/rules/independence.md)):
+//!
+//! - [`wire`]: the messages of each client, read and written, with its objects, its descriptors and
+//!   its buffers;
+//! - [`protocol`]: the protocols that it speaks, written from their official descriptions;
+//! - [`listening`]: the socket where clients come.
 //!
 //! Yuna's server-side Wayland types, per-protocol dispatch traits, and the single adaptor over
 //! `wayland-server`.
@@ -31,6 +35,8 @@
 //! - Never uses `unsafe` code.
 
 pub mod layer_shell;
+pub mod listening;
+pub mod protocol;
 mod types;
 mod wayland_rs;
 pub mod wire;

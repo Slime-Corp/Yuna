@@ -10,14 +10,16 @@
 //!    that its loop turns: one round for that client. A watch that tells of new bytes alone, by edge, would leave the
 //!    rest of a long burst unread. Each request goes to [`Handler::request`], whole and checked, before
 //!    the next is read;
-//! 3. it tells clients of what happens with [`Server::send`], and of their faults with
+//! 3. it tells clients of what happens with [`Server::tell`], and of their faults with
 //!    [`Server::error`];
 //! 4. before it sleeps, it calls [`Server::flush`]. A client whose socket is full is given to
 //!    [`Handler::full`]: the compositor watches that socket until it drains, once, then calls
 //!    [`Server::writable`]. Nothing is watched for a client that keeps up.
 //!
-//! What a protocol's messages carry is data, an [`Interface`] for each kind of object. The wire
-//! handles `wl_display` and `wl_registry` itself, and gives the compositor every other object.
+//! What a protocol's messages carry is data, an [`Interface`] for each kind of object, which the wire follows; the
+//! [protocols](crate::protocol) that Yuna speaks give each message a type too, for [`Request::read`] and
+//! [`Server::tell`]. The wire handles `wl_display`, `wl_registry` and `wl_fixes` itself, and gives the compositor
+//! every other object.
 //!
 //! # What it promises
 //!
@@ -44,10 +46,15 @@ mod message;
 mod objects;
 mod outgoing;
 mod server;
+mod trace;
+mod typed;
 
 pub use client::{ClientId, Ended, NotSent, ProtocolError};
 pub use fixed::Fixed;
-pub use interface::{Interface, Kind, Message, WL_CALLBACK, WL_DISPLAY, WL_REGISTRY};
+pub use interface::{Interface, Kind, Message};
 pub use message::{Argument, MAX_MESSAGE_BYTES, Received, Sent};
 pub use objects::ObjectId;
 pub use server::{GlobalId, Handler, Request, Server};
+pub use trace::Trace;
+pub(crate) use typed::is_known;
+pub use typed::{TypedEvent, TypedRequest, Values};

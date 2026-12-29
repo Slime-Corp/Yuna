@@ -123,6 +123,16 @@
         # docs/rules/independence.md): that project alone links it.
         YUNA_LIBWAYLAND = "${pkgs.lib.getLib pkgs.wayland}/lib";
 
+        # What that project builds of libwayland's own: the headers, and the program that writes C's
+        # code of a protocol.
+        YUNA_LIBWAYLAND_INCLUDE = "${pkgs.lib.getDev pkgs.wayland}/include";
+        YUNA_WAYLAND_SCANNER = "${pkgs.lib.getBin pkgs.wayland-scanner}/bin/wayland-scanner";
+
+        # The official descriptions of Wayland's protocols, from which crates/yuna-wayland-generator
+        # writes Yuna's code of them: the core's comes with libwayland's sources.
+        YUNA_WAYLAND_XML = "${pkgs.wayland-scanner.out}/share/wayland";
+        YUNA_WAYLAND_PROTOCOLS = "${pkgs.wayland-protocols}/share/wayland-protocols";
+
         # What the applications' tests give each application, so that it draws the same on every
         # machine, on the CPU (crates/yuna/tests/applications.rs, ADR-0025). Its PATH, of the
         # store alone: a terminal, GTK 4's and GTK 3's demos (in GTK's development outputs), Qt's
@@ -210,10 +220,12 @@
         };
         cargoLock = {
           lockFile = ./Cargo.lock;
-          # Yuna's fork of Smithay, a git dependency: its hash changes with the revision
-          # Cargo.toml pins (docs/smithay-patches.md).
+          # The git dependencies: a hash changes with the revision that Cargo.toml pins. Yuna's fork of
+          # Smithay (docs/smithay-patches.md).
           outputHashes = {
             "smithay-0.7.0" = "sha256-Pi/lupz9XPtEE02DRnISwLgxHe77sRw8NnqxiWYAC5s=";
+            # uwui's reader of XML, pinned the same way, for the generator of the protocols' code.
+            "uwui-xml-0.6.0" = "sha256-aE2RveGMKgMUcWggwjVImXOl1jYJCfqcLQwovdpCZp8=";
           };
         };
         cargoBuildFlags = [

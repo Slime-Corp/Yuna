@@ -99,7 +99,7 @@ check_lints() {
     # them broke one. The others read modules of `yuna` that `--cfg fuzzing` alone compiles, a flag
     # that would build every dependency again.
     cargo clippy --manifest-path fuzz/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
-        --bin input --bin wire --locked -- -D warnings
+        --bin input --bin requests --bin wire --locked -- -D warnings
     cargo clippy --manifest-path references/wayland/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
         --all-targets --locked -- -D warnings
 }

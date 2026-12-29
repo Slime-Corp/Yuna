@@ -221,8 +221,8 @@ impl Objects {
 
 #[cfg(test)]
 mod tests {
-    use super::super::interface::{WL_CALLBACK, WL_REGISTRY};
     use super::*;
+    use crate::protocol::wayland::{wl_callback, wl_registry};
 
     fn objects() -> Objects {
         Objects::new(ClientId::for_test(0))
@@ -232,29 +232,45 @@ mod tests {
     #[test]
     fn each_side_counts_from_its_own_first_number() {
         let mut objects = objects();
-        let first = objects.insert(1, &WL_REGISTRY, 1).unwrap();
+        let first = objects.insert(1, wl_registry::INTERFACE, 1).unwrap();
         assert_eq!(first.number(), 1);
-        let of_server = objects.create(&WL_CALLBACK, 1).unwrap();
+        let of_server = objects.create(wl_callback::INTERFACE, 1).unwrap();
         assert_eq!(of_server.number(), FIRST_SERVER_ID);
         assert_eq!(
-            objects.create(&WL_CALLBACK, 1).unwrap().number(),
+            objects.create(wl_callback::INTERFACE, 1).unwrap().number(),
             FIRST_SERVER_ID + 1
         );
-        assert!(objects.get(first).unwrap().interface.is(&WL_REGISTRY));
-        assert!(objects.get(of_server).unwrap().interface.is(&WL_CALLBACK));
+        assert!(
+            objects
+                .get(first)
+                .unwrap()
+                .interface
+                .is(wl_registry::INTERFACE)
+        );
+        assert!(
+            objects
+                .get(of_server)
+                .unwrap()
+                .interface
+                .is(wl_callback::INTERFACE)
+        );
     }
 
     /// libwayland's `map_insert_at`, and its refusals.
     #[test]
     fn a_client_leaves_no_gap_and_takes_no_number_used() {
         let mut objects = objects();
-        assert!(objects.insert(0, &WL_CALLBACK, 1).is_err());
-        assert!(objects.insert(2, &WL_CALLBACK, 1).is_err());
-        assert!(objects.insert(1, &WL_CALLBACK, 1).is_ok());
-        assert!(objects.insert(1, &WL_CALLBACK, 1).is_err());
-        assert!(objects.insert(2, &WL_CALLBACK, 1).is_ok());
-        assert!(objects.insert(FIRST_SERVER_ID, &WL_CALLBACK, 1).is_err());
-        assert!(objects.insert(u32::MAX, &WL_CALLBACK, 1).is_err());
+        assert!(objects.insert(0, wl_callback::INTERFACE, 1).is_err());
+        assert!(objects.insert(2, wl_callback::INTERFACE, 1).is_err());
+        assert!(objects.insert(1, wl_callback::INTERFACE, 1).is_ok());
+        assert!(objects.insert(1, wl_callback::INTERFACE, 1).is_err());
+        assert!(objects.insert(2, wl_callback::INTERFACE, 1).is_ok());
+        assert!(
+            objects
+                .insert(FIRST_SERVER_ID, wl_callback::INTERFACE, 1)
+                .is_err()
+        );
+        assert!(objects.insert(u32::MAX, wl_callback::INTERFACE, 1).is_err());
     }
 
     /// libwayland's `map_remove`: a number that is free is used again, the last one first.
@@ -262,20 +278,23 @@ mod tests {
     fn a_number_free_is_used_again_and_the_old_object_stays_ended() {
         let mut objects = objects();
         let made: Vec<_> = (0..3)
-            .map(|_| objects.create(&WL_CALLBACK, 1).unwrap())
+            .map(|_| objects.create(wl_callback::INTERFACE, 1).unwrap())
             .collect();
         objects.remove(made[0]).unwrap();
         objects.remove(made[1]).unwrap();
         assert!(objects.remove(made[1]).is_none());
-        let again = objects.create(&WL_REGISTRY, 1).unwrap();
+        let again = objects.create(wl_registry::INTERFACE, 1).unwrap();
         assert_eq!(again.number(), made[1].number());
         assert!(objects.get(made[1]).is_none());
         assert!(objects.remove(made[1]).is_none());
         assert!(objects.get(again).is_some());
 
-        let of_client = objects.insert(1, &WL_CALLBACK, 1).unwrap();
+        let of_client = objects.insert(1, wl_callback::INTERFACE, 1).unwrap();
         objects.remove(of_client).unwrap();
-        assert_ne!(objects.insert(1, &WL_CALLBACK, 1).unwrap(), of_client);
+        assert_ne!(
+            objects.insert(1, wl_callback::INTERFACE, 1).unwrap(),
+            of_client
+        );
     }
 
     /// libwayland's `resource_destroy_iteration` and `map_iter_empty`.
@@ -283,9 +302,9 @@ mod tests {
     fn every_object_that_lives_is_listed_by_number() {
         let mut objects = objects();
         assert_eq!(objects.iter().count(), 0);
-        objects.create(&WL_CALLBACK, 1).unwrap();
-        let first = objects.insert(1, &WL_CALLBACK, 1).unwrap();
-        objects.insert(2, &WL_CALLBACK, 1).unwrap();
+        objects.create(wl_callback::INTERFACE, 1).unwrap();
+        let first = objects.insert(1, wl_callback::INTERFACE, 1).unwrap();
+        objects.insert(2, wl_callback::INTERFACE, 1).unwrap();
         objects.remove(first).unwrap();
         let numbers: Vec<_> = objects.iter().map(|(id, _)| id.number()).collect();
         assert_eq!(numbers, [2, FIRST_SERVER_ID]);

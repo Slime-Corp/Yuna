@@ -21,11 +21,12 @@
 #   change that removes its code; review, not the script, refuses an entry added without its page.
 # - Files are named from the repository's root.
 
-# Outside the map: the rivals' bench and the parity script measure Yuna from outside. A crate
+# Outside the map: the rivals' bench and the parity script measure Yuna from outside, and the
+# generator writes the code of Wayland's protocols, which yuna-wayland holds. A crate
 # outside the map depends on no crate of Yuna's, by any kind; the map's crates use it as a
 # development dependency alone. It may hold `unsafe` code, each module listed; its statics are not
 # checked.
-outside = ["yuna-bench"]
+outside = ["yuna-bench", "yuna-wayland-generator"]
 
 # What a crate of level 4 may depend on beside level 3: the types the core's interface names.
 level-4-edges = ["yuna-types", "yuna-ipc"]
@@ -171,6 +172,12 @@ CAME = { kind = "fatal-or-signal", reason = "set by a signal's handler, so that 
 
 [globals."crates/yuna-process/src/seat.rs"]
 NAMESPACES_REFUSED = { kind = "process", reason = "the kernel's refusal of a seat's namespaces, which holds for the whole process: its later seats start in tree mode at once, and it is logged once" }
+
+[globals."crates/yuna-wayland/src/protocol/wayland.rs"]
+INTERFACES = { kind = "constant", reason = "the core protocol's messages, as data that never changes; a static, since interfaces name each other, which constants cannot" }
+
+[globals."crates/yuna-wayland/src/protocol/xdg_shell.rs"]
+INTERFACES = { kind = "constant", reason = "xdg-shell's messages, as the core protocol's" }
 
 [globals."crates/yuna-wlcs/src/hooks.rs"]
 WLCS_SERVER_INTEGRATION = { kind = "constant", reason = "the structure WLCS looks the module up by, exported as `wlcs_server_integration`" }

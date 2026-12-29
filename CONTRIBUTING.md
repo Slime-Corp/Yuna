@@ -29,7 +29,10 @@ The shell gives:
   package sets the same;
 - `YUNA_UNSHARE`, the absolute path of util-linux's `unshare`, which the Opium test uses to put
   Opium in a network namespace, never the host's;
-- `YUNA_LIBWAYLAND`, the folder of nixpkgs' libwayland, which judges Yuna's own messages in `references/wayland`;
+- `YUNA_LIBWAYLAND`, the folder of nixpkgs' libwayland, which judges Yuna's own messages in `references/wayland`, with
+  `YUNA_LIBWAYLAND_INCLUDE`, its headers, and `YUNA_WAYLAND_SCANNER`, the program that writes C's code of a protocol;
+- `YUNA_WAYLAND_XML` and `YUNA_WAYLAND_PROTOCOLS`, the folders of the protocols' official descriptions, from which
+  `yuna-wayland-generator` writes Yuna's code of them;
 - `YUNA_DEV_SHELL`, which `scripts/check.sh` requires;
 - what Yuna draws with, loaded at run time: `LD_LIBRARY_PATH` names Vulkan's loader, and
   `VK_DRIVER_FILES` the shell's own lavapipe alone, so that Yuna and its tests draw on the processor,
@@ -101,6 +104,7 @@ nix develop -c cargo test --workspace     # the tests alone
 nix develop -c cargo test --locked -p yuna --test headless <name>   # the stories whose name holds <name>
 nix develop -c scripts/check.sh only wlcs   # WLCS's tests expected to pass, the module built first
 nix develop -c scripts/check.sh only references   # Yuna's own Wayland messages beside libwayland's
+nix develop -c cargo run -p yuna-wayland-generator   # writes the protocols' code again from their descriptions
 nix develop .#parity -c references/wayland/cost.sh   # what one message costs on each, in instructions
 nix develop .#fuzz -c scripts/fuzz.sh     # the fuzz targets, a minute each, on a nightly toolchain
 nix develop -c cargo fmt --all            # formats, as the check's `format` step wants
@@ -369,7 +373,7 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
 2. `format`, `cargo fmt --check`;
 3. `lints`, clippy over every target, warnings as errors, twice: the second time with the
    parity script's canaries (`--features yuna/parity-canary,…`), code no other build compiles; then over the fuzz
-   targets `input` and `wire`, built from the tests' files, and over `references/wayland`;
+   targets `input`, `requests` and `wire`, built from the tests' files, and over `references/wayland`;
 4. `map`, `scripts/crate-map.py`: the crate map, `crates/map.toml`, against the code
    ([ADR-0151](docs/adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md));
 5. `first-tests` and `other-tests`, the build and the tests, in two halves for CI to run on two machines: the
@@ -705,7 +709,8 @@ home. The owner's decisions:
 - 2026-12-12 (M2.5): `rustc-hash`, for the layout model's maps keyed by Yuna's own ids
   ([ADR-0160](docs/adr/0160-the-layouts-maps-hashed-by-rustc-hash.md)).
 - 2026-12-29: which of these Yuna replaces by its own code or uwui's, and which it keeps
-  ([the rule](docs/rules/independence.md)).
+  ([the rule](docs/rules/independence.md)); and `uwui-xml`, uwui's reader of XML, which depends on nothing, by an exact
+  commit: `yuna-wayland-generator` alone reads the protocols' descriptions with it.
 
 Smithay is Yuna's public fork, read over HTTPS and pinned to one commit
 ([ADR-0112](docs/adr/0112-smithay-pinned-patched-in-a-public-fork-left-at-stage-2.md)); its
