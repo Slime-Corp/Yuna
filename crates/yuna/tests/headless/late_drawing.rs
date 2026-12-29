@@ -1130,6 +1130,64 @@ enum Move {
     },
 }
 
+#[test]
+fn emptying_a_detached_parent_keeps_its_childs_wait() {
+    use Move::{Commit, Empty, Join, Leave};
+    let moves = [
+        Commit {
+            surface: 2,
+            image: Some(7),
+        },
+        Leave { surface: 1 },
+        Empty { surface: 1 },
+        Join {
+            surface: 1,
+            window: 0,
+            on: false,
+        },
+        Commit {
+            surface: 1,
+            image: Some(0),
+        },
+        Commit {
+            surface: 0,
+            image: None,
+        },
+    ];
+    end_of(&moves, true, false).expect("only finished images show");
+}
+
+#[test]
+fn destroying_a_parent_keeps_the_wait_it_took() {
+    use Move::{Commit, Destroy, Join, Leave, Synchronise};
+    let moves = [
+        Synchronise {
+            surface: 2,
+            on: true,
+        },
+        Commit {
+            surface: 2,
+            image: Some(7),
+        },
+        Commit {
+            surface: 1,
+            image: None,
+        },
+        Destroy { surface: 1 },
+        Leave { surface: 2 },
+        Join {
+            surface: 2,
+            window: 0,
+            on: true,
+        },
+        Commit {
+            surface: 2,
+            image: Some(7),
+        },
+    ];
+    end_of(&moves, true, false).expect("only finished images show");
+}
+
 fn moves(reopen: bool) -> impl Strategy<Value = Vec<Move>> {
     let image = || proptest::option::weighted(0.7, 0..8usize);
     let one = prop_oneof![

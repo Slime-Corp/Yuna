@@ -115,9 +115,11 @@ struct Wait {
 
 impl Wait {
     fn is_taken(&self) -> bool {
+        // A queued transaction still applies its live children after its parent dies.
+        // The surface handle keeps the parent's commit counter even then.
         self.taken_by
             .as_ref()
-            .is_none_or(|(parent, commit)| parent.is_alive() && next_commit(parent) > *commit)
+            .is_none_or(|(parent, commit)| next_commit(parent) > *commit)
     }
 }
 
