@@ -20,7 +20,7 @@ messages and one of 10,000. libwayland 1.26.0, `wayland-server` 0.31.14 on its R
 | `wl_surface.damage`, a request of four numbers | Yuna | 636 | 0 | 0 |
 | | libwayland | 3,505 | 1 | 232 |
 | | wayland-rs | 2,141 | 0.01 | 3 |
-| `wl_surface.frame`, a request that makes an object, and the event that ends it | Yuna | 1,543 | 0 | 0 |
+| `wl_surface.frame`, a request that makes an object, and the event that ends it | Yuna | 1,548 | 0 | 0 |
 | | libwayland | 5,235 | 6 | 788 |
 | | wayland-rs | 4,358 | 2.07 | 156 |
 | `wl_surface.preferred_buffer_scale`, an event of one number | Yuna | 492 | 0 | 0 |

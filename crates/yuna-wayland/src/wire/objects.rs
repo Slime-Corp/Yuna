@@ -166,7 +166,7 @@ impl Objects {
             id,
             Object {
                 interface,
-                version,
+                version: interface.nearest(version),
                 serial,
             },
         )

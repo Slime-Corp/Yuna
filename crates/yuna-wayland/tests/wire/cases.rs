@@ -401,6 +401,18 @@ fn a_global_withdrawn_then_forgotten() {
     assert!(client.closed);
 }
 
+/// A version that the interface does not have would make every request of the object a fault of its client's.
+#[test]
+fn an_object_has_a_version_of_its_interface() {
+    let mut compositor = Compositor::new();
+    let (_client, id, _) = compositor.join(1);
+    for (asked, given) in [(0, 1), (2, 2), (9, 3)] {
+        let made = compositor.server.create(id, &THING, asked);
+        let object = compositor.server.object(made.expect("an object"));
+        assert_eq!(object.map(|(_, version)| version), Some(given));
+    }
+}
+
 /// libwayland refuses such a global: Yuna, whose compositor alone may ask for it, offers the nearest that is right.
 #[test]
 fn a_global_of_a_version_that_its_interface_has_not() {

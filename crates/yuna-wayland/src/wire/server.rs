@@ -91,7 +91,8 @@ pub trait Handler<C> {
     /// A client's socket is full: the compositor calls [`Server::writable`] once it drains.
     fn full(&mut self, server: &mut Server<C>, client: ClientId);
 
-    /// A client ended, after its objects. `data` is what [`Server::connect`] was given.
+    /// A client ended, after its objects. `data` is what [`Server::connect`] was given. No client is connected from
+    /// here: [`Server::flush`] goes on until nothing is due, and would not end if each that ended made another.
     fn ended(&mut self, server: &mut Server<C>, client: ClientId, data: C, reason: Ended);
 }
 
@@ -217,8 +218,8 @@ impl<C> Server<C> {
         Some(self.client(client)?.objects.at(number)?.0)
     }
 
-    /// Makes an object for a client, which an event then gives it. Nothing for a client that ended or that has
-    /// no number left.
+    /// Makes an object for a client, which an event then gives it. `version` is from 1 to the interface's own: another
+    /// is taken for the nearest of these. Nothing for a client that ended or that has no number left.
     pub fn create(
         &mut self,
         client: ClientId,
@@ -316,7 +317,7 @@ impl<C> Server<C> {
         version: u32,
         visible: fn(&C) -> bool,
     ) -> GlobalId {
-        let version = version.clamp(1, interface.version);
+        let version = interface.nearest(version);
         let id = GlobalId(self.next_global);
         self.next_global = self
             .next_global

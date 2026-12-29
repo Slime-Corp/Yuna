@@ -18,6 +18,11 @@ impl Interface {
     pub fn is(&self, other: &Self) -> bool {
         std::ptr::eq(self, other) || self.name == other.name
     }
+
+    /// The version closest to `version` that an object of this kind may have.
+    pub(crate) fn nearest(&self, version: u32) -> u32 {
+        version.min(self.version).max(1)
+    }
 }
 
 /// A request or an event.

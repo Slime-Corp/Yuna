@@ -34,7 +34,7 @@ impl ClientId {
 pub enum Ended {
     /// It closed its side.
     Left,
-    /// It broke the protocol, and was told how.
+    /// It broke the protocol, and was told how, if it still took events.
     Error(ProtocolError),
     /// It left more events unread than a client may.
     Unread,
@@ -83,7 +83,8 @@ pub(crate) struct Client<C> {
     /// Whether something that waits is worth waking the client: a number that is free is not, and goes with the
     /// next event, as with libwayland.
     urgent: bool,
-    /// Whether its socket was full at the last flush: nothing is written until it drains.
+    /// Whether its socket was full at the last write: no flush writes until it drains. An event past
+    /// the limit tries it again.
     pub full: bool,
     /// Whether the compositor was told so.
     pub told_full: bool,
