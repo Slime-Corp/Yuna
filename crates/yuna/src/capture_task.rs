@@ -27,7 +27,7 @@ const SLICE: Duration = Duration::from_millis(100);
 /// for it.
 const MOST_SPARES: usize = 2;
 
-/// How long that memory is kept once no capture asks for any.
+/// How long each is kept unused.
 const SPARES_KEPT: Duration = Duration::from_secs(1);
 
 /// Whether a client stopped waiting for what is written into its buffer, which is its own again from
@@ -113,17 +113,52 @@ pub(crate) struct Worker {
     /// How long a copy may take before it has failed.
     bound: Duration,
     stop: Arc<AtomicBool>,
-    spares: Vec<Readback>,
+    spares: Vec<Spare>,
     most_spares: usize,
 }
 
+/// Memory kept for a capture to come.
+struct Spare {
+    memory: Readback,
+    /// When it was last used.
+    since: Instant,
+}
+
 impl Worker {
-    /// Memory for `bytes`: a spare that holds them, or new.
+    /// Memory for `bytes`: the smallest spare that holds them, or new.
     pub(crate) fn make(&mut self, bytes: usize) -> Result<Readback, RenderError> {
-        match self.spares.iter().position(|spare| spare.holds(bytes)) {
-            Some(at) => Ok(self.spares.swap_remove(at)),
+        match self.smallest_spare(|spare| spare.holds(bytes)) {
+            Some(at) => Ok(self.spares.swap_remove(at).memory),
             None => self.waiter.readback(bytes),
         }
+    }
+
+    /// Keeps `memory`, in the place of the smallest when there are enough: the largest cost most to
+    /// make.
+    fn keep(&mut self, memory: Readback) {
+        self.spares.push(Spare {
+            memory,
+            since: Instant::now(),
+        });
+        if self.spares.len() > self.most_spares
+            && let Some(at) = self.smallest_spare(|_| true)
+        {
+            self.spares.swap_remove(at);
+        }
+    }
+
+    fn smallest_spare(&self, fits: impl Fn(&Readback) -> bool) -> Option<usize> {
+        let fit = |at: &usize| fits(&self.spares[*at].memory);
+        let spares = (0..self.spares.len()).filter(fit);
+        spares.min_by_key(|at| self.spares[*at].memory.size())
+    }
+
+    /// Lets go of the spares unused for [`SPARES_KEPT`] at `now`: how long until the next goes, none
+    /// when none is left.
+    fn let_go_unused(&mut self, now: Instant) -> Option<Duration> {
+        let left = |spare: &Spare| SPARES_KEPT.saturating_sub(now.duration_since(spare.since));
+        self.spares.retain(|spare| !left(spare).is_zero());
+        self.spares.iter().map(left).min()
     }
 
     /// Does `job`; none for one without an answer.
@@ -135,8 +170,12 @@ impl Worker {
             }),
             Job::Finish(given) => Some(Answer::Copied(self.finish(given))),
             Job::TakeBack { memory, keep } => {
-                if keep && self.spares.len() < self.most_spares {
-                    self.spares.push(memory);
+                debug_assert!(
+                    self.waiter.made(&memory),
+                    "only the loop closes a lost device"
+                );
+                if keep {
+                    self.keep(memory);
                 }
                 None
             }
@@ -293,10 +332,9 @@ impl Drop for PingedAtTheEnd {
 /// The task: each job in turn, until its sender goes.
 fn serve(mut worker: Worker, inbox: &Receiver<Job>, answers: Sender<Answer>, answered: &Ping) {
     loop {
-        let job = if worker.spares.is_empty() {
-            inbox.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        } else {
-            inbox.recv_timeout(SPARES_KEPT)
+        let job = match worker.let_go_unused(Instant::now()) {
+            None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(left) => inbox.recv_timeout(left),
         };
         match job {
             Ok(_) if worker.stop.load(Ordering::Relaxed) => return,
@@ -307,7 +345,7 @@ fn serve(mut worker: Worker, inbox: &Receiver<Job>, answers: Sender<Answer>, ans
                     answered.ping();
                 }
             }
-            Err(RecvTimeoutError::Timeout) => worker.spares.clear(),
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
     }
@@ -348,16 +386,47 @@ mod tests {
         panic!("no answer");
     }
 
-    /// Memory given back serves the next capture it holds, then goes once none asks for any.
-    #[test]
-    fn memory_given_back_is_kept_a_second_for_the_next_capture() {
-        let mut worker = Worker {
+    fn a_worker(most_spares: usize) -> Worker {
+        Worker {
             waiter: Arc::new(a_waiter()),
             bound: Duration::from_secs(1),
             stop: Arc::default(),
             spares: Vec::new(),
-            most_spares: 1,
+            most_spares,
+        }
+    }
+
+    /// Two small recorders beside a large one: the largest memory stays, and it alone, once they stop.
+    #[test]
+    fn the_largest_memory_is_kept_and_each_goes_unused() {
+        let mut worker = a_worker(MOST_SPARES);
+        let kept = |worker: &Worker| {
+            let mut sizes: Vec<usize> = worker.spares.iter().map(|it| it.memory.size()).collect();
+            sizes.sort_unstable();
+            sizes
         };
+        for bytes in [4_096, 8_192, 1 << 20] {
+            let memory = worker.waiter.readback(bytes).expect("memory");
+            worker.answer(Job::TakeBack { memory, keep: true });
+        }
+        assert_eq!(kept(&worker), [8_192, 1 << 20]);
+        let small = worker.make(4_096).expect("a spare");
+        assert_eq!(small.size(), 8_192, "the smallest that holds it");
+        let past = Instant::now() + SPARES_KEPT;
+        worker.answer(Job::TakeBack {
+            memory: small,
+            keep: true,
+        });
+        worker.spares[1].since = past;
+        assert_eq!(worker.let_go_unused(past), Some(SPARES_KEPT));
+        assert_eq!(kept(&worker), [8_192], "a capture goes on");
+        assert_eq!(worker.let_go_unused(past + SPARES_KEPT), None);
+    }
+
+    /// Memory given back serves the next capture it holds, then goes once none asks for any.
+    #[test]
+    fn memory_given_back_is_kept_a_second_for_the_next_capture() {
+        let mut worker = a_worker(1);
         for keep in [false, true, true] {
             assert!(worker.spares.len() < 2, "no more than asked");
             let memory = worker.waiter.readback(4_096).expect("memory");

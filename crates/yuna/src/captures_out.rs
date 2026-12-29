@@ -21,18 +21,21 @@ use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::Error;
 use crate::capture::{
-    Area, CaptureTicket, CapturedFrame, Destination, Failure, Memory, PendingCapture, WatchedFrame,
+    Area, Asker, CaptureTicket, CapturedFrame, Destination, Failure, Memory, PendingCapture,
+    WatchedFrame,
 };
 use crate::capture_task::{
     Abandoned, Answer, CaptureTask, CopiedInto, EndedCopy, GivenCopy, Job, ShmWrite,
 };
 use crate::changes::Watch;
 use crate::clock::ClockMode;
+use crate::dmabuf::ClientDmabuf;
 use crate::output::RefreshAt;
+use crate::recovery::CAPTURE_AGAIN;
 use crate::render::vulkan::frame_bound;
 use crate::screencopy::ClientFrame;
 use crate::state::State;
-use crate::wlr_screencopy::{WlrBuffer, WlrFrame};
+use crate::wlr_screencopy::{Manager, WlrBuffer, WlrFrame};
 
 /// The most copies made at once for agents' captures, those cancelled included.
 const MAX_AGENT_COPIES: usize = 4;
@@ -117,6 +120,19 @@ impl CapturesOut {
         copies
             .filter(|copy| copy.waiting.is_none() && copy.client.as_ref() == Some(client))
             .count()
+    }
+
+    /// How many frames `output` had drawn at the newest copy of it being made for `manager`.
+    pub(crate) fn copied_for(&self, manager: &Arc<Manager>, output: OutputId) -> Option<u64> {
+        let of_output = self.out.iter().filter(|out| out.output == output);
+        let copies = of_output.flat_map(|out| match &out.to {
+            CopiedTo::Clients(copies) => copies.as_slice(),
+            CopiedTo::Agent(_) => &[],
+        });
+        let its = copies.filter(|copy| {
+            matches!(&copy.waiting, Some(ClientEnd::Wlr(frame)) if Arc::ptr_eq(frame.manager(), manager))
+        });
+        its.map(|copy| copy.copied.drawn_frames).max()
     }
 
     /// Abandons the clients' frames that `are_they` names, and gives them: their buffers are
@@ -270,14 +286,14 @@ impl State {
         let cancelled = self
             .pending_captures
             .iter()
-            .filter(|pending| matches!(pending.destination, Destination::Nobody(None)));
+            .filter(|pending| matches!(pending.destination, Destination::Nobody(Asker::Agent)));
         copied.count() + cancelled.count() < MAX_AGENT_COPIES
     }
 
     /// The frames of `client` that Yuna still makes though it destroyed them.
     pub(crate) fn captures_abandoned_by(&self, client: &ClientId) -> usize {
         let pending = self.pending_captures.iter().filter(
-            |pending| matches!(&pending.destination, Destination::Nobody(Some(of)) if of == client),
+            |pending| matches!(&pending.destination, Destination::Nobody(Asker::Client(Some(of))) if of == client),
         );
         pending.count() + self.captures_out.abandoned_by(client)
     }
@@ -368,8 +384,13 @@ impl State {
 
     /// As [`State::take_back_memory`]; kept a while for the next capture if `keep`.
     fn reuse_memory(&mut self, memory: Option<Readback>, keep: bool) {
-        if let Some(memory) = memory {
-            self.ask_capture_task(Job::TakeBack { memory, keep });
+        match memory {
+            Some(memory) if self.renderer.made(&memory) => {
+                self.ask_capture_task(Job::TakeBack { memory, keep });
+            }
+            // A lost device's, which the last to go closes: here alone (`render/watch.rs`).
+            Some(memory) => drop(memory),
+            None => {}
         }
     }
 
@@ -440,26 +461,19 @@ impl State {
                 Destination::Client(frame) => {
                     let buffer = frame.buffer();
                     let copy = self.client_copy(index, whole, ClientEnd::Ext(frame));
+                    let keep = copy.copied_before;
                     let spare = share(&mut shared, whole, memory, copy, buffer);
-                    self.take_back_memory(spare);
+                    self.reuse_memory(spare, keep);
                 }
                 Destination::Wlr(frame, WlrBuffer::Shm(buffer)) => {
                     let part = frame.part();
                     let copy = self.client_copy(index, part, ClientEnd::Wlr(frame));
+                    let keep = copy.copied_before;
                     let spare = share(&mut shared, part, memory, copy, buffer);
-                    self.take_back_memory(spare);
+                    self.reuse_memory(spare, keep);
                 }
-                Destination::Wlr(frame, WlrBuffer::Dmabuf(mut into)) => {
-                    let part = frame.part();
-                    let to = CopiedTo::Clients(vec![self.client_copy(
-                        index,
-                        part,
-                        ClientEnd::Wlr(frame),
-                    )]);
-                    let target = &mut self.outputs[index].target;
-                    let given = target.copy_to_dmabuf(&mut self.renderer, part, &mut into);
-                    let given = given.map(|submission| (submission, CopiedInto::Dmabuf(into)));
-                    self.copy_given(index, given, part, (to, Vec::new()), presented);
+                Destination::Wlr(frame, WlrBuffer::Dmabuf(dmabuf)) => {
+                    self.copy_into_dmabuf(index, frame, &dmabuf, presented);
                 }
                 Destination::Nobody(_) => self.take_back_memory(memory),
             }
@@ -470,6 +484,33 @@ impl State {
             self.copy_given(index, given, copy.part, to, presented);
         }
         self.captures_out.shared = shared;
+    }
+
+    /// Has the GPU copy, for `frame`, output `index`'s last frame into its client's `dmabuf`, imported
+    /// for that copy alone: a driver may have each frame given meanwhile wait for whatever uses it
+    /// ([ADR-0210](../../../docs/adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).
+    fn copy_into_dmabuf(
+        &mut self,
+        index: usize,
+        frame: WlrFrame,
+        dmabuf: &ClientDmabuf,
+        presented: RefreshAt,
+    ) {
+        let mut into = match dmabuf.copy_target(&self.renderer, self.dmabuf_offer) {
+            Ok(into) => into,
+            Err(error) => {
+                let output = self.outputs[index].id.0;
+                tracing::debug!(output, error, "a frame's dmabuf cannot be written");
+                return frame.fail();
+            }
+        };
+        let part = frame.part();
+        let copy = self.client_copy(index, part, ClientEnd::Wlr(frame));
+        let target = &mut self.outputs[index].target;
+        let given = target.copy_to_dmabuf(&mut self.renderer, part, &mut into);
+        let given = given.map(|submission| (submission, CopiedInto::Dmabuf(into)));
+        let to = (CopiedTo::Clients(vec![copy]), Vec::new());
+        self.copy_given(index, given, part, to, presented);
     }
 
     /// Gives the GPU a copy of `part` of output `index`'s last frame, into `memory` if it holds as
@@ -627,7 +668,10 @@ impl State {
                 "a capture could not be copied"
             );
         }
-        self.fail_copy(to, &format!("its frame could not be copied: {error}"));
+        match error {
+            RenderError::DeviceLost => self.fail_copy(to, CAPTURE_AGAIN),
+            error => self.fail_copy(to, &format!("its frame could not be copied: {error}")),
+        }
     }
 
     /// Tells those `to` goes to that it failed, for `why`: each may ask again.

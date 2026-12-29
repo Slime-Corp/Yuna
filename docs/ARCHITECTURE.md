@@ -460,7 +460,8 @@ feedback until its boundary, and arms the refresh asked meanwhile. On the manual
 A frame that lacked a client's pixels has the next one drawn whole. One not done after 5 seconds
 on a GPU, 60 on the processor (`frame_bound`), is *overdue*: its refresh has failed, the next ones
 arrange and call back but draw nothing, and the output is drawn again once it is done. After one that
-failed, the image holds none until the output is drawn again, a second later at most.
+failed, the image holds none until the output is drawn again: within a second, or at its next change once ten
+tries in a row failed.
 
 When a call says that the GPU is lost, [`recovery.rs`](../crates/yuna/src/recovery.rs) ends all it was
 given, frames and captures, before another request is read; it opens the same device again, gives the
@@ -1639,7 +1640,8 @@ shorter than the half second of drawings Yuna keeps to predict its lead, start a
 of a square, which fill the drawings Yuna keeps), `motion` (workspaces switched and a window
 moved on springs), `scaled` (a square at 4K and scale 1.5), `many` (a square among 30 windows),
 `input` (8 pointer motions) and `captured` (`partial`'s square, a client given a copy of each frame, whole, in
-`wl_shm`). Popups and X11 are not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
+`wl_shm`: on the manual clock, so that the loop makes it, with new memory each time, and not the captures' task). Popups
+and X11 are not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
 `crates/yuna-motion/examples/motion_operations.rs` and `crates/yuna-scene/examples/latch.rs`,
 print a digest of the work they did; two builds whose digests differ are not compared. The
 latch's cases are ADR-0189's seven on its four scenes: 15, 150 and 1,500 windows drawn in a grid,

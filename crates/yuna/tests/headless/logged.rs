@@ -94,3 +94,24 @@ fn a_buffer_too_large_to_draw_is_logged() {
     assert_eq!(told.len(), 1, "{lines:#?}");
     assert!(told[0].contains("height=16385"), "{lines:#?}");
 }
+
+/// An image still being encoded when the GPU is lost keeps the lost device open. The captures' task,
+/// which would be the last to let it go, never has it: it would say so and end.
+#[test]
+fn an_image_of_a_lost_gpu_is_let_go_by_the_loop() {
+    let mut story = Story::new(ClockMode::Real);
+    let lines = Log::of(|| {
+        story.capture().expect("a capture is taken");
+        let encoded = story.captured().expect("an image");
+        story.compositor.lose_gpu();
+        story.paint(BLUE);
+        story.compositor.take_back_capture(encoded);
+        story.capture().expect("a capture is taken");
+        story.captured().expect("an image");
+    });
+    assert_eq!(holding(&lines, "opened again").len(), 1, "{lines:#?}");
+    assert!(
+        holding(&lines, "captures' task ended").is_empty(),
+        "{lines:#?}"
+    );
+}

@@ -1,5 +1,6 @@
 //! The fences Yuna waits for: that of a client's drawing in a buffer it committed
-//! ([ADR-0211](../../../docs/adr/0211-a-commit-waits-in-its-queue-until-its-buffer-is-drawn.md)).
+//! ([ADR-0211](../../../docs/adr/0211-a-commit-waits-in-its-queue-until-its-buffer-is-drawn.md)), and
+//! those of what still uses a buffer it gave for a frame to be copied into (`capture.rs`).
 //!
 //! A fence is a descriptor that becomes readable once, when the work it stands for is done. All
 //! those waited for are in one epoll, which the event loop watches as a single source
@@ -112,7 +113,16 @@ impl Fences {
 
 /// Whether the work a fence stands for is done; for a dma-buf, whether it can be read.
 pub(crate) fn is_done(fence: impl AsFd) -> rustix::io::Result<bool> {
-    let mut asked = [PollFd::new(&fence, PollFlags::IN)];
+    is_ready(fence, PollFlags::IN)
+}
+
+/// Whether nothing given to a GPU still draws in `dmabuf`, nor reads it: it can be written.
+pub(crate) fn is_unused(dmabuf: impl AsFd) -> rustix::io::Result<bool> {
+    is_ready(dmabuf, PollFlags::OUT)
+}
+
+fn is_ready(file: impl AsFd, to: PollFlags) -> rustix::io::Result<bool> {
+    let mut asked = [PollFd::new(&file, to)];
     Ok(poll(&mut asked, Some(&AT_ONCE))? > 0)
 }
 
@@ -125,6 +135,8 @@ struct ExportSyncFile {
 
 /// `DMA_BUF_SYNC_READ`: the fences one waits for before reading, those of the writes.
 const TO_READ: u32 = 1;
+/// `DMA_BUF_SYNC_WRITE`: the fences one waits for before writing, those of the reads too.
+const TO_WRITE: u32 = 2;
 /// `DMA_BUF_IOCTL_EXPORT_SYNC_FILE`.
 const EXPORT_SYNC_FILE: Opcode = opcode::read_write::<ExportSyncFile>(b'b', 2);
 
@@ -136,14 +148,26 @@ pub(crate) fn pending_drawing(file: BorrowedFd<'_>) -> Option<OwnedFd> {
     if is_done(file) != Ok(false) {
         return None;
     }
-    export_sync_file(file)
+    pending(file, TO_READ)
+}
+
+/// As [`pending_drawing`], of all that a GPU still does in `file`: what reads it too.
+pub(crate) fn pending_use(file: BorrowedFd<'_>) -> Option<OwnedFd> {
+    if is_unused(file) != Ok(false) {
+        return None;
+    }
+    pending(file, TO_WRITE)
+}
+
+fn pending(file: BorrowedFd<'_>, before: u32) -> Option<OwnedFd> {
+    export_sync_file(file, before)
         .inspect_err(|error| tracing::debug!(%error, "a buffer's fence cannot be had"))
         .ok()
 }
 
-fn export_sync_file(dmabuf: BorrowedFd<'_>) -> rustix::io::Result<OwnedFd> {
+fn export_sync_file(dmabuf: BorrowedFd<'_>, before: u32) -> rustix::io::Result<OwnedFd> {
     let mut asked = ExportSyncFile {
-        flags: TO_READ,
+        flags: before,
         fd: -1,
     };
     // SAFETY: the opcode is the kernel's for this structure, which the call reads and writes; a
@@ -235,8 +259,9 @@ mod tests {
     fn a_file_that_is_no_dma_buf_has_no_fence() {
         let file = memfd_create("yuna-fences", MemfdFlags::CLOEXEC).expect("a memfd");
         assert!(pending_drawing(file.as_fd()).is_none());
+        assert!(pending_use(file.as_fd()).is_none());
         assert_eq!(
-            export_sync_file(file.as_fd()).err(),
+            export_sync_file(file.as_fd(), TO_READ).err(),
             Some(rustix::io::Errno::NOTTY)
         );
     }

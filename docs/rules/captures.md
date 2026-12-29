@@ -11,8 +11,13 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
 - **No frame waits for a capture.** The GPU copies the image after the frame and before the next one; a task waits for the copy
   and writes it out. Refused: reading on the loop, as before, which cost an agent's program 6 % of its frames; a second
   queue of the GPU, which not every GPU has, kept for the day a measure shows a frame lost.
-- **Clients that ask the same part of one output share its copy**, one a refresh at most, so that asking again and again costs
-  one copy a refresh.
+- **Clients that ask the same part of one output in `wl_shm` share its copy**, one a refresh at most, so that asking again and
+  again costs one copy a refresh. A dmabuf has a copy of its own, which the GPU writes there itself.
+- **A client's dmabuf is imported for its copy alone, and given to the GPU once no program uses it.** A driver may have every
+  frame wait for what a program does in any buffer imported, a recorder's encoder for instance
+  ([ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).
+  Refused: importing it when the client asks, which may be long before anything changes. Checked by
+  `a_dmabuf_that_waits_is_not_imported` and `a_dmabuf_still_used_is_copied_into_once_it_is_not`.
 - **A capture that waits keeps its memory**, 33 MB for a 4K output, and those of an agent and of clients are bounded apart
   (`MAX_CAPTURE_SESSIONS`). Refused: one buffer for all, which the slowest reader would hold.
 - **A refused copy gives its client's buffer back at once.** wlroots kept it for ever. Checked by

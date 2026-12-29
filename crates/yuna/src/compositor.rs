@@ -1952,8 +1952,9 @@ impl Compositor {
         self.state.hold_captures(hold);
     }
 
-    /// Takes back the memory of `frame`, whose image was made: the next capture takes it.
-    pub(crate) fn take_back_capture(&mut self, frame: CapturedFrame) {
+    /// Takes back the memory of `frame`, whose image was made. For tests, but in this crate.
+    #[doc(hidden)]
+    pub fn take_back_capture(&mut self, frame: CapturedFrame) {
         self.state.take_back_memory(Some(frame.into_memory()));
     }
 

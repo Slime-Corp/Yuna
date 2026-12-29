@@ -50,6 +50,7 @@ use crate::clock::{ClockMode, Deadline};
 use crate::frame_record::{FrameOutcome, FrameRecord};
 use crate::frames::{Running, TakenFeedback, later};
 use crate::output::{MAX_OUTPUTS, RefreshAt};
+use crate::recovery::CAPTURE_AGAIN;
 use crate::render::Target;
 use crate::render::vulkan::frame_bound;
 use crate::render::watch::FrameWatch;
@@ -613,7 +614,12 @@ impl State {
         if let Some(mut feedback) = refreshed.feedback.take() {
             feedback.discarded();
         }
-        self.fail_captures(id, "its frame could not be drawn", Failure::ForNow);
+        let why = if self.renderer.is_lost() {
+            CAPTURE_AGAIN
+        } else {
+            "its frame could not be drawn"
+        };
+        self.fail_captures(id, why, Failure::ForNow);
         self.record_frame(index, refreshed, FrameOutcome::Failed, None, None);
     }
 

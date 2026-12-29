@@ -41,12 +41,11 @@ use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_output::WlOutput;
 use wayland_server::protocol::wl_shm::Format;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
-use yuna_render::DmabufTarget;
 use yuna_types::{OutputId, PixelRect, Rect};
 
 use crate::capture::{Destination, physical_area};
 use crate::captures_out::{ClientEnd, LastCopy};
-use crate::dmabuf::copy_target;
+use crate::dmabuf::ClientDmabuf;
 use crate::output::to_i32;
 use crate::screencopy::FORMATS;
 use crate::security_context::is_trusted;
@@ -135,7 +134,8 @@ pub(crate) struct FrameData {
 #[derive(Debug)]
 pub(crate) enum WlrBuffer {
     Shm(WlBuffer),
-    Dmabuf(DmabufTarget),
+    /// Imported as the copy is given alone.
+    Dmabuf(ClientDmabuf),
 }
 
 /// A client's frame, waiting for its pixels.
@@ -202,16 +202,16 @@ impl State {
     }
 
     /// `buffer`, for a frame of `part`'s size; none for one the protocol does not allow. The
-    /// renderer may refuse a dmabuf all the same: it then says why.
-    fn frame_buffer(&self, buffer: WlBuffer, part: PixelRect) -> Option<Result<WlrBuffer, String>> {
+    /// renderer may still refuse a dmabuf, when it is copied into.
+    fn frame_buffer(&self, buffer: WlBuffer, part: PixelRect) -> Option<WlrBuffer> {
         let (width, height) = (to_i32(part.width), to_i32(part.height));
         if let Ok(dmabuf) = get_dmabuf(&buffer) {
             let size = dmabuf.size();
             let fits = self.dmabuf_offer.copied_into
                 && (size.w, size.h) == (width, height)
                 && dmabuf.format().code == DMABUF_FORMAT;
-            let target = || copy_target(&self.renderer, dmabuf, self.dmabuf_offer);
-            return fits.then(|| target().map(WlrBuffer::Dmabuf));
+            let dmabuf = dmabuf.clone();
+            return fits.then_some(WlrBuffer::Dmabuf(ClientDmabuf { buffer, dmabuf }));
         }
         let fits = with_buffer_contents(&buffer, |_, _, buffer| {
             buffer.width == width
@@ -219,7 +219,7 @@ impl State {
                 && buffer.stride >= width * 4
                 && FORMATS.contains(&buffer.format)
         });
-        matches!(fits, Ok(true)).then_some(Ok(WlrBuffer::Shm(buffer)))
+        matches!(fits, Ok(true)).then_some(WlrBuffer::Shm(buffer))
     }
 }
 
@@ -332,25 +332,16 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for State {
             );
             return;
         };
-        let buffer = match buffer {
-            Ok(buffer) => buffer,
-            Err(error) => {
-                tracing::debug!(
-                    output = output.0,
-                    error,
-                    "a frame's dmabuf cannot be written"
-                );
-                frame.failed();
-                return;
-            }
-        };
         if !state.may_hold_another_capture(&client.id()) {
             tracing::debug!(output = output.0, "a frame past the captures' bounds fails");
             frame.failed();
             return;
         }
         let last = state.wlr_copies.last(&data.manager, output);
-        let last_copied = last.map(|last| last.drawn_frames).filter(|_| with_damage);
+        let last = last.map(|last| last.drawn_frames);
+        // Or the one it is being given.
+        let last = last.max(state.captures_out.copied_for(&data.manager, output));
+        let last_copied = last.filter(|_| with_damage);
         let waiting = WlrFrame {
             frame: frame.clone(),
             output,

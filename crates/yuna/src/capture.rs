@@ -30,6 +30,7 @@ use crate::capture_task::Job;
 use crate::captures_out::bytes_of;
 use crate::changes::Watch;
 use crate::clock::Deadline;
+use crate::fences::FenceId;
 use crate::output::{OutputMode, RefreshAt};
 use crate::recovery::CAPTURE_AGAIN;
 use crate::screencopy::ClientFrame;
@@ -487,20 +488,29 @@ pub(crate) enum Destination {
     /// A Wayland client's frame of `wlr-screencopy-unstable-v1` (`wlr_screencopy.rs`), and where it
     /// goes.
     Wlr(WlrFrame, WlrBuffer),
-    /// Nowhere: whoever asked it, a client or an agent, stopped waiting while its memory was being
-    /// made. It counts among theirs until that is over.
-    Nobody(Option<ClientId>),
+    /// Nowhere: whoever asked it stopped waiting while its memory was being made. It counts among
+    /// theirs until that is over.
+    Nobody(Asker),
+}
+
+/// Who asked a capture.
+#[derive(Debug)]
+pub(crate) enum Asker {
+    Agent,
+    /// None once it left.
+    Client(Option<ClientId>),
 }
 
 impl Destination {
-    /// The client it goes to; none for an agent's.
-    fn client(&self) -> Option<ClientId> {
-        match self {
-            Destination::Agent { .. } => None,
-            Destination::Client(frame) => frame.client(),
-            Destination::Wlr(frame, _) => frame.client(),
-            Destination::Nobody(client) => client.clone(),
-        }
+    /// Has it go nowhere: what it was.
+    fn withdraw(&mut self) -> Destination {
+        let asker = match self {
+            Destination::Agent { .. } | Destination::Nobody(Asker::Agent) => Asker::Agent,
+            Destination::Client(frame) => Asker::Client(frame.client()),
+            Destination::Wlr(frame, _) => Asker::Client(frame.client()),
+            Destination::Nobody(Asker::Client(client)) => Asker::Client(client.take()),
+        };
+        std::mem::replace(self, Destination::Nobody(asker))
     }
 }
 
@@ -509,6 +519,10 @@ impl Destination {
 pub(crate) enum Memory {
     /// It needs none: the GPU copies them into its client's dmabuf.
     NotNeeded,
+    /// Nor this one, but its client gave the dmabuf while a GPU still used it, until these fences are
+    /// done: a copy given now would wait for that, and every frame behind it. The capture is queued
+    /// then.
+    InUse(Vec<FenceId>),
     /// It is being made (`capture_task.rs`): the capture is queued then.
     Asked,
     Held(Readback),
@@ -518,7 +532,7 @@ impl Memory {
     pub(crate) fn held(self) -> Option<Readback> {
         match self {
             Memory::Held(memory) => Some(memory),
-            Memory::NotNeeded | Memory::Asked => None,
+            Memory::NotNeeded | Memory::InUse(_) | Memory::Asked => None,
         }
     }
 }
@@ -545,7 +559,8 @@ pub(crate) struct PendingCapture {
 impl PendingCapture {
     /// Whether it is queued for a frame: it has the memory it needs, and someone waits for it.
     fn is_queued(&self) -> bool {
-        !matches!(self.memory, Memory::Asked) && !matches!(self.destination, Destination::Nobody(_))
+        !matches!(self.memory, Memory::Asked | Memory::InUse(_))
+            && !matches!(self.destination, Destination::Nobody(_))
     }
 }
 
@@ -714,19 +729,27 @@ impl State {
             if !are_they(&pending) {
                 self.pending_captures.push(pending);
             } else if matches!(pending.memory, Memory::Asked) {
-                let nobody = Destination::Nobody(pending.destination.client());
-                withdrawn.push(std::mem::replace(&mut pending.destination, nobody));
+                withdrawn.push(pending.destination.withdraw());
                 pending.output = None;
                 self.pending_captures.push(pending);
             } else {
                 withdrawn.push(pending.destination);
-                memories.push(pending.memory.held());
+                memories.push(pending.memory);
             }
         }
         for memory in memories {
-            self.take_back_memory(memory);
+            self.let_go_memory(memory);
         }
         withdrawn
+    }
+
+    /// Gives back what a capture that waited held.
+    fn let_go_memory(&mut self, memory: Memory) {
+        match memory {
+            Memory::Held(memory) => self.take_back_memory(Some(memory)),
+            Memory::InUse(fences) => self.waits.forget(&fences),
+            Memory::NotNeeded | Memory::Asked => {}
+        }
     }
 
     /// Queues a capture of `output`, or of the one its window will be on: of its newest frame, or, for
@@ -738,26 +761,48 @@ impl State {
         last_copied: Option<u64>,
         destination: Destination,
     ) {
-        let needs_none = matches!(destination, Destination::Wlr(_, WlrBuffer::Dmabuf(_)));
+        let memory = match &destination {
+            Destination::Wlr(_, WlrBuffer::Dmabuf(dmabuf)) => {
+                match self.waits.wait_for_the_use_of(dmabuf) {
+                    fences if fences.is_empty() => Memory::NotNeeded,
+                    fences => Memory::InUse(fences),
+                }
+            }
+            _ => Memory::Asked,
+        };
+        let is_asked = matches!(memory, Memory::Asked);
+        let is_ready = matches!(memory, Memory::NotNeeded);
         let pending = PendingCapture {
             capture: self.number_capture(),
             output,
             last_copied,
             new_content: false,
             frame: None,
-            memory: if needs_none {
-                Memory::NotNeeded
-            } else {
-                Memory::Asked
-            },
+            memory,
             destination,
         };
         let (capture, bytes) = (pending.capture, self.bytes_to_copy(&pending));
         self.pending_captures.push(pending);
-        if needs_none {
+        if is_ready {
             self.capture_ready(capture);
-        } else {
+        } else if is_asked {
             self.ask_capture_task(Job::MakeMemory { capture, bytes });
+        }
+    }
+
+    /// `fence` is done: the capture whose client's dmabuf it kept in use is queued, if it was the last.
+    pub(crate) fn capture_fence_done(&mut self, fence: FenceId) {
+        let unused = self.pending_captures.iter_mut().find_map(|pending| {
+            let Memory::InUse(fences) = &mut pending.memory else {
+                return None;
+            };
+            fences.retain(|waited| *waited != fence);
+            fences.is_empty().then_some(pending)
+        });
+        if let Some(pending) = unused {
+            pending.memory = Memory::NotNeeded;
+            let capture = pending.capture;
+            self.capture_ready(capture);
         }
     }
 
@@ -822,7 +867,7 @@ impl State {
 
     /// Fails `pending`, taken out, for `why`.
     pub(crate) fn fail_pending(&mut self, pending: PendingCapture, why: &str, failure: Failure) {
-        self.take_back_memory(pending.memory.held());
+        self.let_go_memory(pending.memory);
         fail(&mut self.captured, pending.destination, why, failure);
     }
 

@@ -122,6 +122,18 @@ impl Readback {
         })
     }
 
+    /// The bytes it can hold.
+    pub fn size(&self) -> usize {
+        self.held.as_ref().map_or(0, |(_, buffer)| buffer.size)
+    }
+
+    /// Whether it is memory of `gpu`'s.
+    pub(crate) fn is_of(&self, gpu: &Arc<Gpu>) -> bool {
+        self.held
+            .as_ref()
+            .is_some_and(|(copying, _)| Arc::ptr_eq(&copying.gpu, gpu))
+    }
+
     /// Whether it can hold `bytes`.
     pub fn holds(&self, bytes: usize) -> bool {
         self.held

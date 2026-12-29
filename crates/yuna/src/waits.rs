@@ -44,7 +44,8 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_surfaces::UpdateNumber;
 
-use crate::fences::{FenceId, Fences, pending_drawing};
+use crate::dmabuf::ClientDmabuf;
+use crate::fences::{FenceId, Fences, pending_drawing, pending_use};
 use crate::state::{ClientState, State};
 
 /// The most commits of one surface that wait: at that many, its next one lets its waits go. The
@@ -200,6 +201,32 @@ impl Waits {
             .handles()
             .filter_map(|file| pending_drawing(file.as_fd()))
             .collect()
+    }
+
+    /// Waits for all that a GPU still does in `used`: the fences waited for, none for one that nothing
+    /// uses.
+    pub(crate) fn wait_for_the_use_of(&mut self, used: &ClientDmabuf) -> Vec<FenceId> {
+        let pending: Vec<OwnedFd> = match &mut self.fence_of_buffer {
+            Some(fence_of) => fence_of(used.buffer.id().protocol_id())
+                .into_iter()
+                .collect(),
+            None => used
+                .dmabuf
+                .handles()
+                .filter_map(|file| pending_use(file.as_fd()))
+                .collect(),
+        };
+        let waited = pending
+            .into_iter()
+            .filter_map(|fence| self.fences.wait(fence));
+        waited.collect()
+    }
+
+    /// Stops waiting for `fences`, which [`Waits::wait_for_the_use_of`] gave.
+    pub(crate) fn forget(&mut self, fences: &[FenceId]) {
+        for fence in fences {
+            self.fences.forget(*fence);
+        }
     }
 
     /// Whether one of the dmabufs `shown`, each on the surface beside it, is being drawn in as a
@@ -391,7 +418,7 @@ impl State {
         false
     }
 
-    /// Fences are done: applies the commits they held.
+    /// Fences are done: applies the commits they held, and queues the captures.
     pub(crate) fn fences_done(&mut self) {
         let mut done = std::mem::take(&mut self.waits.done);
         if let Err(error) = self.waits.fences.take_done(&mut done) {
@@ -399,14 +426,19 @@ impl State {
         }
         let mut clients: Vec<Client> = Vec::new();
         for fence in done.drain(..) {
+            let mut held_a_commit = false;
             for ClientWaits { client, waits } in self.waits.clients.values_mut() {
                 if let Some(at) = waits.iter().position(|wait| wait.fence == fence) {
                     waits.remove(at).barrier.signal();
                     if !clients.contains(client) {
                         clients.push(client.clone());
                     }
+                    held_a_commit = true;
                     break;
                 }
+            }
+            if !held_a_commit {
+                self.capture_fence_done(fence);
             }
         }
         self.waits.done = done;

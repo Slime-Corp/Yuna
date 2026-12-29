@@ -69,8 +69,8 @@ pub struct Frame {
     /// Whether a group to draw apart was not, for want of memory for its image: its layers show
     /// through one another. The canvas's next frame is then drawn whole.
     pub layered: bool,
-    /// The dmabufs imported when it was given to the GPU, those it does not read included: a driver
-    /// may have it wait for what clients draw in each ([`Renderer::forget`]).
+    /// The dmabufs imported for frames to show when it was given to the GPU, those it does not read
+    /// included: a driver may have it wait for what clients draw in each ([`Renderer::forget`]).
     pub imported: usize,
     submission: u64,
 }
@@ -111,6 +111,11 @@ impl GpuWaiter {
     /// ([`Renderer::copy`]). The system may clear it first: milliseconds for a whole output.
     pub fn readback(&self, bytes: usize) -> Result<Readback, RenderError> {
         Readback::new(&self.gpu, bytes)
+    }
+
+    /// Whether `memory` was made on its device.
+    pub fn made(&self, memory: &Readback) -> bool {
+        memory.is_of(&self.gpu)
     }
 }
 
@@ -517,6 +522,11 @@ impl Renderer {
             imported: textures.imported(),
             submission,
         })
+    }
+
+    /// Whether `memory` was made on its device, not on one lost before it.
+    pub fn made(&self, memory: &Readback) -> bool {
+        memory.is_of(&self.gpu)
     }
 
     /// Whether its device is known lost: some call said so ([`RenderError::DeviceLost`]). It draws

@@ -417,3 +417,36 @@ fn a_frame_the_gpu_hangs_with_is_overdue_then_drawn_again() {
     assert!(last.causes == failed.causes, "{failed:?}, then {last:?}");
     story.settle();
 }
+
+/// Whatever stage an agent's capture is at when the GPU is lost, it says to ask again: its frame being
+/// drawn, or its pixels copied, on the real clock too.
+#[test]
+fn a_capture_lost_says_to_ask_again() {
+    let mut story = Story::new(ClockMode::Manual);
+    story.compositor.hold_frames(HeldFrames::InFlight);
+    story.commit(BLUE);
+    run_armed_deadlines(&mut story.compositor);
+    assert_eq!(story.compositor.frames_out(), 1);
+    story.capture().expect("a capture is taken");
+    story.compositor.lose_gpu();
+    story.compositor.hold_frames(HeldFrames::Free);
+    let drawn = story.captured().expect_err("lost");
+
+    let mut story = Story::new(ClockMode::Real);
+    story.compositor.hold_captures(true);
+    story.capture().expect("a capture is taken");
+    let until = Instant::now() + PATIENCE;
+    while story.compositor.captures_copied() == 0 {
+        assert!(Instant::now() < until, "it is never copied");
+        story
+            .compositor
+            .dispatch(Some(Duration::from_millis(1)))
+            .expect("the compositor dispatches");
+    }
+    story.compositor.lose_gpu();
+    story.compositor.hold_captures(false);
+    let copied = story.captured().expect_err("lost");
+    for why in [drawn, copied] {
+        assert!(why.contains("capture again"), "{why}");
+    }
+}

@@ -11,7 +11,7 @@
 //! - the same device is opened again, each output is given a new image, and is drawn whole, from what the
 //!   clients' buffers hold: a window keeps its picture without its client drawing.
 //!
-//! What fails is tried again a second later ([`AGAIN_AFTER`]), [`MOST_TRIES`] times in a row at most, so
+//! What fails is tried again within a second ([`AGAIN_AFTER`]), [`MOST_TRIES`] times in a row at most, so
 //! that an output neither stays as it was nor keeps a failing GPU busy: an output's drawing then waits
 //! for something to change; a GPU that does not come back ends Yuna, as a crash
 //! ([ADR-0080](../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).

@@ -9,6 +9,7 @@ use std::fs::File;
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
+use rustix::event::{EventfdFlags, eventfd};
 use rustix::fs::{SealFlags, fcntl_add_seals};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 
@@ -627,7 +628,7 @@ fn a_frame_is_copied_into_a_dmabuf() {
     fcntl_add_seals(&file, SealFlags::FUTURE_WRITE).expect("the memfd takes a seal");
     let same = file.try_clone().expect("the descriptor copies");
     wlr.copy_into(sealed, &buffer, (same, WHOLE.0 * 4), false);
-    wlr.roundtrip(&mut story.compositor);
+    story.serve_wlr(&mut wlr);
     assert!(wlr.events(sealed).failed);
     story.assert_over();
 
@@ -645,4 +646,126 @@ fn a_frame_is_copied_into_a_dmabuf() {
     }
     story.settle();
     story.assert_over();
+}
+
+/// A frame asked with damage waits as long as nothing changes. Its dmabuf is not imported meanwhile,
+/// or a driver would have the frames of every output wait for what its client does in it (ADR-0210).
+#[test]
+fn a_dmabuf_that_waits_is_not_imported() {
+    let mut story = Story::new(ClockMode::Manual);
+    let still = story
+        .compositor
+        .add_output(AGENT_SEAT, small_output())
+        .expect("another output");
+    story.settle();
+    let name = format!("HEADLESS-{}", still.0);
+    let mut wlr = story.wlr();
+    let first = wlr.frame(&name, None);
+    wlr.copy(first, Format::Xrgb8888, WHOLE, false);
+    story.serve_wlr(&mut wlr);
+    assert!(wlr.events(first).ready());
+    if wlr.events(first).dmabuf.is_none() {
+        return;
+    }
+    let next = wlr.frame(&name, None);
+    copy_into_a_dmabuf(&mut wlr, next, true);
+    story.serve_wlr(&mut wlr);
+    for colour in [BLUE, RED] {
+        let drawn = story.compositor.counters().frames_drawn;
+        story.paint(colour);
+        assert_eq!(story.compositor.counters().frames_drawn, drawn + 1);
+        assert_eq!(story.compositor.imported_bytes(), 0);
+    }
+    assert_eq!(story.compositor.pending_captures(), 1);
+}
+
+/// A dmabuf that a GPU still uses, as an encoder does the frame before, is copied into once that is
+/// done; no frame waits for it. Its frame destroyed meanwhile, nothing is waited for.
+#[test]
+fn a_dmabuf_still_used_is_copied_into_once_it_is_not() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    let first = wlr.frame(&name, None);
+    wlr.roundtrip(&mut story.compositor);
+    if wlr.events(first).dmabuf.is_none() {
+        return;
+    }
+    let used = eventfd(0, EventfdFlags::CLOEXEC).expect("an eventfd");
+    let fence = used.try_clone().expect("a copy");
+    story
+        .compositor
+        .set_fence_of_buffer(move |_| fence.try_clone().ok());
+    let forgotten = wlr.frame(&name, None);
+    copy_into_a_dmabuf(&mut wlr, first, false);
+    copy_into_a_dmabuf(&mut wlr, forgotten, false);
+    story.serve_wlr(&mut wlr);
+    story.paint(BLUE);
+    assert_eq!(story.compositor.pending_captures(), 2);
+    assert!(!wlr.events(first).ready());
+    wlr.destroy(forgotten);
+    story.serve_wlr(&mut wlr);
+    assert_eq!(story.compositor.pending_captures(), 1);
+    rustix::io::write(&used, &1u64.to_ne_bytes()).expect("the fence signalled");
+    story.serve_wlr(&mut wlr);
+    assert!(wlr.events(first).ready(), "{:?}", wlr.events(first));
+    assert_eq!(wlr.pixel(first, 100, 100)[..3], BLUE_IN_MEMORY[..3]);
+    story.assert_over();
+}
+
+fn copy_into_a_dmabuf(wlr: &mut WlrCaptureClient, frame: usize, with_damage: bool) {
+    let blank = vec![0; (WHOLE.0 * WHOLE.1) as usize];
+    let file = memory_file_sealed_with(&blank, SealFlags::SHRINK);
+    let buffer = shared(wlr, &file, WHOLE, XRGB8888);
+    wlr.copy_into(frame, &buffer, (file, WHOLE.0 * 4), with_damage);
+}
+
+/// A second frame asked with damage while the first is copied: it has nothing new to show.
+#[test]
+fn a_frame_with_damage_waits_past_the_one_being_copied() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    story.compositor.hold_captures(true);
+    let frames = [(); 2].map(|()| {
+        let frame = wlr.frame(&name, None);
+        wlr.copy(frame, Format::Xrgb8888, WHOLE, true);
+        story.serve_wlr(&mut wlr);
+        frame
+    });
+    story.compositor.hold_captures(false);
+    story.serve_wlr(&mut wlr);
+    assert!(wlr.events(frames[0]).ready());
+    assert!(!wlr.events(frames[1]).ready(), "the same picture");
+    story.paint(BLUE);
+    wlr.roundtrip(&mut story.compositor);
+    assert_eq!(wlr.events(frames[1]).damage, [WINDOW]);
+}
+
+/// A client that leaves while the memory of its captures is made takes none of the agents' places.
+#[test]
+fn a_client_that_left_is_no_agent() {
+    let mut story = Story::new(ClockMode::Real);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    for _ in 0..MAX_CAPTURE_SESSIONS_PER_CLIENT {
+        let frame = wlr.frame(&name, None);
+        wlr.copy(frame, Format::Xrgb8888, WHOLE, false);
+    }
+    wlr.client.connection().flush().expect("sent");
+    drop(wlr);
+    let until = Instant::now() + PATIENCE;
+    let mut waited = false;
+    while !waited || story.compositor.pending_captures() > 0 {
+        assert!(Instant::now() < until, "its frames were never read");
+        story
+            .compositor
+            .dispatch(Some(Duration::ZERO))
+            .expect("the compositor dispatches");
+        if story.compositor.pending_captures() == MAX_CAPTURE_SESSIONS_PER_CLIENT {
+            waited = true;
+            let ticket = story.capture().expect("an agent has its place");
+            story.compositor.cancel_capture(ticket);
+        }
+    }
 }

@@ -56,6 +56,7 @@ use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_render::{DmabufPlane, DmabufTarget, Renderer};
 use yuna_types::DeviceId;
 
+use crate::fences::is_unused;
 use crate::state::State;
 
 /// What the `linux-dmabuf` global offers, and how the renderer reads the buffers it takes.
@@ -128,13 +129,35 @@ fn try_import(renderer: &Renderer, dmabuf: &Dmabuf, device: DeviceId) -> Result<
         .map_err(|error| error.to_string())
 }
 
-/// `dmabuf`, a client's that the global took, for frames to be copied into; or why it cannot be. Its
+/// A client's buffer that is a dmabuf.
+#[derive(Debug)]
+pub(crate) struct ClientDmabuf {
+    pub buffer: WlBuffer,
+    pub dmabuf: Dmabuf,
+}
+
+impl ClientDmabuf {
+    /// It, imported for one frame to be copied into, or why it cannot be.
+    pub(crate) fn copy_target(
+        &self,
+        renderer: &Renderer,
+        offer: Offer,
+    ) -> Result<DmabufTarget, String> {
+        // It was waited for (`waits.rs`), and its client may not use it until it is told.
+        if self
+            .dmabuf
+            .handles()
+            .any(|file| is_unused(file) == Ok(false))
+        {
+            return Err("its client uses it again".to_owned());
+        }
+        copy_target(renderer, &self.dmabuf, offer)
+    }
+}
+
+/// `dmabuf`, a client's that the global took, for a frame to be copied into; or why it cannot be. Its
 /// client may have sealed its file against writing since it was taken: it is looked at again, as then.
-pub(crate) fn copy_target(
-    renderer: &Renderer,
-    dmabuf: &Dmabuf,
-    offer: Offer,
-) -> Result<DmabufTarget, String> {
+fn copy_target(renderer: &Renderer, dmabuf: &Dmabuf, offer: Offer) -> Result<DmabufTarget, String> {
     let unwritable = || "its file cannot be written".to_owned();
     if !planes_are_safe_to_read(dmabuf, offer.planes_mapped) {
         return Err(unwritable());
