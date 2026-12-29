@@ -881,6 +881,53 @@ fn a_frozen_client_whose_button_a_drag_took_is_told_that_the_pointer_left() {
 }
 
 #[test]
+fn a_client_already_told_of_a_leave_is_owed_none_for_the_same_press() {
+    // A press opens a menu, whose grab lets the pointer go elsewhere, the button still held.
+    let left_and_back = || {
+        let mut stage = Stage::new();
+        stage.focus(A, ONE);
+        stage.go(50.0, 50.0);
+        stage.press();
+        let press = stage.serial;
+        stage.popup(MENU, A, press).0.expect("granted");
+        assert_eq!(told(&stage.go(250.0, 50.0)), ["leave 1", "frame"]);
+        stage.go(50.0, 50.0);
+        stage.freeze(ONE);
+        (stage, press)
+    };
+
+    let (mut stage, _) = left_and_back();
+    stage.go(250.0, 50.0);
+    stage.release();
+    stage.go(50.0, 50.0);
+    assert_eq!(told(&stage.wake(ONE)), Vec::<String>::new());
+
+    let (mut stage, press) = left_and_back();
+    stage.drag(ONE, press).0.expect("started");
+    stage.call(|seat, stamp, space, out| {
+        seat.cancel_drag(DragId(u64::from(press)), stamp, space, out);
+    });
+    stage.release();
+    stage.go(50.0, 50.0);
+    assert_eq!(told(&stage.wake(ONE)), Vec::<String>::new());
+}
+
+#[test]
+fn a_scroll_of_an_earlier_visit_is_not_told_with_the_next() {
+    let mut stage = Stage::new();
+    stage.go(50.0, 50.0);
+    stage.freeze(ONE);
+    stage.go(150.0, 50.0);
+    stage.call(|seat, stamp, _, out| seat.scroll(scroll(ScrollSource::Wheel, 15.0), stamp, out));
+    stage.go(250.0, 50.0);
+    stage.go(150.0, 50.0);
+    assert_eq!(
+        told(&stage.wake(ONE)),
+        ["leave 1", "frame", "enter 2 50 50", "frame"]
+    );
+}
+
+#[test]
 fn the_end_of_a_scroll_reaches_a_client_that_was_frozen() {
     let mut stage = Stage::new();
     stage.go(50.0, 50.0);
