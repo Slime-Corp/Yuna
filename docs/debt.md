@@ -252,7 +252,7 @@ read again.
     (`a_window_that_moves_under_a_held_button_is_told_its_place_in_it`);
   - a menu's grab that ends otherwise than by a press gives the pointer back without the `frame`
     that ends its `enter` or its motion, until the next event
-    (`a_menu_closed_by_its_program_gives_the_pointer_back`). The fuzz target `input` allows for it
+    (`a_menu_closed_by_its_program_gives_the_pointer_back`). The fuzz target `input_whole` allows for it
     while a menu is open and one step later, and may still stop on it: the `enter` can come later;
   - a submenu that takes its grab with its menu's serial has the keyboard pass by the window, and a
     menu opened on it with that serial is refused
@@ -330,7 +330,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   (`an_x11_window_reads_a_group_locked_by_a_key_x11_has_not`); one that did not is told none. Kept.
 - `type` sends what no key types through a keymap of its own, whose keys start from Escape's: with
   Escape held, or 1 for the second such character, the program is told that key pressed again, then
-  released, while the agent holds it still. The fuzz target `input` found it, and
+  released, while the agent holds it still. The fuzz target `input_whole` found it, and
   `a_character_no_key_types_presses_a_held_escape_again` holds it. Paid at Stage 2a, M2.12e (the
   seat wired), where Yuna sends the keymap and its keys itself.
 

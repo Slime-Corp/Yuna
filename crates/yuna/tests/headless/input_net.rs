@@ -599,7 +599,7 @@ fn a_key_held_twice_is_released_by_the_last() {
 
 /// `type` sends what no key types through a keymap of its own, whose first key is Escape's: with
 /// Escape held, the program is told it is pressed again, then released, though the agent holds it
-/// still. The debt gives it to M2.12e; the fuzz target `input` found it.
+/// still. The debt gives it to M2.12e; the fuzz target `input_whole` found it.
 #[test]
 fn a_character_no_key_types_presses_a_held_escape_again() {
     let mut scene = Scene::new();

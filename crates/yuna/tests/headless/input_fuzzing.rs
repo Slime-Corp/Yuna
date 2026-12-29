@@ -1,11 +1,11 @@
-//! What the fuzz target `input` runs on the bytes it is given (`fuzz/`): steps of an agent's
+//! What the fuzz target `input_whole` runs on the bytes it is given (`fuzz/`): steps of an agent's
 //! pointer and keyboard, of a driver's virtual devices and of two programs' windows, menus and
 //! drags, on one agent's seat, and what must hold after each. The stories run it on the target's
 //! seeds, so that it does not rot between two weekly runs.
 //!
-//! It drives the seat Yuna has today, Smithay's, through a whole headless compositor on the manual
-//! clock. `yuna-seat`, the pure model of Stage 2a's M2.12d, reads the same steps without one, many
-//! times faster: the target is pointed at it then, and this whole Yuna stays its slower check.
+//! It drives a whole headless compositor on the manual clock: the slow check of the seat. The fast
+//! one, the target `input`, drives the seat's rules alone (`crates/yuna-seat`), thousands of times
+//! more often.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -623,7 +623,7 @@ fn mode(pick: u8) -> OutputMode {
 /// Runs each seed as the weekly fuzzing does: what once broke it is among them.
 #[test]
 fn the_input_targets_seeds_break_nothing() {
-    let seeds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/seeds/input");
+    let seeds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/seeds/input_whole");
     let files: Vec<_> = std::fs::read_dir(seeds)
         .expect("the target's seeds")
         .map(|entry| entry.expect("a seed").path())
