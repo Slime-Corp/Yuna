@@ -12,12 +12,14 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **M2.20, the agents' tools for scripts**: done on 2026-12-28 ([rules](rules/agents-tools.md)). SlimeEngine's tests write in a
   field through Yuna's tools on its socket, without a second Yuna. uwui's `measure.py` moves from sway to Yuna when its
   measures are taken again on the new machine, at its N1.
-- **Under way: [M2.10](plan/m2.10-captures-and-the-gpus-loss.md)**, captures off the loop, in a session of its own, on the
-  owner's go of 2026-12-28. What the rivals changed there lately is in the
-  [survey](survey.md#field-watch-of-2026-12-28), *The rivals*.
+- **M2.10, captures off the loop, and the GPU's loss**: done on 2026-12-29 ([captures](rules/captures.md),
+  [failures](rules/frames-that-fail.md)). The cursor in a capture moves to M2.12f.
+- **Next, at the owner's go: [M2.21](plan/m2.21-layer-shell-and-the-shape-of-a-module.md)**, layer-shell, and the shape of a
+  protocol module.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
-- **Waiting for the owner**: M2.8b's frame on the laptop ([owner runs](owner-runs.md)).
+- **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
+  ([owner runs](owner-runs.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.
@@ -28,7 +30,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 | Stage | Goal | Status |
 |---|---|---|
 | 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.9, M2.12a to M2.12c, M2.14, M2.18, M2.20 done |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12a to M2.12c, M2.14, M2.18, M2.20 done |
 | 2b, 2c | A desktop to log in to; the features | After 2a's gate |
 
 ## Ideas

@@ -64,8 +64,8 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
 - **A capture lowers its own rate rather than cost a game a frame, and says so**: Stage 4, with a game's frames measured beside
   one.
 - **Consent, asked before a client captures**: with the desktop, through the share picker.
-- **The cursor in a capture**, for a client that asks it. From Stage 2b, a cursor on its own plane is not in the output's
-  image: such a capture is then drawn, not copied.
+- **The cursor in a capture**, for a client that asks it: M2.12f, once Yuna's own seat says which cursor. From Stage 2b, a
+  cursor on its own plane is not in the output's image: such a capture is then drawn, not copied.
 - **HDR captures**: Stage 5.
 
 This page was written with M2.10, from ADRs

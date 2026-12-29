@@ -170,7 +170,7 @@ read again.
   none. An X11 drag's icon is a menu, drawn. Touch has no drag: Yuna has no touch. Since M2.7b
   Yuna's scene lets the core mark cursors and drag icons, so that a capture leaves them out or not
   ([ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md));
-  cursors are drawn from M2.10, with the captures, and a drag's icon from M2.12f (the seat's rest).
+  both are drawn from M2.12f (the seat's rest), once M2.12e has replaced the seat that says which.
 - A client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
   subsurfaces and a client's windows not yet mapped are unbounded: their protocols refuse only by
   ending the client. The owner kept them so on 2026-11-18, until Stage 2's core and its queue of
@@ -1234,6 +1234,8 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   the next). One run at a time, load average 50, all pass. Near 120, on
   2026-12-25, three stories of `x11_selections.rs`, drawn with Vulkan, waited in vain for Xwayland:
   not seen since. Kept: a wider bound would hide a slow end.
+- `wlcs::tests::the_breaker_stops_after_five_hangs_or_timeouts_in_a_row` (`yuna-bench`) failed once on 2026-12-28,
+  while other sessions' builds filled the processor, and passed since. Kept until it is seen again: its cause is not known.
 - `a_program_list_of_long_commands_stays_under_the_bound` (`crates/yuna/tests/mcp.rs`) failed once in the whole
   run on 2026-12-28: a start of 120 KiB was refused, "the machine is short of memory, try again" (`ENOBUFS`),
   while a large Nix build ran beside. It passed 15 times of 15 alone, then in a second whole run. Likely, not

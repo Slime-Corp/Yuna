@@ -11,17 +11,16 @@ what an ADR says, the file is right, and names the ADR.
 
 What agents lack comes first, unless a part about to be replaced would have to be built twice.
 
-1. M2.9, M2.12c and M2.20, done on 2026-12-28.
-2. [M2.10, captures off the loop](m2.10-captures-and-the-gpus-loss.md): today a capturing agent loses frames.
-3. [M2.21, layer-shell, and the shape of a protocol module](m2.21-layer-shell-and-the-shape-of-a-module.md).
-4. [M2.12d, M2.12e and M2.12f, the seat](m2.12-seats-and-input.md). Then `ext-session-lock-v1`, then touch driven by a test.
-5. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
-6. [M2.15, the other protocols](m2.15-the-other-protocols.md).
-7. [M2.22, the outputs](m2.22-the-outputs.md), [M2.24, the event loop](m2.24-the-event-loop.md), then
+1. M2.9, M2.12c and M2.20, done on 2026-12-28; M2.10, on 2026-12-29.
+2. [M2.21, layer-shell, and the shape of a protocol module](m2.21-layer-shell-and-the-shape-of-a-module.md).
+3. [M2.12d, M2.12e and M2.12f, the seat](m2.12-seats-and-input.md). Then `ext-session-lock-v1`, then touch driven by a test.
+4. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
+5. [M2.15, the other protocols](m2.15-the-other-protocols.md).
+6. [M2.22, the outputs](m2.22-the-outputs.md), [M2.24, the event loop](m2.24-the-event-loop.md), then
    [M2.23, the core](m2.23-the-core.md), all before M2.16.
-8. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
+7. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
    [M2.19](m2.19-smithay-removed.md), which then removes Smithay alone.
-9. [M2.25, Wayland's wire](m2.25-waylands-wire.md), and 2a's gate review.
+8. [M2.25, Wayland's wire](m2.25-waylands-wire.md), and 2a's gate review.
 
 M2.11, uwui hosted, is at Stage 2c ([ADR-0230](../adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 
