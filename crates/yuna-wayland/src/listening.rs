@@ -166,7 +166,8 @@ fn lock(socket: &Path) -> Result<File, NotListening> {
         }
         // libwayland takes the file away as it ends, perhaps between the two calls.
         let held = file.metadata()?;
-        match fs::symlink_metadata(&path) {
+        // Through a link, as it was opened.
+        match fs::metadata(&path) {
             Ok(there) if identity(&there) == identity(&held) => return Ok(file),
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}

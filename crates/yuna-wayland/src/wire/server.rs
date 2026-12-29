@@ -311,6 +311,9 @@ impl<C> Server<C> {
         let Some((client, writer)) = self.client_and_writer(object.client()) else {
             return;
         };
+        if client.ending.is_some() {
+            return;
+        }
         let Some((display, its_own)) = client.objects.at(DISPLAY) else {
             return;
         };
@@ -323,9 +326,9 @@ impl<C> Server<C> {
             code,
             message: text.as_bytes(),
         };
-        // It fails for a client that ends already.
+        // One that reads nothing may have no room for it, and is then said to end for that: its fault is the reason still.
         let _ = client.tell(display, error, writer);
-        client.end(Ended::Error(ProtocolError {
+        client.ending = Some(Ended::Error(ProtocolError {
             object: object_id.number(),
             interface: culprit.interface.name,
             code,

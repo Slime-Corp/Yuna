@@ -25,6 +25,10 @@ fn main() {
     };
     let headers = scan("server-header", &core, "wayland.h")
         + &scan("server-header", &xdg_shell, "xdg-shell.h");
+    // The client's code alone says which requests end their object.
+    let clients = scan("client-header", &core, "wayland-client.h")
+        + &scan("client-header", &xdg_shell, "xdg-shell-client.h");
+    std::fs::write(out.join("destructors"), destructors(&clients)).expect("room for a file");
     // libwayland holds the core's own.
     scan("private-code", &xdg_shell, "xdg-shell.c");
     std::fs::write(out.join("tables.c"), tables(&headers)).expect("room for a file");
@@ -58,6 +62,17 @@ fn run(command: &mut Command) {
         status.as_ref().is_ok_and(std::process::ExitStatus::success),
         "{command:?}: {status:?}"
     );
+}
+
+/// The requests that end their object, a line each, `WL_SURFACE_DESTROY`: those that a client's function sends with
+/// `WL_MARSHAL_FLAG_DESTROY`, on the same line or on the next.
+fn destructors(headers: &str) -> String {
+    let calls = headers.split("wl_proxy_marshal_flags(").skip(1);
+    let ended = calls
+        .filter_map(|call| call.split_once(';'))
+        .filter(|(call, _)| call.contains("WL_MARSHAL_FLAG_DESTROY"))
+        .map(|(call, _)| call.split(',').nth(1).expect("the request's number").trim());
+    ended.fold(String::new(), |lines, name| lines + name + "\n")
 }
 
 /// C's tables of what the headers declare: each `extern const struct wl_interface NAME_interface;`, and each

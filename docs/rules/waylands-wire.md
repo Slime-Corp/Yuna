@@ -23,7 +23,7 @@ socket where clients come in `yuna_wayland::listening`. Their documentation give
   event that it cannot be told: Yuna shuts the other.
 - **A client is never kept that cannot be told**: a socket that fails, or no descriptor left for its message, ends it, gives
   the compositor the reason, and tells no protocol error, since it did nothing wrong. The program raises its limit
-  of open files at its start, so that one client's 1,024 descriptors do not take the others'.
+  of open files at its start, so that one client's descriptors, 1,024 each way at most, do not take the others'.
 - **A client may leave 1 MiB of events unread, then it ends**: the limit is given by the compositor, the memory comes as it is
   needed, never past that limit, and is given back once the client reads. A full socket is watched until it drains, never polled.
 - **An event is of 4,096 bytes at most, and carries 28 descriptors at most**: whatever makes one cuts it. libwayland's server

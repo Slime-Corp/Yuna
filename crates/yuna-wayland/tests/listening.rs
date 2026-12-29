@@ -131,6 +131,19 @@ fn the_name_of_a_program_that_looks_once_is_never_taken() {
     assert!(UnixStream::connect(&path).is_ok(), "it still listens");
 }
 
+/// Two folders may share a lock by a link: it holds the name in both, and is no other file.
+#[test]
+fn a_lock_that_is_a_link_is_the_file_it_leads_to() {
+    let folder = Folder::new();
+    let path = folder.0.join("wayland-1");
+    std::os::unix::fs::symlink(folder.0.join("elsewhere"), folder.0.join("wayland-1.lock"))
+        .expect("linked");
+    let ours = Listening::at(&path).expect("a free name");
+    let same = Listening::at(&path);
+    assert!(matches!(same, Err(NotListening::Taken)), "{same:?}");
+    assert!(UnixStream::connect(ours.path()).is_ok());
+}
+
 /// The lock's file was taken away by someone: another program has the name.
 #[test]
 fn an_end_leaves_the_socket_of_another() {

@@ -266,6 +266,33 @@ fn what_no_protocol_says_is_refused() {
     }
 }
 
+/// Each would hide what the code of its interface means by the same name.
+#[test]
+fn an_enumeration_takes_no_name_that_the_code_uses() {
+    for name in [
+        "request",
+        "event",
+        "option",
+        "some",
+        "none",
+        "result",
+        "ok",
+        "err",
+        "fn_once",
+        "INTERFACE",
+        "PLACE",
+        "self",
+    ] {
+        let enumeration = format!("<enum name=\"{name}\"><entry name=\"a\" value=\"0\"/></enum>");
+        let text = WHOLE.replace(
+            "<enum name=\"90\"",
+            &format!("{enumeration}<enum name=\"90\""),
+        );
+        let error = generated(&text).expect_err(name);
+        assert!(error.contains("would be named"), "{name}: {error}");
+    }
+}
+
 #[test]
 fn a_message_has_as_many_arguments_as_libwayland_carries() {
     let with = |count: usize| {

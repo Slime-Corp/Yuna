@@ -66,6 +66,29 @@ fn the_interfaces_are_those_that_wayland_scanner_describes() {
     assert_eq!(ours, judged);
 }
 
+/// The table of an interface does not say which messages end their object. For a request, C's code of the client does.
+/// For an event, only the description does: the two protocols have one.
+#[test]
+fn the_messages_that_end_their_object_are_those_of_wayland_scanner() {
+    let ended = |messages: fn(&Interface) -> &'static [Message]| -> BTreeSet<String> {
+        interfaces()
+            .flat_map(|interface| messages(interface).iter().map(move |it| (interface, it)))
+            .filter(|(_, message)| message.destructor)
+            .map(|(interface, message)| {
+                format!("{}_{}", interface.name, message.name).to_uppercase()
+            })
+            .collect()
+    };
+    let judged = include_str!(concat!(env!("OUT_DIR"), "/destructors"));
+    let judged: BTreeSet<_> = judged.lines().map(str::to_owned).collect();
+    assert_eq!(judged.len(), 23);
+    assert_eq!(ended(|it| it.requests), judged);
+    assert_eq!(
+        ended(|it| it.events),
+        ["WL_CALLBACK_DONE".to_owned()].into()
+    );
+}
+
 #[test]
 fn the_enumerations_are_those_that_wayland_scanner_describes() {
     let judged = libwayland::enumerations();
