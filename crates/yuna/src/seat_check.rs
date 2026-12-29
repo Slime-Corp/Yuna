@@ -1,26 +1,28 @@
-//! Checks `yuna-seat`'s rules, in the tests, against Smithay's seat, which Yuna's clients are served
+//! Checks `yuna-seat`'s rules and `yuna-input`'s keyboards, in the tests, against Smithay's seat, which Yuna's clients are served
 //! by until M2.12e: whatever differs fails the test, with what differs
 //! ([the rules](../../../docs/rules/seat.md)).
 //!
-//! A [`yuna_seat::Seat`] is told all that Smithay's is, at the same moments ([`Did`]), and asks what
+//! A [`yuna_input::Input`] is told all that Smithay's is, at the same moments ([`Did`]), and asks what
 //! is under a place of the same hit test. After each step both must agree on: the pointer's place, the
 //! surface that it is on and, with no button held, the place in it; the one that a drag is over; the one that the keyboard is on; the
-//! topmost popup that grabs the seat; the keys and the buttons held; who was sent a press or a
-//! release; the keymap that a press is read with; and whether a drag or a popup's grab was given.
+//! topmost popup that grabs the seat; the keys and the buttons held; the modifiers; who was sent a
+//! press or a release; the keymap that a press is read with; and whether a drag or a popup's grab was given.
 //!
 //! What the clients are told, event by event, is compared in `references/seat`, where nothing else
 //! stands between them.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt::Debug;
+use std::fs::File;
 
-use smithay::input::keyboard::{KeyboardSource, Keycode, KeymapFileId};
+use smithay::input::keyboard::{KeyboardSource, Keycode, KeymapFile, KeymapFileId};
 use smithay::utils::{Logical, Point as Place, Serial};
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
+use yuna_input::{Act, GivenKeymap, Input, InputRefusal, KeyboardLayout, SeatKeymap};
 use yuna_seat::{
-    Device, DragId, DragRequest, Event, KeyInput, KeyboardId, KeyboardTarget, KeymapId, Modifiers,
-    Origin, PopupRefusal, PopupRequest, Refusal, Seat, Space, Stamp, Target,
+    Device, DragId, DragRequest, Event, KeyboardTarget, Modifiers, Origin, PopupRefusal,
+    PopupRequest, Refusal, Space, Stamp, Target,
 };
 use yuna_types::{ClientId, Point, SeatId, SurfaceId};
 
@@ -60,6 +62,11 @@ pub enum SeatDifference {
     MenuOfItsMenusSerial,
     /// Each keymap has its keys: Smithay's keyboard keeps those of a keymap on the next.
     KeysOfAKeymap,
+    /// Each keymap has its modifiers and its group, which wait for it: Smithay's start anew.
+    ModifiersOfAKeymap,
+    /// A virtual keyboard that goes takes back what it asked alone, its group too: Yuna takes all the
+    /// modifiers it asked, and leaves its group.
+    ModifiersOfADeviceGone,
 }
 
 /// What Smithay's seat was just told.
@@ -104,14 +111,29 @@ pub(crate) enum Did<'a> {
         pressed: bool,
         serial: Serial,
     },
-    Modifiers,
+    /// A virtual keyboard asked these modifiers.
+    Modifiers {
+        source: KeyboardSource,
+        asked: Modifiers,
+    },
+    /// A virtual keyboard is gone.
+    KeyboardGone {
+        source: KeyboardSource,
+    },
 }
 
 /// Yuna's rules, beside Smithay's seat.
-#[derive(Debug)]
 pub(crate) struct SeatCheck {
-    seat: Seat,
+    input: Input,
     names: Names,
+    /// The keymap that Smithay's keyboard has, as Yuna reads a client's.
+    keymap: (KeymapFileId, GivenKeymap),
+    /// The seat's own.
+    own: KeymapFileId,
+    /// The devices that brought theirs.
+    brought: Vec<(Device, KeymapFileId)>,
+    /// Why the modifiers may differ, until they no longer do.
+    modifiers_apart: Option<SeatDifference>,
     /// Where the pointer was last sent, for as long as an X11 program's drag follows it.
     given: Option<Target>,
     /// The source of the drag in the hand.
@@ -153,7 +175,6 @@ pub(crate) struct SeatCheck {
 struct Names {
     surfaces: Vec<(WlSurface, SurfaceId)>,
     clients: Vec<(wayland_server::backend::ClientId, ClientId)>,
-    keymaps: Vec<KeymapFileId>,
     last: u64,
 }
 
@@ -200,15 +221,6 @@ impl Names {
     fn known(&self, id: SurfaceId) -> Option<&WlSurface> {
         let found = self.surfaces.iter().find(|(_, known)| *known == id);
         found.map(|(surface, _)| surface)
-    }
-
-    fn keymap(&mut self, keymap: KeymapFileId) -> u64 {
-        let known = self.keymaps.iter().position(|known| *known == keymap);
-        let index = known.unwrap_or_else(|| {
-            self.keymaps.push(keymap);
-            self.keymaps.len() - 1
-        });
-        index as u64
     }
 }
 
@@ -266,11 +278,19 @@ impl Space for Under<'_> {
 impl SeatCheck {
     /// Beside the seat of `data`, just made.
     pub(crate) fn new(data: &SeatData) -> SeatCheck {
-        let mut names = Names::default();
-        let keymap = names.keymap(data.keyboard.keymap_file().id());
+        let keymap = data.keyboard.keymap_file();
+        let input = match &data.keymap {
+            Some(own) => Input::new(own),
+            // The owner's seat, which takes no key headless.
+            None => Input::new(&agents_keymap()),
+        };
         SeatCheck {
-            seat: Seat::new(KeyboardId(keymap), KeymapId(keymap)),
-            names,
+            input,
+            names: Names::default(),
+            keymap: (keymap.id(), given(&keymap)),
+            own: data.own_keymap.id(),
+            brought: Vec::new(),
+            modifiers_apart: None,
             given: None,
             source: None,
             drag_over: None,
@@ -306,6 +326,7 @@ impl SeatCheck {
             time: state.clock.now(),
         };
         let mut differences = Differences::default();
+        self.notice_keymaps(data, stamp, &mut differences);
         self.notice_surfaces_gone(state, data, stamp);
         // Smithay's seat closed the menus that a press elsewhere closes: `yuna-seat` does it itself.
         if !matches!(did, Did::Button { pressed: true, .. }) {
@@ -317,14 +338,14 @@ impl SeatCheck {
                     focus.and_then(|(surface, origin)| self.names.target(surface, *origin));
                 self.moved(data);
                 let place = pointer_place(data);
-                self.on(state, data, |seat, space, out| {
-                    seat.move_pointer(place, stamp, space, out);
-                });
+                let device = pointer_device(state);
+                let done = self.handle(state, data, device, Act::Move(place), stamp);
+                differences.between("a motion is taken", &Ok(()), &done);
             }
             Did::Looked => {
                 self.moved(data);
-                self.on(state, data, |seat, space, out| {
-                    seat.look_again(stamp, space, out)
+                self.on(state, data, |input, space, out| {
+                    input.seat_mut().look_again(stamp, space, out)
                 });
             }
             Did::Button {
@@ -350,9 +371,9 @@ impl SeatCheck {
                 );
             }
             Did::DragCancelled => {
-                if let Some(drag) = self.seat.drag() {
-                    self.on(state, data, |seat, space, out| {
-                        seat.cancel_drag(drag, stamp, space, out);
+                if let Some(drag) = self.input.seat().drag() {
+                    self.on(state, data, |input, space, out| {
+                        input.seat_mut().cancel_drag(drag, stamp, space, out);
                     });
                 }
                 self.source = None;
@@ -380,9 +401,9 @@ impl SeatCheck {
                     client,
                     serial,
                 };
-                self.had_popups = !self.seat.popups().is_empty();
-                let answer = self.on(state, data, |seat, space, out| {
-                    seat.grab_for_popup(request, stamp, space, out)
+                self.had_popups = !self.input.seat().popups().is_empty();
+                let answer = self.on(state, data, |input, space, out| {
+                    input.seat_mut().grab_for_popup(request, stamp, space, out)
                 });
                 if answer.is_ok() {
                     self.popups_root = Some(root.clone());
@@ -411,11 +432,11 @@ impl SeatCheck {
                 let wanted = window
                     .and_then(|window| self.names.surface(window))
                     .map(|(surface, client)| KeyboardTarget { surface, client });
-                let had_popups = !self.seat.popups().is_empty();
-                self.on(state, data, |seat, space, out| {
-                    seat.set_keyboard(wanted, stamp, space, out);
+                let had_popups = !self.input.seat().popups().is_empty();
+                self.on(state, data, |input, space, out| {
+                    input.seat_mut().set_keyboard(wanted, stamp, space, out);
                 });
-                self.waits_for_a_look |= had_popups && self.seat.popups().is_empty();
+                self.waits_for_a_look |= had_popups && self.input.seat().popups().is_empty();
                 if let Some(serial) = entered.filter(|_| data.keyboard.last_enter() == entered) {
                     if self.enters.len() == ENTERS {
                         self.enters.pop_front();
@@ -429,19 +450,24 @@ impl SeatCheck {
                 pressed,
                 ..
             } => self.key(state, data, (source, key, pressed), stamp, &mut differences),
-            Did::Modifiers => {
-                let keyboard = self.keyboard(data);
-                let set = modifiers(data);
-                self.changes_keyboard(keyboard, data);
-                let done = self.on(state, data, |seat, _, out| {
-                    seat.set_modifiers(keyboard, set, stamp, out)
-                });
-                differences.between("modifiers are taken", &true, &done.is_ok());
+            Did::Modifiers { source, asked } => {
+                let device = keyboard_device(state, source);
+                self.takes_keymap(device, data, stamp);
+                let done = self.handle(state, data, device, Act::Modifiers(asked), stamp);
+                differences.between("modifiers are taken", &Ok(()), &done);
                 // None at all do not take the seat from the keyboard that has it.
+                let set = modifiers(data);
                 if set.depressed | set.latched | set.locked != 0 {
-                    let yuna = self.seat.keyboard();
-                    differences.between("modifiers are read with", &keyboard, &yuna);
+                    self.compare_keymaps(&mut differences);
                 }
+            }
+            Did::KeyboardGone { source } => {
+                let device = keyboard_device(state, source);
+                self.brought.retain(|(known, _)| *known != device);
+                self.modifiers_apart = Some(SeatDifference::ModifiersOfADeviceGone);
+                self.on(state, data, |input, space, out| {
+                    input.device_gone(device, || stamp, space, out);
+                });
             }
         }
         self.compare(data, did, &mut differences);
@@ -453,7 +479,7 @@ impl SeatCheck {
         &mut self,
         state: &State,
         data: &SeatData,
-        act: impl FnOnce(&mut Seat, &mut Under<'_>, &mut Vec<Event>) -> R,
+        act: impl FnOnce(&mut Input, &mut Under<'_>, &mut Vec<Event>) -> R,
     ) -> R {
         let mut space = Under {
             state,
@@ -464,7 +490,7 @@ impl SeatCheck {
         };
         // What the clients are told is compared where nothing else stands between them.
         let mut told = Vec::new();
-        let answer = act(&mut self.seat, &mut space, &mut told);
+        let answer = act(&mut self.input, &mut space, &mut told);
         for event in told {
             if let Event::KeyboardEnter { serial, .. } = event {
                 self.entered = serial;
@@ -497,17 +523,14 @@ impl SeatCheck {
         stamp: Stamp,
         differences: &mut Differences,
     ) {
-        let mut device = Device {
-            origin: origin(state),
-            number: 0,
-        };
-        let had_popups = !self.seat.popups().is_empty();
+        let mut device = pointer_device(state);
+        let had_popups = !self.input.seat().popups().is_empty();
         if pressed {
             self.holders.push((button, device));
-            let on = self.seat.pointer_on().map(|on| on.surface);
+            let on = self.input.seat().pointer_on().map(|on| on.surface);
             if self.waits_for_a_look
                 && !had_popups
-                && self.seat.buttons().next().is_none()
+                && self.input.seat().buttons().next().is_none()
                 && self.names.living(pointer_focus(data)) != on
             {
                 self.listed.insert(SeatDifference::LooksAtTheRelease);
@@ -520,16 +543,14 @@ impl SeatCheck {
                 device = holder;
             }
         }
-        let done = self.on(state, data, |seat, space, out| {
-            seat.button(device, button, pressed, stamp, space, out)
-        });
-        differences.between("a button is taken", &Ok::<_, Refusal>(()), &done);
-        if self.seat.buttons().next().is_none() {
+        let done = self.handle(state, data, device, Act::Button { button, pressed }, stamp);
+        differences.between("a button is taken", &Ok(()), &done);
+        if self.input.seat().buttons().next().is_none() {
             self.source = None;
             self.waits_for_a_look = true;
         }
         let was_apart = self.pointer_apart;
-        let closes_menus = pressed && had_popups && self.seat.popups().is_empty();
+        let closes_menus = pressed && had_popups && self.input.seat().popups().is_empty();
         if closes_menus {
             self.listed.insert(SeatDifference::PressThatClosesMenus);
             self.pointer_apart = true;
@@ -568,15 +589,15 @@ impl SeatCheck {
             return;
         };
         let request = DragRequest { client, ..request };
-        let before = self.seat.clone();
+        let before = self.input.seat().clone();
         let source_before = self.source.replace(source.clone());
-        let done = self.on(state, data, |seat, space, out| {
-            seat.start_drag(request, stamp, space, out)
+        let done = self.on(state, data, |input, space, out| {
+            input.seat_mut().start_drag(request, stamp, space, out)
         });
         self.waits_for_a_look = true;
         if !given && done.is_ok() && !before.popups().is_empty() {
             self.listed.insert(SeatDifference::DragFromAMenu);
-            self.seat = before;
+            *self.input.seat_mut() = before;
         } else if !self.pointer_apart {
             differences.between("a drag is given", &given, &done.is_ok());
         }
@@ -595,36 +616,20 @@ impl SeatCheck {
         stamp: Stamp,
         differences: &mut Differences,
     ) {
-        let input = KeyInput {
-            device: Device {
-                origin: origin(state),
-                number: match source {
-                    KeyboardSource::Physical => 0,
-                    KeyboardSource::Auxiliary(number) => number,
-                },
-            },
-            keyboard: self.keyboard(data),
-            key: linux_code(key),
-            pressed,
-        };
+        let device = keyboard_device(state, source);
         let before = self.keys_held();
-        self.changes_keyboard(input.keyboard, data);
-        let done = self.on(state, data, |seat, _, out| {
-            seat.key(input, || modifiers(data), stamp, out)
-        });
+        self.takes_keymap(device, data, stamp);
+        let key = linux_code(key);
+        let done = self.handle(state, data, device, Act::Key { key, pressed }, stamp);
         if self.keys_apart {
             return;
         }
         if pressed {
             // A client's virtual keyboard may press a key again: neither tells anyone.
-            if done != Err(Refusal::HeldAlready) {
-                differences.between("a key is taken", &Ok::<_, Refusal>(()), &done);
+            if done != Err(InputRefusal::Seat(Refusal::HeldAlready)) {
+                differences.between("a key is taken", &Ok(()), &done);
             }
-            differences.between(
-                "a press is read with",
-                &input.keyboard,
-                &self.seat.keyboard(),
-            );
+            self.compare_keymaps(differences);
         }
         let sent = self.sent(data, stamp);
         if sent.smithay != sent.yuna {
@@ -636,25 +641,80 @@ impl SeatCheck {
         }
     }
 
-    /// Smithay's seat is told of an input of `keyboard`: when another was in use with keys held,
-    /// Smithay keeps them.
-    fn changes_keyboard(&mut self, keyboard: KeyboardId, data: &SeatData) {
-        let holds = !self.keys_held().is_empty() || !data.keyboard.pressed_keys().is_empty();
-        if self.seat.keyboard() != keyboard && holds {
-            self.listed.insert(SeatDifference::KeysOfAKeymap);
-            self.keys_apart = true;
+    /// Has the chain take what `device` does.
+    fn handle(
+        &mut self,
+        state: &State,
+        data: &SeatData,
+        device: Device,
+        act: Act,
+        stamp: Stamp,
+    ) -> Result<(), InputRefusal> {
+        self.on(state, data, |input, space, out| {
+            input.handle(device, act, stamp, space, out)
+        })
+    }
+
+    /// Smithay's keyboard, or the seat's own, has another keymap.
+    fn notice_keymaps(&mut self, data: &SeatData, stamp: Stamp, differences: &mut Differences) {
+        let keymap = data.keyboard.keymap_file();
+        if keymap.id() != self.keymap.0 {
+            self.keymap = (keymap.id(), given(&keymap));
+            self.modifiers_apart = Some(SeatDifference::ModifiersOfAKeymap);
+        }
+        if data.own_keymap.id() != self.own
+            && let Some(own) = &data.keymap
+        {
+            self.own = data.own_keymap.id();
+            let done = self.input.set_own_keymap(own, stamp, &mut Vec::new());
+            differences.between("the seat's keymap changes", &Ok(()), &done);
         }
     }
 
-    /// The keyboard that reads with the keymap that Smithay's has.
-    fn keyboard(&mut self, data: &SeatData) -> KeyboardId {
-        let keymap = self.names.keymap(data.keyboard.keymap_file().id());
-        self.seat.add_keyboard(KeyboardId(keymap), KeymapId(keymap));
-        KeyboardId(keymap)
+    /// `device` has the keymap that Smithay's keyboard switched to for it. When another was in use
+    /// with keys held, Smithay keeps them.
+    fn takes_keymap(&mut self, device: Device, data: &SeatData, stamp: Stamp) {
+        let holds = !self.keys_held().is_empty() || !data.keyboard.pressed_keys().is_empty();
+        if holds && !self.has_smithays_keymap() {
+            self.listed.insert(SeatDifference::KeysOfAKeymap);
+            self.keys_apart = true;
+        }
+        let known = self.brought.iter().position(|(known, _)| *known == device);
+        let keymap = if self.keymap.0 == self.own {
+            None
+        } else {
+            Some(&self.keymap.1)
+        };
+        let has_it = match known {
+            Some(index) => keymap.is_some() && self.brought[index].1 == self.keymap.0,
+            None => keymap.is_none(),
+        };
+        if has_it {
+            return;
+        }
+        let out = &mut Vec::new();
+        self.input.give_keymap(device, keymap, || stamp, out);
+        if let Some(index) = known {
+            self.brought.remove(index);
+        }
+        if keymap.is_some() {
+            self.brought.push((device, self.keymap.0));
+        }
+    }
+
+    /// Whether the clients have, by `yuna-input`, the keymap that Smithay's keyboard has.
+    fn has_smithays_keymap(&self) -> bool {
+        let told = self.input.keymap_text(self.input.seat().keymap());
+        told == Some(&self.keymap.1.text())
+    }
+
+    fn compare_keymaps(&self, differences: &mut Differences) {
+        let is_the_same = self.has_smithays_keymap();
+        differences.between("the keymap in use is Smithay's", &true, &is_the_same);
     }
 
     fn keys_held(&self) -> Vec<u32> {
-        let mut keys: Vec<u32> = self.seat.keys().collect();
+        let mut keys: Vec<u32> = self.input.seat().keys().collect();
         keys.sort_unstable();
         keys
     }
@@ -669,7 +729,7 @@ impl SeatCheck {
         };
         Sent {
             smithay: to(&|client, _| data.sent_actions.number_of(stamp.serial, client).is_some()),
-            yuna: to(&|_, id| self.seat.action(stamp.serial, id).is_some()),
+            yuna: to(&|_, id| self.input.seat().action(stamp.serial, id).is_some()),
         }
     }
 
@@ -685,13 +745,13 @@ impl SeatCheck {
         self.waits_for_a_look |= !gone.is_empty();
         self.pressed_on
             .retain(|(_, surface, _)| !gone.contains(surface));
-        let dragged = self.seat.drag().is_some();
+        let dragged = self.input.seat().drag().is_some();
         for surface in gone {
-            self.on(state, data, |seat, space, out| {
-                seat.surface_gone(surface, stamp, space, out);
+            self.on(state, data, |input, space, out| {
+                input.seat_mut().surface_gone(surface, stamp, space, out);
             });
         }
-        if dragged && self.seat.drag().is_none() {
+        if dragged && self.input.seat().drag().is_none() {
             self.listed.insert(SeatDifference::DragEndsWithItsSurface);
             self.pointer_apart = true;
             self.source = None;
@@ -707,12 +767,12 @@ impl SeatCheck {
                 .zip(root)
                 .is_none_or(|(popup, root)| !is_tracked(root, popup))
         };
-        let popups = self.seat.popups().iter().copied();
+        let popups = self.input.seat().popups().iter().copied();
         let closed: Vec<SurfaceId> = popups.filter(is_closed).collect();
         self.waits_for_a_look |= !closed.is_empty();
         for popup in closed {
-            self.on(state, data, |seat, space, out| {
-                seat.popup_closed(popup, stamp, space, out);
+            self.on(state, data, |input, space, out| {
+                input.seat_mut().popup_closed(popup, stamp, space, out);
             });
         }
     }
@@ -722,13 +782,13 @@ impl SeatCheck {
         self.popups_apart &= topmost.is_some();
         if data.pointer_moved {
             let place = pointer_place(data);
-            differences.between("the pointer's place", &place, &self.seat.place());
+            differences.between("the pointer's place", &place, &self.input.seat().place());
         }
         if !self.waits_for_a_look && !self.pointer_apart {
             let smithay = self.names.living(pointer_focus(data));
-            let yuna = self.seat.pointer_on().map(|on| on.surface);
+            let yuna = self.input.seat().pointer_on().map(|on| on.surface);
             differences.between("the pointer is on", &smithay, &yuna);
-            if let (Some(on), Some(origin)) = (self.seat.pointer_on(), data.pointer_origin)
+            if let (Some(on), Some(origin)) = (self.input.seat().pointer_on(), data.pointer_origin)
                 && data.pressed_buttons.is_empty()
             {
                 let place = pointer_place(data);
@@ -736,20 +796,20 @@ impl SeatCheck {
                 differences.between("the place in it", &smithay, &(on.at.x, on.at.y));
             }
             let smithay = self.names.living(self.drag_over.clone());
-            let yuna = self.seat.drag_over().map(|on| on.surface);
+            let yuna = self.input.seat().drag_over().map(|on| on.surface);
             differences.between("the drag is over", &smithay, &yuna);
         }
         if !self.popups_apart && self.asked.is_none() {
             let smithay = self.names.living(topmost);
-            let yuna = self.seat.popups().last().copied();
+            let yuna = self.input.seat().popups().last().copied();
             differences.between("the topmost popup", &smithay, &yuna);
             let smithay = self.names.living(data.keyboard.current_focus());
-            let yuna = self.seat.keyboard_on().map(|on| on.surface);
+            let yuna = self.input.seat().keyboard_on().map(|on| on.surface);
             differences.between("the keyboard is on", &smithay, &yuna);
         }
         // A drag may be cancelled in the midst of a release, which follows.
         if !matches!(did, Did::DragCancelled) {
-            let yuna: Vec<u32> = self.seat.buttons().collect();
+            let yuna: Vec<u32> = self.input.seat().buttons().collect();
             differences.between("the buttons held", &data.pressed_buttons, &yuna);
         }
         let pressed = data.keyboard.pressed_keys();
@@ -757,6 +817,17 @@ impl SeatCheck {
         held.sort_unstable();
         let yuna = self.keys_held();
         self.keys_apart &= !held.is_empty() || !yuna.is_empty();
+        let (theirs, ours) = (modifiers(data), self.input.seat().modifiers());
+        if theirs == ours {
+            // The state that waits for its keymap may differ still.
+            if self.has_smithays_keymap() {
+                self.modifiers_apart = None;
+            }
+        } else if let Some(difference) = self.modifiers_apart {
+            self.listed.insert(difference);
+        } else {
+            differences.between("the modifiers", &theirs, &ours);
+        }
         if !self.keys_apart {
             differences.between("the keys held", &held, &yuna);
         }
@@ -788,6 +859,40 @@ fn origin(state: &State) -> Origin {
         InputDevice::Seat => Origin::Agent,
         InputDevice::Virtual { client } => Origin::Client(ClientId(client)),
     }
+}
+
+fn pointer_device(state: &State) -> Device {
+    Device {
+        origin: origin(state),
+        number: 0,
+    }
+}
+
+fn keyboard_device(state: &State, source: KeyboardSource) -> Device {
+    Device {
+        origin: origin(state),
+        number: match source {
+            KeyboardSource::Physical => 0,
+            KeyboardSource::Auxiliary(number) => number,
+        },
+    }
+}
+
+fn agents_keymap() -> SeatKeymap {
+    SeatKeymap::compile(KeyboardLayout::agents_default()).expect("the agents' keymap")
+}
+
+/// A keymap of Smithay's, read as a client's is.
+fn given(keymap: &KeymapFile) -> GivenKeymap {
+    let mut read = None;
+    let shared = keymap.with_fd(true, |fd, size| {
+        let file = fd.try_clone_to_owned().map(File::from);
+        read = file
+            .ok()
+            .and_then(|file| GivenKeymap::read(&file, size).ok());
+    });
+    shared.expect("the keymap's file");
+    read.expect("a keymap that Smithay compiled")
 }
 
 /// XKB numbers a key 8 higher than Linux.

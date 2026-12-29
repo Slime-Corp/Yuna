@@ -41,6 +41,7 @@ use smithay::wayland::virtual_pointer::{
 };
 use wayland_server::backend::ClientId;
 use wayland_server::{Client, DisplayHandle};
+use yuna_seat::Modifiers;
 use yuna_types::SeatId;
 
 use crate::frame_record::{InputDevice, InputKind};
@@ -122,9 +123,13 @@ impl VirtualKeyboardHandler for State {
             InputEvent::DeviceRemoved { device } => {
                 let acting = self.virtual_input.keyboards.remove(&device);
                 let set = self.virtual_input.modifiers.remove(&device);
-                if let (Some(acting), Some(set)) = (acting, set) {
+                if let Some(acting) = acting {
                     self.as_virtual_device(acting.number, |state| {
-                        state.release_modifiers(seat, &device, set);
+                        if let Some(set) = set {
+                            state.release_modifiers(seat, &device, set);
+                        }
+                        let source = device.source();
+                        state.check_seat(seat, Did::KeyboardGone { source });
                     });
                 }
             }
@@ -169,8 +174,17 @@ impl VirtualKeyboardHandler for State {
                     keyboard.with_xkb_state(self, |mut context| {
                         context.set_modifier_mask(mods_depressed, mods_latched, mods_locked, group);
                     });
-                    self.check_seat(seat, Did::Modifiers);
+                    let did = Did::Modifiers {
+                        source: device.source(),
+                        asked: Modifiers {
+                            depressed: mods_depressed,
+                            latched: mods_latched,
+                            locked: mods_locked,
+                            group,
+                        },
+                    };
                     self.as_virtual_device(number, |state| {
+                        state.check_seat(seat, did);
                         state.record_input(seat, InputKind::Modifiers);
                     });
                     Ok(())
@@ -231,7 +245,6 @@ impl State {
                     now.layout_effective,
                 );
             });
-            self.check_seat(seat, Did::Modifiers);
             self.record_input(seat, InputKind::Modifiers);
             Ok(())
         });

@@ -1,4 +1,4 @@
-# Smithay's seat beside Yuna's own (crates/yuna-seat): the tests give both the same devices over the
+# Smithay's seat beside Yuna's own (crates/yuna-seat, crates/yuna-input): the tests give both the same devices over the
 # same surfaces and compare all that each tells the clients (docs/rules/seat.md,
 # docs/rules/independence.md).
 #
@@ -22,6 +22,7 @@ yuna-seat = { path = "../../crates/yuna-seat" }
 yuna-types = { path = "../../crates/yuna-types" }
 
 [dev-dependencies]
+yuna-input = { path = "../../crates/yuna-input" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [lints.rust]

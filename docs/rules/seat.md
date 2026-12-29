@@ -2,8 +2,8 @@
 
 Concerns: `crates/yuna-seat`, `crates/yuna/src/seat_check.rs`, `references/seat`, `fuzz/targets/input.rs`
 
-Where a seat's pointer and keyboard are, what they hold, and what each client is told. `yuna-seat` holds these rules
-alone, with no Wayland object; Yuna uses them [from M2.12e](#not-built-yet).
+Where a seat's pointer and keyboard are, what they hold, and what each client is told, once an input
+[is read](keyboards.md). `yuna-seat` holds these rules alone, with no Wayland object; Yuna uses them [from M2.12e](#not-built-yet).
 
 ## Whose input it is
 
@@ -67,7 +67,7 @@ what, not each message. A difference outside these lists fails. Each has its tes
 
 In Yuna itself, named by `SeatDifference`, whose documentation says why: `LooksAtTheRelease`, `ReleaseWithoutItsPress`,
 `ButtonOfTwoDevices`, `DragFromAMenu`, `DragEndsWithItsSurface`, `PopupOverOneWithoutGrab`, `PressThatClosesMenus`,
-`KeyNotSent`, `MenuOfItsMenusSerial`, `KeysOfAKeymap`. A headless story shows each.
+`KeyNotSent`, `MenuOfItsMenusSerial`, and [the keyboards'](keyboards.md#beside-smithays-keyboard). A headless story shows each.
 
 After a change of the rules, run some 100,000 sequences (`PROPTEST_CASES`) and the fuzz target `input` for a few minutes: a
 few hundred sequences have let faults pass.
@@ -76,7 +76,3 @@ few hundred sequences have let faults pass.
 
 - **Yuna uses these rules for all of the seat at once**, the drag's grab included, at
   [M2.12e](../plan/m2.12-seats-and-input.md): two seats that each hold half of it would contradict each other.
-- **The chain that every input goes through** is one function, its order written as code: accessibility filters; the device's state and
-  bounds; the lock; the switch of virtual terminal; Yuna's shortcuts and gestures; inhibitors; the grab; pointer constraints; the
-  input method; the client. A link is written when its feature is. Refused: a list of filter objects, an extension that nothing needs.
-  `yuna-input` brings it, with the keymaps. It asks the device of motions and scrolls too.

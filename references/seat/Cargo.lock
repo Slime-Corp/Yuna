@@ -499,6 +499,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
+name = "yuna-input"
+version = "0.1.0"
+dependencies = [
+ "xkbcommon",
+ "yuna-seat",
+ "yuna-types",
+]
+
+[[package]]
 name = "yuna-seat"
 version = "0.1.0"
 dependencies = [
@@ -511,6 +520,7 @@ version = "0.0.0"
 dependencies = [
  "proptest",
  "smithay",
+ "yuna-input",
  "yuna-seat",
  "yuna-types",
 ]

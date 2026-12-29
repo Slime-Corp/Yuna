@@ -732,6 +732,10 @@ fn a_virtual_keyboards_group_outlives_it() {
     driver.destroy_keyboard(keyboard);
     driver.roundtrip(&mut scene.compositor);
     assert_eq!(scene.type_q(&mut program), "a", "once it went");
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::ModifiersOfADeviceGone]
+    );
 }
 
 /// A keymap starts in its first group, whichever was in effect: a virtual keyboard's, and the

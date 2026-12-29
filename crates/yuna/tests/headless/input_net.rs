@@ -654,7 +654,10 @@ fn two_keymaps_in_turn_are_each_sent_and_keep_ctrl_held() {
     assert_eq!(scene.lines(&mut program), ["release key 29", "modifiers 0"]);
     assert_eq!(
         scene.compositor.seat_differences(),
-        [SeatDifference::KeysOfAKeymap]
+        [
+            SeatDifference::KeysOfAKeymap,
+            SeatDifference::ModifiersOfAKeymap
+        ]
     );
 }
 

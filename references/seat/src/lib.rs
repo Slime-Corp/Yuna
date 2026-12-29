@@ -3,6 +3,11 @@
 //!
 //! What Yuna does around Smithay's seat today is done here too: it looks again at what is under the
 //! pointer when surfaces change, and gives a drag its first target at once.
+//!
+//! Smithay's seat has one keyboard, which starts anew at each change of its keymap, where Yuna's
+//! have a state for each (`docs/rules/keyboards.md`). So that Smithay may judge each state, a device
+//! that brings its keymap has here a keyboard of Smithay's for it alone, on a seat of its own, and
+//! only the one in use is on the surface.
 
 mod surface;
 
@@ -18,7 +23,7 @@ use smithay::input::pointer::{
 };
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::utils::{Logical, Point as Place, Serial};
-use yuna_seat::{DragId, Event, Modifiers, Scroll, ScrollSource, Stamp, Target};
+use yuna_seat::{Device, DragId, Event, KeymapId, Modifiers, Scroll, ScrollSource, Stamp, Target};
 use yuna_types::{ClientId, Point, SurfaceId};
 
 pub use surface::Surface;
@@ -31,6 +36,8 @@ struct State {
     drag: Option<DragId>,
     /// The surface that the pointer is on and its place there, as its client was told.
     told: Option<(SurfaceId, Point)>,
+    /// The modifiers that a client was told last.
+    modifiers_told: Modifiers,
 }
 
 impl SeatHandler for State {
@@ -67,19 +74,40 @@ impl State {
     }
 }
 
+/// The layouts of the keymaps compared, each named by its place here.
+pub const LAYOUTS: [&str; 3] = ["us", "fr", "us,ru"];
+
+/// A keyboard of Smithay's.
+struct Keyboard {
+    /// The device that brought its keymap. None for the seat's own.
+    of: Option<Device>,
+    /// Its keymap's place in [`LAYOUTS`].
+    layout: usize,
+    handle: KeyboardHandle<State>,
+    /// What holds the keyboard.
+    _seat: Seat<State>,
+}
+
 /// Smithay's seat, with a pointer and a keyboard.
 pub struct Smithay {
     state: State,
     seat: Seat<State>,
     pointer: PointerHandle<State>,
-    keyboard: KeyboardHandle<State>,
+    /// The seat's own first, always.
+    keyboards: Vec<Keyboard>,
+    /// The keyboard in use, by its device.
+    in_use: Option<Device>,
+    /// The layout that the clients have.
+    layout_told: usize,
+    /// The surface that the keyboard is on.
+    focus: Option<Surface>,
     lives: BTreeMap<SurfaceId, Arc<Life>>,
     /// What the pointer, or the drag, was last given: the surface, and where its corner is.
     under: Option<(SurfaceId, Point)>,
 }
 
 impl Smithay {
-    /// A seat on nothing, with a keyboard of the layout `us`.
+    /// A seat on nothing, with a keyboard of the first of [`LAYOUTS`].
     ///
     /// # Panics
     ///
@@ -90,21 +118,19 @@ impl Smithay {
             said: Vec::new(),
             drag: None,
             told: None,
+            modifiers_told: Modifiers::default(),
         };
         let mut seat = state.seats.new_seat("compared");
         let pointer = seat.add_pointer();
-        let config = XkbConfig {
-            layout: "us",
-            ..XkbConfig::default()
-        };
-        let keyboard = seat
-            .add_keyboard(config, 600, 25)
-            .expect("the layout us compiles");
+        let own = keyboard(&mut state, None, 0);
         Smithay {
             state,
             seat,
             pointer,
-            keyboard,
+            keyboards: vec![own],
+            in_use: None,
+            layout_told: 0,
+            focus: None,
             lives: BTreeMap::new(),
             under: None,
         }
@@ -277,15 +303,26 @@ impl Smithay {
         self.state.drag.is_some()
     }
 
-    /// A key of the keyboard `source` is pressed or released, as Linux numbers it.
-    pub fn key(&mut self, source: u64, key: u32, pressed: bool, stamp: Stamp) {
+    fn keyboard(&self, of: Option<Device>) -> &Keyboard {
+        let found = self.keyboards.iter().find(|keyboard| keyboard.of == of);
+        found.expect("a keyboard that it has")
+    }
+
+    fn handle(&self, of: Option<Device>) -> KeyboardHandle<State> {
+        self.keyboard(of).handle.clone()
+    }
+
+    /// A key of `device` is pressed or released, as Linux numbers it, on its keyboard `of`. A press
+    /// puts that one in use.
+    pub fn key(&mut self, of: Option<Device>, device: u64, key: u32, pressed: bool, stamp: Stamp) {
         let state = if pressed {
+            self.put_in_use(of, stamp);
             KeyState::Pressed
         } else {
             KeyState::Released
         };
-        self.keyboard.input_from_source::<(), _>(
-            KeyboardSource::Auxiliary(source),
+        self.handle(of).input_from_source::<(), _>(
+            KeyboardSource::Auxiliary(device),
             &mut self.state,
             (key + 8).into(),
             state,
@@ -295,16 +332,128 @@ impl Smithay {
         );
     }
 
+    /// The device whose keyboard is in use. None for the seat's own.
+    pub fn in_use(&self) -> Option<Device> {
+        self.in_use
+    }
+
+    /// Whether keys are held on the keyboard `of`.
+    pub fn holds_keys(&self, of: Option<Device>) -> bool {
+        !self.handle(of).pressed_keys().is_empty()
+    }
+
     /// The modifiers in effect.
     pub fn modifiers(&self) -> Modifiers {
-        modifiers(self.keyboard.modifier_state())
+        modifiers(self.handle(self.in_use).modifier_state())
+    }
+
+    /// Puts these modifiers in effect on the keyboard `of`, which they put in use unless there are
+    /// none.
+    pub fn set_modifiers(&mut self, of: Option<Device>, to: Modifiers, stamp: Stamp) {
+        self.leave_modifiers(of, to, stamp);
+        let now = modifiers(self.handle(of).modifier_state());
+        if now.depressed | now.latched | now.locked != 0 {
+            self.put_in_use(of, stamp);
+        }
+    }
+
+    /// Puts these modifiers in effect on the keyboard `of`, in use or not.
+    pub fn leave_modifiers(&mut self, of: Option<Device>, to: Modifiers, stamp: Stamp) {
+        let said = self.state.said.len();
+        self.handle(of)
+            .with_xkb_state(&mut self.state, |mut context| {
+                context.set_modifier_mask(to.depressed, to.latched, to.locked, to.group);
+            });
+        // Smithay takes a serial of its own.
+        for event in &mut self.state.said[said..] {
+            if let Event::Modifiers { serial, .. } = event {
+                *serial = stamp.serial;
+            }
+        }
+    }
+
+    /// Gives the keyboard `of` another keymap, where its keys stay held, or makes it.
+    ///
+    /// # Panics
+    ///
+    /// When the layout does not compile.
+    pub fn set_layout(&mut self, of: Option<Device>, layout: usize, stamp: Stamp) {
+        if self.keyboards.iter().all(|keyboard| keyboard.of != of) {
+            let made = keyboard(&mut self.state, of, layout);
+            self.keyboards.push(made);
+            return;
+        }
+        let change = |smithay: &mut Smithay| {
+            let handle = smithay.handle(of);
+            let done = handle.set_xkb_config(&mut smithay.state, config(layout));
+            done.expect("a layout that compiles");
+            for keyboard in &mut smithay.keyboards {
+                if keyboard.of == of {
+                    keyboard.layout = layout;
+                }
+            }
+        };
+        if self.in_use == of {
+            self.change_keyboard(change, stamp);
+        } else {
+            change(self);
+        }
+    }
+
+    /// Removes the keyboard that `device` brought.
+    pub fn remove_keyboard(&mut self, device: Device, stamp: Stamp) {
+        if self.in_use == Some(device) {
+            self.put_in_use(None, stamp);
+        }
+        self.keyboards
+            .retain(|keyboard| keyboard.of != Some(device));
+    }
+
+    fn put_in_use(&mut self, of: Option<Device>, stamp: Stamp) {
+        if self.in_use != of {
+            self.change_keyboard(|smithay| smithay.in_use = of, stamp);
+        }
+    }
+
+    /// Changes the keyboard in use as `change` does, while no surface has it. With no key held
+    /// before or after, its client is told the keymap and the modifiers alone, as Smithay tells a
+    /// change of keymap.
+    fn change_keyboard(&mut self, change: impl FnOnce(&mut Smithay), stamp: Stamp) {
+        let serial = Serial::from(stamp.serial);
+        let told = self.state.modifiers_told;
+        let mut has_keys = !self.keys().is_empty();
+        let mut said = std::mem::take(&mut self.state.said);
+        let before = self.handle(self.in_use);
+        before.set_focus(&mut self.state, None, serial);
+        change(self);
+        has_keys |= !self.keys().is_empty();
+        let layout = self.keyboard(self.in_use).layout;
+        let is_new = std::mem::replace(&mut self.layout_told, layout) != layout;
+        if is_new {
+            let keymap = Event::Keymap(KeymapId(layout as u64));
+            self.state.said.push(keymap);
+        }
+        let after = self.handle(self.in_use);
+        after.set_focus(&mut self.state, self.focus.clone(), serial);
+        for event in std::mem::take(&mut self.state.said) {
+            let is_kept = match &event {
+                Event::KeyboardLeave { .. } | Event::KeyboardEnter { .. } => has_keys,
+                Event::Modifiers { modifiers, .. } => has_keys || is_new || *modifiers != told,
+                _ => true,
+            };
+            if is_kept {
+                said.push(event);
+            }
+        }
+        self.state.said = said;
     }
 
     /// Puts the keyboard on a surface.
     pub fn set_keyboard(&mut self, target: Option<(SurfaceId, ClientId)>, stamp: Stamp) {
-        let focus = target.map(|(surface, client)| self.surface(surface, client));
+        self.focus = target.map(|(surface, client)| self.surface(surface, client));
         let serial = Serial::from(stamp.serial);
-        self.keyboard.set_focus(&mut self.state, focus, serial);
+        self.handle(self.in_use)
+            .set_focus(&mut self.state, self.focus.clone(), serial);
     }
 
     /// Lets go of a grab whose surface is gone, as Smithay does at the pointer's next event.
@@ -330,12 +479,12 @@ impl Smithay {
 
     /// The surface that the keyboard is on.
     pub fn keyboard_on(&self) -> Option<SurfaceId> {
-        Some(self.keyboard.current_focus()?.id)
+        Some(self.handle(self.in_use).current_focus()?.id)
     }
 
-    /// The keys held, as Linux numbers them, sorted.
+    /// The keys held on the keyboard in use, as Linux numbers them, sorted.
     pub fn keys(&self) -> Vec<u32> {
-        let keys = self.keyboard.pressed_keys();
+        let keys = self.handle(self.in_use).pressed_keys();
         let mut keys: Vec<u32> = keys.into_iter().map(|key| key.raw() - 8).collect();
         keys.sort_unstable();
         keys
@@ -345,6 +494,26 @@ impl Smithay {
 impl Default for Smithay {
     fn default() -> Smithay {
         Smithay::new()
+    }
+}
+
+fn config(layout: usize) -> XkbConfig<'static> {
+    XkbConfig {
+        layout: LAYOUTS[layout],
+        ..XkbConfig::default()
+    }
+}
+
+fn keyboard(state: &mut State, of: Option<Device>, layout: usize) -> Keyboard {
+    let mut seat = state.seats.new_seat("a keyboard");
+    let handle = seat
+        .add_keyboard(config(layout), 600, 25)
+        .expect("a layout that compiles");
+    Keyboard {
+        of,
+        layout,
+        handle,
+        _seat: seat,
     }
 }
 
