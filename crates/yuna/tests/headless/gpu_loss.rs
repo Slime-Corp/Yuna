@@ -450,3 +450,19 @@ fn a_capture_lost_says_to_ask_again() {
         assert!(why.contains("capture again"), "{why}");
     }
 }
+
+/// On an output at rest, the first call to meet a loss may be the one that takes memory for a capture:
+/// Yuna learns it there too, and the next capture is right.
+#[test]
+fn a_loss_told_by_an_allocation_is_learned() {
+    let mut story = Story::new(ClockMode::Manual);
+    story.compositor.fail_renderer(Fault::LostAtAllocation);
+    story.capture().expect("a capture is taken");
+    let why = story.captured().expect_err("the GPU was lost");
+    assert!(why.contains("capture again"), "{why}");
+    story.settle();
+    story.capture().expect("a capture is taken");
+    let capture = story.captured().expect("an image");
+    assert_eq!(colour_of(&capture), [255, 0, 0]);
+    story.assert_over();
+}

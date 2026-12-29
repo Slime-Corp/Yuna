@@ -1265,14 +1265,15 @@ pub fn equal_work(finished: &[Finished], scenario: &str) -> Option<String> {
                 .collect();
             format!(
                 "{} frames {causes:?}, {} commits counted; the client: {} commits, {} frame \
-                 callbacks, {} pointer events, {} configures, {} buffers",
+                 callbacks, {} pointer events, {} configures, {} buffers, {} copies",
                 work.frames,
                 work.commits,
                 work.client.commits,
                 work.client.callbacks,
                 work.client.pointer,
                 work.client.configures,
-                work.client.buffers
+                work.client.buffers,
+                work.client.copies
             )
         };
         let first = shared(runs[0]);
@@ -1519,12 +1520,13 @@ mod tests {
         // motion does less, and is not cheaper for it.
         finished[3].outcome.work.frames += 1;
         assert_eq!(equal_work(&finished, "partial"), None);
-        let differ: [fn(&mut Counts); 5] = [
+        let differ: [fn(&mut Counts); 6] = [
             |c| c.commits += 1,
             |c| c.callbacks += 1,
             |c| c.pointer += 1,
             |c| c.configures += 1,
             |c| c.buffers += 1,
+            |c| c.copies += 1,
         ];
         for change in differ {
             let mut one = finished.clone();

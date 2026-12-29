@@ -100,15 +100,21 @@ impl CapturesOut {
     }
 
     /// The clients of the frames copied now that count among what each keeps beside its sessions:
-    /// `wlr-screencopy`'s, and those abandoned.
-    pub(crate) fn clients(&self) -> impl Iterator<Item = Option<ClientId>> + '_ {
+    /// `wlr-screencopy`'s, those abandoned, and those whose session `is_over`.
+    pub(crate) fn clients(
+        &self,
+        is_over: impl Fn(&ClientFrame) -> bool,
+    ) -> impl Iterator<Item = &ClientId> {
         let copies = self.out.iter().flat_map(|out| match &out.to {
             CopiedTo::Clients(copies) => copies.as_slice(),
             CopiedTo::Agent(_) => &[],
         });
         copies
-            .filter(|copy| !matches!(copy.waiting, Some(ClientEnd::Ext(_))))
-            .map(|copy| copy.client.clone())
+            .filter(move |copy| match &copy.waiting {
+                Some(ClientEnd::Ext(frame)) => is_over(frame),
+                _ => true,
+            })
+            .map(|copy| &copy.client)
     }
 
     /// The abandoned frames of `client` copied now.
@@ -118,7 +124,7 @@ impl CapturesOut {
             CopiedTo::Agent(_) => &[],
         });
         copies
-            .filter(|copy| copy.waiting.is_none() && copy.client.as_ref() == Some(client))
+            .filter(|copy| copy.waiting.is_none() && copy.client == *client)
             .count()
     }
 
@@ -183,7 +189,7 @@ struct AgentCopy {
 
 #[derive(Debug)]
 struct ClientCopy {
-    client: Option<ClientId>,
+    client: ClientId,
     /// The client's frame; none once it stopped waiting for it.
     waiting: Option<ClientEnd>,
     abandoned: Arc<Abandoned>,
@@ -202,7 +208,7 @@ pub(crate) enum ClientEnd {
 }
 
 impl ClientEnd {
-    fn client(&self) -> Option<ClientId> {
+    fn client(&self) -> &ClientId {
         match self {
             ClientEnd::Ext(frame) => frame.client(),
             ClientEnd::Wlr(frame) => frame.client(),
@@ -293,7 +299,7 @@ impl State {
     /// The frames of `client` that Yuna still makes though it destroyed them.
     pub(crate) fn captures_abandoned_by(&self, client: &ClientId) -> usize {
         let pending = self.pending_captures.iter().filter(
-            |pending| matches!(&pending.destination, Destination::Nobody(Asker::Client(Some(of))) if of == client),
+            |pending| matches!(&pending.destination, Destination::Nobody(Asker::Client(of)) if of == client),
         );
         pending.count() + self.captures_out.abandoned_by(client)
     }
@@ -580,7 +586,7 @@ impl State {
             ClientEnd::Wlr(frame) => self.wlr_copies.last(frame.manager(), output.id),
         };
         ClientCopy {
-            client: end.client(),
+            client: end.client().clone(),
             damage: damage_since(last, size, part),
             copied_before: last.is_some(),
             waiting: Some(end),
@@ -613,6 +619,9 @@ impl State {
             Ok(ended) => ended,
             Err(error) => return self.copy_failed(output, to, &error),
         };
+        if let Some(index) = self.output_index(output) {
+            self.outputs[index].failed_copies.drew();
+        }
         match (to, pixels) {
             (CopiedTo::Agent(agent), Some(pixels)) => {
                 let frame = CapturedFrame::new(

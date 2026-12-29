@@ -220,7 +220,7 @@ impl Importer {
                     self.calls
                         .get_memory_fd_properties(DMA_BUF, file.as_raw_fd(), &mut of_file)
                 }
-                .map_err(RenderError::at("read a dmabuf's kinds of memory"))?;
+                .map_err(gpu.at("read a dmabuf's kinds of memory"))?;
                 let needs =
                     needs.memory_type_bits(needs.memory_type_bits & of_file.memory_type_bits);
                 let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);

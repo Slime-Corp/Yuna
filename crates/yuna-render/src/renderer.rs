@@ -575,9 +575,9 @@ impl Renderer {
                 vk::QueryResultFlags::TYPE_64,
             )
         }
-        .map_err(RenderError::at("read a frame's times"))?;
+        .map_err(self.gpu.at("read a frame's times"))?;
         let [start, copied, drawn] = ticks;
-        self.calibration = clock.calibrated(self.calibration)?;
+        self.calibration = self.gpu.heard(clock.calibrated(self.calibration))?;
         let span = self
             .calibration
             .map(|read| clock.monotonic(&read, start)..clock.monotonic(&read, drawn));

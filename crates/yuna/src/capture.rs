@@ -497,8 +497,7 @@ pub(crate) enum Destination {
 #[derive(Debug)]
 pub(crate) enum Asker {
     Agent,
-    /// None once it left.
-    Client(Option<ClientId>),
+    Client(ClientId),
 }
 
 impl Destination {
@@ -506,9 +505,9 @@ impl Destination {
     fn withdraw(&mut self) -> Destination {
         let asker = match self {
             Destination::Agent { .. } | Destination::Nobody(Asker::Agent) => Asker::Agent,
-            Destination::Client(frame) => Asker::Client(frame.client()),
-            Destination::Wlr(frame, _) => Asker::Client(frame.client()),
-            Destination::Nobody(Asker::Client(client)) => Asker::Client(client.take()),
+            Destination::Client(frame) => Asker::Client(frame.client().clone()),
+            Destination::Wlr(frame, _) => Asker::Client(frame.client().clone()),
+            Destination::Nobody(Asker::Client(client)) => Asker::Client(client.clone()),
         };
         std::mem::replace(self, Destination::Nobody(asker))
     }
@@ -806,8 +805,7 @@ impl State {
         }
     }
 
-    /// The bytes that `pending` will copy, as its output is now: where its window is not known, a
-    /// whole output's.
+    /// The bytes that `pending` will copy, as its output is now: for a window, a whole output's.
     pub(crate) fn bytes_to_copy(&self, pending: &PendingCapture) -> usize {
         let index = pending.output.and_then(|output| self.output_index(output));
         let whole = |index: usize| {
@@ -815,7 +813,15 @@ impl State {
             mode.width() as usize * mode.height() as usize * 4
         };
         let part = match (&pending.destination, index) {
-            (Destination::Agent { target, size, .. }, Some(index)) => {
+            // A window may grow until its frame: at most to its whole output.
+            (
+                Destination::Agent {
+                    target: target @ CaptureTarget::Output { .. },
+                    size,
+                    ..
+                },
+                Some(index),
+            ) => {
                 let area = self.agent_area(index, *target, *size);
                 area.ok().map(|(area, _)| area.part())
             }

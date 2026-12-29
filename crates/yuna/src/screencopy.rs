@@ -31,6 +31,7 @@ use smithay::wayland::image_copy_capture::{
     ImageCopyCaptureState, Session, SessionRef,
 };
 use smithay::wayland::shm::with_buffer_contents_mut;
+use wayland_server::Resource;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_shm::Format;
 use yuna_types::{OutputId, PixelRect};
@@ -100,7 +101,7 @@ impl ScreencopyState {
         copied: LastCopy,
         presented_at: Duration,
     ) {
-        let ClientFrame { frame, session } = frame;
+        let ClientFrame { frame, session, .. } = frame;
         let damage = damage.into_iter().map(in_a_buffer).collect();
         frame.success(Transform::Normal, Some(damage), presented_at);
         let mut sessions = self.sessions.iter_mut();
@@ -133,6 +134,8 @@ fn source_output(source: &ImageCaptureSource) -> Option<OutputId> {
 pub(crate) struct ClientFrame {
     frame: Frame,
     session: SessionRef,
+    /// Kept here: the session tells it no more once destroyed.
+    client: ClientId,
 }
 
 impl ClientFrame {
@@ -141,8 +144,8 @@ impl ClientFrame {
     }
 
     /// The client it belongs to; none once it left.
-    pub(crate) fn client(&self) -> Option<ClientId> {
-        self.session.client().map(|client| client.id())
+    pub(crate) fn client(&self) -> &ClientId {
+        &self.client
     }
 
     /// Tells the client its frame failed: as stopped when its output went, as a buffer that does not
@@ -207,7 +210,7 @@ const BAND: usize = 256 * 1024;
 
 /// Copies `pixels`, B, G, R, A rows of `width` × `height`, opaque whatever their alpha says, into the
 /// client's `wl_shm` `buffer`, in its format, one of [`FORMATS`], unless the client stops waiting.
-/// False when it did, or when the buffer is not `wl_shm`, is smaller, has another format, or its pool
+/// False when it did, or when the buffer was destroyed, is not `wl_shm`, is smaller, has another format, or its pool
 /// no longer holds it: what was written stays.
 pub(crate) fn copy_into_shm(
     buffer: &WlBuffer,
@@ -224,6 +227,10 @@ pub(crate) fn copy_into_shm(
     let mut bands = rows.chunks(row * rows_at_once).enumerate();
     bands.all(|(band, source)| {
         let write = || {
+            // Destroyed though its frame waits, it is no more to be written, its pool still mapped.
+            if !buffer.is_alive() {
+                return Ok(false);
+            }
             with_buffer_contents_mut(buffer, |memory, length, data| {
                 let (offset, stride) = (data.offset.max(0) as usize, data.stride.max(0) as usize);
                 let fits = data.width as u32 >= width
@@ -264,25 +271,28 @@ impl State {
     /// over, counted together, within
     /// [`MAX_CAPTURE_SESSIONS_PER_CLIENT`] for it and [`MAX_CAPTURE_SESSIONS`] for all clients.
     pub(crate) fn may_hold_another_capture(&self, client: &ClientId) -> bool {
-        let sessions = self
-            .screencopy
-            .sessions
-            .iter()
-            .map(|(session, _, _)| session.client());
-        let wlr_frames =
+        let sessions = &self.screencopy.sessions;
+        // A frame outlives its session, which counts for it before.
+        let is_over = |frame: &ClientFrame| {
+            let mut kept = sessions.iter();
+            !kept.any(|(session, _, _)| *session == frame.session)
+        };
+        let frames =
             self.pending_captures
                 .iter()
                 .filter_map(|pending| match &pending.destination {
+                    Destination::Client(frame) => is_over(frame).then(|| frame.client()),
                     Destination::Wlr(frame, _) => Some(frame.client()),
-                    Destination::Nobody(Asker::Client(client)) => Some(client.clone()),
-                    _ => None,
+                    Destination::Nobody(Asker::Client(client)) => Some(client),
+                    Destination::Agent { .. } | Destination::Nobody(Asker::Agent) => None,
                 });
+        let of_sessions = sessions.iter().map(|(session, _, _)| session.client());
         let mut all = 0;
         let mut of_client = 0;
-        for owner in sessions
+        let frames = frames.chain(self.captures_out.clients(is_over));
+        for owner in of_sessions
             .map(|owner| owner.map(|owner| owner.id()))
-            .chain(wlr_frames)
-            .chain(self.captures_out.clients())
+            .chain(frames.map(|owner| Some(owner.clone())))
         {
             all += 1;
             if owner.as_ref() == Some(client) {
@@ -346,13 +356,15 @@ impl ImageCopyCaptureHandler for State {
         // A later frame waits for new content only while the output drew nothing since the
         // session's last: what it drew meanwhile is the next frame.
         let (output, last_copied) = (*output, last.as_ref().map(|last| last.drawn_frames));
+        let Some(client) = session.client() else {
+            return;
+        };
         let frame = ClientFrame {
             frame,
             session: session.clone(),
+            client: client.id(),
         };
-        let abandoned = frame
-            .client()
-            .map_or(0, |client| self.captures_abandoned_by(&client));
+        let abandoned = self.captures_abandoned_by(&frame.client);
         if abandoned >= MAX_CAPTURE_SESSIONS_PER_CLIENT {
             tracing::debug!(output = output.0, "a frame past the captures' bounds fails");
             frame.fail(Failure::ForNow);

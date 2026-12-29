@@ -701,7 +701,7 @@ impl Sets {
                 .pool_sizes(&sizes);
             // SAFETY: the device is alive, and `info` lives for the call.
             let pool = unsafe { device.create_descriptor_pool(&info, None) }
-                .map_err(RenderError::at("make a pool of descriptors"))?;
+                .map_err(self.gpu.at("make a pool of descriptors"))?;
             self.pools.push(pool);
             self.left = self.per_pool;
         }
@@ -712,7 +712,7 @@ impl Sets {
             .set_layouts(&layouts);
         // SAFETY: the pool has a set left, counted by `left`; the layout is alive.
         let sets = unsafe { device.allocate_descriptor_sets(&info) }
-            .map_err(RenderError::at("take a descriptor"))?;
+            .map_err(self.gpu.at("take a descriptor"))?;
         self.left -= 1;
         sets.first()
             .copied()

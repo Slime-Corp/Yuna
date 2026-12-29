@@ -8,8 +8,9 @@ A GPU is *lost* when its driver resets it, or when it goes away: what it held is
 - **A loss keeps every window, with its picture.** The same device is opened again, and each output is drawn whole from
   the clients' last buffers, without asking any to draw. Refused: waiting for the clients, whose windows at rest would
   stay black. Checked by `every_window_keeps_its_picture`.
-- **Yuna learns a loss from the call that fails**, never by asking: a question at rest wakes the machine, and one before
-  each frame cost Hyprland a flush of the driver's queues.
+- **Yuna learns a loss from the call that fails**, whichever it is, never by asking: a question at rest wakes the machine,
+  and one before each frame cost Hyprland a flush of the driver's queues. In `yuna-render`, `Gpu::at` makes the error of
+  every call on the open device. Checked by `a_loss_told_by_an_allocation_is_learned`.
 - **A capture lost with the GPU fails, and says that it may be asked again.** It is not taken again in secret: its client
   may have given it a buffer that the GPU held. Checked by `captures_fail_at_a_loss_and_may_be_asked_again`.
 - **What fails is tried again within a second, ten times in a row at most.** Else a picture drawn halfway would stay until

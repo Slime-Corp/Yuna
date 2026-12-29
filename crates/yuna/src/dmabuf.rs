@@ -52,6 +52,7 @@ use smithay::wayland::dmabuf::{
     DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier, get_dmabuf,
 };
 use wayland_server::DisplayHandle;
+use wayland_server::Resource;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_render::{DmabufPlane, DmabufTarget, Renderer};
 use yuna_types::DeviceId;
@@ -143,6 +144,9 @@ impl ClientDmabuf {
         renderer: &Renderer,
         offer: Offer,
     ) -> Result<DmabufTarget, String> {
+        if !self.buffer.is_alive() {
+            return Err("its client destroyed it".to_owned());
+        }
         // It was waited for (`waits.rs`), and its client may not use it until it is told.
         if self
             .dmabuf

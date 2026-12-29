@@ -769,3 +769,89 @@ fn a_client_that_left_is_no_agent() {
         }
     }
 }
+
+/// A client destroys the buffer of a frame that it still waits for, its memory kept: nothing is
+/// written there, and the frame fails. One into a dmabuf not given to the GPU yet, too.
+#[test]
+fn a_buffer_destroyed_before_its_frame_is_not_written() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    story.compositor.hold_captures(true);
+    let frame = wlr.frame(&name, None);
+    wlr.copy(frame, Format::Xrgb8888, WHOLE, true);
+    story.serve_wlr(&mut wlr);
+    assert_eq!(story.compositor.captures_copied(), 1);
+    wlr.destroy_buffer(frame);
+    wlr.roundtrip(&mut story.compositor);
+    story.compositor.hold_captures(false);
+    story.serve_wlr(&mut wlr);
+    assert_eq!(wlr.pixel(frame, 100, 100), [0; 4]);
+    assert!(wlr.events(frame).failed, "{:?}", wlr.events(frame));
+
+    if wlr.events(frame).dmabuf.is_some() {
+        let into = wlr.frame(&name, None);
+        copy_into_a_dmabuf(&mut wlr, into, false);
+        wlr.destroy_buffer(into);
+        story.serve_wlr(&mut wlr);
+        assert_eq!(wlr.pixel(into, 100, 100), [0; 4]);
+        assert!(wlr.events(into).failed, "{:?}", wlr.events(into));
+    }
+    story.assert_over();
+}
+
+/// The protocol leaves a frame alive once its session is destroyed: it counts for its client as the
+/// session did.
+#[test]
+fn a_frame_whose_session_is_destroyed_counts_for_its_client() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let mut ext = story.ext();
+    story.compositor.hold_captures(true);
+    let frames: Vec<usize> = (0..=MAX_CAPTURE_SESSIONS_PER_CLIENT)
+        .map(|_| {
+            let session = ext.start_session(&name);
+            let frame = ext.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+            ext.destroy_session(session);
+            story.serve_ext(&mut ext);
+            frame
+        })
+        .collect();
+    assert_eq!(
+        story.compositor.captures_copied(),
+        MAX_CAPTURE_SESSIONS_PER_CLIENT
+    );
+    story.compositor.hold_captures(false);
+    story.serve_ext(&mut ext);
+    for frame in frames {
+        ext.destroy_frame(frame);
+    }
+    ext.roundtrip(&mut story.compositor);
+    story.assert_over();
+}
+
+/// Frames destroyed while their memory is made count for their client until it is: one that asks and
+/// destroys them again and again has no more made than one that waits.
+#[test]
+fn frames_destroyed_while_their_memory_is_made_are_bounded() {
+    let mut story = Story::new(ClockMode::Real);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    for _ in 0..10 * MAX_CAPTURE_SESSIONS_PER_CLIENT {
+        let frame = wlr.frame(&name, None);
+        wlr.copy(frame, Format::Xrgb8888, WHOLE, false);
+        wlr.destroy(frame);
+    }
+    wlr.client.connection().flush().expect("sent");
+    let until = Instant::now() + PATIENCE;
+    let mut most = 0;
+    while most == 0 || story.compositor.pending_captures() > 0 {
+        assert!(Instant::now() < until, "its frames were never read");
+        story
+            .compositor
+            .dispatch(Some(Duration::ZERO))
+            .expect("the compositor dispatches");
+        most = most.max(story.compositor.pending_captures());
+    }
+    assert!(most <= MAX_CAPTURE_SESSIONS_PER_CLIENT, "{most} at once");
+}

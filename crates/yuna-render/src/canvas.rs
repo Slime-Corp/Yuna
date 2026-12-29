@@ -357,20 +357,20 @@ impl Commands {
         // SAFETY: the device is alive, the infos live for their calls; each thing made goes into
         // `commands` at once, which destroys it.
         commands.pool = unsafe { device.create_command_pool(&info, None) }
-            .map_err(RenderError::at("make a pool of commands"))?;
+            .map_err(gpu.at("make a pool of commands"))?;
         let info = vk::CommandBufferAllocateInfo::default()
             .command_pool(commands.pool)
             .command_buffer_count(1);
         // SAFETY: as above.
         let buffers = unsafe { device.allocate_command_buffers(&info) }
-            .map_err(RenderError::at("make a command buffer"))?;
+            .map_err(gpu.at("make a command buffer"))?;
         commands.buffer = buffers.first().copied().unwrap_or_default();
         let info = vk::QueryPoolCreateInfo::default()
             .query_type(vk::QueryType::TIMESTAMP)
             .query_count(TIMES);
         // SAFETY: as above.
         commands.times = unsafe { device.create_query_pool(&info, None) }
-            .map_err(RenderError::at("make a pool of times"))?;
+            .map_err(gpu.at("make a pool of times"))?;
         Ok(commands)
     }
 
@@ -386,7 +386,7 @@ impl Commands {
                 .reset_command_pool(self.pool, vk::CommandPoolResetFlags::empty())
                 .and_then(|()| device.begin_command_buffer(self.buffer, &info))
         }
-        .map_err(RenderError::at("start recording"))?;
+        .map_err(self.gpu.at("start recording"))?;
         Ok(self.buffer)
     }
 
@@ -411,8 +411,7 @@ impl Commands {
                 .end_command_buffer(self.buffer)
                 .and_then(|()| device.queue_submit2(self.gpu.queue, &info, vk::Fence::null()))
         };
-        self.gpu
-            .heard(submitted.map_err(RenderError::at("submit a frame")))
+        submitted.map_err(self.gpu.at("submit a frame"))
     }
 }
 

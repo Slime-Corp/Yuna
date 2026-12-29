@@ -322,7 +322,7 @@ impl Pipelines {
                 // SAFETY: just made, or null, which Vulkan ignores; nothing uses it.
                 unsafe { device.destroy_pipeline(pipeline, None) };
             }
-            RenderError::at("compile the pipelines")(result)
+            self.gpu.at("compile the pipelines")(result)
         })?;
         let mut made = made.into_iter();
         let mut next = || made.next().unwrap_or_default();
@@ -344,7 +344,7 @@ impl Pipelines {
         // SAFETY: the device is alive; the code is SPIR-V, as glslang wrote it for Vulkan 1.3, and
         // lives for the call.
         let handle = unsafe { self.gpu.device.create_shader_module(&info, None) }
-            .map_err(RenderError::at("load a shader"))?;
+            .map_err(self.gpu.at("load a shader"))?;
         Ok(Shader {
             gpu: &self.gpu,
             handle,

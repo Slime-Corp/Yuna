@@ -203,6 +203,11 @@ impl CaptureClient {
         index
     }
 
+    /// Destroys session `index`, which leaves its frames.
+    pub fn destroy_session(&mut self, index: usize) {
+        self.state.sessions[index].0.destroy();
+    }
+
     pub fn frame(&self, index: usize) -> &FrameEvents {
         &self.state.frames[index].events
     }

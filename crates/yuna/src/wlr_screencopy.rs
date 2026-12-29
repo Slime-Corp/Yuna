@@ -142,6 +142,8 @@ pub(crate) enum WlrBuffer {
 #[derive(Debug)]
 pub(crate) struct WlrFrame {
     frame: ZwlrScreencopyFrameV1,
+    /// Kept here: the frame tells it no more once destroyed.
+    client: ClientId,
     output: OutputId,
     part: PixelRect,
     with_damage: bool,
@@ -164,8 +166,8 @@ impl WlrFrame {
     }
 
     /// The client it belongs to.
-    pub(crate) fn client(&self) -> Option<ClientId> {
-        self.frame.client().map(|client| client.id())
+    pub(crate) fn client(&self) -> &ClientId {
+        &self.client
     }
 
     /// Tells the client its frame failed, however it failed: the protocol has one event.
@@ -344,6 +346,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for State {
         let last_copied = last.filter(|_| with_damage);
         let waiting = WlrFrame {
             frame: frame.clone(),
+            client: client.id(),
             output,
             part,
             with_damage,

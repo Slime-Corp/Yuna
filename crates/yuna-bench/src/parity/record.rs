@@ -150,6 +150,7 @@ impl RunRecord {
             work.insert("client:pointer".to_owned(), w.client.pointer);
             work.insert("client:configures".to_owned(), w.client.configures);
             work.insert("client:buffers".to_owned(), w.client.buffers);
+            work.insert("client:copies".to_owned(), w.client.copies);
         }
         RunRecord {
             label: run.job.label(),

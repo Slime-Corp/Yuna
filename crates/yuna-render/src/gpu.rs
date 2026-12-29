@@ -94,6 +94,8 @@ pub enum Fault {
     NoTargetMemory(bool),
     /// Whether the GPU hangs: what it is given from now on is not known done until it hangs no more.
     Hang(bool),
+    /// The device is lost, and the next piece of memory asked is the call that says so.
+    LostAtAllocation,
 }
 
 /// The faults asked for ([`Fault`]).
@@ -104,6 +106,7 @@ pub(crate) struct Faults {
     targets: AtomicBool,
     /// The last submission told done, while it hangs.
     hangs_after: AtomicU64,
+    allocation: AtomicBool,
 }
 
 impl Faults {
@@ -114,6 +117,7 @@ impl Faults {
             transfers_past: AtomicU64::new(u64::MAX),
             targets: AtomicBool::new(false),
             hangs_after: AtomicU64::new(u64::MAX),
+            allocation: AtomicBool::new(false),
         }
     }
 
@@ -131,6 +135,7 @@ impl Faults {
                 let after = if hangs { submitted } else { u64::MAX };
                 self.hangs_after.store(after, Ordering::Release);
             }
+            Fault::LostAtAllocation => self.allocation.store(true, Ordering::Release),
         }
     }
 
@@ -145,6 +150,15 @@ impl Faults {
     pub(crate) fn submission(&self) -> Result<(), RenderError> {
         if self.submission.swap(false, Ordering::AcqRel) {
             return Err(RenderError::at("submit a frame")(vk::Result::ERROR_UNKNOWN));
+        }
+        Ok(())
+    }
+
+    /// What the driver answers to a piece of memory asked, if not the piece.
+    fn allocation(&self) -> Result<(), vk::Result> {
+        if self.allocation.swap(false, Ordering::AcqRel) {
+            self.lost.store(true, Ordering::Release);
+            return Err(vk::Result::ERROR_DEVICE_LOST);
         }
         Ok(())
     }
@@ -368,6 +382,19 @@ impl Gpu {
         result
     }
 
+    /// The error of a call on the device, met at `step`: each goes through here, since whichever comes
+    /// first after a loss is the one that tells it.
+    pub(crate) fn at(&self, step: &'static str) -> impl Fn(vk::Result) -> RenderError {
+        let error = RenderError::at(step);
+        move |result| {
+            let error = error(result);
+            if error == RenderError::DeviceLost {
+                self.lost.store(true, Ordering::Release);
+            }
+            error
+        }
+    }
+
     /// Fails once the device is known lost, or a test had it lost.
     pub(crate) fn check_alive(&self) -> Result<(), RenderError> {
         if self.is_known_lost() {
@@ -381,7 +408,7 @@ impl Gpu {
         self.check_alive()?;
         // SAFETY: the timeline is the device's, both alive.
         let value = unsafe { self.device.get_semaphore_counter_value(self.timeline) };
-        let done = self.heard(value.map_err(RenderError::at("read the timeline")))?;
+        let done = value.map_err(self.at("read the timeline"))?;
         Ok(done.min(self.faults.hangs_after.load(Ordering::Acquire)))
     }
 
@@ -399,7 +426,7 @@ impl Gpu {
         }
         // SAFETY: the timeline is the device's, both alive; `info` lives for the call.
         let waited = unsafe { self.device.wait_semaphores(&info, timeout) };
-        self.heard(waited.map_err(RenderError::at("wait for the GPU")))
+        waited.map_err(self.at("wait for the GPU"))
     }
 
     /// Whether what submission `number` uses may be destroyed: it is done, waited for if needed,
@@ -449,9 +476,11 @@ impl Gpu {
         // SAFETY: the device is alive; the type is one of its own, whose heap is as large as asked
         // for, and the device allows one more piece; `info` lives for the call, and what an
         // import chained to it names is open and the caller's own (`Importer::import`).
-        let handle = unsafe { self.device.allocate_memory(&info, None) }.map_err(|result| {
+        let allocate = |()| unsafe { self.device.allocate_memory(&info, None) };
+        let made = self.faults.allocation().and_then(allocate);
+        let handle = made.map_err(|result| {
             self.pieces.fetch_sub(1, Ordering::Relaxed);
-            RenderError::at("allocate memory")(result)
+            self.at("allocate memory")(result)
         })?;
         self.counted[held as usize].fetch_add(needs.size, Ordering::Relaxed);
         Ok(Memory {
@@ -615,8 +644,7 @@ impl Image {
         // SAFETY: the device is alive, `info` lives for the call, the format and its uses were
         // checked supported (`Gpu::supports`, `Importer`) and the size is within the device's
         // limits.
-        let handle =
-            unsafe { device.create_image(info, None) }.map_err(RenderError::at("make an image"))?;
+        let handle = unsafe { device.create_image(info, None) }.map_err(gpu.at("make an image"))?;
         // SAFETY: the image was just made on this device.
         let needs = unsafe { device.get_image_memory_requirements(handle) };
         let memory = match memory(handle, needs) {
@@ -664,7 +692,7 @@ impl Image {
             Err(result) => {
                 // SAFETY: nothing uses the image; its memory goes after it.
                 unsafe { device.destroy_image(handle, None) };
-                Err(RenderError::at("make an image")(result))
+                Err(gpu.at("make an image")(result))
             }
         }
     }
@@ -727,8 +755,8 @@ impl HostBuffer {
             .usage(usage);
         // SAFETY: the device is alive, `info` lives for the call, the size is within the device's
         // limit, and none here is 0.
-        let handle = unsafe { device.create_buffer(&info, None) }
-            .map_err(RenderError::at("make a buffer"))?;
+        let handle =
+            unsafe { device.create_buffer(&info, None) }.map_err(gpu.at("make a buffer"))?;
         // SAFETY: the buffer was just made on this device.
         let needs = unsafe { device.get_buffer_memory_requirements(handle) };
         let shared = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
@@ -757,7 +785,7 @@ impl HostBuffer {
                             )
                         })
                 }
-                .map_err(RenderError::at("map a buffer"))?;
+                .map_err(gpu.at("map a buffer"))?;
                 let address = NonNull::new(address.cast())
                     .ok_or(RenderError::Lacking("an address for a mapped buffer"))?;
                 Ok((memory, address))
