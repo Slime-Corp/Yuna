@@ -1,0 +1,16 @@
+[package]
+name = "yuna-input"
+description = "Yuna's keymaps and keyboards' states, on libxkbcommon, and the one chain that every input goes through"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+xkbcommon.workspace = true
+yuna-seat = { path = "../yuna-seat" }
+yuna-types = { path = "../yuna-types" }
+
+[lints]
+workspace = true

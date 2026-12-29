@@ -46,7 +46,6 @@ mod frame_record;
 mod frames;
 mod input;
 pub mod ipc;
-mod keymap;
 mod layer_shell;
 mod locks;
 pub mod mcp;
@@ -105,7 +104,6 @@ pub use input::{
     BUTTON_BACK, BUTTON_FORWARD, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, MAX_HELD_BUTTONS,
     MAX_HELD_KEYS, MAX_SCROLL_STEPS, MAX_TYPED, PointerDescription,
 };
-pub use keymap::{KeyboardLayout, MAX_LAYOUT_NAME};
 pub use layer_shell::{MAX_LAYER_SURFACES, MAX_LAYER_SURFACES_PER_CLIENT};
 pub use output::{InvalidOutput, MAX_OUTPUTS, OutputMode, RETIRED_GLOBAL_LIFETIME, RefreshAt};
 pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
@@ -115,7 +113,7 @@ pub use render::Device;
 pub use screencopy::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
 #[doc(hidden)]
 pub use seat_check::SeatDifference;
-pub use seats::{AGENT_KEYBOARD_LAYOUT, MAX_CLIENTS_PER_SEAT, ServedSeat};
+pub use seats::{MAX_CLIENTS_PER_SEAT, ServedSeat};
 pub use security_context::MAX_SANDBOXES_PER_SEAT;
 pub use selection::{CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES};
 pub use shell::{MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT};
@@ -132,6 +130,7 @@ pub use xwayland::{
 pub use xwayland::{MANAGER_STALL, STALL_RECHECK};
 #[cfg(debug_assertions)]
 pub use xwayland::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
+pub use yuna_input::{AGENT_KEYBOARD_LAYOUT, KeyboardLayout, MAX_LAYOUT_NAME};
 #[doc(hidden)]
 pub use yuna_render::Fault;
 
@@ -175,6 +174,12 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl From<yuna_input::LayoutRefusal> for Error {
+    fn from(refusal: yuna_input::LayoutRefusal) -> Error {
+        Error::Refused(refusal.0)
+    }
+}
 
 /// Logs to standard error at the level `YUNA_LOG` names, `default` without it: the one reader of
 /// that variable, which the `yuna` program calls with `info`, and WLCS's integration module
