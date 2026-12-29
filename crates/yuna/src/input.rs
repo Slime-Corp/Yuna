@@ -443,13 +443,13 @@ impl State {
             data.pointer_origin = under.as_ref().map(|(_, origin)| *origin);
         }
         let focus = self.drag_moved(seat, location, under);
-        self.send_pointer_motion(pointer, focus.clone(), location);
-        self.check_seat(
-            seat,
-            Did::Moved {
-                focus: focus.as_ref(),
-            },
-        );
+        let is_checked = self.seat(seat).is_some_and(|data| data.check.is_some());
+        let checked = is_checked.then(|| focus.clone());
+        self.send_pointer_motion(pointer, focus, location);
+        if let Some(focus) = checked {
+            let focus = focus.as_ref();
+            self.check_seat(seat, Did::Moved { focus });
+        }
     }
 
     /// Moves `seat`'s pointer to (`x`, `y`), logical units from the top-left corner of `output`,

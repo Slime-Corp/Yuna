@@ -599,6 +599,24 @@ mod differences {
     }
 
     #[test]
+    fn a_place_is_not_repeated_to_the_window_that_holds_the_pointer() {
+        let mut both = both();
+        go(&mut both, 10.0);
+        button(&mut both, person(), true);
+        // The window beside it moves.
+        both.desktop.0[1].origin.x += 10.0;
+        let (stamp, mut ours) = (both.stamp(), Vec::new());
+        both.ours.look_again(stamp, &mut both.desktop, &mut ours);
+        let under = both.under();
+        both.theirs.motion(both.place, under, stamp);
+        assert_eq!(ours, []);
+        assert!(matches!(
+            both.theirs.said()[..],
+            [Event::PointerMotion { .. }, Event::PointerFrame { .. }]
+        ));
+    }
+
+    #[test]
     fn a_scroll_that_says_nothing_is_not_sent() {
         let mut both = both();
         go(&mut both, 10.0);

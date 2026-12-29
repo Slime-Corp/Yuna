@@ -3,8 +3,8 @@
 //! ([the rules](../../../docs/rules/seat.md)).
 //!
 //! A [`yuna_seat::Seat`] is told all that Smithay's is, at the same moments ([`Did`]), and asks what
-//! is under a place of the same hit test. After each step both must agree on: the surface that the
-//! pointer is on and its place; the one that a drag is over; the one that the keyboard is on; the
+//! is under a place of the same hit test. After each step both must agree on: the pointer's place, the
+//! surface that it is on and, with no button held, the place in it; the one that a drag is over; the one that the keyboard is on; the
 //! topmost popup that grabs the seat; the keys and the buttons held; who was sent a press or a
 //! release; the keymap that a press is read with; and whether a drag or a popup's grab was given.
 //!
@@ -38,7 +38,9 @@ pub enum SeatDifference {
     /// A press with no motion since the last button was released goes to what is under the pointer:
     /// `yuna-seat` looks at the release, Smithay at the next motion.
     LooksAtTheRelease,
-    /// A release whose press the client under the pointer was not sent goes to nobody.
+    /// A release whose press the client under the pointer was not sent goes to nobody, as does one
+    /// whose press was on a surface that is gone: Smithay sends that one to the surface's client if
+    /// Yuna has not looked under the pointer since.
     ReleaseWithoutItsPress,
     /// A button that two devices hold is released by the last that lets it go, not by the first.
     ButtonOfTwoDevices,
@@ -131,6 +133,9 @@ pub(crate) struct SeatCheck {
     had_popups: bool,
     /// The devices that hold the buttons.
     holders: Vec<(u32, Device)>,
+    /// The buttons held whose press Smithay's seat sent, on which surface and to which client, until
+    /// a drag takes them or the surface goes.
+    pressed_on: Vec<(u32, SurfaceId, ClientId)>,
     /// Whether Yuna is still to look under the pointer, where `yuna-seat` looked at once: a button
     /// was released, a drag started or ended, a grab ended, or a surface went.
     waits_for_a_look: bool,
@@ -276,6 +281,7 @@ impl SeatCheck {
             asked: None,
             had_popups: false,
             holders: Vec::new(),
+            pressed_on: Vec::new(),
             waits_for_a_look: false,
             pointer_apart: false,
             popups_apart: false,
@@ -431,6 +437,11 @@ impl SeatCheck {
                     seat.set_modifiers(keyboard, set, stamp, out)
                 });
                 differences.between("modifiers are taken", &true, &done.is_ok());
+                // None at all do not take the seat from the keyboard that has it.
+                if set.depressed | set.latched | set.locked != 0 {
+                    let yuna = self.seat.keyboard();
+                    differences.between("modifiers are read with", &keyboard, &yuna);
+                }
             }
         }
         self.compare(data, did, &mut differences);
@@ -524,10 +535,21 @@ impl SeatCheck {
             self.pointer_apart = true;
         }
         let sent = self.sent(data, stamp);
+        let pressed_on = self
+            .pressed_on
+            .iter()
+            .position(|(held, ..)| *held == button);
+        let pressed_on = pressed_on.map(|index| self.pressed_on.remove(index).2);
+        if pressed
+            && let Some(client) = sent.smithay
+            && let Some(surface) = self.names.living(pointer_focus(data))
+        {
+            self.pressed_on.push((button, surface, client));
+        }
         if was_apart || sent.smithay == sent.yuna {
             return;
         }
-        if !pressed && sent.yuna.is_none() {
+        if !pressed && sent.yuna.is_none() && sent.smithay != pressed_on {
             self.listed.insert(SeatDifference::ReleaseWithoutItsPress);
         } else if !(closes_menus && sent.smithay.is_none()) {
             differences.between("a button is sent to", &sent.smithay, &sent.yuna);
@@ -558,7 +580,9 @@ impl SeatCheck {
         } else if !self.pointer_apart {
             differences.between("a drag is given", &given, &done.is_ok());
         }
-        if !given {
+        if given {
+            self.pressed_on.clear();
+        } else {
             self.source = source_before;
         }
     }
@@ -659,6 +683,8 @@ impl SeatCheck {
             is_alive
         });
         self.waits_for_a_look |= !gone.is_empty();
+        self.pressed_on
+            .retain(|(_, surface, _)| !gone.contains(surface));
         let dragged = self.seat.drag().is_some();
         for surface in gone {
             self.on(state, data, |seat, space, out| {
@@ -702,6 +728,13 @@ impl SeatCheck {
             let smithay = self.names.living(pointer_focus(data));
             let yuna = self.seat.pointer_on().map(|on| on.surface);
             differences.between("the pointer is on", &smithay, &yuna);
+            if let (Some(on), Some(origin)) = (self.seat.pointer_on(), data.pointer_origin)
+                && data.pressed_buttons.is_empty()
+            {
+                let place = pointer_place(data);
+                let smithay = (place.x - origin.x, place.y - origin.y);
+                differences.between("the place in it", &smithay, &(on.at.x, on.at.y));
+            }
             let smithay = self.names.living(self.drag_over.clone());
             let yuna = self.seat.drag_over().map(|on| on.surface);
             differences.between("the drag is over", &smithay, &yuna);
