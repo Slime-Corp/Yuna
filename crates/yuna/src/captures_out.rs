@@ -117,17 +117,6 @@ impl CapturesOut {
             .map(|copy| &copy.client)
     }
 
-    /// The abandoned frames of `client` copied now.
-    fn abandoned_by(&self, client: &ClientId) -> usize {
-        let copies = self.out.iter().flat_map(|out| match &out.to {
-            CopiedTo::Clients(copies) => copies.as_slice(),
-            CopiedTo::Agent(_) => &[],
-        });
-        copies
-            .filter(|copy| copy.waiting.is_none() && copy.client == *client)
-            .count()
-    }
-
     /// How many frames `output` had drawn at the newest copy of it being made for `manager`.
     pub(crate) fn copied_for(&self, manager: &Arc<Manager>, output: OutputId) -> Option<u64> {
         let of_output = self.out.iter().filter(|out| out.output == output);
@@ -135,9 +124,7 @@ impl CapturesOut {
             CopiedTo::Clients(copies) => copies.as_slice(),
             CopiedTo::Agent(_) => &[],
         });
-        let its = copies.filter(|copy| {
-            matches!(&copy.waiting, Some(ClientEnd::Wlr(frame)) if Arc::ptr_eq(frame.manager(), manager))
-        });
+        let its = copies.filter(|copy| copy.for_manager(manager));
         its.map(|copy| copy.copied.drawn_frames).max()
     }
 
@@ -198,6 +185,12 @@ struct ClientCopy {
     /// Whether it had one.
     copied_before: bool,
     copied: LastCopy,
+}
+
+impl ClientCopy {
+    fn for_manager(&self, manager: &Arc<Manager>) -> bool {
+        matches!(&self.waiting, Some(ClientEnd::Wlr(frame)) if Arc::ptr_eq(frame.manager(), manager))
+    }
 }
 
 /// A client's frame, of either protocol.
@@ -289,19 +282,13 @@ impl State {
     pub(crate) fn may_copy_for_an_agent(&self) -> bool {
         let out = self.captures_out.out.iter();
         let copied = out.filter(|out| matches!(out.to, CopiedTo::Agent(_)));
-        let cancelled = self
-            .pending_captures
-            .iter()
-            .filter(|pending| matches!(pending.destination, Destination::Nobody(Asker::Agent)));
-        copied.count() + cancelled.count() < MAX_AGENT_COPIES
-    }
-
-    /// The frames of `client` that Yuna still makes though it destroyed them.
-    pub(crate) fn captures_abandoned_by(&self, client: &ClientId) -> usize {
-        let pending = self.pending_captures.iter().filter(
-            |pending| matches!(&pending.destination, Destination::Nobody(Asker::Client(of)) if of == client),
-        );
-        pending.count() + self.captures_out.abandoned_by(client)
+        let waiting = self.pending_captures.iter().filter(|pending| {
+            matches!(
+                pending.destination,
+                Destination::Agent { .. } | Destination::Nobody(Asker::Agent)
+            )
+        });
+        copied.count() + waiting.count() < MAX_AGENT_COPIES
     }
 
     /// Has the task do `job`, or the loop itself in its place.
@@ -345,6 +332,7 @@ impl State {
         let bound = frame_bound(&self.renderer);
         self.captures_out.task = CaptureTask::inline(self.renderer.waiter(), bound);
         self.fail_copies_out("the task that finishes captures ended");
+        self.reconsider_wlr_captures();
         self.ask_memory_again();
     }
 
@@ -379,7 +367,10 @@ impl State {
     fn capture_answered(&mut self, answer: Answer) {
         match answer {
             Answer::Memory { capture, made } => self.capture_has_memory(capture, made),
-            Answer::Copied(ended) => self.copy_ended(ended),
+            Answer::Copied(ended) => {
+                self.copy_ended(ended);
+                self.reconsider_wlr_captures();
+            }
         }
     }
 
@@ -435,7 +426,26 @@ impl State {
             height,
         };
         let mut shared = std::mem::take(&mut self.captures_out.shared);
-        for capture in captures.drain(..) {
+        let drawn = output.drawn_frames;
+        let mut deferred = false;
+        for mut capture in captures.drain(..) {
+            // A manager may ask several regions together, but a second request for
+            // damage to the same part waits even before the shm copy reaches the GPU.
+            if let Destination::Wlr(request, _) = &capture.destination
+                && request.with_damage()
+                && (request.last_picture(self) == Some(drawn)
+                    || shared
+                        .iter()
+                        .filter(|part| part.part == request.part())
+                        .flat_map(|part| &part.clients)
+                        .any(|copy| copy.for_manager(request.manager())))
+            {
+                capture.frame = None;
+                capture.new_content = true;
+                self.pending_captures.push(capture);
+                deferred = true;
+                continue;
+            }
             let memory = capture.memory.held();
             match capture.destination {
                 Destination::Agent {
@@ -490,6 +500,9 @@ impl State {
             self.copy_given(index, given, copy.part, to, presented);
         }
         self.captures_out.shared = shared;
+        if deferred {
+            self.reconsider_wlr_captures();
+        }
     }
 
     /// Has the GPU copy, for `frame`, output `index`'s last frame into its client's `dmabuf`, imported

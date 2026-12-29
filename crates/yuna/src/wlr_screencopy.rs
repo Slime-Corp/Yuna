@@ -160,6 +160,18 @@ impl WlrFrame {
         &self.manager
     }
 
+    pub(crate) fn with_damage(&self) -> bool {
+        self.with_damage
+    }
+
+    /// What this manager has received or is about to receive. A failed or abandoned copy
+    /// stops counting as soon as it leaves the copies in progress.
+    pub(crate) fn last_picture(&self, state: &State) -> Option<u64> {
+        let last = state.wlr_copies.last(&self.manager, self.output);
+        last.map(|copy| copy.drawn_frames)
+            .max(state.captures_out.copied_for(&self.manager, self.output))
+    }
+
     /// Whether it is the frame `frame`.
     fn is(&self, frame: &ZwlrScreencopyFrameV1) -> bool {
         self.frame == *frame
@@ -339,11 +351,6 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for State {
             frame.failed();
             return;
         }
-        let last = state.wlr_copies.last(&data.manager, output);
-        let last = last.map(|last| last.drawn_frames);
-        // Or the one it is being given.
-        let last = last.max(state.captures_out.copied_for(&data.manager, output));
-        let last_copied = last.filter(|_| with_damage);
         let waiting = WlrFrame {
             frame: frame.clone(),
             client: client.id(),
@@ -353,7 +360,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for State {
             manager: Arc::clone(&data.manager),
         };
         let destination = Destination::Wlr(waiting, buffer);
-        state.queue_capture(Some(output), last_copied, destination);
+        state.queue_capture(Some(output), None, destination);
     }
 
     fn destroyed(

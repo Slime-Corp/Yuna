@@ -271,7 +271,16 @@ impl State {
     /// over, counted together, within
     /// [`MAX_CAPTURE_SESSIONS_PER_CLIENT`] for it and [`MAX_CAPTURE_SESSIONS`] for all clients.
     pub(crate) fn may_hold_another_capture(&self, client: &ClientId) -> bool {
-        let sessions = &self.screencopy.sessions;
+        self.has_capture_room(client, &self.screencopy.sessions)
+    }
+
+    /// Count sessions when reserving a place, actual frames alone when using one. A session
+    /// may have abandoned several copies and may be competing with other live sessions.
+    fn has_capture_room(
+        &self,
+        client: &ClientId,
+        sessions: &[(Session, OutputId, Option<LastCopy>)],
+    ) -> bool {
         // A frame outlives its session, which counts for it before.
         let is_over = |frame: &ClientFrame| {
             let mut kept = sessions.iter();
@@ -364,8 +373,7 @@ impl ImageCopyCaptureHandler for State {
             session: session.clone(),
             client: client.id(),
         };
-        let abandoned = self.captures_abandoned_by(&frame.client);
-        if abandoned >= MAX_CAPTURE_SESSIONS_PER_CLIENT {
+        if !self.has_capture_room(&frame.client, &[]) {
             tracing::debug!(output = output.0, "a frame past the captures' bounds fails");
             frame.fail(Failure::ForNow);
             return;

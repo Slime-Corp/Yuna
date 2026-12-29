@@ -644,7 +644,7 @@ impl State {
         };
         if !self.may_copy_for_an_agent() {
             return Err(Error::Refused(
-                "the captures cancelled before it are not over: ask again".to_owned(),
+                "too many captures are still in progress: ask again".to_owned(),
             ));
         }
         let ticket = CaptureTicket(self.next_capture_ticket);
@@ -911,9 +911,13 @@ impl State {
         let shown = &self.outputs[index];
         let armed =
             self.clock.is_armed(Deadline::Refresh(output)) || shown.refresh_wanted.is_some();
+        let last = match &pending.destination {
+            Destination::Wlr(frame, _) if frame.with_damage() => frame.last_picture(self),
+            _ => pending.last_copied,
+        };
         let pending = &mut self.pending_captures[at];
         pending.output = Some(output);
-        pending.new_content = pending.last_copied == Some(shown.drawn_frames);
+        pending.new_content = last == Some(shown.drawn_frames);
         // New to whoever asks: it was not drawn when the last capture was copied.
         let flight = shown.flight.as_ref();
         if let Some(frame) = flight.and_then(|flight| flight.frame_to_show())
@@ -998,6 +1002,22 @@ impl State {
         }
         due.clear();
         self.captures_out.due = due;
+    }
+
+    /// A manager waiting behind a copy that failed or was abandoned can still use the
+    /// current picture. No new damage will wake it on an idle output.
+    pub(crate) fn reconsider_wlr_captures(&mut self) {
+        for at in 0..self.pending_captures.len() {
+            let pending = &self.pending_captures[at];
+            if pending.new_content
+                && pending.frame.is_none()
+                && let Destination::Wlr(request, _) = &pending.destination
+                && let Some(index) = pending.output.and_then(|id| self.output_index(id))
+                && request.last_picture(self) != Some(self.outputs[index].drawn_frames)
+            {
+                self.capture_ready(pending.capture);
+            }
+        }
     }
 
     /// Fails every capture that waits on output `id`, saying `why`.

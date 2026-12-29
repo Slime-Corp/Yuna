@@ -388,6 +388,29 @@ fn copies_nobody_waits_for_count_until_they_are_over() {
     story.assert_over();
 }
 
+/// The loop has not taken any of the task's answers yet. Each request already has a
+/// place, including the ones for which no copy has reached the GPU.
+#[test]
+fn an_agents_captures_count_while_their_memory_is_made() {
+    let mut story = Story::new(ClockMode::Real);
+    let tickets = [(); 4].map(|()| story.capture().expect("within the bound"));
+    assert!(story.capture().is_err());
+    for ticket in tickets {
+        story.compositor.cancel_capture(ticket);
+    }
+    let until = Instant::now() + PATIENCE;
+    while story.compositor.pending_captures() > 0 {
+        assert!(Instant::now() < until, "the cancelled captures never ended");
+        story
+            .compositor
+            .dispatch(Some(Duration::from_millis(1)))
+            .expect("dispatch");
+    }
+    story.capture().expect("room again");
+    story.captured().expect("an image");
+    story.assert_over();
+}
+
 /// On the real clock, the captures' task makes their memory, waits for the GPU and writes: every kind
 /// is right.
 #[test]
@@ -742,6 +765,51 @@ fn a_frame_with_damage_waits_past_the_one_being_copied() {
     assert_eq!(wlr.events(frames[1]).damage, [WINDOW]);
 }
 
+/// A manager gets a picture once, even if it asks twice in one round. If the first copy
+/// never reaches it, the second takes its place without waiting for the output to change.
+#[test]
+fn only_a_delivered_picture_makes_the_next_copy_wait() {
+    for (together, destroy, fail) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let mut story = Story::new(ClockMode::Manual);
+        let name = story.name();
+        let mut wlr = story.wlr();
+        story.compositor.hold_captures(true);
+        let [first, next] = [(); 2].map(|()| {
+            let frame = wlr.frame(&name, None);
+            wlr.copy(frame, Format::Xrgb8888, WHOLE, true);
+            if !together {
+                story.serve_wlr(&mut wlr);
+            }
+            frame
+        });
+        story.serve_wlr(&mut wlr);
+        if destroy {
+            wlr.destroy(first);
+        } else if fail {
+            wlr.destroy_buffer(first);
+        }
+        story.serve_wlr(&mut wlr);
+        story.compositor.hold_captures(false);
+        story.serve_wlr(&mut wlr);
+        if together {
+            assert!(wlr.events(first).ready());
+            assert!(!wlr.events(next).ready());
+            story.paint(BLUE);
+            story.serve_wlr(&mut wlr);
+            assert_eq!(wlr.events(next).damage, [WINDOW]);
+        } else {
+            assert_eq!(wlr.events(first).failed, fail);
+            assert_eq!(wlr.events(next).damage, [(0, 0, WHOLE.0, WHOLE.1)]);
+        }
+        assert!(wlr.events(next).ready());
+        story.assert_over();
+    }
+}
+
 /// A client that leaves while the memory of its captures is made takes none of the agents' places.
 #[test]
 fn a_client_that_left_is_no_agent() {
@@ -762,10 +830,15 @@ fn a_client_that_left_is_no_agent() {
             .compositor
             .dispatch(Some(Duration::ZERO))
             .expect("the compositor dispatches");
-        if story.compositor.pending_captures() == MAX_CAPTURE_SESSIONS_PER_CLIENT {
+        if !waited && story.compositor.pending_captures() == MAX_CAPTURE_SESSIONS_PER_CLIENT {
+            // Only here do all four belong to the client. After cancellation the same
+            // count can mean four agents still waiting for their allocations.
             waited = true;
-            let ticket = story.capture().expect("an agent has its place");
-            story.compositor.cancel_capture(ticket);
+            let tickets = [(); 4].map(|()| story.capture().expect("an agent has its place"));
+            assert!(story.capture().is_err());
+            for ticket in tickets {
+                story.compositor.cancel_capture(ticket);
+            }
         }
     }
 }
@@ -827,6 +900,64 @@ fn a_frame_whose_session_is_destroyed_counts_for_its_client() {
         ext.destroy_frame(frame);
     }
     ext.roundtrip(&mut story.compositor);
+    story.assert_over();
+}
+
+/// Abandoned copies and new frames on other live sessions count together.
+#[test]
+fn a_client_cannot_reuse_a_place_while_its_copy_runs() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let mut ext = story.ext();
+    let sessions = [(); MAX_CAPTURE_SESSIONS_PER_CLIENT].map(|()| ext.start_session(&name));
+    story.compositor.hold_captures(true);
+    let first = ext.capture(sessions[0], Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    story.serve_ext(&mut ext);
+    ext.destroy_frame(first);
+    let frames = sessions.map(|session| ext.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1));
+    story.serve_ext(&mut ext);
+    let last = frames[MAX_CAPTURE_SESSIONS_PER_CLIENT - 1];
+    assert_eq!(ext.frame(last).failed, Some(FailureReason::Unknown));
+    story.compositor.hold_captures(false);
+    story.serve_ext(&mut ext);
+    for frame in &frames[..frames.len() - 1] {
+        assert!(ext.frame(*frame).ready);
+    }
+    story.assert_over();
+}
+
+/// Sessions already open when other clients reach the limit cannot start more copies.
+#[test]
+fn open_sessions_cannot_bypass_the_copy_limits() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    story.compositor.hold_captures(true);
+    let mut clients: Vec<_> = (0..=yuna::MAX_CAPTURE_SESSIONS / MAX_CAPTURE_SESSIONS_PER_CLIENT)
+        .map(|_| {
+            let mut ext = story.ext();
+            let session = ext.start_session(&name);
+            story.serve_ext(&mut ext);
+            assert!(!ext.session(session).stopped);
+            (ext, session)
+        })
+        .collect();
+    for (index, (ext, session)) in clients.iter_mut().enumerate() {
+        for _ in 0..MAX_CAPTURE_SESSIONS_PER_CLIENT {
+            let frame = ext.capture(*session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+            story.serve_ext(ext);
+            ext.destroy_frame(frame);
+            story.serve_ext(ext);
+        }
+        assert_eq!(
+            story.compositor.captures_copied(),
+            ((index + 1) * MAX_CAPTURE_SESSIONS_PER_CLIENT).min(yuna::MAX_CAPTURE_SESSIONS)
+        );
+    }
+    story.compositor.hold_captures(false);
+    let (ext, session) = clients.last_mut().expect("a waiting client");
+    let frame = ext.capture(*session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    story.serve_ext(ext);
+    assert!(ext.frame(frame).ready);
     story.assert_over();
 }
 
