@@ -1,11 +1,13 @@
 //! Scrolling columns, niri's layout. The output is 1920 × 1080 at scale 1 with gaps of 16, so a
-//! column of half the width is (1920 − 16) × 0.5 − 16 = 936 wide and 1080 − 2 × 16 = 1048 tall.
+//! column of half the width is (1920 − 16) × 0.5 − 16 = 936 wide and 1080 − 2 × 16 = 1048 tall; one
+//! alone, 1920 − 2 × 16 = 1888 wide.
 
 use crate::harness::*;
 use yuna_layout::{ColumnWidth, OpenOptions, Options};
 use yuna_types::Direction;
 
 const HALF: f64 = 936.0;
+const WHOLE: f64 = 1888.0;
 const TALL: f64 = 1048.0;
 
 /// Opens windows 1, 2 and 3 in a row; the view scrolls to show 2 and 3.
@@ -22,8 +24,9 @@ fn three_columns() -> Model {
 fn a_new_window_opens_right_of_the_focused_one_and_takes_focus() {
     let mut m = Model::new();
     m.open(1);
-    assert_rect(m.rect(1), rect(16.0, 16.0, HALF, TALL));
+    assert_rect(m.rect(1), rect(16.0, 16.0, WHOLE, TALL));
     m.open(2);
+    assert_rect(m.rect(1), rect(16.0, 16.0, HALF, TALL));
     assert_rect(m.rect(2), rect(16.0 + HALF + 16.0, 16.0, HALF, TALL));
     assert_eq!(m.focused(), Some(2));
     m.ok(|l| l.focus(OWNER, Direction::Left));
@@ -132,13 +135,14 @@ fn consume_or_expel_moves_a_window_into_and_out_of_a_column() {
     let mut m = Model::new();
     m.open(1);
     m.open(2);
-    // Alone in its column, window 2 joins the bottom of the column on its left.
+    // Alone in its column, window 2 joins the bottom of the column on its left, which fills
+    // the output, alone.
     m.ok(|l| l.consume_or_expel(OWNER, Direction::Left));
     let half_height = (TALL - 16.0) / 2.0;
-    assert_rect(m.rect(1), rect(16.0, 16.0, HALF, half_height));
+    assert_rect(m.rect(1), rect(16.0, 16.0, WHOLE, half_height));
     assert_rect(
         m.rect(2),
-        rect(16.0, 16.0 + half_height + 16.0, HALF, half_height),
+        rect(16.0, 16.0 + half_height + 16.0, WHOLE, half_height),
     );
     assert_eq!(m.focused(), Some(2));
     // Sharing a column, it leaves it for a new column on the left.
@@ -208,6 +212,8 @@ fn proportions_count_the_gaps_so_two_halves_fill_the_output() {
 fn preset_widths_cycle_and_a_manual_change_restarts_the_cycle() {
     let mut m = Model::new();
     m.open(1);
+    // A second column, so that the first does not fill the output.
+    m.open(2);
     let width = |m: &Model| m.rect(1).w;
     assert_eq!(width(&m), HALF);
     // Forward from a width that is no preset: the first preset wider, two thirds.
@@ -268,6 +274,9 @@ fn a_column_almost_as_wide_as_the_view_shows_whole() {
             ..OpenOptions::default()
         },
     );
+    // A second column, so that the first does not fill the output.
+    m.open(2);
+    m.ok(|l| l.focus(OWNER, Direction::Left));
     assert_rect(m.rect(1), rect(5.0, 16.0, 1910.0, TALL));
 }
 
@@ -278,7 +287,10 @@ fn a_new_column_takes_the_configured_default_width() {
         ..scrolling_options()
     });
     m.open(1);
-    assert_eq!(m.rect(1).w, (1904.0_f64 / 3.0 - 16.0).round());
+    m.open(2);
+    for n in 1..=2 {
+        assert_eq!(m.rect(n).w, (1904.0_f64 / 3.0 - 16.0).round());
+    }
 }
 
 /// niri: src/layout/tests.rs:3701, docs/wiki/Development:-Fractional-Layout.md:21-35.
@@ -365,14 +377,14 @@ fn a_column_too_full_for_its_height_asks_one_unit_of_each_window_and_overflows()
         m.open(n);
         m.ok(|l| l.consume_or_expel(OWNER, Direction::Left));
     }
-    // (1920 − 300) × 0.5 − 300 = 510 wide; 1080 − 5 × 300 leaves no height to share.
-    let one_unit = yuna_types::Size { w: 510.0, h: 1.0 };
+    // The one column fills the output, 1920 − 2 × 300 = 1320 wide; 1080 − 5 × 300 leaves no height to share.
+    let one_unit = yuna_types::Size { w: 1320.0, h: 1.0 };
     for n in 0..4 {
         assert_eq!(m.placement(n).configure, one_unit);
     }
     assert_rect(
         m.rect(3),
-        rect(300.0, 300.0 + 3.0 * (1.0 + 300.0), 510.0, 1.0),
+        rect(300.0, 300.0 + 3.0 * (1.0 + 300.0), 1320.0, 1.0),
     );
     let mut m = Model::new();
     m.open(0);
@@ -380,7 +392,7 @@ fn a_column_too_full_for_its_height_asks_one_unit_of_each_window_and_overflows()
         m.open(n);
         m.ok(|l| l.consume_or_expel(OWNER, Direction::Left));
     }
-    assert_rect(m.rect(67), rect(16.0, 16.0 + 67.0 * 17.0, HALF, 1.0));
+    assert_rect(m.rect(67), rect(16.0, 16.0 + 67.0 * 17.0, WHOLE, 1.0));
 }
 
 /// niri: src/layout/scrolling.rs:1308-1343. Whatever changes the width of a column on the focused
@@ -417,4 +429,107 @@ fn the_focused_column_stays_put_when_a_column_on_its_left_changes_width() {
     m.ok(|l| l.set_fullscreen(w(1), false));
     assert_eq!(m.rect(3).x, x);
     assert_eq!(m.rect(3).x - m.rect(1).right(), 16.0);
+}
+
+/// Yuna's rule, not niri's, which leaves half of the screen empty beside a column alone.
+#[test]
+fn a_column_alone_fills_the_output_and_takes_its_own_width_back_beside_another() {
+    let mut m = Model::new();
+    m.open(1);
+    assert_rect(m.rect(1), rect(16.0, 16.0, WHOLE, TALL));
+    assert_eq!(m.placement(1).configure.w, WHOLE);
+    assert!(!m.info(1).full_width, "it is not the user's full width");
+    m.open(2);
+    assert_rect(m.rect(1), rect(16.0, 16.0, HALF, TALL));
+    m.ok(|l| l.close_window(w(1)));
+    assert_rect(m.rect(2), rect(16.0, 16.0, WHOLE, TALL));
+    // A floating window is no column; a window moved away leaves the strip.
+    m.open(3);
+    m.ok(|l| l.set_floating(w(3), true));
+    assert_rect(m.rect(2), rect(16.0, 16.0, WHOLE, TALL));
+    m.ok(|l| l.set_floating(w(3), false));
+    assert_eq!(m.rect(2).w, HALF);
+    m.ok(|l| l.move_to_workspace(OWNER, "elsewhere"));
+    assert_eq!(m.rect(3).w, WHOLE);
+}
+
+/// A window's rule gives its column a width, which counts beside another column.
+#[test]
+fn a_column_opened_at_a_width_of_its_own_fills_the_output_alone_too() {
+    let mut m = Model::new();
+    m.open_with(
+        OWNER,
+        1,
+        OpenOptions {
+            width: Some(ColumnWidth::Fixed(700.0)),
+            ..OpenOptions::default()
+        },
+    );
+    assert_eq!(m.rect(1).w, WHOLE);
+    m.open(2);
+    assert_eq!(m.rect(1).w, 700.0);
+}
+
+/// The width that its user gives a column alone is kept while it is alone, whatever way it is
+/// given; alone again after another column, it fills again, and has that width beside one.
+#[test]
+fn a_width_given_to_a_column_alone_is_kept_until_another_column_comes() {
+    let two_thirds = (1904.0_f64 * 2.0 / 3.0 - 16.0).round();
+    let nine_tenths = (1904.0_f64 * 0.9 - 16.0).round();
+    let mut m = Model::new();
+    m.open(1);
+    // Both ways start from the width shown, the whole one.
+    m.ok(|l| l.change_width(w(1), -0.1));
+    assert_eq!(m.rect(1).w, nine_tenths);
+    m.ok(|l| l.cycle_preset_width(w(1), false));
+    assert_eq!(m.rect(1).w, two_thirds);
+    // A floating window is no column: the choice holds.
+    m.open_with(
+        OWNER,
+        2,
+        OpenOptions {
+            floating: true,
+            ..OpenOptions::default()
+        },
+    );
+    assert_eq!(m.rect(1).w, two_thirds);
+    // Another column, then alone again.
+    m.ok(|l| l.set_floating(w(2), false));
+    assert_eq!(m.rect(1).w, two_thirds);
+    m.ok(|l| l.close_window(w(2)));
+    assert_eq!(m.rect(1).w, WHOLE);
+    m.ok(|l| l.cycle_preset_width(w(1), false));
+    assert_eq!(m.rect(1).w, two_thirds);
+}
+
+/// Full width set then left shows the column's own width, alone too: leaving it must change
+/// something on the screen.
+#[test]
+fn a_column_alone_that_leaves_full_width_takes_its_own_width() {
+    let mut m = Model::new();
+    m.open(1);
+    m.ok(|l| l.set_full_width(w(1), true));
+    assert_eq!(m.rect(1).w, WHOLE);
+    m.ok(|l| l.set_full_width(w(1), false));
+    assert_eq!(m.rect(1).w, HALF);
+    // Off when it already was: nothing was chosen.
+    let mut m = Model::new();
+    m.open(1);
+    m.ok(|l| l.set_full_width(w(1), false));
+    assert_eq!(m.rect(1).w, WHOLE);
+}
+
+/// The windows' limits hold in a column alone, as in any other.
+#[test]
+fn a_column_alone_fills_no_more_than_its_windows_accept() {
+    let mut m = Model::new();
+    m.open(1);
+    m.ok(|l| {
+        l.set_size_limits(
+            w(1),
+            yuna_types::Size { w: 0.0, h: 0.0 },
+            yuna_types::Size { w: 600.0, h: 0.0 },
+        )
+    });
+    assert_eq!(m.placement(1).configure.w, 600.0);
 }

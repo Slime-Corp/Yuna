@@ -733,9 +733,14 @@ fn windows_transient_for_themselves_or_each_other_open() {
     let client = hostile.client();
     let (client, ()) = step(&mut hostile.compositor, client, |client| {
         let fail = |e: x11rb::errors::ConnectionError| e.to_string();
-        let itself = client.create(&WindowSpec::named("itself"))?;
-        let one = client.create(&WindowSpec::named("one"))?;
-        let other = client.create(&WindowSpec::named("other"))?;
+        // Half of the output at most, so that all show: they are drawn once, at their first size.
+        let half = |title| WindowSpec {
+            max_width: Some(1404),
+            ..WindowSpec::named(title)
+        };
+        let itself = client.create(&half("itself"))?;
+        let one = client.create(&half("one"))?;
+        let other = client.create(&half("other"))?;
         let menu = client.create(&WindowSpec::menu("menu-itself", 30, 30, 100, 100))?;
         for (window, parent) in [(itself, itself), (one, other), (other, one), (menu, menu)] {
             client

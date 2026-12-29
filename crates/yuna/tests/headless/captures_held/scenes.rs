@@ -66,6 +66,12 @@ pub struct Scene {
     pub regions: Vec<Region>,
 }
 
+/// Asks no more than the first column's width before the window opens: alone, it would fill the
+/// output.
+fn first_column(client: &mut Client, window: usize) {
+    client.set_max_size(window, LEFT_COLUMN.2 as i32, 0);
+}
+
 impl Scene {
     /// An empty scene on an output of [`LOGICAL_SIZE`] at `scale`.
     fn new(scale: f64) -> Scene {
@@ -129,10 +135,15 @@ impl Scene {
         window
     }
 
-    /// Opens a window drawn in `channels` into a buffer of `buffer_scale`: its size × that
-    /// scale, which the renderer resamples to the output's scale.
-    fn open_scaled(&mut self, channels: Channels, buffer_scale: i32) -> usize {
-        let (window, (width, height)) = self.open(|_, _| {});
+    /// Opens a window, `prepare`d before its initial commit, drawn in `channels` into a buffer of
+    /// `buffer_scale`: its size × that scale, which the renderer resamples to the output's scale.
+    fn open_scaled(
+        &mut self,
+        channels: Channels,
+        buffer_scale: i32,
+        prepare: impl FnOnce(&mut Client, usize),
+    ) -> usize {
+        let (window, (width, height)) = self.open(prepare);
         let size = (width * buffer_scale, height * buffer_scale);
         self.client
             .window(window)
@@ -212,7 +223,7 @@ fn held_mode(scale: f64) -> OutputMode {
 /// Two opaque windows side by side, each drawn pixel for pixel, with the gaps around them.
 pub fn opaque_columns(scale: f64) -> Scene {
     let mut scene = Scene::new(scale);
-    scene.open_sharp(WARM, |_, _| {});
+    scene.open_sharp(WARM, first_column);
     scene.open_sharp(COOL, |_, _| {});
     assert_eq!(scene.drawn(), [Some(LEFT_COLUMN), Some(RIGHT_COLUMN)]);
     scene
@@ -222,7 +233,7 @@ pub fn opaque_columns(scale: f64) -> Scene {
 /// of a fixed size floats, centred on the output.
 pub fn a_translucent_window_over_another() -> Scene {
     let mut scene = Scene::new(1.0);
-    scene.open_sharp(WARM, |_, _| {});
+    scene.open_sharp(WARM, first_column);
     let size = (120, 80);
     let (window, asked) = scene.open(|client, window| {
         client.set_min_size(window, size.0, size.1);
@@ -244,8 +255,8 @@ pub fn a_translucent_window_over_another() -> Scene {
 /// 1.5 times its size, and one of buffer scale 2, drawn at three quarters of its size.
 pub fn buffers_resampled_at_1_5() -> Scene {
     let mut scene = Scene::new(1.5);
-    scene.open_scaled(WARM, 1);
-    scene.open_scaled(COOL, 2);
+    scene.open_scaled(WARM, 1, first_column);
+    scene.open_scaled(COOL, 2, |_, _| {});
     assert_eq!(scene.drawn(), [Some(LEFT_COLUMN), Some(RIGHT_COLUMN)]);
     scene.mark(LEFT_COLUMN, Class::Filtered);
     scene.mark(RIGHT_COLUMN, Class::Filtered);
@@ -256,7 +267,7 @@ pub fn buffers_resampled_at_1_5() -> Scene {
 /// parent, which its window's rectangle cuts.
 pub fn subsurfaces_stacked_and_cut_to_their_window() -> Scene {
     let mut scene = Scene::new(1.0);
-    let window = scene.open_sharp(WARM, |_, _| {});
+    let window = scene.open_sharp(WARM, first_column);
     for (at, size, channels) in [((16, 24), (96, 100), COOL), ((72, 96), (88, 72), GRASS)] {
         // A desynchronised subsurface, its own commit applied at once; its place waits for its
         // parent's commit.
@@ -278,7 +289,7 @@ pub fn subsurfaces_stacked_and_cut_to_their_window() -> Scene {
 /// A popup over its window, at scale 1, past the window's edge, over the gap and the background.
 pub fn a_popup_over_its_window() -> Scene {
     let mut scene = Scene::new(1.0);
-    let window = scene.open_sharp(WARM, |_, _| {});
+    let window = scene.open_sharp(WARM, first_column);
     let size = (120, 40);
     let popup = scene.client.open_popup(
         &mut scene.compositor,
@@ -341,7 +352,7 @@ const SUBSURFACE_SIZE: (i32, i32) = (37, 29);
 /// one axis or both.
 pub fn subsurfaces_side_by_side(scale: f64) -> Scene {
     let mut scene = Scene::new(scale);
-    let window = scene.open_sharp(WARM, |_, _| {});
+    let window = scene.open_sharp(WARM, first_column);
     let buffer = scene.buffer_size(SUBSURFACE_SIZE);
     for (at, channels) in [((13, 11), COOL), ((50, 11), GRASS), ((13, 40), DUSK)] {
         // A desynchronised subsurface, its own commit applied at once; its place waits for its
@@ -389,7 +400,10 @@ const SHADOW: (i32, i32, i32, i32) = (13, 7, 11, 9);
 /// row 232 of margin.
 pub fn a_wayland_window_with_a_geometry_offset(scale: f64) -> Scene {
     let mut scene = Scene::new(scale);
-    let (window, asked) = scene.open(|client, window| client.get_viewport(window));
+    let (window, asked) = scene.open(|client, window| {
+        client.get_viewport(window);
+        first_column(client, window);
+    });
     assert_eq!(asked, (136, 148));
     let (left, top, right, bottom) = SHADOW;
     let surface = (left + asked.0 + right, top + asked.1 + bottom);
@@ -476,6 +490,8 @@ pub fn an_x11_window_with_a_geometry_offset(scale: f64) -> Captured {
     assert_eq!(client.scale(), X11_SCALE, "XWayland's scale is the largest");
     let spec = WindowSpec {
         frame_extents: Some(FRAME_EXTENTS),
+        // The first column's width: alone, it would fill the output.
+        max_width: Some(x11_rect(seat.output_rect(output)).width),
         ..WindowSpec::named(&story)
     };
     let (client, window) = step(&mut seat.compositor, client, move |client| {

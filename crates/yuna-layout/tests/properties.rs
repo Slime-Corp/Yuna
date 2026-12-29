@@ -800,6 +800,7 @@ fn open_options(op: &Op) -> Option<OpenOptions> {
         limits,
         committed,
         size,
+        window,
         ..
     } = *op
     else {
@@ -816,6 +817,8 @@ fn open_options(op: &Op) -> Option<OpenOptions> {
         min_size,
         max_size,
         committed,
+        // Every other window drew what it was told before it opened, right or outdated by then.
+        foretold: committed.filter(|_| window % 2 == 0),
     })
 }
 

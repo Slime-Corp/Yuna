@@ -28,6 +28,8 @@ pub(crate) struct Sizing {
     /// after its output's change of mode asked it another size or the compositor asked it a
     /// floating size, until it commits again.
     pub committed: Option<Size>,
+    /// The room it had when it committed that size.
+    pub drawn_for: DrawnFor,
     /// A rule or the compositor set its floating size: floating, it is asked that size and keeps
     /// it, rather than following what its client commits.
     pub floating_size_set: bool,
@@ -36,6 +38,21 @@ pub(crate) struct Sizing {
     /// commit, which ends the ask; it follows its client's commits all along. Tiled, or made
     /// fullscreen, it is asked no more: only a floating window holds one.
     pub floating_size_asked: Option<Size>,
+}
+
+/// The room a window had when it committed its size. In a scrolling column that has less, a size
+/// wider than the one asked answers no more: the window counts at the size it is asked until it
+/// commits again, or the column would be placed by a width it is about to leave.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum DrawnFor {
+    /// A column of its own width, a slot beside others, or none: floating.
+    #[default]
+    Itself,
+    /// The working area, with nothing beside it: in a column that filled its strip, or alone in
+    /// dwindle.
+    WorkingArea,
+    /// The output, fullscreen.
+    Output,
 }
 
 impl Sizing {

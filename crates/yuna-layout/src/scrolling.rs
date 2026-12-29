@@ -13,10 +13,16 @@
 //! size it is asked, as it does after its output's mode changed that size, until it commits
 //! again. When a column changes width, the focused column stays where it is on
 //! screen and the columns on its left move, as in niri.
+//!
+//! A column alone on its strip fills the working area, unless its user gave it another width since
+//! it is alone ([rules](../../../docs/rules/layouts.md)); its own width comes back with a second
+//! column. A window drawn for more room than its column has now, one that filled the strip or was
+//! fullscreen, counts at the size it is asked until it commits again ([`DrawnFor`]): placed by the
+//! width it is about to leave, it would push the others out of view.
 
 use crate::area::Area;
 use crate::ids::Ids;
-use crate::sizing::{Sizing, whole, whole_floor};
+use crate::sizing::{DrawnFor, Sizing, whole, whole_floor};
 use crate::workspace::Arranged;
 use crate::{ColumnId, Direction, Layer, WindowId};
 use yuna_types::{Rect, Size};
@@ -103,28 +109,41 @@ impl Column {
     }
 
     /// The width the column is given, in logical units, before its windows' limits: the
-    /// output's when fullscreen, the working area's when full width, else its own width.
-    fn given_width(&self, area: &Area) -> f64 {
+    /// output's when fullscreen, the working area's when full width or when it `fills` its strip,
+    /// alone there ([`Scrolling::lone_column_fills`]), else its own width.
+    fn given_width(&self, area: &Area, fills: bool) -> f64 {
         if self.fullscreen {
             area.output.w
-        } else if self.full_width {
-            (area.working.w - 2.0 * area.gap).max(1.0 / area.scale.get())
+        } else if self.full_width || fills {
+            filling_width(area)
         } else {
             self.width.resolve(area)
         }
     }
 
     /// Its windows' sizings, top to bottom, into `out`: each window's record is read once, and
-    /// the column's sizes are computed from these.
-    fn read_sizings(&self, area: &Area, out: &mut Vec<Sizing>) {
+    /// the column's sizes are computed from these. `fills` as in [`Column::given_width`]. A window
+    /// still as wide as it was drawn for more room ([`has_less_room`]) counts as if it had not
+    /// committed, so at the size it is asked.
+    fn read_sizings(&self, area: &Area, fills: bool, out: &mut Vec<Sizing>) {
         out.clear();
         out.extend(self.windows.iter().map(|&window| area.sizing(window)));
+        let outgrown = |sizing: &Sizing| has_less_room(sizing.drawn_for, fills);
+        if self.fullscreen || !out.iter().any(outgrown) {
+            return;
+        }
+        let asked = self.asked_width(area, fills, out);
+        for sizing in out {
+            if outgrown(sizing) && sizing.committed.is_some_and(|size| size.w > asked) {
+                sizing.committed = None;
+            }
+        }
     }
 
     /// The width its windows are asked: [`asked_width`] of its given width. `sizings` are its
     /// windows'. Not for a fullscreen column, whose window is asked the output's size.
-    fn asked_width(&self, area: &Area, sizings: &[Sizing]) -> f64 {
-        asked_width(self.given_width(area), sizings)
+    fn asked_width(&self, area: &Area, fills: bool, sizings: &[Sizing]) -> f64 {
+        asked_width(self.given_width(area, fills), sizings)
     }
 
     /// The height each of its windows is asked, top to bottom, into `out`, in whole logical units
@@ -180,11 +199,11 @@ impl Column {
     /// The column's width on the strip: the output's when fullscreen, else that of its widest
     /// window as drawn (niri: `src/layout/scrolling.rs:4888-4895`). `sizings` are its windows'.
     /// Columns are placed by it, and the view keeps the focused column whole by it.
-    fn width_on_strip(&self, area: &Area, sizings: &[Sizing]) -> f64 {
+    fn width_on_strip(&self, area: &Area, fills: bool, sizings: &[Sizing]) -> f64 {
         if self.fullscreen {
             return area.output.w;
         }
-        let asked = self.asked_width(area, sizings);
+        let asked = self.asked_width(area, fills, sizings);
         sizings
             .iter()
             .map(|sizing| area.drawn_width(sizing, asked))
@@ -193,14 +212,14 @@ impl Column {
 
     /// Checks the sizes its windows are asked: never below their minimums, and, when their
     /// minimums fit, within the working area's height to the half unit a rounding may add.
-    fn check_sizes(&self, area: &Area) -> Result<(), String> {
+    fn check_sizes(&self, area: &Area, fills: bool) -> Result<(), String> {
         let mut sizings = Vec::new();
-        self.read_sizings(area, &mut sizings);
+        self.read_sizings(area, fills, &mut sizings);
         let largest_min_width = sizings
             .iter()
             .map(|sizing| whole(sizing.min.w))
             .fold(1.0, f64::max);
-        if self.asked_width(area, &sizings) < largest_min_width {
+        if self.asked_width(area, fills, &sizings) < largest_min_width {
             return Err("a window is asked less than its minimum width".to_owned());
         }
         let mins: Vec<f64> = sizings.iter().map(|sizing| whole(sizing.min.h)).collect();
@@ -222,6 +241,21 @@ impl Column {
     }
 }
 
+/// Whether a column that is not fullscreen, and that `fills` its strip or not, has less room than a
+/// window of it was drawn for.
+fn has_less_room(drawn_for: DrawnFor, fills: bool) -> bool {
+    match drawn_for {
+        DrawnFor::Itself => false,
+        DrawnFor::WorkingArea => !fills,
+        DrawnFor::Output => true,
+    }
+}
+
+/// The width of a column that fills the working area, less the gaps, at least one physical pixel.
+fn filling_width(area: &Area) -> f64 {
+    (area.working.w - 2.0 * area.gap).max(1.0 / area.scale.get())
+}
+
 /// The width a column given `given` units asks its windows: within the largest of their minimum
 /// widths and the smallest of their maximum ones, a minimum winning over a smaller maximum (niri:
 /// `src/layout/scrolling.rs:4634-4665`); floored to whole logical units, so that proportional
@@ -240,15 +274,23 @@ fn asked_width(given: f64, sizings: &[Sizing]) -> f64 {
 }
 
 /// Where a window was on the strip, for [`Scrolling::restore_window`] to put it back: its column,
-/// that column's index on the strip, the window's index in the column, and the column's width and
-/// full width, kept for a column gone by then.
+/// that column's index on the strip, the window's index in the column, and the column's shape,
+/// kept for a column gone by then.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct StripPlace {
     pub column: ColumnId,
     pub column_index: usize,
     pub in_column: usize,
+    pub shape: ColumnShape,
+}
+
+/// What a column takes with it when its window leaves for another strip, or leaves and comes back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ColumnShape {
     pub width: ColumnWidth,
     pub full_width: bool,
+    /// Whether its user gave it its width while it was alone ([`Scrolling::keep_width_alone`]).
+    pub sized_alone: bool,
 }
 
 /// The columns of one workspace and the view onto them.
@@ -267,6 +309,10 @@ pub(crate) struct Scrolling {
     /// The view before the focused column went fullscreen, restored when it leaves fullscreen;
     /// kept relative to that column, as niri, so that columns closing on its left do not spoil it.
     view_before_fullscreen: Option<f64>,
+    /// Whether the user gave the strip's one column its width while it was alone: it then keeps
+    /// it rather than fill the working area. False with no column or several, so that a column
+    /// alone again fills again: [`Scrolling::insert_column`] and the last column's removal clear it.
+    sized_alone: bool,
 }
 
 /// Where focus and view were before a window opened.
@@ -308,6 +354,42 @@ impl Scrolling {
     /// The camera: the strip position shown at the working area's left edge.
     pub fn view_x(&self) -> f64 {
         self.view_x
+    }
+
+    /// Whether the strip's columns fill the working area: a column alone does, unless its user
+    /// gave it a width since. niri keeps its width there, where half of the screen is then empty.
+    fn lone_column_fills(&self) -> bool {
+        self.columns.len() == 1 && !self.sized_alone
+    }
+
+    /// The room `window` has here; none if it is not here.
+    pub fn room_of(&self, window: WindowId) -> Option<DrawnFor> {
+        let (ci, _) = self.locate(window)?;
+        Some(if self.columns[ci].fullscreen {
+            DrawnFor::Output
+        } else if self.lone_column_fills() {
+            DrawnFor::WorkingArea
+        } else {
+            DrawnFor::Itself
+        })
+    }
+
+    /// Whether `window` is in a column here with less room than it was drawn for.
+    pub fn has_less_room(&self, window: WindowId, drawn_for: DrawnFor) -> bool {
+        self.locate(window).is_some_and(|(ci, _)| {
+            !self.columns[ci].fullscreen && has_less_room(drawn_for, self.lone_column_fills())
+        })
+    }
+
+    /// Keeps the column alone on the strip, if one is, at its own width: its user gave it.
+    pub fn keep_width_alone(&mut self) {
+        self.sized_alone = self.columns.len() == 1;
+    }
+
+    /// Puts `column` on the strip at `index`: the one that was alone there is so no more.
+    fn insert_column(&mut self, index: usize, column: Column) {
+        self.sized_alone = false;
+        self.columns.insert(index, column);
     }
 
     /// The ids of its columns, left to right.
@@ -375,12 +457,13 @@ impl Scrolling {
 
     /// The strip position of the left edge of column `index`.
     fn column_x(&self, index: usize, area: &Area) -> f64 {
+        let fills = self.lone_column_fills();
         let mut sizings = Vec::new();
         self.columns[..index]
             .iter()
             .map(|column| {
-                column.read_sizings(area, &mut sizings);
-                column.width_on_strip(area, &sizings) + area.gap
+                column.read_sizings(area, fills, &mut sizings);
+                column.width_on_strip(area, fills, &sizings) + area.gap
             })
             .sum()
     }
@@ -401,9 +484,10 @@ impl Scrolling {
     /// The width on the strip of column `index`.
     fn strip_width(&self, index: usize, area: &Area) -> f64 {
         let column = &self.columns[index];
+        let fills = self.lone_column_fills();
         let mut sizings = Vec::new();
-        column.read_sizings(area, &mut sizings);
-        column.width_on_strip(area, &sizings)
+        column.read_sizings(area, fills, &mut sizings);
+        column.width_on_strip(area, fills, &sizings)
     }
 
     /// Focus moved on by the user: a window that opens and closes no longer brings focus back.
@@ -424,14 +508,14 @@ impl Scrolling {
     ) {
         let column = Column::new(ids.new_column(), window, width);
         if self.columns.is_empty() {
-            self.columns.push(column);
+            self.insert_column(0, column);
             self.focused = 0;
             self.before_open = None;
             self.fit_view(area);
             return;
         }
         let index = self.focused + 1;
-        self.columns.insert(index, column);
+        self.insert_column(index, column);
         if self.columns[self.focused].fullscreen {
             return;
         }
@@ -444,16 +528,21 @@ impl Scrolling {
         self.fit_view(area);
     }
 
-    /// The size a window opening on a strip is asked, `sizing` being its own: [`Scrolling::add_window`]
-    /// gives it a new column of `width`, alone in it, and [`Scrolling::arrange`] asks it that
-    /// column's width and the working area's height, within its limits. Its cost does not depend
-    /// on the strip's windows.
-    pub fn opening_size(width: ColumnWidth, sizing: Sizing, area: &Area) -> Size {
+    /// The size a window opening on this strip is asked, `sizing` being its own:
+    /// [`Scrolling::add_window`] gives it a new column of `width`, alone in it, which fills a
+    /// strip that was empty, and [`Scrolling::arrange`] asks it that column's width and the
+    /// working area's height, within its limits. Its cost does not depend on the strip's windows.
+    pub fn opening_size(&self, width: ColumnWidth, sizing: Sizing, area: &Area) -> Size {
+        let given = if self.columns.is_empty() {
+            filling_width(area)
+        } else {
+            width.resolve(area)
+        };
         let sizings = [sizing];
         let mut heights = Vec::with_capacity(sizings.len());
         Column::asked_heights(area, &sizings, &mut heights);
         Size {
-            w: asked_width(width.resolve(area), &sizings),
+            w: asked_width(given, &sizings),
             // One window, one height.
             h: heights[0],
         }
@@ -483,6 +572,8 @@ impl Scrolling {
         let removed_width = area.map(|a| self.strip_width(ci, a) + a.gap);
         let was_fullscreen_focus = ci == self.focused && self.columns[ci].fullscreen;
         self.columns.remove(ci);
+        // Several columns, or none now: no width given alone counts.
+        self.sized_alone = false;
         if let Some(before) = reopen {
             // The window that just opened closes again: focus and view go back as they were.
             self.before_open = None;
@@ -519,15 +610,24 @@ impl Scrolling {
             column: column.id,
             column_index: ci,
             in_column: wi,
+            shape: self.shape(ci),
+        })
+    }
+
+    /// The shape of column `index`.
+    fn shape(&self, index: usize) -> ColumnShape {
+        let column = &self.columns[index];
+        ColumnShape {
             width: column.width,
             full_width: column.full_width,
-        })
+            sized_alone: self.sized_alone,
+        }
     }
 
     /// Puts `window` back at `place`, where [`Scrolling::place_of`] read it before it left, and
     /// focuses it: into its column, at its index there clamped to the column's windows, if that
-    /// column is still here and not fullscreen; else in a new column of its width and full width,
-    /// its id from `ids`, at its column's index clamped to the columns now. The columns already
+    /// column is still here and not fullscreen; else in a new column of its shape, its id from
+    /// `ids`, at its column's index clamped to the columns now. The columns already
     /// there stay where they are on screen; then the view comes to the window.
     pub fn restore_window(
         &mut self,
@@ -556,11 +656,13 @@ impl Scrolling {
             }
             None => {
                 let ci = place.column_index.min(self.columns.len());
-                let mut column = Column::new(ids.new_column(), window, place.width);
-                column.full_width = place.full_width;
+                let mut column = Column::new(ids.new_column(), window, place.shape.width);
+                column.full_width = place.shape.full_width;
                 let was_empty = self.columns.is_empty();
-                self.columns.insert(ci, column);
-                if !was_empty && ci <= self.focused {
+                self.insert_column(ci, column);
+                if was_empty {
+                    self.sized_alone = place.shape.sized_alone;
+                } else if ci <= self.focused {
                     self.focused += 1;
                 }
                 (ci, 0)
@@ -673,7 +775,7 @@ impl Scrolling {
             }
             let new_column = column.split_off(ids.new_column(), window);
             let index = if left { ci } else { ci + 1 };
-            self.columns.insert(index, new_column);
+            self.insert_column(index, new_column);
             self.focused = index;
         } else {
             let target = if left {
@@ -704,14 +806,18 @@ impl Scrolling {
         let Some((ci, _)) = self.locate(window) else {
             return false;
         };
+        // Leaving full width shows the column's own width, alone too.
+        if self.columns[ci].full_width && !on {
+            self.keep_width_alone();
+        }
         self.change_width_keeping_focus(ci, area, |column| column.full_width = on);
         true
     }
 
-    /// The width of `window`'s column and whether it is full width.
-    pub fn column_width(&self, window: WindowId) -> Option<(ColumnWidth, bool)> {
+    /// The shape of `window`'s column.
+    pub fn column_shape(&self, window: WindowId) -> Option<ColumnShape> {
         let (ci, _) = self.locate(window)?;
-        Some((self.columns[ci].width, self.columns[ci].full_width))
+        Some(self.shape(ci))
     }
 
     /// Whether `window`'s column is full width.
@@ -763,7 +869,7 @@ impl Scrolling {
                     self.focused += 1;
                 }
                 ci += 1;
-                self.columns.insert(ci, new_column);
+                self.insert_column(ci, new_column);
             }
             if ci == self.focused
                 && let Some(area) = area
@@ -812,10 +918,12 @@ impl Scrolling {
             return true;
         }
         let column = &self.columns[ci];
-        let current = column.given_width(area);
-        let next = match (column.preset, forward) {
-            (Some(i), true) if !column.full_width => (i + 1) % presets.len(),
-            (Some(i), false) if !column.full_width => (i + presets.len() - 1) % presets.len(),
+        let fills = self.lone_column_fills();
+        let current = column.given_width(area, fills);
+        let at_its_preset = column.preset.filter(|_| !column.full_width && !fills);
+        let next = match (at_its_preset, forward) {
+            (Some(i), true) => (i + 1) % presets.len(),
+            (Some(i), false) => (i + presets.len() - 1) % presets.len(),
             (_, true) => presets
                 .iter()
                 .position(|p| p.resolve(area) > current + 0.5)
@@ -825,6 +933,7 @@ impl Scrolling {
                 .rposition(|p| p.resolve(area) < current - 0.5)
                 .unwrap_or(presets.len() - 1),
         };
+        self.keep_width_alone();
         self.change_width_keeping_focus(ci, Some(area), |column| {
             column.width = presets[next];
             column.preset = Some(next);
@@ -835,12 +944,22 @@ impl Scrolling {
 
     /// Widens `window`'s column by `delta`, a share of the working area (negative narrows), within
     /// [`ColumnWidth::MIN_PROPORTION`] and 1; returns whether the window is here. Leaves full
-    /// width.
+    /// width, but widening a column that fills its strip, alone, full width or not, changes nothing:
+    /// it is as wide as it goes.
     pub fn change_width(&mut self, window: WindowId, delta: f64, area: &Area) -> bool {
         let Some((ci, _)) = self.locate(window) else {
             return false;
         };
-        let share = self.columns[ci].width.as_proportion(area) + delta;
+        let shown = if self.lone_column_fills() {
+            if delta >= 0.0 {
+                return true;
+            }
+            1.0
+        } else {
+            self.columns[ci].width.as_proportion(area)
+        };
+        let share = shown + delta;
+        self.keep_width_alone();
         self.change_width_keeping_focus(ci, Some(area), |column| {
             column.width = ColumnWidth::Proportion(share.clamp(ColumnWidth::MIN_PROPORTION, 1.0));
             column.preset = None;
@@ -927,11 +1046,12 @@ impl Scrolling {
     /// centred on its output-sized tile. Columns scrolled out of view are included, outside the
     /// output. A column whose minimum heights do not fit overflows the working area downwards.
     pub fn arrange(&self, area: &Area, out: &mut Vec<Arranged>) {
+        let fills = self.lone_column_fills();
         let mut x = area.working.x - self.view_x;
         // Reused from column to column, so that arranging allocates nothing per column.
         let (mut sizings, mut heights) = (Vec::new(), Vec::new());
         for column in &self.columns {
-            column.read_sizings(area, &mut sizings);
+            column.read_sizings(area, fills, &mut sizings);
             let width_on_strip = if column.fullscreen {
                 let window = column.windows[0];
                 let tile = Rect::new(x, area.output.y, area.output.w, area.output.h);
@@ -946,7 +1066,7 @@ impl Scrolling {
                 });
                 area.output.w
             } else {
-                let width = column.asked_width(area, &sizings);
+                let width = column.asked_width(area, fills, &sizings);
                 Column::asked_heights(area, &sizings, &mut heights);
                 let mut y = area.working.y + area.gap;
                 // The widest window as drawn: `Column::width_on_strip`, from the sizes at hand.
@@ -1022,6 +1142,9 @@ impl Scrolling {
                 return Err(format!("column {i} has proportion {share}"));
             }
         }
+        if self.sized_alone && self.columns.len() != 1 {
+            return Err("a width given to a column alone is kept, but none is alone".to_owned());
+        }
         if self.view_before_fullscreen.is_some() && !self.focused_is_fullscreen() {
             return Err(
                 "a view is kept for leaving fullscreen, but the focused column is not".into(),
@@ -1035,7 +1158,7 @@ impl Scrolling {
             for (i, column) in self.columns.iter().enumerate() {
                 if !column.fullscreen {
                     column
-                        .check_sizes(area)
+                        .check_sizes(area, self.lone_column_fills())
                         .map_err(|e| format!("column {i}: {e}"))?;
                 }
             }

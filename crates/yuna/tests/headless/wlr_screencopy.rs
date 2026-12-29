@@ -137,7 +137,7 @@ fn a_copy_with_damage_waits_for_new_content_and_costs_nothing_at_rest() {
     capture.roundtrip(&mut compositor);
     let events = capture.events(second).clone();
     assert!(events.ready(), "{events:?}");
-    assert_eq!(events.damage, [(16, 16, 296, 328)], "the window alone");
+    assert_eq!(events.damage, [(16, 16, 608, 328)], "the window alone");
     assert_eq!(capture.pixel(second, 100, 100), [255, 0, 0, 255]);
 }
 

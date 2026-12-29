@@ -24,8 +24,8 @@ mod x11_surface;
 
 pub(crate) use vulkan::Target;
 pub(crate) use x11_surface::{
-    X11Shown, x11_menu_origin, x11_menu_rect, x11_menu_shown, x11_offset_on, x11_surface_corner,
-    x11_surface_origin, x11_surface_size, x11_view, x11_window_shown,
+    X11Shown, x11_buffer_size, x11_menu_origin, x11_menu_rect, x11_menu_shown, x11_offset_on,
+    x11_surface_corner, x11_surface_origin, x11_surface_size, x11_view, x11_window_shown,
 };
 
 /// The device the renderer draws on.

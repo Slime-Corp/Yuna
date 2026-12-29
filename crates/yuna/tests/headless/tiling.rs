@@ -1,12 +1,14 @@
 //! How windows open when nothing says otherwise, as programs meet Yuna: in dwindle, and floating on
-//! a seat created so ([rules](../../../../docs/rules/layouts.md)).
+//! a seat created so; and in scrolling columns, two that start together
+//! ([rules](../../../../docs/rules/layouts.md)).
 
 use serde_json::{Value, json};
 use yuna::{AGENT_SEAT, ClockMode, Compositor, Config, ServedSeat};
+use yuna_types::PixelRect;
 
 use crate::client::Client;
 use crate::mcp::Mcp;
-use crate::{BLUE, RED, run_armed_deadlines};
+use crate::{BLUE, OUTPUT, RED, TILE, WHOLE, assert_rests, manual_compositor, run_armed_deadlines};
 
 /// A server on an agent's seat, its tiling the one Yuna comes with.
 fn server() -> Mcp {
@@ -112,4 +114,76 @@ fn a_seat_created_floating_opens_windows_at_their_own_size() {
     create(&mut mcp, &json!({"floating": false}));
     let mut client = Client::connect_to(mcp.server.compositor(), AGENT_SEAT);
     assert_eq!(open(&mut mcp, &mut client), (1888, 1048));
+}
+
+/// Two windows started together in scrolling columns are each told to fill the output, empty when
+/// they ask. Drawn so, each stands from its first frame where its own width puts it, the first one
+/// covering neither the gap nor the second; a client that draws again at its old size before it
+/// answers moves nothing; and both answers leave them there.
+#[test]
+fn two_windows_started_together_in_columns_both_show_from_their_first_frame() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let windows = [(); 2].map(|()| client.open_window(&mut compositor));
+    let colours = [RED, BLUE];
+    for window in windows {
+        let told = client
+            .window(window)
+            .configures
+            .last()
+            .expect("a configure");
+        assert_eq!((told.width, told.height), WHOLE);
+    }
+    let draw =
+        |client: &mut Client, compositor: &mut Compositor, index: usize, size: (i32, i32)| {
+            client.attach(windows[index], size.0, size.1, colours[index]);
+            client.commit(windows[index]);
+            client.roundtrip(compositor);
+        };
+    // At scale 1.5: columns from 24 to 1908 and from 1932 to 3816 physical pixels.
+    let assert_side_by_side = |compositor: &mut Compositor, when: &str| {
+        let mut pixel = |x| {
+            compositor
+                .read_pixels(OUTPUT, PixelRect::pixel(x, 1000))
+                .expect("the pixel reads")
+        };
+        let background = pixel(10);
+        assert_ne!(background, [255, 0, 0, 255], "{when}");
+        for x in [24, 1907] {
+            assert_eq!(pixel(x), [255, 0, 0, 255], "the first at {x}, {when}");
+        }
+        for x in [1908, 1931, 3816] {
+            assert_eq!(pixel(x), background, "the gap at {x}, {when}");
+        }
+        for x in [1932, 3815] {
+            assert_eq!(pixel(x), [0, 0, 255, 255], "the second at {x}, {when}");
+        }
+    };
+    for (index, window) in windows.into_iter().enumerate() {
+        client.ack(window);
+        draw(&mut client, &mut compositor, index, WHOLE);
+    }
+    run_armed_deadlines(&mut compositor);
+    client.roundtrip(&mut compositor);
+    assert_side_by_side(&mut compositor, "before either answered");
+
+    draw(&mut client, &mut compositor, 1, WHOLE);
+    run_armed_deadlines(&mut compositor);
+    client.roundtrip(&mut compositor);
+    assert_side_by_side(&mut compositor, "after a frame at the old size");
+
+    for (index, window) in windows.into_iter().enumerate() {
+        let told = client
+            .window(window)
+            .configures
+            .last()
+            .expect("a configure");
+        assert_eq!((told.width, told.height), TILE);
+        client.ack(window);
+        draw(&mut client, &mut compositor, index, TILE);
+        run_armed_deadlines(&mut compositor);
+        client.roundtrip(&mut compositor);
+        assert_side_by_side(&mut compositor, "after an answer");
+    }
+    assert_rests(&mut compositor);
 }

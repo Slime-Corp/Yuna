@@ -11,8 +11,9 @@
 //! [`Layout::size_on_open`](yuna_layout::Layout::size_on_open) foretells; its first buffer opens
 //! it in the layout, with its parent, its limits and its window geometry; each later commit
 //! passes on its limits and geometry when they change, and its geometry, changed or not, when it
-//! answers the configure of a size its output's change of mode, or the command
-//! `SetFloatingSize`, asked ([`Layout::awaits_commit`](yuna_layout::Layout::awaits_commit)); a
+//! answers the configure of a size its output's change of mode, the command `SetFloatingSize`, or
+//! a column opened beside one it filled its output in, asked
+//! ([`Layout::awaits_commit`](yuna_layout::Layout::awaits_commit)); a
 //! commit without a buffer, or the destruction of its toplevel or of its surface, closes it. Its
 //! configures follow the layout's arrangement, at refresh boundaries (`frames.rs`). Fullscreen
 //! and maximise requests always get a configure, as xdg-shell asks, even when the layout refuses
@@ -113,9 +114,8 @@ pub(crate) struct Toplevel {
     pub urgent: bool,
     /// The token of an activation asked before it was mapped: judged when it is.
     pub waiting_activation: Option<TokenOrigin>,
-    /// The first configure sent with a size while the layout awaits its commit, after its
-    /// output's change of mode asked it another size, or the command `SetFloatingSize` asked it
-    /// one ([`State::set_floating_size`]): the commit that acknowledges it, or a later one,
+    /// The first configure sent with a size while the layout awaits its commit
+    /// ([`Layout::awaits_commit`](yuna_layout::Layout::awaits_commit) says when): the commit that acknowledges it, or a later one,
     /// reaches the layout whatever its size, so that a client that keeps its size is placed by
     /// it again. An `xdg_toplevel`'s alone: an X11 window's record keeps its own.
     pub size_asked: Option<Serial>,
@@ -333,6 +333,16 @@ fn acked_serial(surface: &ToplevelSurface) -> Option<Serial> {
     surface.with_cached_state(|state| state.last_acked.as_ref().map(|configure| configure.serial))
 }
 
+/// The size of the configure that `surface`'s client had acknowledged when it made its current
+/// commit; none before its first acknowledgement, and for a configure that let it choose.
+fn acked_size(surface: &ToplevelSurface) -> Option<Size> {
+    let size = surface.with_cached_state(|state| state.last_acked.as_ref()?.state.size)?;
+    Some(Size {
+        w: f64::from(size.w),
+        h: f64::from(size.h),
+    })
+}
+
 /// Ends the client that gave a surface a second role object of a kind it has a live one of
 /// already, an `xdg_toplevel` or an `xdg_popup`, with xdg-shell's `already_constructed` on the
 /// new object's `xdg_surface`. Smithay refuses a surface another role, but gives it the one it
@@ -542,6 +552,11 @@ impl State {
                 let geometry = window_geometry(root);
                 let mut options = self.open_options(root);
                 options.committed = committed_size(geometry);
+                options.foretold = self
+                    .toplevels
+                    .get(&root.id())
+                    .and_then(Toplevel::xdg)
+                    .and_then(acked_size);
                 (options, geometry)
             }
         };
@@ -651,8 +666,8 @@ impl State {
     }
 
     /// A commit of a mapped toplevel: its limits and window geometry go to the layout when they
-    /// changed, and its geometry, changed or not, when the commit answers the size its output's
-    /// change of mode, or the command `SetFloatingSize`, asked ([`Toplevel::size_asked`]).
+    /// changed, and its geometry, changed or not, when the commit answers a size that the layout
+    /// awaits ([`Toplevel::size_asked`]).
     fn update_window(&mut self, root: &WlSurface) {
         let geometry = window_geometry(root);
         let limits = size_limits(root);

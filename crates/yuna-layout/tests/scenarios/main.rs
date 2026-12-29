@@ -12,6 +12,7 @@ mod floating;
 mod fullscreen;
 mod harness;
 mod ids;
+mod lone_column;
 mod minimising;
 mod output_moves;
 mod outputs;

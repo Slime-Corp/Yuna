@@ -1665,7 +1665,8 @@ of a square, which fill the drawings Yuna keeps), `motion` (workspaces switched 
 moved on springs), `scaled` (a square at 4K and scale 1.5), `many` (a square among 30 windows),
 `input` (8 pointer motions) and `captured` (`partial`'s square, a client given a copy of each frame, whole, in
 `wl_shm`: on the manual clock, so that the loop makes it, with new memory each time, and not the captures' task). Their
-windows tile in scrolling columns, which the script asks of both builds, whatever their default. Popups
+windows tile in scrolling columns, which the script asks of both builds, whatever their default, and ask for half of the
+output at most. Popups
 and X11 are not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
 `crates/yuna-motion/examples/motion_operations.rs` and `crates/yuna-scene/examples/latch.rs`,
 print a digest of the work they did; two builds whose digests differ are not compared. The

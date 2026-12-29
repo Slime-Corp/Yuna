@@ -222,6 +222,12 @@ pub(crate) fn x11_surface_size(surface: &WlSurface, x11_scale: f64) -> Option<Si
     })
 }
 
+/// The size of the buffer that an X11 window's surface holds: the window's own, in X11 pixels,
+/// where a viewport shows it larger, in an emulated mode. None when it has no buffer.
+pub(crate) fn x11_buffer_size(surface: &WlSurface) -> Option<Size<i32, Buffer>> {
+    with_states(surface, buffer_size)
+}
+
 /// The size of the buffer a surface holds, in texels.
 fn buffer_size(states: &SurfaceData) -> Option<Size<i32, Buffer>> {
     let buffer = states

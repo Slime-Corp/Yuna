@@ -104,6 +104,8 @@ fn a_window_drawn_at_its_physical_size_sits_exactly_on_its_pixels() {
     let w = client.create_window();
     client.get_fractional_scale(w);
     client.get_viewport(w);
+    // Half of the output, so that the background shows on every side.
+    client.set_max_size(w, TILE.0, 0);
     client.commit(w);
     client.roundtrip(&mut compositor);
     let asked = client.window(w).configures[0].clone();
@@ -575,7 +577,7 @@ fn a_viewports_nonsense_ends_its_client_alone() {
 
 /// On the default output, at scale 1.5, a window and its popup are told 180. The output's scale
 /// changes to 2, its pixels kept: both are told 240 at once, before the configure that gives the
-/// window its place in the output's 1920 × 1080 units, half its width less the gaps, 936 × 1048
+/// window its place in the output's 1920 × 1080 units, all of them less the gaps, 1888 × 1048
 /// at (16, 16); their buffer scale, 2 both times, is not sent again, and `wl_output` says 2.
 /// The client draws at the new scale, and its window sits there.
 #[test]
@@ -627,12 +629,12 @@ fn a_new_scale_is_told_before_the_configure_that_places_the_window_again() {
         .last()
         .expect("a configure")
         .clone();
-    assert_eq!((placed.width, placed.height), (936, 1048));
+    assert_eq!((placed.width, placed.height), (1888, 1048));
     assert_eq!(placed.preferred_scales_before, 2);
     client.ack(w);
     client.get_viewport(w);
-    client.attach(w, 936 * 2, 1048 * 2, RED);
-    client.set_viewport_destination(w, 936, 1048);
+    client.attach(w, 1888 * 2, 1048 * 2, RED);
+    client.set_viewport_destination(w, 1888, 1048);
     client.commit(w);
     client.roundtrip(&mut compositor);
     crate::run_armed_deadlines(&mut compositor);
@@ -643,6 +645,6 @@ fn a_new_scale_is_told_before_the_configure_that_places_the_window_again() {
         .rect;
     assert_eq!(
         (rect.x, rect.y, rect.w, rect.h),
-        (16.0, 16.0, 936.0, 1048.0)
+        (16.0, 16.0, 1888.0, 1048.0)
     );
 }
