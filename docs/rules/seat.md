@@ -31,8 +31,9 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 
 ## Popups
 
-- **A popup's grab answers the user**: its serial is the keyboard's `enter` on its window, a press that its client was sent,
-  on the window that has the keyboard, or the last button pressed. A menu may name again what the one open named, as programs do.
+- **A popup's grab answers the user**: it names the last button pressed, if that was on its window or a menu of it; or, on the
+  window that has the keyboard, the keyboard's `enter` or the last key pressed. A menu may name again what the one open named, as
+  programs do. Refused: any press remembered, by which an old click on one window opens a menu on another.
 - **The keyboard is on the topmost popup, the pointer on their client's surfaces alone.** A press elsewhere dismisses them all,
   then goes to what is there and holds the pointer as any press. A drag out of a menu leaves it open.
 - **A popup on one that does not grab is its client's error**, as xdg-shell has it.
@@ -67,7 +68,7 @@ what, not each message. A difference outside these lists fails. Each has its tes
 
 In Yuna itself, named by `SeatDifference`, whose documentation says why: `LooksAtTheRelease`, `ReleaseWithoutItsPress`,
 `ButtonOfTwoDevices`, `DragFromAMenu`, `DragEndsWithItsSurface`, `PopupOverOneWithoutGrab`, `PressThatClosesMenus`,
-`KeyNotSent`, `MenuOfItsMenusSerial`, and [the keyboards'](keyboards.md#beside-smithays-keyboard). A headless story shows each.
+`KeyNotSent`, `MenuOfItsMenusSerial`, `MenuUnderAHeldButton`, and [the keyboards'](keyboards.md#beside-smithays-keyboard). A headless story shows each.
 
 After a change of the rules, run some 100,000 sequences (`PROPTEST_CASES`) and the fuzz target `input` for a few minutes: a
 few hundred sequences have let faults pass.

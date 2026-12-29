@@ -36,6 +36,10 @@ pub trait Space {
     /// that a held button keeps the pointer on is told places from. None when the core cannot tell,
     /// and the last known corner stands.
     fn origin(&mut self, surface: SurfaceId) -> Option<Point>;
+
+    /// The window that `surface` is part of, by its subsurfaces and its popups: its main surface.
+    /// Asked at each press, since a menu that a click closes may open another.
+    fn window(&mut self, surface: SurfaceId) -> Option<SurfaceId>;
 }
 
 /// The surface that the pointer is on.
@@ -216,6 +220,9 @@ impl Seat {
         let press = self.on.map(|on| (stamp.serial, on));
         let told = self.on.map(|on| on.client);
         self.tell_button(device, button, true, stamp, out);
+        let window = self.on.and_then(|on| space.window(on.surface));
+        let window = window.map(|window| (stamp.serial, window));
+        self.last_button_press = window;
         self.buttons.push(HeldButton {
             button,
             holders: vec![device],

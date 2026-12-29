@@ -27,6 +27,7 @@ use yuna_seat::{
 use yuna_types::{ClientId, Point, SeatId, SurfaceId};
 
 use crate::frame_record::InputDevice;
+use crate::input::window_of_surface;
 use crate::popups::is_tracked;
 use crate::seats::SeatData;
 use crate::selection::DragSource;
@@ -60,6 +61,10 @@ pub enum SeatDifference {
     KeyNotSent,
     /// A menu opened on another may name what that one named.
     MenuOfItsMenusSerial,
+    /// A menu that opens while a button is held takes the pointer at once. Where nothing of its
+    /// program is, the button's release goes to nobody, and another press closes the menu:
+    /// Smithay's takes the pointer at the next motion, and the program has both.
+    MenuUnderAHeldButton,
     /// Each keymap has its keys: Smithay's keyboard keeps those of a keymap on the next.
     KeysOfAKeymap,
     /// Each keymap has its modifiers and its group, which wait for it: Smithay's start anew.
@@ -132,8 +137,11 @@ pub(crate) struct SeatCheck {
     own: KeymapFileId,
     /// The devices that brought theirs.
     brought: Vec<(Device, KeymapFileId)>,
-    /// Why the modifiers may differ, until they no longer do.
-    modifiers_apart: Option<SeatDifference>,
+    /// Why the modifiers may differ, and where, until they no longer do. Nowhere said: where they do
+    /// at the first step on the keymap that both have.
+    modifiers_apart: Option<(SeatDifference, Option<Modifiers>)>,
+    /// What each virtual keyboard asked last.
+    modifiers_asked: Vec<(Device, Modifiers)>,
     /// Where the pointer was last sent, for as long as an X11 program's drag follows it.
     given: Option<Target>,
     /// The source of the drag in the hand.
@@ -149,12 +157,17 @@ pub(crate) struct SeatCheck {
     /// The serials of the keyboard's last `enter`s for the clients, and for `yuna-seat`: a menu may
     /// name one.
     enters: VecDeque<(u32, u32)>,
-    /// The popup that asks for a grab, and `yuna-seat`'s answer.
-    asked: Option<(WlSurface, Result<(), PopupRefusal>)>,
+    /// The popup that asks for a grab, `yuna-seat`'s answer, and whether it names what the last one
+    /// given named.
+    asked: Option<(WlSurface, Result<(), PopupRefusal>, bool)>,
+    /// What the last popup given a grab named.
+    popup_serial: Option<u32>,
     /// Whether popups grabbed the seat as it asked.
     had_popups: bool,
     /// The devices that hold the buttons.
     holders: Vec<(u32, Device)>,
+    /// The keys that each device holds, by what it was seen to do.
+    keys_pressed: Vec<(Device, u32)>,
     /// The buttons held whose press Smithay's seat sent, on which surface and to which client, until
     /// a drag takes them or the surface goes.
     pressed_on: Vec<(u32, SurfaceId, ClientId)>,
@@ -273,6 +286,11 @@ impl Space for Under<'_> {
     fn origin(&mut self, _surface: SurfaceId) -> Option<Point> {
         None
     }
+
+    fn window(&mut self, surface: SurfaceId) -> Option<SurfaceId> {
+        let window = window_of_surface(self.names.known(surface)?)?;
+        self.names.living(Some(window))
+    }
 }
 
 impl SeatCheck {
@@ -291,6 +309,7 @@ impl SeatCheck {
             own: data.own_keymap.id(),
             brought: Vec::new(),
             modifiers_apart: None,
+            modifiers_asked: Vec::new(),
             given: None,
             source: None,
             drag_over: None,
@@ -299,8 +318,10 @@ impl SeatCheck {
             entered: 0,
             enters: VecDeque::new(),
             asked: None,
+            popup_serial: None,
             had_popups: false,
             holders: Vec::new(),
+            keys_pressed: Vec::new(),
             pressed_on: Vec::new(),
             waits_for_a_look: false,
             pointer_apart: false,
@@ -405,15 +426,17 @@ impl SeatCheck {
                 let answer = self.on(state, data, |input, space, out| {
                     input.seat_mut().grab_for_popup(request, stamp, space, out)
                 });
+                let names_the_last = self.popup_serial == Some(serial);
                 if answer.is_ok() {
                     self.popups_root = Some(root.clone());
+                    self.popup_serial = Some(serial);
                 }
-                self.asked = Some((popup.clone(), answer));
+                self.asked = Some((popup.clone(), answer, names_the_last));
                 self.waits_for_a_look = true;
                 return differences;
             }
             Did::PopupAnswered => {
-                let Some((popup, answer)) = self.asked.take() else {
+                let Some((popup, answer, names_the_last)) = self.asked.take() else {
                     return differences;
                 };
                 let given = smithays_topmost(data) == Some(popup);
@@ -421,7 +444,7 @@ impl SeatCheck {
                     self.listed.insert(SeatDifference::PopupOverOneWithoutGrab);
                     self.popups_apart = true;
                     self.pointer_apart = true;
-                } else if !given && answer.is_ok() && self.had_popups {
+                } else if !given && answer.is_ok() && self.had_popups && names_the_last {
                     self.listed.insert(SeatDifference::MenuOfItsMenusSerial);
                 } else if given != answer.is_ok() {
                     let difference = format!("a popup's grab: {given} for Smithay, {answer:?}");
@@ -453,6 +476,8 @@ impl SeatCheck {
             Did::Modifiers { source, asked } => {
                 let device = keyboard_device(state, source);
                 self.takes_keymap(device, data, stamp);
+                self.modifiers_asked.retain(|(known, _)| *known != device);
+                self.modifiers_asked.push((device, asked));
                 let done = self.handle(state, data, device, Act::Modifiers(asked), stamp);
                 differences.between("modifiers are taken", &Ok(()), &done);
                 // None at all do not take the seat from the keyboard that has it.
@@ -464,10 +489,30 @@ impl SeatCheck {
             Did::KeyboardGone { source } => {
                 let device = keyboard_device(state, source);
                 self.brought.retain(|(known, _)| *known != device);
-                self.modifiers_apart = Some(SeatDifference::ModifiersOfADeviceGone);
+                let known = self.modifiers_asked.iter().position(|it| it.0 == device);
+                if let Some(index) = known {
+                    let (_, asked) = self.modifiers_asked.remove(index);
+                    // Whatever group it asked, it chose one.
+                    let asked = Modifiers { group: 1, ..asked };
+                    let before = match self.modifiers_apart.take() {
+                        Some((_, before)) => before,
+                        None => Some(Modifiers::default()),
+                    };
+                    let apart = before.map(|before| both(before, asked));
+                    let difference = SeatDifference::ModifiersOfADeviceGone;
+                    self.modifiers_apart = Some((difference, apart));
+                }
+                let before = self.input.seat().modifiers().depressed;
                 self.on(state, data, |input, space, out| {
                     input.device_gone(device, || stamp, space, out);
                 });
+                self.keys_pressed.retain(|(holder, _)| *holder != device);
+                // What a key held does comes back, once who undid it is gone.
+                if !self.keys_pressed.is_empty()
+                    && let Some((_, Some(apart))) = &mut self.modifiers_apart
+                {
+                    apart.depressed |= self.input.seat().modifiers().depressed & !before;
+                }
             }
         }
         self.compare(data, did, &mut differences);
@@ -524,10 +569,17 @@ impl SeatCheck {
         differences: &mut Differences,
     ) {
         let mut device = pointer_device(state);
+        let waits_for_a_look = self.waits_for_a_look;
         let had_popups = !self.input.seat().popups().is_empty();
+        let mut menu_took_the_pointer = false;
         if pressed {
             self.holders.push((button, device));
             let on = self.input.seat().pointer_on().map(|on| on.surface);
+            menu_took_the_pointer = waits_for_a_look
+                && had_popups
+                && on.is_none()
+                && self.input.seat().buttons().next().is_some()
+                && self.names.living(pointer_focus(data)).is_some();
             if self.waits_for_a_look
                 && !had_popups
                 && self.input.seat().buttons().next().is_none()
@@ -551,6 +603,12 @@ impl SeatCheck {
         }
         let was_apart = self.pointer_apart;
         let closes_menus = pressed && had_popups && self.input.seat().popups().is_empty();
+        if closes_menus && menu_took_the_pointer {
+            self.listed.insert(SeatDifference::MenuUnderAHeldButton);
+            self.pointer_apart = true;
+            self.popups_apart = true;
+            return;
+        }
         if closes_menus {
             self.listed.insert(SeatDifference::PressThatClosesMenus);
             self.pointer_apart = true;
@@ -572,6 +630,8 @@ impl SeatCheck {
         }
         if !pressed && sent.yuna.is_none() && sent.smithay != pressed_on {
             self.listed.insert(SeatDifference::ReleaseWithoutItsPress);
+        } else if !pressed && sent.yuna.is_none() && had_popups && waits_for_a_look {
+            self.listed.insert(SeatDifference::MenuUnderAHeldButton);
         } else if !(closes_menus && sent.smithay.is_none()) {
             differences.between("a button is sent to", &sent.smithay, &sent.yuna);
         }
@@ -617,23 +677,30 @@ impl SeatCheck {
         differences: &mut Differences,
     ) {
         let device = keyboard_device(state, source);
-        let before = self.keys_held();
         self.takes_keymap(device, data, stamp);
         let key = linux_code(key);
+        let holds = self.keys_pressed.contains(&(device, key));
+        self.keys_pressed.retain(|held| *held != (device, key));
+        let another_holds = self.keys_pressed.iter().any(|(_, held)| *held == key);
+        if pressed {
+            self.keys_pressed.push((device, key));
+        }
         let done = self.handle(state, data, device, Act::Key { key, pressed }, stamp);
         if self.keys_apart {
             return;
         }
         if pressed {
             // A client's virtual keyboard may press a key again: neither tells anyone.
-            if done != Err(InputRefusal::Seat(Refusal::HeldAlready)) {
-                differences.between("a key is taken", &Ok(()), &done);
-            }
+            let expected = match holds {
+                true => Err(InputRefusal::Seat(Refusal::HeldAlready)),
+                false => Ok(()),
+            };
+            differences.between("a key is taken", &expected, &done);
             self.compare_keymaps(differences);
         }
         let sent = self.sent(data, stamp);
         if sent.smithay != sent.yuna {
-            if sent.yuna.is_none() && self.keys_held() == before {
+            if sent.yuna.is_none() && (another_holds || holds == pressed) {
                 self.listed.insert(SeatDifference::KeyNotSent);
             } else {
                 differences.between("a key is sent to", &sent.smithay, &sent.yuna);
@@ -660,7 +727,7 @@ impl SeatCheck {
         let keymap = data.keyboard.keymap_file();
         if keymap.id() != self.keymap.0 {
             self.keymap = (keymap.id(), given(&keymap));
-            self.modifiers_apart = Some(SeatDifference::ModifiersOfAKeymap);
+            self.modifiers_apart = Some((SeatDifference::ModifiersOfAKeymap, None));
         }
         if data.own_keymap.id() != self.own
             && let Some(own) = &data.keymap
@@ -696,6 +763,10 @@ impl SeatCheck {
         self.input.give_keymap(device, keymap, || stamp, out);
         if let Some(index) = known {
             self.brought.remove(index);
+        }
+        if known.is_none() || keymap.is_none() {
+            // It leaves its keyboard for another, and lets go of the keys that it held there.
+            self.keys_pressed.retain(|(holder, _)| *holder != device);
         }
         if keymap.is_some() {
             self.brought.push((device, self.keymap.0));
@@ -817,20 +888,55 @@ impl SeatCheck {
         held.sort_unstable();
         let yuna = self.keys_held();
         self.keys_apart &= !held.is_empty() || !yuna.is_empty();
-        let (theirs, ours) = (modifiers(data), self.input.seat().modifiers());
-        if theirs == ours {
-            // The state that waits for its keymap may differ still.
-            if self.has_smithays_keymap() {
-                self.modifiers_apart = None;
-            }
-        } else if let Some(difference) = self.modifiers_apart {
-            self.listed.insert(difference);
-        } else {
-            differences.between("the modifiers", &theirs, &ours);
-        }
+        self.compare_modifiers(data, differences);
         if !self.keys_apart {
             differences.between("the keys held", &held, &yuna);
         }
+    }
+
+    fn compare_modifiers(&mut self, data: &SeatData, differences: &mut Differences) {
+        let (theirs, ours) = (modifiers(data), self.input.seat().modifiers());
+        let has_smithays_keymap = self.has_smithays_keymap();
+        if theirs == ours {
+            // The state that waits for its keymap may differ still.
+            if has_smithays_keymap {
+                self.modifiers_apart = None;
+            }
+            return;
+        }
+        let Some((difference, allowed)) = &mut self.modifiers_apart else {
+            differences.between("the modifiers", &theirs, &ours);
+            return;
+        };
+        // What a key or a lock does to both keeps them as far apart.
+        let apart = Modifiers {
+            depressed: theirs.depressed ^ ours.depressed,
+            latched: theirs.latched ^ ours.latched,
+            locked: theirs.locked ^ ours.locked,
+            group: u32::from(theirs.group != ours.group),
+        };
+        let mut within = allowed.unwrap_or(apart);
+        if self.keys_apart {
+            within.depressed |= apart.depressed;
+        }
+        if both(within, apart) == within {
+            self.listed.insert(*difference);
+        } else {
+            differences.between("the modifiers", &theirs, &ours);
+        }
+        if has_smithays_keymap {
+            *allowed = Some(within);
+        }
+    }
+}
+
+/// What is set in either.
+fn both(one: Modifiers, other: Modifiers) -> Modifiers {
+    Modifiers {
+        depressed: one.depressed | other.depressed,
+        latched: one.latched | other.latched,
+        locked: one.locked | other.locked,
+        group: one.group | other.group,
     }
 }
 

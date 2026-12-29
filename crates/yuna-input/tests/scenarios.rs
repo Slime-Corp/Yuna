@@ -60,6 +60,10 @@ impl Space for Everywhere {
     fn origin(&mut self, _surface: SurfaceId) -> Option<Point> {
         Some(Point { x: 0.0, y: 0.0 })
     }
+
+    fn window(&mut self, surface: SurfaceId) -> Option<SurfaceId> {
+        Some(surface)
+    }
 }
 
 fn keymap(layout: &str) -> SeatKeymap {

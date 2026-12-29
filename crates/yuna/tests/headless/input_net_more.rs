@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use wayland_client::protocol::{wl_pointer, wl_seat};
 use yuna::{
-    BUTTON_LEFT, InputKind, KeyboardLayout, MAX_HELD_KEYS, OWNER_SEAT, OutputMode, PageLimits,
-    SeatDifference,
+    BUTTON_LEFT, BUTTON_RIGHT, InputKind, KeyboardLayout, MAX_HELD_KEYS, OWNER_SEAT, OutputMode,
+    PageLimits, SeatDifference,
 };
 use yuna_types::WindowId;
 
@@ -290,6 +290,52 @@ fn a_program_that_dies_frees_the_pointer_its_button_held() {
     assert_eq!(
         scene.compositor.seat_differences(),
         [SeatDifference::ReleaseWithoutItsPress]
+    );
+}
+
+/// A menu opens while the button that asked it is held, away from its program: the button's release
+/// still reaches the program, which `yuna-seat` told that the pointer left as the menu opened.
+#[test]
+fn a_button_released_away_after_its_menu_opened_reaches_the_program() {
+    let mut scene = Scene::new();
+    let (mut program, window) = scene.program();
+    scene.move_to(scene.place(window, (10.0, 10.0)));
+    scene.button(BUTTON_LEFT, true);
+    program.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut program);
+    scene.move_to((1.0, 1.0));
+    menu(&mut scene, &mut program, (20, 20), Some(serial));
+    scene.forget(&mut [&mut program]);
+    scene.button(BUTTON_LEFT, false);
+    assert_eq!(scene.lines(&mut program), ["release left", "frame"]);
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::MenuUnderAHeldButton]
+    );
+}
+
+/// The same, and another button is pressed there: the program still has it, and its menu stays,
+/// where `yuna-seat` takes it for a press elsewhere, which closes the menu.
+#[test]
+fn a_second_button_pressed_away_after_a_menu_opened_reaches_the_program() {
+    let mut scene = Scene::new();
+    let (mut program, window) = scene.program();
+    scene.move_to(scene.place(window, (10.0, 10.0)));
+    scene.button(BUTTON_RIGHT, true);
+    program.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut program);
+    scene.move_to((1.0, 1.0));
+    let menu = menu(&mut scene, &mut program, (20, 20), Some(serial));
+    scene.forget(&mut [&mut program]);
+    scene.button(BUTTON_LEFT, true);
+    assert_eq!(scene.lines(&mut program), ["press left", "frame"]);
+    assert!(!program.client.popup(menu).done);
+    for button in [BUTTON_LEFT, BUTTON_RIGHT] {
+        scene.button(button, false);
+    }
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::MenuUnderAHeldButton]
     );
 }
 

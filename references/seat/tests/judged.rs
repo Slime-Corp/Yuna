@@ -99,6 +99,10 @@ impl Space for Desktop {
         let window = self.0.iter().find(|window| window.surface == surface)?;
         Some(window.origin)
     }
+
+    fn window(&mut self, surface: SurfaceId) -> Option<SurfaceId> {
+        Some(surface)
+    }
 }
 
 /// A press that a client was sent, as the harness heard it from Smithay.
@@ -157,6 +161,8 @@ struct Both {
     place: Point,
     serial: u32,
     next: u64,
+    /// The keys that each device holds.
+    keys_held: Vec<(Device, u32)>,
     /// The devices that hold each button.
     holders: BTreeMap<u32, Vec<Device>>,
     /// The press of each button held that a client was sent.
@@ -186,6 +192,7 @@ impl Both {
             place: Point { x: 0.0, y: 0.0 },
             serial: 0,
             next: 1,
+            keys_held: Vec::new(),
             holders: BTreeMap::new(),
             presses: BTreeMap::new(),
             held: false,
@@ -268,11 +275,22 @@ impl Both {
     fn key(&mut self, device: Device, key: u32, pressed: bool, stamp: Stamp, out: &mut Vec<Event>) {
         let act = Act::Key { key, pressed };
         let done = self.ours.handle(device, act, stamp, &mut self.desktop, out);
-        match done {
-            Ok(()) => self.reach.keys += 1,
+        let holds = self.keys_held.contains(&(device, key));
+        if holds == pressed {
             // Smithay says nothing of it either, but a keyboard comes in use by a press alone.
-            Err(InputRefusal::Seat(Refusal::HeldAlready | Refusal::NotHeld)) => return,
-            Err(refusal) => panic!("{refusal}"),
+            let refusal = match pressed {
+                true => Refusal::HeldAlready,
+                false => Refusal::NotHeld,
+            };
+            assert_eq!(done, Err(InputRefusal::Seat(refusal)));
+            return;
+        }
+        assert_eq!(done, Ok(()));
+        self.reach.keys += 1;
+        if pressed {
+            self.keys_held.push((device, key));
+        } else {
+            self.keys_held.retain(|held| *held != (device, key));
         }
         self.asked = None;
         let of = self.of(device);
@@ -373,6 +391,7 @@ impl Both {
         left: Option<Modifiers>,
         stamp: Stamp,
     ) {
+        self.keys_held.retain(|(holder, _)| *holder != device);
         let of = self.of(device);
         for (_, key) in held.iter().rev() {
             self.theirs

@@ -2,7 +2,7 @@
 
 use yuna_types::{ClientId, SurfaceId};
 
-use crate::{ActionKind, Event, On, Seat, Space, Stamp, Target};
+use crate::{Event, On, Seat, Space, Stamp, Target};
 
 /// A drag, named by the core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -42,7 +42,7 @@ pub struct PopupRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopupRefusal {
     /// Its serial names no press that its client was sent, nor the keyboard's `enter`; or an old
-    /// press, while the keyboard is on another window. The popup is to be dismissed.
+    /// press, or one on another window. The popup is to be dismissed.
     Serial,
     /// Its parent is a popup that grabs the seat under another: the grab ends, and the popup is
     /// dismissed with the others.
@@ -251,9 +251,9 @@ impl Seat {
         Ok(())
     }
 
-    /// Whether the request answers the user: it names the keyboard's `enter` on the client, what the
-    /// popups that grab the seat over the same window named, or a press that the client was sent, on
-    /// the window that has the keyboard or, wherever the keyboard is, the last button pressed.
+    /// Whether the request answers the user: it names the last button pressed, if it was on the
+    /// popup's window, wherever the keyboard is; or, on the window that has the keyboard, the
+    /// keyboard's `enter`, the last key pressed, or what the popups that grab the seat named.
     fn serial_opens_popup(&self, request: &PopupRequest) -> bool {
         let has_keyboard = self
             .wanted
@@ -265,15 +265,12 @@ impl Seat {
         let popups = self.popups.as_ref();
         let named_before =
             popups.is_some_and(|it| it.root == request.root && it.serial == request.serial);
-        if has_keyboard && (entered || named_before) {
-            return true;
-        }
-        let Some((_, action)) = self.actions.find(request.serial, request.client) else {
-            return false;
-        };
-        let last_button =
-            action.kind == ActionKind::Button && self.actions.last_button_press() == Some(action);
-        action.pressed && (has_keyboard || last_button)
+        let key_pressed = self
+            .actions
+            .last_key_press()
+            .is_some_and(|key| (key.serial, key.client) == (request.serial, request.client));
+        let clicked = self.last_button_press == Some((request.serial, request.root));
+        clicked || (has_keyboard && (entered || key_pressed || named_before))
     }
 
     /// A popup is closed or dismissed, and those opened on it with it: the keyboard goes to the one
