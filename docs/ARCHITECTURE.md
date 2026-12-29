@@ -1575,7 +1575,7 @@ A run of the CI tier:
    head and of the push before are read before any build, from git or the folder, so that a run
    that cannot tell which moves are new fails at once.
 2. **The plan** (`mod.rs`): each scenario five ways on each side (natively, and under callgrind
-   and DHAT, each `n` and `2n` periods), each case of the counted programs twice (`n` and `2n`
+   and DHAT, each `n` and `2n` periods; `partial` nine times under callgrind), each case of the counted programs twice (`n` and `2n`
    repeats) under callgrind, the latch's under DHAT too, all in a random order from a recorded
    seed, several at once.
 3. **Each run** (`scenario.rs`, `launch.rs`) is a user namespace of its own, with its own PID, mount
@@ -1601,7 +1601,8 @@ A run of the CI tier:
    what the scheduling gives them. LLVM, compiling llvmpipe's shaders at Yuna's start, still counts
    differently from run to run, its hash sets keyed by address, the heap laid out after Yuna's
    hash maps, which take random keys: tens of thousands of instructions, which the total's floors
-   absorb (a filled shader cache does not spare that work). A timer on real time would distort
+   absorb (a filled shader cache does not spare that work). `partial`'s floor is the narrowest: its
+   instructions are the median of nine counts. A timer on real time would distort
    every valgrind figure in proportion to the machine's slowness; none runs in a parity run
    today. A counted program's figure is likewise its run of `2n` repeats less its run of `n`,
    over `n`: one operation's instructions; or, for the latch, one repeat of a case's

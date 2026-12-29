@@ -34,6 +34,29 @@ machine, and the laptop. What it is worth in a whole Yuna is known at the switch
 **Any bytes in any pieces**, from one client, with events between them: 537,153 inputs in ten minutes (`fuzz/targets/wire.rs`,
 the high tier's desktop, other work beside it), none that broke the wire or left the other client without its answer.
 
+## The chance in `partial: instructions a frame` (2026-12-29)
+
+The parity script's CI tier on GitHub's runners, scenarios `idle,partial,captured` as CI ran them, the pinned baseline
+`910898b` against `f6e837f`: sixteen machines (AMD EPYC 7763, 9V45 and 9V74, Intel Xeon 6973P, 6975P and 8370C), eight
+with 5 counts a side and eight with 15. Yuna's own instructions hold; what moves is LLVM's work at Yuna's start.
+
+| Side | Counts | Lowest median to highest, by machine | Standard deviation around it |
+|---|---:|---:|---:|
+| baseline, before M2.10 | 160 | 227,195 to 228,753 | 840 |
+| head | 160 | 227,715 to 228,152 | 288 |
+
+Why the head's counts are steadier is not looked for. How often the figure is called worse, 1,600 instructions allowed,
+by drawing counts at random from the eight machines with 15, the two builds being as costly:
+
+| Counts a side, their median kept | Baseline against head | Two builds as unsteady as the baseline |
+|---:|---:|---:|
+| 1 | 3.7 % | 8.5 % |
+| 5 | 0.6 % | 1.6 % |
+| 9, what is kept | 0.2 % | 0.4 % |
+
+Over the same runs, one count of `idle` or of `captured` never passed its threshold, nor did one of `scaled` or `many`
+over eight machines with 30 counts of `f6e837f`. One count of `partial` takes 15 s.
+
 ## CI's duration, its work spread over more machines (2026-12-29)
 
 GitHub's `ubuntu-24.04` runners, 4 processors each. A run lasts from its start to the end of its last job.

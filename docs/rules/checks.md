@@ -73,6 +73,9 @@ Why WLCS is taken from its main branch, with a patch, and how the module works:
 - **A push is compared with a pinned baseline, never judged against the push before it (owner)**: small losses would add up
   unseen. Nothing moves the baseline but a commit that names the figures moved, says why, and cites the decision or the
   owner's go. A figure *void* or *inconclusive* never passes.
+- **`partial`'s instructions a frame are the median of nine counts a side, its threshold kept (owner)**: LLVM's work at
+  Yuna's start made one count in 27 fail by chance. Refused: a wider threshold, which a small loss would pass; the
+  job run again by hand, after which nobody believes a failure.
 - **A step of Stage 2a that makes a figure, a trace, a held capture or a WLCS test worse is reverted**, not patched forward
   (owner). Their files are rewritten only for a change made on purpose.
 

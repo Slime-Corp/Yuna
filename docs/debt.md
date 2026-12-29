@@ -920,14 +920,9 @@ Yuna's code were not traced, but where one is named.
   or rewriting history, is the owner's decision when it first happens. Kept: a move is tried first in
   a pull request, whose run checks it on the same runner without `main`
   ([CONTRIBUTING](../CONTRIBUTING.md)).
-- The parity script's `partial: instructions a frame` is called worse by chance on GitHub's runner. On
-  2026-12-29, one Yuna built on both sides, counted six times a side on eight machines, spread by 0.8 to
-  1.5 %, 1,850 to 3,540 instructions, for 1,600 allowed: LLVM's start-up counts, which spread by 519 on
-  the desktop, where the threshold was set. By these spreads about one run in seven fails for nothing,
-  as one did that day; `partial: instructions a frame, yuna` then holds, and the job is run again. The
-  other scenarios' spreads on the runner are not measured. `full: heap growth a frame` was called worse once too,
-  the same day on `main`, 5 bytes a frame for 2 allowed, and passed when run again. For the owner: the figure's median over
-  several counts, the threshold kept, or a wider threshold.
+- The parity script's `full: heap growth a frame` was called worse once by chance, on `main` on 2026-12-29:
+  5 bytes a frame for 2 allowed, and passed when run again. Its spread on CI's machines is not measured; until
+  it is, a CI job that fails on it alone is run again.
 - A push that moves the parity baseline has each machine of the `parity` job build and run a third side,
   and a figure called worse the push before; neither has been timed since the scenarios are spread over
   several machines. The job's timeout stays at 60 minutes, the owner's choice of 2026-12-28.
