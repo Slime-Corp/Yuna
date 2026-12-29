@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 5e0794ce1a5b87907134cfab06aa1c9a5a67aa2b83feffb9325936f8946a68c1 # shrinks to moves = [Commit { surface: 2, image: Some(3) }, Empty { surface: 1 }, Commit { surface: 1, image: Some(0) }, Commit { surface: 0, image: None }]
+cc 025dc923de8312baf76f33a232591c41c9ba8d43c788260f4027888721f06624 # shrinks to moves = [Commit { surface: 1, image: Some(3) }, Commit { surface: 2, image: Some(2) }, Synchronise { surface: 2, on: true }, Empty { surface: 1 }]
+cc 9adae66846e59d4e2063bb458160fc49acf24c916a5afd8259a0b14083eb32f8 # shrinks to moves = [Synchronise { surface: 1, on: true }, Commit { surface: 1, image: Some(3) }, Synchronise { surface: 1, on: false }, Commit { surface: 1, image: None }, Commit { surface: 1, image: Some(0) }]

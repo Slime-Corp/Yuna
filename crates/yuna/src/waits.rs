@@ -13,8 +13,8 @@
 //! - what follows needs its commit applied: its window or its popup goes or has its buffer removed,
 //!   its window not shown yet is asked to minimise, a popup or a dialog opens on a window or a
 //!   popup not shown yet ([`State::apply_waiting`]);
-//! - its image can never show: its surface goes, or is a subsurface whose buffer is removed, or a
-//!   synchronised one that commits another image before its parent commits;
+//! - its image can never show: its surface goes, or a subsurface replaces or removes a cached image
+//!   before it enters the queue;
 //! - too many wait: [`MOST_OF_A_SURFACE`], [`MOST_OF_A_CLIENT`].
 //!
 //! # The boundary with the protocol modules
@@ -109,7 +109,7 @@ struct Wait {
     barrier: Barrier,
     surface: WlSurface,
     /// For a synchronised subsurface, its parent and the commit of its parent that takes this one.
-    /// Until the parent asks for that commit, a later commit of the subsurface replaces this one.
+    /// A subsurface that queues the commit itself after desynchronising clears this field.
     taken_by: Option<(WlSurface, UpdateNumber)>,
 }
 
@@ -330,12 +330,18 @@ impl State {
                 // Its image before, that its parent has not taken, can never show.
                 self.waits
                     .let_go(&id, |wait| wait.surface == *surface && !wait.is_taken());
+            } else if !synchronised && let Some(held) = self.waits.clients.get_mut(&id) {
+                // This commit queues the cached image even without attaching a buffer.
+                // A later attachment cannot replace it in that transaction any more.
+                for wait in &mut held.waits {
+                    if wait.surface == *surface && !wait.is_taken() {
+                        wait.taken_by = None;
+                    }
+                }
             }
-            if removed && !synchronised && get_parent(surface).is_some() {
-                // A subsurface's image before can never show. What it holds waits on: it shows once
-                // the subsurface has an image again.
-                self.waits.let_go(&id, |wait| wait.surface == *surface);
-            } else if removed && !synchronised {
+            // A subsurface's detach can itself wait behind another drawing. Until it
+            // applies, an earlier transaction can still show the image it removes.
+            if removed && !synchronised && get_parent(surface).is_none() {
                 // Smithay resets the role of a window or a popup unmapped at once, not when the
                 // commit applies: nothing asked after it may meet the window still shown.
                 self.waits.let_go(&id, |wait| {

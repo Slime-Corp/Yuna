@@ -992,7 +992,8 @@ fn the_image_of_a_closed_menu_is_waited_for_no_more() {
 }
 
 /// A synchronised subsurface commits an image not drawn, is desynchronised, and commits again with
-/// no new image: the image not drawn is what shows.
+/// no new image. This queues its image independently of the parent. A later image
+/// cannot release that wait, even if the parent has not committed yet.
 #[test]
 fn a_desynchronised_subsurface_that_commits_again_without_an_image() {
     let mut compositor = manual_compositor();
@@ -1003,7 +1004,7 @@ fn a_desynchronised_subsurface_that_commits_again_without_an_image() {
     client.commit(window);
     settle(&mut compositor, &mut client);
     client.subsurface(sub).role.set_sync();
-    let _drawing = drawings.next_is_late();
+    let first = drawings.next_is_late();
     let surface = client.subsurface(sub).surface.clone();
     attach_to(&mut client, &surface, 50, WHITE);
     surface.commit();
@@ -1011,6 +1012,18 @@ fn a_desynchronised_subsurface_that_commits_again_without_an_image() {
     surface.commit();
     settle(&mut compositor, &mut client);
     assert_eq!(shown_on_subsurface(&mut compositor), GREEN);
+
+    let second = drawings.next_is_late();
+    attach_to(&mut client, &surface, 50, BLUE);
+    surface.commit();
+    settle(&mut compositor, &mut client);
+    assert_eq!(shown_on_subsurface(&mut compositor), GREEN);
+    first.done();
+    settle(&mut compositor, &mut client);
+    assert_eq!(shown_on_subsurface(&mut compositor), WHITE);
+    second.done();
+    settle(&mut compositor, &mut client);
+    assert_eq!(shown_on_subsurface(&mut compositor), BLUE);
 }
 
 /// A subsurface emptied, then given an image again, has one of its own whose image is not drawn: that
