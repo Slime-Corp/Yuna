@@ -434,8 +434,8 @@ commits not pushed yet, `HEAD` for a tree's uncommitted changes. It tells the sc
 of the baseline are the head's own (below). It is needed against the pinned baseline, whose own
 file cannot hold the move to itself; against a base `--base` names, without it no move is the
 head's own. `--scenario` picks scenarios (`idle`, `partial`, `full`, `motion`,
-`scaled`, `many`, `input`, and `operations` for the counted programs: the layout's and motion's
-operations and the scene's latch), `--repeat <n>`
+`scaled`, `many`, `input`, and the counted programs: `operations`, the layout's, `motion_operations`,
+and `latch`, the scene's), `--repeat <n>`
 measures each figure `n` times on each side; only the programs the scenarios picked use are built, both
 sides at once. `--jobs` runs that many at once (by default the
 processors, 4 at most), `--seed` replays an order. It writes `target/parity/parity-<time>.json`
@@ -501,7 +501,7 @@ the move. Run it again by hand, with `--before` the commit before the move, and 
 top of a red or cancelled move check. No later push can correct a move; if the check fails by
 hand too, the owner decides how to repair it.
 
-CI spreads the scenarios over three machines, each with its own base and head; the `--scenario` in a
+CI spreads the scenarios over several machines, each with its own base and head; the `--scenario` in a
 failed job's log runs the same here. When CI's `parity` job fails, it prints the report and, from the DHAT files its work folder kept,
 where the head allocates more a frame than the base, site by site
 ([`scripts/parity-alloc-sites.py`](scripts/parity-alloc-sites.py)); the same reads a local work
@@ -628,7 +628,7 @@ each push to `main`, each pull request, and every Monday, its steps in four jobs
 `first-tests` on one machine and `other-tests` on another, `wlcs` the step `wlcs`, then every test of
 [WLCS](#wlcs), and `check` every other step; beside them, the `package` job builds Yuna's
 package, and the `parity` job runs [the parity script](#the-parity-script), HEAD against the pinned
-baseline, with the whole history checked out, its scenarios spread over three machines.
+baseline, with the whole history checked out, its scenarios spread over several machines.
 [`.github/workflows/wlcs-record.yml`](.github/workflows/wlcs-record.yml) records WLCS's outcomes
 on GitHub's runner, on demand and on a pull request that changes the module. A change of Markdown files alone skips them:
 [`.github/workflows/docs.yml`](.github/workflows/docs.yml) runs `scripts/check.sh docs`: their

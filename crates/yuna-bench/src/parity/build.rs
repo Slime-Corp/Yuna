@@ -67,22 +67,32 @@ pub const EXAMPLES: [Example; 3] = [
 ];
 
 /// The programs a run builds on each side: those that the parts it measures use, no more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Programs {
     /// `yuna`, which every scenario runs.
     pub yuna: bool,
-    /// The counted programs, [`EXAMPLES`], those the side's tree has.
-    pub counted: bool,
+    /// The counted programs, each a part of its own: those of [`EXAMPLES`] asked for.
+    pub counted: Vec<&'static str>,
 }
 
 impl Programs {
     /// What `parts` use, as `--scenario` names them.
     pub fn of(parts: &[String]) -> Programs {
+        let asked = |name: &str| parts.iter().any(|part| part == name);
         Programs {
-            yuna: parts.iter().any(|part| part != super::OPERATIONS),
-            counted: parts.iter().any(|part| part == super::OPERATIONS),
+            yuna: parts.iter().any(|part| !is_counted(part)),
+            counted: EXAMPLES
+                .iter()
+                .map(|example| example.name)
+                .filter(|name| asked(name))
+                .collect(),
         }
     }
+}
+
+/// Whether `part`, as `--scenario` names it, is a counted program, not a scenario.
+pub fn is_counted(part: &str) -> bool {
+    EXAMPLES.iter().any(|example| example.name == part)
 }
 
 /// Held while a side's tree is checked out: the sides are built at once, and git's worktrees of one
@@ -250,7 +260,7 @@ pub fn build(
     repository: &Path,
     folder: &Path,
     canary: Option<Canary>,
-    asked: Programs,
+    asked: &Programs,
 ) -> Built {
     let mut info = SideInfo {
         side: side.to_owned(),
@@ -259,7 +269,7 @@ pub fn build(
     };
     let mut built = Built {
         info: SideInfo::default(),
-        asked,
+        asked: asked.clone(),
         programs: BTreeMap::new(),
         cases: BTreeMap::new(),
         thresholds: None,
@@ -395,7 +405,7 @@ fn build_into(
         .map_err(|e| format!("rustc: {e}"))?;
     info.rustc = Some(String::from_utf8_lossy(&rustc.stdout).trim().to_owned());
 
-    let asked = built.asked;
+    let asked = built.asked.clone();
     let programs = folder.join("bin");
     fs::create_dir_all(&programs).map_err(|e| format!("{}: {e}", programs.display()))?;
     let mut copy = |name: &str, from: PathBuf| -> Result<(), String> {
@@ -427,7 +437,7 @@ fn build_into(
         copy("yuna", target.join("release/yuna"))?;
     }
     for example in EXAMPLES {
-        if !asked.counted || !tree.join(example.source).exists() {
+        if !asked.counted.contains(&example.name) || !tree.join(example.source).exists() {
             continue;
         }
         let mut arguments = vec![

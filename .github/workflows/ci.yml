@@ -1,6 +1,6 @@
 # Runs scripts/check.sh, every automated check of the definition of done (AGENTS.md), in the same
 # Nix development shell that agents and the owner use (ADR-0036), its steps over four machines, one of
-# which runs WLCS's whole suite too; beside them, the parity script in three; and builds Yuna's Nix
+# which runs WLCS's whole suite too; beside them, the parity script in four; and builds Yuna's Nix
 # package, a contract the owner's other projects use (ADR-0058, ADR-0089). scripts/test_workflows.py
 # checks that every step and every scenario is in a job. Actions are pinned to commit SHAs, their
 # release in a comment.
@@ -76,8 +76,9 @@ jobs:
   # The parity script (ADR-0142, docs/ARCHITECTURE.md): HEAD against the pinned baseline of
   # crates/yuna-bench/parity-baseline.toml, both built and measured on this runner, on figures its
   # load does not move. A figure worse (exit 1) or void (exit 2) fails the job. Its scenarios are
-  # spread over three machines: a figure's base and head are always built and run on one, with
-  # `idle`, which every scenario subtracts and `parity run` adds.
+  # spread over four machines: a figure's base and head are always built and run on one, with
+  # `idle`, which every scenario subtracts and `parity run` adds. `motion_operations` is alone, so
+  # that its longest counts, of some minutes each, start together.
   parity:
     runs-on: ubuntu-24.04
     # A push that moves the baseline builds and runs a third side, and a figure called worse has the
@@ -87,7 +88,7 @@ jobs:
       # A machine whose figures fail does not hide what the others find.
       fail-fast: false
       matrix:
-        scenarios: ["operations", "idle,partial,full,input", "motion,scaled,many"]
+        scenarios: ["motion_operations", "operations,latch", "idle,partial,full,input", "motion,scaled,many"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # The whole history: the baseline is a commit of it, checked out beside HEAD.

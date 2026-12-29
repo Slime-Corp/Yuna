@@ -89,9 +89,9 @@ Options:
                               round, layout, motion; for the timed tier, spin-draw (a busy wait
                               in each frame's drawing) and start (a sleep as Yuna starts)
   --scenario <list>           ci and gpu: idle, partial, full, motion, scaled, many, input, and
-                              for ci operations, the counted programs: the layout's, motion's
-                              and the latch's (default: all; with ci, idle is always run, the
-                              others subtract it); timed: partial, scaled, full-4k,
+                              for ci the counted programs: operations (the layout's),
+                              motion_operations and latch (default: all; with ci, idle is run
+                              with any scenario, the others subtract it); timed: partial, scaled, full-4k,
                               start-1080p, start-4k, soak (default: all)
   --repeat <n>                ci and gpu: measure each figure n times on each side (default: 1)
   --pairs <n>                 timed: each figure's least quiet pairs, its cap three times it
@@ -189,7 +189,7 @@ pub struct Options {
     pub before: Option<String>,
     /// The tiers.
     pub tiers: Tiers,
-    /// The scenarios, and `operations`; for the timed tier, its cases and `soak`.
+    /// The scenarios, and the counted programs; for the timed tier, its cases and `soak`.
     pub scenarios: Vec<String>,
     /// Measurements of each figure on each side.
     pub repeat: u32,
@@ -212,15 +212,12 @@ pub struct Options {
     pub keep: bool,
 }
 
-/// The part of the CI tier that is no scenario: the counted programs, as `--scenario` names them.
-const OPERATIONS: &str = "operations";
-
-/// The scenarios' names, and [`OPERATIONS`].
+/// The scenarios' names, and the counted programs'.
 fn every_part() -> Vec<String> {
     SCENARIOS
         .iter()
         .map(|s| s.name.to_owned())
-        .chain([OPERATIONS.to_owned()])
+        .chain(build::EXAMPLES.iter().map(|e| e.name.to_owned()))
         .collect()
 }
 
@@ -356,7 +353,7 @@ pub fn read_options(arguments: &[String]) -> Result<Options, String> {
     // The CI tier's allocations a frame subtract idle's.
     if options.tiers.ci
         && !options.scenarios.iter().any(|s| s == "idle")
-        && options.scenarios.iter().any(|s| s != OPERATIONS)
+        && options.scenarios.iter().any(|s| !build::is_counted(s))
     {
         options.scenarios.insert(0, "idle".to_owned());
     }
@@ -425,7 +422,7 @@ pub fn plan(options: &Options, built: &[&Built; 2], seed: u64) -> Vec<Job> {
     jobs
 }
 
-/// The runs of `side`, built as `built`, for `parts` (scenarios, and `operations`), each
+/// The runs of `side`, built as `built`, for `parts` (scenarios and counted programs), each
 /// measured `repeat` times, a scenario's native run [`NATIVE_RUNS`] times each; none for a side that
 /// failed to build.
 fn plan_side(side: Side, built: &Built, parts: &[String], repeat: u32) -> Vec<Job> {
@@ -470,12 +467,9 @@ fn plan_side(side: Side, built: &Built, parts: &[String], repeat: u32) -> Vec<Jo
                 });
             }
         }
-        if !parts.iter().any(|s| s == OPERATIONS) {
-            continue;
-        }
         // A program whose cases could not be listed runs nothing: its figure is void
         // (`figures.rs`).
-        for (program, cases) in &built.cases {
+        for (program, cases) in built.cases.iter().filter(|(name, _)| parts.contains(name)) {
             let Ok(cases) = cases else { continue };
             let repeats = operations::repeats(program);
             for case in cases {
@@ -653,8 +647,8 @@ fn run(arguments: &[String]) -> Result<u8, String> {
     let programs = Programs::of(&options.scenarios);
     // At once: a side's last crates, its largest, are compiled each on one processor.
     let (base_built, head_built) = std::thread::scope(|scope| {
-        let base_built = scope.spawn(|| runs.build(Side::Base, &base, None, programs));
-        let head_built = runs.build(Side::Head, &options.head, options.canary, programs);
+        let base_built = scope.spawn(|| runs.build(Side::Base, &base, None, &programs));
+        let head_built = runs.build(Side::Head, &options.head, options.canary, &programs);
         let base_built = base_built
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -852,7 +846,13 @@ struct Runs<'a> {
 impl Runs<'_> {
     /// Builds the programs `asked` of `side` from `source`, `canary` built in, in the work folder's
     /// `<side>`.
-    fn build(&self, side: Side, source: &Source, canary: Option<Canary>, asked: Programs) -> Built {
+    fn build(
+        &self,
+        side: Side,
+        source: &Source,
+        canary: Option<Canary>,
+        asked: &Programs,
+    ) -> Built {
         build::build(
             side.name(),
             source,
@@ -1175,7 +1175,12 @@ fn check_move(
         short(old)
     );
     let programs = Programs::of(&runs.options.scenarios);
-    let old_built = runs.build(Side::Old, &Source::Revision(old.to_owned()), None, programs);
+    let old_built = runs.build(
+        Side::Old,
+        &Source::Revision(old.to_owned()),
+        None,
+        &programs,
+    );
     file.sides.push(old_built.info.clone());
     let mut check = record::MoveCheck {
         old: old.to_owned(),
@@ -1262,15 +1267,9 @@ fn which_push(
         "yuna-bench parity: building the push before, {}",
         short(&before.commit)
     );
-    let mut parts: Vec<String> = worse
-        .iter()
-        .map(|figure| match figure.group.as_str() {
-            "operations" | "motion_operations" | "latch" => OPERATIONS.to_owned(),
-            scenario => scenario.to_owned(),
-        })
-        .collect();
+    let mut parts: Vec<String> = worse.iter().map(|figure| figure.group.clone()).collect();
     // What the scenarios subtract; the counted programs do not.
-    if parts.iter().any(|part| part != OPERATIONS) {
+    if parts.iter().any(|part| !build::is_counted(part)) {
         parts.push("idle".to_owned());
     }
     parts.sort();
@@ -1279,7 +1278,7 @@ fn which_push(
         Side::Before,
         &Source::Revision(before.commit.clone()),
         None,
-        Programs::of(&parts),
+        &Programs::of(&parts),
     );
     file.sides.push(before_built.info.clone());
     let against_before = if before_built.info.error.is_none() {
@@ -1628,7 +1627,7 @@ mod tests {
         let options = read(&[]).unwrap();
         assert_eq!(options.base, None);
         assert_eq!(options.head, Source::Revision("HEAD".to_owned()));
-        assert_eq!(options.scenarios.len(), 8);
+        assert_eq!(options.scenarios.len(), 10);
         assert_eq!(options.repeat, 1);
         let options = read(&[
             "--base",
@@ -1668,11 +1667,13 @@ mod tests {
             let asked = Programs::of(&read(arguments).unwrap().scenarios);
             (asked.yuna, asked.counted)
         };
-        assert_eq!(programs(&[]), (true, true));
-        assert_eq!(programs(&["--scenario", "operations"]), (false, true));
-        assert_eq!(programs(&["--scenario", "partial"]), (true, false));
-        assert_eq!(programs(&["--scenario", "full,operations"]), (true, true));
-        assert_eq!(programs(&["--tier", "timed"]), (true, false));
+        let every = vec!["operations", "motion_operations", "latch"];
+        assert_eq!(programs(&[]), (true, every));
+        assert_eq!(programs(&["--scenario", "latch"]), (false, vec!["latch"]));
+        assert_eq!(programs(&["--scenario", "partial"]), (true, vec![]));
+        let both = programs(&["--scenario", "full,operations"]);
+        assert_eq!(both, (true, vec!["operations"]));
+        assert_eq!(programs(&["--tier", "timed"]), (true, vec![]));
     }
 
     fn moved(commit: &str, figures: &[&str]) -> baseline::Move {
@@ -2114,7 +2115,7 @@ mod tests {
             "operations".to_owned(),
             Ok(vec!["arrange@100-dwindle".to_owned()]),
         );
-        let options = read(&["--scenario", "operations"]).unwrap();
+        let options = read(&["--scenario", "operations,latch"]).unwrap();
         let jobs = plan(&options, &[&built, &built], 7);
         // 2 sides × (2 cases × 2 tools + 1 case × 1 tool) × 2 lengths.
         assert_eq!(jobs.len(), 20);

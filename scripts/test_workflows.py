@@ -146,11 +146,14 @@ def check_steps():
 
 def parity_parts():
     """What the parity script's CI tier measures: its scenarios, and the counted programs."""
-    text = (ROOT / "crates/yuna-bench/src/parity/scenario.rs").read_text(encoding="utf-8")
-    count, body = re.search(r"(?s)const SCENARIOS: \[Scenario; (\d+)\] = \[\n(.*?)\n\];", text).groups()
-    names = re.findall(r'(?m)^        name: "([a-z-]+)",$', body)
-    assert len(names) == int(count), "this test does not read SCENARIOS any more"
-    return names + ["operations"]
+    parts = []
+    for file, table in [("scenario.rs", "SCENARIOS: [Scenario"), ("build.rs", "EXAMPLES: [Example")]:
+        text = (ROOT / "crates/yuna-bench/src/parity" / file).read_text(encoding="utf-8")
+        count, body = re.search(rf"(?s)const {re.escape(table)}; (\d+)\] = \[\n(.*?)\n\];", text).groups()
+        names = re.findall(r'(?m)^        name: "([a-z_-]+)",$', body)
+        assert len(names) == int(count), f"this test does not read {table} any more"
+        parts += names
+    return parts
 
 
 class CiJobs(unittest.TestCase):
