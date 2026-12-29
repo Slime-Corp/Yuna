@@ -1178,7 +1178,7 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
 
 Each agent's seat may have two buses of its own, each a `dbus-daemon`: the accessibility bus, on
 which Yuna is the AT-SPI registry and the one reader, and a session bus given only to the programs
-started with accessibility, on which Yuna owns `org.a11y.Bus` and says that accessibility is on
+started with accessibility, on which Yuna owns `org.a11y.Bus` and says that accessibility is on and a screen reader runs
 ([ADR-0190](adr/0190-accessibility-a-session-bus-beside-each-seats-chromium-woken-nothing-awake-at-rest.md)).
 An agent reads the trees of the programs it started with `accessibility: true` through the
 `accessibility` tool. [`mcp/accessibility/mod.rs`](../crates/yuna/src/mcp/accessibility/mod.rs)

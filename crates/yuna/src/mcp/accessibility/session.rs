@@ -2,13 +2,15 @@
 //! ([ADR-0190](../../../../../docs/adr/0190-accessibility-a-session-bus-beside-each-seats-chromium-woken-nothing-awake-at-rest.md)):
 //! it owns `org.a11y.Bus`, as at-spi's bus launcher does on a desktop, and answers at once that
 //! accessibility is on and where the seat's accessibility bus is. AccessKit, egui's among others,
-//! turns its accessibility on only once `IsEnabled` says so, read on its session bus
-//! ([survey](../../../../../docs/survey.md#the-agents-toolbox)); Chromium reads it when its
-//! variables are not set.
+//! turns its accessibility on only once that status says so, read on its session bus: its older
+//! versions, egui 0.36's among them, once a screen reader runs, the newer ones once accessibility
+//! is enabled ([survey](../../../../../docs/survey.md#the-agents-toolbox)). Yuna says both: the
+//! agent that reads the tree is the screen reader. Chromium reads it when its variables are not
+//! set.
 //!
 //! | Call on `/org/a11y/bus` | Yuna's answer |
 //! |---|---|
-//! | `Properties.Get(ss)` of `org.a11y.Status`, `IsEnabled` or `ScreenReaderEnabled` | `true`, `false` |
+//! | `Properties.Get(ss)` of `org.a11y.Status`, `IsEnabled` or `ScreenReaderEnabled` | `true` |
 //! | `Properties.GetAll(s)` of `org.a11y.Status` | both; of `org.a11y.Bus`, none |
 //! | `Properties.Set(ssv)` | `PropertyReadOnly`: accessibility is on for every program on this bus, and only for them |
 //! | `org.a11y.Bus.GetAddress()` | the seat's accessibility bus's address, the same while that bus starts again or is absent |
@@ -39,8 +41,8 @@ const STATUS: &str = "org.a11y.Status";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const PEER: &str = "org.freedesktop.DBus.Peer";
 
-/// The status's properties and their values: accessibility on, no screen reader.
-const STATUS_PROPERTIES: [(&str, bool); 2] = [("IsEnabled", true), ("ScreenReaderEnabled", false)];
+/// The status's properties and their values: accessibility on, and read as a screen reader does.
+const STATUS_PROPERTIES: [(&str, bool); 2] = [("IsEnabled", true), ("ScreenReaderEnabled", true)];
 
 /// Yuna's reply to `call`, a message on the session bus, when it is a method call that waits for
 /// one; `accessibility_address` is the seat's accessibility bus's.
@@ -173,9 +175,10 @@ mod tests {
         reply.error_name.as_deref()
     }
 
-    /// AccessKit reads `IsEnabled` and turns on only when it is true; no screen reader runs.
+    /// AccessKit turns on only when one of them is true: `ScreenReaderEnabled` for its older
+    /// versions, `IsEnabled` for the newer.
     #[test]
-    fn get_says_accessibility_is_on_and_no_screen_reader_runs() {
+    fn get_says_accessibility_is_on_and_a_screen_reader_runs() {
         let enabled = get(STATUS, "IsEnabled");
         assert_eq!(enabled.kind, Kind::MethodReturn);
         let value = enabled.body::<OwnedVariant>("v").expect("a variant");
@@ -183,7 +186,7 @@ mod tests {
         let reader = get(STATUS, "ScreenReaderEnabled")
             .body::<OwnedVariant>("v")
             .expect("a variant");
-        assert_eq!(*reader, Variant::from(false));
+        assert_eq!(*reader, Variant::from(true));
         assert_eq!(
             error_name(&get(STATUS, "Elsewhere")),
             Some(UNKNOWN_PROPERTY)
@@ -218,7 +221,7 @@ mod tests {
             .expect("a dictionary");
         assert_eq!(status.len(), 2, "{status:?}");
         assert_eq!(*status["IsEnabled"], Variant::from(true));
-        assert_eq!(*status["ScreenReaderEnabled"], Variant::from(false));
+        assert_eq!(*status["ScreenReaderEnabled"], Variant::from(true));
         let bus = get_all(BUS)
             .body::<HashMap<String, OwnedVariant>>("a{sv}")
             .expect("a dictionary");

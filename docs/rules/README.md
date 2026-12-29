@@ -12,7 +12,8 @@ The pages so far: [the checks](checks.md), [CI](ci.md), [the agents' tools](agen
 itself](independence.md), [captures](captures.md), [frames that fail and the GPU's
 loss](frames-that-fail.md), [Wayland's messages](waylands-wire.md) and [their
 types](wayland-protocols-code.md), [protocol modules and `yuna-wayland`](protocol-modules.md), [layer
-shell](layer-shell.md), and [the layout by default](layouts.md). For any other topic, the [older
+shell](layer-shell.md), [the layout by default](layouts.md), and [what a program is told of
+accessibility](accessibility.md). For any other topic, the [older
 records of decisions](../adr/README.md#topics-without-a-page), the ADRs, still rule: that table names them. The
 milestone that touches a topic writes its page from them, then takes its row out of the table; where the page covers a
 part of the topic, the row stays, less that part. They are never all written at once: the milestones to come change the
