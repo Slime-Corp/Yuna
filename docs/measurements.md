@@ -31,7 +31,7 @@ The figures hold the client's part, small and the same for all, and none of the 
 each makes its own number of reads. Not measured: times, which want a quiet
 machine, and the laptop. What it is worth in a whole Yuna is known at the switch, by the parity script.
 
-**Any bytes in any pieces**, from one client, with events between them: 251,235 inputs in ten minutes (`fuzz/targets/wire.rs`,
+**Any bytes in any pieces**, from one client, with events between them: 537,153 inputs in ten minutes (`fuzz/targets/wire.rs`,
 the high tier's desktop, other work beside it), none that broke the wire or left the other client without its answer.
 
 ## CI's duration, its work spread over more machines (2026-12-29)
