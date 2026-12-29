@@ -142,7 +142,7 @@ audit.
 | Licence | GPL-3.0-or-later, public ([ADR-0114](adr/0114-gpl-3-0-or-later-public-the-logo-apart.md), [ADR-0036](adr/0036-yuna-is-public.md)) |
 | Look | Springs and curves; blur, glass, corners, shadows, borders; built-in effects ([ADR-0109](adr/0109-animations-and-effects-what-moves-reduced-motion-and-games.md)) |
 | Base | Smithay, left step by step along a written path, gone at Stage 2a's gate ([ADR-0112](adr/0112-smithay-pinned-patched-in-a-public-fork-left-at-stage-2.md), [ADR-0039](adr/0039-leaving-smithay-step-by-step.md), [ADR-0139](adr/0139-stage-2-in-three-gated-parts-2as-path-revised.md)) |
-| Wire protocol | wayland-rs, calloop and drm-rs kept; Yuna's own wire only on a measure ([ADR-0040](adr/0040-the-wire-protocol-stays-wayland-rs.md)) |
+| Independence | Yuna writes Wayland's wire, its event loop, the display's calls, the session and X11's wire; takes D-Bus, JSON, the log, images and Vulkan's names from uwui; keeps the system's libraries and `rustix`; each part proved before its library leaves ([the rule](rules/independence.md), [the order](plan/README.md#what-yuna-writes-itself-and-when)) |
 | Renderer | Vulkan alone, Yuna's own from Stage 2; uwui hosted for what Yuna draws, on its own task, commands and images ([ADR-0106](adr/0106-vulkan-alone-and-uwui-hosted-for-what-yuna-draws.md)) |
 | Code | Our own; niri, jay and Smithay as references ([ADR-0113](adr/0113-our-own-code-niri-jay-and-smithay-as-references.md), [ADR-0039](adr/0039-leaving-smithay-step-by-step.md)) |
 | VRR | Fixed-rate desktop; films at exact multiples; games in a high band ([ADR-0014](adr/0014-vrr-without-flicker.md)) |
@@ -160,7 +160,7 @@ audit.
 | Yuna and the shell | Wallpaper, idle, captures, the share picker and a night light in Yuna; portals in `yuna-portal`; the theme a file Yuna includes; the shell told what is fullscreen; the owner's shell is Hollow, on uwui, on Yuna alone ([ADR-0057](adr/0057-what-yuna-does-and-what-the-shell-does.md), [ADR-0106](adr/0106-vulkan-alone-and-uwui-hosted-for-what-yuna-draws.md)) |
 | Applications in CI | Real applications at each push, rest checked on the program ([ADR-0122](adr/0122-real-applications-in-ci-and-rest-checked-on-the-program.md)) |
 | XWayland's scale | The largest output's, scaled down on smaller ones ([ADR-0124](adr/0124-x11-windows-across-outputs-of-different-scales.md)) |
-| XWayland | Yuna's own X11 window manager on x11rb; one Xwayland per seat, on demand, behind a cookie; X11 surfaces drawn by Yuna through an area filter; games through gamescope ([ADR-0066](adr/0066-yunas-own-x11-window-manager-on-x11rb.md) to [ADR-0124](adr/0124-x11-windows-across-outputs-of-different-scales.md)) |
+| XWayland | Yuna's own X11 window manager, on x11rb until M2.17; one Xwayland per seat, on demand, behind a cookie; X11 surfaces drawn by Yuna through an area filter; games through gamescope ([ADR-0066](adr/0066-yunas-own-x11-window-manager-on-x11rb.md) to [ADR-0124](adr/0124-x11-windows-across-outputs-of-different-scales.md)) |
 | The rivals measured | One bench outside the compositor: costs headless by agents, frames, latency and watts in the owner's tours on real displays ([ADR-0075](adr/0075-the-rivals-measured-headless-now-on-a-real-display-at-stage-2s-exit.md)); budgets against the peers in features, a comparison the same day and its figure ([ADR-0072](adr/0072-budgets-set-against-the-peers-the-same-day.md)); the Vulkan prototype on what no rival measures ([ADR-0106](adr/0106-vulkan-alone-and-uwui-hosted-for-what-yuna-draws.md)) |
 | Stage 2's core | A queue of pending commits, one owner of the state, crates with checked dependencies, a table of tasks, output changes tested whole, one path for pause and loss, the lock kept through a restart, one input chain, a frame's identity, every public contract versioned, client identity from the connection ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)) |
 | Scene | Retained in a pure crate, changed by batches; each view finds its damage at each latch by comparing render lists; the lock a state of the scene ([ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md)) |
@@ -254,13 +254,16 @@ closed by a review at its gate
 - A client that stops reading kept, its motion merged
   ([ADR-0136](adr/0136-a-client-that-stops-reading-1-mib-and-its-motion-merged.md)); the clients'
   messages fuzzed weekly; the GPU's loss on demand for agents.
+- Yuna's own X11 wire, event loop, then Wayland's wire, once Smithay has left
+  ([the order](plan/README.md#what-yuna-writes-itself-and-when)).
 
-**Gate.** Smithay is no longer in `Cargo.lock`; parity holds; the headless scenarios of the bar
-that ADR-0139 lists pass.
+**Gate.** Smithay is no longer in `Cargo.lock`, nor wayland-rs, calloop or x11rb in the shipped program; parity
+holds; the headless scenarios of the bar that ADR-0139 lists pass.
 
 #### 2b — A desktop the owner can log in to
 
-- DRM and KMS on drm-rs, libinput and the session, written by Yuna; VKMS studied first; one
+- DRM and KMS by Yuna's own calls to the kernel, libinput, and the session asked of logind over D-Bus
+  ([the rule](rules/independence.md)); VKMS studied first; one
   output at a fixed rate, with no VRR flicker; a fullscreen surface scanned out on the primary
   plane and the cursor plane ([ADR-0137](adr/0137-planes-yunas-own-allocator-scanout-and-the-cursor-plane-at-2b.md));
   Yuna's priority against a game measured, turned on if it must be

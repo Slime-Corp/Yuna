@@ -8,7 +8,8 @@ scripts/rules.py <path>...   # the pages that concern these files: read them bef
 scripts/rules.py             # checks the pages; scripts/check.sh runs it
 ```
 
-The pages so far: [the checks and CI](checks.md), [the agents' tools](agents-tools.md). For any other topic, the [older
+The pages so far: [the checks and CI](checks.md), [the agents' tools](agents-tools.md), [what Yuna writes
+itself](independence.md). For any other topic, the [older
 records of decisions](../adr/README.md#topics-without-a-page), the ADRs, still rule: that table names them. The
 milestone that touches a topic writes its page from them, then takes its row out of the table; where the page covers a
 part of the topic, the row stays, less that part. They are never all written at once: the milestones to come change the
