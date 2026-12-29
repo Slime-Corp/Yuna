@@ -46,6 +46,7 @@ use yuna_surfaces::UpdateNumber;
 
 use crate::dmabuf::ClientDmabuf;
 use crate::fences::{FenceId, Fences, pending_drawing, pending_use};
+use crate::layer_shell::BufferChange;
 use crate::state::{ClientState, State};
 
 /// The most commits of one surface that wait: at that many, its next one lets its waits go. The
@@ -310,6 +311,18 @@ impl State {
                 None => (None, false),
             }
         });
+        if smithay::wayland::compositor::get_role(surface)
+            == Some(yuna_wayland::layer_shell::SURFACE_ROLE)
+        {
+            let change = match (&buffer, removed) {
+                (Some(_), _) => BufferChange::Attached,
+                (None, true) => BufferChange::Removed,
+                (None, false) => BufferChange::Kept,
+            };
+            if self.layer_shell_pre_commit(surface, change) {
+                return;
+            }
+        }
         let drawing = buffer
             .as_ref()
             .map_or_else(Vec::new, |buffer| self.waits.pending_fences(buffer));

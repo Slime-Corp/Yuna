@@ -110,9 +110,9 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-scene` | the retained scene, fed from each frame ([ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)): nodes changed by batches, refused whole; views that latch recycled render lists and find their damage per entry and per buffer age; occlusion, ordered groups and the release of buffers in two steps; the lock, captures' filters, a capture's copy of its output and views rooted at a window; groups faded or rounded as one picture ([ADR-0217](adr/0217-a-group-faded-or-rounded-one-picture-an-image-only-where-its-layers-overlap.md)); snapshots of windows, within bounds, and live previews ([ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md), [ADR-0188](adr/0188-the-scenes-contract-recycled-lists-two-releases-refusal-and-its-bounds.md), [ADR-0193](adr/0193-the-scene-as-built-a-groups-box-clips-ordered-groups-draw-by-place-lists-name-their-scene.md), [ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md), [ADR-0202](adr/0202-snapshots-and-previews-as-built-a-frozen-copy-walked-as-its-window-yunas-own-bounds.md)) | `yuna-types`, `yuna-colour`, rustc-hash |
 | `yuna-render` | the Vulkan renderer, which alone draws ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)): draws the scene's render lists into images, a group whose layers show through one another apart and then joined once, copies the clients' pixels it is handed, and reads frames back ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)); level 2 of the map, with `unsafe` code | `ash`, `yuna-colour`, `yuna-scene`, `yuna-types`, drm-fourcc, rustc-hash; `glslangValidator` to build |
 | `yuna-surfaces` | the queue of commits and the surfaces' store, not yet wired ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md) to [ADR-0167](adr/0167-the-content-update-graph-where-the-text-is-silent-drops-and-merges.md)) | `yuna-types`, rustc-hash |
-| `yuna-wayland` | the server's side of Wayland's messages: their reading and writing, each client's objects, descriptors and buffers; not yet wired ([rules](rules/waylands-wire.md)); level 2 of the map | rustix |
+| `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
-| `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-types`, and the crates below |
+| `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-surfaces`, `yuna-types`, `yuna-wayland`, and the crates below |
 | `yuna-wlcs` | [WLCS](#wlcs)'s integration module, a shared library WLCS loads, on the `yuna` library's interface | `yuna`, `yuna-types` |
 | `yuna-bench` | the rivals' bench, the parity script and WLCS's runner | nothing of Yuna's |
 
@@ -265,6 +265,7 @@ wires the crate behind a switch.
 | [`scale.rs`](../crates/yuna/src/scale.rs) | the scale each surface is told |
 | [`dmabuf.rs`](../crates/yuna/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`shell.rs`](../crates/yuna/src/shell.rs) | `xdg-shell` and `xdg-decoration` in front of the layout; `Toplevel`, the record both shells' windows share |
+| [`layer_shell/`](../crates/yuna/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
 | [`popups.rs`](../crates/yuna/src/popups.rs) | `xdg_popup`: placement, grabs, dismissal |
 | [`activation.rs`](../crates/yuna/src/activation.rs) | `xdg-activation-v1`: tokens, activation, urgent windows |
 | [`dialog.rs`](../crates/yuna/src/dialog.rs) | `xdg-dialog-v1`: the modal hint, read and not used yet |
@@ -416,7 +417,7 @@ The scene is fed at each refresh of an output
 with `Config::check_scene`, which the tests turn on:
 
 1. `read.rs` writes the frame as a *picture*, plain values (`picture.rs`): a group for each window,
-   popup and X11 menu, back to front, and their surfaces, each with its place, its buffer and what
+   popup, X11 menu and layer surface, back to front, and their surfaces, each with its place, its buffer and what
    changed in it. A dmabuf keeps its name while it lives; a surface that shows shared memory has
    one name of its own, whichever buffer it holds, while their size and format stay.
 2. `tree.rs` compares the picture with the output's last one and gives the scene one batch of what
@@ -927,10 +928,15 @@ Smithay's surface data ([`waits.rs`](../crates/yuna/src/waits.rs),
 - What an apply changed comes back to the core as a notice: the X11 shell returns a serial
   applied for the first time, and the core pairs the surface with its window there, before the
   commit is handled as the window's.
-- A module's handlers still receive the whole shared `State`, as wayland-server gives it: that a
-  module changes the core only by what it returns is kept by review until M2.19.
+- An older module's handlers still receive the whole shared `State`, as wayland-server gives it: that
+  it changes the core only by what it returns is kept by review.
+- **A module in the new shape** ([rules](rules/protocol-modules.md)), layer-shell the first, never sees
+  `State`. `yuna-wayland` turns a client's request into plain values and hands it to the core's
+  implementation of that protocol's trait, in `state.rs`; the core calls the module with a read-only
+  view of what it may ask; the module returns its changes, events and protocol errors among them, and
+  the core applies them before the request returns. Its checks of a commit run before Smithay applies it.
 - When the surface is destroyed, each module drops its record.
-- On it: colour management and the X11 shell. Xdg-shell, viewporter and fractional scale are
+- On it: colour management, the X11 shell and layer-shell. Xdg-shell, viewporter and fractional scale are
   still Smithay's, until M2.13 and M2.15.
 
 ### Colours

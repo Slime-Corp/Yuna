@@ -41,6 +41,7 @@ pub const EXTENSIONS: &[(&CStr, u32)] = &[
     (c"zwp_primary_selection_device_manager_v1", 1),
     (c"ext_data_control_manager_v1", 1),
     (c"zwp_text_input_manager_v3", 1),
+    (c"zwlr_layer_shell_v1", 5),
     (c"zwlr_screencopy_manager_v1", 3),
     (c"ext_image_copy_capture_manager_v1", 1),
     (c"ext_output_image_capture_source_manager_v1", 1),

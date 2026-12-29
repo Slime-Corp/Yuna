@@ -33,7 +33,12 @@ It fails, each problem naming the crate, the file or the entry and what to do, w
   crates outside the map are left out; unit tests inside `src/` are not: a static there is listed
   too;
 - a file of a transitional crate's `src/` names Smithay (any identifier `smithay` in code: a path, a
-  `use`, an `extern crate`, or a local of that name) without its entry, or an entry names a file that no longer does.
+  `use`, an `extern crate`, or a local of that name) without its entry, or an entry names a file that no longer does;
+- a file of a map's crate other than `yuna-wayland` names a crate of wayland-rs, or the hidden module through which
+  `yuna-wayland`'s macros reach it, without its entry, or an entry names a file that no longer does;
+- a protocol module (a path under [protocol-modules]) names `State`, Smithay or wayland-rs, or a path holds no file;
+- a field of `struct State` has no entry under [state-fields], or an entry no field; more entries lack a `reason` than
+  `state-fields-from-before` gives, or fewer; or the file of `State` is gone, or holds two structs of that name.
 
 What it reads:
 
@@ -118,6 +123,13 @@ ATTRIBUTE_NAME = re.compile(r"\s*(\w+(?:\s*::\s*\w+)*)")
 NAMES_UNSAFE_CODE = re.compile(r"\bunsafe_code\b")
 # As a word, so that `use smithay as sm;` and `extern crate smithay;` count, `smithay_output` not.
 SMITHAY = re.compile(r"\bsmithay\b")
+# Every crate of wayland-rs, and what `yuna-wayland`'s macros expand to, which names them again.
+WAYLAND_RS = re.compile(r"\b(?:wayland_(?:server|client|backend|protocols\w*)|__wayland_rs)\b")
+WAYLAND_CRATE = "yuna-wayland"
+STATE_FILE = "crates/yuna/src/state.rs"
+STATE_STRUCT = re.compile(r"\bstruct\s+State\s*\{")
+STATE = re.compile(r"\bState\b")
+FIELD_NAME = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?((?:r#)?\w+)\s*:")
 
 
 class Malformed(Exception):
@@ -249,6 +261,75 @@ def smithay_line(code):
     return line_at(code, match.start()) if match else None
 
 
+def wayland_rs_line(code):
+    """The first line on which `code` names a wayland-rs crate, none when it does not."""
+    match = WAYLAND_RS.search(code)
+    return line_at(code, match.start()) if match else None
+
+
+def state_struct_fields(code):
+    """Each field of `struct State { ... }` in `code` (already `code_only`), as (name, line), or
+    None when no `struct State {` is present."""
+    match = STATE_STRUCT.search(code)
+    if match is None:
+        return None
+    if STATE_STRUCT.search(code, match.end()):
+        raise Malformed(f"{STATE_FILE} holds two structs named `State`: rename the other, so that [state-fields] is of one")
+    start = match.end()
+    pos, depth = start, 1
+    while pos < len(code) and depth > 0:
+        if code[pos] == "{":
+            depth += 1
+        elif code[pos] == "}":
+            depth -= 1
+        pos += 1
+    if depth != 0:
+        return None
+    body_end = pos - 1
+    # Split top-level comma-separated field declarations, skipping nested (), [], {}, <>.
+    fields = []
+    item_start = start
+    parens = brackets = braces = angles = 0
+    i = start
+    while i <= body_end:
+        ch = code[i] if i < body_end else ","
+        if ch == "(":
+            parens += 1
+        elif ch == ")":
+            parens = max(0, parens - 1)
+        elif ch == "[":
+            brackets += 1
+        elif ch == "]":
+            brackets = max(0, brackets - 1)
+        elif ch == "{":
+            braces += 1
+        elif ch == "}":
+            braces = max(0, braces - 1)
+        elif ch == "<":
+            angles += 1
+        elif ch == ">" and not (i > start and code[i - 1] == "-"):
+            angles = max(0, angles - 1)
+        elif ch == "," and parens == brackets == braces == angles == 0:
+            chunk_pos = item_start
+            while chunk_pos < i:
+                while chunk_pos < i and code[chunk_pos].isspace():
+                    chunk_pos += 1
+                if chunk_pos < i and code[chunk_pos] == "#":
+                    bracket = code.find("[", chunk_pos, i)
+                    if bracket == -1:
+                        break
+                    chunk_pos = bracket_end(code, bracket + 1) + 1
+                else:
+                    break
+            if chunk_pos < i:
+                decl = FIELD_NAME.match(code, chunk_pos, i)
+                if decl:
+                    fields.append((decl.group(1), line_at(code, decl.start(1))))
+            item_start = i + 1
+        i += 1
+    return fields
+
+
 # Reading rustc's messages.
 
 
@@ -375,10 +456,21 @@ class Crate:
 
 @dataclass
 class Library:
-    """An outside library: the one crate that may use it, or the lowest level that may."""
+    """An outside library: the one crate that may use it (plus an optional transitional crate while
+    its callers move), or the lowest level that may."""
 
     owner: str | None
     from_level: int | None
+    transitional: str | None = None
+
+
+@dataclass
+class StateField:
+    """One field of `struct State`: the crate it moves to, the milestone, and an optional reason."""
+
+    crate: str
+    until: str
+    reason: str | None
 
 
 @dataclass
@@ -392,6 +484,11 @@ class CrateMap:
     # (file, name) of each global.
     globals: set
     smithay_files: list
+    wayland_rs_files: list
+    protocol_modules: list
+    state_fields: dict
+    # How many of them may lack a `reason`.
+    state_fields_from_before: int
 
 
 def read_map(text):
@@ -401,7 +498,19 @@ def read_map(text):
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise Malformed(f"{MAP_FILE} is not TOML: {error}") from None
-    keys = ("crates", "outside", "level-4-edges", "libraries", "unsafe-code", "globals", "smithay")
+    keys = (
+        "crates",
+        "outside",
+        "level-4-edges",
+        "libraries",
+        "unsafe-code",
+        "globals",
+        "smithay",
+        "wayland-rs",
+        "protocol-modules",
+        "state-fields",
+        "state-fields-from-before",
+    )
     table_at(data, MAP_FILE, required=keys)
     crates = {name: read_crate(name, value) for name, value in mapping_at(data["crates"], "[crates]").items()}
     crate_map = CrateMap(
@@ -417,6 +526,18 @@ def read_map(text):
         },
         globals=read_globals(mapping_at(data["globals"], "[globals]")),
         smithay_files=texts_at(table_at(data["smithay"], "[smithay]", required=("files",))["files"], "[smithay] files"),
+        wayland_rs_files=texts_at(
+            table_at(data["wayland-rs"], "[wayland-rs]", required=("files",))["files"], "[wayland-rs] files"
+        ),
+        state_fields={
+            name: read_state_field(name, value)
+            for name, value in mapping_at(data["state-fields"], "[state-fields]").items()
+        },
+        protocol_modules=texts_at(
+            table_at(data["protocol-modules"], "[protocol-modules]", required=("paths",))["paths"],
+            "[protocol-modules] paths",
+        ),
+        state_fields_from_before=count_at(data["state-fields-from-before"], "`state-fields-from-before`"),
     )
     check_references(crate_map)
     return crate_map
@@ -444,12 +565,24 @@ def read_crate(name, value):
 
 def read_library(name, value):
     where = f"[libraries] {name}"
-    table_at(value, where, optional=("owner", "from-level"))
+    table_at(value, where, optional=("owner", "from-level", "transitional"))
     if ("owner" in value) == ("from-level" in value):
         raise Malformed(f"{where}: give it either an `owner` or a `from-level`")
+    if "transitional" in value and "owner" not in value:
+        raise Malformed(f"{where}: `transitional` goes with `owner`, not `from-level`")
     if "owner" in value:
-        return Library(text_at(value["owner"], f"{where}: `owner`"), None)
+        transitional = text_at(value["transitional"], f"{where}: `transitional`") if "transitional" in value else None
+        return Library(text_at(value["owner"], f"{where}: `owner`"), None, transitional)
     return Library(None, level_at(value["from-level"], f"{where}: `from-level`"))
+
+
+def read_state_field(name, value):
+    where = f"[state-fields] {name}"
+    table_at(value, where, required=("crate", "until"), optional=("reason",))
+    crate = text_at(value["crate"], f"{where}: `crate`")
+    until = text_at(value["until"], f"{where}: `until`")
+    reason = text_at(value["reason"], f"{where}: `reason`") if "reason" in value else None
+    return StateField(crate, until, reason)
 
 
 def read_unsafe_entry(path, value):
@@ -494,6 +627,14 @@ def check_references(crate_map):
     for name, library in crate_map.libraries.items():
         if library.owner is not None and library.owner not in crate_map.crates:
             raise Malformed(f"[libraries] {name}: its owner, {library.owner}, is not under [crates]")
+        if library.transitional is not None:
+            if library.transitional not in crate_map.crates or crate_map.crates[library.transitional].transitional_level is None:
+                raise Malformed(
+                    f"[libraries] {name}: `transitional` names {library.transitional}, which is no transitional crate under [crates]"
+                )
+    for name, field in crate_map.state_fields.items():
+        if field.crate not in crate_map.crates:
+            raise Malformed(f"[state-fields] {name}: `crate` names {field.crate}, which is not under [crates]")
 
 
 def table_at(value, where, required=(), optional=()):
@@ -510,6 +651,12 @@ def table_at(value, where, required=(), optional=()):
 def mapping_at(value, where):
     if not isinstance(value, dict):
         raise Malformed(f"{where} is not a table")
+    return value
+
+
+def count_at(value, where):
+    if type(value) is not int or value < 0:
+        raise Malformed(f"{where} is a number, 0 or more")
     return value
 
 
@@ -597,6 +744,9 @@ def check(map_text, metadata, sources, clippy_lines):
         + unsafe_attribute_problems(crate_map, crates, codes)
         + global_problems(crate_map, crates, codes)
         + smithay_problems(crate_map, crates, codes)
+        + wayland_rs_problems(crate_map, crates, codes)
+        + protocol_module_problems(crate_map, codes)
+        + state_field_problems(crate_map, codes)
     )
     if clippy_lines is not None:
         counts, reading_problems = unsafe_counts(clippy_lines, Path(metadata["workspace_root"]))
@@ -694,7 +844,7 @@ def library_problem(crate_map, crate, name):
             f"{crate.name} depends on {name}, an outside library {MAP_FILE} does not list: a new "
             "library goes to the level-2 crate that owns it, with its entry under [libraries] (ADR-0151)"
         )
-    if library.owner is not None and library.owner != crate.name:
+    if library.owner is not None and crate.name not in (library.owner, library.transitional):
         return (
             f"{crate.name} depends on {name}, which {library.owner} owns: a library has one owner; "
             f"reach what it does through {library.owner} (ADR-0151)"
@@ -853,6 +1003,93 @@ def smithay_problems(crate_map, crates, codes):
     return problems
 
 
+def wayland_rs_problems(crate_map, crates, codes):
+    """Every file in the `src/` of a mapped crate outside `yuna-wayland` that names a wayland-rs
+    crate against its list under `[wayland-rs]`."""
+    scanned = [
+        crate
+        for crate in crates.values()
+        if crate.name in crate_map.crates and crate.name != WAYLAND_CRATE
+    ]
+    listed, naming, problems = set(crate_map.wayland_rs_files), set(), []
+    for path, code in sorted(codes.items()):
+        line = wayland_rs_line(code) if any(crate.holds_in_src(path) for crate in scanned) else None
+        if line is None:
+            continue
+        naming.add(path)
+        if path not in listed:
+            problems.append(
+                f"{path}:{line} names wayland-rs without its entry under [wayland-rs] in {MAP_FILE}: "
+                f"reach Wayland through `{WAYLAND_CRATE}` (M2.21)"
+            )
+    for path in sorted(listed - naming):
+        problems.append(f"{path} is listed under [wayland-rs] but no longer names wayland-rs: remove it")
+    return problems
+
+
+def protocol_module_problems(crate_map, codes):
+    """What the protocol modules in `yuna-wayland`'s shape may not name."""
+    problems = []
+    for module in crate_map.protocol_modules:
+        files = [path for path in sorted(codes) if path == module or path.startswith(module.rstrip("/") + "/")]
+        if not files:
+            problems.append(f"[protocol-modules] names {module}, which holds no Rust file: update or remove it")
+        for path in files:
+            for names, what in ((STATE, "`State`"), (SMITHAY, "Smithay"), (WAYLAND_RS, "wayland-rs")):
+                if match := names.search(codes[path]):
+                    problems.append(
+                        f"{path}:{line_at(codes[path], match.start())} names {what}: a protocol module names "
+                        f"`{WAYLAND_CRATE}`'s types alone (docs/rules/protocol-modules.md)"
+                    )
+    return problems
+
+
+def state_field_problems(crate_map, codes):
+    """Every field of `struct State` in `crates/yuna/src/state.rs` against `[state-fields]`."""
+    code = codes.get(STATE_FILE)
+    if code is None:
+        if crate_map.state_fields:
+            return [f"{STATE_FILE} is gone, yet [state-fields] guards its `State`: give `STATE_FILE` its new path here"]
+        return []
+    try:
+        fields = state_struct_fields(code)
+    except Malformed as error:
+        return [str(error)]
+    if fields is None:
+        if crate_map.state_fields:
+            return [
+                f"{STATE_FILE} has no `struct State`, yet {MAP_FILE} lists {len(crate_map.state_fields)} "
+                "entries under [state-fields]: update or remove them"
+            ]
+        return []
+    listed = set(crate_map.state_fields)
+    found = set()
+    problems = []
+    for name, line in fields:
+        found.add(name)
+        if name not in listed:
+            problems.append(
+                f"{STATE_FILE}:{line}: field `{name}` of `State` has no entry under [state-fields] in "
+                f"{MAP_FILE}: list the crate it moves to, `until`, and `reason`"
+            )
+    for name in sorted(listed - found):
+        problems.append(
+            f"field `{name}` under [state-fields] in {MAP_FILE} is no longer on `State`: remove it"
+        )
+    without = sum(field.reason is None for field in crate_map.state_fields.values())
+    if without > crate_map.state_fields_from_before:
+        problems.append(
+            f"{without} fields under [state-fields] in {MAP_FILE} lack a `reason`, "
+            f"{crate_map.state_fields_from_before} from before M2.21 alone may: say why the new one is on `State`"
+        )
+    elif without < crate_map.state_fields_from_before:
+        problems.append(
+            f"{without} fields under [state-fields] in {MAP_FILE} lack a `reason`: lower "
+            f"`state-fields-from-before` to {without}, so that none takes the place of one that left"
+        )
+    return problems
+
+
 # Running it on the repository.
 
 
@@ -912,7 +1149,9 @@ def summary(crate_map, crates):
         f"{MAP_FILE} matches the code: {mapped} crates of the workspace in the map and "
         f"{len(crates) - mapped} outside it; {len(crate_map.unsafe_code)} modules with `unsafe` code, "
         f"{sum(crate_map.unsafe_code.values())} `unsafe` in all; {len(crate_map.globals)} globals; "
-        f"{len(crate_map.smithay_files)} files naming Smithay"
+        f"{len(crate_map.smithay_files)} files naming Smithay; "
+        f"{len(crate_map.wayland_rs_files)} files naming wayland-rs; "
+        f"{len(crate_map.state_fields)} fields on State"
     )
 
 

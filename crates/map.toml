@@ -30,6 +30,10 @@ outside = ["yuna-bench"]
 # What a crate of level 4 may depend on beside level 3: the types the core's interface names.
 level-4-edges = ["yuna-types", "yuna-ipc"]
 
+# How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
+# only goes down, with each field that leaves `State`.
+state-fields-from-before = 77
+
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
 # dependencies do not count. Level 0 → nothing of Yuna's; level 1 → level 0, and the level-1
@@ -93,11 +97,12 @@ tracing = { from-level = 0 }
 # The pixel formats' four-character codes, plain data: level 0's dma-buf descriptors will name them.
 drm-fourcc = { from-level = 0 }
 # Each library that binds C, the kernel or a wire protocol has one owner: `yuna` today, its
-# level-2 crate later.
+# level-2 crate later. While a level-2 crate replaces `yuna`'s use step by step, `transitional`
+# lets the transitional crate keep depending on the library until its remaining callers leave.
 smithay = { owner = "yuna" }
-wayland-server = { owner = "yuna" }
+wayland-server = { owner = "yuna-wayland", transitional = "yuna" }
 wayland-protocols = { owner = "yuna" }
-wayland-protocols-wlr = { owner = "yuna" }
+wayland-protocols-wlr = { owner = "yuna-wayland", transitional = "yuna" }
 calloop = { owner = "yuna" }
 xkbcommon = { owner = "yuna" }
 x11rb = { owner = "yuna" }
@@ -209,3 +214,138 @@ files = [
     "crates/yuna/src/xwayland/shell.rs",
     "crates/yuna/src/xwayland/windows.rs",
 ]
+
+# Every file in the `src/` of a crate of the map outside `yuna-wayland` that names a wayland-rs
+# crate (`wayland_server`, `wayland_client`, `wayland_backend`, `wayland_protocols` and those whose
+# name it begins, as a word in code; comments and strings left out). This list only shrinks as
+# protocol modules move to `yuna-wayland`'s types (M2.21, docs/rules/protocol-modules.md).
+[wayland-rs]
+files = [
+    "crates/yuna/src/activation.rs",
+    "crates/yuna/src/capture.rs",
+    "crates/yuna/src/capture_task.rs",
+    "crates/yuna/src/captures_out.rs",
+    "crates/yuna/src/colour/mod.rs",
+    "crates/yuna/src/colour/protocol.rs",
+    "crates/yuna/src/compositor.rs",
+    "crates/yuna/src/dialog.rs",
+    "crates/yuna/src/dmabuf.rs",
+    "crates/yuna/src/frames.rs",
+    "crates/yuna/src/input.rs",
+    "crates/yuna/src/output.rs",
+    "crates/yuna/src/popups.rs",
+    "crates/yuna/src/render/x11_surface.rs",
+    "crates/yuna/src/scale.rs",
+    "crates/yuna/src/scene/check/contents.rs",
+    "crates/yuna/src/scene/check/elements.rs",
+    "crates/yuna/src/scene/check/mod.rs",
+    "crates/yuna/src/scene/check/places.rs",
+    "crates/yuna/src/scene/copies.rs",
+    "crates/yuna/src/scene/mod.rs",
+    "crates/yuna/src/scene/read.rs",
+    "crates/yuna/src/screencopy.rs",
+    "crates/yuna/src/seats.rs",
+    "crates/yuna/src/security_context.rs",
+    "crates/yuna/src/selection/drag.rs",
+    "crates/yuna/src/selection/mod.rs",
+    "crates/yuna/src/selection/protocol.rs",
+    "crates/yuna/src/sent_actions.rs",
+    "crates/yuna/src/shell.rs",
+    "crates/yuna/src/state.rs",
+    "crates/yuna/src/text_input.rs",
+    "crates/yuna/src/virtual_input.rs",
+    "crates/yuna/src/waits.rs",
+    "crates/yuna/src/wlr_screencopy.rs",
+    "crates/yuna/src/xwayland/drags.rs",
+    "crates/yuna/src/xwayland/menus.rs",
+    "crates/yuna/src/xwayland/shell.rs",
+    "crates/yuna/src/xwayland/windows.rs",
+]
+
+# The protocol modules in the shape of docs/rules/protocol-modules.md, a file or a folder each: none
+# may name `State`, Smithay or wayland-rs, whatever the lists above say.
+[protocol-modules]
+paths = ["crates/yuna/src/layer_shell"]
+
+# Every field of `struct State` in `crates/yuna/src/state.rs`: the crate it moves to and the
+# milestone that takes it out of `State` (M2.21, docs/rules/protocol-modules.md). CI refuses an
+# unlisted field or a stale entry; any newly added entry must state its `reason`.
+[state-fields]
+display_handle = { crate = "yuna-wayland", until = "M2.25" }
+clock = { crate = "yuna-clock", until = "M2.22" }
+layout = { crate = "yuna-core", until = "M2.23" }
+renderer = { crate = "yuna-output", until = "M2.22" }
+max_output_side = { crate = "yuna-output", until = "M2.22" }
+outputs = { crate = "yuna-output", until = "M2.22" }
+next_output_id = { crate = "yuna-output", until = "M2.22" }
+default_output = { crate = "yuna-output", until = "M2.22" }
+retired_globals = { crate = "yuna-wayland", until = "M2.25" }
+toplevels = { crate = "yuna-core", until = "M2.13" }
+windows = { crate = "yuna-core", until = "M2.13" }
+window_ids = { crate = "yuna-core", until = "M2.13" }
+hidden_frames = { crate = "yuna-core", until = "M2.13" }
+window_counts = { crate = "yuna-core", until = "M2.13" }
+next_window_id = { crate = "yuna-core", until = "M2.13" }
+layout_dirty = { crate = "yuna-core", until = "M2.23" }
+events = { crate = "yuna-core", until = "M2.23" }
+layout_change = { crate = "yuna-core", until = "M2.23" }
+motion = { crate = "yuna-core", until = "M2.23" }
+buffers_changed = { crate = "yuna-output", until = "M2.22" }
+counters = { crate = "yuna-output", until = "M2.22" }
+draw_hook = { crate = "yuna-output", until = "M2.22" }
+dmabuf_import_hook = { crate = "yuna-output", until = "M2.22" }
+clients_readable = { crate = "yuna-core", until = "M2.24" }
+timer_fired = { crate = "yuna-core", until = "M2.24" }
+stop_requested = { crate = "yuna-core", until = "M2.24" }
+woke = { crate = "yuna-core", until = "M2.24" }
+paused_sockets = { crate = "yuna-wayland", until = "M2.24" }
+resumed_sockets = { crate = "yuna-wayland", until = "M2.24" }
+sandboxes = { crate = "yuna-wayland", until = "M2.15" }
+departed_clients = { crate = "yuna-wayland", until = "M2.25" }
+client_arrivals = { crate = "yuna-wayland", until = "M2.25" }
+pidfd_refusal_warned = { crate = "yuna-wayland", until = "M2.25" }
+compositor_state = { crate = "yuna-wayland", until = "M2.16" }
+xdg_shell_state = { crate = "yuna-core", until = "M2.13" }
+_xdg_decoration_state = { crate = "yuna-core", until = "M2.13" }
+shm_state = { crate = "yuna-wayland", until = "M2.16" }
+seat_state = { crate = "yuna-core", until = "M2.12e" }
+served = { crate = "yuna-core", until = "M2.12e" }
+seat = { crate = "yuna-core", until = "M2.12e" }
+_output_manager_state = { crate = "yuna-output", until = "M2.22" }
+_presentation_state = { crate = "yuna-output", until = "M2.22" }
+_cursor_shape_state = { crate = "yuna-core", until = "M2.12e" }
+selections = { crate = "yuna-core", until = "M2.12e" }
+dmabuf_state = { crate = "yuna-wayland", until = "M2.15" }
+dmabuf_offer = { crate = "yuna-wayland", until = "M2.15" }
+_viewporter_state = { crate = "yuna-core", until = "M2.15" }
+_fractional_scale_state = { crate = "yuna-core", until = "M2.15" }
+popups = { crate = "yuna-core", until = "M2.13" }
+xdg_activation_state = { crate = "yuna-core", until = "M2.15" }
+_xdg_dialog_state = { crate = "yuna-core", until = "M2.13" }
+screencopy = { crate = "yuna-output", until = "M2.15" }
+text_fields = { crate = "yuna-core", until = "M2.12e" }
+virtual_input = { crate = "yuna-core", until = "M2.12e" }
+pending_captures = { crate = "yuna-output", until = "M2.22" }
+captures_out = { crate = "yuna-output", until = "M2.22" }
+wlr_copies = { crate = "yuna-output", until = "M2.15" }
+captured = { crate = "yuna-output", until = "M2.22" }
+watches = { crate = "yuna-output", until = "M2.22" }
+next_capture_ticket = { crate = "yuna-output", until = "M2.22" }
+applied = { crate = "yuna-core", until = "M2.16" }
+applied_in_tree = { crate = "yuna-core", until = "M2.16" }
+applied_unread = { crate = "yuna-core", until = "M2.16" }
+committed_content = { crate = "yuna-core", until = "M2.16" }
+committing_client = { crate = "yuna-core", until = "M2.16" }
+next_frame_id = { crate = "yuna-output", until = "M2.22" }
+input_device = { crate = "yuna-core", until = "M2.12e" }
+input_call = { crate = "yuna-core", until = "M2.12e" }
+rest = { crate = "yuna-core", until = "M2.24" }
+colour = { crate = "yuna-output", until = "M2.15" }
+xwayland_notes = { crate = "yuna-xwm", until = "M2.17" }
+x11 = { crate = "yuna-xwm", until = "M2.17" }
+scene_feed = { crate = "yuna-output", until = "M2.22" }
+frame_lists = { crate = "yuna-output", until = "M2.22" }
+frames_out = { crate = "yuna-output", until = "M2.22" }
+recovery = { crate = "yuna-output", until = "M2.22" }
+waits = { crate = "yuna-core", until = "M2.16" }
+layer_shell = { crate = "yuna-core", until = "M2.23", reason = "first protocol module in the new shape (M2.21); moves into yuna-core when State is replaced" }

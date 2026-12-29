@@ -1,6 +1,6 @@
 [package]
 name = "yuna-wayland"
-description = "Yuna's Wayland protocol, the server's side: its messages, its clients' objects, descriptors and buffers"
+description = "Yuna's side of Wayland, the server's: the types and requests its protocol modules name, and its own messages, not wired yet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,9 @@ publish.workspace = true
 [dependencies]
 # `net`: a client's socket, whose messages carry descriptors.
 rustix = { workspace = true, features = ["net"] }
+# The Wayland server types wrapped here until M2.25 replaces them with Yuna's own wire.
+wayland-server.workspace = true
+wayland-protocols-wlr = { workspace = true, features = ["server"] }
 
 [dev-dependencies]
 # `process`: the tests of what happens once the descriptors run out set the process's limit.

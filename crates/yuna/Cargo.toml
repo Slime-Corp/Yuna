@@ -44,6 +44,7 @@ yuna-render = { path = "../yuna-render" }
 yuna-scene = { path = "../yuna-scene" }
 yuna-surfaces = { path = "../yuna-surfaces" }
 yuna-types = { path = "../yuna-types" }
+yuna-wayland = { path = "../yuna-wayland" }
 
 [dev-dependencies]
 proptest.workspace = true

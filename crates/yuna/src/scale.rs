@@ -69,11 +69,15 @@ impl State {
         }
     }
 
-    /// The output the toplevel whose surface is `window` is shown on, from the last arrangement.
+    /// The output the toplevel or layer surface whose surface is `window` is shown on.
     fn output_showing(&self, window: &WlSurface) -> Option<OutputId> {
         self.toplevels
             .get(&window.id())
             .and_then(|toplevel| toplevel.shown_on)
+            .or_else(|| {
+                self.layer_shell
+                    .output_of(&yuna_wayland::ObjectId::from_raw(window.id()))
+            })
     }
 
     fn preferred_on(&self, output: OutputId) -> Option<Preferred> {

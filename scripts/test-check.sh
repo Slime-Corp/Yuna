@@ -148,7 +148,19 @@ expect_stopped map "two statics of one name in a file" "two statics named STARTI
 expect_stopped map "a static named by a macro's argument" "is named by a macro's argument" \
     "printf '\nmacro_rules! counted {\n    (\$name:ident) => {\n        static \$name: u8 = 0;\n    };\n}\n' >> crates/yuna/src/lib.rs"
 expect_stopped map "a Smithay entry for a file that no longer names it" "command.rs is listed under \\[smithay\\] but no longer names Smithay" \
-    "sed -i 's|^files = \\[$|&\n    \"crates/yuna/src/command.rs\",|' crates/map.toml"
+    "sed -i '/^\\[smithay\\]\$/{n;s|^files = \\[$|&\n    \"crates/yuna/src/command.rs\",|}' crates/map.toml"
+expect_stopped map "a new file of yuna naming wayland-rs" "named_wl.rs:1 names wayland-rs without its entry under \\[wayland-rs\\]" \
+    "printf 'use wayland_server::DisplayHandle;\n' > crates/yuna/src/named_wl.rs"
+expect_stopped map "a wayland-rs entry for a file that no longer names it" "command.rs is listed under \\[wayland-rs\\] but no longer names wayland-rs" \
+    "sed -i '/^\\[wayland-rs\\]\$/{n;s|^files = \\[$|&\n    \"crates/yuna/src/command.rs\",|}' crates/map.toml"
+expect_stopped map "a field added to State without an entry" "field .extra_field. of .State. has no entry under \\[state-fields\\]" \
+    "sed -i 's|^    pub layer_shell: crate::layer_shell::LayerShell,$|&\n    pub extra_field: bool,|' crates/yuna/src/state.rs"
+expect_stopped map "a field added to State without its reason" "lack a .reason., [0-9]+ from before M2.21 alone may" \
+    "sed -i 's/^pub(crate) struct State {$/&\n    pub extra_field: bool,/' crates/yuna/src/state.rs && printf 'extra_field = { crate = \"yuna-core\", until = \"M2.23\" }\n' >> crates/map.toml"
+expect_stopped map "a protocol module naming State" "layer_shell/place.rs:[0-9]+ names .State.: a protocol module" \
+    "printf 'use crate::state::State;\n' >> crates/yuna/src/layer_shell/place.rs"
+expect_stopped map "a state-fields entry for a field no longer on State" "field .gone_field. under \\[state-fields\\] .* is no longer on .State." \
+    "printf 'gone_field = { crate = \"yuna-core\", until = \"M2.23\" }\n' >> crates/map.toml"
 expect_stopped first-tests "a test of the first half that fails" "motion_broken::fails \\.\\.\\. FAILED" \
     "printf '\n#[cfg(test)]\nmod motion_broken { #[test] fn fails() { panic!(\"broken\") } }\n' >> crates/yuna/src/lib.rs"
 expect_stopped other-tests "a test of the other half that fails" "test broken::fails \\.\\.\\. FAILED" \

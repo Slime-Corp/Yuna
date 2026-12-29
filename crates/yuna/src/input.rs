@@ -61,6 +61,7 @@ use wayland_server::{DisplayHandle, Resource};
 use xkbcommon::xkb::{self, Keycode, Keysym};
 use yuna_motion::Change;
 use yuna_types::{OutputId, SeatId, WindowId};
+use yuna_wayland::layer_shell::Layer;
 
 use crate::Error;
 use crate::command::refusal;
@@ -285,30 +286,28 @@ impl State {
             x11: None,
         };
         // What the output draws then, as its frames do (`frames.rs`): a window moving is where
-        // it is drawn, not at its place; a window scrolled out is not, nor its popups. X11 menus
-        // over no window are over every window.
+        // it is drawn, not at its place; a window scrolled out is not, nor its popups. From front
+        // to back, in the order that `scene/read.rs` stacks.
+        let hit_layer = |layer: Layer| {
+            let layers = self.mapped_layers_on(output.id, layer);
+            layers.into_iter().rev().find_map(|(surface, (x, y))| {
+                let origin = (output.rect.x + f64::from(x), output.rect.y + f64::from(y));
+                hit(&surface, origin.into()).map(found)
+            })
+        };
         let menus = with_menus.then(|| self.x11_shown_menus(output));
-        for lone in menus.iter().flat_map(|menus| &menus.lone) {
-            let origin =
-                render::x11_menu_origin(&lone.surface, lone.corner, lone.x11_scale, output);
-            if let Some(under) = origin.and_then(|origin| hit(&lone.surface, origin)) {
-                return Some(found(under));
-            }
-        }
-        let frame = self.motion.frame(output.id, at);
-        let shown = frame
-            .windows
-            .iter()
-            .rev()
-            .filter(|drawn| drawn.rect.overlaps(&output.rect));
-        for drawn in shown {
-            let Some(toplevel) = self
+        let hit_lone_menu = || {
+            menus.iter().flat_map(|menus| &menus.lone).find_map(|lone| {
+                let origin =
+                    render::x11_menu_origin(&lone.surface, lone.corner, lone.x11_scale, output);
+                hit(&lone.surface, origin?).map(found)
+            })
+        };
+        let hit_window = |drawn: &yuna_motion::Drawn| {
+            let toplevel = self
                 .windows
                 .get(&drawn.window)
-                .and_then(|surface| self.toplevels.get(surface))
-            else {
-                continue;
-            };
+                .and_then(|surface| self.toplevels.get(surface))?;
             let rect = drawn.rect;
             let corner = Point::<f64, Logical>::from((rect.x, rect.y));
             // An X11 window's menus, topmost first, where the frame draws them, so that the
@@ -340,7 +339,7 @@ impl State {
                 && location.y >= rect.y
                 && location.y < rect.bottom();
             if !inside {
-                continue;
+                return None;
             }
             // Where the surface is drawn: for an X11 window, by Yuna's own element, so that the
             // X11 pixel the pointer lands on, its position times XWayland's scale, is the one
@@ -355,17 +354,30 @@ impl State {
                 ),
                 None => Some(corner - toplevel.geometry.loc.to_f64()),
             };
-            if let Some((surface, origin)) =
-                origin.and_then(|origin| hit(toplevel.wl_surface(), origin))
-            {
-                return Some(Hit {
-                    surface,
-                    origin,
-                    x11: toplevel.x11().cloned(),
-                });
-            }
-        }
-        None
+            let (surface, origin) = hit(toplevel.wl_surface(), origin?)?;
+            Some(Hit {
+                surface,
+                origin,
+                x11: toplevel.x11().cloned(),
+            })
+        };
+        let hit_windows = |windows: &[yuna_motion::Drawn]| {
+            let shown = windows.iter().rev();
+            shown
+                .filter(|drawn| drawn.rect.overlaps(&output.rect))
+                .find_map(hit_window)
+        };
+        let frame = self.motion.frame(output.id, at);
+        let stack = output.stack(&frame.windows);
+        let hit_under_fullscreen =
+            |layer: Layer| (!stack.covered).then(|| hit_layer(layer)).flatten();
+        hit_layer(Layer::Overlay)
+            .or_else(hit_lone_menu)
+            .or_else(|| hit_windows(stack.over_top))
+            .or_else(|| hit_under_fullscreen(Layer::Top))
+            .or_else(|| hit_windows(stack.under_top))
+            .or_else(|| hit_under_fullscreen(Layer::Bottom))
+            .or_else(|| hit_under_fullscreen(Layer::Background))
     }
 
     /// Sends a pointer's motion to `location`, onto `focus`, and ends its frame.
@@ -557,22 +569,38 @@ impl State {
         self.focus_what_is_drawn(seat);
         let serial = SERIAL_COUNTER.next_serial();
         if pressed {
-            let window = pointer
-                .current_focus()
-                .and_then(|surface| window_of_surface(&surface));
-            if let Some(id) = window
-                .as_ref()
-                .and_then(|root| self.toplevels.get(&root.id()))
-                .and_then(|toplevel| toplevel.window)
-                && self.layout.focused(seat) != Some(id)
-            {
-                match self.layout.focus_window(id) {
-                    Ok(()) => self.mark_layout_changed(Change::Animated),
-                    Err(error) => {
-                        tracing::debug!(error = %refusal(error), window = id.0, "focus refused")
+            let focused_root = pointer.current_focus().map(|surface| tree_root(&surface));
+            let clicked_layer = focused_root.as_ref().is_some_and(|root| {
+                self.layer_shell
+                    .is_layer_surface(&yuna_wayland::ObjectId::from_raw(root.id()))
+            });
+            let window = if clicked_layer {
+                if let Some(root) = &focused_root {
+                    self.layer_shell_clicked(root);
+                }
+                None
+            } else {
+                if self.layer_shell.clear_on_demand_focus() {
+                    self.focus_keyboard();
+                }
+                let window = pointer
+                    .current_focus()
+                    .and_then(|surface| window_of_surface(&surface));
+                if let Some(id) = window
+                    .as_ref()
+                    .and_then(|root| self.toplevels.get(&root.id()))
+                    .and_then(|toplevel| toplevel.window)
+                    && self.layout.focused(seat) != Some(id)
+                {
+                    match self.layout.focus_window(id) {
+                        Ok(()) => self.mark_layout_changed(Change::Animated),
+                        Err(error) => {
+                            tracing::debug!(error = %refusal(error), window = id.0, "focus refused")
+                        }
                     }
                 }
-            }
+                window
+            };
             if let Some(data) = self.seat_mut(seat) {
                 data.pressed_buttons.push(button);
                 data.last_button_press = window.map(|window| (serial, window));
@@ -613,7 +641,7 @@ impl State {
             .filter(|active| active.grab.has_ended())
             .map(|active| active.toplevel.clone());
         if let Some(toplevel) = ended {
-            self.give_keyboard_to(seat, Some(toplevel.clone()));
+            self.give_keyboard_back_to(seat, Some(toplevel.clone()));
             self.refresh_output_of(&toplevel);
         }
     }

@@ -84,7 +84,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | wlr-foreign-toplevel-management-unstable-v1 | — | Planned, 2b: a shell on top ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y | N | Y3 |
 | wlr-gamma-control-unstable-v1 | — | Not decided: Yuna draws the night light itself ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y | N | Y1 |
 | wlr-input-inhibitor-unstable-v1 | — | Not decided: replaced by `ext-session-lock-v1` | — | N | N | N |
-| wlr-layer-shell-unstable-v1 | — | Planned, 2b: a shell on top ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | Hollow, Amane | Y | Y5 | Y5 |
+| wlr-layer-shell-unstable-v1 | `zwlr_layer_shell_v1` | Offered, v5, every client outside a sandbox; popups come with M2.13 | Hollow, Amane | Y | Y5 | Y5 |
 | wlr-output-management-unstable-v1 | — | Planned, 2c, for kanshi and wlr-randr | — | Y | N | Y4 |
 | wlr-output-power-management-unstable-v1 | — | Not decided: no application needs it | — | N | N | Y1 |
 | wlr-screencopy-unstable-v1 | `zwlr_screencopy_manager_v1` | Offered, v3, into `wl_shm` buffers and dmabufs, every client outside a sandbox, its own seat's outputs ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)) | uwui's measures, older grim and wf-recorder | Y | N | Y3 |

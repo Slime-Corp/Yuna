@@ -487,6 +487,8 @@ impl State {
         let output_rect = self.outputs[index].rect;
         lists.show(&output_rect, &self.outputs[index].told);
         let shown = lists.shown.as_slice();
+        let covered = self.outputs[index].stack(shown).covered;
+        let covered_before = std::mem::replace(&mut self.outputs[index].covered, covered);
         let menus = self.x11_shown_menus(&self.outputs[index]);
         // What this frame shows; a cause noted from here on is the next frame's.
         let causes = self.outputs[index].draw_causes.take();
@@ -518,6 +520,17 @@ impl State {
                 self.counters.frame_callbacks += sent;
                 self.x11_menu_called_back(&lone.surface, now);
             }
+        }
+        for layer_surface in self.shown_layer_surfaces_on(index) {
+            self.send_layer_surface_frames(&layer_surface, now);
+        }
+        if covered && !covered_before {
+            // Those it hides may wait for a callback, or for news of an image, asked while they
+            // showed.
+            for (surface, _) in self.covered_layer_surfaces() {
+                discard_presentation_feedback(&surface);
+            }
+            self.arm_hidden_frames();
         }
         let misses = &mut self.outputs[index].content_misses;
         *misses = match (drew, running.for_content) {
@@ -624,6 +637,9 @@ impl State {
         for lone in &menus.lone {
             take(&lone.surface);
         }
+        for layer_surface in self.shown_layer_surfaces_on(index) {
+            take(&layer_surface);
+        }
         any.then_some(feedback)
     }
 
@@ -678,6 +694,15 @@ impl State {
             .map(|toplevel| toplevel.wl_surface().clone())
     }
 
+    /// Sends the frame callbacks the tree of the layer surface `root` waits for, stamped `now`.
+    fn send_layer_surface_frames(&mut self, root: &WlSurface, now: Duration) {
+        let sent = send_frame_callbacks(root, now);
+        if sent > 0 {
+            self.counters.frame_callbacks += sent;
+            self.layer_shell_called_back(root, now);
+        }
+    }
+
     /// Sends the frame callbacks the surfaces of the toplevel of `root` wait for, stamped `now`.
     fn send_frames(&mut self, root: &WlSurface, now: Duration) {
         let mut sent = 0;
@@ -706,6 +731,8 @@ impl State {
             self.events.arranged(output.id, &before, &output.placed);
             output.told = self.motion.told_visible(output.id, now);
             output.in_motion = self.motion.end(output.id, now).is_some();
+            self.layer_shell
+                .set_covered(output.id, output.is_to_be_covered());
         }
         self.tell_windows();
         self.focus_keyboard();
@@ -882,22 +909,28 @@ impl State {
         }
     }
 
-    /// At a refresh boundary, gives the seat's keyboard to the window the seat focuses, or to
-    /// the topmost popup of a grab on it; and puts the seat's pointer on what is under it now
+    /// Gives the seat's keyboard to the layer surface that takes it, else to the window the seat
+    /// focuses, or to the topmost popup of a grab on it; and puts the seat's pointer on what is under it now
     /// that windows moved, unless they move on its output: then its focus waits for the next
-    /// pointer event or the motion's end (ADR-0054). Only here does a keyboard change window:
-    /// between boundaries, `popups.rs` moves it within the window it is on, and a click moves the
-    /// seat's focus.
-    fn focus_keyboard(&mut self) {
+    /// pointer event or the motion's end (ADR-0054). It runs at each arrangement, at a refresh
+    /// boundary, and at once when a layer surface takes the keyboard or lets it go. Only here does
+    /// a keyboard change window: `popups.rs` moves it within the window it is on, and a click moves
+    /// the seat's focus, which the next arrangement follows.
+    pub(crate) fn focus_keyboard(&mut self) {
         let seat = self.served.id();
-        let window = self
-            .layout
-            .focused(seat)
-            .and_then(|window| self.root_of(window));
-        self.give_keyboard_to(seat, window);
+        let focused = self.layout.focused(seat);
+        let window = focused.and_then(|window| self.root_of(window));
+        self.give_keyboard_back_to(seat, window);
         if !self.pointer_in_motion(seat) {
             self.refresh_pointer_focus(seat);
         }
+    }
+
+    /// Gives `seat`'s keyboard to the toplevel surface `window`, as [`State::give_keyboard_to`]
+    /// does, unless a layer surface takes it.
+    pub(crate) fn give_keyboard_back_to(&mut self, seat: SeatId, window: Option<WlSurface>) {
+        let focus = self.layer_shell_keyboard_focus().or(window);
+        self.give_keyboard_to(seat, focus);
     }
 
     /// Gives `seat`'s keyboard to the toplevel surface `window`, or to the topmost popup of a
@@ -941,7 +974,14 @@ impl State {
             .into_iter()
             .filter(|(surface, _)| waits_for_frame(surface))
             .map(|(_, last)| hidden_frame_due(last, now));
-        let due = menus.chain(self.hidden_frames.earliest()).min();
+        let layers = self.covered_layer_surfaces().into_iter();
+        let layers = layers
+            .filter(|(surface, _)| waits_for_frame(surface))
+            .map(|(_, last)| hidden_frame_due(last, now));
+        let due = menus
+            .chain(layers)
+            .chain(self.hidden_frames.earliest())
+            .min();
         self.clock.disarm(Deadline::HiddenFrames);
         if let Some(at) = due {
             self.clock.arm(Deadline::HiddenFrames, at);
@@ -973,6 +1013,11 @@ impl State {
             let sent = send_frame_callbacks(&menu, now);
             self.counters.frame_callbacks += sent;
             self.x11_menu_called_back(&menu, now);
+        }
+        for (surface, last) in self.covered_layer_surfaces() {
+            if hidden_frame_due(last, now) <= now {
+                self.send_layer_surface_frames(&surface, now);
+            }
         }
         self.arm_hidden_frames();
     }

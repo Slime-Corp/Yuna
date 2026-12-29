@@ -934,6 +934,7 @@ dependencies = [
  "yuna-scene",
  "yuna-surfaces",
  "yuna-types",
+ "yuna-wayland",
  "zbus",
 ]
 
@@ -1032,6 +1033,8 @@ name = "yuna-wayland"
 version = "0.1.0"
 dependencies = [
  "rustix",
+ "wayland-protocols-wlr",
+ "wayland-server",
 ]
 
 [[package]]

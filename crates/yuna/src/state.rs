@@ -14,15 +14,16 @@ use std::time::Duration;
 use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::PopupManager;
+use smithay::desktop::utils::with_surfaces_surface_tree;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::input::{Seat, SeatHandler, SeatState};
-use smithay::utils::ClockSource;
-use smithay::utils::Monotonic;
+use smithay::output::Output as SmithayOutput;
+use smithay::utils::{ClockSource, Monotonic, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
-    TraversalAction, add_pre_commit_hook, get_parent, get_role, is_sync_subsurface,
-    with_surface_tree_downward,
+    TraversalAction, add_pre_commit_hook, get_parent, get_role, give_role, is_sync_subsurface,
+    with_states, with_surface_tree_downward,
 };
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufState, get_dmabuf};
@@ -39,12 +40,18 @@ use smithay::wayland::xdg_activation::XdgActivationState;
 use wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities;
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId, ObjectId};
 use wayland_server::protocol::wl_buffer::WlBuffer;
+use wayland_server::protocol::wl_output::WlOutput;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
-use yuna_layout::Layout;
+use yuna_layout::{Layout, OutputInsets};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_render::Renderer;
+use yuna_surfaces::UpdateNumber;
 use yuna_types::{OutputId, SeatId, WindowId};
+use yuna_wayland::layer_shell::{
+    Layer as WlrLayer, LayerShellDispatch, SURFACE_ROLE as LAYER_SURFACE_ROLE, ShellRequest,
+    SurfaceEvent, SurfaceRequest,
+};
 
 use crate::capture::{CaptureTicket, PendingCapture, WatchedFrame};
 use crate::captures_out::CapturesOut;
@@ -238,6 +245,8 @@ pub(crate) struct State {
     pub recovery: crate::recovery::Recovery,
     /// The commits that wait for their buffer to be drawn.
     pub waits: crate::waits::Waits,
+    /// `wlr-layer-shell-unstable-v1`, Yuna's first protocol module in its new shape (M2.21).
+    pub layer_shell: crate::layer_shell::LayerShell,
 }
 
 impl State {
@@ -382,6 +391,13 @@ impl State {
             frames_out: crate::flights::FramesOut::new(),
             recovery: crate::recovery::Recovery::new(device.clone()),
             waits: crate::waits::Waits::new().map_err(|e| Error::EventLoop(e.to_string()))?,
+            layer_shell: {
+                yuna_wayland::create_layer_shell_global::<State>(
+                    dh,
+                    crate::security_context::is_trusted,
+                );
+                crate::layer_shell::LayerShell::default()
+            },
         };
         if served != ServedSeat::Owner {
             state.act_as_input_method(seat);
@@ -603,6 +619,9 @@ impl CompositorHandler for State {
             self.x11.shell_surfaces.destroyed(&surface.id());
             self.x11_surface_destroyed(surface);
         }
+        if get_role(surface) == Some(LAYER_SURFACE_ROLE) {
+            self.layer_shell_surface_destroyed(surface);
+        }
     }
 }
 
@@ -611,11 +630,15 @@ impl State {
     /// follow, so its window is drawn again without it here.
     fn subsurface_gone(&mut self, surface: &WlSurface, parent: &WlSurface) {
         let root = tree_root(parent);
-        let toplevel = crate::popups::popup_toplevel(&root).unwrap_or(root);
+        let toplevel = crate::popups::popup_toplevel(&root).unwrap_or(root.clone());
         let shown_on = self
             .toplevels
             .get(&toplevel.id())
-            .and_then(|toplevel| toplevel.shown_on);
+            .and_then(|toplevel| toplevel.shown_on)
+            .or_else(|| {
+                self.layer_shell
+                    .output_of(&yuna_wayland::ObjectId::from_raw(root.id()))
+            });
         if let Some(output) = shown_on {
             self.schedule_refresh_for_content(output, DrawCause::Commit(client_number(surface)));
         }
@@ -692,6 +715,8 @@ impl State {
         } else if get_role(&root) == Some(crate::xwayland::SURFACE_ROLE) {
             // An override-redirect window's: a menu or a tooltip.
             self.x11_menu_committed(&root);
+        } else if get_role(&root) == Some(LAYER_SURFACE_ROLE) {
+            self.layer_shell_committed(&root, &surfaces);
         }
         surfaces.clear();
         self.applied_in_tree = surfaces;
@@ -788,4 +813,376 @@ impl PointerConstraintsHandler for State {}
 
 impl OutputHandler for State {}
 
+/// Narrow read-only view of [`State`] passed to [`crate::layer_shell::LayerShell`].
+struct LayerShellCoreView<'a> {
+    display_handle: &'a DisplayHandle,
+    outputs: &'a [VirtualOutput],
+    layout: &'a Layout,
+    seat: SeatId,
+}
+
+/// Resolves a `yuna_wayland::ObjectId` to a live `WlSurface` whose Smithay `SurfaceUserData` is
+/// still attached (returns `None` during or after `wl_surface` destruction).
+fn live_wl_surface(
+    display_handle: &DisplayHandle,
+    id: &yuna_wayland::ObjectId,
+) -> Option<WlSurface> {
+    let raw = id.raw()?;
+    let wl = WlSurface::from_id(display_handle, raw.clone()).ok()?;
+    (wl.is_alive()
+        && wl
+            .data::<smithay::wayland::compositor::SurfaceUserData>()
+            .is_some())
+    .then_some(wl)
+}
+
+impl crate::layer_shell::LayerShellView for LayerShellCoreView<'_> {
+    fn surface_has_other_role(&self, surface: &yuna_wayland::ObjectId) -> bool {
+        let Some(wl) = live_wl_surface(self.display_handle, surface) else {
+            return false;
+        };
+        get_role(&wl).is_some_and(|role| role != LAYER_SURFACE_ROLE)
+    }
+
+    fn surface_has_buffer(&self, surface: &yuna_wayland::ObjectId) -> bool {
+        let Some(wl) = live_wl_surface(self.display_handle, surface) else {
+            return false;
+        };
+        crate::shell::has_buffer(&wl)
+    }
+
+    fn surface_has_pending_buffer(&self, surface: &yuna_wayland::ObjectId) -> bool {
+        let Some(wl) = live_wl_surface(self.display_handle, surface) else {
+            return false;
+        };
+        with_states(&wl, |states| {
+            matches!(
+                states
+                    .cached_state
+                    .get::<SurfaceAttributes>()
+                    .pending()
+                    .buffer,
+                Some(BufferAssignment::NewBuffer(_))
+            )
+        })
+    }
+
+    fn output_of(&self, output: &yuna_wayland::ObjectId) -> Option<OutputId> {
+        let raw = output.raw()?;
+        let wl = WlOutput::from_id(self.display_handle, raw.clone()).ok()?;
+        let smithay_output = SmithayOutput::from_resource(&wl)?;
+        self.outputs
+            .iter()
+            .find(|o| o.output == smithay_output)
+            .map(|o| o.id)
+    }
+
+    fn default_output(&self) -> Option<OutputId> {
+        self.layout
+            .active_output(self.seat)
+            .or_else(|| self.outputs.first().map(|o| o.id))
+    }
+
+    fn a_window_is_focused(&self) -> bool {
+        self.layout.focused(self.seat).is_some()
+    }
+
+    fn output_logical_size(&self, output: OutputId) -> Option<(i32, i32)> {
+        let output = self.outputs.iter().find(|o| o.id == output)?;
+        Some((output.rect.w.round() as i32, output.rect.h.round() as i32))
+    }
+
+    fn next_commit(&self, surface: &yuna_wayland::ObjectId) -> UpdateNumber {
+        let Some(wl) = live_wl_surface(self.display_handle, surface) else {
+            return UpdateNumber(1);
+        };
+        crate::waits::next_commit(&wl)
+    }
+
+    fn next_serial(&self) -> yuna_wayland::Serial {
+        yuna_wayland::Serial(u32::from(SERIAL_COUNTER.next_serial()))
+    }
+}
+
+impl State {
+    fn wl_surface_of(&self, id: &yuna_wayland::ObjectId) -> Option<WlSurface> {
+        live_wl_surface(&self.display_handle, id)
+    }
+
+    /// Runs `f` with a narrow read-only view of `State` beside `&mut self.layer_shell`, then
+    /// applies every returned [`crate::layer_shell::LayerShellChange`] immediately before
+    /// returning.
+    fn run_layer_shell(
+        &mut self,
+        f: impl FnOnce(
+            &mut crate::layer_shell::LayerShell,
+            &LayerShellCoreView<'_>,
+        ) -> Vec<crate::layer_shell::LayerShellChange>,
+    ) -> bool {
+        let changes = {
+            let view = LayerShellCoreView {
+                display_handle: &self.display_handle,
+                outputs: &self.outputs,
+                layout: &self.layout,
+                seat: self.served.id(),
+            };
+            f(&mut self.layer_shell, &view)
+        };
+        self.apply_layer_shell_changes(changes)
+    }
+
+    /// Applies changes returned by [`crate::layer_shell::LayerShell`] immediately. Returns
+    /// `true` if a protocol error was posted.
+    fn apply_layer_shell_changes(
+        &mut self,
+        changes: Vec<crate::layer_shell::LayerShellChange>,
+    ) -> bool {
+        use crate::layer_shell::LayerShellChange;
+        let display = yuna_wayland::Display::from_wayland(self.display_handle.clone());
+        let mut errored = false;
+        for change in changes {
+            match change {
+                LayerShellChange::PostError(error) => {
+                    display.post_error(&error);
+                    errored = true;
+                }
+                LayerShellChange::AssignRole { surface } => {
+                    if let Some(wl) = self.wl_surface_of(&surface) {
+                        let _ = give_role(&wl, LAYER_SURFACE_ROLE);
+                    }
+                }
+                LayerShellChange::SendEvent { object, event } => {
+                    if matches!(event, SurfaceEvent::Configure { .. }) {
+                        self.counters.configures += 1;
+                    }
+                    display.send_layer_surface_event(&object, event);
+                }
+                LayerShellChange::EnterOutput { surface, output } => {
+                    if let (Some(wl), Some(index)) =
+                        (self.wl_surface_of(&surface), self.output_index(output))
+                    {
+                        let smithay_output = &self.outputs[index].output;
+                        with_surfaces_surface_tree(&wl, |s, _| smithay_output.enter(s));
+                        self.tell_preferred_scale(&wl, output);
+                    }
+                }
+                LayerShellChange::LeaveOutput { surface, output } => {
+                    if let (Some(wl), Some(index)) =
+                        (self.wl_surface_of(&surface), self.output_index(output))
+                    {
+                        let smithay_output = &self.outputs[index].output;
+                        with_surfaces_surface_tree(&wl, |s, _| smithay_output.leave(s));
+                        // No frame will show what it last committed.
+                        crate::frames::discard_presentation_feedback(&wl);
+                    }
+                }
+                LayerShellChange::TellScale { surface, output } => {
+                    if let Some(wl) = self.wl_surface_of(&surface) {
+                        self.tell_preferred_scale(&wl, output);
+                    }
+                }
+                LayerShellChange::SetOutputInsets {
+                    output,
+                    top,
+                    right,
+                    bottom,
+                    left,
+                } => {
+                    let insets = OutputInsets {
+                        top,
+                        right,
+                        bottom,
+                        left,
+                    };
+                    if let Err(error) = self.layout.set_output_insets(output, insets) {
+                        tracing::warn!(
+                            error = %refusal(error),
+                            output = output.0,
+                            "setting output insets refused"
+                        );
+                    } else {
+                        self.mark_layout_changed(Change::Animated);
+                    }
+                }
+                LayerShellChange::UpdateKeyboardFocus => {
+                    self.focus_keyboard();
+                }
+                LayerShellChange::ScheduleRefresh {
+                    output,
+                    content,
+                    under_fullscreen,
+                } => {
+                    let covered = self
+                        .output_index(output)
+                        .is_some_and(|index| self.outputs[index].covered);
+                    if under_fullscreen && covered {
+                        // Nothing to draw, and a refresh would hold back the game's own: what
+                        // uncovers it draws it. Its client is called back as a hidden window's.
+                        self.arm_hidden_frames();
+                    } else if content {
+                        self.schedule_refresh_for_content(
+                            output,
+                            DrawCause::Commit(self.committing_client),
+                        );
+                    } else {
+                        self.arm_refresh(output);
+                    }
+                }
+                LayerShellChange::DismissPopup { popup: _ } => {
+                    // Unparented `xdg_popup` objects (the only ones `get_popup` accepts) are
+                    // already dismissed once in `State::popup_created` (`popups.rs`); real layer
+                    // popups come in M2.13.
+                }
+            }
+        }
+        errored
+    }
+
+    /// Pre-commit protocol checks for a layer surface (`waits.rs`). Returns `true` if a protocol
+    /// error was posted.
+    pub(crate) fn layer_shell_pre_commit(
+        &mut self,
+        surface: &WlSurface,
+        buffer: crate::layer_shell::BufferChange,
+    ) -> bool {
+        let id = yuna_wayland::ObjectId::from_raw(surface.id());
+        self.run_layer_shell(|module, view| module.pre_commit(view, &id, buffer))
+    }
+
+    /// A commit applied on layer surface `root`, `surfaces` those in its tree that applied.
+    fn layer_shell_committed(&mut self, root: &WlSurface, surfaces: &[WlSurface]) {
+        let id = yuna_wayland::ObjectId::from_raw(root.id());
+        let commit = crate::waits::applied_commit(root);
+        let has_buffer = crate::shell::has_buffer(root);
+        let content = std::mem::take(&mut self.committed_content);
+        // A surface enters its output once shown: the first time, as the module maps it.
+        if has_buffer
+            && let Some(output) = self.layer_shell.output_of(&id)
+            && let Some(index) = self.output_index(output)
+        {
+            for surface in surfaces {
+                self.outputs[index].output.enter(surface);
+            }
+        }
+        self.run_layer_shell(|module, view| {
+            module.surface_applied(view, &id, commit, has_buffer, content)
+        });
+        let covered = |output| {
+            let index = self.output_index(output);
+            index.is_some_and(|index| self.outputs[index].covered)
+        };
+        if self.layer_shell.is_hidden(&id, covered) {
+            crate::frames::discard_presentation_feedback(root);
+        }
+    }
+
+    /// `surface`, which had the layer-surface role, was destroyed.
+    fn layer_shell_surface_destroyed(&mut self, surface: &WlSurface) {
+        let id = yuna_wayland::ObjectId::from_raw(surface.id());
+        self.run_layer_shell(|module, view| module.surface_destroyed(view, &id));
+    }
+
+    /// Output `output` changed size or scale: re-arrange its layer surfaces.
+    pub(crate) fn layer_shell_output_configured(&mut self, output: OutputId) {
+        self.run_layer_shell(|module, view| module.output_configured(view, output));
+    }
+
+    /// Output `output` is being removed: close its layer surfaces.
+    pub(crate) fn layer_shell_output_removed(&mut self, output: OutputId) {
+        let changes = self.layer_shell.output_removed(output);
+        self.apply_layer_shell_changes(changes);
+    }
+
+    /// Pointer button pressed on layer surface `root`.
+    pub(crate) fn layer_shell_clicked(&mut self, root: &WlSurface) {
+        let id = yuna_wayland::ObjectId::from_raw(root.id());
+        let changes = self.layer_shell.surface_clicked(&id);
+        self.apply_layer_shell_changes(changes);
+    }
+
+    /// Mapped layer surfaces on `output` in `layer`, bottom to top, resolved to live `WlSurface`s
+    /// with their output-local `(x, y)` positions.
+    pub(crate) fn mapped_layers_on(
+        &self,
+        output: OutputId,
+        layer: WlrLayer,
+    ) -> Vec<(WlSurface, (i32, i32))> {
+        self.layer_shell
+            .mapped_on(output, layer)
+            .into_iter()
+            .filter_map(|mapped| {
+                self.wl_surface_of(mapped.surface)
+                    .map(|wl| (wl, mapped.position))
+            })
+            .collect()
+    }
+
+    /// Every mapped layer surface on `output`, across all layers, resolved to live `WlSurface`s.
+    pub(crate) fn mapped_layer_surfaces_on(&self, output: OutputId) -> Vec<WlSurface> {
+        self.layer_shell
+            .mapped_surfaces_on(output)
+            .into_iter()
+            .filter_map(|(id, _)| self.wl_surface_of(id))
+            .collect()
+    }
+
+    /// Those that output `index` shows: under a fullscreen window that covers it, the `overlay`
+    /// layer's alone.
+    pub(crate) fn shown_layer_surfaces_on(&self, index: usize) -> Vec<WlSurface> {
+        let output = &self.outputs[index];
+        self.layer_shell
+            .mapped_surfaces_on(output.id)
+            .into_iter()
+            .filter(|(_, under_fullscreen)| !(output.covered && *under_fullscreen))
+            .filter_map(|(id, _)| self.wl_surface_of(id))
+            .collect()
+    }
+
+    /// The layer surfaces that a fullscreen window hides, with when each was last called back: they
+    /// get their frame callbacks at the hidden windows' rate (`frames.rs`).
+    pub(crate) fn covered_layer_surfaces(&self) -> Vec<(WlSurface, Option<Duration>)> {
+        self.outputs
+            .iter()
+            .filter(|output| output.covered)
+            .flat_map(|output| self.layer_shell.mapped_surfaces_on(output.id))
+            .filter(|(_, under_fullscreen)| *under_fullscreen)
+            .filter_map(|(id, _)| {
+                let last = self.layer_shell.last_called_back(id);
+                self.wl_surface_of(id).map(|surface| (surface, last))
+            })
+            .collect()
+    }
+
+    /// The frame callbacks of layer surface `root` were sent at `now`.
+    pub(crate) fn layer_shell_called_back(&mut self, root: &WlSurface, now: Duration) {
+        let id = yuna_wayland::ObjectId::from_raw(root.id());
+        self.layer_shell.called_back(&id, now);
+    }
+
+    /// The `WlSurface` of the layer surface that currently holds keyboard focus, if any.
+    pub(crate) fn layer_shell_keyboard_focus(&self) -> Option<WlSurface> {
+        let id = self.layer_shell.keyboard_focus()?;
+        self.wl_surface_of(id)
+    }
+}
+
+impl LayerShellDispatch for State {
+    fn layer_shell_request(&mut self, object: &yuna_wayland::ObjectHandle, request: ShellRequest) {
+        self.run_layer_shell(|module, view| module.handle_shell_request(view, object, request));
+    }
+
+    fn layer_surface_request(
+        &mut self,
+        object: &yuna_wayland::ObjectHandle,
+        request: SurfaceRequest,
+    ) {
+        self.run_layer_shell(|module, view| module.handle_surface_request(view, object, request));
+    }
+
+    fn layer_surface_destroyed(&mut self, object: &yuna_wayland::ObjectId) {
+        self.run_layer_shell(|module, view| module.object_destroyed(view, object));
+    }
+}
+
 smithay::delegate_dispatch2!(State);
+yuna_wayland::delegate_layer_shell!(State);

@@ -19,7 +19,7 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_ipc::Refusal;
 use yuna_layout::{OutputConfig, Placed};
 use yuna_motion::{Change, Drawn};
-use yuna_types::{FrameId, OutputId, Point, Rect, SeatId, WindowId};
+use yuna_types::{EPSILON, FrameId, OutputId, Point, Rect, SeatId, WindowId};
 
 use crate::Error;
 use crate::capture::Failure;
@@ -315,6 +315,10 @@ pub(crate) struct VirtualOutput {
     pub drawings: Drawings,
     /// The windows it shows, bottom to top, as the layout last arranged them: their places.
     pub placed: Vec<Placed>,
+    /// Whether a fullscreen window covered it on its last frame ([`Stack::covered`]): the layer
+    /// surfaces under it get their frame callbacks at the hidden windows' rate, and their commits
+    /// arm no refresh.
+    pub covered: bool,
     /// What its last frame drew, bottom to top, as the motion gave it: what a capture of that
     /// frame cuts.
     pub drawn: Vec<Drawn>,
@@ -347,7 +351,52 @@ pub(crate) struct VirtualOutput {
     pub commits_from: u64,
 }
 
+/// A frame's windows among its output's layer surfaces.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Stack<'a> {
+    /// The windows under the `top` layer, back to front.
+    pub under_top: &'a [Drawn],
+    /// Those over it: the first fullscreen one, a game or a film, and those in front of it.
+    pub over_top: &'a [Drawn],
+    /// Whether a fullscreen window covers the output: no layer surface under it shows, not even
+    /// around a window smaller than the output, or through one that is not opaque, as `xdg-shell`
+    /// asks. Those of the `overlay` layer still do.
+    pub covered: bool,
+}
+
 impl VirtualOutput {
+    /// How `shown`, the windows of a frame of it, back to front, go among its layer surfaces. A
+    /// fullscreen window scrolled off it counts for nothing.
+    pub(crate) fn stack<'a>(&self, shown: &'a [Drawn]) -> Stack<'a> {
+        let is_fullscreen =
+            |drawn: &Drawn| drawn.placed.fills_output && drawn.rect.overlaps(&self.rect);
+        let first = shown.iter().position(is_fullscreen);
+        let (under_top, over_top) = shown.split_at(first.unwrap_or(shown.len()));
+        let covered = over_top.iter().any(|drawn| {
+            drawn.placed.fills_output && drawn.alpha >= 1.0 && self.is_centred_on(&drawn.rect)
+        });
+        Stack {
+            under_top,
+            over_top,
+            covered,
+        }
+    }
+
+    /// Whether a fullscreen window covers it where the layout puts its windows, which a motion may
+    /// not have reached yet.
+    pub(crate) fn is_to_be_covered(&self) -> bool {
+        let mut placed = self.placed.iter();
+        placed.any(|placed| placed.fills_output && self.is_centred_on(&placed.rect))
+    }
+
+    /// Whether `rect`, a fullscreen window's, is centred on it, and so its tile lies on the whole
+    /// output: to half a pixel, as the window's corner is put on a whole one.
+    fn is_centred_on(&self, rect: &Rect) -> bool {
+        let half_a_pixel = 0.5 / self.mode.scale().get() + EPSILON;
+        let (window, output) = (rect.center(), self.rect.center());
+        (window.x - output.x).abs() <= half_a_pixel && (window.y - output.y).abs() <= half_a_pixel
+    }
+
     /// The time hit tests, the pointer's focus and MCP's `windows` read its motion at, at `now`:
     /// `now`, or the time its last frame sampled if that is later, so that none reads a motion
     /// that frame drew past. Once it drew a motion's end, they read the output at rest, as it
@@ -471,6 +520,7 @@ impl State {
             held_feedback: Vec::new(),
             drawings: Drawings::default(),
             placed: Vec::new(),
+            covered: false,
             drawn: Vec::new(),
             drawn_on: Rect::new(0.0, 0.0, 0.0, 0.0),
             told: Vec::new(),
@@ -619,6 +669,10 @@ impl State {
         if rescaled {
             self.tell_scale_of(id);
         }
+        // After the scale, so that a bar draws once, at the new one.
+        if resized || rescaled {
+            self.layer_shell_output_configured(id);
+        }
         if resized || rescaled {
             self.fail_captures(
                 id,
@@ -665,8 +719,8 @@ impl State {
         }
     }
 
-    /// Tells every surface of the windows shown on output `id`, their popups' included, the
-    /// output's scale.
+    /// Tells every surface of the windows and layer surfaces shown on output `id`, their popups'
+    /// included, the output's scale.
     fn tell_scale_of(&mut self, id: OutputId) {
         let shown: Vec<WlSurface> = self
             .toplevels
@@ -676,6 +730,9 @@ impl State {
             .collect();
         for root in shown {
             self.for_each_window_tree(&root, |tree| self.tell_preferred_scale(tree, id));
+        }
+        for layer_surface in self.mapped_layer_surfaces_on(id) {
+            self.tell_preferred_scale(&layer_surface, id);
         }
     }
 
@@ -722,6 +779,7 @@ impl State {
             // left: it is called back meanwhile as a hidden window.
             self.hidden_window_may_wait(&root);
         }
+        self.layer_shell_output_removed(id);
         self.clock.disarm(Deadline::Refresh(id));
         self.clock.disarm(Deadline::Presentation(id));
         self.fail_captures(id, "its output was removed", Failure::OutputGone);

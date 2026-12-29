@@ -42,6 +42,7 @@ mod input_net;
 mod input_net_more;
 mod keyboard_layouts;
 mod late_drawing;
+mod layer_shell;
 mod logged;
 mod mcp;
 mod minimising;

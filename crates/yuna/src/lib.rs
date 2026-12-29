@@ -47,6 +47,7 @@ mod frames;
 mod input;
 pub mod ipc;
 mod keymap;
+mod layer_shell;
 mod locks;
 pub mod mcp;
 mod output;
@@ -104,6 +105,7 @@ pub use input::{
     MAX_HELD_KEYS, MAX_SCROLL_STEPS, MAX_TYPED, PointerDescription,
 };
 pub use keymap::{KeyboardLayout, MAX_LAYOUT_NAME};
+pub use layer_shell::{MAX_LAYER_SURFACES, MAX_LAYER_SURFACES_PER_CLIENT};
 pub use output::{InvalidOutput, MAX_OUTPUTS, OutputMode, RETIRED_GLOBAL_LIFETIME, RefreshAt};
 pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
 #[doc(hidden)]

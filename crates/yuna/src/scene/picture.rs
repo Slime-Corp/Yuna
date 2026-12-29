@@ -29,6 +29,8 @@ pub(super) enum GroupKey {
     Window(WindowId),
     /// A popup or an X11 menu, by its root surface.
     Popup(SurfaceId),
+    /// A layer surface (`wlr-layer-shell-unstable-v1`), by its root surface.
+    Layer(SurfaceId),
 }
 
 /// A window, a popup or an X11 menu: a group of the scene, whose box cuts what it holds.

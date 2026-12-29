@@ -36,6 +36,7 @@ use yuna_types::{
     BufferId, BufferRect, BufferSourceRect, ClientId, DeviceId, Point, Rect, Size, SurfaceId,
     Transform,
 };
+use yuna_wayland::layer_shell::Layer;
 
 use super::copies::{Copies, SharedMemory, ShownDmabuf};
 use super::picture::{
@@ -189,6 +190,62 @@ impl Reader {
         surfaces: &mut Vec<WlSurface>,
     ) {
         self.too_large = None;
+        let stack = output.stack(shown);
+        if !stack.covered {
+            self.read_layers(state, output, Layer::Background, picture, surfaces);
+            self.read_layers(state, output, Layer::Bottom, picture, surfaces);
+        }
+        self.read_windows(state, output, stack.under_top, menus, picture, surfaces);
+        if !stack.covered {
+            self.read_layers(state, output, Layer::Top, picture, surfaces);
+        }
+        self.read_windows(state, output, stack.over_top, menus, picture, surfaces);
+        self.read_lone_menus(output, menus, picture, surfaces);
+        self.read_layers(state, output, Layer::Overlay, picture, surfaces);
+    }
+
+    /// Reads the layer surfaces on `output` in `layer`, back to front.
+    fn read_layers(
+        &mut self,
+        state: &State,
+        output: &VirtualOutput,
+        layer: Layer,
+        picture: &mut Picture,
+        surfaces: &mut Vec<WlSurface>,
+    ) {
+        let scale = output.mode.scale().get();
+        for (surface, position) in state.mapped_layers_on(output.id, layer) {
+            let start = picture.surfaces.len();
+            let bounds = self.read_tree(&surface, picture, surfaces);
+            let corner = (
+                (f64::from(position.0) * scale).round() as i32,
+                (f64::from(position.1) * scale).round() as i32,
+            );
+            let (place, at) = popup_place(corner, bounds, output.mode.scale());
+            move_by(picture, start, at);
+            if let Some(read) = self.surfaces.get(&surface.id()) {
+                push_group(
+                    picture,
+                    start,
+                    GroupKey::Layer(read.id),
+                    &surface,
+                    place,
+                    1.0,
+                );
+            }
+        }
+    }
+
+    /// Reads `shown` windows, their popups and their X11 menus, back to front.
+    fn read_windows(
+        &mut self,
+        state: &State,
+        output: &VirtualOutput,
+        shown: &[Drawn],
+        menus: &ShownMenus,
+        picture: &mut Picture,
+        surfaces: &mut Vec<WlSurface>,
+    ) {
         // Taken out while the trees are read.
         let mut popups = std::mem::take(&mut self.popups);
         for drawn in shown {
@@ -248,6 +305,16 @@ impl Reader {
             }
         }
         self.popups = popups;
+    }
+
+    /// Reads lone X11 menus, back to front.
+    fn read_lone_menus(
+        &mut self,
+        output: &VirtualOutput,
+        menus: &ShownMenus,
+        picture: &mut Picture,
+        surfaces: &mut Vec<WlSurface>,
+    ) {
         for lone in menus.lone.iter().rev() {
             let corner = (lone.corner.x, lone.corner.y);
             self.read_menu(

@@ -560,6 +560,10 @@ impl State {
             return;
         }
         self.next_window_id += 1;
+        if self.layout.focused(seat) == Some(window) {
+            // It takes the keyboard, from a bar clicked to start it too.
+            self.layer_shell.clear_on_demand_focus();
+        }
         self.windows.insert(window, root.id());
         self.window_ids.insert(window);
         self.events.window_opened(window, seat);

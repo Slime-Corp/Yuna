@@ -106,6 +106,7 @@ pub(crate) fn run(state: &mut State, caller: Caller, command: Command) -> Result
             let moved = crate::events::moved_by(state, seat, &command);
             let applied = apply_to_layout(&mut state.layout, seat, command);
             if applied.changed {
+                state.layer_shell.clear_on_demand_focus();
                 state.mark_layout_changed(Change::Animated);
                 for window in moved {
                     state.events.window_moved(window);

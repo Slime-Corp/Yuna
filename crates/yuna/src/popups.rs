@@ -217,6 +217,12 @@ impl State {
             self.dismiss_popup(&toplevel, &popup);
             return;
         }
+        if self.layer_shell_keyboard_focus().is_some() {
+            // The grab would take the keyboard from it, and end at the next arrangement.
+            tracing::debug!("a popup grab is refused: a layer surface holds the keyboard");
+            self.dismiss_popup(&toplevel, &popup);
+            return;
+        }
         // Smithay refuses, with a protocol error, a grab whose parent is not the topmost grabbing
         // popup; xdg-shell allows a new menu on the window, so the older grab ends first.
         let parent = popup.get_parent_surface();
@@ -315,7 +321,7 @@ impl State {
     fn refocus_within_grab_window(&mut self) {
         let grab = self.seat.as_ref().and_then(|data| data.popup_grab.as_ref());
         if let Some(toplevel) = grab.map(|active| active.toplevel.clone()) {
-            self.give_keyboard_to(self.served.id(), Some(toplevel));
+            self.give_keyboard_back_to(self.served.id(), Some(toplevel));
         }
     }
 

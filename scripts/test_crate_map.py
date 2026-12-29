@@ -20,12 +20,14 @@ ROOT = "/work/yuna"
 MAP = """
 outside = ["yuna-bench"]
 level-4-edges = ["yuna-types", "yuna-ipc"]
+state-fields-from-before = 1
 
 [crates]
 yuna-types = { level = 0 }
 yuna-layout = { level = 1 }
 yuna-motion = { level = 1, level-1-edges = ["yuna-layout"] }
 yuna-ipc = { level = 1 }
+yuna-wayland = { level = 2, unsafe-code = true }
 yuna-render = { level = 2, unsafe-code = true }
 yuna-core = { level = 3 }
 yuna = { level = 4, transitional = { until = "M2.19", level = 3 }, unsafe-code = true }
@@ -36,6 +38,7 @@ yuna-wlcs = { level = 4, unsafe-code = true }
 rustix = { from-level = 2 }
 serde = { from-level = 0 }
 calloop = { owner = "yuna" }
+wayland-server = { owner = "yuna-wayland", transitional = "yuna" }
 
 [unsafe-code]
 "crates/yuna/src/fatal.rs" = { count = 2 }
@@ -46,6 +49,15 @@ STATE_THREAD = { kind = "fatal-or-signal", reason = "the panic hook's mark of th
 
 [smithay]
 files = ["crates/yuna/src/state.rs"]
+
+[wayland-rs]
+files = ["crates/yuna/src/state.rs"]
+
+[protocol-modules]
+paths = ["crates/yuna/src/layer_shell"]
+
+[state-fields]
+clock = { crate = "yuna-core", until = "M2.22" }
 """
 
 FATAL = """//! The fatal path.
@@ -74,7 +86,9 @@ SOURCES = {
     "crates/yuna-ipc/src/lib.rs": "#![forbid(unsafe_code)]\n",
     "crates/yuna/src/lib.rs": "mod fatal;\nmod state;\n",
     "crates/yuna/src/fatal.rs": FATAL,
-    "crates/yuna/src/state.rs": "use smithay::wayland::compositor::CompositorState;\n",
+    "crates/yuna/src/state.rs": "use smithay::wayland::compositor::CompositorState;\nuse wayland_server::DisplayHandle;\npub(crate) struct State {\n    pub clock: u64,\n}\n",
+    "crates/yuna/src/layer_shell/mod.rs": "use yuna_wayland::ObjectId;\nstruct SurfaceState;\n",
+    "crates/yuna-wayland/src/lib.rs": "use wayland_server::DisplayHandle;\n",
     "crates/yuna/tests/common/dies_with_test.rs": '#![expect(unsafe_code, reason = "a closure")]\n',
     "crates/yuna/tests/headless/main.rs": "static RUNS: AtomicU32 = AtomicU32::new(0);\n",
     "crates/yuna-wlcs/src/lib.rs": "",
@@ -86,10 +100,13 @@ WORKSPACE = {
     "yuna-layout": [("yuna-types", "normal"), ("proptest", "dev")],
     "yuna-motion": [("yuna-layout", "normal"), ("yuna-types", "normal")],
     "yuna-ipc": [("yuna-types", "normal"), ("serde", "normal")],
+    "yuna-wayland": [("wayland-server", "normal")],
     "yuna": [
         ("yuna-ipc", "normal"),
         ("yuna-motion", "normal"),
+        ("yuna-wayland", "normal"),
         ("calloop", "normal"),
+        ("wayland-server", "normal"),
         ("rustix", "normal"),
         ("yuna-bench", "dev"),
         ("wayland-client", "dev"),
@@ -497,12 +514,117 @@ class Smithay(CrateMapTest):
                 self.assertNoProblem()
 
     def test_a_listed_file_that_no_longer_names_it(self):
-        self.sources["crates/yuna/src/state.rs"] = "use crate::seat::Seat;\n"
+        self.sources["crates/yuna/src/state.rs"] = "use wayland_server::DisplayHandle;\npub(crate) struct State {\n    pub clock: u64,\n}\n"
         self.assertFound("crates/yuna/src/state.rs is listed under [smithay] but no longer names Smithay")
 
     def test_other_crates_are_not_scanned(self):
         self.sources["crates/yuna-wlcs/src/lib.rs"] = "use smithay::utils::Rectangle;\n"
         self.assertNoProblem()
+
+
+class WaylandRs(CrateMapTest):
+    """Rule: every file outside `yuna-wayland` that names wayland-rs is listed under [wayland-rs]."""
+
+    def test_a_new_file_naming_wayland_rs(self):
+        self.sources["crates/yuna/src/layer_shell.rs"] = "use wayland_server::Resource;\n"
+        self.assertFound("crates/yuna/src/layer_shell.rs:1 names wayland-rs without its entry under [wayland-rs]")
+
+    def test_every_crate_of_wayland_rs_and_the_hidden_way_to_it(self):
+        for name in ("wayland_protocols_misc::x", "wayland_client::Proxy", "yuna_wayland::__wayland_rs::Dispatch"):
+            self.sources["crates/yuna/src/evade.rs"] = f"use {name};\n"
+            self.assertFound("crates/yuna/src/evade.rs:1 names wayland-rs without its entry under [wayland-rs]")
+
+    def test_wayland_rs_in_another_mapped_crate_outside_yuna_wayland(self):
+        self.sources["crates/yuna-wlcs/src/lib.rs"] = "use wayland_protocols_wlr::layer_shell;\n"
+        self.assertFound("crates/yuna-wlcs/src/lib.rs:1 names wayland-rs without its entry under [wayland-rs]")
+
+    def test_yuna_wayland_itself_may_name_wayland_rs(self):
+        self.sources["crates/yuna-wayland/src/wayland_rs.rs"] = "use wayland_server::Dispatch;\n"
+        self.assertNoProblem()
+
+    def test_wayland_rs_in_comment_or_string_is_ignored(self):
+        self.sources["crates/yuna/src/layer_shell.rs"] = '// wayland_server::Resource\nconst S: &str = "wayland_protocols";\n'
+        self.assertNoProblem()
+
+    def test_a_listed_file_that_no_longer_names_wayland_rs(self):
+        self.sources["crates/yuna/src/state.rs"] = "use smithay::utils::Point;\npub(crate) struct State {\n    pub clock: u64,\n}\n"
+        self.assertFound("crates/yuna/src/state.rs is listed under [wayland-rs] but no longer names wayland-rs")
+
+
+class ProtocolModules(CrateMapTest):
+    """Rule: a protocol module names `yuna-wayland`'s types alone."""
+
+    def test_what_it_may_not_name(self):
+        for line, what in (
+            ("use crate::state::State;", "`State`"),
+            ("use smithay::utils::Point;", "Smithay"),
+            ("use wayland_server::Resource;", "wayland-rs"),
+        ):
+            self.sources["crates/yuna/src/layer_shell/place.rs"] = line + "\n"
+            self.assertFound(f"crates/yuna/src/layer_shell/place.rs:1 names {what}: a protocol module names")
+
+    def test_a_path_that_holds_no_file(self):
+        del self.sources["crates/yuna/src/layer_shell/mod.rs"]
+        self.assertFound("[protocol-modules] names crates/yuna/src/layer_shell, which holds no Rust file")
+
+
+class StateFields(CrateMapTest):
+    """Rule: every field of `struct State` is listed under [state-fields]."""
+
+    def test_a_new_field_says_its_reason(self):
+        self.map += 'extra = { crate = "yuna-core", until = "M2.23" }\n'
+        self.sources["crates/yuna/src/state.rs"] = self.sources["crates/yuna/src/state.rs"].replace(
+            "pub clock: u64,", "pub clock: u64,\n    pub extra: bool,"
+        )
+        self.assertFound("2 fields under [state-fields] in crates/map.toml lack a `reason`, 1 from before M2.21 alone may")
+
+    def test_a_field_that_left_makes_no_room_for_another(self):
+        self.map = self.map.replace("state-fields-from-before = 1", "state-fields-from-before = 2")
+        self.assertFound("1 fields under [state-fields] in crates/map.toml lack a `reason`: lower")
+
+    def test_the_file_of_state_moved(self):
+        self.sources["crates/yuna/src/state/mod.rs"] = self.sources.pop("crates/yuna/src/state.rs")
+        self.map = self.map.replace("crates/yuna/src/state.rs", "crates/yuna/src/state/mod.rs")
+        self.assertFound("crates/yuna/src/state.rs is gone, yet [state-fields] guards its `State`")
+
+    def test_a_second_state_in_its_file(self):
+        self.sources["crates/yuna/src/state.rs"] = "mod decoy { pub struct State { clock: u64 } }\n" + self.sources[
+            "crates/yuna/src/state.rs"
+        ]
+        self.assertFound("crates/yuna/src/state.rs holds two structs named `State`")
+
+    def test_an_unlisted_field_is_refused(self):
+        self.sources["crates/yuna/src/state.rs"] = (
+            "use smithay::utils::Point;\nuse wayland_server::DisplayHandle;\n"
+            "pub(crate) struct State {\n    pub clock: u64,\n    pub extra: bool,\n}\n"
+        )
+        self.assertFound("crates/yuna/src/state.rs:5: field `extra` of `State` has no entry under [state-fields]")
+
+    def test_a_stale_entry_is_refused(self):
+        self.sources["crates/yuna/src/state.rs"] = (
+            "use smithay::utils::Point;\nuse wayland_server::DisplayHandle;\n"
+            "pub(crate) struct State {\n}\n"
+        )
+        self.assertFound("field `clock` under [state-fields] in crates/map.toml is no longer on `State`")
+
+    def test_generic_tuple_and_attributed_fields_parse_cleanly(self):
+        self.map = self.map.replace(
+            'clock = { crate = "yuna-core", until = "M2.22" }',
+            'clock = { crate = "yuna-core", until = "M2.22" }\nmap = { crate = "yuna-core", until = "M2.23", reason = "test" }',
+        )
+        self.sources["crates/yuna/src/state.rs"] = (
+            "use smithay::utils::Point;\nuse wayland_server::DisplayHandle;\n"
+            "pub(crate) struct State {\n"
+            "    #[cfg(test)]\n"
+            "    pub(crate) clock: Option<fn(u32, u32) -> (u64, u64)>,\n"
+            "    map: HashMap<u32, Vec<(u64, bool)>>,\n"
+            "}\n"
+        )
+        self.assertNoProblem()
+
+    def test_transitional_library_owner_allows_owner_and_transitional_only(self):
+        self.dependencies["yuna-wlcs"].append(("wayland-server", "normal"))
+        self.assertFound("yuna-wlcs depends on wayland-server, which yuna-wayland owns")
 
 
 class MapFile(CrateMapTest):

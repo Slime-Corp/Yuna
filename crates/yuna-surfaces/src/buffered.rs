@@ -36,6 +36,22 @@ pub struct Buffered<T> {
 }
 
 impl<T: Clone> Buffered<T> {
+    /// Starts with `initial` as both pending and current state, unchanged until a request writes
+    /// it.
+    pub fn new(initial: T) -> Self {
+        Self {
+            pending: initial.clone(),
+            changed: false,
+            copies: VecDeque::new(),
+            current: initial,
+        }
+    }
+
+    /// The state requests wrote, for the next commit, without marking it changed.
+    pub fn pending(&self) -> &T {
+        &self.pending
+    }
+
     /// The state requests write, for the next commit. Marks it changed.
     pub fn pending_mut(&mut self) -> &mut T {
         self.changed = true;

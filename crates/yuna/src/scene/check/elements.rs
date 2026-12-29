@@ -29,8 +29,9 @@ use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_motion::Drawn;
 use yuna_types::Rect;
+use yuna_wayland::layer_shell::Layer;
 
-use crate::output::{VirtualOutput, to_i32};
+use crate::output::VirtualOutput;
 use crate::render::{
     X11Shown, popup_surface_corner, window_pixels, x11_menu_shown, x11_offset_on,
     x11_surface_corner, x11_window_shown,
@@ -41,8 +42,8 @@ use crate::xwayland::ShownMenus;
 /// An element of a frame.
 #[derive(Debug)]
 pub(super) enum SurfaceElement {
-    /// Part of a Wayland client's surface, cut to its window's rectangle, or to the output for a
-    /// popup.
+    /// Part of a Wayland client's surface, cut to its window's rectangle, or whole for a popup or a
+    /// layer surface.
     Wayland(Box<CropRenderElement<WaylandSurfaceRenderElement<NoDrawing>>>),
     /// An X11 window's surface.
     X11(X11Element),
@@ -107,12 +108,61 @@ pub(super) fn elements(
     output: &VirtualOutput,
     (shown, menus): (&[Drawn], &ShownMenus),
 ) -> Vec<SurfaceElement> {
-    let mut elements = Vec::new();
+    let stack = output.stack(shown);
+    let mut elements = layer_elements(renderer, state, output, Layer::Overlay);
     // Menus over no window are over every window.
     for lone in &menus.lone {
         let shown = x11_menu_shown(&lone.surface, lone.corner, lone.x11_scale, output);
         elements.extend(x11_element(renderer, &lone.surface, shown, 1.0));
     }
+    let over_top = (stack.over_top, menus);
+    elements.extend(windows_elements(renderer, state, output, over_top));
+    if !stack.covered {
+        elements.extend(layer_elements(renderer, state, output, Layer::Top));
+    }
+    let under_top = (stack.under_top, menus);
+    elements.extend(windows_elements(renderer, state, output, under_top));
+    if !stack.covered {
+        elements.extend(layer_elements(renderer, state, output, Layer::Bottom));
+        elements.extend(layer_elements(renderer, state, output, Layer::Background));
+    }
+    elements
+}
+
+/// The elements of the layer surfaces of `layer` on `output`, front to back.
+fn layer_elements(
+    renderer: &mut NoDrawing,
+    state: &State,
+    output: &VirtualOutput,
+    layer: Layer,
+) -> Vec<SurfaceElement> {
+    let scale = output.mode.scale().get();
+    let mut elements = Vec::new();
+    for (surface, (x, y)) in state.mapped_layers_on(output.id, layer).into_iter().rev() {
+        let corner = Point::<i32, Logical>::from((x, y))
+            .to_f64()
+            .to_physical(scale)
+            .to_i32_round();
+        elements.extend(tree_elements(
+            renderer,
+            &surface,
+            corner,
+            (scale, 1.0),
+            uncut(),
+        ));
+    }
+    elements
+}
+
+/// The elements of the windows `shown`, given bottom to top, with their popups and their menus
+/// among `menus`: front to back.
+fn windows_elements(
+    renderer: &mut NoDrawing,
+    state: &State,
+    output: &VirtualOutput,
+    (shown, menus): (&[Drawn], &ShownMenus),
+) -> Vec<SurfaceElement> {
+    let mut elements = Vec::new();
     for drawn in shown.iter().rev() {
         let toplevel = state.windows.get(&drawn.window);
         let Some(toplevel) = toplevel.and_then(|id| state.toplevels.get(id)) else {
@@ -175,8 +225,8 @@ fn window_elements(
 }
 
 /// The elements of the popups of the window whose toplevel surface is `toplevel` and whose
-/// rectangle is `rect`, front to back, at the window's opacity `alpha`. They are cut to the output,
-/// not to the window: a menu may overflow its window.
+/// rectangle is `rect`, front to back, at the window's opacity `alpha`. They are not cut to the
+/// window: a menu may overflow it.
 fn popup_elements(
     renderer: &mut NoDrawing,
     toplevel: &WlSurface,
@@ -185,8 +235,6 @@ fn popup_elements(
     output: &VirtualOutput,
 ) -> Vec<SurfaceElement> {
     let scale = output.mode.scale().get();
-    let cut =
-        Rectangle::from_size((to_i32(output.mode.width()), to_i32(output.mode.height())).into());
     let mut elements = Vec::new();
     for (popup, at) in PopupManager::popups_for_surface(toplevel) {
         let corner = popup_surface_corner(rect, at, popup.geometry(), output);
@@ -196,10 +244,18 @@ fn popup_elements(
             surface,
             corner,
             (scale, alpha),
-            cut,
+            uncut(),
         ));
     }
     elements
+}
+
+/// The box of what nothing cuts: past every surface that the check compares ([`super::FAR`]).
+/// Smithay finds what a surface that grew or shrank uncovers by its box, which the output's edge
+/// must not hide from it: it cuts what it draws to the output itself.
+fn uncut() -> Rectangle<i32, Physical> {
+    let far = super::FAR as i32;
+    Rectangle::from_extremities((-far, -far), (far - 1, far - 1))
 }
 
 /// The elements of `root`'s tree with its corner at `corner`, front to back, cut to `cut`.

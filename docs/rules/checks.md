@@ -32,10 +32,12 @@ Concerns: `scripts/check.sh`, `scripts/test-check.sh`, `.github/workflows`, `scr
 ## The crate map
 
 - **`crates/map.toml` says which crate may depend on which, and which one owns each outside library (owner).** A crate
-  depends on lower levels only, but for the edges that the file names. A new library belongs to its level-2 crate, never
-  to `yuna`; the file also lists the crates not made yet.
-- **The lists of `yuna`'s `unsafe` code, globals and files that name Smithay only shrink (owner)**, until Smithay leaves
-  with M2.19. An entry is added to one only by a decision that names it, on its topic's page.
+  depends on lower levels only, plus named edges. A new library belongs to its level-2 crate, never `yuna`; while `yuna`
+  migrates off one, `transitional = "yuna"` shares it ([protocol modules](protocol-modules.md)). Unmade crates stay
+  listed.
+- **The lists of `yuna`'s `unsafe` code, globals, Smithay files, non-`yuna-wayland` wayland-rs files, and `State` fields
+  only shrink (owner)** until Smithay and `State` leave. Adding an entry needs a reason and a rule page; a new field of
+  `State` gives its reason in the map ([protocol modules](protocol-modules.md#the-guards-on-state-and-wayland-rs)).
 - **rustc finds the `unsafe` code, never a search of the text (owner)**: each module that holds some says
   `#[expect(unsafe_code)]` with its reason, and the pure crates forbid it. Refused: a scan, which misses what a macro makes.
 
