@@ -147,13 +147,15 @@ expect_stopped map "a static named by a macro's argument" "is named by a macro's
     "printf '\nmacro_rules! counted {\n    (\$name:ident) => {\n        static \$name: u8 = 0;\n    };\n}\n' >> crates/yuna/src/lib.rs"
 expect_stopped map "a Smithay entry for a file that no longer names it" "command.rs is listed under \\[smithay\\] but no longer names Smithay" \
     "sed -i 's|^files = \\[$|&\n    \"crates/yuna/src/command.rs\",|' crates/map.toml"
-expect_stopped tests "a test that fails" "panicked.*broken|broken.*FAILED|fails \\.\\.\\. FAILED" \
+expect_stopped first-tests "a test of the first half that fails" "motion_broken::fails \\.\\.\\. FAILED" \
+    "printf '\n#[cfg(test)]\nmod motion_broken { #[test] fn fails() { panic!(\"broken\") } }\n' >> crates/yuna/src/lib.rs"
+expect_stopped other-tests "a test of the other half that fails" "test broken::fails \\.\\.\\. FAILED" \
     "printf '\n#[cfg(test)]\nmod broken { #[test] fn fails() { panic!(\"broken\") } }\n' >> crates/yuna/src/lib.rs"
-expect_stopped tests "an image Yuna draws otherwise than the one held" "differs from its held image" \
+expect_stopped first-tests "an image Yuna draws otherwise than the one held" "differs from its held image" \
     "cp crates/yuna/tests/captures/opaque_columns_at_1.png crates/yuna/tests/captures/fullscreen_at_1.png"
-expect_stopped tests "the help changed without its contract's file (ADR-0079)" "differs from the contract" \
+expect_stopped other-tests "the help changed without its contract's file (ADR-0079)" "differs from the contract" \
     "sed -i 's/Yuna, a Wayland compositor for Linux\./Yuna, a compositor./' crates/yuna/src/main.rs"
-expect_stopped tests "a protocol offered that docs/protocols.md does not say (ADR-0058)" "docs/protocols.md" \
+expect_stopped other-tests "a protocol offered that docs/protocols.md does not say (ADR-0058)" "docs/protocols.md" \
     "sed -i 's/^| viewporter | \`wp_viewporter\` | Offered, every client |/| viewporter | — | Not decided |/' docs/protocols.md"
 expect_stopped rustdoc "a broken link in the code's documentation" "Nowhere" \
     "printf '\n/// See [Nowhere].\npub fn documented() {}\n' >> crates/yuna-layout/src/lib.rs"
@@ -179,6 +181,33 @@ expect_stopped script-tests "SlimeEngine's job leaving out the drawing path" "fi
     "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna/src/render.rs\"|' .github/workflows/slimeengine.yml"
 expect_stopped script-tests "Opium's job leaving out the drawing path" "files the job needs" \
     "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna/src/render.rs\"|' .github/workflows/opium.yml"
+
+expect_stopped script-tests "a step that no job of CI runs" "each step runs in one job of CI" \
+    "sed -i 's/except first-tests other-tests wlcs/except first-tests other-tests wlcs rustdoc/' .github/workflows/ci.yml"
+expect_stopped script-tests "a scenario of the parity script that no job of CI runs" "each scenario runs in one job of CI" \
+    "sed -i 's/motion,scaled,many/motion,scaled/' .github/workflows/ci.yml"
+expect_stopped script-tests "a half of the tests that leaves out more than the other runs" "test_the_two_steps_of_the_tests_leave_none_out" \
+    "sed -i 's/local word others=()/local word others=(--skip input_net)/' scripts/check.sh"
+
+# The two halves of the tests, on the tests themselves: together they list what the whole list
+# holds, each once. A test without cargo's harness lists nothing and is in none of the three.
+tests_listed() {
+    (cd "$scratch" && cargo test --quiet --workspace --locked -- "$@" --list --format terse) |
+        sed -n 's/: test$//p' | LC_ALL=C sort
+}
+eval "$(sed -n '/^FIRST_TESTS=(.*)$/p' "$root/scripts/check.sh")"
+others=()
+for word in "${FIRST_TESTS[@]}"; do others+=(--skip "$word"); done
+tests_listed >"$work/tests"
+tests_listed "${FIRST_TESTS[@]}" >"$work/first"
+tests_listed "${others[@]}" >"$work/other"
+if [ ! -s "$work/first" ] || [ ! -s "$work/other" ] ||
+    ! LC_ALL=C sort "$work/first" "$work/other" | cmp - "$work/tests"; then
+    echo "NOT RUN: the two halves of the tests are not the whole"
+    failures+=("the tests' two halves")
+else
+    echo "the tests' two halves: $(wc -l <"$work/first") and $(wc -l <"$work/other") tests, $(wc -l <"$work/tests") in all"
+fi
 
 # The fast checks run what they say, and name every step that they leave out, whole or in part. The
 # code that breaks the clone is formatted, or they would stop at the format before the check meant.

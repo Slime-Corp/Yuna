@@ -1,4 +1,4 @@
-# How the work is checked, here and in CI
+# How the work is checked
 
 Concerns: `scripts/check.sh`, `scripts/test-check.sh`, `.github/workflows`, `scripts/crate-map.py`, `crates/map.toml`,
 `Cargo.toml`, `crates/*/Cargo.toml`, `crates/yuna-bench/src/parity`, `crates/yuna-bench/src/wlcs`,
@@ -7,7 +7,7 @@ Concerns: `scripts/check.sh`, `scripts/test-check.sh`, `.github/workflows`, `scr
 `crates/yuna/tests/applications.rs`, `crates/yuna/tests/opium.rs`
 
 `(owner)`: the owner decided it, and alone changes it. What each step does, and every command, is in
-[`CONTRIBUTING.md`](../../CONTRIBUTING.md#commands).
+[`CONTRIBUTING.md`](../../CONTRIBUTING.md#commands). How CI runs them: [its own page](ci.md).
 
 ## One script
 
@@ -22,6 +22,10 @@ Concerns: `scripts/check.sh`, `scripts/test-check.sh`, `.github/workflows`, `scr
   `scripts/check.sh` or to a check, and before a release.
 - **`main` stays green.** Only a state where `scripts/check.sh` passes is pushed there, and its CI is followed to the end. A
   check that fails there is fixed before any new work. Weakening one waits for the owner's go.
+- **The tests are two steps of about the same length**, `first-tests` and `other-tests`, for CI to run them on two machines.
+  One runs the tests whose path holds a word of `FIRST_TESTS`, the other all but those, so that a new test is in one of
+  them without a list to edit. The words change only when one half has grown much longer. Refused: a list of tests for
+  each half, which a new test would escape.
 - **Every cargo command of the check passes `--locked`**: `Cargo.lock` changes only on purpose, and `fuzz/Cargo.lock`
   follows it.
 
@@ -74,13 +78,3 @@ Why WLCS is taken from its main branch, with a patch, and how the module works:
 
 The classes of figures, their tiers and controls:
 [ADR-0142](../adr/0142-parity-a-pinned-baseline-figures-in-classes-three-verdicts.md).
-
-## CI itself
-
-- **A change of Markdown files alone runs `scripts/check.sh docs`**, in a minute or two, and skips the rest.
-- **A pull request runs with read-only permissions, and no secret but the token that GitHub makes for the run**: its code
-  may be a stranger's. Actions are pinned to a commit's hash.
-- **CI also runs each Monday**, so that a project at rest still learns of a new advisory against its dependencies.
-- **Neither CI nor a test uses a GPU**: they draw with the shell's own lavapipe.
-- **Fuzzing runs weekly, ten minutes a target, never on a push**: what it finds is no fault of that push. An input that broke
-  a target joins its seeds, which the tests replay.

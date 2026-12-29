@@ -59,7 +59,7 @@ An ADR that holds several topics is in several rows.
 | Real applications in the tests: which, and what each proves | [0122](0122-real-applications-in-ci-and-rest-checked-on-the-program.md), [0192](0192-accessibilitys-real-programs-gtk-3-in-the-shell-chromium-and-egui-in-a-job-of-their-own.md) |
 
 [ADR-0122](0122-real-applications-in-ci-and-rest-checked-on-the-program.md), [ADR-0149](0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md) and [ADR-0192](0192-accessibilitys-real-programs-gtk-3-in-the-shell-chromium-and-egui-in-a-job-of-their-own.md) rule what those rows say, no more: what they decided of the checks and of
-CI, and [ADR-0151](0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md) of the crate map's check, is on [its page](../rules/checks.md).
+CI, and [ADR-0151](0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md) of the crate map's check, is on [the checks' page](../rules/checks.md) and [CI's](../rules/ci.md).
 
 ## Index
 

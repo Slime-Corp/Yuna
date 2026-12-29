@@ -10,8 +10,8 @@
 #
 # Each check is a step with a name; `scripts/check.sh only <step>` runs one, which
 # scripts/test-check.sh uses to prove that each stops what it guards against, and
-# `scripts/check.sh except <step>...` runs the others: CI runs `wlcs` in a job of
-# its own, beside the rest.
+# `scripts/check.sh except <step>...` runs the others: CI runs `wlcs` and each half of the tests in
+# a job of its own, beside the rest, and scripts/test_workflows.py checks that every step is in one.
 #
 # `scripts/check.sh --fast` runs, before each commit, what takes about a minute, and ends by naming
 # what it left out: it is never enough to push to `main` nor to say that the work is done
@@ -105,9 +105,23 @@ check_map() {
     python3 -I -B scripts/crate-map.py
 }
 
-check_tests() {
-    step "Build and tests"
-    cargo test --workspace --locked
+# The tests in two steps of about the same length, which CI runs on two machines. The first runs
+# the tests whose path holds one of these words, the second those whose path holds none: every test
+# is in one of them and one alone, a new one included, whatever its crate. A test without cargo's
+# harness reads no word, and runs in both. The words are modules of crates/yuna/tests/headless,
+# whose tests take the longest.
+FIRST_TESTS=(x11_ random_requests motion late_drawing captures)
+
+check_first_tests() {
+    step "Build and tests, the first half: ${FIRST_TESTS[*]}"
+    cargo test --workspace --locked -- "${FIRST_TESTS[@]}"
+}
+
+check_other_tests() {
+    step "Build and tests, the other half"
+    local word others=()
+    for word in "${FIRST_TESTS[@]}"; do others+=(--skip "$word"); done
+    cargo test --workspace --locked -- "${others[@]}"
 }
 
 # The tests inside the crates' own sources, for `--fast`: those that start Yuna, its clients or real
@@ -192,10 +206,10 @@ check_indexes() {
 }
 
 # The scripts' own tests: the documents' scripts', the crate map's (scripts/test_crate_map.py, on
-# fixtures, with no cargo), and the test of the path filters of SlimeEngine's and Opium's jobs
-# (scripts/test_workflows.py), which needs git alone.
+# fixtures, with no cargo), and the workflows' (scripts/test_workflows.py): CI's jobs run every step of
+# this script, and the path filters of SlimeEngine's and Opium's leave out nothing they need.
 check_script_tests() {
-    step "Tests of the scripts: the documents', the crate map's and the workflows' path filter"
+    step "Tests of the scripts: the documents', the crate map's and the workflows'"
     python3 -I -B -m unittest discover --start-directory scripts --pattern 'test_*.py'
 }
 
@@ -207,19 +221,19 @@ fast_checks() {
     lint_workspace
     test_units
     for name in "${CODE_STEPS[@]}"; do
-        case " ${FAST_CODE_STEPS[*]} lints tests " in
+        case " ${FAST_CODE_STEPS[*]} lints first-tests other-tests " in
         *" $name "*) ;;
         *) not_run+=("$name") ;;
         esac
     done
     step "The fast checks passed, which is not the whole check"
     echo "Not run: ${not_run[*]}."
-    echo "Run in part: lints, without the canaries' code nor the fuzz target; tests, the unit tests alone."
+    echo "Run in part: lints, without the canaries' code nor the fuzz target; first-tests and other-tests, the unit tests alone."
     echo "Before a push to main, and to say that the work is done: scripts/check.sh"
 }
 
 DOCUMENT_STEPS=(links lengths indexes script-tests)
-CODE_STEPS=(rules format lints map tests wlcs rustdoc dependencies)
+CODE_STEPS=(rules format lints map first-tests other-tests wlcs rustdoc dependencies)
 # Those of the code's steps that `--fast` runs whole.
 FAST_CODE_STEPS=(rules format)
 
@@ -229,7 +243,8 @@ run_step() {
     format) check_format ;;
     lints) check_lints ;;
     map) check_map ;;
-    tests) check_tests ;;
+    first-tests) check_first_tests ;;
+    other-tests) check_other_tests ;;
     wlcs) check_wlcs ;;
     rustdoc) check_rustdoc ;;
     dependencies) check_dependencies ;;
