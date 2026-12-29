@@ -740,6 +740,7 @@ pub(crate) fn tree_root(surface: &WlSurface) -> WlSurface {
 
 impl BufferHandler for State {
     fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
+        self.capture_buffer_destroyed(buffer);
         // A dmabuf was imported when its buffer was created (`dmabuf.rs`): its texture goes with
         // it, even if nothing draws again.
         if get_dmabuf(buffer).is_ok() {

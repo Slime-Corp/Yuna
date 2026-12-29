@@ -49,6 +49,7 @@ pub struct FrameEvents {
 /// A frame asked, its buffer's memory beside it.
 struct CaptureFrame {
     frame: ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1,
+    buffer: wl_buffer::WlBuffer,
     file: File,
     stride: u32,
     offset: u32,
@@ -195,6 +196,7 @@ impl CaptureClient {
         frame.capture();
         state.frames.push(CaptureFrame {
             frame,
+            buffer,
             file,
             stride,
             offset,
@@ -215,6 +217,10 @@ impl CaptureClient {
     /// Destroys frame `index`, as a client does once it is ready, before it asks the next.
     pub fn destroy_frame(&mut self, index: usize) {
         self.state.frames[index].frame.destroy();
+    }
+
+    pub fn destroy_buffer(&mut self, index: usize) {
+        self.state.frames[index].buffer.destroy();
     }
 
     /// The four bytes of pixel (`x`, `y`) of frame `index`'s buffer, in memory order.

@@ -76,6 +76,8 @@ the memory were not measured apart: the runs that tried were disturbed by other 
 
 The same longer pair on the GPU, with this last build, quiet: 7,201 → 7,209 frames, no miss and no skip in either, 551
 captures in 30.035 s, a call 54.3 ms in the median, 28 µs of the loop (46 µs at p99, 1,382 µs longest).
+Median PNG encoding times in the longer runs were 48.9 ms on the GPU and 59.6 ms on lavapipe.
+In the initial three 4K runs on lavapipe they were 63.7–64.1 ms.
 
 The parity script's CI tier on this desktop, `b596db6` against `910898b`, 988 runs (seed `1798517764590926129`):
 parity held. On `captured`, a 1080p output with two windows and a copy each frame, Yuna's instructions per frame

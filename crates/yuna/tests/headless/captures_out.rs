@@ -310,6 +310,34 @@ fn an_output_removed_while_its_captures_are_copied_gives_their_picture() {
     story.assert_over();
 }
 
+/// A window waiting for its place can outgrow even the largest output it could have been on.
+/// As for a capture of the resized output, the agent can ask again.
+#[test]
+fn a_window_that_outgrows_its_capture_can_be_asked_again() {
+    let mut story = Story::new(ClockMode::Manual);
+    story.compositor.rearrange();
+    let target = CaptureTarget::Window(WindowId(1));
+    story
+        .compositor
+        .capture(AGENT_SEAT, target, CaptureSize::Physical, None)
+        .expect("a capture");
+    let larger = OutputMode::new(1280, 720, 60.0, 2.0).expect("a mode");
+    story
+        .compositor
+        .configure_output(story.output, larger)
+        .expect("resized");
+    story.settle();
+    let why = story.captured().expect_err("the old memory no longer fits");
+    assert!(why.contains("capture it again"), "{why}");
+    story
+        .compositor
+        .capture(AGENT_SEAT, target, CaptureSize::Physical, None)
+        .expect("a new capture");
+    let frame = story.captured().expect("a larger image");
+    assert_eq!(frame.mapping.width, WINDOW.2 * 2);
+    story.assert_over();
+}
+
 /// An output given another size while its captures are copied: they end as they were asked, and a
 /// client's next frame, of the new size, is damaged whole.
 #[test]
@@ -417,9 +445,13 @@ fn an_agents_captures_count_while_their_memory_is_made() {
 fn an_agent_reuses_memory_only_when_it_captures_repeatedly() {
     for count in [1, 2] {
         let mut story = Story::new(ClockMode::Real);
+        let mut frames = Vec::new();
         for _ in 0..count {
             story.capture().expect("a capture");
-            let frame = story.captured().expect("an image");
+            frames.push(story.captured().expect("an image"));
+        }
+        // Return them together, without waiting for another drawing in between.
+        for frame in frames {
             story.compositor.take_back_capture(frame);
         }
         story
@@ -750,7 +782,11 @@ fn a_dmabuf_still_used_is_copied_into_once_it_is_not() {
     copy_into_a_dmabuf(&mut wlr, first, false);
     copy_into_a_dmabuf(&mut wlr, forgotten, false);
     story.serve_wlr(&mut wlr);
+    // Both copies have their fences. The window's own drawing is ready.
+    story.compositor.set_fence_of_buffer(|_| None);
+    let drawn = story.compositor.counters().frames_drawn;
     story.paint(BLUE);
+    assert_eq!(story.compositor.counters().frames_drawn, drawn + 1);
     assert_eq!(story.compositor.pending_captures(), 2);
     assert!(!wlr.events(first).ready());
     wlr.destroy(forgotten);
@@ -1025,6 +1061,40 @@ fn a_client_that_left_is_no_agent() {
     }
 }
 
+/// Destroying only the buffers ends both waits for damage, even on an idle output.
+#[test]
+fn a_destroyed_buffer_ends_the_wait_for_damage() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let (mut wlr, mut ext) = (story.wlr(), story.ext());
+    let session = ext.start_session(&name);
+    let first = wlr.frame(&name, None);
+    wlr.copy(first, Format::Xrgb8888, WHOLE, true);
+    let initial = ext.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    story.serve_wlr(&mut wlr);
+    story.serve_ext(&mut ext);
+    assert!(wlr.events(first).ready() && ext.frame(initial).ready);
+    ext.destroy_frame(initial);
+    let next = wlr.frame(&name, None);
+    wlr.copy(next, Format::Xrgb8888, WHOLE, true);
+    let another = ext.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    story.serve_wlr(&mut wlr);
+    story.serve_ext(&mut ext);
+    assert_eq!(story.compositor.pending_captures(), 2);
+    let drawn = story.compositor.counters().frames_drawn;
+    wlr.destroy_buffer(next);
+    ext.destroy_buffer(another);
+    wlr.roundtrip(&mut story.compositor);
+    ext.roundtrip(&mut story.compositor);
+    assert!(wlr.events(next).failed);
+    assert_eq!(
+        ext.frame(another).failed,
+        Some(FailureReason::BufferConstraints)
+    );
+    assert_eq!(story.compositor.counters().frames_drawn, drawn);
+    story.assert_over();
+}
+
 /// A client destroys the buffer of a frame that it still waits for, its memory kept: nothing is
 /// written there, and the frame fails. One into a dmabuf not given to the GPU yet, too.
 #[test]
@@ -1039,6 +1109,7 @@ fn a_buffer_destroyed_before_its_frame_is_not_written() {
     assert_eq!(story.compositor.captures_copied(), 1);
     wlr.destroy_buffer(frame);
     wlr.roundtrip(&mut story.compositor);
+    assert!(wlr.events(frame).failed);
     story.compositor.hold_captures(false);
     story.serve_wlr(&mut wlr);
     assert_eq!(wlr.pixel(frame, 100, 100), [0; 4]);

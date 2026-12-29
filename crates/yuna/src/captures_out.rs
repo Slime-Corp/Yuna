@@ -449,6 +449,17 @@ impl State {
                     Ok((area, window)) => {
                         let area = area.within(most);
                         let part = area.part();
+                        // A window awaiting layout had no known output when its mode changed.
+                        // Fail as for that output, without making larger memory on the loop.
+                        if !memory
+                            .as_ref()
+                            .is_some_and(|pixels| pixels.holds(bytes_of(part)))
+                        {
+                            let why = "its output grew: capture it again";
+                            self.captured.push((ticket, Err(why.to_owned())));
+                            self.take_back_memory(memory);
+                            continue;
+                        }
                         let agent = AgentCopy {
                             ticket,
                             area,
@@ -559,8 +570,7 @@ impl State {
         self.copy_given(index, given, part, to, presented);
     }
 
-    /// Gives the GPU a copy of `part` of output `index`'s last frame, into `memory` if it holds as
-    /// much, else into some made here: a window may have grown since it was asked.
+    /// Gives the GPU a copy of `part` of output `index`'s last frame into the memory the task made.
     fn give_copy(
         &mut self,
         index: usize,
@@ -568,13 +578,15 @@ impl State {
         memory: Option<Readback>,
     ) -> Result<(Submission, CopiedInto), RenderError> {
         let began = Instant::now();
-        let bytes = bytes_of(part);
-        let mut pixels = match memory {
-            Some(memory) if memory.holds(bytes) => memory,
-            _ => self.renderer.waiter().readback(bytes)?,
-        };
+        let mut pixels = memory.ok_or(RenderError::OutOfMemory)?;
         let output = &mut self.outputs[index];
-        let submission = output.target.copy(&mut self.renderer, part, &mut pixels)?;
+        let submission = match output.target.copy(&mut self.renderer, part, &mut pixels) {
+            Ok(submission) => submission,
+            Err(error) => {
+                self.take_back_memory(Some(pixels));
+                return Err(error);
+            }
+        };
         // What a capture costs the loop, which tests and measurements read.
         tracing::debug!(
             output = output.id.0,

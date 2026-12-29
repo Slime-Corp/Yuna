@@ -21,13 +21,15 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use smithay::utils::{Physical, Rectangle};
+use wayland_server::Resource;
 use wayland_server::backend::ClientId;
+use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_render::{Readback, RenderError};
 use yuna_types::{FrameId, OutputId, PixelRect, Rect, SeatId, WindowId};
 
 use crate::Error;
 use crate::capture_task::Job;
-use crate::captures_out::bytes_of;
+use crate::captures_out::{ClientEnd, bytes_of};
 use crate::changes::Watch;
 use crate::clock::Deadline;
 use crate::fences::FenceId;
@@ -709,6 +711,36 @@ impl State {
         self.withdraw_captures(|pending| {
             matches!(pending.destination, Destination::Agent { ticket: t, .. } if t == ticket)
         });
+    }
+
+    /// A frame may outlive its buffer, even while waiting for damage on an idle output.
+    /// Abandon a submitted write under the same lock as each band of pixels.
+    pub(crate) fn capture_buffer_destroyed(&mut self, buffer: &WlBuffer) {
+        let uses_buffer = |pending: &PendingCapture| match &pending.destination {
+            Destination::Client(frame) => frame.buffer() == *buffer,
+            Destination::Wlr(frame, _) => frame.buffer == buffer.id(),
+            Destination::Agent { .. } | Destination::Nobody(_) => false,
+        };
+        if self.pending_captures.iter().any(uses_buffer) {
+            for destination in self.withdraw_captures(uses_buffer) {
+                fail(
+                    &mut self.captured,
+                    destination,
+                    "its buffer was destroyed",
+                    Failure::Unwritten,
+                );
+            }
+        }
+        let abandoned = self.captures_out.abandon(|end| match end {
+            ClientEnd::Ext(frame) => frame.buffer() == *buffer,
+            ClientEnd::Wlr(frame) => frame.buffer == buffer.id(),
+        });
+        if !abandoned.is_empty() {
+            for end in abandoned {
+                end.fail(Failure::Unwritten);
+            }
+            self.reconsider_wlr_captures();
+        }
     }
 
     /// Forgets the clients' frames that `are_they` names, which wait for their frame.

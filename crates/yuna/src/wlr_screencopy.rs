@@ -36,7 +36,7 @@ use wayland_protocols_wlr::screencopy::v1::server::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
 };
-use wayland_server::backend::ClientId;
+use wayland_server::backend::{ClientId, ObjectId};
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_output::WlOutput;
 use wayland_server::protocol::wl_shm::Format;
@@ -159,6 +159,8 @@ pub(crate) enum WlrBuffer {
 #[derive(Debug)]
 pub(crate) struct WlrFrame {
     frame: ZwlrScreencopyFrameV1,
+    /// Still needed if the buffer goes while the task has the copy.
+    pub(crate) buffer: ObjectId,
     /// Kept here: the frame tells it no more once destroyed.
     client: ClientId,
     output: OutputId,
@@ -354,6 +356,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for State {
             frame.failed();
             return;
         };
+        let buffer_id = buffer.id();
         let Some(buffer) = state.frame_buffer(buffer, part) else {
             let PixelRect { width, height, .. } = part;
             frame.post_error(
@@ -372,6 +375,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for State {
         }
         let waiting = WlrFrame {
             frame: frame.clone(),
+            buffer: buffer_id,
             client: client.id(),
             output,
             part,

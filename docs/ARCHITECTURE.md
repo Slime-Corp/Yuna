@@ -965,8 +965,9 @@ page first so that the queue drawing frames never has to fault the pages in. The
 copy, then writes it into the clients' `wl_shm` buffers. The loop takes its answer and tells the client.
 On the manual clock the loop does it all itself, in the call that drew the frame.
 
-An isolated capture gives the memory back at once. For a recorder or an agent returning a second image
-within a second, the task keeps up to two buffers in all. Each goes after one second unused.
+The task keeps up to two buffers in all, for a recorder from its second image of a region, or for
+an agent returning two images within a second. Each goes after one second unused. If a window awaiting
+layout outgrows the memory prepared for it after a mode change, its caller can ask again.
 
 - **An agent's capture**, MCP's `capture`: the pixels of the whole output, a region in logical
   units, or the rectangle a window was drawn at. Its *capture mapping* says where the image lies in the output's logical units. The server
