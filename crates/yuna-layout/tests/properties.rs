@@ -305,6 +305,15 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
+/// The options of the scenes told in columns: scrolling on every workspace, and the defaults for
+/// the rest.
+fn scrolling_options() -> Options {
+    Options {
+        default_tiling: Tiling::Scrolling,
+        ..Options::default()
+    }
+}
+
 fn options() -> impl Strategy<Value = Options> {
     (
         any::<bool>(),
@@ -1063,7 +1072,7 @@ fn a_pinned_window_under_a_covering_special_workspace_keeps_every_property() {
         Op::ToggleSpecial { seat: 1, name: 2 },
         open(4, false, true),
     ];
-    run(Options::default(), &ops).unwrap_or_else(|failure| panic!("{failure}"));
+    run(scrolling_options(), &ops).unwrap_or_else(|failure| panic!("{failure}"));
 }
 
 /// Columns joined and split. The random sequences seldom split a column, since a column of
@@ -1118,5 +1127,5 @@ fn columns_joined_and_split_keep_every_property() {
             dwindle: false,
         },
     ];
-    run(Options::default(), &ops).unwrap_or_else(|failure| panic!("{failure}"));
+    run(scrolling_options(), &ops).unwrap_or_else(|failure| panic!("{failure}"));
 }

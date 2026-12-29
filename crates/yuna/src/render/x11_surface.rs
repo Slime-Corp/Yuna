@@ -378,6 +378,7 @@ fn same_scale(scale: f64, x11_scale: f64) -> bool {
 mod tests {
     use wayland_server::Display;
     use yuna_motion::Settings;
+    use yuna_types::Tiling;
 
     use super::*;
     use crate::clock::ClockMode;
@@ -401,7 +402,7 @@ mod tests {
                 ClockMode::Manual,
                 &Device::Software,
                 (ServedSeat::Owner, 1),
-                Settings::default(),
+                (Tiling::Dwindle, Settings::default()),
             )
             .expect("lavapipe's renderer");
             for &(width, height, scale) in outputs {

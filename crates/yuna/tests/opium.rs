@@ -83,11 +83,11 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// How long a capture must stay the same to count as still.
 const STILL: Duration = Duration::from_secs(1);
 
-/// The seat's one output: 1920 × 1080 at 60 Hz and scale 1, where a window is placed on whole
+/// The seat's one output: 968 × 1080 at 60 Hz and scale 1, half of a common screen, where a window is placed on whole
 /// pixels and a capture's pixel is a logical unit.
-const OUTPUT: (u32, u32) = (1920, 1080);
+const OUTPUT: (u32, u32) = (968, 1080);
 
-/// The size of Opium's window as the seat's output tiles it, half the output, which the places
+/// The size of Opium's window as it fills the seat's output less the gaps, which the places
 /// below assume: Opium then folds its sidebar to a column of icons.
 const WINDOW: (u32, u32) = (936, 1048);
 
@@ -389,7 +389,7 @@ fn no_network_but_loopback(pid: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// A `yuna mcp` process, its output 1920 × 1080 at 60 Hz, in a folder of its own: its runtime
+/// A `yuna mcp` process, its output [`OUTPUT`] at 60 Hz, in a folder of its own: its runtime
 /// folder, its log, the PNGs of the captures the test kept, and Opium's profile.
 struct Yuna {
     child: Child,

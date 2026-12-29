@@ -3,7 +3,7 @@
 //!
 //! It starts the `yuna` program built beside it, on one output (by default Yuna's own,
 //! 3840 × 2160 at 240 Hz and scale 1.5), then `vkcube` in as many windows as asked, two by
-//! default: in Yuna's columns of half the output's width, two windows cover it, so that every
+//! default: in Yuna's tiling, two windows cover the output, so that every
 //! frame draws the whole output. After a warm-up, it reads, over the measured window:
 //!
 //! - the frames Yuna drew and the commits it got, from its `counters` lines;

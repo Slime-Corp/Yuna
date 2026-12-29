@@ -47,7 +47,7 @@ use yuna_layout::{Layout, OutputInsets};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_render::Renderer;
 use yuna_surfaces::UpdateNumber;
-use yuna_types::{OutputId, SeatId, WindowId};
+use yuna_types::{OutputId, SeatId, Tiling, WindowId};
 use yuna_wayland::layer_shell::{
     Layer as WlrLayer, LayerShellDispatch, SURFACE_ROLE as LAYER_SURFACE_ROLE, ShellRequest,
     SurfaceEvent, SurfaceRequest,
@@ -258,7 +258,7 @@ impl State {
         clock_mode: ClockMode,
         device: &Device,
         (served, first_id): (ServedSeat, u64),
-        animations: Settings,
+        (tiling, animations): (Tiling, Settings),
     ) -> Result<State, Error> {
         let seat = served.id();
         if served != ServedSeat::Owner && seat <= OWNER_SEAT {
@@ -276,8 +276,11 @@ impl State {
         let renderer = Box::new(crate::render::vulkan::open(device)?);
         let max_output_side = renderer.longest_side();
         let captures_out = CapturesOut::new(&renderer);
-        let mut layout = Layout::new(yuna_layout::Options::default())
-            .map_err(|e| Error::Layout(refusal(e).to_string()))?;
+        let options = yuna_layout::Options {
+            default_tiling: tiling,
+            ..yuna_layout::Options::default()
+        };
+        let mut layout = Layout::new(options).map_err(|e| Error::Layout(refusal(e).to_string()))?;
         layout
             .add_seat(seat)
             .map_err(|e| Error::Layout(refusal(e).to_string()))?;

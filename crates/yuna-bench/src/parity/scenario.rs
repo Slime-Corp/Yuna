@@ -586,6 +586,8 @@ pub(super) struct Run {
     client_lines: Receiver<String>,
     client_counts: Counts,
     seat: u64,
+    /// The seat's IPC socket, which sets a workspace's tiling: no tool of MCP's does.
+    ipc_socket: PathBuf,
     /// The client's windows by MCP id, in the client's order: `parity 1` first.
     window_ids: Vec<u64>,
     /// Which window the `square` steps change, from 1.
@@ -712,6 +714,7 @@ impl Run {
             client_lines: mpsc::channel().1,
             client_counts: Counts::default(),
             seat: 0,
+            ipc_socket: PathBuf::new(),
             window_ids: Vec::new(),
             square_window: 1,
             period: PERIOD_NS,
@@ -752,13 +755,16 @@ impl Run {
             json!({"action": "create", "width": width, "height": height, "rate": 240,
                    "scale": scale}),
         )?;
-        let (Some(socket), Some(seat_id)) = (
+        let (Some(socket), Some(ipc_socket), Some(seat_id)) = (
             seat.get("socket").and_then(Value::as_str),
+            seat.get("yuna_socket").and_then(Value::as_str),
             seat.get("seat").and_then(Value::as_u64),
         ) else {
-            return Err(format!("seat create gave no socket or seat: {seat}"));
+            return Err(format!("seat create gave no sockets or seat: {seat}"));
         };
         self.seat = seat_id;
+        self.ipc_socket = PathBuf::from(ipc_socket);
+        self.scroll()?;
         let mut client = accept(control, CALL_TIMEOUT)?;
         writeln!(client, "wayland {socket}").map_err(|e| format!("the client's socket: {e}"))?;
         let reader = client
@@ -789,6 +795,27 @@ impl Run {
         self.mcp()
             .call(tool, arguments, CALL_TIMEOUT)
             .map_err(|e| e.to_string())
+    }
+
+    /// Has the seat's focused workspace tile in scrolling columns, on both sides: the default
+    /// changed between two builds, and they must draw the same scene to be compared.
+    fn scroll(&self) -> Result<(), String> {
+        self.wait_until_asleep()?;
+        let said = |e: std::io::Error| format!("{}: {e}", self.ipc_socket.display());
+        let mut socket = UnixStream::connect(&self.ipc_socket).map_err(said)?;
+        socket.set_read_timeout(Some(CALL_TIMEOUT)).map_err(said)?;
+        let request = json!({"kind": "set_tiling", "tiling": "scrolling"});
+        writeln!(socket, "{request}").map_err(said)?;
+        let mut answer = String::new();
+        BufReader::new(socket)
+            .read_line(&mut answer)
+            .map_err(said)?;
+        let ok =
+            serde_json::from_str::<Value>(&answer).is_ok_and(|answer| answer.get("ok").is_some());
+        if !ok {
+            return Err(format!("set_tiling was answered {answer:?}"));
+        }
+        Ok(())
     }
 
     /// In a native run, waits until Yuna's main thread sleeps, waiting for its next event: a
@@ -972,6 +999,11 @@ impl Run {
                 "workspaces",
                 json!({"action": "create", "seat": seat, "name": name}),
             )?;
+            self.call(
+                "workspaces",
+                json!({"action": "focus", "seat": seat, "name": name}),
+            )?;
+            self.scroll()?;
         }
         let ids = self.window_ids.clone();
         for (n, id) in ids.iter().enumerate() {

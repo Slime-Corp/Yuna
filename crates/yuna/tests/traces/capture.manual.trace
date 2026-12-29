@@ -65,26 +65,26 @@ wl_seat#1 = wl_registry#1.bind
 wl_shm#1 = wl_registry#1.bind
   <- format(0)
   <- format(1)
-  -> create_pool(new wl_shm_pool#1, <fd>, 388352)
-  -> create_pool(new wl_shm_pool#2, <fd>, 388352)
+  -> create_pool(new wl_shm_pool#1, <fd>, 797696)
+  -> create_pool(new wl_shm_pool#2, <fd>, 797696)
 wl_shm_pool#1 = wl_shm#1.create_pool
-  -> create_buffer(new wl_buffer#1, 0, 296, 328, 1184, 0)
+  -> create_buffer(new wl_buffer#1, 0, 608, 328, 2432, 0)
   -> destroy()
   <- delete_id
 wl_shm_pool#2 = wl_shm#1.create_pool
-  -> create_buffer(new wl_buffer#2, 0, 296, 328, 1184, 0)
+  -> create_buffer(new wl_buffer#2, 0, 608, 328, 2432, 0)
   -> destroy()
   <- delete_id
 wl_subcompositor#1 = wl_registry#1.bind
 wl_surface#1 = wl_compositor#1.create_surface
   -> commit()
   -> attach(wl_buffer#1, 0, 0)
-  -> damage_buffer(0, 0, 296, 328)
+  -> damage_buffer(0, 0, 608, 328)
   -> frame(new wl_callback#1)
   -> commit()
   <- enter(wl_output#1)
   -> attach(wl_buffer#2, 0, 0)
-  -> damage_buffer(0, 0, 296, 328)
+  -> damage_buffer(0, 0, 608, 328)
   -> frame(new wl_callback#2)
   -> commit()
 wp_fractional_scale_manager_v1#1 = wl_registry#1.bind
@@ -111,8 +111,8 @@ xdg_surface#1 = xdg_wm_base#1.get_xdg_surface
 xdg_toplevel#1 = xdg_surface#1.get_toplevel
   <- configure_bounds(0, 0), before xdg_surface#1.configure[1]
   <- wm_capabilities([2, 3]), before xdg_surface#1.configure[1]
-  <- configure(296, 328, [5, 6, 7, 8]), before xdg_surface#1.configure[1]
-  <- configure(296, 328, [4, 5, 6, 7, 8]), before xdg_surface#1.configure[2]
+  <- configure(608, 328, [5, 6, 7, 8]), before xdg_surface#1.configure[1]
+  <- configure(608, 328, [4, 5, 6, 7, 8]), before xdg_surface#1.configure[2]
 xdg_wm_base#1 = wl_registry#1.bind
   -> get_xdg_surface(new xdg_surface#1, wl_surface#1)
 xdg_wm_dialog_v1#1 = wl_registry#1.bind
@@ -139,7 +139,7 @@ ext_image_copy_capture_frame_v1#2 = ext_image_copy_capture_session_v1#1.create_f
   -> damage_buffer(0, 0, 640, 360)
   -> capture()
   <- transform(0)
-  <- damage(16, 16, 296, 328)
+  <- damage(16, 16, 608, 328)
   <- presentation_time(t+37.000000ms)
   <- ready()
   -> destroy()

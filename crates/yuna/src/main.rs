@@ -354,7 +354,9 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
             }
             Some("--agent-seat") if !agent_seat => agent_seat = true,
             Some("--floating") if mcp => {
-                return invalid("mcp's seats open tiled: drop --floating".to_owned());
+                return invalid(
+                    "mcp's seats take floating at seat create: drop --floating".to_owned(),
+                );
             }
             Some("--floating") if !floating => floating = true,
             Some("--headless") if mcp => {
@@ -606,6 +608,7 @@ fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString)
         outputs: headless.outputs.clone(),
         clock: ClockMode::Real,
         listen: true,
+        tiling: Config::default().tiling,
         xwayland: Some(XwaylandConfig::default()),
         check_scene: false,
     };
@@ -764,6 +767,7 @@ fn start_seat_server(
             ClockMode::Real
         },
         listen: false,
+        tiling: Config::default().tiling,
         animations: animations_of(&headless),
         // The seat gets a display with its socket.
         xwayland: Some(XwaylandConfig::default()),

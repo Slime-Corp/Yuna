@@ -78,12 +78,12 @@ wl_seat#1 = wl_registry#1.bind
 wl_shm#1 = wl_registry#1.bind
   <- format(0)
   <- format(1)
-  -> create_pool(new wl_shm_pool#1, <fd>, 7073792)
+  -> create_pool(new wl_shm_pool#1, <fd>, 14237696)
   -> create_pool(new wl_shm_pool#2, <fd>, 14237696)
   -> create_pool(new wl_shm_pool#3, <fd>, 14745600)
   -> create_pool(new wl_shm_pool#4, <fd>, 14237696)
 wl_shm_pool#1 = wl_shm#1.create_pool
-  -> create_buffer(new wl_buffer#1, 0, 1256, 1408, 5024, 0)
+  -> create_buffer(new wl_buffer#1, 0, 2528, 1408, 10112, 0)
   -> destroy()
   <- delete_id
 wl_shm_pool#2 = wl_shm#1.create_pool
@@ -103,7 +103,7 @@ wl_surface#1 = wl_compositor#1.create_surface
   -> commit()
   <- preferred_buffer_scale(2)
   -> attach(wl_buffer#1, 0, 0)
-  -> damage_buffer(0, 0, 1256, 1408)
+  -> damage_buffer(0, 0, 2528, 1408)
   -> frame(new wl_callback#1)
   -> commit()
   <- enter(wl_output#1)
@@ -170,8 +170,8 @@ xdg_surface#1 = xdg_wm_base#1.get_xdg_surface
 xdg_toplevel#1 = xdg_surface#1.get_toplevel
   <- configure_bounds(0, 0), before xdg_surface#1.configure[1]
   <- wm_capabilities([2, 3]), before xdg_surface#1.configure[1]
-  <- configure(1256, 1408, [5, 6, 7, 8]), before xdg_surface#1.configure[1]
-  <- configure(1256, 1408, [4, 5, 6, 7, 8]), before xdg_surface#1.configure[2]
+  <- configure(2528, 1408, [5, 6, 7, 8]), before xdg_surface#1.configure[1]
+  <- configure(2528, 1408, [4, 5, 6, 7, 8]), before xdg_surface#1.configure[2]
   -> set_maximized()
   <- configure(2528, 1408, [4, 5, 6, 7, 8]), before xdg_surface#1.configure[3]
   -> set_fullscreen(null)

@@ -11,11 +11,15 @@
 //! corner is its value rounded, ties up. The defaults' gaps and widths: a gap of 16, columns of
 //! half the working area, 936 wide, 952 apart along the strip. Times start at 10 s.
 
+mod common;
+
 use std::time::Duration;
 
-use yuna_layout::{Layer, Layout, LayoutError, OpenOptions, Options, OutputConfig, Placed};
+use yuna_layout::{Layer, Layout, LayoutError, OpenOptions, OutputConfig, Placed};
 use yuna_motion::{Change, CurveParams, Drawn, Easing, Motion, Settings, SpringParams};
 use yuna_types::{Direction, OutputId, Point, Rect, SeatId, Size, WindowId, WorkspaceId};
+
+use common::scrolling_options;
 
 const SEAT: SeatId = SeatId(1);
 const OUTPUT: OutputId = OutputId(1);
@@ -191,7 +195,7 @@ struct Rig {
 
 impl Rig {
     fn new() -> Rig {
-        let mut layout = Layout::new(Options::default()).unwrap();
+        let mut layout = Layout::new(scrolling_options()).unwrap();
         layout.add_seat(SEAT).unwrap();
         let config = OutputConfig {
             position: Point { x: 0.0, y: 0.0 },

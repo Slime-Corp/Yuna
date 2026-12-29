@@ -16,7 +16,7 @@ use yuna::{
     AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, ClockMode, Compositor, Config, KeyboardLayout,
     OutputMode, ServedSeat,
 };
-use yuna_types::{OutputId, SeatId};
+use yuna_types::{OutputId, SeatId, Tiling};
 
 use crate::client::{Parent, Placement};
 use crate::input_client::{InputClient, InputEvent};
@@ -128,6 +128,8 @@ impl Scene {
             outputs: Vec::new(),
             clock: ClockMode::Manual,
             listen: false,
+            // The seeds aim at windows in columns.
+            tiling: Tiling::Scrolling,
             ..Config::default()
         })
         .expect("the compositor starts");

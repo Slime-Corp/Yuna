@@ -43,7 +43,7 @@ use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noo
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use yuna::mcp::Server;
 use yuna::{AGENT_SEAT, ClockMode, Compositor, Config, MAX_WINDOWS_PER_CLIENT, ServedSeat};
-use yuna_types::SeatId;
+use yuna_types::{SeatId, Tiling};
 
 /// The window counts measured.
 const COUNTS: [usize; 3] = [100, 1_000, 2_000];
@@ -84,6 +84,8 @@ fn measure(count: usize, rounds: usize) -> Result<(), String> {
         outputs: Vec::new(),
         clock: ClockMode::Manual,
         listen: false,
+        // As in the figures recorded so far.
+        tiling: Tiling::Scrolling,
         ..Config::default()
     })
     .map_err(|e| failed("the compositor", &e))?;

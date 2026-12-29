@@ -100,7 +100,7 @@ use yuna::{ClockMode, Compositor, Config, Device, OWNER_SEAT, OutputMode, Served
 use yuna_ipc::{Caller, Command};
 use yuna_layout::{Layout, LayoutError};
 use yuna_motion::Settings;
-use yuna_types::{Direction, OutputId, Rect, WindowId};
+use yuna_types::{Direction, OutputId, Rect, Tiling, WindowId};
 
 /// The output's mode without `--output`: Yuna's default, an agent's output, and the mode
 /// ADR-0056 judges at.
@@ -298,6 +298,7 @@ impl Driver {
             },
             clock: ClockMode::Real,
             listen: false,
+            tiling: Tiling::Scrolling,
             seat: ServedSeat::Owner,
             first_id: 1,
             animations: Settings {
@@ -1819,6 +1820,7 @@ mod tests {
         let mut compositor = Compositor::new(Config {
             clock: ClockMode::Manual,
             listen: false,
+            tiling: Tiling::Scrolling,
             ..Config::default()
         })
         .unwrap();

@@ -23,7 +23,7 @@ fn a_fullscreen_window_covers_the_whole_output_and_is_told_so() {
 fn leaving_fullscreen_puts_the_view_back_where_it_was() {
     let mut m = Model::with(Options {
         default_width: ColumnWidth::Fixed(100.0),
-        ..Options::default()
+        ..scrolling_options()
     });
     m.open(1);
     m.open(2);
@@ -222,7 +222,7 @@ fn leaving_fullscreen_after_a_column_on_the_left_closed_shows_the_columns_as_bef
 /// physical pixel, 0.8 units, its corner snapped alone.
 #[test]
 fn a_fullscreen_window_of_one_pixel_centred_on_a_half_pixel_keeps_its_pixel() {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     m.ok(|l| l.add_output(OWNER, MAIN, output(60.0, 3840, 2160, 1.25)));
     let tiny = OpenOptions {

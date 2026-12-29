@@ -2,12 +2,12 @@
 //! never lost (niri), and are placed again in an output's new rectangle.
 
 use crate::harness::*;
-use yuna_layout::{LayoutError, OpenOptions, Options};
+use yuna_layout::{LayoutError, OpenOptions};
 use yuna_types::Size;
 
 /// `MAIN` with workspaces "a" and "b", "b" shown with window 1; `SIDE` with "c".
 fn two_outputs() -> Model {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     m.ok(|l| l.add_output(OWNER, MAIN, output(0.0, 1920, 1080, 1.0)));
     m.ok(|l| l.add_output(OWNER, SIDE, output(1920.0, 1280, 800, 1.0)));
@@ -51,7 +51,7 @@ fn a_returning_output_takes_back_its_workspaces_and_shows_the_one_it_showed() {
 /// niri: src/layout/tests.rs:2041, docs/wiki/Development:-Design-Principles.md (invisible state).
 #[test]
 fn an_unnamed_workspace_used_elsewhere_stays_there() {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     m.ok(|l| l.add_output(OWNER, MAIN, output(0.0, 1920, 1080, 1.0)));
     m.ok(|l| l.add_output(OWNER, SIDE, output(1920.0, 1920, 1080, 1.0)));
@@ -181,7 +181,7 @@ fn an_output_made_larger_places_its_windows_again_in_all_of_it() {
 /// rectangle stays on the new pixel grid (the model's invariants check it after each step).
 #[test]
 fn a_scale_raised_then_lowered_places_the_windows_again_on_its_grid() {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     m.ok(|l| l.add_output(OWNER, MAIN, output(0.0, 3840, 2160, 1.5)));
     m.open(1);
@@ -451,7 +451,7 @@ fn a_mode_out_of_range_is_refused_and_changes_nothing() {
         l.configure_output(MAIN, 30_000, 1080, scale(0.25))
     });
 
-    let mut far = Model::bare(Options::default());
+    let mut far = Model::bare(scrolling_options());
     far.ok(|l| l.add_seat(OWNER));
     far.ok(|l| l.add_output(OWNER, MAIN, output(0.0, 1920, 1080, 1.0)));
     far.ok(|l| l.add_output(OWNER, SIDE, output(999_000.0, 1920, 1080, 1.0)));

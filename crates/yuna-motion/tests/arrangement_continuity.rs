@@ -5,11 +5,15 @@
 //!
 //! One output of 1920 × 1080 logical units, at the scale each scenario names. Times start at 10 s.
 
+mod common;
+
 use std::time::Duration;
 
 use yuna_layout::{Layout, LayoutError, OpenOptions, Options, OutputConfig};
 use yuna_motion::{Change, Curve, Drawn, Motion, Settings, Spring};
 use yuna_types::{OutputId, Point, Rect, SeatId, Size, Tiling, WindowId};
+
+use common::scrolling_options;
 
 const SEAT: SeatId = SeatId(1);
 const OUTPUT: OutputId = OutputId(1);
@@ -50,7 +54,7 @@ impl Rig {
     }
 
     fn scrolling(settings: Settings) -> Rig {
-        Rig::new(Options::default(), settings, 1.0)
+        Rig::new(scrolling_options(), settings, 1.0)
     }
 
     #[track_caller]

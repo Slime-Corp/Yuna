@@ -174,7 +174,8 @@ own rules.
   Yuna gives it one seat ([ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)).
 - **An operation** names a seat, for a key binding, which acts on what that seat focuses; or a
   window, for its client's request. The model finds them, applies the change to the workspace's
-  tiling, scrolling columns or dwindle, or to its floating windows, then tidies the tree.
+  tiling, dwindle by default ([rules](rules/layouts.md)) or scrolling columns, or to its floating
+  windows, then tidies the tree.
   Each window's record names the workspace that holds it, so that finding a window costs a
   search of its seat's workspaces by id, never of their windows.
 - **Minimised windows** ([ADR-0168](adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)) leave
@@ -1060,7 +1061,8 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   Every tool names it, `clock` and `rest` unless one seat alone is live; another seat's output,
   window or program is unknown there. Each seat's Yuna has its own clock, which moves alone when
   manual. The compositor has its seat from the start; `seat create` makes it live, once
-  (`SeatStage`), and a Yuna asked for a second refuses it.
+  (`SeatStage`), and a Yuna asked for a second refuses it. Its `floating` has the seat's windows open
+  floating ([rules](rules/layouts.md)).
 - **Two ways in** ([`mcp/client.rs`](../crates/yuna/src/mcp/client.rs), `asker.rs`,
   [`scripts.rs`](../crates/yuna/src/mcp/scripts.rs)). A tool's call comes from MCP's client or from a
   script, through the seat's [IPC socket](#the-ipc-socket); the call keeps its *asker*, to which its
@@ -1662,7 +1664,8 @@ shorter than the half second of drawings Yuna keeps to predict its lead, start a
 of a square, which fill the drawings Yuna keeps), `motion` (workspaces switched and a window
 moved on springs), `scaled` (a square at 4K and scale 1.5), `many` (a square among 30 windows),
 `input` (8 pointer motions) and `captured` (`partial`'s square, a client given a copy of each frame, whole, in
-`wl_shm`: on the manual clock, so that the loop makes it, with new memory each time, and not the captures' task). Popups
+`wl_shm`: on the manual clock, so that the loop makes it, with new memory each time, and not the captures' task). Their
+windows tile in scrolling columns, which the script asks of both builds, whatever their default. Popups
 and X11 are not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
 `crates/yuna-motion/examples/motion_operations.rs` and `crates/yuna-scene/examples/latch.rs`,
 print a digest of the work they did; two builds whose digests differ are not compared. The

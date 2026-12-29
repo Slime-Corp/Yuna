@@ -572,8 +572,8 @@ fn headless_with_floating_lets_a_new_window_choose_its_size() {
     stop_cleanly(&mut running, &socket_path);
 
     let (mut running, _log, socket_path) = start_headless("tiling", &output);
-    let (width, height) = first_configure_at(&socket_path);
-    assert!(width > 0 && height > 0, "a tile, not {width} × {height}");
+    // A window alone fills the output, less gaps of 16.
+    assert_eq!(first_configure_at(&socket_path), (1888, 1048));
     stop_cleanly(&mut running, &socket_path);
 }
 

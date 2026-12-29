@@ -3,11 +3,15 @@
 //! special workspace toggled, a jump across a hundred columns, and the compositor's cap of 10,000
 //! windows on one strip ([ADR-0052](../../../docs/adr/0052-motion-in-a-pure-crate.md)).
 
+mod common;
+
 use std::time::Duration;
 
 use yuna_layout::{Layout, LayoutError, OpenOptions, Options, OutputConfig};
 use yuna_motion::{Change, Frame, Motion, Settings, SpringParams};
 use yuna_types::{Direction, OutputId, Point, Rect, SeatId, WindowId};
+
+use common::scrolling_options;
 
 const SEAT: SeatId = SeatId(1);
 const OUTPUT: OutputId = OutputId(1);
@@ -121,7 +125,7 @@ impl Rig {
 }
 
 fn strip(columns: u64, settings: Settings) -> Rig {
-    let mut rig = Rig::new(Options::default(), settings);
+    let mut rig = Rig::new(scrolling_options(), settings);
     for n in 1..=columns {
         rig.open(n);
     }
@@ -230,7 +234,7 @@ fn extreme_times() {
 /// window of the workspace sliding out stays told until the end.
 #[test]
 fn switch_with_special_toggled_and_told() {
-    let mut rig = Rig::new(Options::default(), Settings::default());
+    let mut rig = Rig::new(scrolling_options(), Settings::default());
     for name in ["1", "2"] {
         rig.op(|l| l.add_workspace(SEAT, name, Some(OUTPUT)));
     }
@@ -299,7 +303,7 @@ fn a_hundred_columns() {
 /// so that each opening costs the same however long the strip: the layout places the focused
 /// column from the widths of those on its left.
 fn long_strip(windows: u64) -> Rig {
-    let mut rig = Rig::new(Options::default(), Settings::default());
+    let mut rig = Rig::new(scrolling_options(), Settings::default());
     rig.open(1);
     for n in 2..=windows {
         rig.open(n);

@@ -178,7 +178,7 @@ fn closing_a_window_of_a_shared_column_keeps_the_focus_on_the_same_window() {
 fn closing_a_focused_fullscreen_column_forgets_the_view_it_kept_for_leaving_fullscreen() {
     let mut m = Model::with(yuna_layout::Options {
         default_width: yuna_layout::ColumnWidth::Fixed(300.0),
-        ..yuna_layout::Options::default()
+        ..scrolling_options()
     });
     for n in 1..=4 {
         m.open(n);
@@ -200,7 +200,7 @@ fn closing_a_focused_fullscreen_column_forgets_the_view_it_kept_for_leaving_full
 fn closing_another_fullscreen_column_keeps_the_view_kept_for_the_focused_one() {
     let mut m = Model::with(yuna_layout::Options {
         default_width: yuna_layout::ColumnWidth::Fixed(300.0),
-        ..yuna_layout::Options::default()
+        ..scrolling_options()
     });
     for n in 1..=4 {
         m.open(n);

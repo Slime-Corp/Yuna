@@ -23,7 +23,7 @@ use yuna_ipc::{Caller, Command, Done, Event, ProtocolError, Refusal};
 use yuna_layout::{Layout, OpenOptions, WorkspaceInfo};
 use yuna_motion::{Change, Drawn, Settings};
 use yuna_process::{has_exited, lineage_under_yuna};
-use yuna_types::{OutputId, PixelRect, Rect, SeatId, WindowId, WindowShell, WorkspaceId};
+use yuna_types::{OutputId, PixelRect, Rect, SeatId, Tiling, WindowId, WindowShell, WorkspaceId};
 
 use crate::Error;
 use crate::canary::ParityCanary;
@@ -83,6 +83,8 @@ pub struct Config {
     /// [`Compositor::connect_client_to`], and for an agent's seat
     /// [`Compositor::listen_for_seat`].
     pub listen: bool,
+    /// The tiling of its new workspaces: dwindle by default ([rules](../../../docs/rules/layouts.md)).
+    pub tiling: Tiling,
     /// How the layout's changes move on screen. Off by default, as in both headless modes: an
     /// operation shows its result at once; `--animations` turns them on
     /// ([ADR-0055](../../../docs/adr/0055-what-moves-first-and-animations-off-headless.md)).
@@ -109,6 +111,7 @@ impl Default for Config {
             device: Device::Software,
             clock: ClockMode::Real,
             listen: true,
+            tiling: yuna_layout::Options::default().default_tiling,
             animations: Settings {
                 off: true,
                 ..Settings::default()
@@ -521,7 +524,7 @@ impl Compositor {
             config.clock,
             &config.device,
             (config.seat, config.first_id),
-            config.animations,
+            (config.tiling, config.animations),
         )?;
         state.scene_feed = Some(SceneFeed::new(
             state.max_output_side,
@@ -1693,14 +1696,12 @@ impl Compositor {
         self.state.window_of_client_surface(&client.0, surface)
     }
 
-    /// A test seam (ADR-0149), and what `yuna --headless --agent-seat --floating` sets on its
-    /// seat (ADR-0169): from now on, the new xdg-shell windows of `seat`'s clients open
-    /// floating when `floating`, tiled otherwise, as a window rule would; those open already stay
-    /// as they are. A floating window is asked 0 × 0, chooses its own size and follows its
-    /// client's commits (`yuna-layout`'s `floating.rs`). It breaks what Yuna promises of a
-    /// seat: that its new windows tile, unless their client's sizes or parent make them float;
-    /// `--floating` asks for that.
-    /// And it breaks what [`Compositor::command`] holds: it takes no [`Caller`], so that it
+    /// What `seat create` with `floating` and `yuna --headless --agent-seat --floating` set on
+    /// their seat ([rules](../../../docs/rules/layouts.md), ADR-0169), and a test seam
+    /// (ADR-0149): from now on, the new xdg-shell windows of `seat`'s clients open floating when
+    /// `floating`, tiled otherwise, as a window rule would; those open already stay as they are.
+    /// A floating window is asked 0 × 0, chooses its own size and follows its client's commits
+    /// (`yuna-layout`'s `floating.rs`). It breaks what [`Compositor::command`] holds: it takes no [`Caller`], so that it
     /// checks none (ADR-0138, ADR-0146). Refused for a seat that does not exist.
     #[doc(hidden)]
     pub fn set_seat_opens_floating(&mut self, seat: SeatId, floating: bool) -> Result<(), Refusal> {

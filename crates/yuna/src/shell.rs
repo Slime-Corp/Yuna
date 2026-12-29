@@ -472,8 +472,8 @@ impl State {
     }
 
     /// What the layout needs to open the toplevel of `root`, from what its client asked, and
-    /// whether its seat opens windows floating, as `--floating` and a test seam set it
-    /// (`Compositor::set_seat_opens_floating`).
+    /// whether its seat opens windows floating, as `seat create`, `--floating` and a test seam set
+    /// it (`Compositor::set_seat_opens_floating`).
     fn open_options(&self, root: &WlSurface) -> OpenOptions {
         let Some(toplevel) = self.toplevels.get(&root.id()) else {
             return OpenOptions::default();

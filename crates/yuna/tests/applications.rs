@@ -1262,8 +1262,8 @@ fn editor_at_rest() -> Result<String, String> {
 }
 
 /// Where the bar of SlimeEngine's `interface` example puts what the story uses, in logical
-/// units from its window's top-left corner, at the pinned revision, its window 936 × 1048 as the
-/// story's output tiles it: the text field, its second button, "view", and the end of the bar,
+/// units from its window's top-left corner, at the pinned revision, its window 936 × 1048 as it
+/// fills the story's output, 968 × 1080: the text field, its second button, "view", and the end of the bar,
 /// which says what the last action did.
 const INTERFACE_FIELD: (f64, f64) = (572.0, 20.0);
 const INTERFACE_FIELD_AREA: (u32, u32, u32, u32) = (492, 6, 160, 28);
@@ -1292,7 +1292,7 @@ fn interface_story() -> Result<String, String> {
     let examples = slimeengine_examples();
     let mut yuna = Yuna::start_mcp();
     let seat = yuna.create_seat_with(
-        json!({"action": "create", "width": 1920, "height": 1080, "rate": 60, "scale": 1}),
+        json!({"action": "create", "width": 968, "height": 1080, "rate": 60, "scale": 1}),
     )?;
     let interface = examples.join("interface");
     let cooked = examples.join("cooked");

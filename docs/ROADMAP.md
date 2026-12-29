@@ -11,7 +11,7 @@ Yuna is a Wayland compositor in Rust, for Linux, in two modes ([ADR-0001](adr/00
 
 - **headless**, where agents and tests drive it: virtual outputs, emulated VRR and HDR, a controlled
   clock, captures and input over MCP, one seat per agent;
-- **the desktop**, its owner's daily compositor: scrolling columns as good as niri's, dwindle,
+- **the desktop**, its owner's daily compositor: dwindle, scrolling columns as good as niri's,
   floating windows and special workspaces; animations more beautiful than Hyprland's; reliable HDR
   and colour; VRR without flicker on an OLED; games and films served first; less power than any
   rival; agents working in headless Yunas on the owner's GPU, never touching the owner's input.
@@ -135,7 +135,7 @@ audit.
 | What Yuna is | One compositor, two modes ([ADR-0001](adr/0001-what-yuna-is.md)) |
 | Order | Headless first ([ADR-0002](adr/0002-the-headless-mode-first.md)); a parallel project, uwui first ([ADR-0115](adr/0115-priorities-uwui-first-the-owners-activity-measures-that-check-their-load.md)); games before the image, HDR included, confirmed by the owner on 2026-12-25 |
 | Scope | The compositor alone, a shell on top ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) |
-| Layouts | Scrolling columns, dwindle, floating, special workspaces ([ADR-0005](adr/0005-the-layouts.md)) |
+| Layouts | Dwindle, [the default](rules/layouts.md), scrolling columns, floating, special workspaces ([ADR-0005](adr/0005-the-layouts.md)) |
 | Machines | Linux; AMD, Intel and NVIDIA GPUs, the last two said unverified until they run ([ADR-0207](adr/0207-intel-and-nvidia-supported-by-design-said-unverified-until-they-run.md)) |
 | Failures | A promise for each kind: a client's error ends it alone; a crash restarts Yuna within 1 s by its keeper; a GPU reset keeps every window; a panic of Yuna's state is fatal, of uwui's contained ([ADR-0080](adr/0080-what-survives-a-failure-and-yunas-own-panics.md)) |
 | Configuration | KDL, reloaded live ([ADR-0129](adr/0129-configuration-in-kdl-its-includes-and-variants.md)) |

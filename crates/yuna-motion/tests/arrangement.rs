@@ -5,6 +5,8 @@
 //! One output of 1920 × 1080 at scale 1, so that a physical pixel is a logical unit and a drawn
 //! corner is its value rounded, ties up. Times start at 10 s, away from the clock's origin.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -13,6 +15,8 @@ use yuna_motion::{
     Change, Curve, CurveParams, Drawn, Easing, Frame, Motion, Settings, Spring, SpringParams,
 };
 use yuna_types::{OutputId, Point, Rect, SeatId, Size, Tiling, WindowId, WorkspaceId};
+
+use common::scrolling_options;
 
 const SEAT: SeatId = SeatId(1);
 const OUTPUT: OutputId = OutputId(1);
@@ -109,7 +113,7 @@ impl Rig {
 
     /// Scrolling columns, the defaults' gaps and widths.
     fn scrolling(settings: Settings) -> Rig {
-        Rig::new(Options::default(), settings)
+        Rig::new(scrolling_options(), settings)
     }
 
     #[track_caller]
@@ -1007,7 +1011,7 @@ fn changes_made_before_one_update_are_instant_wherever_one_is() {
 /// change for a seat the layout no longer has, one removed, is animated everywhere.
 #[test]
 fn an_instant_change_for_some_seats_ends_their_outputs_motions_alone() {
-    let mut layout = Layout::new(Options::default()).unwrap();
+    let mut layout = Layout::new(scrolling_options()).unwrap();
     for n in 1..=3u64 {
         let seat = SeatId(n);
         layout.add_seat(seat).unwrap();

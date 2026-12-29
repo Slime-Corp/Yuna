@@ -1118,6 +1118,8 @@ fn compositor(animations: Animations) -> Compositor {
             off: animations == Animations::Off,
             ..Settings::default()
         },
+        // The default tiling, whatever the other stories start from.
+        tiling: Config::default().tiling,
         ..crate::checked()
     })
     .expect("the compositor starts")

@@ -403,7 +403,7 @@ fn a_dialog_of_a_minimised_window_opens_centred_without_the_focus() {
 fn a_full_width_window_comes_back_full_width_in_a_column_of_its_own() {
     let mut m = Model::with(Options {
         default_width: ColumnWidth::Proportion(0.5),
-        ..Options::default()
+        ..scrolling_options()
     });
     m.open(1);
     m.open(2);

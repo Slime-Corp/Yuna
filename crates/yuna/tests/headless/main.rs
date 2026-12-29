@@ -66,6 +66,7 @@ mod selection_mcp;
 mod socket;
 mod surface_state;
 mod text_input;
+mod tiling;
 mod traces;
 mod virtual_input;
 mod virtual_input_client;
@@ -151,11 +152,13 @@ pub(crate) fn in_its_own_process(story: &str, variables: &[(&str, &str)]) -> boo
     false
 }
 
-/// The configuration the stories start from: the default one, each frame checked
-/// against Yuna's scene (ADR-0205).
+/// The configuration the stories start from: each frame checked against Yuna's scene
+/// (ADR-0205), and windows in columns of half the width, where the stories' figures put them.
+/// `tiling.rs` and `random_requests.rs` hold the default tiling.
 fn checked() -> Config {
     Config {
         check_scene: true,
+        tiling: Tiling::Scrolling,
         ..Config::default()
     }
 }
