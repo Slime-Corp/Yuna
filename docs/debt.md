@@ -929,9 +929,15 @@ Yuna's code were not traced, but where one is named.
   or rewriting history, is the owner's decision when it first happens. Kept: a move is tried first in
   a pull request, whose run checks it on the same runner without `main`
   ([CONTRIBUTING](../CONTRIBUTING.md)).
-- The parity script's `full: heap growth a frame` was called worse once by chance, on `main` on 2026-12-29:
+- The parity script's `full: heap growth a frame` was called worse twice by chance, on `main` on 2026-12-29:
   5 bytes a frame for 2 allowed, and passed when run again. Its spread on CI's machines is not measured; until
   it is, a CI job that fails on it alone is run again.
+- So was its `scaled: instructions a frame` once, on `main` on 2026-12-29 at `a21ff682`: 229,782 for the baseline's
+  226,404, 3,000 allowed, on an AMD EPYC 7763, of which 423 are Yuna's own; it passed when run again. The push before, `5a379c32`, was as bad in
+  that run, though its job had passed twice and its program holds the same instructions as `7f431f96`'s, a few functions
+  in another order. Not known: whether the machine or the count moves it, and whether it is LLVM's work at the start, as
+  for `partial` ([the figures](measurements.md#the-chance-in-partial-instructions-a-frame-2026-12-29)). To measure as
+  `partial` was, before its count is repeated.
 - A push that moves the parity baseline has each machine of the `parity` job build and run a third side,
   and a figure called worse the push before; neither has been timed since the scenarios are spread over
   several machines. The job's timeout stays at 60 minutes, the owner's choice of 2026-12-28.
