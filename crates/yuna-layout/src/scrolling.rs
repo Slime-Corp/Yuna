@@ -127,14 +127,28 @@ impl Column {
     /// committed, so at the size it is asked.
     fn read_sizings(&self, area: &Area, fills: bool, out: &mut Vec<Sizing>) {
         out.clear();
-        out.extend(self.windows.iter().map(|&window| area.sizing(window)));
-        let outgrown = |sizing: &Sizing| has_less_room(sizing.drawn_for, fills);
-        if self.fullscreen || !out.iter().any(outgrown) {
-            return;
+        // Every operation reads every column: whether a window was drawn for more room than a
+        // column of its own width is noted meanwhile, so that a strip of many, where none is, is
+        // not looked at twice.
+        let mut drawn_for_more = false;
+        out.extend(self.windows.iter().map(|&window| {
+            let sizing = area.sizing(window);
+            drawn_for_more |= sizing.drawn_for != DrawnFor::Itself;
+            sizing
+        }));
+        if drawn_for_more && !self.fullscreen {
+            self.drop_outgrown(area, fills, out);
         }
-        let asked = self.asked_width(area, fills, out);
-        for sizing in out {
-            if outgrown(sizing) && sizing.committed.is_some_and(|size| size.w > asked) {
+    }
+
+    /// Has the windows of `sizings`, its own, that are still wider than it asks because they were
+    /// drawn for more room count as if they had not committed.
+    #[cold]
+    fn drop_outgrown(&self, area: &Area, fills: bool, sizings: &mut [Sizing]) {
+        let asked = self.asked_width(area, fills, sizings);
+        for sizing in sizings {
+            let outgrown = has_less_room(sizing.drawn_for, fills);
+            if outgrown && sizing.committed.is_some_and(|size| size.w > asked) {
                 sizing.committed = None;
             }
         }
@@ -265,7 +279,10 @@ fn asked_width(given: f64, sizings: &[Sizing]) -> f64 {
     let mut min = 1.0_f64;
     let mut max = f64::INFINITY;
     for sizing in sizings {
-        min = min.max(whole(sizing.min.w));
+        // None set counts as 1, where `min` starts: rounding it would change nothing.
+        if sizing.min.w > 0.0 {
+            min = min.max(whole(sizing.min.w));
+        }
         if sizing.max.w > 0.0 {
             max = max.min(whole(sizing.max.w));
         }
