@@ -689,6 +689,10 @@ impl World {
                     _ => {}
                 }
                 self.clients.entry(client).or_default().take(event);
+                if matches!(event, Event::PointerLeave { .. }) {
+                    self.taken_from.remove(&client);
+                    self.was_told.insert(client, None);
+                }
             }
             match event {
                 Event::Keymap(keymap) => {

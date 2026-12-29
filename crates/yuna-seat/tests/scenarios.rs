@@ -514,6 +514,23 @@ fn a_new_menu_on_the_window_ends_the_older() {
     );
 }
 
+/// As programs do: the menu's window was entered, and all that it opens names that `enter`.
+#[test]
+fn a_menu_may_name_what_the_one_before_it_named() {
+    for parent in [A, MENU] {
+        let mut stage = Stage::new();
+        stage.focus(A, ONE);
+        let entered = stage.serial;
+        assert_eq!(stage.popup(MENU, A, entered).0, Ok(()));
+        assert_eq!(stage.popup(SUBMENU, parent, entered).0, Ok(()));
+        // Once they are closed, the window is entered anew.
+        for popup in [SUBMENU, MENU] {
+            stage.call(|seat, stamp, space, out| seat.popup_closed(popup, stamp, space, out));
+        }
+        assert_eq!(stage.popup(MENU, A, entered).0, Err(PopupRefusal::Serial));
+    }
+}
+
 #[test]
 fn a_popup_without_a_right_to_the_seat_is_refused() {
     let mut stage = Stage::new();

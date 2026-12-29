@@ -85,6 +85,9 @@ impl Seat {
                 serial: stamp.serial,
             });
             out.push(Event::PointerFrame { client });
+            for held in &mut self.buttons {
+                held.left |= held.told == Some(client);
+            }
             self.settle_drag(client, moved, stamp, out);
             if let Some(now) = now {
                 enter(now, stamp, out);

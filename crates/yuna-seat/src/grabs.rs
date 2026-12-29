@@ -79,6 +79,9 @@ pub(crate) struct Drag {
 pub(crate) struct Popups {
     pub root: SurfaceId,
     pub client: ClientId,
+    /// What the last grab given named: the same shows that another popup answers the same action,
+    /// though the keyboard entered the popup since.
+    pub serial: u32,
     /// One at least, each opened on the one before.
     pub stack: Vec<SurfaceId>,
 }
@@ -108,7 +111,9 @@ impl Seat {
         let waits = std::mem::replace(dragged, true);
         // The drag ends the presses for the client: it is told no release, but that the pointer left.
         for index in 0..self.buttons.len() {
-            if let Some(client) = self.buttons[index].told.take() {
+            let held = &mut self.buttons[index];
+            let left = held.left;
+            if let Some(client) = held.told.take().filter(|_| !left) {
                 self.owe_leave(client);
             }
         }
@@ -180,6 +185,11 @@ impl Seat {
         }
     }
 
+    /// The surface that the drag is over; its client may not have been told yet.
+    pub fn drag_over(&self) -> Option<On> {
+        self.over().map(|(_, over)| over)
+    }
+
     /// The drag, and what it is over.
     pub(crate) fn over(&self) -> Option<(DragId, On)> {
         match &self.hold {
@@ -215,6 +225,7 @@ impl Seat {
         }
         if on_topmost {
             if let Some(popups) = &mut self.popups {
+                popups.serial = request.serial;
                 popups.stack.push(request.popup);
             }
         } else {
@@ -227,6 +238,7 @@ impl Seat {
             self.popups = Some(Popups {
                 root: request.root,
                 client: request.client,
+                serial: request.serial,
                 stack: vec![request.popup],
             });
             // The menu may open while the button is still held: the pointer goes on to it.
@@ -239,9 +251,9 @@ impl Seat {
         Ok(())
     }
 
-    /// Whether the request answers the user: it names the keyboard's `enter` on the client, or a
-    /// press that the client was sent, on the window that has the keyboard or, wherever the keyboard
-    /// is, the last button pressed.
+    /// Whether the request answers the user: it names the keyboard's `enter` on the client, what the
+    /// popups that grab the seat over the same window named, or a press that the client was sent, on
+    /// the window that has the keyboard or, wherever the keyboard is, the last button pressed.
     fn serial_opens_popup(&self, request: &PopupRequest) -> bool {
         let has_keyboard = self
             .wanted
@@ -250,7 +262,10 @@ impl Seat {
             .focus
             .is_some_and(|focus| focus.client == request.client)
             && self.entered_with == Some(request.serial);
-        if has_keyboard && entered {
+        let popups = self.popups.as_ref();
+        let named_before =
+            popups.is_some_and(|it| it.root == request.root && it.serial == request.serial);
+        if has_keyboard && (entered || named_before) {
             return true;
         }
         let Some((_, action)) = self.actions.find(request.serial, request.client) else {

@@ -57,6 +57,8 @@ pub(crate) struct HeldButton {
     pub holders: Vec<Device>,
     /// The client that its press was sent to, which its release goes to.
     pub told: Option<ClientId>,
+    /// Whether that client was told since that the pointer left: it holds the button for released.
+    pub left: bool,
     /// The press that a drag may name: its serial, and the surface it was on.
     pub press: Option<(u32, On)>,
     /// Whether a drag started from it.
@@ -220,6 +222,7 @@ impl Seat {
             button,
             holders: vec![device],
             told,
+            left: false,
             press,
             dragged: false,
         });
@@ -254,8 +257,8 @@ impl Seat {
             Some(client) if on == Some(client) => {
                 self.tell_button(client, device, button, false, stamp, out);
             }
-            Some(client) => self.owe_leave(client),
-            None => {}
+            Some(client) if !released.left => self.owe_leave(client),
+            _ => {}
         }
         if self.buttons.is_empty() {
             match self.hold {
