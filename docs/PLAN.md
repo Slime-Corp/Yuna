@@ -17,7 +17,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   on the processor. The cursor in a capture moves to M2.12f.
 - **The trial of [Wayland's wire](plan/m2.25-waylands-wire.md)**, beside the other milestones, done on 2026-12-29: the
   [messages](rules/waylands-wire.md), then [their types](rules/wayland-protocols-code.md), written from the official
-  descriptions, compared with libwayland, in no program yet. The rest waits for M2.19, and for the owner's go.
+  descriptions, compared with libwayland, in no program yet. The rest follows M2.19, on the owner's go of the same day.
 - **M2.21, layer-shell, and the shape of a protocol module**: done on 2026-12-29
   ([protocol modules](rules/protocol-modules.md), [layer shell](rules/layer-shell.md)). `yuna-wayland`
   wraps wayland-rs behind per-protocol traits and one adaptor; `layer-shell` v5 works headless with
