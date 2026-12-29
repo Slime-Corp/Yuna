@@ -145,6 +145,7 @@ impl Seat {
             }
             if let Some(index) = index {
                 keyboard.held[index].holders.push(device);
+                self.use_keyboard(id, stamp, out);
                 return Ok(());
             }
             self.use_keyboard(id, stamp, out);
@@ -184,6 +185,7 @@ impl Seat {
             self.actions.add(Action {
                 serial: stamp.serial,
                 client: focus.client,
+                surface: focus.surface,
                 origin: device.origin,
                 kind: ActionKind::Key,
                 pressed,
@@ -203,9 +205,7 @@ impl Seat {
         out: &mut Vec<Event>,
     ) -> Result<(), Refusal> {
         let keyboard = self.keyboard_mut(id).ok_or(Refusal::NoKeyboard)?;
-        if std::mem::replace(&mut keyboard.modifiers, modifiers) == modifiers {
-            return Ok(());
-        }
+        keyboard.modifiers = modifiers;
         if self.in_use == id {
             self.tell_modifiers(false, stamp, out);
         } else if modifiers.depressed | modifiers.latched | modifiers.locked != 0 {
@@ -337,6 +337,12 @@ impl Seat {
     /// The surface that the keyboard is on.
     pub fn keyboard_on(&self) -> Option<KeyboardTarget> {
         self.focus
+    }
+
+    /// The serial of the keyboard's `enter` on that surface, which a keyboard object that its client
+    /// makes now is told too.
+    pub fn entered_with(&self) -> Option<u32> {
+        self.entered_with
     }
 
     /// The keyboard in use, which reads what the clients are told.

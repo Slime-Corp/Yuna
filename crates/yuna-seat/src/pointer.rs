@@ -215,9 +215,7 @@ impl Seat {
         }
         let press = self.on.map(|on| (stamp.serial, on));
         let told = self.on.map(|on| on.client);
-        if let Some(client) = told {
-            self.tell_button(client, device, button, true, stamp, out);
-        }
+        self.tell_button(device, button, true, stamp, out);
         self.buttons.push(HeldButton {
             button,
             holders: vec![device],
@@ -255,7 +253,7 @@ impl Seat {
         let on = self.on.map(|on| on.client);
         match released.told {
             Some(client) if on == Some(client) => {
-                self.tell_button(client, device, button, false, stamp, out);
+                self.tell_button(device, button, false, stamp, out);
             }
             Some(client) if !released.left => self.owe_leave(client),
             _ => {}
@@ -273,16 +271,19 @@ impl Seat {
         Ok(())
     }
 
-    /// Tells `client`, that the pointer is on, of a button, after all it was owed.
+    /// Tells the client that the pointer is on, if any, of a button, after all it was owed.
     fn tell_button(
         &mut self,
-        client: ClientId,
         device: Device,
         button: u32,
         pressed: bool,
         stamp: Stamp,
         out: &mut Vec<Event>,
     ) {
+        let Some(on) = self.on else {
+            return;
+        };
+        let client = on.client;
         self.settle(client, false, stamp, out);
         out.push(Event::PointerButton {
             client,
@@ -295,6 +296,7 @@ impl Seat {
         self.actions.add(Action {
             serial: stamp.serial,
             client,
+            surface: on.surface,
             origin: device.origin,
             kind: ActionKind::Button,
             pressed,

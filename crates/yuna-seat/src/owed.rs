@@ -39,7 +39,8 @@ impl Told {
 
 impl Seat {
     /// `client` stopped reading: from now on it is owed a state. Its buttons, its keys and what the
-    /// keyboard enters are still sent.
+    /// keyboard enters are still sent. Not to be said of a client after [`Seat::client_gone`]: it would
+    /// be remembered for ever.
     pub fn congested(&mut self, client: ClientId) {
         self.told_mut(client).congested = true;
     }
@@ -226,9 +227,11 @@ fn enter(on: On, stamp: Stamp, out: &mut Vec<Event>) {
     out.push(Event::PointerFrame { client: on.client });
 }
 
-/// Each source in a frame of its own, as `wl_pointer.axis_source` asks.
+/// Each source in a frame of its own, as `wl_pointer.axis_source` asks, and an axis's end in
+/// another than its distance. What came back to where it was is nothing to tell.
 fn tell_scroll(client: ClientId, scrolls: Vec<Scroll>, stamp: Stamp, out: &mut Vec<Event>) {
-    for scroll in scrolls {
+    let parts = scrolls.into_iter().flat_map(Scroll::distance_then_end);
+    for scroll in parts.filter(|scroll| !scroll.is_empty()) {
         out.push(Event::PointerScroll {
             client,
             time: stamp.time,

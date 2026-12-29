@@ -126,6 +126,10 @@ impl Client {
             Event::PointerScroll { scroll, .. } => {
                 assert!(self.pointer.is_some(), "a scroll on a surface");
                 assert!(!unframed, "two sources in a frame");
+                let says = [scroll.horizontal, scroll.vertical]
+                    .iter()
+                    .any(|along| along.value != 0.0 || along.steps_120 != 0 || along.stop);
+                assert!(says, "a scroll of nothing");
                 *self.scrolled.entry(source(scroll)).or_default() += scroll.vertical.value;
                 self.unframed = true;
             }
@@ -448,6 +452,9 @@ impl World {
                     let _ = self
                         .seat
                         .set_modifiers(KeyboardId(id), modifiers, stamp, &mut out);
+                    if modifiers != Modifiers::default() {
+                        assert_eq!(self.seat.keyboard(), KeyboardId(id), "modifiers use it");
+                    }
                 }
             }
             19 => {
@@ -558,7 +565,7 @@ impl World {
         };
         let known = self.keyboards.contains_key(&id);
         let held = self.keyboards.entry(id).or_insert(0);
-        let _ = self.seat.key(
+        let done = self.seat.key(
             input,
             || {
                 // Four of the keys are modifiers.
@@ -568,6 +575,9 @@ impl World {
             stamp,
             out,
         );
+        if pressed && done.is_ok() {
+            assert_eq!(self.seat.keyboard(), KeyboardId(id), "a press uses it");
+        }
         if !known {
             self.keyboards.remove(&id);
         }

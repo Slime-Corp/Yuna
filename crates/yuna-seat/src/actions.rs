@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use yuna_types::ClientId;
+use yuna_types::{ClientId, SurfaceId};
 
 use crate::Origin;
 
@@ -27,6 +27,8 @@ pub struct Action {
     pub serial: u32,
     /// The client it was sent to.
     pub client: ClientId,
+    /// The surface that the pointer or the keyboard was on.
+    pub surface: SurfaceId,
     /// Who made it.
     pub origin: Origin,
     /// What was pressed or released.

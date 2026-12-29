@@ -391,7 +391,7 @@ fn each_press_remembers_who_made_it() {
     for (device, button) in [(PERSON, 1), (AGENT, 2), (program, 3)] {
         stage.button_of(device, button, true);
         let (number, action) = stage.seat.action(stage.serial, ONE).expect("remembered");
-        assert_eq!(action.origin, device.origin);
+        assert_eq!((action.origin, action.surface), (device.origin, A));
         assert_eq!((action.kind, action.pressed), (ActionKind::Button, true));
         assert_eq!(number, stage.seat.last_action());
         // It was sent to that client alone.
@@ -570,6 +570,54 @@ fn a_popup_without_a_right_to_the_seat_is_refused() {
 }
 
 #[test]
+fn elsewhere_than_under_the_keyboard_the_last_button_pressed_alone_opens_a_menu() {
+    let mut stage = Stage::new();
+    stage.focus(C, TWO);
+    stage.go(50.0, 50.0);
+    stage.press();
+    let first = stage.serial;
+    stage.release();
+    stage.press();
+    let last = stage.serial;
+    assert_eq!(stage.popup(MENU, A, first).0, Err(PopupRefusal::Serial));
+    assert_eq!(stage.popup(MENU, A, last).0, Ok(()));
+}
+
+#[test]
+fn a_window_that_goes_dismisses_its_menus() {
+    let mut stage = Stage::new();
+    stage.focus(A, ONE);
+    stage.popup(MENU, A, stage.serial).0.expect("granted");
+    stage.desktop.0.remove(0);
+    let (_, events) = stage.call(|seat, stamp, space, out| seat.surface_gone(A, stamp, space, out));
+    assert_eq!(told(&events), ["dismiss [4]", "keyboard leave 4"]);
+    assert_eq!(stage.seat.popups(), []);
+}
+
+/// Pressed on the window, a button opens a menu that lets the pointer go, the button still held.
+#[test]
+fn a_menu_opened_by_a_button_still_held_frees_the_pointer() {
+    let mut stage = Stage::new();
+    stage.focus(A, ONE);
+    stage.go(50.0, 50.0);
+    stage.press();
+    stage.popup(MENU, A, stage.serial).0.expect("granted");
+    assert_eq!(
+        told(&stage.go(50.0, 150.0)),
+        ["leave 1", "frame", "enter 4 50 50", "frame"]
+    );
+    // On its client's surfaces alone, until it closes.
+    assert_eq!(told(&stage.go(250.0, 50.0)), ["leave 4", "frame"]);
+    let (_, events) =
+        stage.call(|seat, stamp, space, out| seat.popup_closed(MENU, stamp, space, out));
+    assert_eq!(
+        told(&events)[..2],
+        ["keyboard leave 4", "keyboard enter 1 []"]
+    );
+    assert_eq!(stage.seat.pointer_on().map(|on| on.surface), Some(C));
+}
+
+#[test]
 fn a_drag_takes_the_pointer_until_its_drop() {
     let mut stage = Stage::new();
     stage.go(50.0, 50.0);
@@ -708,9 +756,44 @@ fn modifiers_set_put_a_keyboard_in_use_and_none_do_not() {
     };
     assert_eq!(set(&mut stage, SHIFT), ["keymap 1", "modifiers 1"]);
     assert_eq!(set(&mut stage, SHIFT), [""; 0]);
+    // Set again once another took over, they put it in use again.
+    stage.key(PERSON, OWN, 30, true);
+    stage.key(PERSON, OWN, 30, false);
+    assert_eq!(set(&mut stage, SHIFT), ["keymap 1", "modifiers 1"]);
     stage.key(PERSON, OWN, 30, true);
     assert_eq!(set(&mut stage, NONE), [""; 0]);
     assert_eq!(stage.seat.keyboard(), OWN);
+    // Latched or locked, they do as well.
+    for modifiers in [
+        Modifiers { latched: 1, ..NONE },
+        Modifiers { locked: 1, ..NONE },
+    ] {
+        stage.key(PERSON, OWN, 48, true);
+        stage.key(PERSON, OWN, 48, false);
+        set(&mut stage, modifiers);
+        assert_eq!(stage.seat.keyboard(), VIRTUAL);
+    }
+}
+
+#[test]
+fn a_key_that_another_device_holds_on_a_keyboard_left_puts_it_in_use() {
+    let mut stage = Stage::new();
+    stage.focus(A, ONE);
+    stage.seat.add_keyboard(VIRTUAL, KeymapId(1));
+    stage.key(PERSON, VIRTUAL, 30, true);
+    // The client is told that it is up.
+    stage.key(PERSON, OWN, 48, true);
+    stage.key(PERSON, OWN, 48, false);
+    let events = stage.key(AGENT, VIRTUAL, 30, true);
+    assert_eq!(
+        told(&events),
+        [
+            "keyboard leave 1",
+            "keymap 1",
+            "keyboard enter 1 [30]",
+            "modifiers 0"
+        ]
+    );
 }
 
 #[test]
@@ -927,33 +1010,75 @@ fn a_scroll_of_an_earlier_visit_is_not_told_with_the_next() {
     );
 }
 
-#[test]
-fn the_end_of_a_scroll_reaches_a_client_that_was_frozen() {
+/// A frozen client that scrolled by `scrolls`: what it is told of them as it reads again.
+fn owed(scrolls: &[Scroll]) -> Vec<Scroll> {
     let mut stage = Stage::new();
     stage.go(50.0, 50.0);
     stage.freeze(ONE);
+    for scroll in scrolls {
+        stage.call(|seat, stamp, _, out| seat.scroll(*scroll, stamp, out));
+    }
+    let events = stage.wake(ONE);
+    let frames = events
+        .iter()
+        .filter(|event| matches!(event, Event::PointerFrame { .. }));
+    let frames = frames.count();
+    let told: Vec<Scroll> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::PointerScroll { scroll, .. } => Some(*scroll),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(frames, told.len(), "a frame for each: {events:?}");
+    told
+}
+
+/// A frame that moves an axis and stops it would read as one axis stopping while the other goes on.
+#[test]
+fn the_end_of_a_scroll_reaches_a_client_that_was_frozen() {
+    let stop = AxisScroll {
+        stop: true,
+        ..AxisScroll::default()
+    };
     let lifted = Scroll {
-        vertical: AxisScroll {
-            stop: true,
-            ..AxisScroll::default()
-        },
+        vertical: stop,
         ..scroll(ScrollSource::Finger, 0.0)
     };
-    let moved = scroll(ScrollSource::Finger, 10.0);
-    let mut woken_after = |scrolls: &[Scroll]| {
-        stage.freeze(ONE);
-        for scroll in scrolls {
-            stage.call(|seat, stamp, _, out| seat.scroll(*scroll, stamp, out));
-        }
-        let events = stage.wake(ONE);
-        let Some(Event::PointerScroll { scroll, .. }) = events.first() else {
-            panic!("{events:?}");
-        };
-        (scroll.vertical.value, scroll.vertical.stop)
-    };
-    assert_eq!(woken_after(&[moved, lifted]), (10.0, true));
+    let moved = |value| scroll(ScrollSource::Finger, value);
+    assert_eq!(owed(&[moved(10.0), lifted]), [moved(10.0), lifted]);
     // Fingers back on the touchpad: the scroll goes on.
-    assert_eq!(woken_after(&[moved, lifted, moved]), (20.0, false));
+    assert_eq!(owed(&[moved(10.0), lifted, moved(10.0)]), [moved(20.0)]);
+    // One axis ends as the other goes on.
+    let both = Scroll {
+        horizontal: stop,
+        ..moved(10.0)
+    };
+    assert_eq!(owed(&[both]), [both]);
+}
+
+#[test]
+fn what_a_frozen_client_scrolled_adds_up_on_each_axis() {
+    let wheel = |value: f64, steps_120, inverted| {
+        let along = AxisScroll {
+            value,
+            steps_120,
+            stop: false,
+            inverted,
+        };
+        Scroll {
+            source: Some(ScrollSource::Wheel),
+            horizontal: along,
+            vertical: along,
+        }
+    };
+    let scrolls = [wheel(15.0, 120, false), wheel(30.0, 240, true)];
+    assert_eq!(owed(&scrolls), [wheel(45.0, 360, true)]);
+    // There and back is nothing to tell.
+    assert_eq!(
+        owed(&[wheel(15.0, 120, false), wheel(-15.0, -120, false)]),
+        []
+    );
 }
 
 #[test]
@@ -969,4 +1094,12 @@ fn a_new_pointer_is_told_what_its_client_was() {
     };
     assert_eq!(stage.seat.told_pointer(ONE), Some(known));
     assert_eq!(stage.seat.told_pointer(TWO), None);
+}
+
+#[test]
+fn a_new_keyboard_is_told_the_serial_of_the_enter() {
+    let mut stage = Stage::new();
+    assert_eq!(stage.seat.entered_with(), None);
+    stage.focus(A, ONE);
+    assert_eq!(stage.seat.entered_with(), Some(stage.serial));
 }

@@ -56,7 +56,11 @@ pub struct AxisScroll {
 
 impl AxisScroll {
     fn is_empty(&self) -> bool {
-        self.value == 0.0 && self.steps_120 == 0 && !self.stop
+        !self.has_distance() && !self.stop
+    }
+
+    fn has_distance(&self) -> bool {
+        self.value != 0.0 || self.steps_120 != 0
     }
 
     /// Lays `next` over this one: the distances add up, and the scroll has ended if `next` ended it.
@@ -85,6 +89,23 @@ pub struct Scroll {
 impl Scroll {
     pub(crate) fn is_empty(&self) -> bool {
         self.horizontal.is_empty() && self.vertical.is_empty()
+    }
+
+    /// The scroll cut in two, so that no axis has a distance and its end in one: a client reads that
+    /// as one axis that ends while the other goes on.
+    pub(crate) fn distance_then_end(self) -> [Scroll; 2] {
+        let (mut distance, mut end) = (self, Scroll::default());
+        end.source = self.source;
+        for (first, then) in [
+            (&mut distance.horizontal, &mut end.horizontal),
+            (&mut distance.vertical, &mut end.vertical),
+        ] {
+            if first.has_distance() && std::mem::take(&mut first.stop) {
+                then.stop = true;
+                then.inverted = first.inverted;
+            }
+        }
+        [distance, end]
     }
 
     /// Lays `next`, of the same source, over this one.
