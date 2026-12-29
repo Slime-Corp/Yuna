@@ -816,16 +816,19 @@ fn judge_operations(finished: &[Finished], built: &[&Built; 2], judging: Judging
             cases.insert((program.clone(), case.clone()), ());
         }
     }
-    // A program in neither tree, or whose cases a side could not list, is one void figure of
-    // each kind: its cases are not known.
+    // A program asked for and in neither tree, or whose cases a side could not list, is one void
+    // figure of each kind: its cases are not known.
     for example in super::build::EXAMPLES {
         let anywhere = built
             .iter()
             .any(|side| side.programs.contains_key(example.name));
+        let asked = built
+            .iter()
+            .any(|side| side.asked.counted.contains(&example.name));
         let unlisted = built
             .iter()
             .any(|side| matches!(side.cases.get(example.name), Some(Err(_))));
-        if !anywhere || unlisted {
+        if (asked && !anywhere) || unlisted {
             cases.insert((example.name.to_owned(), "*".to_owned()), ());
         }
     }
@@ -1293,7 +1296,7 @@ pub fn equal_work(finished: &[Finished], scenario: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parity::build::SideInfo;
+    use crate::parity::build::{Programs, SideInfo};
     use crate::parity::lockstep::Counts;
     use crate::parity::scenario::{Work, named};
 
@@ -1405,6 +1408,10 @@ mod tests {
     fn built() -> Built {
         Built {
             info: SideInfo::default(),
+            asked: Programs {
+                yuna: true,
+                counted: super::super::build::EXAMPLES.map(|e| e.name).to_vec(),
+            },
             programs: BTreeMap::from([("yuna".to_owned(), "/w/yuna".into())]),
             cases: BTreeMap::new(),
             thresholds: None,
@@ -1664,6 +1671,10 @@ mod tests {
         let neither = figure(&judged, "operations: *");
         assert!(matches!(neither.verdict, Verdict::Void(_)), "{neither:?}");
         assert_eq!(rule::exit_status(judged.iter().map(|j| &j.verdict)), 2);
+        // Not asked for, as in a run of scenarios alone: no figure of it.
+        let mut not_asked = built();
+        not_asked.asked.counted.clear();
+        assert!(judge(&[], &[&not_asked, &not_asked]).is_empty());
         // A side whose program could not list its cases: void, never dropped.
         let mut unlisted = with.clone();
         unlisted
