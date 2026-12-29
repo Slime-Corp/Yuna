@@ -1,9 +1,9 @@
 # What a seat tells its clients
 
-Concerns: `crates/yuna-seat`, `references/seat`, `fuzz/targets/input.rs`
+Concerns: `crates/yuna-seat`, `crates/yuna/src/seat_check.rs`, `references/seat`, `fuzz/targets/input.rs`
 
 Where a seat's pointer and keyboard are, what they hold, and what each client is told. `yuna-seat` holds these rules
-alone, with no Wayland object; Yuna uses them [from M2.12e](#not-built-yet). Its documentation gives its use.
+alone, with no Wayland object; Yuna uses them [from M2.12e](#not-built-yet).
 
 ## Whose input it is
 
@@ -32,8 +32,8 @@ alone, with no Wayland object; Yuna uses them [from M2.12e](#not-built-yet). Its
 
 ## Popups
 
-- **A popup's grab answers the user**: its serial is the keyboard's `enter` on its window, or a press that its client was sent,
-  on the window that has the keyboard, or the last button pressed.
+- **A popup's grab answers the user**: its serial is the keyboard's `enter` on its window, a press that its client was sent,
+  on the window that has the keyboard, or the last button pressed. A menu may name again what the one open named, as programs do.
 - **The keyboard is on the topmost popup, the pointer on their client's surfaces alone.** A press elsewhere dismisses them all,
   then goes to what is there and holds the pointer as any press. A drag out of a menu leaves it open.
 - **A popup on one that does not grab is its client's error**, as xdg-shell has it.
@@ -53,21 +53,25 @@ alone, with no Wayland object; Yuna uses them [from M2.12e](#not-built-yet). Its
   Refused: motions merged into one pending event, which crossings, drags and several sources defeat.
 - **It ends as if it had read everything**: the same presses and drops at the same places. What it scrolled on a surface that it never
   heard of is lost. Checked by `a_client_that_was_frozen_ends_as_one_that_read_everything`.
-- **A button that it holds for pressed and that is its own no more** makes it told that the pointer left, even back at the same place.
+- **A button that it holds for pressed and that is its own no more** makes it told that the pointer left, even back at the same place,
+  unless it was told so since the press.
 
 ## Beside Smithay's seat
 
-`references/seat` gives both the same devices over the same windows and compares all that clients are told. They differ on purpose,
-each time where the rules above correct a fault. Each has its test, in the module `differences`:
+Two comparisons, until M2.12e: `references/seat` gives both the same devices over the same windows, and compares all that clients
+are told; `Config::check_seat` has the rules follow Yuna's own seat in its tests, WLCS and the fuzz target `input_whole`. A difference
+outside these lists fails. Each has its test: the module `differences` for the first.
 
-- a button that two devices hold, which Smithay releases at the first;
-- a window that moves under a held button, whose place Smithay gives from where it was;
-- the look when a button is released, which Smithay leaves to the next motion;
-- a release sent to a client that was not sent the press, once a program died or a drag was cancelled;
-- a scroll that says nothing, and a place repeated to the window that holds the pointer when others move: Yuna sends neither.
+- **A button is released, or a drag ends**: Yuna looks at once at what is under the pointer, Smithay at the next motion.
+- **A window moves under a held button**: Smithay gives places from where it was.
+- **A scroll that says nothing**, a place repeated to the window that holds the pointer when others move: Yuna sends neither.
 
-After a change of the rules, some 100,000 sequences are run by hand (`PROPTEST_CASES`), over several processes: a few hundred
-have let faults pass.
+In Yuna itself, named by `SeatDifference`, whose documentation says why: `LooksAtTheRelease`, `ReleaseWithoutItsPress`,
+`ButtonOfTwoDevices`, `DragFromAMenu`, `DragEndsWithItsSurface`, `PopupOverOneWithoutGrab`, `PressThatClosesMenus`,
+`KeyNotSent`, `MenuOfItsMenusSerial`, `KeysOfAKeymap`. A story of the headless tests shows each.
+
+After a change of the rules, run by hand some 100,000 sequences (`PROPTEST_CASES`) and the fuzz target `input` for a few minutes: a
+few hundred sequences have let faults pass.
 
 ## Not built yet
 

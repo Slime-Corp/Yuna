@@ -38,6 +38,7 @@ use crate::command::refusal;
 use crate::frame_record::SeatRecord;
 use crate::keymap::{KeyboardLayout, SeatKeymap};
 use crate::popups::ActivePopupGrab;
+use crate::seat_check::SeatCheck;
 use crate::sent_actions::SentActions;
 use crate::state::{Access, ClientState, OWNER_SEAT, State};
 use crate::{ClientArrival, ClientProcess, Error};
@@ -143,6 +144,9 @@ pub(crate) struct SeatData {
     pub opens_floating: bool,
     /// Its record of its frames, and of the inputs and commits between them (`frame_record.rs`).
     pub record: SeatRecord,
+    /// `yuna-seat`'s rules beside Smithay's seat, in the tests
+    /// ([`Config::check_seat`](crate::Config::check_seat)).
+    pub check: Option<SeatCheck>,
 }
 
 impl SeatData {
@@ -213,6 +217,7 @@ impl SeatData {
             commits: 0,
             opens_floating: false,
             record: SeatRecord::new(),
+            check: None,
         }
     }
 }
@@ -511,6 +516,10 @@ impl State {
             return Err(Error::Refused(format!("no seat {}", id.0)));
         }
         self.release_held_input(id);
+        // Its focus goes nowhere, wherever its pointer is.
+        if let Some(data) = self.seat_mut(id) {
+            data.check = None;
+        }
         self.drags_seat_closed(id);
         self.end_popup_grab(id);
         self.give_keyboard_to(id, None);

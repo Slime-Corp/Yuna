@@ -16,6 +16,7 @@ fn server() -> Mcp {
         clock: ClockMode::Manual,
         listen: false,
         check_scene: true,
+        check_seat: true,
         ..Config::default()
     };
     Mcp::serving(Compositor::new(config).expect("the compositor starts"))

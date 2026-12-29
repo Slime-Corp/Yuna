@@ -898,6 +898,7 @@ dependencies = [
  "yuna-process",
  "yuna-render",
  "yuna-scene",
+ "yuna-seat",
  "yuna-surfaces",
  "yuna-types",
  "yuna-wayland",

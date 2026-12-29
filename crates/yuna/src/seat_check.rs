@@ -1,0 +1,826 @@
+//! Checks `yuna-seat`'s rules, in the tests, against Smithay's seat, which Yuna's clients are served
+//! by until M2.12e: whatever differs fails the test, with what differs
+//! ([the rules](../../../docs/rules/seat.md)).
+//!
+//! A [`yuna_seat::Seat`] is told all that Smithay's is, at the same moments ([`Did`]), and asks what
+//! is under a place of the same hit test. After each step both must agree on: the surface that the
+//! pointer is on and its place; the one that a drag is over; the one that the keyboard is on; the
+//! topmost popup that grabs the seat; the keys and the buttons held; who was sent a press or a
+//! release; the keymap that a press is read with; and whether a drag or a popup's grab was given.
+//!
+//! What the clients are told, event by event, is compared in `references/seat`, where nothing else
+//! stands between them.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::fmt::Debug;
+
+use smithay::input::keyboard::{KeyboardSource, Keycode, KeymapFileId};
+use smithay::utils::{Logical, Point as Place, Serial};
+use wayland_server::Resource;
+use wayland_server::protocol::wl_surface::WlSurface;
+use yuna_seat::{
+    Device, DragId, DragRequest, Event, KeyInput, KeyboardId, KeyboardTarget, KeymapId, Modifiers,
+    Origin, PopupRefusal, PopupRequest, Refusal, Seat, Space, Stamp, Target,
+};
+use yuna_types::{ClientId, Point, SeatId, SurfaceId};
+
+use crate::frame_record::InputDevice;
+use crate::popups::is_tracked;
+use crate::seats::SeatData;
+use crate::selection::DragSource;
+use crate::state::State;
+
+/// Where `yuna-seat` differs from Smithay's seat, as Yuna uses it, on purpose
+/// ([the rules](../../../docs/rules/seat.md)). A story of the headless tests shows each, and asks
+/// [`Compositor::seat_differences`](crate::Compositor::seat_differences) for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SeatDifference {
+    /// A press with no motion since the last button was released goes to what is under the pointer:
+    /// `yuna-seat` looks at the release, Smithay at the next motion.
+    LooksAtTheRelease,
+    /// A release whose press the client under the pointer was not sent goes to nobody.
+    ReleaseWithoutItsPress,
+    /// A button that two devices hold is released by the last that lets it go, not by the first.
+    ButtonOfTwoDevices,
+    /// A drag may start from a menu that grabs the seat.
+    DragFromAMenu,
+    /// A drag ends as the surface it started from goes, not at the next motion or button.
+    DragEndsWithItsSurface,
+    /// A popup on one that does not grab the seat takes no grab.
+    PopupOverOneWithoutGrab,
+    /// A press that closes menus holds the pointer as any other, and is remembered as sent to the
+    /// client it goes to: Smithay's holds nothing, and Yuna remembers it as sent to nobody.
+    PressThatClosesMenus,
+    /// A key that another device still holds, or that its device did not hold, is not remembered as
+    /// sent: the client was not sent it.
+    KeyNotSent,
+    /// A menu opened on another may name what that one named.
+    MenuOfItsMenusSerial,
+    /// Each keymap has its keys: Smithay's keyboard keeps those of a keymap on the next.
+    KeysOfAKeymap,
+}
+
+/// What Smithay's seat was just told.
+#[derive(Debug)]
+pub(crate) enum Did<'a> {
+    /// The pointer moved, or something under it did, and was given `focus`.
+    Moved {
+        focus: Option<&'a (WlSurface, Place<f64, Logical>)>,
+    },
+    /// Yuna looked again under the pointer, and found nothing new.
+    Looked,
+    Button {
+        button: u32,
+        pressed: bool,
+        serial: Serial,
+    },
+    /// A client asked for a drag, which was `given` or not.
+    Drag {
+        source: &'a DragSource,
+        origin: &'a WlSurface,
+        serial: Serial,
+        given: bool,
+    },
+    DragCancelled,
+    /// A popup asks for a grab.
+    PopupAsked {
+        popup: &'a WlSurface,
+        parent: &'a WlSurface,
+        root: &'a WlSurface,
+        serial: Serial,
+    },
+    /// Yuna gave it, or dismissed the popup.
+    PopupAnswered,
+    /// The keyboard goes to `window`, or to a popup of it, with the serial `entered` if it moves.
+    Keyboard {
+        window: Option<&'a WlSurface>,
+        entered: Option<Serial>,
+    },
+    Key {
+        source: KeyboardSource,
+        key: Keycode,
+        pressed: bool,
+        serial: Serial,
+    },
+    Modifiers,
+}
+
+/// Yuna's rules, beside Smithay's seat.
+#[derive(Debug)]
+pub(crate) struct SeatCheck {
+    seat: Seat,
+    names: Names,
+    /// Where the pointer was last sent, for as long as an X11 program's drag follows it.
+    given: Option<Target>,
+    /// The source of the drag in the hand.
+    source: Option<DragSource>,
+    /// The surface that Smithay's drag entered last.
+    drag_over: Option<WlSurface>,
+    /// The window of the popups that grab the seat.
+    popups_root: Option<WlSurface>,
+    /// The serial of the last call that has none of Smithay's, down from the greatest.
+    serials: u32,
+    /// The serial of the last `enter` of the keyboard, for `yuna-seat`.
+    entered: u32,
+    /// The serials of the keyboard's last `enter`s for the clients, and for `yuna-seat`: a menu may
+    /// name one.
+    enters: VecDeque<(u32, u32)>,
+    /// The popup that asks for a grab, and `yuna-seat`'s answer.
+    asked: Option<(WlSurface, Result<(), PopupRefusal>)>,
+    /// Whether popups grabbed the seat as it asked.
+    had_popups: bool,
+    /// The devices that hold the buttons.
+    holders: Vec<(u32, Device)>,
+    /// Whether Yuna is still to look under the pointer, where `yuna-seat` looked at once: a button
+    /// was released, a drag started or ended, a grab ended, or a surface went.
+    waits_for_a_look: bool,
+    /// What stands apart since a listed difference, and is not compared until it is over: what the
+    /// pointer or a drag is on, until no button is held; the popups, until Smithay's grab ends; the
+    /// keys, until none is held.
+    pointer_apart: bool,
+    popups_apart: bool,
+    keys_apart: bool,
+    listed: BTreeSet<SeatDifference>,
+}
+
+/// `yuna-seat`'s ids of what the clients made.
+#[derive(Debug, Default)]
+struct Names {
+    surfaces: Vec<(WlSurface, SurfaceId)>,
+    clients: Vec<(wayland_server::backend::ClientId, ClientId)>,
+    keymaps: Vec<KeymapFileId>,
+    last: u64,
+}
+
+impl Names {
+    fn client(&mut self, client: &wayland_server::backend::ClientId) -> ClientId {
+        if let Some((_, id)) = self.clients.iter().find(|(known, _)| known == client) {
+            return *id;
+        }
+        self.last += 1;
+        self.clients.push((client.clone(), ClientId(self.last)));
+        ClientId(self.last)
+    }
+
+    /// None for a surface that is gone.
+    fn surface(&mut self, surface: &WlSurface) -> Option<(SurfaceId, ClientId)> {
+        // A surface destroyed keeps its client.
+        let client = surface.client().filter(|_| surface.is_alive())?;
+        let client = self.client(&client.id());
+        if let Some((_, id)) = self.surfaces.iter().find(|(known, _)| known == surface) {
+            return Some((*id, client));
+        }
+        self.last += 1;
+        self.surfaces.push((surface.clone(), SurfaceId(self.last)));
+        Some((SurfaceId(self.last), client))
+    }
+
+    fn target(&mut self, surface: &WlSurface, origin: Place<f64, Logical>) -> Option<Target> {
+        let (surface, client) = self.surface(surface)?;
+        Some(Target {
+            surface,
+            client,
+            origin: Point {
+                x: origin.x,
+                y: origin.y,
+            },
+        })
+    }
+
+    /// The id of `surface`, if there is one and it lives.
+    fn living(&mut self, surface: Option<WlSurface>) -> Option<SurfaceId> {
+        self.surface(&surface?).map(|(id, _)| id)
+    }
+
+    fn known(&self, id: SurfaceId) -> Option<&WlSurface> {
+        let found = self.surfaces.iter().find(|(_, known)| *known == id);
+        found.map(|(surface, _)| surface)
+    }
+
+    fn keymap(&mut self, keymap: KeymapFileId) -> u64 {
+        let known = self.keymaps.iter().position(|known| *known == keymap);
+        let index = known.unwrap_or_else(|| {
+            self.keymaps.push(keymap);
+            self.keymaps.len() - 1
+        });
+        index as u64
+    }
+}
+
+/// How many of the keyboard's last `enter`s are known by their serials.
+const ENTERS: usize = 64;
+
+/// What `yuna-seat` asks of Yuna: the same hit test as Smithay's seat is given.
+struct Under<'a> {
+    state: &'a State,
+    data: &'a SeatData,
+    names: &'a mut Names,
+    given: Option<Target>,
+    source: Option<&'a DragSource>,
+}
+
+impl Space for Under<'_> {
+    fn under(&mut self, place: Point) -> Option<Target> {
+        // One that never moved is nowhere.
+        if !self.data.pointer_moved {
+            return None;
+        }
+        if self.state.drag_follows_pointer(self.data.id) {
+            return self.given;
+        }
+        let (surface, origin) = self
+            .state
+            .surface_under(self.data.id, (place.x, place.y).into())?;
+        self.names.target(&surface, origin)
+    }
+
+    /// None too for a drag that offers nothing yet.
+    fn under_drag(&mut self, place: Point) -> Option<Target> {
+        if let Some(source @ DragSource::Client(_)) = self.source {
+            let mut offers = false;
+            source.each_mime_type(|_| offers = true);
+            if !offers {
+                return None;
+            }
+        }
+        let hit = self
+            .state
+            .hit_test(self.data.id, (place.x, place.y).into(), false)?;
+        if hit.x11.is_some() {
+            return None;
+        }
+        self.names.target(&hit.surface, hit.origin)
+    }
+
+    /// Smithay gives places from where the surface was when it was pressed.
+    fn origin(&mut self, _surface: SurfaceId) -> Option<Point> {
+        None
+    }
+}
+
+impl SeatCheck {
+    /// Beside the seat of `data`, just made.
+    pub(crate) fn new(data: &SeatData) -> SeatCheck {
+        let mut names = Names::default();
+        let keymap = names.keymap(data.keyboard.keymap_file().id());
+        SeatCheck {
+            seat: Seat::new(KeyboardId(keymap), KeymapId(keymap)),
+            names,
+            given: None,
+            source: None,
+            drag_over: None,
+            popups_root: None,
+            serials: u32::MAX,
+            entered: 0,
+            enters: VecDeque::new(),
+            asked: None,
+            had_popups: false,
+            holders: Vec::new(),
+            waits_for_a_look: false,
+            pointer_apart: false,
+            popups_apart: false,
+            keys_apart: false,
+            listed: BTreeSet::new(),
+        }
+    }
+
+    /// The listed differences met so far.
+    pub(crate) fn listed(&self) -> impl Iterator<Item = SeatDifference> + '_ {
+        self.listed.iter().copied()
+    }
+
+    /// Does what `did` says, and gives what differs then outside the list.
+    fn follow(&mut self, state: &State, data: &SeatData, did: &Did<'_>) -> Differences {
+        self.serials -= 1;
+        let stamp = Stamp {
+            serial: match did {
+                Did::Button { serial, .. } | Did::Key { serial, .. } => (*serial).into(),
+                _ => self.serials,
+            },
+            time: state.clock.now(),
+        };
+        let mut differences = Differences::default();
+        self.notice_surfaces_gone(state, data, stamp);
+        // Smithay's seat closed the menus that a press elsewhere closes: `yuna-seat` does it itself.
+        if !matches!(did, Did::Button { pressed: true, .. }) {
+            self.notice_popups_gone(state, data, stamp);
+        }
+        match *did {
+            Did::Moved { focus } => {
+                self.given =
+                    focus.and_then(|(surface, origin)| self.names.target(surface, *origin));
+                self.moved(data);
+                let place = pointer_place(data);
+                self.on(state, data, |seat, space, out| {
+                    seat.move_pointer(place, stamp, space, out);
+                });
+            }
+            Did::Looked => {
+                self.moved(data);
+                self.on(state, data, |seat, space, out| {
+                    seat.look_again(stamp, space, out)
+                });
+            }
+            Did::Button {
+                button, pressed, ..
+            } => self.button(state, data, (button, pressed), stamp, &mut differences),
+            Did::Drag {
+                source,
+                origin,
+                serial,
+                given,
+            } => {
+                let request = DragRequest {
+                    drag: DragId(u64::from(stamp.serial)),
+                    client: ClientId(0),
+                    serial: serial.into(),
+                };
+                self.drag(
+                    state,
+                    data,
+                    (source, origin, request, given),
+                    stamp,
+                    &mut differences,
+                );
+            }
+            Did::DragCancelled => {
+                if let Some(drag) = self.seat.drag() {
+                    self.on(state, data, |seat, space, out| {
+                        seat.cancel_drag(drag, stamp, space, out);
+                    });
+                }
+                self.source = None;
+                self.waits_for_a_look = true;
+            }
+            Did::PopupAsked {
+                popup,
+                parent,
+                root,
+                serial,
+            } => {
+                let serial = self.serial(serial);
+                let named = (
+                    self.names.surface(popup),
+                    self.names.surface(parent),
+                    self.names.surface(root),
+                );
+                let (Some((id, client)), Some((parent, _)), Some((root_id, _))) = named else {
+                    return differences;
+                };
+                let request = PopupRequest {
+                    popup: id,
+                    parent,
+                    root: root_id,
+                    client,
+                    serial,
+                };
+                self.had_popups = !self.seat.popups().is_empty();
+                let answer = self.on(state, data, |seat, space, out| {
+                    seat.grab_for_popup(request, stamp, space, out)
+                });
+                if answer.is_ok() {
+                    self.popups_root = Some(root.clone());
+                }
+                self.asked = Some((popup.clone(), answer));
+                self.waits_for_a_look = true;
+                return differences;
+            }
+            Did::PopupAnswered => {
+                let Some((popup, answer)) = self.asked.take() else {
+                    return differences;
+                };
+                let given = smithays_topmost(data) == Some(popup);
+                if given && answer == Err(PopupRefusal::ParentWithoutGrab) {
+                    self.listed.insert(SeatDifference::PopupOverOneWithoutGrab);
+                    self.popups_apart = true;
+                    self.pointer_apart = true;
+                } else if !given && answer.is_ok() && self.had_popups {
+                    self.listed.insert(SeatDifference::MenuOfItsMenusSerial);
+                } else if given != answer.is_ok() {
+                    let difference = format!("a popup's grab: {given} for Smithay, {answer:?}");
+                    differences.0.push(difference);
+                }
+            }
+            Did::Keyboard { window, entered } => {
+                let wanted = window
+                    .and_then(|window| self.names.surface(window))
+                    .map(|(surface, client)| KeyboardTarget { surface, client });
+                let had_popups = !self.seat.popups().is_empty();
+                self.on(state, data, |seat, space, out| {
+                    seat.set_keyboard(wanted, stamp, space, out);
+                });
+                self.waits_for_a_look |= had_popups && self.seat.popups().is_empty();
+                if let Some(serial) = entered.filter(|_| data.keyboard.last_enter() == entered) {
+                    if self.enters.len() == ENTERS {
+                        self.enters.pop_front();
+                    }
+                    self.enters.push_back((serial.into(), self.entered));
+                }
+            }
+            Did::Key {
+                source,
+                key,
+                pressed,
+                ..
+            } => self.key(state, data, (source, key, pressed), stamp, &mut differences),
+            Did::Modifiers => {
+                let keyboard = self.keyboard(data);
+                let set = modifiers(data);
+                self.changes_keyboard(keyboard, data);
+                let done = self.on(state, data, |seat, _, out| {
+                    seat.set_modifiers(keyboard, set, stamp, out)
+                });
+                differences.between("modifiers are taken", &true, &done.is_ok());
+            }
+        }
+        self.compare(data, did, &mut differences);
+        differences
+    }
+
+    /// Has `yuna-seat` do `act`, over what Yuna shows.
+    fn on<R>(
+        &mut self,
+        state: &State,
+        data: &SeatData,
+        act: impl FnOnce(&mut Seat, &mut Under<'_>, &mut Vec<Event>) -> R,
+    ) -> R {
+        let mut space = Under {
+            state,
+            data,
+            names: &mut self.names,
+            given: self.given,
+            source: self.source.as_ref(),
+        };
+        // What the clients are told is compared where nothing else stands between them.
+        let mut told = Vec::new();
+        let answer = act(&mut self.seat, &mut space, &mut told);
+        for event in told {
+            if let Event::KeyboardEnter { serial, .. } = event {
+                self.entered = serial;
+            }
+        }
+        answer
+    }
+
+    /// The serial that `yuna-seat` knows for one that a client names.
+    fn serial(&self, named: Serial) -> u32 {
+        let named = named.into();
+        let mut enters = self.enters.iter();
+        let found = enters.find(|(clients, _)| *clients == named);
+        found.map_or(named, |(_, yunas)| *yunas)
+    }
+
+    /// Yuna looked under the pointer.
+    fn moved(&mut self, data: &SeatData) {
+        self.waits_for_a_look = false;
+        if data.pressed_buttons.is_empty() && !self.popups_apart {
+            self.pointer_apart = false;
+        }
+    }
+
+    fn button(
+        &mut self,
+        state: &State,
+        data: &SeatData,
+        (button, pressed): (u32, bool),
+        stamp: Stamp,
+        differences: &mut Differences,
+    ) {
+        let mut device = Device {
+            origin: origin(state),
+            number: 0,
+        };
+        let had_popups = !self.seat.popups().is_empty();
+        if pressed {
+            self.holders.push((button, device));
+            let on = self.seat.pointer_on().map(|on| on.surface);
+            if self.waits_for_a_look
+                && !had_popups
+                && self.seat.buttons().next().is_none()
+                && self.names.living(pointer_focus(data)) != on
+            {
+                self.listed.insert(SeatDifference::LooksAtTheRelease);
+                self.pointer_apart = true;
+            }
+        } else if let Some(index) = self.holders.iter().position(|(held, _)| *held == button) {
+            let (_, holder) = self.holders.remove(index);
+            if holder != device {
+                self.listed.insert(SeatDifference::ButtonOfTwoDevices);
+                device = holder;
+            }
+        }
+        let done = self.on(state, data, |seat, space, out| {
+            seat.button(device, button, pressed, stamp, space, out)
+        });
+        differences.between("a button is taken", &Ok::<_, Refusal>(()), &done);
+        if self.seat.buttons().next().is_none() {
+            self.source = None;
+            self.waits_for_a_look = true;
+        }
+        let was_apart = self.pointer_apart;
+        let closes_menus = pressed && had_popups && self.seat.popups().is_empty();
+        if closes_menus {
+            self.listed.insert(SeatDifference::PressThatClosesMenus);
+            self.pointer_apart = true;
+        }
+        let sent = self.sent(data, stamp);
+        if was_apart || sent.smithay == sent.yuna {
+            return;
+        }
+        if !pressed && sent.yuna.is_none() {
+            self.listed.insert(SeatDifference::ReleaseWithoutItsPress);
+        } else if !(closes_menus && sent.smithay.is_none()) {
+            differences.between("a button is sent to", &sent.smithay, &sent.yuna);
+        }
+    }
+
+    fn drag(
+        &mut self,
+        state: &State,
+        data: &SeatData,
+        (source, origin, request, given): (&DragSource, &WlSurface, DragRequest, bool),
+        stamp: Stamp,
+        differences: &mut Differences,
+    ) {
+        let Some((_, client)) = self.names.surface(origin) else {
+            return;
+        };
+        let request = DragRequest { client, ..request };
+        let before = self.seat.clone();
+        let source_before = self.source.replace(source.clone());
+        let done = self.on(state, data, |seat, space, out| {
+            seat.start_drag(request, stamp, space, out)
+        });
+        self.waits_for_a_look = true;
+        if !given && done.is_ok() && !before.popups().is_empty() {
+            self.listed.insert(SeatDifference::DragFromAMenu);
+            self.seat = before;
+        } else if !self.pointer_apart {
+            differences.between("a drag is given", &given, &done.is_ok());
+        }
+        if !given {
+            self.source = source_before;
+        }
+    }
+
+    fn key(
+        &mut self,
+        state: &State,
+        data: &SeatData,
+        (source, key, pressed): (KeyboardSource, Keycode, bool),
+        stamp: Stamp,
+        differences: &mut Differences,
+    ) {
+        let input = KeyInput {
+            device: Device {
+                origin: origin(state),
+                number: match source {
+                    KeyboardSource::Physical => 0,
+                    KeyboardSource::Auxiliary(number) => number,
+                },
+            },
+            keyboard: self.keyboard(data),
+            key: linux_code(key),
+            pressed,
+        };
+        let before = self.keys_held();
+        self.changes_keyboard(input.keyboard, data);
+        let done = self.on(state, data, |seat, _, out| {
+            seat.key(input, || modifiers(data), stamp, out)
+        });
+        if self.keys_apart {
+            return;
+        }
+        if pressed {
+            // A client's virtual keyboard may press a key again: neither tells anyone.
+            if done != Err(Refusal::HeldAlready) {
+                differences.between("a key is taken", &Ok::<_, Refusal>(()), &done);
+            }
+            differences.between(
+                "a press is read with",
+                &input.keyboard,
+                &self.seat.keyboard(),
+            );
+        }
+        let sent = self.sent(data, stamp);
+        if sent.smithay != sent.yuna {
+            if sent.yuna.is_none() && self.keys_held() == before {
+                self.listed.insert(SeatDifference::KeyNotSent);
+            } else {
+                differences.between("a key is sent to", &sent.smithay, &sent.yuna);
+            }
+        }
+    }
+
+    /// Smithay's seat is told of an input of `keyboard`: when another was in use with keys held,
+    /// Smithay keeps them.
+    fn changes_keyboard(&mut self, keyboard: KeyboardId, data: &SeatData) {
+        let holds = !self.keys_held().is_empty() || !data.keyboard.pressed_keys().is_empty();
+        if self.seat.keyboard() != keyboard && holds {
+            self.listed.insert(SeatDifference::KeysOfAKeymap);
+            self.keys_apart = true;
+        }
+    }
+
+    /// The keyboard that reads with the keymap that Smithay's has.
+    fn keyboard(&mut self, data: &SeatData) -> KeyboardId {
+        let keymap = self.names.keymap(data.keyboard.keymap_file().id());
+        self.seat.add_keyboard(KeyboardId(keymap), KeymapId(keymap));
+        KeyboardId(keymap)
+    }
+
+    fn keys_held(&self) -> Vec<u32> {
+        let mut keys: Vec<u32> = self.seat.keys().collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// The clients that were sent the action of `stamp`.
+    fn sent(&self, data: &SeatData, stamp: Stamp) -> Sent {
+        let to = |was_sent: &dyn Fn(&wayland_server::backend::ClientId, ClientId) -> bool| {
+            let mut clients = self.names.clients.iter();
+            clients
+                .find(|(client, id)| was_sent(client, *id))
+                .map(|(_, id)| *id)
+        };
+        Sent {
+            smithay: to(&|client, _| data.sent_actions.number_of(stamp.serial, client).is_some()),
+            yuna: to(&|_, id| self.seat.action(stamp.serial, id).is_some()),
+        }
+    }
+
+    fn notice_surfaces_gone(&mut self, state: &State, data: &SeatData, stamp: Stamp) {
+        let mut gone = Vec::new();
+        self.names.surfaces.retain(|(surface, id)| {
+            let is_alive = surface.is_alive();
+            if !is_alive {
+                gone.push(*id);
+            }
+            is_alive
+        });
+        self.waits_for_a_look |= !gone.is_empty();
+        let dragged = self.seat.drag().is_some();
+        for surface in gone {
+            self.on(state, data, |seat, space, out| {
+                seat.surface_gone(surface, stamp, space, out);
+            });
+        }
+        if dragged && self.seat.drag().is_none() {
+            self.listed.insert(SeatDifference::DragEndsWithItsSurface);
+            self.pointer_apart = true;
+            self.source = None;
+        }
+    }
+
+    /// Popups that their client closed, or that Yuna dismissed.
+    fn notice_popups_gone(&mut self, state: &State, data: &SeatData, stamp: Stamp) {
+        let root = self.popups_root.as_ref();
+        let is_closed = |popup: &SurfaceId| {
+            let surface = self.names.known(*popup);
+            surface
+                .zip(root)
+                .is_none_or(|(popup, root)| !is_tracked(root, popup))
+        };
+        let popups = self.seat.popups().iter().copied();
+        let closed: Vec<SurfaceId> = popups.filter(is_closed).collect();
+        self.waits_for_a_look |= !closed.is_empty();
+        for popup in closed {
+            self.on(state, data, |seat, space, out| {
+                seat.popup_closed(popup, stamp, space, out);
+            });
+        }
+    }
+
+    fn compare(&mut self, data: &SeatData, did: &Did<'_>, differences: &mut Differences) {
+        let topmost = smithays_topmost(data);
+        self.popups_apart &= topmost.is_some();
+        if data.pointer_moved {
+            let place = pointer_place(data);
+            differences.between("the pointer's place", &place, &self.seat.place());
+        }
+        if !self.waits_for_a_look && !self.pointer_apart {
+            let smithay = self.names.living(pointer_focus(data));
+            let yuna = self.seat.pointer_on().map(|on| on.surface);
+            differences.between("the pointer is on", &smithay, &yuna);
+            let smithay = self.names.living(self.drag_over.clone());
+            let yuna = self.seat.drag_over().map(|on| on.surface);
+            differences.between("the drag is over", &smithay, &yuna);
+        }
+        if !self.popups_apart && self.asked.is_none() {
+            let smithay = self.names.living(topmost);
+            let yuna = self.seat.popups().last().copied();
+            differences.between("the topmost popup", &smithay, &yuna);
+            let smithay = self.names.living(data.keyboard.current_focus());
+            let yuna = self.seat.keyboard_on().map(|on| on.surface);
+            differences.between("the keyboard is on", &smithay, &yuna);
+        }
+        // A drag may be cancelled in the midst of a release, which follows.
+        if !matches!(did, Did::DragCancelled) {
+            let yuna: Vec<u32> = self.seat.buttons().collect();
+            differences.between("the buttons held", &data.pressed_buttons, &yuna);
+        }
+        let pressed = data.keyboard.pressed_keys();
+        let mut held: Vec<u32> = pressed.into_iter().map(linux_code).collect();
+        held.sort_unstable();
+        let yuna = self.keys_held();
+        self.keys_apart &= !held.is_empty() || !yuna.is_empty();
+        if !self.keys_apart {
+            differences.between("the keys held", &held, &yuna);
+        }
+    }
+}
+
+/// The client that an action was sent to, for Smithay's seat, as Yuna remembers it, and for
+/// `yuna-seat`.
+struct Sent {
+    smithay: Option<ClientId>,
+    yuna: Option<ClientId>,
+}
+
+/// What differs, in words.
+#[derive(Debug, Default)]
+struct Differences(Vec<String>);
+
+impl Differences {
+    fn between<T: Debug + PartialEq>(&mut self, what: &str, smithay: &T, yuna: &T) {
+        if smithay != yuna {
+            let difference = format!("{what}: {smithay:?} for Smithay, {yuna:?} for Yuna");
+            self.0.push(difference);
+        }
+    }
+}
+
+fn origin(state: &State) -> Origin {
+    match state.input_device {
+        InputDevice::Seat => Origin::Agent,
+        InputDevice::Virtual { client } => Origin::Client(ClientId(client)),
+    }
+}
+
+/// XKB numbers a key 8 higher than Linux.
+fn linux_code(key: Keycode) -> u32 {
+    key.raw().saturating_sub(8)
+}
+
+fn pointer_focus(data: &SeatData) -> Option<WlSurface> {
+    data.pointer.as_ref()?.current_focus()
+}
+
+/// The topmost popup that grabs Smithay's seat.
+fn smithays_topmost(data: &SeatData) -> Option<WlSurface> {
+    let active = data.popup_grab.as_ref()?;
+    let holds = !active.grab.has_ended();
+    active.grab.current_grab().filter(|_| holds)
+}
+
+fn pointer_place(data: &SeatData) -> Point {
+    let pointer = data.pointer.as_ref();
+    let place = pointer.map(|pointer| pointer.current_location());
+    let place = place.unwrap_or_default();
+    Point {
+        x: place.x,
+        y: place.y,
+    }
+}
+
+fn modifiers(data: &SeatData) -> Modifiers {
+    let now = data.keyboard.modifier_state().serialized;
+    Modifiers {
+        depressed: now.depressed,
+        latched: now.latched,
+        locked: now.locked,
+        group: now.layout_effective,
+    }
+}
+
+impl State {
+    /// Has `yuna-seat` follow what Smithay's seat was just told, in the tests, and compares them.
+    ///
+    /// # Panics
+    ///
+    /// When they differ.
+    pub(crate) fn check_seat(&mut self, seat: SeatId, did: Did<'_>) {
+        let Some(mut check) = self.seat_mut(seat).and_then(|data| data.check.take()) else {
+            return;
+        };
+        let differences = match self.seat(seat) {
+            Some(data) => check.follow(self, data, &did),
+            None => Differences::default(),
+        };
+        assert!(
+            differences.0.is_empty(),
+            "yuna-seat differs from Smithay's seat after {did:?}: {}",
+            differences.0.join("; ")
+        );
+        if let Some(data) = self.seat_mut(seat) {
+            data.check = Some(check);
+        }
+    }
+
+    /// Smithay's drag of `seat` entered `target`, or left what it was over.
+    pub(crate) fn check_drag_over(&mut self, seat: SeatId, target: Option<&WlSurface>) {
+        if let Some(check) = self.seat_mut(seat).and_then(|data| data.check.as_mut()) {
+            check.drag_over = target.cloned();
+        }
+    }
+}

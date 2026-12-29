@@ -611,6 +611,7 @@ fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString)
         tiling: Config::default().tiling,
         xwayland: Some(XwaylandConfig::default()),
         check_scene: false,
+        check_seat: false,
     };
     let mut compositor = start(config)?;
     // Before its socket is read, so that no window opens before the seat floats them.
@@ -772,6 +773,7 @@ fn start_seat_server(
         // The seat gets a display with its socket.
         xwayland: Some(XwaylandConfig::default()),
         check_scene: false,
+        check_seat: false,
     };
     let mut compositor = Compositor::new(config)?;
     if logging.rest_audit {

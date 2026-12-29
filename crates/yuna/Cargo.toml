@@ -42,6 +42,8 @@ yuna-process = { path = "../yuna-process" }
 yuna-render = { path = "../yuna-render" }
 # The retained scene, which the renderer draws (ADR-0205).
 yuna-scene = { path = "../yuna-scene" }
+# The seat's rules, which the tests compare with Smithay's seat until M2.12e wires them.
+yuna-seat = { path = "../yuna-seat" }
 yuna-surfaces = { path = "../yuna-surfaces" }
 yuna-types = { path = "../yuna-types" }
 yuna-wayland = { path = "../yuna-wayland" }

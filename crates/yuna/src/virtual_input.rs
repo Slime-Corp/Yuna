@@ -44,6 +44,7 @@ use wayland_server::{Client, DisplayHandle};
 use yuna_types::SeatId;
 
 use crate::frame_record::{InputDevice, InputKind};
+use crate::seat_check::Did;
 use crate::seats::ServedSeat;
 use crate::security_context::is_trusted;
 use crate::state::{ClientState, State};
@@ -168,6 +169,7 @@ impl VirtualKeyboardHandler for State {
                     keyboard.with_xkb_state(self, |mut context| {
                         context.set_modifier_mask(mods_depressed, mods_latched, mods_locked, group);
                     });
+                    self.check_seat(seat, Did::Modifiers);
                     self.as_virtual_device(number, |state| {
                         state.record_input(seat, InputKind::Modifiers);
                     });
@@ -229,6 +231,7 @@ impl State {
                     now.layout_effective,
                 );
             });
+            self.check_seat(seat, Did::Modifiers);
             self.record_input(seat, InputKind::Modifiers);
             Ok(())
         });

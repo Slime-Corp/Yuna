@@ -58,6 +58,7 @@ pub mod rest;
 mod scale;
 mod scene;
 mod screencopy;
+mod seat_check;
 mod seats;
 mod security_context;
 mod selection;
@@ -112,6 +113,8 @@ pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
 pub use recovery::Reopened;
 pub use render::Device;
 pub use screencopy::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
+#[doc(hidden)]
+pub use seat_check::SeatDifference;
 pub use seats::{AGENT_KEYBOARD_LAYOUT, MAX_CLIENTS_PER_SEAT, ServedSeat};
 pub use security_context::MAX_SANDBOXES_PER_SEAT;
 pub use selection::{CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES};

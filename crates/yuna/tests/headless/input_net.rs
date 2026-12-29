@@ -13,7 +13,7 @@ use std::time::Duration;
 use wayland_client::protocol::wl_surface::WlSurface;
 use yuna::{
     AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, CLIENT_BUFFER_BYTES, Compositor, OutputMode,
-    PointerDescription,
+    PointerDescription, SeatDifference,
 };
 use yuna_ipc::Event;
 use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
@@ -331,6 +331,10 @@ fn a_button_held_keeps_the_pointer_on_its_window_until_the_next_motion() {
         scene.lines(&mut second),
         ["enter window 0 at 12,10", "frame"]
     );
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::LooksAtTheRelease]
+    );
 }
 
 /// A menu opens under a pointer that does not move: nothing is told, and the menu is entered at
@@ -595,6 +599,10 @@ fn a_key_held_twice_is_released_by_the_last() {
     driver.key(keyboard, KEY_A, false);
     driver.roundtrip(&mut scene.compositor);
     assert_eq!(scene.lines(&mut program), ["release key 30"]);
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::KeyNotSent]
+    );
 }
 
 /// `type` sends what no key types through a keymap of its own, whose first key is Escape's: with
@@ -644,6 +652,10 @@ fn two_keymaps_in_turn_are_each_sent_and_keep_ctrl_held() {
     }
     scene.key(KEY_LEFT_CTRL, false);
     assert_eq!(scene.lines(&mut program), ["release key 29", "modifiers 0"]);
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::KeysOfAKeymap]
+    );
 }
 
 /// A virtual keyboard's Caps Lock makes the agent's own keys capitals when both have one keymap,
@@ -779,6 +791,10 @@ fn a_drag_out_of_a_menu_with_a_grab_never_starts() {
     first.roundtrip(&mut scene.compositor);
     assert_eq!(first.state.sources[source], DragSource::default());
     assert!(!first.client.popup(popup).done, "the menu stays");
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::DragFromAMenu]
+    );
 }
 
 /// No drag starting there, an agent's release in a menu that holds a grab waits for none, its

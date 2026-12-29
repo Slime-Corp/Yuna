@@ -70,6 +70,7 @@ use crate::keymap::{Chord, KeyPlanner, KeyboardState};
 use crate::output::VirtualOutput;
 use crate::popups::popup_toplevel;
 use crate::render;
+use crate::seat_check::Did;
 use crate::selection::{DragOffer, DragSource};
 use crate::state::{OWNER_SEAT, State, tree_root};
 use crate::xwayland::{WaylandDragSource, X11Toplevel};
@@ -421,7 +422,9 @@ impl State {
             (None, None) => true,
             _ => false,
         };
-        if !unchanged {
+        if unchanged {
+            self.check_seat(seat, Did::Looked);
+        } else {
             self.move_pointer(seat, &pointer, location, under);
         }
     }
@@ -440,7 +443,13 @@ impl State {
             data.pointer_origin = under.as_ref().map(|(_, origin)| *origin);
         }
         let focus = self.drag_moved(seat, location, under);
-        self.send_pointer_motion(pointer, focus, location);
+        self.send_pointer_motion(pointer, focus.clone(), location);
+        self.check_seat(
+            seat,
+            Did::Moved {
+                focus: focus.as_ref(),
+            },
+        );
     }
 
     /// Moves `seat`'s pointer to (`x`, `y`), logical units from the top-left corner of `output`,
@@ -614,6 +623,12 @@ impl State {
         self.record_input(seat, InputKind::Button);
         self.note_action(seat, serial, pointer.current_focus());
         self.send_button(&pointer, button, pressed, serial);
+        let did = Did::Button {
+            button,
+            pressed,
+            serial,
+        };
+        self.check_seat(seat, did);
         self.after_popup_grab_input(seat);
         if !pressed
             && self
@@ -906,6 +921,13 @@ impl State {
         keyboard.input_from_source::<(), _>(source, self, key, state, serial, time, |_, _, _| {
             FilterResult::Forward
         });
+        let did = Did::Key {
+            source,
+            key,
+            pressed: state == KeyState::Pressed,
+            serial,
+        };
+        self.check_seat(seat, did);
         if state == KeyState::Pressed
             && let Some(focus) = keyboard.current_focus()
             && let Some(data) = self.seat_mut(seat)
@@ -1251,6 +1273,13 @@ impl State {
             });
         let (Some(pointer), Some(start)) = (pointer, start) else {
             tracing::debug!("a drag is refused: its client holds no button of its serial");
+            let did = Did::Drag {
+                source: &source,
+                origin,
+                serial,
+                given: false,
+            };
+            self.check_seat(seat, did);
             return Ok(());
         };
         let smithay_seat = data.seat.clone();
@@ -1260,9 +1289,17 @@ impl State {
             return Err(IconHasRole);
         }
         let first_of_press = !self.wayland_drag_grabs(seat);
+        let offered = source.clone();
         let source = self.wayland_drag_started(seat, source);
         let grab = DnDGrab::new_pointer(&self.display_handle, start, source, smithay_seat);
         pointer.set_grab(self, grab, serial, Focus::Keep);
+        let did = Did::Drag {
+            source: &offered,
+            origin,
+            serial,
+            given: true,
+        };
+        self.check_seat(seat, did);
         // Smithay's grab enters a window at a motion alone, and a program that starts its drag at
         // the pointer's last motion may get no other. A press's first drag alone: a program may ask
         // for others without end, and each would send the window under the pointer a whole offer,
@@ -1351,6 +1388,7 @@ impl DndFocus<State> for WlSurface {
         let serial = (*serial).into();
         let seat = state.served.id();
         let offer = state.drag_enters(seat, source.source(), self, point, serial);
+        state.check_drag_over(seat, Some(self));
         state.wayland_drag_offered(source, offer.as_ref());
         offer
     }
@@ -1375,6 +1413,7 @@ impl DndFocus<State> for WlSurface {
     ) {
         let seat = state.served.id();
         state.wayland_drag_left(seat);
+        state.check_drag_over(seat, None);
         state.drag_leaves(seat, offer.as_deref(), self);
     }
 

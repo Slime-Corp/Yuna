@@ -9,6 +9,7 @@ use std::time::Duration;
 use wayland_client::protocol::{wl_pointer, wl_seat};
 use yuna::{
     BUTTON_LEFT, InputKind, KeyboardLayout, MAX_HELD_KEYS, OWNER_SEAT, OutputMode, PageLimits,
+    SeatDifference,
 };
 use yuna_types::WindowId;
 
@@ -286,6 +287,10 @@ fn a_program_that_dies_frees_the_pointer_its_button_held() {
         scene.lines(&mut second),
         ["motion 13,10", "frame", "release left", "frame"]
     );
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::ReleaseWithoutItsPress]
+    );
 }
 
 /// The agent and a virtual pointer hold one button: the first to let it go releases it for both,
@@ -315,6 +320,10 @@ fn a_button_held_twice_is_released_by_the_first() {
         .compositor
         .pointer_button(scene.seat, BUTTON_LEFT, false)
         .expect_err("the agent's button is held no more");
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::ButtonOfTwoDevices]
+    );
 }
 
 /// While a button is held outside its window, Yuna describes the pointer as in that window, at
@@ -1113,6 +1122,10 @@ fn a_press_elsewhere_closes_nested_menus_together() {
         ]
     );
     assert!(first.client.popup(nested).done && first.client.popup(popup).done);
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::PressThatClosesMenus]
+    );
 }
 
 /// A menu that its program closes while it holds a grab gives the pointer back: the window under
@@ -1251,6 +1264,10 @@ fn a_submenu_takes_its_grab_with_its_menus_serial() {
     let third = ask_submenu(&mut scene, &mut program, nested, serial);
     assert!(program.client.popup(third).done, "refused");
     assert!(!program.client.popup(popup).done && !program.client.popup(nested).done);
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::MenuOfItsMenusSerial]
+    );
 }
 
 /// A menu takes a grab over one that asked for none, as a menu opened from a panel that does not
@@ -1275,6 +1292,10 @@ fn a_menu_takes_a_grab_over_one_without() {
         ]
     );
     assert!(!program.client.popup(panel).done && !program.client.popup(nested).done);
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::PopupOverOneWithoutGrab]
+    );
 }
 
 // What an input is told with, and what is kept of it.

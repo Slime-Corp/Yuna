@@ -130,6 +130,7 @@ impl Scene {
             listen: false,
             // The seeds aim at windows in columns.
             tiling: Tiling::Scrolling,
+            check_seat: true,
             ..Config::default()
         })
         .expect("the compositor starts");

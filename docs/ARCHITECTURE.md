@@ -229,6 +229,8 @@ Yuna still gives its devices to Smithay's seat, and M2.12e wires the crate.
 - **Its boundary.** It knows surfaces and clients by `yuna-types`' ids, and a drag, a keymap and a keyboard by a number that the core
   gives. The core calls it for each input and each surface that goes, with a serial and a time; it answers with the list of events
   to send, and asks the core what is under a place through the trait `Space`.
+- **Its check.** [`seat_check.rs`](../crates/yuna/src/seat_check.rs) has it follow Smithay's seat, input by input, with
+  `Config::check_seat`, which the tests turn on: a difference outside its list panics. It goes with Smithay's seat.
 
 ## The queue of commits
 
