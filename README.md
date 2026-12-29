@@ -4,7 +4,7 @@
 
 # Yuna
 
-A Wayland compositor in Rust, for Linux: scrolling columns, dwindle and floating windows, HDR, VRR
+A Wayland compositor in Rust, for Linux: dwindle, scrolling columns and floating windows, HDR, VRR
 and animations, for daily use, games and films. It also runs without a screen, where agents and
 tests drive it.
 
@@ -66,7 +66,7 @@ column tells how it fits with the others
 | [`yuna`, `ipc`](crates/yuna/src/ipc/server.rs) | The socket `yuna msg` speaks to. | [The IPC socket](docs/ARCHITECTURE.md#the-ipc-socket) |
 | [`yuna-types`](crates/yuna-types) | The words every other part shares: the ids of windows, outputs and seats, the geometry, and an output's scale. | [Crates and dependencies](docs/ARCHITECTURE.md#crates-and-dependencies) |
 | [`yuna-ipc`](crates/yuna-ipc) | What a caller may ask of Yuna, why Yuna refuses, and what it tells has happened: the commands and the events. | [Crates and dependencies](docs/ARCHITECTURE.md#crates-and-dependencies) |
-| [`yuna-layout`](crates/yuna-layout) | Where every window goes: scrolling columns, dwindle, floating windows, special workspaces. | [The layout model](docs/ARCHITECTURE.md#the-layout-model) |
+| [`yuna-layout`](crates/yuna-layout) | Where every window goes: dwindle, scrolling columns, floating windows, special workspaces. | [The layout model](docs/ARCHITECTURE.md#the-layout-model) |
 | [`yuna-motion`](crates/yuna-motion) | The animations: it turns the layout's jumps into springs and curves, read at the time each frame is shown. | [Motion](docs/ARCHITECTURE.md#motion) |
 | [`yuna-surfaces`](crates/yuna-surfaces) | What a client's commits become, what they wait for and when they apply. | [The queue of commits](docs/ARCHITECTURE.md#the-queue-of-commits) |
 | [`yuna-colour`](crates/yuna-colour) | What a surface's or an output's colours mean, and a view's final colour steps, as data. | [Colours](docs/ARCHITECTURE.md#colours) |

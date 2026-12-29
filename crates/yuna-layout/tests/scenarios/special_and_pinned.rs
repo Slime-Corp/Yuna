@@ -2,7 +2,7 @@
 //! (configuring/core/dispatchers.md) and its source at commit 70ec30e.
 
 use crate::harness::*;
-use yuna_layout::{LayoutError, OpenOptions, Options};
+use yuna_layout::{LayoutError, OpenOptions};
 
 fn floating() -> OpenOptions {
     OpenOptions {
@@ -172,7 +172,7 @@ fn only_a_floating_window_is_pinned_and_a_pinned_one_is_not_fullscreen() {
 /// windows hide (ADR-0019).
 #[test]
 fn floating_and_pinned_windows_hide_while_a_fullscreen_window_holds_the_focus() {
-    let mut m = Model::with(Options::default());
+    let mut m = Model::with(scrolling_options());
     m.open(1);
     m.open_with(OWNER, 2, floating());
     m.ok(|l| l.set_pinned(w(2), true));

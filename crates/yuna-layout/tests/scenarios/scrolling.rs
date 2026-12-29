@@ -275,7 +275,7 @@ fn a_column_almost_as_wide_as_the_view_shows_whole() {
 fn a_new_column_takes_the_configured_default_width() {
     let mut m = Model::with(Options {
         default_width: ColumnWidth::Proportion(1.0 / 3.0),
-        ..Options::default()
+        ..scrolling_options()
     });
     m.open(1);
     assert_eq!(m.rect(1).w, (1904.0_f64 / 3.0 - 16.0).round());
@@ -284,7 +284,7 @@ fn a_new_column_takes_the_configured_default_width() {
 /// niri: src/layout/tests.rs:3701, docs/wiki/Development:-Fractional-Layout.md:21-35.
 #[test]
 fn at_scale_one_and_a_half_every_edge_lands_on_a_physical_pixel() {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     m.ok(|l| l.add_output(OWNER, MAIN, output(0.0, 3840, 2160, 1.5)));
     assert_rect(
@@ -358,7 +358,7 @@ fn leaving_fullscreen_does_not_bring_back_a_view_kept_for_another_column() {
 fn a_column_too_full_for_its_height_asks_one_unit_of_each_window_and_overflows() {
     let mut m = Model::with(Options {
         gap: 300.0,
-        ..Options::default()
+        ..scrolling_options()
     });
     m.open(0);
     for n in 1..4 {

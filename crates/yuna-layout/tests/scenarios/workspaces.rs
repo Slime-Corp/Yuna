@@ -8,7 +8,7 @@ use yuna_types::{Direction, SeatId, Tiling, WorkspaceId};
 /// monitors come. The 4K one at scale 1.5 on the left holds workspaces 1, 3 and 5; the 1080p one
 /// on its right, 2 and 4.
 fn desk() -> Model {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     for (name, out) in [
         ("1", MAIN),
@@ -88,7 +88,7 @@ fn named_workspaces_stay_when_empty_and_unnamed_ones_go() {
 fn dynamic_workspaces_keep_one_empty_workspace_last() {
     let mut m = Model::with(Options {
         dynamic_workspaces: true,
-        ..Options::default()
+        ..scrolling_options()
     });
     assert_eq!(m.workspaces(MAIN), (vec!["-".into()], 0));
     m.open(1);
@@ -107,7 +107,7 @@ fn dynamic_workspaces_keep_one_empty_workspace_last() {
 fn an_empty_workspace_in_the_middle_goes_when_left() {
     let mut m = Model::with(Options {
         dynamic_workspaces: true,
-        ..Options::default()
+        ..scrolling_options()
     });
     m.open(1);
     m.ok(|l| l.focus_workspace_relative(OWNER, Direction::Down));

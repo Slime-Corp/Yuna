@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use yuna_layout::{Layout, OpenOptions, Options, OutputConfig};
 use yuna_motion::{Change, Motion, Settings};
-use yuna_types::{Direction, OutputId, Point, SeatId, WindowId};
+use yuna_types::{Direction, OutputId, Point, SeatId, Tiling, WindowId};
 
 const SEAT: SeatId = SeatId(1);
 const OUTPUT: OutputId = OutputId(1);
@@ -39,7 +39,11 @@ type Operation<'a> = &'a mut dyn FnMut(&mut Layout, bool);
 /// The owner's 4K monitor at scale 1.5, with `windows` windows on one strip, the middle one
 /// focused; and its motion at rest at `now`, animations on at their defaults.
 fn strip_of(windows: u64, now: Duration) -> (Layout, Motion) {
-    let mut layout = Layout::new(Options::default()).expect("valid options");
+    let options = Options {
+        default_tiling: Tiling::Scrolling,
+        ..Options::default()
+    };
+    let mut layout = Layout::new(options).expect("valid options");
     layout.add_seat(SEAT).expect("a new seat");
     let config = OutputConfig {
         position: Point { x: 0.0, y: 0.0 },

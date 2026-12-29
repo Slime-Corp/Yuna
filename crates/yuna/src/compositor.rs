@@ -23,7 +23,7 @@ use yuna_ipc::{Caller, Command, Done, Event, ProtocolError, Refusal};
 use yuna_layout::{Layout, OpenOptions, WorkspaceInfo};
 use yuna_motion::{Change, Drawn, Settings};
 use yuna_process::{has_exited, lineage_under_yuna};
-use yuna_types::{OutputId, PixelRect, Rect, SeatId, WindowId, WindowShell, WorkspaceId};
+use yuna_types::{OutputId, PixelRect, Rect, SeatId, Tiling, WindowId, WindowShell, WorkspaceId};
 
 use crate::Error;
 use crate::canary::ParityCanary;
@@ -83,6 +83,8 @@ pub struct Config {
     /// [`Compositor::connect_client_to`], and for an agent's seat
     /// [`Compositor::listen_for_seat`].
     pub listen: bool,
+    /// The tiling of its new workspaces: dwindle by default ([rules](../../../docs/rules/layouts.md)).
+    pub tiling: Tiling,
     /// How the layout's changes move on screen. Off by default, as in both headless modes: an
     /// operation shows its result at once; `--animations` turns them on
     /// ([ADR-0055](../../../docs/adr/0055-what-moves-first-and-animations-off-headless.md)).
@@ -109,6 +111,7 @@ impl Default for Config {
             device: Device::Software,
             clock: ClockMode::Real,
             listen: true,
+            tiling: yuna_layout::Options::default().default_tiling,
             animations: Settings {
                 off: true,
                 ..Settings::default()
@@ -521,7 +524,7 @@ impl Compositor {
             config.clock,
             &config.device,
             (config.seat, config.first_id),
-            config.animations,
+            (config.tiling, config.animations),
         )?;
         state.scene_feed = Some(SceneFeed::new(
             state.max_output_side,

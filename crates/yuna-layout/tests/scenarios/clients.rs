@@ -114,7 +114,7 @@ fn the_first_configure_carries_the_size_the_window_will_have() {
 fn configure_sizes_are_whole_logical_units() {
     let mut m = Model::bare(Options {
         default_width: yuna_layout::ColumnWidth::Proportion(0.45),
-        ..Options::default()
+        ..scrolling_options()
     });
     m.ok(|l| l.add_seat(OWNER));
     let output = OutputConfig {

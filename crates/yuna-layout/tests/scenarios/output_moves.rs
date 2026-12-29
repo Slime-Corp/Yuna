@@ -3,7 +3,7 @@
 //! another output lands.
 
 use crate::harness::*;
-use yuna_layout::{LayoutError, OpenOptions, Options, OutputConfig};
+use yuna_layout::{LayoutError, OpenOptions, OutputConfig};
 use yuna_types::{Direction, OutputId, Point, Size};
 
 const THIRD: OutputId = OutputId(3);
@@ -11,7 +11,7 @@ const THIRD: OutputId = OutputId(3);
 /// The owner's seat with `MAIN`, `SIDE` and `THIRD`, each 1920 × 1080, side by side from the
 /// origin.
 fn three_outputs() -> Model {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     m.ok(|l| l.add_output(OWNER, MAIN, output(0.0, 1920, 1080, 1.0)));
     m.ok(|l| l.add_output(OWNER, SIDE, output(1920.0, 1920, 1080, 1.0)));
@@ -74,7 +74,7 @@ fn removing_the_active_output_makes_the_next_one_active() {
 /// another workspace of the output it leaves: the one before it.
 #[test]
 fn a_workspace_shown_and_taken_back_by_its_home_output_leaves_the_one_before_it_shown() {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     m.ok(|l| l.add_output(OWNER, MAIN, output(0.0, 1920, 1080, 1.0)));
     m.ok(|l| l.add_output(OWNER, SIDE, output(1920.0, 1920, 1080, 1.0)));
@@ -96,7 +96,7 @@ fn a_workspace_shown_and_taken_back_by_its_home_output_leaves_the_one_before_it_
 /// The same when it is the first workspace of the output it leaves: the one after it is shown.
 #[test]
 fn a_first_workspace_shown_and_taken_back_leaves_the_one_after_it_shown() {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     m.ok(|l| l.add_output(OWNER, MAIN, output(0.0, 1920, 1080, 1.0)));
     m.ok(|l| l.add_output(OWNER, SIDE, output(1920.0, 1920, 1080, 1.0)));
@@ -116,7 +116,7 @@ fn a_first_workspace_shown_and_taken_back_leaves_the_one_after_it_shown() {
 /// takes that other output as its home: it does not go back when the first one returns.
 #[test]
 fn a_window_moved_into_a_workspace_that_waits_on_another_output_makes_it_stay() {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     m.ok(|l| l.add_output(OWNER, MAIN, output(0.0, 1920, 1080, 1.0)));
     m.ok(|l| l.add_output(OWNER, SIDE, output(1920.0, 1920, 1080, 1.0)));

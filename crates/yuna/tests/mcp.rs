@@ -561,8 +561,8 @@ fn an_agent_starts_alacritty_finds_its_window_and_types_into_it() {
     assert_eq!(windows[0]["output"], json!(1));
     assert_eq!(
         windows[0]["rect"],
-        // A new column is half the output: (1920 − 3 × 16) / 2 wide, 1080 − 2 × 16 tall.
-        json!({"x": 16.0, "y": 16.0, "width": 936.0, "height": 1048.0})
+        // A window alone fills the output but its gaps, 16 on each side.
+        json!({"x": 16.0, "y": 16.0, "width": 1888.0, "height": 1048.0})
     );
     assert!(windows[0]["pid"].is_i64());
 
@@ -2251,11 +2251,7 @@ fn fill_the_form(env: &BTreeMap<String, String>, mut call: impl FnMut(&str, Valu
         json!({"window": answer["window"], "still_ms": 100, "max_size": 320}),
     );
     assert_eq!(captured["still"], json!(true), "{captured}");
-    assert_eq!(
-        captured["height"],
-        json!(320),
-        "taller than wide: {captured}"
-    );
+    assert_eq!(captured["width"], json!(320), "wider than tall: {captured}");
 }
 
 #[test]

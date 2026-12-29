@@ -1,7 +1,7 @@
 //! Seats: an agent's seat never reaches the owner's (ADR-0015, ADR-0020).
 
 use crate::harness::*;
-use yuna_layout::{LayoutError, OpenOptions, Options};
+use yuna_layout::{LayoutError, OpenOptions};
 use yuna_types::{Direction, OutputId};
 
 const AGENT_OUTPUT: OutputId = OutputId(10);
@@ -50,7 +50,7 @@ fn an_agent_cannot_reach_the_owners_outputs() {
 
 #[test]
 fn a_seat_without_output_keeps_its_windows_until_one_comes() {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(AGENT));
     m.open_with(AGENT, 1, OpenOptions::default());
     assert_eq!(m.info(1).output, None);

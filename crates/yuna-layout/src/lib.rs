@@ -97,8 +97,10 @@ pub struct Options {
 }
 
 impl Default for Options {
-    /// The defaults of the owner's configuration today: columns of half the width, presets of a
-    /// third, a half, two thirds and the whole.
+    /// Dwindle on a new workspace, so that a window alone takes it whole
+    /// ([rules](../../../docs/rules/layouts.md)). In scrolling columns, those of the owner's
+    /// configuration today: columns of half the width, presets of a third, a half, two thirds and
+    /// the whole.
     fn default() -> Options {
         Options {
             gap: 16.0,
@@ -109,7 +111,7 @@ impl Default for Options {
                 ColumnWidth::Proportion(2.0 / 3.0),
                 ColumnWidth::Proportion(1.0),
             ],
-            default_tiling: Tiling::Scrolling,
+            default_tiling: Tiling::Dwindle,
             dynamic_workspaces: false,
             default_floating_size: Size { w: 800.0, h: 600.0 },
         }

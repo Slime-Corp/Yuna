@@ -1,6 +1,6 @@
 # yuna-layout
 
-Where every window goes: scrolling columns, dwindle, floating windows, special workspaces. It knows
+Where every window goes: dwindle, scrolling columns, floating windows, special workspaces. It knows
 no Wayland, so that each behaviour is a test.
 
 - Its contracts and limits: [`src/lib.rs`](src/lib.rs).

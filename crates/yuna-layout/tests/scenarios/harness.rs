@@ -2,7 +2,7 @@
 //! so that a scenario fails at the step that breaks one.
 
 use yuna_layout::{Layout, LayoutError, OpenOptions, Options, OutputConfig, Placed, WindowInfo};
-use yuna_types::{OutputId, Point, Rect, Scale, SeatId, WindowId, WorkspaceId};
+use yuna_types::{OutputId, Point, Rect, Scale, SeatId, Tiling, WindowId, WorkspaceId};
 
 /// The owner's seat.
 pub const OWNER: SeatId = SeatId(1);
@@ -38,14 +38,24 @@ pub fn scale(value: f64) -> Scale {
     Scale::nearest(value).expect("a scale within the bounds")
 }
 
+/// The options of the scenes told in columns: scrolling on every workspace, and the defaults for
+/// the rest.
+pub fn scrolling_options() -> Options {
+    Options {
+        default_tiling: Tiling::Scrolling,
+        ..Options::default()
+    }
+}
+
 pub struct Model {
     pub layout: Layout,
 }
 
 impl Model {
-    /// The owner's seat with one output, `MAIN`, 1920 × 1080 at scale 1, gaps of 16.
+    /// The owner's seat with one output, `MAIN`, 1920 × 1080 at scale 1, in scrolling columns,
+    /// gaps of 16.
     pub fn new() -> Model {
-        Model::with(Options::default())
+        Model::with(scrolling_options())
     }
 
     /// The same, with these options.

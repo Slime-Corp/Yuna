@@ -1,7 +1,7 @@
 //! Floating windows (niri).
 
 use crate::harness::*;
-use yuna_layout::{LayoutError, OpenOptions, Options};
+use yuna_layout::{LayoutError, OpenOptions};
 use yuna_types::{Direction, Size};
 
 fn floating(size: Option<Size>) -> OpenOptions {
@@ -353,7 +353,7 @@ fn a_size_is_refused_for_a_tiled_or_minimised_window_and_for_nonsense() {
 /// rectangle lies on the output's pixel grid.
 #[test]
 fn the_size_asked_is_the_size_given_on_a_fractional_scale() {
-    let mut m = Model::bare(Options::default());
+    let mut m = Model::bare(scrolling_options());
     m.ok(|l| l.add_seat(OWNER));
     m.ok(|l| l.add_output(OWNER, MAIN, output(0.0, 2880, 1620, 1.5)));
     m.open_with(OWNER, 1, floating(None));

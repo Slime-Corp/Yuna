@@ -141,10 +141,10 @@ wl_seat#2 = wl_registry#2.bind
 wl_shm#1 = wl_registry#1.bind
   <- format(0)
   <- format(1)
-  -> create_pool(new wl_shm_pool#1, <fd>, 3923712)
+  -> create_pool(new wl_shm_pool#1, <fd>, 7914496)
   -> create_pool(new wl_shm_pool#2, <fd>, 3923712)
 wl_shm_pool#1 = wl_shm#1.create_pool
-  -> create_buffer(new wl_buffer#1, 0, 936, 1048, 3744, 0)
+  -> create_buffer(new wl_buffer#1, 0, 1888, 1048, 7552, 0)
   -> destroy()
   <- delete_id
 wl_shm_pool#2 = wl_shm#1.create_pool
@@ -155,7 +155,7 @@ wl_subcompositor#1 = wl_registry#1.bind
 wl_surface#1 = wl_compositor#1.create_surface
   -> commit()
   -> attach(wl_buffer#1, 0, 0)
-  -> damage_buffer(0, 0, 936, 1048)
+  -> damage_buffer(0, 0, 1888, 1048)
   -> frame(new wl_callback#1)
   -> commit()
   <- enter(wl_output#1)
@@ -190,8 +190,8 @@ xdg_surface#2 = xdg_wm_base#1.get_xdg_surface
 xdg_toplevel#1 = xdg_surface#1.get_toplevel
   <- configure_bounds(0, 0), before xdg_surface#1.configure[1]
   <- wm_capabilities([2, 3]), before xdg_surface#1.configure[1]
-  <- configure(936, 1048, [5, 6, 7, 8]), before xdg_surface#1.configure[1]
-  <- configure(936, 1048, [4, 5, 6, 7, 8]), before xdg_surface#1.configure[2]
+  <- configure(1888, 1048, [5, 6, 7, 8]), before xdg_surface#1.configure[1]
+  <- configure(1888, 1048, [4, 5, 6, 7, 8]), before xdg_surface#1.configure[2]
   <- configure(936, 1048, [5, 6, 7, 8]), before xdg_surface#1.configure[3]
   <- configure(936, 1048, [4, 5, 6, 7, 8]), before xdg_surface#1.configure[4]
 xdg_toplevel#2 = xdg_surface#2.get_toplevel

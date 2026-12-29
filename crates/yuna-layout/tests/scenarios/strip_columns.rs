@@ -181,7 +181,7 @@ fn cycling_presets_goes_by_the_list_from_a_preset_and_by_width_from_any_other() 
     let whole = ColumnWidth::Proportion(1.0);
     let mut m = Model::with(Options {
         preset_widths: vec![half, third, whole],
-        ..Options::default()
+        ..scrolling_options()
     });
     m.open(1);
     let width = |m: &Model| m.rect(1).w;
@@ -211,7 +211,7 @@ fn cycling_from_full_width_goes_by_width_not_by_the_preset_the_column_had() {
     let whole = ColumnWidth::Proportion(1.0);
     let mut m = Model::with(Options {
         preset_widths: vec![half, third, whole],
-        ..Options::default()
+        ..scrolling_options()
     });
     m.open(1);
     m.ok(|l| l.cycle_preset_width(w(1), true));
