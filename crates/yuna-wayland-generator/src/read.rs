@@ -44,9 +44,13 @@ impl Reader<'_> {
             return Err(self.fault(root, format!("`{}` is not a protocol", root.name())));
         }
         self.knows(root, &["name"], &["copyright", "description", "interface"])?;
+        self.description(root)?;
         let interfaces = self.all(root, "interface", |element| self.interface(element))?;
         self.distinct(root, "interface", interfaces.iter().map(|it| &*it.name))?;
-        let copyright = root.elements().find(|it| it.name() == "copyright");
+        let copyright = self.only(root, "copyright")?;
+        if let Some(copyright) = copyright {
+            self.holds(copyright, &[], &[])?;
+        }
         Ok(Protocol {
             name: self.name(root)?,
             copyright: copyright.map_or_else(String::new, |it| it.text().into_owned()),
@@ -60,11 +64,17 @@ impl Reader<'_> {
             &["name", "version", "frozen"],
             &["description", "request", "event", "enum"],
         )?;
-        self.flag(element, "frozen")?;
+        let frozen = self.flag(element, "frozen")?;
         let name = self.name(element)?;
         let version = self.number(element, "version")?.unwrap_or(0);
         if !(1..=i32::MAX.cast_unsigned()).contains(&version) {
             return Err(self.fault(element, format!("`{name}` has no version from 1")));
+        }
+        if frozen && version != 1 {
+            return Err(self.fault(
+                element,
+                format!("`{name}` is frozen, and is not of version 1"),
+            ));
         }
         let within = Within {
             interface: &name,
@@ -105,7 +115,7 @@ impl Reader<'_> {
                 return Err(self.fault(element, format!("`{name}` is of no known type, `{other}`")));
             }
         };
-        if element.name() == "request" && name == "destroy" && !destructor {
+        if name == "destroy" && !destructor {
             return Err(self.fault(element, "`destroy` does not end its object"));
         }
         let arguments = self.all(element, "arg", |it| self.argument(it, within))?;
@@ -194,6 +204,7 @@ impl Reader<'_> {
             &["description", "entry"],
         )?;
         let name = self.later_name(element)?;
+        // Checked alone: as for `wayland-scanner`, each entry has its own, and is of every version without one.
         self.versions(element, within)?;
         let entries = self.all(element, "entry", |it| self.entry(it, within))?;
         if entries.is_empty() {
@@ -238,8 +249,22 @@ impl Reader<'_> {
         Error::at(self.text, element.offset(), message)
     }
 
-    /// Refuses an attribute or an element that is not of these.
+    /// Refuses an attribute or an element that is not of these, and any text.
     fn knows(
+        &self,
+        element: Element<'_, '_>,
+        attributes: &[&str],
+        elements: &[&str],
+    ) -> Result<(), Error> {
+        self.holds(element, attributes, elements)?;
+        if element.text().trim().is_empty() {
+            return Ok(());
+        }
+        Err(self.fault(element, format!("`{}` holds a text", element.name())))
+    }
+
+    /// Refuses an attribute or an element that is not of these.
+    fn holds(
         &self,
         element: Element<'_, '_>,
         attributes: &[&str],
@@ -258,6 +283,20 @@ impl Reader<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The element of this name that `element` holds, if any. Refuses two.
+    fn only<'d, 't>(
+        &self,
+        element: Element<'d, 't>,
+        name: &str,
+    ) -> Result<Option<Element<'d, 't>>, Error> {
+        let mut found = element.elements().filter(|inner| inner.name() == name);
+        let first = found.next();
+        match found.next() {
+            Some(second) => Err(self.fault(second, format!("a second `{name}`"))),
+            None => Ok(first),
+        }
     }
 
     /// Reads each element of this name that `element` holds.
@@ -369,16 +408,23 @@ impl Reader<'_> {
         Ok((since, deprecated_since))
     }
 
+    /// The summary of an element's description, if it has one.
+    fn description(&self, element: Element<'_, '_>) -> Result<Option<String>, Error> {
+        let Some(description) = self.only(element, "description")? else {
+            return Ok(None);
+        };
+        self.holds(description, &["summary"], &[])?;
+        match description.attribute("summary") {
+            Some(summary) => Ok(Some(summary.into_owned())),
+            None => Err(self.fault(description, "a description without its summary")),
+        }
+    }
+
     /// What an element is in a few words, on one line: its own `summary`, or its description's.
     fn summary(&self, element: Element<'_, '_>) -> Result<String, Error> {
-        let description = element.elements().find(|it| it.name() == "description");
-        if let Some(description) = description {
-            self.knows(description, &["summary"], &[])?;
-        }
-        let summary = element
-            .attribute("summary")
-            .or_else(|| description?.attribute("summary"));
-        let summary = summary.unwrap_or_default();
+        let described = self.description(element)?;
+        let its_own = element.attribute("summary").map(|it| it.into_owned());
+        let summary = its_own.or(described).unwrap_or_default();
         Ok(summary.split_whitespace().collect::<Vec<_>>().join(" "))
     }
 }

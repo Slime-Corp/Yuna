@@ -13,7 +13,7 @@ use crate::references::{check_references, find};
 const BIND: (&str, &str) = ("wl_registry", "bind");
 
 /// The names that an interface's module uses, which none of its enumerations may take.
-const TAKEN: [&str; 11] = [
+const TAKEN: [&str; 12] = [
     "Request",
     "Event",
     "Option",
@@ -22,6 +22,7 @@ const TAKEN: [&str; 11] = [
     "Result",
     "Ok",
     "Err",
+    "FnOnce",
     "INTERFACE",
     "PLACE",
     "Self_",
@@ -88,7 +89,9 @@ impl Writer<'_> {
         put!(code, "\nuse crate::wire;\n");
 
         let interfaces = &self.protocol.interfaces;
-        distinct("interface", interfaces.iter().map(|it| plain(&it.name)))?;
+        let modules = interfaces.iter().map(|it| plain(&it.name));
+        // The name that the code gives to the messages' own module.
+        distinct("interface", modules.chain(["wire".to_owned()]))?;
         put!(code, "/// Every interface of the protocol, in its order.");
         put!(
             code,

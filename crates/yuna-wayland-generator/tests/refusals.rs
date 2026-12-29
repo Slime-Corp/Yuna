@@ -10,7 +10,7 @@ const WHOLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <protocol name="test">
   <copyright>Someone</copyright>
   <description summary="tests">Words.</description>
-  <interface name="test_thing" version="3" frozen="true">
+  <interface name="test_thing" version="3" frozen="false">
     <description summary="a [thing] of `tests` &lt;b&gt;">Words.</description>
     <enum name="error"><entry name="late" value="0x1" summary="too late" since="2" deprecated-since="3"/></enum>
     <enum name="90" bitfield="true"><entry name="self" value="1"/><entry name="2x" value="6" since="3"/></enum>
@@ -92,7 +92,42 @@ fn what_no_protocol_says_is_refused() {
             "version=\"1\" frozen",
             "does not have",
         ),
-        ("frozen=\"true\"", "frozen=\"yes\"", "neither"),
+        ("frozen=\"false\"", "frozen=\"yes\"", "neither"),
+        ("frozen=\"false\"", "frozen=\"true\"", "not of version 1"),
+        ("name=\"said\"", "name=\"destroy\"", "does not end"),
+        ("Someone", "Some<b/>one", "unknown `b`"),
+        ("<copyright>", "<copyright x=\"\">", "unknown attribute"),
+        (
+            "</copyright>",
+            "</copyright><copyright/>",
+            "a second `copyright`",
+        ),
+        ("</copyright>", "</copyright>words", "holds a text"),
+        (
+            "<description summary=\"tests\">",
+            "<description>",
+            "without its summary",
+        ),
+        (
+            "<description summary=\"a file\"/>",
+            "<description/>",
+            "without its summary",
+        ),
+        (
+            "<description summary=\"a file\"/>",
+            "<description summary=\"a\"/><description summary=\"b\"/>",
+            "a second `description`",
+        ),
+        (
+            "</protocol>",
+            "<interface name=\"wire\" version=\"1\"/></protocol>",
+            "would be named `wire`",
+        ),
+        (
+            "<enum name=\"90\" bitfield",
+            "<enum name=\"fn_once\"><entry name=\"a\" value=\"0\"/></enum><enum name=\"90\" bitfield",
+            "would be named `FnOnce`",
+        ),
         (
             "name=\"test_thing\" version",
             "name=\"3d\" version",
