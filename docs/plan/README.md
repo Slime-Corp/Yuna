@@ -17,14 +17,40 @@ What agents lack comes first, unless a part about to be replaced would have to b
 4. [M2.12d, M2.12e and M2.12f, the seat](m2.12-seats-and-input.md). Then `ext-session-lock-v1`, then touch driven by a test.
 5. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
 6. [M2.15, the other protocols](m2.15-the-other-protocols.md).
-7. [M2.22, the outputs](m2.22-the-outputs.md), then [M2.23, the core](m2.23-the-core.md), both before M2.16.
+7. [M2.22, the outputs](m2.22-the-outputs.md), [M2.24, the event loop](m2.24-the-event-loop.md), then
+   [M2.23, the core](m2.23-the-core.md), all before M2.16.
 8. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
    [M2.19](m2.19-smithay-removed.md), which then removes Smithay alone.
+9. [M2.25, Wayland's wire](m2.25-waylands-wire.md), and 2a's gate review.
 
 M2.11, uwui hosted, is at Stage 2c ([ADR-0230](../adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 
 Refused: every need of agents before the rest of the base, since the lock and touch would be written on a seat that
 M2.12e replaces; and the order as it was, which left agents working round Yuna until 2a's end.
+
+## What Yuna writes itself, and when
+
+Decided by the owner on 2026-12-29: [what Yuna writes, and what proves it](../rules/independence.md). The order above holds; each
+part is written beside, in a crate that shares no file with the milestones under way, and wired where a milestone already
+opens that code. The sizes are rough estimates in milestones, added to those planned; Stage 2a made some 30 in 40 days.
+
+| When | Part | Size |
+|---|---|---|
+| M2.21 | modules name Yuna's own types alone, so that the wire changes under them | 0 to 1 |
+| M2.17 | X11's wire, in the place of x11rb | 2 to 3 |
+| M2.24 | the event loop, in the place of calloop | 1 to 2 |
+| M2.25, after Smithay, which names the library too | Wayland's wire, in the place of wayland-rs | 4 to 6 |
+| M2.12e, which writes the keyboard | the binding of libxkbcommon, in the place of the crate `xkbcommon` | under 1 |
+| When their file is next opened | the hash of ids, the pixel formats' codes | under 1 |
+| Stage 2b, from its first line | the display's calls, without drm-rs; the session, without libseat; D-Bus's wire, in the place of zbus's; the bindings of libinput and libgbm; a monitor's EDID, cursor themes | 3 to 6 |
+| Once uwui has them | JSON and the log, before its 1.0; PNG and Vulkan's names, after | 2 to 4 |
+
+That is 12 to 22 milestones, of which some 10 to 18 before the owner first logs in. Refused by the owner: Wayland's wire between
+2b and 2c: the first login 4 to 6 milestones sooner, but on wayland-rs, whose place Yuna's wire would then have taken under
+the owner's own desktop.
+
+Yuna needs D-Bus's module when 2b opens. The best for it is that uwui makes the module at its Stage 1; else Yuna writes it, in
+uwui's repository, for both. X11's wire, which Yuna needs first, goes the same way. The reader of KDL has [its own rule](#the-configurations-reader).
 
 ## What every milestone of Stage 2a keeps
 

@@ -15,6 +15,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **Under way: [M2.10](plan/m2.10-captures-and-the-gpus-loss.md)**, captures off the loop, in a session of its own, on the
   owner's go of 2026-12-28. What the rivals changed there lately is in the
   [survey](survey.md#field-watch-of-2026-12-28), *The rivals*.
+- **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
+  [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop ([owner runs](owner-runs.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28

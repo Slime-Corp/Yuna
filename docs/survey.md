@@ -388,7 +388,7 @@ to [ADR-0042](adr/0042-main-on-smithays-fork.md).
   about 60,000 hand-written lines and its author its only user by 2022-05-31 (issue 37); 1.0 on
   2024-04-07; 3,218 commits, 97 % by one author. Its own wire protocol, generated from text
   descriptions (`wire/`, `build/wire.rs`); its own io_uring loop; its own DRM ioctls; FFI to
-  libgbm and libinput; its own XKB (`kbvm`); logind over its own D-Bus client; its own X11 window
+  libgbm and libinput (libgbm left since: [below](#compositors-own-bases-read-on-2026-12-28)); its own XKB (`kbvm`); logind over its own D-Bus client; its own X11 window
   manager. Its Vulkan renderer (about 9,800 lines, Vulkan 1.3) is the default, OpenGL kept for
   older hardware; colour works only on Vulkan. Its open defects are mostly drivers': NVIDIA,
   colour pipelines, atomic commits, `VK_ERROR_DEVICE_LOST`. In 2022 its author refused wayland-rs
@@ -425,6 +425,28 @@ to [ADR-0042](adr/0042-main-on-smithays-fork.md).
   Rust. Read again on 2026-12-24, with the shader compilers:
   [ADR-0203](adr/0203-the-vulkan-binding-ash.md),
   [ADR-0204](adr/0204-the-shaders-in-glsl-compiled-by-glslang.md).
+
+## Compositors' own bases, read on 2026-12-28
+
+For [the rule on what Yuna writes itself](rules/independence.md). Sizes are lines that are neither blank nor comments, tests
+and generated files apart; reports are GitHub issues found by keyword, most causes unconfirmed.
+
+- **jay** (`de2512d`, 2026-12-26), 204,000 lines in all, by part: Wayland's wire 5,069, and 4,270 of descriptions; event loop
+  3,772; keymaps (`kbvm`) 23,771, and 22,487 generated; D-Bus and logind 3,747; X11's wire 3,278; binding of libinput 1,721;
+  the kernel's DRM calls 3,073; the allocator that took libgbm's place on 2026-11-26, 20,260, of which 12,686 of tables; udev, its
+  own since 2026-11-30, 436. Of its 348 reports, none was found that blames the wire's reading or writing; six are suspected to
+  come from the keymaps, three from the loop. It still links libinput, and by it libudev.
+- **Others.** No other desktop compositor was found that writes Wayland's wire; small libraries do, in Go, OCaml and Rust, of
+  6,000 to 12,000 lines. None was found without libinput. gamescope has its own loop, of some 400 lines, and allocates its
+  screen's buffers through Vulkan, with a structure private to Mesa. wlroots left its own logind backend for libseat in 2021.
+- **wayland-rs**: 5,999 lines for the server's side, its generator included; one person wrote 195 of the 222 commits of the year; its main branch changes `Dispatch` again. libwayland,
+  1.26.0: 9,281 lines, 27 authors in the year.
+- **libxkbcommon**: 41,754 lines; its own tests, 48,230 and 270 files of data. `kbvm` was not seen to run them.
+- **libinput**: 40,054 lines, 9,192 for touchpads; 355 sections of quirks for given devices; 13 tags in 2026.
+- **Tests that can be used again**: libwayland's (MIT, 13,066 lines, on its C interface), WLCS, libxkbcommon's, 23 sample
+  messages of D-Bus. For an X11 client's wire, a loop or logind: none found. IGT tests the kernel, not a compositor.
+- **In Yuna's own program**, at `c6c73da`: 74 outside packages, 51 without Smithay, macros and what they alone use left out. A clean release
+  build spends some 15 % of its processor time on Wayland's crates, 8 % on X11's, 7 % on `ash`, 6 % on `zbus`.
 
 ## Wayland protocols: the rivals and the clients
 

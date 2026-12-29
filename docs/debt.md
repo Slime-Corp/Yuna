@@ -22,7 +22,7 @@ read again.
   CTA-861-G (M1.3's prototype sent them so and the monitor showed HDR; Stage 5 checks the order).
 - Smithay `8fd9fe0` stops reading a CRTC's properties at the first of `ACTIVE` and
   `VRR_ENABLED` (`State::current_state`), so one of the two is not read back. Yuna builds no
-  Smithay DRM backend: its own, on drm-rs, comes at Stage 2b.
+  Smithay DRM backend: its own comes at Stage 2b.
 - Smithay's `DrmDevice`, dropped while active, commits back every property it read at opening,
   immutable ones and `DPMS` among them, which the kernel likely refuses: an exit may not give the
   previous state back.
@@ -568,7 +568,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - Yuna keeps no protocol trace of a client: wayland-rs has none, and a fork for it was not
   taken. `WAYLAND_DEBUG=client` is the client's own, in its log, for clients on libwayland or
   wayland-rs, set before the program starts. Kept: the client's own trace is enough; Stage 2a's parity
-  checks compare clients' traces.
+  checks compare clients' traces. Looked at again at [M2.25](plan/m2.25-waylands-wire.md), whose wire is Yuna's own.
 - `slow` paces a program on real time: a manual clock does not, so a slowed program makes a
   manual-clock run depend on the machine's timing. Kept (the owner's choice, 2026-12-13): no
   clock of Yuna's makes a program's own speed exact; `spawn slow`'s description says so.
@@ -1233,8 +1233,8 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - wayland-rs grows a client's outgoing buffer, up to its 1 MiB, before it flushes it, and never
   shrinks it, where libwayland flushes at 4 KiB and gives the room back: a healthy client keeps the
   largest burst of events one round sent it, rounded up to a power of two. Yuna's own bursts, a
-  `type`'s keys, flush as they go. Kept: wayland-rs's; the queue of Stage 2's core sends what a
-  round makes, and a buffer of its own is a fork's (ADR-0136).
+  `type`'s keys, flush as they go. Paid at Stage 2a, [M2.25](plan/m2.25-waylands-wire.md), whose
+  buffers are Yuna's own.
 - Every event Yuna sends stays under 4,096 bytes, which a client of wayland-rs cannot read past
   however large the server's buffer; one can pass it: a `wl_display.error` that wayland-rs writes
   for a `wl_registry.bind` of a long and malformed interface name, sent to that client alone as it
@@ -1500,4 +1500,5 @@ and Yuna drawing with it
   on 2026-12-28 ([#285](https://github.com/smol-rs/polling/pull/285)). Kept until a release has it, none
   at the field watch of that day: after `cargo update`,
   `cargo update -p polling --precise 3.11.0`; looked at again at each field watch
-  ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)).
+  ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)), until
+  [M2.24](plan/m2.24-the-event-loop.md) takes its place.
