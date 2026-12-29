@@ -81,8 +81,10 @@
 //!   a window (a window's capture, picture in picture) shows it in the same place wherever the
 //!   window lies, and its move changes nothing there. Nor is its place in the tree: the window
 //!   raised, lowered or put under another group changes nothing there either. The root's size
-//!   still bounds what it draws, as any group's box, and its own opacity and clip count; those
-//!   of the nodes above it do not, but their marks do. A root no output could draw, under an
+//!   still bounds what it draws, as any group's box, and its own clip counts. Its opacity does not,
+//!   nor a group's rounded corners: a captured window shows as its application drew it, neither
+//!   darker while it fades nor with black corners. Nothing of the nodes above it counts but their
+//!   marks. A root no output could draw, under an
 //!   inert node or an id past a bound, draws nothing in its view either. An output's root lies at
 //!   the origin, where it makes no difference.
 //! - **The lock** (ADR-0108). [`Batch::set_locked`] locks or unlocks the scene when its batch
@@ -93,8 +95,7 @@
 //!   Only Yuna's own nodes may be marked ([`Refusal::NotYuna`]). Every list says whether it was
 //!   latched locked ([`RenderList::locked`]). A lock or an unlock draws every view's next list
 //!   whole, so that no buffer mixes pixels drawn locked and unlocked; a root the lock hides is
-//!   never an entry, its filter's marks covering the children the lock shows, but it is named among
-//!   the list's groups if it fades or rounds them.
+//!   never an entry, its filter's marks covering the children the lock shows.
 //! - **The filter, after the lock** ([`Filter`]). A node marked a cursor or a drag icon
 //!   ([`Batch::set_cursor`]) is left out whole by a view whose filter leaves cursors out. A node
 //!   marked never captured ([`Batch::set_never_captured`]) is drawn by a view that blanks such

@@ -80,6 +80,51 @@ fn a_window_moved_changes_nothing_in_a_view_rooted_at_it() {
     give_back(&mut stage.scene, moved);
 }
 
+/// Its application drew neither its fade nor its rounded corners: a captured window would darken, and
+/// have black corners, since nothing lies behind it. What it holds keeps its own.
+#[test]
+fn a_view_rooted_at_a_window_leaves_out_its_fade_and_its_corners() {
+    for (opacity, radius) in [(0.5, 0.0), (1.0, 12.0), (0.5, 12.0), (0.0, 0.0)] {
+        let mut stage = Stage::new();
+        let (window, surface, _) =
+            window_and_popup(&mut stage, Rect::new(500.0, 300.0, 200.0, 100.0));
+        let child = stage.surface(window, Rect::new(0.0, 0.0, 50.0, 50.0), 3, (50, 50));
+        stage.batch.set_opacity(child, 0.25);
+        stage.batch.set_corner_radius(child, 4.0);
+        stage.batch.set_opacity(window, opacity);
+        stage.batch.set_corner_radius(window, radius);
+        stage.apply();
+        let view = rooted_at(&mut stage, window, 200, 100);
+        let output = stage.view(2_000, 2_000, 120);
+
+        let list = latch(&mut stage.scene, view, 1);
+        assert!(list.groups().is_empty(), "it is one picture as it is");
+        assert_eq!(list.entries().len(), 2);
+        let entry = entry_of(&list, surface).expect("its surface");
+        assert_eq!((entry.opacity, entry.corner_radius), (1.0, 0.0));
+        let entry = entry_of(&list, child).expect("what it holds");
+        assert_eq!((entry.opacity, entry.corner_radius), (0.25, 4.0));
+        give_back(&mut stage.scene, list);
+
+        let shown = latch(&mut stage.scene, output, 1);
+        assert_eq!(shown.groups().len(), usize::from(opacity > 0.0));
+        give_back(&mut stage.scene, shown);
+    }
+}
+
+#[test]
+fn a_window_that_fades_or_is_rounded_changes_nothing_in_a_view_rooted_at_it() {
+    let mut stage = Stage::new();
+    let (window, _, _) = window_and_popup(&mut stage, Rect::new(500.0, 300.0, 200.0, 100.0));
+    stage.apply();
+    let view = rooted_at(&mut stage, window, 200, 100);
+    latch_and_return(&mut stage.scene, view, 1);
+    stage.batch.set_opacity(window, 0.5);
+    stage.batch.set_corner_radius(window, 12.0);
+    stage.apply();
+    latch_unchanged(&mut stage.scene, view);
+}
+
 #[test]
 fn a_view_rooted_at_a_group_at_a_fraction_places_it_at_its_corner_at_any_scale() {
     for count in [120, 150, 180] {

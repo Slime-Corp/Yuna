@@ -882,7 +882,8 @@ impl<'a> Walk<'a> {
     ///
     /// `ROOT` is the view's root, seen in its own space: neither its own position nor its stamp
     /// counts, so that a view rooted at a window shows it in the same place wherever it lies, and
-    /// a raise or a move of it in the tree changes nothing there. The marks of its ancestors count,
+    /// a raise or a move of it in the tree changes nothing there. Nor does its opacity, nor a
+    /// group's rounded corners: they are how it shows among others. The marks of its ancestors count,
     /// since a mark covers what its node holds. While the scene is locked, a root not marked shown
     /// while locked is not drawn: only its children so marked are, if it is a group, each whole
     /// and as the filter leaves it; the rest of the view is black, the empty background.
@@ -963,7 +964,11 @@ impl<'a> Walk<'a> {
         if clip.is_empty() {
             return;
         }
-        let opacity = parent.opacity * node.opacity;
+        let opacity = if ROOT {
+            parent.opacity
+        } else {
+            parent.opacity * node.opacity
+        };
         if opacity <= 0.0 {
             return;
         }
@@ -995,7 +1000,7 @@ impl<'a> Walk<'a> {
                 return;
             }
             if let Kind::Group(group) = &node.kind {
-                self.visit_group::<FILTERED, THROUGH>(slot, group, place, &frame, |child| {
+                self.visit_children::<FILTERED, THROUGH>(group, &frame, |child| {
                     nodes
                         .at(child)
                         .is_some_and(|child| child.marks.any(Marks::SHOWN_LOCKED))
@@ -1008,6 +1013,9 @@ impl<'a> Walk<'a> {
             return;
         }
         match &node.kind {
+            Kind::Group(group) if ROOT => {
+                self.visit_children::<FILTERED, THROUGH>(group, &frame, |_| true);
+            }
             Kind::Group(group) => {
                 self.visit_group::<FILTERED, THROUGH>(slot, group, place, &frame, |_| true);
             }
@@ -1031,8 +1039,8 @@ impl<'a> Walk<'a> {
 
     /// Draws the window that `node`, a snapshot or a preview at `slot`, stands for: what its
     /// group holds, from the node's own `place` and `frame`, stretched from the group's size to
-    /// the node's. The group's own size, opacity and clip count, its place does not, as for a
-    /// view's root.
+    /// the node's. The group's own size, opacity, corners and clip count, its place does not: it
+    /// stands among others, as a view's root does not.
     ///
     /// Its marks cover it, and those above it: a filter that acts on one leaves out or blanks the
     /// whole node, in its own name. Nothing is drawn while the scene is locked: a window's content

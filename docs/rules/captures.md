@@ -1,0 +1,75 @@
+# Captures, and what they hide
+
+Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crates/yuna/src/capture_task.rs`,
+`crates/yuna/src/screencopy.rs`, `crates/yuna/src/wlr_screencopy.rs`, `crates/yuna/src/mcp/captures.rs`,
+`crates/yuna-scene/src/latch.rs`, `crates/yuna-scene/src/view.rs`
+
+## When and how
+
+- **A capture shows a frame that was drawn anyway**: the one its output is about to draw, or else the last. Nothing is drawn
+  for it, so that a recorder costs nothing at rest: its next copy waits for the next change.
+- **No frame waits for a capture.** The GPU copies the image after the frame and before the next one; a task waits for the copy
+  and writes it out. Refused: reading on the loop, as before, which cost an agent's program 6 % of its frames; a second
+  queue of the GPU, which not every GPU has, kept for the day a measure shows a frame lost.
+- **Clients that ask the same part of one output share its copy**, one a refresh at most, so that asking again and again costs
+  one copy a refresh.
+- **A capture that waits keeps its memory**, 33 MB for a 4K output, and those of an agent and of clients are bounded apart
+  (`MAX_CAPTURE_SESSIONS`). Refused: one buffer for all, which the slowest reader would hold.
+- **A refused copy gives its client's buffer back at once.** wlroots kept it for ever. Checked by
+  `a_frame_refused_gives_its_buffer_back`.
+- **A dmabuf that the GPU was told to write may be written though its copy then fails.** The failure is told; the client reads
+  the buffer after a `ready` alone.
+
+## What an agent gets
+
+- **A PNG at the output's logical size**, unless it asks the physical one or a smaller one: a pixel is then a unit of where it
+  clicks. Refused: raw pixels or an uncompressed PNG, past what a model's API takes.
+- **Its mapping, and an id that `pointer` takes.** Refused: the mapping alone, since a model that adds wrong clicks elsewhere
+  without a word.
+- **A window's capture is what is seen of it**, cut from its output, with whatever covers it: a click on a pixel reaches what
+  the picture shows there. Refused: the window drawn alone, whose covered part would take the click of another. A hidden
+  window is refused, with what shows it.
+
+## What a client gets
+
+- **Both protocols, for every client outside a sandbox, on its own seat's outputs.** `wlr-screencopy` stays while a tool of the
+  owner's speaks it alone. Refused: agents' seats alone, where other projects' tests, which run `yuna --headless`, would
+  lose them.
+
+## What the scene hides from a capture
+
+- **A window never captured is one black rectangle**, at full opacity and with square corners, in every capture and in any
+  view rooted at it or above it; nothing below it is drawn, so that a change in it damages nothing there. Refused: showing
+  what is behind it, which tells its place and size only through what it hid, and leaves the user no sign that something was hidden.
+- **In a view of its own, a window is at opacity 1 with square corners**, as its application drew it; what it holds keeps
+  its own. Else a shared window would darken while it fades, and have black corners. An output's capture shows what the output
+  shows. Checked by `a_view_rooted_at_a_window_leaves_out_its_fade_and_its_corners`.
+- **The lock comes before every filter.** A capture of a locked session shows the lock, or black. Checked by the tests of
+  `crates/yuna-scene/tests/scenes/lock.rs`.
+- **The marks are on nodes, set by the core alone**: never captured, a cursor or a drag's icon, shown while locked. Refused: a
+  second root for the lock in each view, which would carry what is the scene's state.
+- **The core puts the lock's group and the cursors' directly under an output's root**, no other client's node in the lock's, and
+  no drag's icon in the cursors' while the session is locked: all that lies there shows over a lock.
+- **Only a view whose image stays on Yuna's own outputs may show a window never captured**: an output, or a picture in
+  picture. A preview or a snapshot keeps its window's mark.
+
+## Not built yet
+
+- **Windows never captured, for the user**: Stage 2c, in every capture that Yuna serves, the portals included. A program that
+  reads the display through the kernel sees them, and the setting's documentation will say so
+  ([ADR-0216](../adr/0216-a-window-never-captured-is-hidden-from-what-asks-yuna.md)).
+- **A Wayland client's capture of one window**: Stage 2b, with `ext-foreign-toplevel-list-v1`. Whether it shows the window's
+  popups is put to the owner then, and such a view gets its rate and its priority: until then a capture copies its output's
+  image, and has no view.
+- **A capture lowers its own rate rather than cost a game a frame, and says so**: Stage 4, with a game's frames measured beside
+  one.
+- **Consent, asked before a client captures**: with the desktop, through the share picker.
+- **The cursor in a capture**, for a client that asks it. From Stage 2b, a cursor on its own plane is not in the output's
+  image: such a capture is then drawn, not copied.
+- **HDR captures**: Stage 5.
+
+This page was written with M2.10, from ADRs
+[0121](../adr/0121-captures-what-is-seen-at-the-logical-size.md),
+[0199](../adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md),
+[0216](../adr/0216-a-window-never-captured-is-hidden-from-what-asks-yuna.md) and
+[0218](../adr/0218-a-captured-window-shows-neither-its-fade-nor-its-rounded-corners.md).

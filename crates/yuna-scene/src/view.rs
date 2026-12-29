@@ -47,9 +47,9 @@ impl Filter {
 pub struct ViewConfig {
     /// The node the view draws, with everything below it, in the root's own space: the root's
     /// own position is not counted, nor its place in the tree, so that a view rooted at a window
-    /// shows it at the same place wherever the window moves, raised or not. The root's size,
-    /// opacity and clip count, as for any node; the nodes above it count only by their marks,
-    /// which cover what they hold.
+    /// shows it at the same place wherever the window moves, raised or not. The root's size
+    /// and clip count, as for any node, its opacity and a group's rounded corners do not; the nodes
+    /// above it count only by their marks, which cover what they hold.
     pub root: NodeId,
     /// The logical point, in the root's own space, at the top-left corner of the view's image,
     /// before its transform.

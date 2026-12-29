@@ -892,7 +892,8 @@ Yuna's code were not traced, but where one is named.
   - Paid at M2.15 (the other protocols).
 - **Captures** (`ExtImageCopyCaptureTest`). A frame asked without a buffer raises no error; one of the
   wrong size, and a second one after damage, are never answered in the tests' time; a cursor's
-  session tells no place and no image. Paid at M2.10 (captures and the GPU's loss).
+  session tells no place and no image. Paid at M2.15 (the other protocols), which takes the
+  captures' protocols off Smithay.
 - **wlr-virtual-pointer.** Its events reach the client without the virtual pointer's `frame`
   (`VirtualPointerV1Test.if_frame_is_not_sent_client_sees_no_events`). Paid at M2.12e (the
   seat wired).
@@ -1298,8 +1299,9 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - The scene draws the old place of a node that went, or left the view, even where opaque entries
   hide it: a hidden popup that closes redraws its box once. Kept: too much is drawn, never too
   little, and to know better the latch would compare the order of what was in front, then and now.
-- A scene has 16 views and Yuna 16 outputs at most: with that many, none is left for a capture.
-  Paid at M2.10, which gives captures views.
+- A scene has 16 views and Yuna 16 outputs at most: with that many, none is left for a capture of one
+  window. Captures copy their output's image, and take no view, until clients capture windows, at
+  Stage 2b ([the rules](rules/captures.md#not-built-yet)): paid there.
 - Reordering what an output shows sends the fewest moves, but the scene applies each by walking
   its siblings: a client that shuffles thousands of subsurfaces at each commit costs the square of
   their number. ADR-0164 bounds them at 4,096. Paid, if a measure shows a cost, at M2.15 (budgets
@@ -1321,8 +1323,8 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   tested on the tree it builds.
 - A view holds no rate or priority yet, which
   [ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md) gives it: nothing
-  reads them before M2.10, which latches captures at their consumer's rate and skips them when the
-  renderer is behind. Paid at M2.10.
+  reads them while captures copy their output's image. Paid at Stage 2b, with the captures of one
+  window, the first latched at their consumer's rate and skipped when the renderer is behind.
 - A fill's opaque region is trusted even when the fill's colour is translucent: the core gives a
   fill an opaque region only when it is opaque. Kept: the scene trusts every opaque region it is
   given, a surface's as its client sent it.
@@ -1437,10 +1439,6 @@ and Yuna drawing with it
   And the latch of 1,500 rounded windows takes twice the instructions of 1,500 square ones
   ([measurements](measurements.md)), which would pass its 417 µs with a moving camera. None is timed.
   Paid at Stage 6 (effects and polish), the first to round windows.
-- A view of one window, a capture's to come, would show the window's own fade and black corners: the
-  scene still counts its root's opacity and radius, which
-  [ADR-0218](adr/0218-a-captured-window-shows-neither-its-fade-nor-its-rounded-corners.md) leaves
-  out. Paid at M2.10 (captures and the GPU's loss).
 - A window drawn below a quarter of its size averages the middle 4 texels of each pixel's footprint
   on an axis and skips the others: thin lines may vanish. Paid at Stage 6 (effects and polish), whose
   overview is the first to draw windows that small.
