@@ -886,12 +886,93 @@ fn only_the_same_region_asked_again_waits() {
             story.serve_wlr(&mut wlr);
             let ready = frames.map(|frame| wlr.events(frame).ready());
             assert_eq!(ready, [true, at_once], "dmabuf: {dmabuf}, {parts:?}");
+            for frame in frames
+                .into_iter()
+                .filter(|&frame| wlr.events(frame).ready())
+            {
+                assert_eq!(wlr.events(frame).damage, [(0, 0, 320, 360)]);
+            }
             story.paint(BLUE);
             story.serve_wlr(&mut wlr);
             assert!(wlr.events(frames[1]).ready());
             story.assert_over();
         }
     }
+}
+
+/// Finishing the right half inline must not wake the duplicate of the left half
+/// while the first copy of the left half is still waiting for submission.
+#[test]
+fn a_duplicate_region_arms_no_second_refresh() {
+    let mut story = Story::new(ClockMode::Manual);
+    let mut wlr = story.wlr();
+    let name = story.name();
+    let [right, left, again] = [320, 0, 0].map(|x| {
+        let frame = wlr.frame(&name, Some((x, 0, 320, 360)));
+        wlr.copy(frame, Format::Xrgb8888, (320, 360), true);
+        frame
+    });
+    let compositor = &mut story.compositor;
+    wlr.roundtrip(compositor);
+    let at = compositor.next_deadline().expect("one refresh");
+    compositor
+        .advance(at.saturating_sub(compositor.now()))
+        .expect("the refresh");
+    wlr.roundtrip(compositor);
+    assert!(wlr.events(right).ready() && wlr.events(left).ready());
+    assert!(!wlr.events(again).ready());
+    assert_rests(compositor);
+    story.paint(BLUE);
+    story.serve_wlr(&mut wlr);
+    assert!(wlr.events(again).ready());
+    story.assert_over();
+}
+
+/// One copy has already gone to the GPU before the next region is ready. Neither
+/// consumes the other's first damage, even when the first is still being copied.
+#[test]
+fn a_region_has_its_own_history_across_submissions() {
+    for hold in [true, false] {
+        let mut story = Story::new(ClockMode::Manual);
+        let name = story.name();
+        let mut wlr = story.wlr();
+        story.compositor.hold_captures(hold);
+        let frames = [0, 320].map(|x| {
+            let frame = wlr.frame(&name, Some((x, 0, 320, 360)));
+            wlr.copy(frame, Format::Xrgb8888, (320, 360), true);
+            story.serve_wlr(&mut wlr);
+            frame
+        });
+        story.compositor.hold_captures(false);
+        story.serve_wlr(&mut wlr);
+        for frame in frames {
+            assert!(wlr.events(frame).ready());
+            assert_eq!(wlr.events(frame).damage, [(0, 0, 320, 360)]);
+        }
+        story.assert_over();
+    }
+}
+
+/// A successful copy of the right half cannot consume a failed copy of the left.
+#[test]
+fn a_failed_region_can_be_retried_beside_another_region() {
+    let mut story = Story::new(ClockMode::Manual);
+    let mut wlr = story.wlr();
+    let name = story.name();
+    let left = (0, 0, 320, 360);
+    let Some(([first, next], files)) = ask_together(&mut story, &mut wlr, [left; 2], true) else {
+        return;
+    };
+    fcntl_add_seals(&files[0], SealFlags::FUTURE_WRITE).expect("the memfd takes a seal");
+    let right = wlr.frame(&name, Some((320, 0, 320, 360)));
+    wlr.copy(right, Format::Xrgb8888, (320, 360), true);
+    story.serve_wlr(&mut wlr);
+    assert!(wlr.events(first).failed);
+    for frame in [right, next] {
+        assert!(wlr.events(frame).ready());
+        assert_eq!(wlr.events(frame).damage, [(0, 0, 320, 360)]);
+    }
+    story.assert_over();
 }
 
 /// The first of two frames of one region cannot be copied: the second has the picture at once,

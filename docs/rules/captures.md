@@ -43,7 +43,8 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
   lose them.
 - **A failed or abandoned copy consumes no damage**: the next request has the same picture, even at rest. Checked by
   `only_a_delivered_picture_makes_the_next_copy_wait` and `a_frame_refused_leaves_its_picture_to_the_next`.
-- **Several regions asked in one round never wait for one another.** Checked by `only_the_same_region_asked_again_waits`.
+- **Each region has its own damage history.** Checked by `only_the_same_region_asked_again_waits` and
+  `a_region_has_its_own_history_across_submissions`.
 
 ## What the scene hides from a capture
 

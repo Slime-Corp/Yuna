@@ -10,7 +10,7 @@
 //! into one; Yuna draws no cursor, so `overlay_cursor` is ignored. `copy` takes the output's newest
 //! frame, at its next refresh, armed if needed, as an `ext-image-copy-capture-v1` session's first
 //! frame does. `copy_with_damage` takes a frame the manager object has not copied yet: at once if
-//! the output drew since that manager's last copy of it, or for its first; otherwise at the next
+//! the output drew since that manager's last copy of this region, or for its first; otherwise at the next
 //! refresh that draws something, so that a client waiting costs nothing at rest. Whatever the
 //! region, any change of the output answers: uwui's tools ask one pixel to know that a frame came.
 //! The damage told is what changed in what the frame shows since that manager's last copy, which may
@@ -76,18 +76,32 @@ pub(crate) fn manager_global(display: &DisplayHandle) {
 #[derive(Debug)]
 pub(crate) struct Manager;
 
-/// Each manager's last copy of each output.
+/// Each manager's last successful copy of each region, up to [`MAX_LAST_COPIES`].
 #[derive(Debug, Default)]
-pub(crate) struct WlrCopies(Vec<(Weak<Manager>, OutputId, LastCopy)>);
+pub(crate) struct WlrCopies(Vec<RegionCopy>);
+
+#[derive(Debug)]
+struct RegionCopy {
+    manager: Weak<Manager>,
+    output: OutputId,
+    part: PixelRect,
+    copied: LastCopy,
+}
+
+impl RegionCopy {
+    fn matches(&self, frame: &WlrFrame) -> bool {
+        self.output == frame.output
+            && self.part == frame.part
+            && self.manager.as_ptr() == Arc::as_ptr(&frame.manager)
+    }
+}
 
 impl WlrCopies {
-    /// The last copy that `manager` made of `output`.
-    pub(crate) fn last(&self, manager: &Arc<Manager>, output: OutputId) -> Option<&LastCopy> {
-        let manager = Arc::downgrade(manager);
-        let mut copies = self.0.iter();
-        let (_, _, last) =
-            copies.find(|(kept, copied, _)| *copied == output && kept.ptr_eq(&manager))?;
-        Some(last)
+    pub(crate) fn last(&self, frame: &WlrFrame) -> Option<&LastCopy> {
+        self.0
+            .iter()
+            .find(|copy| copy.matches(frame))
+            .map(|copy| &copy.copied)
     }
 
     /// Tells the client that `frame`, whose buffer holds its pixels, is ready, presented at
@@ -99,14 +113,17 @@ impl WlrCopies {
         copied: LastCopy,
         presented_at: Duration,
     ) {
-        let manager = Arc::downgrade(&frame.manager);
-        self.0.retain(|(kept, output, _)| {
-            kept.strong_count() > 0 && !(*output == frame.output && kept.ptr_eq(&manager))
-        });
+        self.0
+            .retain(|copy| copy.manager.strong_count() > 0 && !copy.matches(&frame));
         if self.0.len() >= MAX_LAST_COPIES {
             self.0.remove(0);
         }
-        self.0.push((manager, frame.output, copied));
+        self.0.push(RegionCopy {
+            manager: Arc::downgrade(&frame.manager),
+            output: frame.output,
+            part: frame.part,
+            copied,
+        });
         frame.frame.flags(zwlr_screencopy_frame_v1::Flags::empty());
         if frame.with_damage {
             for rect in damage {
@@ -156,8 +173,10 @@ impl WlrFrame {
         self.part
     }
 
-    pub(crate) fn manager(&self) -> &Arc<Manager> {
-        &self.manager
+    pub(crate) fn same_region(&self, other: &Self) -> bool {
+        self.output == other.output
+            && self.part == other.part
+            && Arc::ptr_eq(&self.manager, &other.manager)
     }
 
     pub(crate) fn with_damage(&self) -> bool {
@@ -167,9 +186,9 @@ impl WlrFrame {
     /// What this manager has received or is about to receive. A failed or abandoned copy
     /// stops counting as soon as it leaves the copies in progress.
     pub(crate) fn last_picture(&self, state: &State) -> Option<u64> {
-        let last = state.wlr_copies.last(&self.manager, self.output);
+        let last = state.wlr_copies.last(self);
         last.map(|copy| copy.drawn_frames)
-            .max(state.captures_out.copied_for(&self.manager, self.output))
+            .max(state.captures_out.copied_for(self))
     }
 
     /// Whether it is the frame `frame`.

@@ -35,7 +35,7 @@ use crate::recovery::CAPTURE_AGAIN;
 use crate::render::vulkan::frame_bound;
 use crate::screencopy::ClientFrame;
 use crate::state::State;
-use crate::wlr_screencopy::{Manager, WlrBuffer, WlrFrame};
+use crate::wlr_screencopy::{WlrBuffer, WlrFrame};
 
 /// The most copies made at once for agents' captures, those cancelled included.
 const MAX_AGENT_COPIES: usize = 4;
@@ -121,15 +121,14 @@ impl CapturesOut {
             .map(|copy| &copy.client)
     }
 
-    /// How many frames `output` had drawn at the newest copy of it being made for `manager`.
-    pub(crate) fn copied_for(&self, manager: &Arc<Manager>, output: OutputId) -> Option<u64> {
-        let of_output = self.out.iter().filter(|out| out.output == output);
-        let copies = of_output.flat_map(|out| match &out.to {
+    /// The newest picture of this manager's region still being copied.
+    pub(crate) fn copied_for(&self, request: &WlrFrame) -> Option<u64> {
+        let copies = self.out.iter().flat_map(|out| match &out.to {
             CopiedTo::Clients(copies) => copies.as_slice(),
             CopiedTo::Agent(_) => &[],
         });
         let its = copies.filter(|copy| {
-            matches!(&copy.waiting, Some(ClientEnd::Wlr(frame)) if Arc::ptr_eq(frame.manager(), manager))
+            matches!(&copy.waiting, Some(ClientEnd::Wlr(frame)) if frame.same_region(request))
         });
         its.map(|copy| copy.copied.drawn_frames).max()
     }
@@ -493,17 +492,22 @@ impl State {
             self.copy_given(index, given, copy.part, to, presented);
         }
         self.captures_out.shared = shared;
-        if deferred {
+        if !deferred.is_empty() {
+            // Inline completions can reconsider pending requests in the middle of
+            // this batch. Only let them see duplicates once every copy was submitted.
+            self.pending_captures.extend(deferred);
             self.reconsider_wlr_captures();
         }
     }
 
-    /// Queues again, for a frame that changes something, those of `captures` that ask what changed of a
-    /// picture their manager has, the output's frame number `drawn`, or is about to have: that of the
-    /// same part, asked before it in this round. Decided before any copy of the round is made, which
-    /// would count for the manager's other regions. Whether there were any.
-    fn defer_same_pictures(&mut self, drawn: u64, captures: &mut Vec<PendingCapture>) -> bool {
-        let before = captures.len();
+    /// Set aside requests for a picture this manager already has or is about to
+    /// receive, including an earlier request in this batch for the same region.
+    fn defer_same_pictures(
+        &self,
+        drawn: u64,
+        captures: &mut Vec<PendingCapture>,
+    ) -> Vec<PendingCapture> {
+        let mut deferred = Vec::new();
         let mut at = 0;
         while at < captures.len() {
             let has_it = match &captures[at].destination {
@@ -511,8 +515,7 @@ impl State {
                     request.last_picture(self) == Some(drawn)
                         || captures[..at].iter().any(|earlier| {
                             matches!(&earlier.destination, Destination::Wlr(other, _)
-                                if other.part() == request.part()
-                                    && Arc::ptr_eq(other.manager(), request.manager()))
+                                if other.same_region(request))
                         })
                 }
                 _ => false,
@@ -521,12 +524,12 @@ impl State {
                 let mut capture = captures.remove(at);
                 capture.frame = None;
                 capture.new_content = true;
-                self.pending_captures.push(capture);
+                deferred.push(capture);
             } else {
                 at += 1;
             }
         }
-        captures.len() < before
+        deferred
     }
 
     /// Has the GPU copy, for `frame`, output `index`'s last frame into its client's `dmabuf`, imported
@@ -620,7 +623,7 @@ impl State {
         let size = (output.mode.width(), output.mode.height());
         let last = match &end {
             ClientEnd::Ext(frame) => self.screencopy.last_copy(frame),
-            ClientEnd::Wlr(frame) => self.wlr_copies.last(frame.manager(), output.id),
+            ClientEnd::Wlr(frame) => self.wlr_copies.last(frame),
         };
         ClientCopy {
             client: end.client().clone(),
