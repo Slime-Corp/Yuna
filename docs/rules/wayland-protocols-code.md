@@ -20,8 +20,8 @@ interface that the client names.
   object are compared with the C code that it writes, the enumerations over the numbers that matter, and random sessions of
   every request and every event with libwayland. C does not say which event ends its object: the test names the only one.
 - **A number that has a meaning stays a number in the request**, and `from_wire` gives its meaning for the object's version, or
-  the number itself. The protocol names an error of its own for each wrong one: the module answers, as those of the
-  [compositor's modules](../plan/m2.21-layer-shell-and-the-shape-of-a-module.md) do.
+  the number itself. The protocol names an error of its own for each wrong one: the [protocol's
+  module](protocol-modules.md) answers.
 - **A text is bytes**: the protocol asks for UTF-8, libwayland checks nothing, and so neither does the wire.
 - **A type costs a few instructions, and is taken**: some 50 more a request than a row of arguments that the compositor would
   tell apart itself. In exchange, an argument that is missing or of another kind does not compile. An object
