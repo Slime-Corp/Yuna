@@ -48,7 +48,7 @@ fn name(listening: &Listening) -> &str {
 }
 
 #[test]
-fn a_client_comes_and_the_files_go_with_the_socket() {
+fn a_client_comes_and_the_socket_goes_with_its_program() {
     let folder = Folder::new();
     let listening = Listening::first_free(&folder.0, 1..33).expect("a free name");
     assert_eq!(name(&listening), "wayland-1");
@@ -58,7 +58,11 @@ fn a_client_comes_and_the_files_go_with_the_socket() {
     assert!(listening.accept().expect("no error").is_some());
     assert!(listening.accept().expect("no error").is_none());
     drop(listening);
-    assert!(folder.files().is_empty());
+    assert_eq!(
+        folder.files(),
+        ["wayland-1.lock"],
+        "a lock that nobody holds"
+    );
 }
 
 #[test]
@@ -102,8 +106,41 @@ fn what_is_no_socket_is_left_there() {
         matches!(&refused, Err(NotListening::Failed(error)) if error.kind() == ErrorKind::AlreadyExists),
         "{refused:?}"
     );
-    assert_eq!(folder.files(), ["wayland-1"], "and no lock is left");
+    let next = Listening::first_free(&folder.0, 1..3).expect("the next name");
+    assert_eq!(name(&next), "wayland-2");
+    let none_left = Listening::first_free(&folder.0, 1..3);
+    assert!(
+        matches!(&none_left, Err(NotListening::Failed(error)) if error.kind() == ErrorKind::AlreadyExists),
+        "what refused a name is told: {none_left:?}"
+    );
     assert_eq!(std::fs::read_to_string(&path).expect("read"), "precious");
+}
+
+/// libwayland opens the lock's file, then locks it, and looks no more: here, a Yuna ends between the two.
+#[test]
+fn the_name_of_a_program_that_looks_once_is_never_taken() {
+    let folder = Folder::new();
+    let path = folder.0.join("wayland-1");
+    let ours = Listening::at(&path).expect("a free name");
+    let opened = std::fs::File::open(folder.0.join("wayland-1.lock")).expect("the lock");
+    drop(ours);
+    opened.try_lock().expect("free");
+    let _theirs = UnixListener::bind(&path).expect("bound");
+    let refused = Listening::at(&path);
+    assert!(matches!(refused, Err(NotListening::Taken)), "{refused:?}");
+    assert!(UnixStream::connect(&path).is_ok(), "it still listens");
+}
+
+/// The lock's file was taken away by someone: another program has the name.
+#[test]
+fn an_end_leaves_the_socket_of_another() {
+    let folder = Folder::new();
+    let path = folder.0.join("wayland-1");
+    let first = Listening::at(&path).expect("a free name");
+    std::fs::remove_file(folder.0.join("wayland-1.lock")).expect("removed");
+    let second = Listening::at(&path).expect("a name without a lock");
+    drop(first);
+    assert!(UnixStream::connect(second.path()).is_ok());
 }
 
 #[test]
@@ -142,5 +179,6 @@ fn many_at_once_never_share_a_name() {
             });
         }
     });
-    assert!(folder.files().is_empty());
+    let left = folder.files();
+    assert!(left.iter().all(|file| file.ends_with(".lock")), "{left:?}");
 }

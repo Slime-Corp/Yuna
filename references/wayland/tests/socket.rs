@@ -17,11 +17,16 @@ impl Folder {
         Self(folder)
     }
 
-    fn is_empty(&self) -> bool {
-        std::fs::read_dir(&self.0)
-            .expect("the folder")
-            .next()
-            .is_none()
+    /// Whether nobody left a socket.
+    fn is_silent(&self) -> bool {
+        let mut entries = std::fs::read_dir(&self.0).expect("the folder");
+        entries.all(|entry| {
+            entry
+                .expect("an entry")
+                .path()
+                .extension()
+                .is_some_and(|it| it == "lock")
+        })
     }
 }
 
@@ -57,7 +62,7 @@ fn a_name_is_held_by_one_of_the_two() {
     drop(again);
     assert!(other.listen(&first), "Yuna gave it back");
     drop((ours, other));
-    assert!(folder.is_empty());
+    assert!(folder.is_silent());
 }
 
 /// Each takes again what a program of the other's left as it died: the two files, with nobody behind.
