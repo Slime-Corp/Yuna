@@ -144,7 +144,7 @@ pub enum Error {
     Keyboard(String),
     /// The Wayland socket could not be created, most often because `XDG_RUNTIME_DIR` is unset.
     Socket(String),
-    /// The IPC socket could not be created beside the Wayland socket (`yuna-socket/src/server.rs`).
+    /// The IPC socket could not be created beside the Wayland socket (`yuna-socket/src/socket.rs`).
     IpcSocket(String),
     /// The event loop or the display failed.
     EventLoop(String),

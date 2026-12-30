@@ -1196,8 +1196,8 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   ([`yuna-mcp/src/tools/bounds.rs`](../crates/yuna-mcp/src/tools/bounds.rs)). While `MAX_QUEUED_OUTPUT` of
   replies wait, no further request is read, and a waiting call's answer is held, as its line,
   until the client reads. `windows` gives pages of
-  `mcp::MAX_WINDOWS_PER_PAGE` (128) windows when asked, by window id; the socket's pages hold
-  `ipc::MAX_WINDOWS_PER_PAGE` (1,024). What an agent may ask is bounded
+  `yuna_mcp::MAX_WINDOWS_PER_PAGE` (128) windows when asked, by window id; the socket's pages hold
+  `yuna_socket::MAX_WINDOWS_PER_PAGE` (1,024). What an agent may ask is bounded
   ([ADR-0131](adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md),
   [ADR-0183](adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)).
 - **Stopping.** When its input closes, or at SIGTERM or SIGINT, a seat's Yuna ends every process under it

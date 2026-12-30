@@ -1418,7 +1418,7 @@ to 49): counts alone, which the load moves not. The parity script's CI tier, in
   `BTreeMap` leaves of 632 bytes and their keys (DHAT's sites: `shapes::event_fields`, serde_json's
   `to_value`, `EventLog::record`). Its allocations a frame, 64.68 blocks against 63.08: worse too.
 - **`--head-path . --before HEAD`**, every scenario, the log keeping each event as the compositor
-  gave it, its JSON written when first read (`ipc/log.rs`): every figure no worse against the
+  gave it, its JSON written when first read (`yuna-socket/src/log.rs`): every figure no worse against the
   pinned baseline but `motion`'s heap growth, 5.16 bytes against 1.57; its allocations a frame
   63.09 blocks against 65.06. The events now keep 24 bytes over those 96 frames, the workspaces'
   names, as the baseline's do. The 352 bytes left are one rehash of Mesa's set of GL sync objects
@@ -2339,7 +2339,7 @@ started together, the last of ten quiet Yunas replied at 96 ms, against 70 ms fo
 
 ## M1.11 — The events' look (2026-11-18)
 
-What `yuna mcp`'s look for events costs a round (`mcp/events.rs`), measured by
+What `yuna mcp`'s look for events costs a round (`yuna-mcp/src/events.rs`), measured by
 `crates/yuna/examples/events_look.rs` in a release build of branch `m1.11-events` after
 `6e271a3`, its correction round uncommitted. One agent seat, one output of 1920 × 1080 at 60 Hz
 and scale 1, on a manual clock; the windows from clients of the example's own, 1,000 a client at
@@ -2810,7 +2810,7 @@ the agents' exclusive lock; the table gives the first. Command:
 nix develop -c cargo test -p yuna --lib --locked x11_element_drawing_time -- --ignored --nocapture --test-threads=1
 ```
 
-The test `x11_element_drawing_time_at_4k` (`crates/yuna/src/render/x11_surface.rs`) draws a
+The test `x11_element_drawing_time_at_4k` (`crates/yuna-core/src/drawing/render/x11_surface.rs`) draws a
 3840 × 2160 output whole, 200 times after 10 to warm up, with one X11 window of noise, XWayland's
 scale 1.5. A frame's time is `render::draw`'s: from the start of the drawing to the end of its
 wait for the renderer, the background cleared included. Two cases on an output at 1: a window as
