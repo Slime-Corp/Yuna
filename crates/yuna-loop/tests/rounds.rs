@@ -78,7 +78,7 @@ fn a_descriptor_ready_runs_its_callback_in_each_round_until_it_is_read() {
     handle
         .watch("pipe", read, Ready::ToRead, |file, log: &mut Log| {
             let mut byte = [0];
-            let read = rustix::io::read(&*file, &mut byte).expect("a byte");
+            let read = rustix::io::read(file, &mut byte).expect("a byte");
             log.ran(format!("{read}:{}", byte[0]));
             After::Continue
         })
@@ -113,18 +113,102 @@ fn a_descriptor_watched_for_its_hang_up_alone_says_nothing_else() {
 }
 
 #[test]
+fn a_descriptor_watched_to_write_runs_once_it_has_room() {
+    let (mut event_loop, handle, mut log) = event_loop();
+    let (read, write) = pipe();
+    while rustix::io::write(&write, &[0; 4096]).is_ok() {}
+    handle
+        .watch("full", write, Ready::ToWrite, |_, log: &mut Log| {
+            log.ran("room");
+            After::Remove
+        })
+        .expect("watched");
+    event_loop.round(&mut log, NOW, None).expect("a round");
+    assert!(log.ran.is_empty());
+    while rustix::io::read(&read, &mut [0; 4096]).is_ok() {}
+    event_loop.round(&mut log, NOW, None).expect("a round");
+    assert_eq!(log.ran, ["room"]);
+}
+
+/// The kernel watches what a descriptor is open on, not its number: a copy of it keeps that there.
+#[test]
+fn a_source_removed_wakes_nobody_though_a_copy_of_its_descriptor_is_ready() {
+    let (mut event_loop, handle, mut log) = event_loop();
+    let (read, write) = pipe();
+    let _copy = read.try_clone().expect("a copy");
+    let key = handle
+        .watch("copied", read, Ready::ToRead, |_, log: &mut Log| {
+            log.ran("copied");
+            After::Continue
+        })
+        .expect("watched");
+    rustix::io::write(&write, b"x").expect("written");
+    handle.remove(key);
+    let before = Instant::now();
+    event_loop
+        .round(&mut log, Some(30 * MS), None)
+        .expect("a round");
+    assert!(before.elapsed() >= 30 * MS);
+    assert!(log.ran.is_empty());
+}
+
+/// A source whose descriptor changes under the loop, against what [`LoopHandle::watch`] asks: the kernel then refuses to
+/// watch it no more.
+#[test]
+fn a_round_tells_the_kernels_error_once_every_source_ran() {
+    use std::os::fd::{AsFd, BorrowedFd};
+    struct Changing {
+        ends: [OwnedFd; 2],
+        second: Rc<Cell<bool>>,
+    }
+    impl AsFd for Changing {
+        fn as_fd(&self) -> BorrowedFd<'_> {
+            self.ends[usize::from(self.second.get())].as_fd()
+        }
+    }
+    let (mut event_loop, handle, mut log) = event_loop();
+    let (read, held) = pipe();
+    drop(held);
+    let second = Rc::new(Cell::new(false));
+    let file = Changing {
+        ends: [read, pipe().0],
+        second: second.clone(),
+    };
+    handle
+        .watch("changing", file, Ready::ToRead, move |_, _| {
+            second.set(true);
+            After::Disable
+        })
+        .expect("watched");
+    always_ready(&handle, "other");
+    handle
+        .timer("timer", Duration::ZERO, |log: &mut Log| {
+            log.ran("timer");
+            Rearm::Never
+        })
+        .expect("armed");
+    let failed = event_loop.round(&mut log, NOW, None).expect_err("refused");
+    assert_eq!(failed.kind(), io::ErrorKind::NotFound);
+    assert_eq!(log.ran, ["other", "timer"]);
+}
+
+#[test]
 fn a_regular_file_is_refused_as_not_pollable_and_leaves_nothing() {
     let (_event_loop, handle, _log) = event_loop();
     let file = File::open("/proc/self/exe").expect("this test's own program");
+    let held = Rc::new(());
+    let weak = Rc::downgrade(&held);
     let refused = handle
-        .watch("file", file, Ready::ToRead, |_, _| After::Continue)
+        .watch("file", file, Ready::ToRead, move |_, _| {
+            let _held = &held;
+            After::Continue
+        })
         .expect_err("a regular file");
     assert_eq!(
         refused.raw_os_error(),
         Some(rustix::io::Errno::PERM.raw_os_error())
     );
-    // Its place is free again.
-    always_ready(&handle, "next");
+    assert!(weak.upgrade().is_none(), "what it holds was dropped");
 }
 
 #[test]
@@ -274,6 +358,39 @@ fn a_loop_dropped_drops_its_sources_even_those_that_hold_a_handle_of_it() {
     drop(event_loop);
     assert_eq!(Rc::strong_count(&held), 1);
     handle.remove(key);
+}
+
+/// A handle may outlive its loop, and what a loop drops may reach for it: nothing would ever run what they insert, nor
+/// drop it.
+#[test]
+fn a_loop_gone_takes_no_source() {
+    struct InsertsWhenDropped(LoopHandle<Log>, Rc<Cell<Option<bool>>>);
+    impl Drop for InsertsWhenDropped {
+        fn drop(&mut self) {
+            let inserted = self.0.timer("late", Duration::ZERO, |_| Rearm::Never);
+            self.1.set(Some(inserted.is_ok()));
+        }
+    }
+    let (event_loop, handle, _) = event_loop();
+    let taken = Rc::new(Cell::new(None));
+    let held = InsertsWhenDropped(handle.clone(), taken.clone());
+    let old = handle
+        .timer("timer", Duration::ZERO, move |_| {
+            let _held = &held;
+            Rearm::Never
+        })
+        .expect("armed");
+    drop(event_loop);
+    assert_eq!(taken.get(), Some(false));
+    let held = Rc::new(());
+    let weak = Rc::downgrade(&held);
+    let refused = handle.timer("later", Duration::ZERO, move |_| {
+        let _held = &held;
+        Rearm::Never
+    });
+    assert!(refused.is_err());
+    assert!(weak.upgrade().is_none(), "what it holds was dropped");
+    assert!(handle.enable(old).is_err());
 }
 
 #[test]
@@ -520,6 +637,75 @@ fn a_channels_messages_wait_while_it_is_disabled() {
     assert!(sender.send(2).is_err());
 }
 
+/// What a callback changes holds at once, for its own source too, whatever waits in its channel.
+#[test]
+fn a_channel_that_disables_or_removes_itself_gives_no_other_message() {
+    let (mut event_loop, handle, mut log) = event_loop();
+    let (sender, messages) = channel(3).expect("a channel");
+    let own = handle.clone();
+    let key = handle
+        .on_message("channel", messages, move |received, log: &mut Log| {
+            let key = log.key.expect("its key");
+            match received {
+                Received::Message(1) => own.disable(key).expect("there"),
+                Received::Message(2) => own.remove(key),
+                _ => {}
+            }
+            log.ran(format!("{received:?}"));
+        })
+        .expect("inserted");
+    log.key = Some(key);
+    for number in 1..=3 {
+        sender.try_send(number).expect("a place");
+    }
+    event_loop.round(&mut log, NOW, None).expect("a round");
+    event_loop.round(&mut log, NOW, None).expect("a round");
+    assert_eq!(log.take_ran(), ["Message(1)"]);
+    handle.enable(key).expect("there");
+    event_loop.round(&mut log, NOW, None).expect("a round");
+    event_loop.round(&mut log, NOW, None).expect("a round");
+    assert_eq!(log.take_ran(), ["Message(2)"]);
+    assert!(sender.send(4).is_err(), "the source left");
+}
+
+/// Were a sender to wake the loop before its message is in the channel, or before it has left it, the loop could find
+/// nothing and sleep on. The loop turns without a pause here, to fall between the two.
+#[test]
+fn what_a_sender_did_is_there_once_it_woke_the_loop() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const TIMES: usize = 3000;
+    let (mut event_loop, handle, mut log) = event_loop();
+    let (work, given) = std::sync::mpsc::sync_channel::<(yuna_loop::Sender<u32>, _)>(1);
+    let thread = std::thread::spawn(move || {
+        for (sender, done) in given {
+            let done: std::sync::Arc<AtomicBool> = done;
+            sender.try_send(1).expect("a place");
+            done.store(true, Ordering::Release);
+            while done.load(Ordering::Acquire) {
+                std::hint::spin_loop();
+            }
+            drop(sender);
+            done.store(true, Ordering::Release);
+        }
+    });
+    for _ in 0..TIMES {
+        let (sender, messages) = channel(1).expect("a channel");
+        log_messages(&handle, messages);
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        work.send((sender, done.clone())).expect("the thread runs");
+        for what in ["1", "closed"] {
+            while !done.load(Ordering::Acquire) {
+                event_loop.round(&mut log, NOW, None).expect("a round");
+            }
+            event_loop.round(&mut log, NOW, None).expect("a round");
+            assert_eq!(log.take_ran(), [what]);
+            done.store(false, Ordering::Release);
+        }
+    }
+    drop(work);
+    thread.join().expect("it ran");
+}
+
 /// The bound of a round: a sender that never stops, one descriptor always ready and one timer always due share
 /// each round, and none keeps another out of it.
 #[test]
@@ -581,6 +767,40 @@ fn past_the_most_that_a_round_serves_none_waits_for_two() {
         ran[number.parse::<usize>().expect("a number")] += 1;
     }
     assert!(ran.iter().all(|&times| times >= 1));
+}
+
+/// The kernel ends a wait early when its process is stopped then goes on, as it does for a signal that the process
+/// handles. The test's own process is left alone: a copy of it, which runs this test only, is the one stopped.
+#[test]
+fn a_wait_cut_short_goes_on_until_its_time() {
+    use rustix::process::{Pid, Signal, kill_process};
+    const THE_COPY: &str = "YUNA_LOOP_TEST_WAITS";
+    if std::env::var_os(THE_COPY).is_some() {
+        let (mut event_loop, _, mut log) = event_loop();
+        let before = Instant::now();
+        event_loop
+            .round(&mut log, Some(500 * MS), None)
+            .expect("a round");
+        assert!(before.elapsed() >= 500 * MS);
+        return;
+    }
+    let mut copy = std::process::Command::new(std::env::current_exe().expect("this test"))
+        .args(["--exact", "a_wait_cut_short_goes_on_until_its_time"])
+        .env(THE_COPY, "1")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("a copy of the test");
+    let pid = Pid::from_child(&copy);
+    let result = loop {
+        if let Some(result) = copy.try_wait().expect("its end") {
+            break result;
+        }
+        for signal in [Signal::STOP, Signal::CONT] {
+            kill_process(pid, signal).expect("not reaped yet");
+            std::thread::sleep(20 * MS);
+        }
+    };
+    assert!(result.success());
 }
 
 /// A second of rest, which costs the thread no context switch but the one that ends it. The program's

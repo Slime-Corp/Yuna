@@ -167,7 +167,38 @@ fn calloop_refuses_a_second_disable_and_runs_twice_a_timer_enabled_again_once_du
     assert!(handle.disable(&first).is_err());
 }
 
-/// The third thing that a script leaves out.
+/// The messages that wait come all the same once a channel's callback disabled its own source.
+#[test]
+fn calloop_gives_the_messages_of_a_channel_that_disabled_itself() {
+    use calloop::RegistrationToken;
+    use calloop::channel::{Event, sync_channel};
+    #[derive(Default)]
+    struct Seen {
+        own: Option<RegistrationToken>,
+        messages: Vec<u32>,
+    }
+    let mut event_loop = calloop::EventLoop::<Seen>::try_new().expect("a loop");
+    let (handle, inside) = (event_loop.handle(), event_loop.handle());
+    let (sender, messages) = sync_channel(2);
+    let own = handle.insert_source(messages, move |received, _, seen: &mut Seen| {
+        if let Event::Msg(number) = received {
+            seen.messages.push(number);
+        }
+        let _ = inside.disable(&seen.own.expect("its token"));
+    });
+    let mut seen = Seen {
+        own: Some(own.expect("inserted")),
+        ..Seen::default()
+    };
+    sender.send(1).expect("sent");
+    sender.send(2).expect("sent");
+    event_loop
+        .dispatch(Some(Duration::ZERO), &mut seen)
+        .expect("a round");
+    assert_eq!(seen.messages, [1, 2]);
+}
+
+/// The last thing that a script leaves out.
 #[test]
 #[should_panic(expected = "already borrowed")]
 fn calloop_panics_when_a_callback_enables_its_own_source() {

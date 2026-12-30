@@ -37,15 +37,14 @@ impl Waker {
 pub struct Wakes(Arc<OwnedFd>);
 
 impl Wakes {
+    /// What the loop watches. Kept from outside: who read it would take the loop's wakes.
+    pub(crate) fn file(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+
     /// Takes the wakes that came: whether there were some.
     pub(crate) fn take(&self) -> bool {
         rustix::io::read(&*self.0, &mut [0; 8]).is_ok()
-    }
-}
-
-impl AsFd for Wakes {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.as_fd()
     }
 }
 
@@ -160,15 +159,9 @@ impl<T> Messages<T> {
         }
     }
 
-    /// Has the next round look at it again.
+    /// Has the loop look at it again.
     pub(crate) fn wake_again(&self) {
         self.waker.wake();
-    }
-}
-
-impl<T> AsFd for Messages<T> {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.wakes.as_fd()
     }
 }
 

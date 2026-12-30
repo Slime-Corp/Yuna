@@ -11,8 +11,8 @@
 //! - a bounded channel from another thread ([`channel`], [`LoopHandle::on_message`]).
 //!
 //! **Names.** Each is inserted with a name, of the type that the loop's data chooses ([`Woken`]): the data is
-//! told the name of each source that woke the loop, once a round, before the callback. Nothing can wake it
-//! unnamed.
+//! told the name of each source that runs, once a round, before the callback: none runs unnamed. A wake that finds
+//! nothing left, as when the round before took its message, runs nothing and names nothing.
 //!
 //! **A round** ([`EventLoop::round`]) waits, then runs the descriptors, the wakes and the channels in the order in
 //! which the kernel saw them ready, then the timers due, the earliest first, and of two due at the same time

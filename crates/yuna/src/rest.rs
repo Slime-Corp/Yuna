@@ -1,5 +1,5 @@
 //! The rest auditor
-//! ([the rules](../../../docs/rules/event-loop.md)):
+//! ([the rules](../../../docs/rules/event-loop.md#at-rest)):
 //! what woke Yuna and what made it draw, named and counted, so that an agent, or a log line,
 //! names each program or part of Yuna that broke its rest.
 //!
