@@ -930,7 +930,8 @@ impl State {
                 let memory = self.pending_captures.remove(at).memory;
                 return self.take_back_memory(memory.held());
             }
-            // The arrangement it waits for comes with a refresh ([`State::claim_captures`]).
+            // The arrangement it waits for comes with a refresh ([`State::claim_captures`]), or at the
+            // round's end once no output is left.
             (None, _) if self.layout_dirty => return,
             (None, _) => match self.output_of_window(pending) {
                 Ok(output) => output,
@@ -1066,6 +1067,15 @@ impl State {
     pub(crate) fn fail_captures(&mut self, id: OutputId, why: &str, failure: Failure) {
         for destination in self.withdraw_captures(|pending| pending.output == Some(id)) {
             fail(&mut self.captured, destination, why, failure);
+        }
+    }
+
+    /// Fails the captures that waited for an arrangement to know their output, none being left.
+    pub(crate) fn fail_captures_without_output(&mut self) {
+        let has_none = |pending: &PendingCapture| pending.is_queued() && pending.output.is_none();
+        for destination in self.withdraw_captures(has_none) {
+            let why = "no output is left to show it";
+            fail(&mut self.captured, destination, why, Failure::ForNow);
         }
     }
 

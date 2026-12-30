@@ -286,7 +286,7 @@ impl State {
         let cause = DrawCause::Commit(self.committing_client);
         if mapped && self.layout_dirty && !self.outputs.is_empty() {
             // The arrangement arms every output; the commit is among its own output's causes. With
-            // no output, no arrangement comes: a hidden window waits below.
+            // no output, it arms none: a hidden window waits below.
             if let Some(output) = shown_on
                 && content
             {
@@ -693,10 +693,12 @@ impl State {
     }
 
     /// Arranges at once a seat left without any output, which no refresh would: its windows are told that
-    /// they are hidden, and neither the pointer nor the keyboard stays on one.
+    /// they are hidden, neither the pointer nor the keyboard stays on one, and the captures that waited
+    /// for the arrangement fail.
     pub(crate) fn arrange_without_outputs(&mut self) {
         if self.layout_dirty && self.outputs.is_empty() && self.seat.is_some() {
             self.arrange();
+            self.fail_captures_without_output();
         }
     }
 

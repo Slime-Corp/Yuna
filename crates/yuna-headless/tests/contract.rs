@@ -176,6 +176,30 @@ fn a_played_screen_does_as_it_is_told() {
     assert_eq!(player.shown(ID), [(asked.frame, at)]);
 }
 
+/// After a frame shown late, of which nobody asked, the next shows at a later refresh, a whole one after it,
+/// though the core may give it for the one that the first took.
+#[test]
+fn a_frame_after_a_late_one_has_a_refresh_of_its_own() {
+    let vrr = mode(240.0).with_vrr(48.0).expect("a range");
+    for driven in [mode(240.0), vrr] {
+        let (mut backend, player) = PlayedScreens::new();
+        let mut core = Core::new(opened(&mut backend, driven));
+        player.be_late(ID, 1);
+        let promised = core.show(core.next(START + MS, false)).expect("it shows");
+        let [(_, late)] = player.shown(ID)[..] else {
+            panic!("one frame");
+        };
+        assert_eq!(late.seq, promised.seq + 1);
+        let next = core.next(late.at, false);
+        let next = core.show(next).expect("it shows");
+        assert!(next.seq > late.seq, "{next:?} after {late:?}");
+        assert!(
+            next.at >= late.at + driven.period(),
+            "{next:?} after {late:?}"
+        );
+    }
+}
+
 /// A mode the monitor does not have is refused, for a screen open or not.
 #[test]
 fn a_played_monitor_refuses_modes() {

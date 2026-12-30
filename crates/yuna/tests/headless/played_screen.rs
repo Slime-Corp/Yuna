@@ -647,6 +647,57 @@ fn two_frames_never_show_at_one_refresh() {
     }
 }
 
+/// A frame keeps the refresh it aims at through any number of changes of rate, a slow one among them.
+#[test]
+fn a_frame_keeps_its_refresh_through_changes_of_rate() {
+    let mut story = Story::new(ClockMode::Manual);
+    let start = story.start;
+    let k = story.at_a_refresh();
+    let before = story.last_frame();
+    story.compositor.hold_frames(HeldFrames::InFlight);
+    story.commit(BLUE);
+    for rate in [1.0, 144.0, 1.0, 240.0] {
+        let mode = OutputMode::new(1920, 1080, rate, 1.0).expect("a mode");
+        let configured = story.compositor.configure_output(OUTPUT, mode);
+        configured.expect("the monitor has it");
+    }
+    story.compositor.hold_frames(HeldFrames::Free);
+    story.settle();
+    let presented = story.frames_since(before)[0].presented.expect("it showed");
+    assert_eq!((presented.seq, presented.at), (k, boundary(start, k)));
+    assert_rests(&mut story.compositor);
+}
+
+/// A window's capture asked just before its last output goes fails, instead of waiting for an arrangement
+/// on none.
+#[test]
+fn a_capture_that_waits_for_its_window_goes_with_the_last_output() {
+    let mut story = Story::new(ClockMode::Manual);
+    let floated = Command::SetFloating {
+        window: Some(WINDOW),
+        on: true,
+    };
+    let floated = story
+        .compositor
+        .command(Caller::on_seat(AGENT_SEAT), floated);
+    assert_eq!(floated, Ok(Done::Applied));
+    assert!(story.compositor.arrangement_pending());
+    let (window, size) = (CaptureTarget::Window(WINDOW), CaptureSize::Physical);
+    let ticket = story
+        .compositor
+        .capture(AGENT_SEAT, window, size, None)
+        .expect("it waits for the arrangement");
+    story.player.unplug(OUTPUT);
+    story.round();
+    let answered = story.compositor.take_captures();
+    let [(answer, Err(why))] = &answered[..] else {
+        panic!("one failure: {answered:?}");
+    };
+    assert_eq!((*answer, &**why), (ticket, "no output is left to show it"));
+    story.settle();
+    assert_rests(&mut story.compositor);
+}
+
 /// A busy screen is given its frame again once a refresh, not once a vertical blank, under VRR too.
 #[test]
 fn a_busy_vrr_screen_is_asked_once_a_refresh() {

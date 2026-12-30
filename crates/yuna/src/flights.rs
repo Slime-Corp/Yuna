@@ -416,25 +416,15 @@ impl State {
 
     /// Output `index` is about to be given another rate: the refresh its frame in flight aims at,
     /// which it keeps if it is done by then, is its last of the old one. If the frame before showed
-    /// there, late, this one aims at the next.
+    /// there, late, its screen promises this one a later refresh.
     pub(crate) fn flight_retimed(&mut self, index: usize) {
         let output = &mut self.outputs[index];
-        let in_flight = output.flight.as_mut();
+        let in_flight = output.flight.as_ref();
         let refreshed = in_flight
-            .and_then(|flight| flight.refreshed.as_mut())
-            .or(output
-                .to_show
-                .as_mut()
-                .map(|to_show| &mut to_show.refreshed));
-        if let Some(Refreshed { running, .. }) = refreshed {
-            let last = output.last_refresh;
-            if running.aimed.seq <= last.seq {
-                running.aimed = output
-                    .screen
-                    .timing()
-                    .reachable(running.aimed.at, last, false);
-            }
-            output.last_refresh = running.aimed;
+            .and_then(|flight| flight.refreshed.as_ref())
+            .or(output.to_show.as_ref().map(|to_show| &to_show.refreshed));
+        if let Some(refreshed) = refreshed {
+            output.last_refresh = later(output.last_refresh, refreshed.running.aimed);
         }
     }
 

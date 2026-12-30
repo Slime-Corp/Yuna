@@ -394,7 +394,8 @@ step; in short:
   whose last frame the GPU still draws waits for its end ([below](#drawn-through-vulkan)).
 - **At the refresh**:
   1. If the layout changed, the motion takes it and every output is arranged again. Windows are
-     told their sizes and states. The seat's keyboard focus changes window only here.
+     told their sizes and states. The seat's keyboard focus changes window only here. A seat whose last output went is
+     arranged at the round's end.
   2. The motion gives the frame at the time it is shown. The output is drawn if anything on it is
      damaged, and keeps what it drew, which captures cut.
   3. Frame callbacks go out once the frame is given to the GPU. Presentation feedback is held until the output's screen tells the

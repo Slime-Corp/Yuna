@@ -1317,7 +1317,7 @@ impl Compositor {
     /// ([`Compositor::windows`]) mixes two moments, its workspace as the layout holds it already,
     /// its output and its place as last arranged, and no event tells a place
     /// ([`Compositor::take_events`]). What reads the windows and the events together waits for
-    /// it to end, at the refresh that arranges: MCP's `windows` calls that wait for a window, the
+    /// it to end, at the refresh that arranges, or at the round's end without any output: MCP's `windows` calls that wait for a window, the
     /// IPC socket's subscribers for their state and its pages
     /// ([ADR-0182](../../../docs/adr/0182-the-ipcs-events-the-seats-log-read-by-a-cursor-the-state-first.md)),
     /// and the events' oracle in the tests.
@@ -1458,8 +1458,8 @@ impl Compositor {
 
     /// Adds a virtual output of `mode` to `seat`, to the right of every output, and arms its
     /// first frame. Refused for a seat that does not exist, for a side beyond the renderer's
-    /// limit, for a mode its screen refuses and past [`MAX_OUTPUTS`](crate::MAX_OUTPUTS). Its global is announced at the end of
-    /// the next round.
+    /// limit, for a mode its screen refuses and past [`MAX_OUTPUTS`](crate::MAX_OUTPUTS). Its
+    /// global is announced at the end of the next round.
     ///
     /// What `Command::AddOutput` does, for a whole mode, its HDR monitor included, without the
     /// bounds an agent's seat's commands meet: for the examples, MCP's `seat create`, which bounds

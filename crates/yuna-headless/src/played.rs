@@ -229,7 +229,7 @@ impl Screen for PlayedScreen {
         let shown = if part.late > 0 {
             part.late -= 1;
             let missed = promised.at.saturating_add(Duration::from_nanos(1));
-            self.timing.reachable(missed, promised, false)
+            self.timing.present(missed, promised, promised)
         } else {
             promised
         };
