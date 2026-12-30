@@ -16,7 +16,7 @@ use yuna_types::{BufferId, DeviceId, FrameId, PixelRect};
 
 use crate::canvas::{Blended, Canvas, Pictures, TIMES};
 use crate::clock::Calibration;
-use crate::copies::{DmabufTarget, Readback};
+use crate::copies::{DmabufTarget, Over, Piece, Pieces, Readback};
 use crate::dmabuf::{Dmabuf, ImportedTo};
 use crate::error::RenderError;
 use crate::gpu::{
@@ -588,9 +588,9 @@ impl Renderer {
         }))
     }
 
-    /// Copies the pixels `part` of `frame`, drawn into `canvas`, to `into`, without waiting: they are
-    /// there once the GPU is done with what this gives. The canvas may be drawn into meanwhile: the
-    /// GPU copies first.
+    /// Copies the pixels `part` of `frame`, drawn into `canvas`, to `into`, `over` laid over them, if
+    /// given, without waiting: they are there once the GPU is done with what this gives. The canvases
+    /// may be drawn into meanwhile: the GPU copies first.
     ///
     /// [`RenderError::Redrawn`] when the image was drawn into since, [`RenderError::BadSize`] when
     /// `into` does not hold as much, [`RenderError::Busy`] while its last copy is not done.
@@ -599,10 +599,11 @@ impl Renderer {
         canvas: &mut Canvas,
         frame: &Frame,
         part: PixelRect,
+        over: Option<Over<'_>>,
         into: &mut Readback,
     ) -> Result<Submission, RenderError> {
-        self.copy_with(canvas, frame, part, |gpu, image, submission| {
-            into.record(gpu, image, part, submission)
+        self.copy_with((canvas, frame), part, over, |gpu, pieces, submission| {
+            into.record(gpu, pieces, submission)
         })
     }
 
@@ -614,56 +615,91 @@ impl Renderer {
         DmabufTarget::new(&self.gpu, dmabuf)
     }
 
-    /// Copies the pixels `part` of `frame`, drawn into `canvas`, to `into`, whose size is `part`'s,
+    /// Copies the pixels `part` of `frame`, `over` laid over them, to `into`, whose size is `part`'s,
     /// as [`Renderer::copy`] does. Once done, the buffer is its client's again.
     pub fn copy_to_dmabuf(
         &mut self,
         canvas: &mut Canvas,
         frame: &Frame,
         part: PixelRect,
+        over: Option<Over<'_>>,
         into: &mut DmabufTarget,
     ) -> Result<Submission, RenderError> {
-        self.copy_with(canvas, frame, part, |gpu, image, submission| {
-            into.record(gpu, image, part, submission)
+        self.copy_with((canvas, frame), part, over, |gpu, pieces, submission| {
+            into.record(gpu, pieces, submission)
         })
     }
 
-    /// Has `copy` give the GPU, as the submission it is told, a copy of `part` of the image of
-    /// `frame`.
+    /// Has `copy` give the GPU, as the submission it is told, a copy of `part` of the image of a
+    /// frame, `over` laid over it.
     fn copy_with(
         &mut self,
-        canvas: &mut Canvas,
-        frame: &Frame,
+        (canvas, frame): (&mut Canvas, &Frame),
         part: PixelRect,
-        copy: impl FnOnce(&Arc<Gpu>, &Image, u64) -> Result<(), RenderError>,
+        over: Option<Over<'_>>,
+        copy: impl FnOnce(&Arc<Gpu>, Pieces<'_>, u64) -> Result<(), RenderError>,
     ) -> Result<Submission, RenderError> {
-        if !Arc::ptr_eq(&self.gpu, &canvas.gpu) {
-            return Err(RenderError::Foreign);
-        }
-        let (width, height) = canvas.size;
-        let whole = PixelRect {
+        let whole = |canvas: &Canvas| PixelRect {
             x: 0,
             y: 0,
-            width,
-            height,
+            width: canvas.size.0,
+            height: canvas.size.1,
         };
-        if intersection(part, whole) != Some(part) {
+        if intersection(part, whole(canvas)) != Some(part) {
+            let (width, height) = canvas.size;
             return Err(RenderError::BadSize {
                 width: part.width,
                 height: part.height,
                 longest: width.max(height),
             });
         }
-        let image = canvas
-            .images
-            .get(frame.image)
-            .filter(|image| image.used == frame.submission)
-            .ok_or(RenderError::Redrawn)?;
+        let under = Piece {
+            image: self.image_of(canvas, frame)?,
+            part,
+            to: (0, 0),
+        };
+        let over_it = match &over {
+            Some(over) => {
+                let image = self.image_of(over.canvas, over.frame)?;
+                let placed = PixelRect {
+                    x: over.at.0,
+                    y: over.at.1,
+                    ..whole(over.canvas)
+                };
+                intersection(placed, part).map(|shown| Piece {
+                    image,
+                    part: PixelRect {
+                        x: shown.x - placed.x,
+                        y: shown.y - placed.y,
+                        ..shown
+                    },
+                    to: (shown.x - part.x, shown.y - part.y),
+                })
+            }
+            None => None,
+        };
         let submission = self.submitted + 1;
-        copy(&self.gpu, &image.image, submission)?;
+        let pieces = Pieces {
+            under,
+            over: over_it,
+        };
+        copy(&self.gpu, pieces, submission)?;
         self.submitted = submission;
         canvas.copied = submission;
+        if let Some(over) = over {
+            over.canvas.copied = submission;
+        }
         Ok(Submission(submission))
+    }
+
+    /// The image of `canvas` that holds `frame`; refused once it was drawn into again.
+    fn image_of<'a>(&self, canvas: &'a Canvas, frame: &Frame) -> Result<&'a Image, RenderError> {
+        if !Arc::ptr_eq(&self.gpu, &canvas.gpu) {
+            return Err(RenderError::Foreign);
+        }
+        let image = canvas.images.get(frame.image);
+        let image = image.filter(|image| image.used == frame.submission);
+        Ok(&image.ok_or(RenderError::Redrawn)?.image)
     }
 
     /// Reads back the pixels `part` of `frame`, drawn into `canvas`, as [`Readback::pixels`] gives
@@ -676,7 +712,7 @@ impl Renderer {
     ) -> Result<Vec<u8>, RenderError> {
         let bytes = part.width as usize * part.height as usize * PIXEL;
         let mut readback = Readback::new(&self.gpu, bytes)?;
-        let copy = self.copy(canvas, frame, part, &mut readback)?;
+        let copy = self.copy(canvas, frame, part, None, &mut readback)?;
         self.gpu.wait(copy.0, LAST_WAIT)?;
         Ok(readback.pixels()?.to_vec())
     }

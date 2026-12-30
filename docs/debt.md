@@ -165,12 +165,10 @@ read again.
   block again and take a connection in the moment between Yuna's `fcntl` and its `accept`: Yuna's
   loop would wait there until another program connects. Linux has no accept that never waits on a
   shared socket. Kept: an engine is no sandboxed program, and already acts as the user.
-- A Wayland drag's icon (`wl_drag_icon`) is dropped, and the cursors clients ask are recorded,
-  not drawn: a capture shows neither, and a client asking cursors painted into its frames gets
-  none. An X11 drag's icon is a menu, drawn. Touch has no drag: Yuna has no touch. Since M2.7b
-  Yuna's scene lets the core mark cursors and drag icons, so that a capture leaves them out or not
-  ([ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md));
-  both are drawn from M2.12f (the seat's rest).
+- A cursor that a program names (`cursor-shape-v1`: an arrow, a hand) rather than draws is recorded, not
+  drawn: a capture that asks the cursor shows none then. Paid at Stage 2b, with the cursor themes.
+- An X11 drag's icon is a menu, drawn in its output's image, and so in every capture; a Wayland drag's shows
+  only in those that ask it. Touch has no drag: Yuna has no touch.
 - A client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
   subsurfaces and a client's windows not yet mapped are unbounded: their protocols refuse only by
   ending the client. The owner kept them so on 2026-11-18, until Stage 2's core and its queue of

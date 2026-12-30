@@ -3,7 +3,7 @@
 
 use drm_fourcc::{DrmFourcc, DrmModifier};
 use yuna_colour::steps::BlendFormat;
-use yuna_render::{RenderError, Renderer};
+use yuna_render::{Canvas, Frame, Over, RenderError, Renderer};
 use yuna_types::{PixelRect, Rect};
 
 use crate::common::{
@@ -63,7 +63,7 @@ fn a_copy_not_waited_for_keeps_the_pixels_of_its_frame() {
             .expect("its pixels");
         let mut readback = renderer.waiter().readback(expected.len()).expect("memory");
         let copy = renderer
-            .copy(&mut canvas, &frame, part, &mut readback)
+            .copy(&mut canvas, &frame, part, None, &mut readback)
             .expect("a copy");
         stage.give_back(list);
 
@@ -102,7 +102,7 @@ fn a_readback_is_used_again_and_refuses_what_it_cannot_hold() {
         },
     ] {
         let copy = renderer
-            .copy(&mut canvas, &frame, part, &mut readback)
+            .copy(&mut canvas, &frame, part, None, &mut readback)
             .expect("a copy");
         renderer.waiter().wait(copy, PATIENCE).expect("the copy");
         let expected = renderer.read(&mut canvas, &frame, part).expect("read");
@@ -110,7 +110,7 @@ fn a_readback_is_used_again_and_refuses_what_it_cannot_hold() {
     }
     let mut small = renderer.waiter().readback(16).expect("memory");
     assert!(matches!(
-        renderer.copy(&mut canvas, &frame, WHOLE, &mut small),
+        renderer.copy(&mut canvas, &frame, WHOLE, None, &mut small),
         Err(RenderError::BadSize { .. })
     ));
     let mut foreign = self::renderer(&[FORMAT])
@@ -118,7 +118,7 @@ fn a_readback_is_used_again_and_refuses_what_it_cannot_hold() {
         .readback(bytes)
         .expect("memory");
     assert_eq!(
-        renderer.copy(&mut canvas, &frame, WHOLE, &mut foreign),
+        renderer.copy(&mut canvas, &frame, WHOLE, None, &mut foreign),
         Err(RenderError::Foreign)
     );
     assert_valid();
@@ -135,7 +135,7 @@ fn a_copy_dropped_at_once_is_not_freed_under_the_gpu() {
         let bytes = SIZE.0 as usize * SIZE.1 as usize * 4;
         let mut readback = renderer.waiter().readback(bytes).expect("memory");
         renderer
-            .copy(&mut canvas, &frame, WHOLE, &mut readback)
+            .copy(&mut canvas, &frame, WHOLE, None, &mut readback)
             .expect("a copy");
         drop(canvas);
         drop(readback);
@@ -174,7 +174,7 @@ fn a_frame_is_copied_into_a_clients_dmabuf() {
         // Twice: the first copy leaves it to its client, the second takes it back.
         for _ in 0..2 {
             let copy = renderer
-                .copy_to_dmabuf(&mut canvas, &frame, part, &mut into)
+                .copy_to_dmabuf(&mut canvas, &frame, part, None, &mut into)
                 .expect("a copy");
             renderer.waiter().wait(copy, PATIENCE).expect("the copy");
         }
@@ -190,6 +190,98 @@ fn a_frame_is_copied_into_a_clients_dmabuf() {
                     .map(|&[blue, green, red, _]| [blue, green, red])
                     .collect()
             };
+            assert_eq!(colours(row), colours(&held[..row.len()]));
+        }
+    }
+    assert_valid();
+}
+
+fn laid_at<'a>(canvas: &'a mut Canvas, frame: &'a Frame, at: (u32, u32)) -> Over<'a> {
+    Over { canvas, frame, at }
+}
+
+/// A frame laid over a copy takes the place of what is under it, cut to the copy; one that lies
+/// wholly outside changes nothing.
+#[test]
+fn a_frame_is_laid_over_a_copy_of_another() {
+    const SMALL: (u32, u32) = (16, 12);
+    let (mut renderer, mut stage, _) = covered(1);
+    let mut canvas = renderer.canvas(SIZE, FORMAT, 1).expect("a canvas");
+    let list = stage.latch().expect("a list");
+    let (frame, _) = draw(&mut renderer, &mut canvas, &list, &mut stage.buffers);
+    let mut above = Stage::new(SMALL, 120);
+    let place = Rect::new(0.0, 0.0, f64::from(SMALL.0), f64::from(SMALL.1));
+    above.surface(place, 1, noise(SMALL, 7, all(SMALL)));
+    let mut small = renderer.canvas(SMALL, FORMAT, 1).expect("a small canvas");
+    let list = above.latch().expect("a list");
+    let (laid, _) = draw(&mut renderer, &mut small, &list, &mut above.buffers);
+    let whole = PixelRect {
+        x: 0,
+        y: 0,
+        width: SMALL.0,
+        height: SMALL.1,
+    };
+    let laid_pixels = renderer.read(&mut small, &laid, whole).expect("read");
+    let part = PixelRect {
+        x: 10,
+        y: 7,
+        width: 33,
+        height: 21,
+    };
+    let pixel = |x: u32, y: u32, width: u32| {
+        let at = (y * width + x) as usize * 4;
+        at..at + 3
+    };
+    // Inside the copy, past its left and top edges, past the others, and outside it.
+    for at in [(15, 10), (3, 2), (40, 25), (50, 40)] {
+        let mut expected = renderer.read(&mut canvas, &frame, part).expect("read");
+        for (y, x) in (0..SMALL.1).flat_map(|y| (0..SMALL.0).map(move |x| (y, x))) {
+            let (Some(left), Some(top)) = (
+                (at.0 + x).checked_sub(part.x),
+                (at.1 + y).checked_sub(part.y),
+            ) else {
+                continue;
+            };
+            if left < part.width && top < part.height {
+                let from = &laid_pixels[pixel(x, y, SMALL.0)];
+                expected[pixel(left, top, part.width)].copy_from_slice(from);
+            }
+        }
+        let colours = |row: &[u8]| -> Vec<[u8; 3]> {
+            let pixels = row.as_chunks::<4>().0.iter();
+            pixels.map(|&[b, g, r, _]| [b, g, r]).collect()
+        };
+        let mut readback = renderer.waiter().readback(expected.len()).expect("memory");
+        let copy = renderer
+            .copy(
+                &mut canvas,
+                &frame,
+                part,
+                Some(laid_at(&mut small, &laid, at)),
+                &mut readback,
+            )
+            .expect("a copy");
+        renderer.waiter().wait(copy, PATIENCE).expect("the copy");
+        let pixels = readback.pixels().expect("done");
+        assert!(colours(pixels) == colours(&expected), "laid at {at:?}");
+        if !imports(&renderer) {
+            continue;
+        }
+        let mut shared = target((part.width, part.height));
+        let mut into = renderer.dmabuf_target(&shared.dmabuf()).expect("a dmabuf");
+        let copy = renderer
+            .copy_to_dmabuf(
+                &mut canvas,
+                &frame,
+                part,
+                Some(laid_at(&mut small, &laid, at)),
+                &mut into,
+            )
+            .expect("a copy");
+        renderer.waiter().wait(copy, PATIENCE).expect("the copy");
+        drop(into);
+        let rows = expected.chunks_exact(part.width as usize * 4);
+        for (row, held) in rows.zip(shared.memory.read().chunks(shared.stride as usize)) {
             assert_eq!(colours(row), colours(&held[..row.len()]));
         }
     }
@@ -223,7 +315,7 @@ fn a_dmabuf_that_cannot_take_a_copy_is_refused() {
     let mut into = renderer.dmabuf_target(&shared.dmabuf()).expect("a target");
     let part = PixelRect { width: 8, ..WHOLE };
     assert!(matches!(
-        renderer.copy_to_dmabuf(&mut canvas, &frame, part, &mut into),
+        renderer.copy_to_dmabuf(&mut canvas, &frame, part, None, &mut into),
         Err(RenderError::BadSize { .. })
     ));
     drop(into);

@@ -475,6 +475,10 @@
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "cursor": {
+          "description": "whether the image shows the cursor that the program under the pointer drew, and the icon of a drag; false by default. A cursor that a program only names, an arrow or a hand, is not drawn",
+          "type": "boolean"
+        },
         "max_size": {
           "description": "the most pixels on the image's longer side: a larger image is scaled down to it, its shape kept",
           "maximum": 4294967295,

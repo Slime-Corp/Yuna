@@ -22,6 +22,7 @@ use yuna_output::{Aim, Backend, Drawings, InvalidMode, Mode, RefreshAt, Refused,
 use yuna_types::{EPSILON, FrameId, OutputId, Point, Rect, SeatId, WindowId};
 
 use crate::Error;
+use crate::at_pointer::DrawnAtPointer;
 use crate::capture::Failure;
 use crate::clock::Deadline;
 use crate::colour::Record;
@@ -381,6 +382,8 @@ pub(crate) struct OutputState {
     pub draw_causes: crate::rest::PendingCauses,
     /// Its frame the GPU draws, if any (`flights.rs`).
     pub flight: Option<Flight>,
+    /// What was drawn at the pointer for the captures that ask it (`at_pointer.rs`).
+    pub at_pointer: Option<DrawnAtPointer>,
     /// Its frame drawn that its screen, busy, has not taken yet (`showing.rs`).
     pub to_show: Option<ToShow>,
     /// Since when a refresh is asked that waits for a frame to end, or to be taken by the screen:
@@ -553,6 +556,7 @@ impl State {
             target,
             drawn_frames: 0,
             flight: None,
+            at_pointer: None,
             to_show: None,
             refresh_wanted: None,
             colour,
@@ -855,6 +859,9 @@ impl State {
         }
         if let Some(flight) = removed.flight {
             self.keep_flight_aside(flight, removed.target);
+        }
+        if let Some(drawn) = removed.at_pointer {
+            self.keep_drawn_at_pointer_aside(drawn);
         }
         self.display_handle
             .disable_global::<State>(removed.global.clone());

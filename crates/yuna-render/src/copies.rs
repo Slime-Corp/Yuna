@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ash::vk;
 use yuna_types::{DeviceId, PixelRect};
 
-use crate::canvas::Commands;
+use crate::Frame;
+use crate::canvas::{Canvas, Commands};
 use crate::dmabuf::{Dmabuf, ImportedTo};
 use crate::error::RenderError;
 use crate::gpu::{Gpu, HostBuffer, Image, WHOLE_IMAGE};
@@ -41,6 +42,50 @@ fn offset_and_extent(part: PixelRect) -> (vk::Offset3D, vk::Extent3D) {
             depth: 1,
         },
     )
+}
+
+/// A frame laid over a copy of another ([`Renderer::copy`](crate::Renderer::copy)): its pixels take
+/// the place of those under them, whatever their alpha. What falls outside the copy is left out.
+#[derive(Debug)]
+pub struct Over<'a> {
+    /// What it was drawn into.
+    pub canvas: &'a mut Canvas,
+    /// The last frame drawn there.
+    pub frame: &'a Frame,
+    /// Where its top-left corner lies, in the pixels of the frame copied.
+    pub at: (u32, u32),
+}
+
+/// What of one image goes where in a copy.
+#[derive(Clone, Copy)]
+pub(crate) struct Piece<'a> {
+    pub image: &'a Image,
+    /// The part of `image`.
+    pub part: PixelRect,
+    /// Where its corner goes in the copy.
+    pub to: (u32, u32),
+}
+
+/// The pieces of a copy: the first covers it, the second lies over the first.
+#[derive(Clone, Copy)]
+pub(crate) struct Pieces<'a> {
+    pub under: Piece<'a>,
+    pub over: Option<Piece<'a>>,
+}
+
+impl<'a> Pieces<'a> {
+    fn iter(self) -> impl Iterator<Item = Piece<'a>> {
+        [Some(self.under), self.over].into_iter().flatten()
+    }
+}
+
+/// What a piece of a copy waits for: the one before it written.
+fn after_the_last_piece() -> [vk::MemoryBarrier2<'static>; 1] {
+    [vk::MemoryBarrier2::default()
+        .src_stage_mask(vk::PipelineStageFlags2::COPY)
+        .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+        .dst_stage_mask(vk::PipelineStageFlags2::COPY)
+        .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)]
 }
 
 /// The commands of one copy at a time, and the submission of the last.
@@ -168,14 +213,15 @@ impl Readback {
         Ok(buffer.bytes().get(..self.filled).unwrap_or_default())
     }
 
-    /// Gives `gpu` a copy of `part` of `image`, left laid out to be copied from, as `submission`.
+    /// Gives `gpu` a copy of `pieces`, whose images are left laid out to be copied from, as
+    /// `submission`.
     pub(crate) fn record(
         &mut self,
         gpu: &Arc<Gpu>,
-        image: &Image,
-        part: PixelRect,
+        pieces: Pieces<'_>,
         submission: u64,
     ) -> Result<(), RenderError> {
+        let part = pieces.under.part;
         let bytes = part.width as usize * part.height as usize * PIXEL;
         let (copying, buffer) = self.held.as_mut().ok_or(RenderError::DeviceLost)?;
         if bytes > buffer.size {
@@ -185,11 +231,17 @@ impl Readback {
                 longest: gpu.longest_side,
             });
         }
-        let (offset, extent) = offset_and_extent(part);
-        let region = [vk::BufferImageCopy::default()
-            .image_subresource(LAYER)
-            .image_offset(offset)
-            .image_extent(extent)];
+        let row = u64::from(part.width);
+        let region_of = |piece: Piece<'_>| {
+            let (offset, extent) = offset_and_extent(piece.part);
+            let before = u64::from(piece.to.1) * row + u64::from(piece.to.0);
+            [vk::BufferImageCopy::default()
+                .buffer_offset(before * PIXEL as u64)
+                .buffer_row_length(part.width)
+                .image_subresource(LAYER)
+                .image_offset(offset)
+                .image_extent(extent)]
+        };
         let to_host = [vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
             .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
@@ -198,18 +250,26 @@ impl Readback {
             .buffer(buffer.handle)
             .size(vk::WHOLE_SIZE)];
         let to_host = vk::DependencyInfo::default().buffer_memory_barriers(&to_host);
+        let after_last = after_the_last_piece();
+        let after_last = vk::DependencyInfo::default().memory_barriers(&after_last);
         copying.give(gpu, submission, |device, commands| {
-            // SAFETY: the commands are being recorded; the image, left laid out to be copied from by
-            // its frame, holds `part`, and the buffer its bytes. Both live until this submission is
-            // done: the canvas notes it (`Canvas::copied`), and so does this readback.
+            // SAFETY: the commands are being recorded; each image, left laid out to be copied from by
+            // its frame, holds its piece, and the buffer the bytes of the first, which the second
+            // lies within. All live until this submission is done: the canvases note it
+            // (`Canvas::copied`), and so does this readback.
             unsafe {
-                device.cmd_copy_image_to_buffer(
-                    commands,
-                    image.handle,
-                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                    buffer.handle,
-                    &region,
-                );
+                for (before, piece) in pieces.iter().enumerate() {
+                    if before > 0 {
+                        device.cmd_pipeline_barrier2(commands, &after_last);
+                    }
+                    device.cmd_copy_image_to_buffer(
+                        commands,
+                        piece.image.handle,
+                        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        buffer.handle,
+                        &region_of(piece),
+                    );
+                }
                 device.cmd_pipeline_barrier2(commands, &to_host);
             }
         })?;
@@ -254,14 +314,15 @@ impl DmabufTarget {
         })
     }
 
-    /// Gives `gpu` a copy of `part` of `from`, left laid out to be copied from, as `submission`.
+    /// Gives `gpu` a copy of `pieces`, whose images are left laid out to be copied from, as
+    /// `submission`.
     pub(crate) fn record(
         &mut self,
         gpu: &Arc<Gpu>,
-        from: &Image,
-        part: PixelRect,
+        pieces: Pieces<'_>,
         submission: u64,
     ) -> Result<(), RenderError> {
+        let part = pieces.under.part;
         let (copying, into) = self.held.as_mut().ok_or(RenderError::DeviceLost)?;
         if (part.width, part.height) != (into.width, into.height) {
             return Err(RenderError::BadSize {
@@ -270,15 +331,22 @@ impl DmabufTarget {
                 longest: into.width.max(into.height),
             });
         }
-        if from.format != into.format {
+        if pieces.iter().any(|piece| piece.image.format != into.format) {
             return Err(RenderError::Refused("its format is not the frame's"));
         }
-        let (offset, extent) = offset_and_extent(part);
-        let region = [vk::ImageCopy::default()
-            .src_subresource(LAYER)
-            .src_offset(offset)
-            .dst_subresource(LAYER)
-            .extent(extent)];
+        let region_of = |piece: Piece<'_>| {
+            let (offset, extent) = offset_and_extent(piece.part);
+            [vk::ImageCopy::default()
+                .src_subresource(LAYER)
+                .src_offset(offset)
+                .dst_subresource(LAYER)
+                .dst_offset(vk::Offset3D {
+                    x: piece.to.0 as i32,
+                    y: piece.to.1 as i32,
+                    z: 0,
+                })
+                .extent(extent)]
+        };
         // Every pixel is written: what its client left there is not kept, nor waited for.
         let take = [vk::ImageMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
@@ -299,19 +367,26 @@ impl DmabufTarget {
             .subresource_range(WHOLE_IMAGE)];
         let take = vk::DependencyInfo::default().image_memory_barriers(&take);
         let give_back = vk::DependencyInfo::default().image_memory_barriers(&give_back);
+        let after_last = after_the_last_piece();
+        let after_last = vk::DependencyInfo::default().memory_barriers(&after_last);
         copying.give(gpu, submission, |device, commands| {
-            // SAFETY: as in `Readback::record`; both images are of one format, the part lies within
-            // the first and covers the second, laid out to be copied into just before.
+            // SAFETY: as in `Readback::record`; the images are of one format, the first piece covers
+            // the one copied into, which the second lies within, laid out for it just before.
             unsafe {
                 device.cmd_pipeline_barrier2(commands, &take);
-                device.cmd_copy_image(
-                    commands,
-                    from.handle,
-                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                    into.handle,
-                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                    &region,
-                );
+                for (before, piece) in pieces.iter().enumerate() {
+                    if before > 0 {
+                        device.cmd_pipeline_barrier2(commands, &after_last);
+                    }
+                    device.cmd_copy_image(
+                        commands,
+                        piece.image.handle,
+                        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        into.handle,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &region_of(piece),
+                    );
+                }
                 device.cmd_pipeline_barrier2(commands, &give_back);
             }
         })

@@ -35,7 +35,7 @@ fn a_lost_device_says_so_to_all_and_another_draws_on() {
     let mut readback = lost.waiter().readback(64 * 48 * 4).expect("memory");
     let (frame, before) = draw(&mut lost, &mut canvas, &list, &mut stage.buffers);
     let copy = lost
-        .copy(&mut canvas, &frame, WHOLE, &mut readback)
+        .copy(&mut canvas, &frame, WHOLE, None, &mut readback)
         .expect("a copy");
     lost.fail(Fault::DeviceLost);
 
@@ -51,7 +51,7 @@ fn a_lost_device_says_so_to_all_and_another_draws_on() {
         Err(gone.clone())
     );
     assert_eq!(
-        lost.copy(&mut canvas, &frame, WHOLE, &mut readback),
+        lost.copy(&mut canvas, &frame, WHOLE, None, &mut readback),
         Err(gone.clone())
     );
     assert_eq!(lost.canvas(SIZE, FORMAT, 1).err(), Some(gone.clone()));
@@ -91,11 +91,11 @@ fn a_frame_whose_submission_is_refused_leaves_nothing_stale() {
     let mut readback = renderer.waiter().readback(64 * 48 * 4).expect("memory");
     renderer.fail(Fault::Submission);
     assert!(matches!(
-        renderer.copy(&mut canvas, &frame, WHOLE, &mut readback),
+        renderer.copy(&mut canvas, &frame, WHOLE, None, &mut readback),
         Err(RenderError::Vulkan { .. })
     ));
     let copy = renderer
-        .copy(&mut canvas, &frame, WHOLE, &mut readback)
+        .copy(&mut canvas, &frame, WHOLE, None, &mut readback)
         .expect("a copy");
     renderer.waiter().wait(copy, PATIENCE).expect("the copy");
     let expected = renderer.read(&mut canvas, &frame, WHOLE).expect("read");

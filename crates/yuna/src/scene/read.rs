@@ -33,8 +33,8 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_motion::Drawn;
 use yuna_scene::{BufferSize, NewBuffer, Owner, Placement};
 use yuna_types::{
-    BufferId, BufferRect, BufferSourceRect, ClientId, DeviceId, Point, Rect, Size, SurfaceId,
-    Transform,
+    BufferId, BufferRect, BufferSourceRect, ClientId, DeviceId, Point, Rect, Scale, Size,
+    SurfaceId, Transform,
 };
 use yuna_wayland::layer_shell::Layer;
 
@@ -311,6 +311,23 @@ impl Reader {
             }
         }
         self.popups = popups;
+    }
+
+    /// Reads a cursor or a drag's icon, `surface`, whose top-left corner is on the output's pixel
+    /// `corner`, as a popup's is read.
+    pub(super) fn read_at_pointer(
+        &mut self,
+        surface: &WlSurface,
+        corner: (i32, i32),
+        scale: Scale,
+        picture: &mut Picture,
+        surfaces: &mut Vec<WlSurface>,
+    ) {
+        let start = picture.surfaces.len();
+        let bounds = self.read_tree(surface, picture, surfaces);
+        let (place, at) = popup_place(corner, bounds, scale);
+        move_by(picture, start, at);
+        self.push_popup(picture, start, surface, place, 1.0);
     }
 
     /// Reads lone X11 menus, back to front.
@@ -731,6 +748,39 @@ fn window_place(rect: Rect, output: &OutputState) -> Place {
         },
         size: rect.size(),
     }
+}
+
+/// The box that holds the surfaces of `root`'s tree, from its corner, in logical units: left, top,
+/// right, bottom; none when it shows nothing.
+pub(crate) fn bounds_of(root: &WlSurface) -> Option<[f64; 4]> {
+    let mut bounds = None;
+    with_surface_tree_downward(
+        root,
+        (0, 0),
+        |_, states, at| match offset_in(states, *at) {
+            Some(at) => TraversalAction::DoChildren(at),
+            None => TraversalAction::SkipChildren,
+        },
+        |_, states, at| {
+            let view = states.data_map.get::<RendererSurfaceStateUserData>();
+            let view = view.and_then(|data| {
+                let data = data.lock().unwrap_or_else(PoisonError::into_inner);
+                data.view()
+            });
+            if let (Some(at), Some(view)) = (offset_in(states, *at), view) {
+                let held: Bounds = bounds.unwrap_or_default();
+                bounds = Some(held.and(at, (view.dst.w, view.dst.h)));
+            }
+        },
+        |_, _, _| true,
+    );
+    let Bounds {
+        left,
+        top,
+        right,
+        bottom,
+    } = bounds?;
+    Some([left, top, right, bottom].map(f64::from))
 }
 
 /// Where a surface lies whose parent lies at `parent`, from the root surface's corner; none

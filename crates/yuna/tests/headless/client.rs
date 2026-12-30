@@ -630,6 +630,11 @@ impl Client {
             .frame(&qh, CallbackKind::Frame(window));
     }
 
+    /// Asks a frame callback with the next commit of `surface`, told among `window`'s.
+    pub fn request_frame_of(&mut self, surface: &wl_surface::WlSurface, window: usize) {
+        surface.frame(&self.queue.handle(), CallbackKind::Frame(window));
+    }
+
     /// Asks presentation feedback for the next commit.
     pub fn request_feedback(&mut self, window: usize) {
         let qh = self.queue.handle();

@@ -1,21 +1,24 @@
 # Captures, and what they hide
 
 Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crates/yuna/src/capture_task.rs`,
-`crates/yuna/src/screencopy.rs`, `crates/yuna/src/wlr_screencopy.rs`, `crates/yuna/src/mcp/captures.rs`,
+`crates/yuna/src/screencopy.rs`, `crates/yuna/src/wlr_screencopy.rs`, `crates/yuna/src/at_pointer.rs`, `crates/yuna/src/mcp/captures.rs`,
 `crates/yuna-scene/src/latch.rs`, `crates/yuna-scene/src/view.rs`
 
 ## When and how
 
-- **A capture shows a frame that was drawn anyway**: the one its output is about to draw, or else the last. Nothing is drawn
-  for it: at rest, a recorder's next copy waits for the next change, and costs nothing.
-- **No frame waits for a capture.** The GPU copies the image after the frame and before the next one; a task waits for the copy
+- **A capture shows a frame that was drawn anyway**: the one its output is about to draw, or else the last. At rest, a
+  recorder's next copy waits for the next change, and costs nothing.
+- **What shows at the pointer, a cursor or a drag's icon, is drawn for the capture that asks it**, into a small image that its
+  copy lays over the output's. A moving pointer costs no frame, and is news to such a capture alone. Refused: in the output's image,
+  which others need without it.
+- **No frame waits for a capture.** The GPU copies the image between its frame and the next; a task waits for the copy
   and writes it out. Refused: reading on the loop, as before, which cost an agent's program 6 % of its frames; a second
-  queue of the GPU, which not every GPU has, kept for the day a measure shows a frame lost.
-- **Clients that ask the same part of one output in `wl_shm` share its copy**, one a refresh at most, however often they ask. A dmabuf has a copy of its own, which the GPU writes there itself.
+  queue of the GPU, which not every GPU has, kept for when a measure shows a frame lost.
+- **Clients that ask the same part of one output in `wl_shm` share its copy**, one a refresh at most, however often they ask. A dmabuf has its own copy, written there by the GPU.
 - **A client's dmabuf is imported for its copy alone, and given to the GPU once no program uses it.** A driver may have every
   frame wait for what a program does in any buffer imported, a recorder's encoder for instance
   ([ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).
-  Refused: importing it when the client asks, which may be long before anything changes. Checked by
+  Refused: importing it when the client asks, maybe long before anything changes. Checked by
   `a_dmabuf_that_waits_is_not_imported` and `a_dmabuf_still_used_is_copied_into_once_it_is_not`.
 - **A waiting capture keeps its memory**, 33 MB at 4K. Agents and clients have separate limits. A copy counts until it
   ends, even after its frame or session is destroyed. Refused: one buffer for all, held by the slowest reader.
@@ -31,8 +34,8 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
   clicks. Refused: raw pixels or an uncompressed PNG, past what a model's API takes.
 - **Its mapping, and an id that `pointer` takes.** Refused: the mapping alone, since a model that adds wrong clicks elsewhere
   without a word.
-- **A window's capture is what is seen of it**, cut from its output, with whatever covers it: a click on a pixel reaches what
-  the picture shows there. Refused: the window drawn alone, whose covered part would take the click of another. A hidden
+- **A window's capture is what is seen of it**, cut from its output, with whatever covers it: a click reaches what
+  the picture shows. Refused: the window drawn alone, whose covered part would take the click of another. A hidden
   window is refused, with what shows it.
 
 ## What a client gets
@@ -51,8 +54,7 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
   view rooted at it or above it; nothing below it is drawn, so that a change in it damages nothing there. Refused: showing
   what is behind it, which tells its place and size only through what it hid, and leaves the user no sign that something was hidden.
 - **In a view of its own, a window is at opacity 1 with square corners**, as its application drew it; what it holds keeps
-  its own. Else a shared window would darken while it fades, and have black corners. An output's capture shows what the output
-  shows. Checked by `a_view_rooted_at_a_window_leaves_out_its_fade_and_its_corners`.
+  its own. Else a shared window would darken while it fades, and have black corners. Checked by `a_view_rooted_at_a_window_leaves_out_its_fade_and_its_corners`.
 - **The lock comes before every filter.** A capture of a locked session shows the lock, or black. Checked by the tests of
   `crates/yuna-scene/tests/scenes/lock.rs`.
 - **The marks are on nodes, set by the core alone**: never captured, a cursor or a drag's icon, shown while locked. Refused: a
@@ -65,7 +67,7 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
 ## Not built yet
 
 - **Windows never captured, for the user**: Stage 2c, in every capture that Yuna serves, the portals included. A program that
-  reads the display through the kernel sees them, and the setting's documentation will say so
+  reads the display through the kernel sees them: the setting's documentation will say so
   ([ADR-0216](../adr/0216-a-window-never-captured-is-hidden-from-what-asks-yuna.md)).
 - **A Wayland client's capture of one window**: Stage 2b, with `ext-foreign-toplevel-list-v1`. Whether it shows the window's
   popups is put to the owner then, and such a view gets its rate and its priority: until then a capture copies its output's
@@ -73,8 +75,7 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
 - **A capture lowers its own rate rather than cost a game a frame, and says so**: Stage 4, with a game's frames measured beside
   one.
 - **Consent, asked before a client captures**: with the desktop, through the share picker.
-- **The cursor in a capture**, for a client that asks it: M2.12f, once Yuna's own seat says which cursor. From Stage 2b, a
-  cursor on its own plane is not in the output's image: such a capture is then drawn, not copied.
+- **A cursor that a program only names** (an arrow, a hand) shows in no capture: Stage 2b, with the cursor themes.
 - **HDR captures**: Stage 5.
 
 This page was written with M2.10, from ADRs

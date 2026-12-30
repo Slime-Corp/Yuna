@@ -572,6 +572,10 @@ pub fn definitions() -> Value {
                     "max_size": { "type": "integer", "minimum": 1, "maximum": u32::MAX,
                         "description": "the most pixels on the image's longer side: a larger image \
                             is scaled down to it, its shape kept" },
+                    "cursor": { "type": "boolean",
+                        "description": "whether the image shows the cursor that the program \
+                            under the pointer drew, and the icon of a drag; false by default. A \
+                            cursor that a program only names, an arrow or a hand, is not drawn" },
                     "still_ms": { "type": "integer", "minimum": 1,
                         "maximum": MAX_WAIT.as_millis() as u64,
                         "description": "how long the picture must have been still first" },

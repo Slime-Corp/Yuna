@@ -112,13 +112,16 @@ pub(crate) struct SeatData {
     /// What its pointer and its keyboard hold and are on; none while they are asked, for they ask
     /// Yuna in turn ([`State::run_seat`]): in a box, since that takes them out at each input.
     pub rules: Option<Box<SeatRules>>,
-    /// What its clients have of it, and the cursor asked for, which Yuna does not draw yet.
+    /// What its clients have of it, and the cursor asked for, which the captures that ask it show
+    /// (`at_pointer.rs`).
     pub protocol: SeatProtocol,
     /// Its own keymap, to find which keys type a keysym. Its rules have it too: both change
     /// together.
     pub keymap: SeatKeymap,
     /// Whether its pointer has moved since the seat was made: until then it is nowhere.
     pub pointer_moved: bool,
+    /// How many times a surface shown at its pointer, a cursor or a drag's icon, was committed.
+    pub pointer_commits: u64,
     /// Whether what is shown changed since its pointer last looked at what is under it.
     pub looks_again: bool,
     /// What its rules have for its clients (`seat_events.rs`).
@@ -174,6 +177,7 @@ impl SeatData {
             protocol: SeatProtocol::new(name, capabilities, file),
             keymap,
             pointer_moved: false,
+            pointer_commits: 0,
             looks_again: false,
             deliveries: Deliveries::default(),
             clients: Vec::new(),

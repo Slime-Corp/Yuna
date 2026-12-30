@@ -51,6 +51,7 @@ use yuna_wayland::layer_shell::{
     Layer as WlrLayer, LayerShellDispatch, SURFACE_ROLE as LAYER_SURFACE_ROLE, ShellRequest,
     SurfaceEvent, SurfaceRequest,
 };
+use yuna_wayland::seat::CURSOR_ROLE;
 
 use crate::capture::{CaptureTicket, PendingCapture, WatchedFrame};
 use crate::captures_out::CapturesOut;
@@ -64,6 +65,7 @@ use crate::seats::{SeatData, ServedSeat, Serving};
 use crate::security_context::{SandboxNumber, Sandboxes};
 use crate::selection::Selections;
 use crate::shell::Toplevel;
+use crate::xwayland::DRAG_ICON_ROLE;
 use crate::{ClientArrival, ClientProcess, Error};
 
 /// The owner's seat's id, in every Yuna; an agent's is above it.
@@ -711,6 +713,14 @@ impl State {
             self.x11_menu_committed(&root);
         } else if get_role(&root) == Some(LAYER_SURFACE_ROLE) {
             self.layer_shell_committed(&root, &surfaces);
+        } else if matches!(get_role(&root), Some(CURSOR_ROLE | DRAG_ICON_ROLE)) {
+            let offset = with_states(&root, |states| {
+                let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+                attributes.current().buffer_delta.take()
+            });
+            let offset = offset.map(|by| (f64::from(by.x), f64::from(by.y)));
+            let root = yuna_wayland::ObjectId::from_raw(root.id());
+            self.pointer_surface_committed(&root, offset);
         }
         surfaces.clear();
         self.applied_in_tree = surfaces;

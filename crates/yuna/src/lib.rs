@@ -27,6 +27,7 @@
 //! across them.
 
 mod activation;
+mod at_pointer;
 mod canary;
 mod capture;
 mod capture_task;

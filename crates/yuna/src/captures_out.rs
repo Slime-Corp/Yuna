@@ -19,9 +19,10 @@ use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_clock::ClockMode;
 use yuna_output::RefreshAt;
 use yuna_render::{Readback, RenderError, Renderer, Submission};
-use yuna_types::{OutputId, PixelRect, WindowId};
+use yuna_types::{FrameId, OutputId, PixelRect, WindowId};
 
 use crate::Error;
+use crate::at_pointer::Shown;
 use crate::capture::{
     Area, Asker, CaptureTicket, CapturedFrame, Destination, Failure, Memory, PendingCapture,
     WatchedFrame,
@@ -122,7 +123,7 @@ impl CapturesOut {
     }
 
     /// The newest picture of this manager's region still being copied.
-    pub(crate) fn copied_for(&self, request: &WlrFrame) -> Option<u64> {
+    pub(crate) fn copied_for(&self, request: &WlrFrame) -> Option<&Shown> {
         let copies = self.out.iter().flat_map(|out| match &out.to {
             CopiedTo::Clients(copies) => copies.as_slice(),
             CopiedTo::Agent(_) => &[],
@@ -130,7 +131,7 @@ impl CapturesOut {
         let its = copies.filter(|copy| {
             matches!(&copy.waiting, Some(ClientEnd::Wlr(frame)) if frame.same_region(request))
         });
-        its.map(|copy| copy.copied.drawn_frames).max()
+        its.map(|copy| &copy.copied.shown).next_back()
     }
 
     /// Abandons the clients' frames that `are_they` names, and gives them: their buffers are
@@ -218,17 +219,22 @@ impl ClientEnd {
 /// What a client last copied of an output: what is new, and what changed, is told from it.
 #[derive(Debug)]
 pub(crate) struct LastCopy {
-    /// How many frames the output had drawn.
-    pub drawn_frames: u64,
+    /// What it had of the output.
+    pub shown: Shown,
     /// The output's size, in physical pixels.
     size: (u32, u32),
     /// What was drawn again since.
     changes: Watch,
 }
 
-/// What of `part` of an output of `size` changed since `last`, from `part`'s corner; all of it for a
-/// client that copied nothing of the output at that size.
-fn damage_since(last: Option<&LastCopy>, size: (u32, u32), part: PixelRect) -> Vec<PixelRect> {
+/// What of `part` of an output of `size` changed from `last` to `shown`, from `part`'s corner; all of
+/// it for a client that copied nothing of the output at that size.
+fn damage_since(
+    last: Option<&LastCopy>,
+    shown: &Shown,
+    size: (u32, u32),
+    part: PixelRect,
+) -> Vec<PixelRect> {
     let from_corner = |rect: PixelRect| PixelRect {
         x: rect.x - part.x,
         y: rect.y - part.y,
@@ -236,7 +242,14 @@ fn damage_since(last: Option<&LastCopy>, size: (u32, u32), part: PixelRect) -> V
     };
     match last.filter(|last| last.size == size) {
         Some(last) => {
-            let changed = last.changes.rects().into_iter();
+            // Where what shows at the pointer was, and where it is.
+            let at_pointer = [&last.shown.at_pointer, &shown.at_pointer];
+            let at_pointer = at_pointer
+                .into_iter()
+                .filter(|_| last.shown.at_pointer != shown.at_pointer)
+                .flatten()
+                .map(|shown| shown.rect);
+            let changed = last.changes.rects().into_iter().chain(at_pointer);
             changed
                 .filter_map(|rect| crate::changes::common(rect, part))
                 .map(from_corner)
@@ -246,10 +259,12 @@ fn damage_since(last: Option<&LastCopy>, size: (u32, u32), part: PixelRect) -> V
     }
 }
 
-/// The clients' `wl_shm` frames that show one part of an output.
+/// The clients' `wl_shm` frames that show one part of an output, with what shows at the pointer or
+/// without.
 #[derive(Debug)]
 struct SharedCopy {
     part: PixelRect,
+    pointer_of: Option<FrameId>,
     memory: Option<Readback>,
     writes: Vec<ShmWrite>,
     clients: Vec<ClientCopy>,
@@ -331,7 +346,7 @@ impl State {
         let bound = frame_bound(&self.renderer);
         self.captures_out.task = CaptureTask::inline(self.renderer.waiter(), bound);
         self.fail_copies_out("the task that finishes captures ended");
-        self.reconsider_wlr_captures();
+        self.reconsider_waiting_captures();
         self.ask_memory_again();
     }
 
@@ -368,7 +383,7 @@ impl State {
             Answer::Memory { capture, made } => self.capture_has_memory(capture, made),
             Answer::Copied(ended) => {
                 self.copy_ended(ended);
-                self.reconsider_wlr_captures();
+                self.reconsider_waiting_captures();
             }
         }
     }
@@ -436,8 +451,9 @@ impl State {
             height,
         };
         let mut shared = std::mem::take(&mut self.captures_out.shared);
-        let deferred = self.defer_same_pictures(output.drawn_frames, captures);
+        let deferred = self.defer_same_pictures(index, captures);
         for capture in captures.drain(..) {
+            let pointer_of = capture.pointer_of();
             let memory = capture.memory.held();
             match capture.destination {
                 Destination::Agent {
@@ -445,6 +461,7 @@ impl State {
                     target,
                     size,
                     most,
+                    ..
                 } => match self.agent_area(index, target, size) {
                     Ok((area, window)) => {
                         let area = area.within(most);
@@ -468,7 +485,7 @@ impl State {
                             scale: self.outputs[index].mode.scale().get(),
                             changes: self.watches.watch(self.outputs[index].id, Some(part)),
                         };
-                        let given = self.give_copy(index, part, memory);
+                        let given = self.give_copy(index, part, pointer_of, memory);
                         let to = CopiedTo::Agent(agent);
                         self.copy_given(index, given, part, (to, Vec::new()), presented);
                     }
@@ -479,26 +496,26 @@ impl State {
                 },
                 Destination::Client(frame) => {
                     let buffer = frame.buffer();
-                    let copy = self.client_copy(index, whole, ClientEnd::Ext(frame));
+                    let copy = self.client_copy(index, whole, pointer_of, ClientEnd::Ext(frame));
                     let keep = copy.copied_before;
-                    let spare = share(&mut shared, whole, memory, copy, buffer);
+                    let spare = share(&mut shared, (whole, pointer_of), memory, copy, buffer);
                     self.reuse_memory(spare, keep);
                 }
                 Destination::Wlr(frame, WlrBuffer::Shm(buffer)) => {
                     let part = frame.part();
-                    let copy = self.client_copy(index, part, ClientEnd::Wlr(frame));
+                    let copy = self.client_copy(index, part, pointer_of, ClientEnd::Wlr(frame));
                     let keep = copy.copied_before;
-                    let spare = share(&mut shared, part, memory, copy, buffer);
+                    let spare = share(&mut shared, (part, pointer_of), memory, copy, buffer);
                     self.reuse_memory(spare, keep);
                 }
                 Destination::Wlr(frame, WlrBuffer::Dmabuf(dmabuf)) => {
-                    self.copy_into_dmabuf(index, frame, &dmabuf, presented);
+                    self.copy_into_dmabuf(index, (frame, &dmabuf), pointer_of, presented);
                 }
                 Destination::Nobody(_) => self.take_back_memory(memory),
             }
         }
         for copy in shared.drain(..) {
-            let given = self.give_copy(index, copy.part, copy.memory);
+            let given = self.give_copy(index, copy.part, copy.pointer_of, copy.memory);
             let to = (CopiedTo::Clients(copy.clients), copy.writes);
             self.copy_given(index, given, copy.part, to, presented);
         }
@@ -507,7 +524,7 @@ impl State {
             // Inline completions can reconsider pending requests in the middle of
             // this batch. Only let them see duplicates once every copy was submitted.
             self.pending_captures.extend(deferred);
-            self.reconsider_wlr_captures();
+            self.reconsider_waiting_captures();
         }
     }
 
@@ -515,7 +532,7 @@ impl State {
     /// receive, including an earlier request in this batch for the same region.
     fn defer_same_pictures(
         &self,
-        drawn: u64,
+        index: usize,
         captures: &mut Vec<PendingCapture>,
     ) -> Vec<PendingCapture> {
         let mut deferred = Vec::new();
@@ -523,7 +540,8 @@ impl State {
         while at < captures.len() {
             let has_it = match &captures[at].destination {
                 Destination::Wlr(request, _) if request.with_damage() => {
-                    request.last_picture(self) == Some(drawn)
+                    let shown = self.outputs[index].shown_in_copy(captures[at].pointer_of());
+                    request.last_picture(self) == Some(shown)
                         || captures[..at].iter().any(|earlier| {
                             matches!(&earlier.destination, Destination::Wlr(other, _)
                                 if other.same_region(request))
@@ -549,8 +567,8 @@ impl State {
     fn copy_into_dmabuf(
         &mut self,
         index: usize,
-        frame: WlrFrame,
-        dmabuf: &ClientDmabuf,
+        (frame, dmabuf): (WlrFrame, &ClientDmabuf),
+        pointer_of: Option<FrameId>,
         presented: RefreshAt,
     ) {
         let mut into = match dmabuf.copy_target(&self.renderer, self.dmabuf_offer) {
@@ -562,25 +580,28 @@ impl State {
             }
         };
         let part = frame.part();
-        let copy = self.client_copy(index, part, ClientEnd::Wlr(frame));
-        let target = &mut self.outputs[index].target;
-        let given = target.copy_to_dmabuf(&mut self.renderer, part, &mut into);
+        let copy = self.client_copy(index, part, pointer_of, ClientEnd::Wlr(frame));
+        let (target, over) = self.outputs[index].image_and_over(pointer_of);
+        let given = target.copy_to_dmabuf(&mut self.renderer, part, over, &mut into);
         let given = given.map(|submission| (submission, CopiedInto::Dmabuf(into)));
         let to = (CopiedTo::Clients(vec![copy]), Vec::new());
         self.copy_given(index, given, part, to, presented);
     }
 
-    /// Gives the GPU a copy of `part` of output `index`'s last frame into the memory the task made.
+    /// Gives the GPU a copy of `part` of output `index`'s last frame into the memory the task made,
+    /// and over it what was drawn at the pointer for the captures of `pointer_of`.
     fn give_copy(
         &mut self,
         index: usize,
         part: PixelRect,
+        pointer_of: Option<FrameId>,
         memory: Option<Readback>,
     ) -> Result<(Submission, CopiedInto), RenderError> {
         let began = Instant::now();
         let mut pixels = memory.ok_or(RenderError::OutOfMemory)?;
         let output = &mut self.outputs[index];
-        let submission = match output.target.copy(&mut self.renderer, part, &mut pixels) {
+        let (target, over) = output.image_and_over(pointer_of);
+        let submission = match target.copy(&mut self.renderer, part, over, &mut pixels) {
             Ok(submission) => submission,
             Err(error) => {
                 self.take_back_memory(Some(pixels));
@@ -630,21 +651,28 @@ impl State {
     }
 
     /// `end`'s share of a copy of `part` of output `index`, made now.
-    fn client_copy(&mut self, index: usize, part: PixelRect, end: ClientEnd) -> ClientCopy {
+    fn client_copy(
+        &mut self,
+        index: usize,
+        part: PixelRect,
+        pointer_of: Option<FrameId>,
+        end: ClientEnd,
+    ) -> ClientCopy {
         let output = &self.outputs[index];
         let size = (output.mode.width(), output.mode.height());
         let last = match &end {
             ClientEnd::Ext(frame) => self.screencopy.last_copy(frame),
             ClientEnd::Wlr(frame) => self.wlr_copies.last(frame),
         };
+        let shown = output.shown_in_copy(pointer_of);
         ClientCopy {
             client: end.client().clone(),
-            damage: damage_since(last, size, part),
+            damage: damage_since(last, &shown, size, part),
             copied_before: last.is_some(),
             waiting: Some(end),
             abandoned: Arc::default(),
             copied: LastCopy {
-                drawn_frames: output.drawn_frames,
+                shown,
                 size,
                 changes: self.watches.watch(output.id, None),
             },
@@ -756,11 +784,11 @@ pub(crate) fn bytes_of(part: PixelRect) -> usize {
     part.width as usize * part.height as usize * 4
 }
 
-/// Adds `copy`, of `part` into `buffer`, to the one of `shared` that shows the same part, or as a
-/// new one. Gives back `memory` where that one has some already.
+/// Adds `copy` into `buffer`, of a part, with what shows at the pointer or without, to the one of
+/// `shared` that shows the same, or as a new one. Gives back `memory` where that one has some already.
 fn share(
     shared: &mut Vec<SharedCopy>,
-    part: PixelRect,
+    (part, pointer_of): (PixelRect, Option<FrameId>),
     memory: Option<Readback>,
     copy: ClientCopy,
     buffer: WlBuffer,
@@ -770,7 +798,9 @@ fn share(
         abandoned: Arc::clone(&copy.abandoned),
         made: false,
     };
-    match shared.iter_mut().find(|shared| shared.part == part) {
+    let shows_the_same =
+        |shared: &&mut SharedCopy| (shared.part, shared.pointer_of) == (part, pointer_of);
+    match shared.iter_mut().find(shows_the_same) {
         Some(shared) => {
             shared.writes.push(write);
             shared.clients.push(copy);
@@ -783,6 +813,7 @@ fn share(
         None => {
             shared.push(SharedCopy {
                 part,
+                pointer_of,
                 memory,
                 writes: vec![write],
                 clients: vec![copy],

@@ -47,6 +47,7 @@ use yuna_render::{RenderError, Renderer};
 use yuna_types::{FrameId, OutputId};
 
 use crate::Error;
+use crate::at_pointer::DrawnAtPointer;
 use crate::capture::Failure;
 use crate::frame_record::{FrameOutcome, FrameRecord};
 use crate::frames::{Running, TakenFeedback};
@@ -212,6 +213,7 @@ impl State {
         for (given, _image) in std::mem::take(&mut self.frames_out.aside) {
             self.take_back(given);
         }
+        self.end_drawn_at_pointer();
         for index in 0..self.outputs.len() {
             self.end_flight(index);
             self.lose_frame_to_show(index);
@@ -231,10 +233,12 @@ impl State {
         self.frames_out() >= MOST_FRAMES_OUT
     }
 
-    /// How many frames given to the GPU have not ended.
+    /// How many frames given to the GPU have not ended, those drawn at the pointer included.
     pub(crate) fn frames_out(&self) -> usize {
         let flights = self.outputs.iter().filter(|o| o.flight.is_some()).count();
-        flights + self.frames_out.aside.len()
+        let is_drawn = |drawn: &DrawnAtPointer| drawn.given.is_some();
+        let at_pointer = self.outputs.iter().filter_map(|o| o.at_pointer.as_ref());
+        flights + at_pointer.filter(|drawn| is_drawn(drawn)).count() + self.frames_out.aside.len()
     }
 
     /// Whether a task waits for the frames given to the GPU: none does once it ended.
@@ -285,6 +289,21 @@ impl State {
             self.flight_overdue(index);
         } else if let Some(watch) = watched {
             watch.add(frame);
+        }
+    }
+
+    /// `frame`, drawn at the pointer, is the GPU's: it ends when the GPU is done, as an output's does,
+    /// which its captures do not wait for.
+    pub(crate) fn watch_drawn_at_pointer(&mut self, frame: &yuna_render::Frame) {
+        let watched = self.frames_out.watch.as_ref().filter(|watch| watch.runs());
+        if let Some(watch) = watched {
+            watch.add(*frame);
+        }
+        if watched.is_none() || self.clock.mode() == ClockMode::Manual {
+            // One that is not done by then is asked again at the next frame's end.
+            let bound = self.frames_out.bound(&self.renderer);
+            let _ = self.renderer.wait(frame, bound);
+            self.end_drawn_at_pointer();
         }
     }
 
@@ -340,6 +359,7 @@ impl State {
         for (given, _image) in aside {
             self.take_back(given);
         }
+        self.end_drawn_at_pointer();
         for index in 0..self.outputs.len() {
             if self.is_flight_done(index) {
                 room = true;
@@ -442,8 +462,15 @@ impl State {
         self.frames_out.aside.push((given, old.unwrap_or(target)));
     }
 
+    /// Keeps aside what the GPU may still use of `drawn`, which its output no longer holds.
+    pub(crate) fn keep_drawn_at_pointer_aside(&mut self, drawn: DrawnAtPointer) {
+        if let Some(given) = drawn.given {
+            self.frames_out.aside.push((given, drawn.target));
+        }
+    }
+
     /// Gives back what `given`, done, held: its list to the scene, its dmabufs to their clients.
-    fn take_back(&mut self, given: GivenFrame) {
+    pub(crate) fn take_back(&mut self, given: GivenFrame) {
         if let Some(feed) = &mut self.scene_feed {
             feed.take_back(given);
         }

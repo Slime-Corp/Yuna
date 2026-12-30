@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use yuna_colour::steps::BlendFormat;
 use yuna_render::{
-    Canvas, DeviceInfo, DmabufTarget, Frame, FrameTimes, QueuePriority, Readback, RenderError,
-    Renderer, Submission, Vulkan,
+    Canvas, DeviceInfo, DmabufTarget, Frame, FrameTimes, Over, QueuePriority, Readback,
+    RenderError, Renderer, Submission, Vulkan,
 };
 use yuna_types::{DeviceId, OutputId, PixelRect};
 
@@ -116,8 +116,13 @@ pub(crate) struct Target {
 impl Target {
     /// Makes one for an output of `mode`.
     pub(crate) fn new(renderer: &Renderer, mode: OutputMode) -> Result<Target, Error> {
+        Target::of_size(renderer, (mode.width(), mode.height()))
+    }
+
+    /// Makes one of `size`, in pixels.
+    pub(crate) fn of_size(renderer: &Renderer, size: (u32, u32)) -> Result<Target, Error> {
         let canvas = renderer
-            .canvas((mode.width(), mode.height()), FORMAT, 1)
+            .canvas(size, FORMAT, 1)
             .map_err(|e| Error::Renderer(format!("cannot allocate an output's image: {e}")))?;
         Ok(Target {
             canvas,
@@ -144,30 +149,43 @@ impl Target {
         self.whole_next = true;
     }
 
-    /// Gives the GPU a copy of `part` of the last frame into `into`.
+    /// The last frame, to lay over a copy of another image, its top-left corner at `at` there; none
+    /// when it holds none.
+    pub(crate) fn over(&mut self, at: (u32, u32)) -> Option<Over<'_>> {
+        Some(Over {
+            canvas: &mut self.canvas,
+            frame: self.frame.as_ref()?,
+            at,
+        })
+    }
+
+    /// Gives the GPU a copy of `part` of the last frame into `into`, `over` laid over it.
     pub(crate) fn copy(
         &mut self,
         renderer: &mut Renderer,
         part: PixelRect,
+        over: Option<Over<'_>>,
         into: &mut Readback,
     ) -> Result<Submission, RenderError> {
         let frame = self
             .frame
             .ok_or(RenderError::Refused("it holds no frame"))?;
-        renderer.copy(&mut self.canvas, &frame, part, into)
+        renderer.copy(&mut self.canvas, &frame, part, over, into)
     }
 
-    /// Gives the GPU a copy of `part` of the last frame into a client's dmabuf, `into`.
+    /// Gives the GPU a copy of `part` of the last frame into a client's dmabuf, `into`, `over` laid
+    /// over it.
     pub(crate) fn copy_to_dmabuf(
         &mut self,
         renderer: &mut Renderer,
         part: PixelRect,
+        over: Option<Over<'_>>,
         into: &mut DmabufTarget,
     ) -> Result<Submission, RenderError> {
         let frame = self
             .frame
             .ok_or(RenderError::Refused("it holds no frame"))?;
-        renderer.copy_to_dmabuf(&mut self.canvas, &frame, part, into)
+        renderer.copy_to_dmabuf(&mut self.canvas, &frame, part, over, into)
     }
 
     /// The pixels of `part` of the last frame of output `id`, as bytes B, G, R, A, opaque, row by

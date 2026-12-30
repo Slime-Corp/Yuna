@@ -528,6 +528,7 @@ impl State {
             // Those it will hold the pixels of: a capture asked from here on is another's, unless
             // nothing changes meanwhile.
             self.claim_captures(output_id, drew, running.frame);
+            self.draw_for_captures(index, running.frame);
         }
         let refreshed = Refreshed {
             running,
@@ -656,7 +657,7 @@ impl State {
     }
 
     /// Sends the frame callbacks the surfaces of the toplevel of `root` wait for, stamped `now`.
-    fn send_frames(&mut self, root: &WlSurface, now: Duration) {
+    pub(crate) fn send_frames(&mut self, root: &WlSurface, now: Duration) {
         let mut sent = 0;
         self.for_each_window_tree(root, |tree| sent += send_frame_callbacks(tree, now));
         if sent > 0 {
