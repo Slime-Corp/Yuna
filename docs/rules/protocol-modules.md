@@ -47,7 +47,9 @@ and the single-owner library rule of
   entries that have none, all older than M2.21, and only goes down.
 - **Every file in the `src/` of the map's other crates that names wayland-rs is listed under
   `[wayland-rs]` in `crates/map.toml` (owner).** The list only shrinks as modules move onto
-  `yuna-wayland`. Tests, which are clients too, are not listed.
+  `yuna-wayland`. Tests, which are clients too, are not listed. One entry came on the owner's go,
+  `crates/yuna/src/seat_check.rs`, under `[smithay]` too: it compares [the seat](seat.md) with
+  Smithay's, and goes with it at M2.12e.
 - **A library moving into its level-2 crate may name `transitional = "yuna"` under `[libraries]`**
   until `yuna`'s remaining callers leave. No third crate may depend on it.
 

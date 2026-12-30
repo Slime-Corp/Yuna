@@ -26,7 +26,7 @@ for target in $targets; do
     # four at once. With `-fork`, libFuzzer only counts the inputs past the limits, unless told not
     # to ignore them. Mesa keeps memory of its own for as long as its process runs, which the leak
     # detector would take for Yuna's.
-    input)
+    input_whole)
         limits=(-max_len=144 -timeout=20 -rss_limit_mb=2048 -fork=4)
         limits+=(-ignore_timeouts=0 -ignore_ooms=0)
         sanitizer="detect_leaks=0"

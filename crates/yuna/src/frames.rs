@@ -102,6 +102,7 @@ use crate::flights::Refreshed;
 use crate::output::{RefreshAt, VirtualOutput};
 use crate::popups::for_each_window_surface;
 use crate::rest::{DrawCause, Source, Wake};
+use crate::seat_check::Did;
 use crate::shell::Told;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
@@ -940,7 +941,7 @@ impl State {
     /// focus goes through here.
     pub(crate) fn give_keyboard_to(&mut self, seat: SeatId, window: Option<WlSurface>) {
         let window = window.filter(Resource::is_alive);
-        let focus = self.keyboard_focus(seat, window);
+        let focus = self.keyboard_focus(seat, window.clone());
         let Some(keyboard) = self.seat(seat).map(|data| data.keyboard.clone()) else {
             return;
         };
@@ -950,15 +951,23 @@ impl State {
         if fields_move {
             self.leave_text_fields(seat);
         }
+        let mut entered = None;
         if keyboard.current_focus() != focus {
             self.give_selections_to(seat, focus.as_ref());
-            keyboard.set_focus(self, focus.clone(), SERIAL_COUNTER.next_serial());
+            let serial = SERIAL_COUNTER.next_serial();
+            keyboard.set_focus(self, focus.clone(), serial);
+            entered = Some(serial);
             // X11 has its own input focus, which its manager sets.
             self.focus_x11(seat, focus.as_ref());
         }
         if fields_move {
             self.enter_text_fields(seat, focus);
         }
+        let did = Did::Keyboard {
+            window: window.as_ref(),
+            entered,
+        };
+        self.check_seat(seat, did);
     }
 
     /// Arms the hidden windows' deadline at the earliest time a hidden window waiting

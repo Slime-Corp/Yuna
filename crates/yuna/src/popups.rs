@@ -47,6 +47,7 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Resource, Weak};
 use yuna_types::{OutputId, SeatId, WindowId};
 
+use crate::seat_check::Did;
 use crate::seats::SeatData;
 use crate::shell::{Toplevel, has_buffer, refuse_second_role};
 use crate::state::State;
@@ -212,15 +213,51 @@ impl State {
             return;
         }
         let seat = self.served.id();
-        if !self.grab_serial_is_valid(seat, &toplevel, serial) {
+        self.check_popup_asked(seat, &popup, &toplevel, serial);
+        self.answer_popup_grab(seat, &toplevel, &popup, serial);
+        self.check_seat(seat, Did::PopupAnswered);
+    }
+
+    /// Asks `yuna-seat` for the same grab, in the tests, unless a layer surface holds the keyboard:
+    /// the core refuses the grab then, whatever the seat's rules say.
+    fn check_popup_asked(
+        &mut self,
+        seat: SeatId,
+        popup: &PopupSurface,
+        toplevel: &WlSurface,
+        serial: Serial,
+    ) {
+        if let Some(parent) = popup.get_parent_surface()
+            && self.layer_shell_keyboard_focus().is_none()
+        {
+            let did = Did::PopupAsked {
+                popup: popup.wl_surface(),
+                parent: &parent,
+                root: toplevel,
+                serial,
+            };
+            self.check_seat(seat, did);
+        }
+    }
+
+    /// Gives the grab that `popup`, tracked on the toplevel whose surface is `toplevel`, asked with
+    /// `serial`, or dismisses it.
+    fn answer_popup_grab(
+        &mut self,
+        seat: SeatId,
+        toplevel: &WlSurface,
+        popup: &PopupSurface,
+        serial: Serial,
+    ) {
+        if !self.grab_serial_is_valid(seat, toplevel, serial) {
             tracing::debug!("a popup grab with a serial its seat did not send is refused");
-            self.dismiss_popup(&toplevel, &popup);
+            self.dismiss_popup(toplevel, popup);
             return;
         }
         if self.layer_shell_keyboard_focus().is_some() {
             // The grab would take the keyboard from it, and end at the next arrangement.
             tracing::debug!("a popup grab is refused: a layer surface holds the keyboard");
-            self.dismiss_popup(&toplevel, &popup);
+            self.dismiss_popup(toplevel, popup);
             return;
         }
         // Smithay refuses, with a protocol error, a grab whose parent is not the topmost grabbing
@@ -234,14 +271,14 @@ impl State {
             self.end_popup_grab(seat);
         }
         // The older grab's popups are dismissed, and this one with them if one was its parent.
-        if is_tracked(&toplevel, popup.wl_surface()) {
-            self.start_popup_grab(seat, &toplevel, &popup, serial);
+        if is_tracked(toplevel, popup.wl_surface()) {
+            self.start_popup_grab(seat, toplevel, popup, serial);
         } else {
             tracing::debug!("a popup dismissed with the older grab takes no grab");
         }
         // The keyboard stays in this window until the next refresh: on the topmost popup of the
         // grab, or back on the window when there is none.
-        self.give_keyboard_to(seat, Some(toplevel));
+        self.give_keyboard_to(seat, Some(toplevel.clone()));
     }
 
     /// Asks Smithay for the grab of `popup` on `seat`, a popup Yuna tracks on the toplevel whose
@@ -617,7 +654,7 @@ pub(crate) fn for_each_window_surface(toplevel: &WlSurface, mut visit: impl FnMu
 /// `toplevel`, alive and not dismissed. Walks at most [`MAX_POPUPS_PER_WINDOW`] popups. Smithay
 /// keeps the tree of a destroyed surface while its popups live, but each was dismissed when the
 /// surface went (`dismiss_popups_of`): none of them is tracked.
-fn is_tracked(toplevel: &WlSurface, popup_surface: &WlSurface) -> bool {
+pub(crate) fn is_tracked(toplevel: &WlSurface, popup_surface: &WlSurface) -> bool {
     toplevel.is_alive()
         && PopupManager::popups_for_surface(toplevel)
             .any(|(popup, _)| popup.wl_surface() == popup_surface)

@@ -433,7 +433,7 @@ owner's desktop while other sessions worked, and say an order of size alone.
 - **WLCS's build**: 1 min 36 s.
 - **A program that reads nothing is cut off** after 42,400 motions of the pointer over it, 57,400 of a
   drag (`input_net.rs`, on the manual clock): 5 to 7 s of an 8,000 Hz mouse.
-- **The fuzz target `input`**: about 0.1 s a run, most of it Yuna's start; 8 runs a second on four
+- **The fuzz target `input_whole`**, `input` until M2.12d: about 0.1 s a run, most of it Yuna's start; 8 runs a second on four
   processes. Some 8,000 random sequences of 48 steps, and 3,429 made from the seeds, without the
   sanitizer, found one defect ([debt](debt.md#keyboard-layouts)) and one false alarm of
   `check_popups_and_keyboard`, repaired. On GitHub's runner, 600 s gave about 5,000 runs and no

@@ -1,0 +1,17 @@
+[package]
+name = "yuna-seat"
+description = "The rules of Yuna's seat: focus, held keys and buttons, grabs, and what a client that stopped reading is owed, with no Wayland object"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+yuna-types = { path = "../yuna-types" }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

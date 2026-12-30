@@ -40,6 +40,7 @@ use crate::render::Device;
 use crate::render::vulkan::red_first;
 use crate::rest::{RestCounts, Source, Wake, insert_source};
 use crate::scene::SceneFeed;
+use crate::seat_check::{SeatCheck, SeatDifference};
 use crate::seats::ServedSeat;
 use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
@@ -98,6 +99,10 @@ pub struct Config {
     /// differs. For tests: it reads each buffer that changed whole. Off by default
     /// ([ADR-0205](../../../docs/adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)).
     pub check_scene: bool,
+    /// Whether the seat's rules, `yuna-seat`'s, follow Smithay's seat and are compared with it at
+    /// each input: a difference panics, saying what differs. For tests. Off by default
+    /// ([rules](../../../docs/rules/seat.md)).
+    pub check_seat: bool,
 }
 
 impl Default for Config {
@@ -118,6 +123,7 @@ impl Default for Config {
             },
             xwayland: None,
             check_scene: false,
+            check_seat: false,
         }
     }
 }
@@ -531,6 +537,11 @@ impl Compositor {
             state.dmabuf_offer.device,
             config.check_scene,
         ));
+        if config.check_seat
+            && let Some(data) = &mut state.seat
+        {
+            data.check = Some(SeatCheck::new(data));
+        }
         for mode in config.outputs {
             state.add_output(seat, mode).map_err(output_error)?;
         }
@@ -1586,6 +1597,17 @@ impl Compositor {
     #[doc(hidden)]
     pub fn check_windows(&self) -> Result<(), String> {
         self.state.check_windows()
+    }
+
+    /// Where the seat's rules differed from Smithay's seat so far, on purpose, each once. For tests:
+    /// nothing without [`Config::check_seat`].
+    #[doc(hidden)]
+    pub fn seat_differences(&self) -> Vec<SeatDifference> {
+        let data = self.state.seat.as_ref();
+        let check = data.and_then(|data| data.check.as_ref());
+        check
+            .map(|check| check.listed().collect())
+            .unwrap_or_default()
     }
 
     /// Checks the popups and the keyboard: every popup tracked is in the tree of the mapped

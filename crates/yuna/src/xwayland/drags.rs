@@ -40,6 +40,7 @@ use super::manager::{Command, ManagerEvent};
 use crate::clock::Deadline;
 use crate::input::Hit;
 use crate::locks::lock;
+use crate::seat_check::Did;
 use crate::selection::{DragOffer, DragSource, MimeTypesForX11, drag_devices, reader_pipe};
 use crate::state::State;
 
@@ -387,13 +388,7 @@ impl State {
         location: Point<f64, Logical>,
         under: Option<(WlSurface, Point<f64, Logical>)>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let follows = self
-            .x11
-            .drags
-            .seats
-            .get(&seat)
-            .is_some_and(SeatDrags::follows_motion);
-        if !follows {
+        if !self.drag_follows_pointer(seat) {
             return under;
         }
         let (pick, origin) = self.drag_pick(seat, location);
@@ -407,6 +402,12 @@ impl State {
             Some(focus) => focus.zip(origin),
             None => under,
         }
+    }
+
+    /// Whether a drag, not the hit test alone, decides where `seat`'s pointer goes.
+    pub(crate) fn drag_follows_pointer(&self, seat: SeatId) -> bool {
+        let drags = self.x11.drags.seats.get(&seat);
+        drags.is_some_and(SeatDrags::follows_motion)
     }
 
     /// `seat`'s pointer holds no button any more: an X11 program's drag waits for its source
@@ -500,6 +501,9 @@ impl State {
     /// back on what is under it at the round's end, outside Smithay's grab, which calls this.
     pub(crate) fn wayland_drag_ended(&mut self, seat: SeatId, released: bool) {
         self.x11.drags.refocus.insert(seat);
+        if !released {
+            self.check_seat(seat, Did::DragCancelled);
+        }
         let Some(grab) = self
             .x11
             .drags
