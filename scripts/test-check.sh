@@ -133,8 +133,8 @@ expect_stopped map "a global's entry that matches nothing" "the global GONE .* m
 expect_stopped map "a new file of yuna naming Smithay" "named.rs:1 names Smithay without its entry" \
     "printf 'use smithay::utils::Rectangle;\n' > crates/yuna-core/src/named.rs"
 # The map's other failures, each on the real workspace (its unit tests prove them on fixtures).
-expect_stopped map "a crate of the workspace left out of the map" "the crate yuna-motion is in the workspace but not in crates/map.toml" \
-    "sed -i '/^yuna-motion = /d' crates/map.toml"
+expect_stopped map "a crate of the workspace left out of the map" "the crate yuna-surfaces is in the workspace but not in crates/map.toml" \
+    "sed -i '/^yuna-surfaces = /d' crates/map.toml"
 expect_stopped map "the bench depending on a crate of Yuna's" "yuna-bench, outside the map, depends on yuna-types" \
     "sed -i 's|^serde_json.workspace = true$|&\nyuna-types = { path = \"../yuna-types\" }|' crates/yuna-bench/Cargo.toml"
 expect_stopped map "a crate of the map depending on the bench beyond its tests" "yuna-wlcs depends on yuna-bench, a crate outside the map" \
