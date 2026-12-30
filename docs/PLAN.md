@@ -34,7 +34,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **M2.22, the outputs**: done on 2026-12-30 ([rules](rules/outputs.md)). Every output's frames go to a screen behind one
   contract, held by `yuna-clock`, `yuna-output` and `yuna-headless`; the headless tests run on the virtual screens, and again
   on played ones that are busy, late, refuse or go away. The drawing and the captures leave `State` with
-  [M2.23](plan/m2.23-the-core.md), as the owner chose.
+  [M2.23](rules/core.md), as the owner chose.
 - **M2.24, the event loop**: done on 2026-12-30 ([rules](rules/event-loop.md)). Yuna runs on `yuna-loop`; calloop stays in `Cargo.lock` for
   Smithay until M2.19, and in `references/loop`, which compares the two. **Its trial goes on beside, to 2027-01-06**: agents use the build of
   `1cd156a2`, whose store path begins with `yvvsp3yp`, since system generation 695, on 2026-12-30; a session begun before keeps the old one.
@@ -45,11 +45,15 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   system's next change of Yuna; the week starts again if the fix
   touches the loop or the order in which things run. A sandbox whose socket is shut
   down keeps a processor busy in the build of `1cd156a2`: known, fixed at the merge, and no reason to start again. One that would need calloop back goes to the owner, and what builds on the loop stops.
-- **M2.23, the core**: taken on 2026-12-30 ([its file](plan/m2.23-the-core.md)). Files move once M2.12f's work is in `main`.
+- **M2.23, the core**: done on 2026-12-30 ([rules](rules/core.md)). The compositor is `yuna-core`; the command socket,
+  `yuna-socket`; the agents' server, `yuna-mcp`; and `yuna`, the program alone. They reach the core by its public interface, and a
+  change in one of them no longer builds it. The drawing and the captures are a part apart in it. Each field left in
+  `State` names the milestone that takes it out, in `crates/map.toml`.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
-  ([owner runs](owner-runs.md)); what a capture shows of a cursor that a program only names, nothing today ([debt](debt.md)); then
+  ([owner runs](owner-runs.md)); what a capture shows of a cursor that a program only names, nothing today ([debt](debt.md)); whether
+  a capture of an output at rest may delay a program's frame, or be answered a refresh later ([debt](debt.md)); then
   the go for `ext-session-lock-v1`, which has no file yet, and for touch driven by a test ([the order](plan/README.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
@@ -61,7 +65,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 | Stage | Goal | Status |
 |---|---|---|
 | 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.18, M2.20 to M2.22, M2.24 done |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.18, M2.20 to M2.24 done |
 | 2b, 2c | A desktop to log in to; the features | After 2a's gate |
 
 ## Ideas
