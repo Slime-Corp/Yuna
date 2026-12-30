@@ -76,8 +76,8 @@ pub(crate) const MAX_X11_ENTERS: u8 = 2;
 
 /// How many of those enters it may keep for later: a program that reads late what the pointer did
 /// enters the proxy for showings that are past, and would have none left where the pointer rests.
-/// All at once, on as many devices as a client may have (`MAX_DEVICES_PER_CLIENT`), they are some
-/// 800 KiB of offers, of the 1 MiB that Yuna keeps for it.
+/// On as many devices as a client may have (`MAX_DEVICES_PER_CLIENT`), they are some 800 KiB of offers
+/// in all, less than the 1 MiB that Yuna keeps for it.
 const MAX_X11_ENTERS_KEPT: u8 = 6;
 
 /// What a drop does with the data, as Wayland and XDND both name it; none for a target that

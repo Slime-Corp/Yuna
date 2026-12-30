@@ -31,7 +31,9 @@ use std::sync::{Arc, Mutex};
 
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::compositor::give_role;
+use wayland_server::Resource as _;
 use wayland_server::protocol::wl_data_device_manager::DndAction;
+use wayland_server::protocol::wl_data_offer;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_seat::{DragId, Event, On};
 use yuna_types::{ClientId, SeatId, SurfaceId};
@@ -587,7 +589,7 @@ impl State {
                         offer,
                     });
                 }
-                // An offer on each device, of some kilobytes: written at once, not counted in a burst.
+                // An offer on each device, of some kilobytes each: written without waiting for a burst.
                 self.write_to(seat, *client);
             }
             Event::DragMotion {
@@ -692,15 +694,18 @@ impl State {
     }
 
     /// Whether the surface under a Wayland client's drag may accept it later: its program did not yet, or
-    /// is still to be told of it.
+    /// is still to be told of it and must answer, as from version 3 (`State::drag_enters`).
     fn may_still_accept(&self, seat: SeatId, glue: &FromWayland, on: On) -> bool {
         if let Some(entered) = glue.entered_on(on) {
             let offer = entered.offer.as_ref();
             return offer.is_some_and(|offer| offer.offers_something() && !offer.is_accepted());
         }
         let target = self.surface_named(seat, on.surface);
-        let has_a_device = |target| drag_devices(self, seat, &target).next().is_some();
-        matches!(glue.source, DragSource::Client(_)) && target.is_some_and(has_a_device)
+        let must_answer = |target| {
+            let mut devices = drag_devices(self, seat, &target);
+            devices.any(|it| it.version() >= wl_data_offer::REQ_SET_ACTIONS_SINCE)
+        };
+        matches!(glue.source, DragSource::Client(_)) && target.is_some_and(must_answer)
     }
 
     /// The X11 window `seat`'s pointer holds a button on, if it holds one on an X11 window: the
