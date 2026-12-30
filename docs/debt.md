@@ -282,9 +282,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   ([measurements](measurements.md#m111--a-keyboard-layouts-change-2026-11-18)). Kept, and
   measured again at Stage 2b
   ([ADR-0224](adr/0224-keyboards-that-share-a-keymap-share-a-state-compiled-on-the-state-thread.md)).
-- `type` reads the keys again at each call from a state other than the plain one, such as Num
-  Lock or Caps Lock on: 0.2 to 0.5 ms more a call in release (measurements). A cache by state
-  would keep them. Paid at Stage 2a, M2.12f (the seat's rest), by a cache by state.
 - `type` never holds a key that reaches a group only while held, such as `grp:switch`'s Right
   Alt: it locks groups alone. Every keymap of the evdev rules has the layout key `<I592>`,
   which locks the next group (`inet(evdev)` in xkeyboard-config 2.49). X11 never gets that key, but
