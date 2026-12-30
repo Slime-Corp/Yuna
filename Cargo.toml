@@ -68,7 +68,8 @@ zbus = { version = "6.10.0", default-features = false }
 wayland-server = { version = "0.31.14", features = ["libwayland_1_23"] }
 # The event loop every source of Yuna's runs on: sockets, timers, clients, programs' pipes.
 calloop = "0.14.5"
-# Keymaps: compiled for each seat, sent to clients, read by the tests' clients.
+# The tests' clients read their keymaps with it, and Smithay's keyboard, which Yuna no longer uses:
+# Yuna's own binding is in `yuna-input`.
 xkbcommon = "0.9.0"
 # The pixel formats of buffers and dmabufs, by their DRM four-character codes.
 drm-fourcc = "2.2.0"
@@ -83,9 +84,10 @@ wayland-protocols-wlr = "0.3.12"
 # Test clients of the headless compositor, in tests only (ADR-0025): the client side of the
 # Wayland protocol.
 wayland-client = "0.31.15"
-# The virtual keyboard's client side, `zwp_virtual_keyboard_v1`: the rivals' bench's
-# (crates/yuna-bench) and the tests' drivers'. Already in Cargo.lock through Smithay, MIT.
-wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
+# The virtual keyboard, `zwp_virtual_keyboard_v1`: its server side in Yuna, its client side in the
+# rivals' bench (crates/yuna-bench) and the tests' drivers. Already in Cargo.lock through Smithay,
+# MIT.
+wayland-protocols-misc = "0.3.12"
 # The Vulkan binding of Yuna's renderer (ADR-0203), `yuna-render`'s alone; MIT or Apache-2.0. It
 # loads the Vulkan loader at run time (`loaded`, through `libloading`, ISC): Yuna still starts where
 # there is none. Raised to 0.39 with `wgpu`, never before it.

@@ -13,8 +13,8 @@ use std::time::Duration;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{DispatchError, Proxy};
 use yuna::{
-    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, CheckSeat, ClockMode, Compositor, Config,
-    KeyboardLayout, OutputMode, ServedSeat,
+    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, ClockMode, Compositor, Config, KeyboardLayout,
+    OutputMode, ServedSeat,
 };
 use yuna_types::{OutputId, SeatId, Tiling};
 
@@ -33,10 +33,9 @@ const MAX_MENUS: usize = 3;
 /// The virtual keyboards, then pointers, a driver makes in one input.
 const MAX_DEVICES: usize = 3;
 const MENU: (i32, i32) = (120, 200);
-/// Linux's codes of the keys pressed: Tab, A, 2, both Shifts, left Ctrl, AltGr, Caps Lock. Neither
-/// Escape nor 1, the codes under which `type_text` types the first two characters that no key
-/// types, held or not (`docs/debt.md`, paid at M2.12e).
-const KEYS: [u32; 8] = [15, 30, 3, 42, 54, 29, 100, 58];
+/// Linux's codes of the keys pressed: Tab, A, 2, both Shifts, left Ctrl, AltGr, Caps Lock, and
+/// Escape and 1, under whose codes `type_text` types the first two characters that no key types.
+const KEYS: [u32; 10] = [15, 30, 3, 42, 54, 29, 100, 58, 1, 2];
 /// The layouts the seat and the virtual keyboards take: their names, then XKB's options.
 const LAYOUTS: [(&str, &str); 4] = [
     ("us", ""),
@@ -54,16 +53,15 @@ pub struct Reach {
     drops: u32,
 }
 
-/// Reads `bytes` as steps, and runs them on a Yuna of their own, whose seat is compared with
-/// `yuna-seat`'s rules as `check_seat` says.
+/// Reads `bytes` as steps, and runs them on a Yuna of their own.
 ///
 /// # Panics
 ///
 /// When Yuna panics, when its windows, its popups or its keyboard contradict themselves after a
 /// step, when a program is told what cannot follow what it was told before ([`Told`]), when Yuna
 /// ends one, which breaks no protocol here, and when a button or a key stays held at the end.
-pub fn run(bytes: &[u8], check_seat: CheckSeat) -> Reach {
-    let mut scene = Scene::new(check_seat);
+pub fn run(bytes: &[u8]) -> Reach {
+    let mut scene = Scene::new();
     let (steps, _) = bytes.as_chunks::<STEP>();
     for &[what, a, b] in steps.iter().take(MAX_STEPS) {
         scene.step(what, a, b);
@@ -82,8 +80,6 @@ struct Scene {
     keyboards: usize,
     pointers: usize,
     menus_grabbing: u32,
-    /// Whether a menu was open since the last check.
-    menu_open: bool,
 }
 
 /// A program: a client and what it knows of its own windows.
@@ -123,7 +119,7 @@ struct Told {
 }
 
 impl Scene {
-    fn new(check_seat: CheckSeat) -> Scene {
+    fn new() -> Scene {
         let mut compositor = Compositor::new(Config {
             seat: ServedSeat::Agent(AGENT_SEAT),
             outputs: Vec::new(),
@@ -131,7 +127,6 @@ impl Scene {
             listen: false,
             // The seeds aim at windows in columns.
             tiling: Tiling::Scrolling,
-            check_seat,
             ..Config::default()
         })
         .expect("the compositor starts");
@@ -153,7 +148,6 @@ impl Scene {
             keyboards: 0,
             pointers: 0,
             menus_grabbing: 0,
-            menu_open: false,
         };
         // A window to start from, as most of what the devices do needs one.
         scene.open_window(0);
@@ -230,18 +224,11 @@ impl Scene {
     /// and what Yuna holds. The programs and the driver never break the protocol: Yuna ends none.
     fn check(&mut self) {
         self.driver.roundtrip(&mut self.compositor);
-        // Yuna sends what ends a menu's grab without its `frame`, but at a press
-        // (`docs/debt.md`, paid at M2.12e).
-        let menu_open = self
-            .programs
-            .iter()
-            .any(|program| !program.menus.is_empty());
-        let may_owe_a_frame = std::mem::replace(&mut self.menu_open, menu_open) || menu_open;
         let held = self.compositor.pointer(self.seat).buttons;
         for program in &mut self.programs {
             let read = program.read(&mut self.compositor);
             read.expect("Yuna ends no program that broke nothing");
-            program.told.check_settled(&held, may_owe_a_frame);
+            program.told.check_settled(&held);
         }
         self.compositor
             .check_windows()
@@ -569,15 +556,12 @@ impl Told {
         }
     }
 
-    /// Checks, once all that was sent has come, that nothing is owed: an event's `frame`, unless
-    /// `may_owe_a_frame`, an `enter`'s modifiers, the release of a button that the seat no longer
-    /// holds, `held` being those it does.
-    fn check_settled(&mut self, held: &[u32], may_owe_a_frame: bool) {
+    /// Checks, once all that was sent has come, that nothing is owed: an event's `frame`,
+    /// an `enter`'s modifiers, the release of a button that the seat no longer holds, `held` being
+    /// those it does.
+    fn check_settled(&mut self, held: &[u32]) {
         let unframed = self.unframed.take();
-        assert!(
-            unframed.is_none() || may_owe_a_frame,
-            "{unframed:?} has no `frame`"
-        );
+        assert!(unframed.is_none(), "{unframed:?} has no `frame`");
         assert!(
             !self.modifiers_owed,
             "the keyboard's `enter` has no modifiers"
@@ -634,10 +618,7 @@ fn the_input_targets_seeds_break_nothing() {
     let mut reached = Reach::default();
     for file in files {
         println!("{}", file.display());
-        let reach = run(
-            &std::fs::read(file).expect("a seed's bytes"),
-            CheckSeat::Always,
-        );
+        let reach = run(&std::fs::read(file).expect("a seed's bytes"));
         reached.menus_grabbing += reach.menus_grabbing;
         reached.drops += reach.drops;
     }

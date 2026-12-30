@@ -890,7 +890,6 @@ dependencies = [
  "wayland-protocols-wlr",
  "wayland-server",
  "x11rb",
- "xkbcommon",
  "yuna-colour",
  "yuna-input",
  "yuna-ipc",
@@ -931,7 +930,7 @@ dependencies = [
 name = "yuna-input"
 version = "0.1.0"
 dependencies = [
- "xkbcommon",
+ "rustix",
  "yuna-seat",
  "yuna-types",
 ]
@@ -1013,6 +1012,8 @@ name = "yuna-wayland"
 version = "0.1.0"
 dependencies = [
  "rustix",
+ "wayland-protocols",
+ "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "wayland-server",
 ]

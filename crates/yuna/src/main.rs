@@ -56,8 +56,8 @@ use tracing::Level;
 use yuna::ipc;
 use yuna::mcp::{Server, Stop};
 use yuna::{
-    AGENT_SEAT, CheckSeat, ClockMode, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode,
-    ServedSeat, XwaylandConfig,
+    AGENT_SEAT, ClockMode, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, ServedSeat,
+    XwaylandConfig,
 };
 use yuna_motion::Settings;
 use yuna_process::Interruption;
@@ -611,7 +611,6 @@ fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString)
         tiling: Config::default().tiling,
         xwayland: Some(XwaylandConfig::default()),
         check_scene: false,
-        check_seat: CheckSeat::Never,
     };
     let mut compositor = start(config)?;
     // Before its socket is read, so that no window opens before the seat floats them.
@@ -773,7 +772,6 @@ fn start_seat_server(
         // The seat gets a display with its socket.
         xwayland: Some(XwaylandConfig::default()),
         check_scene: false,
-        check_seat: CheckSeat::Never,
     };
     let mut compositor = Compositor::new(config)?;
     if logging.rest_audit {

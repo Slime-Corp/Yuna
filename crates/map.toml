@@ -33,7 +33,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 77
+state-fields-from-before = 75
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
@@ -103,10 +103,10 @@ drm-fourcc = { from-level = 0 }
 # lets the transitional crate keep depending on the library until its remaining callers leave.
 smithay = { owner = "yuna" }
 wayland-server = { owner = "yuna-wayland", transitional = "yuna" }
-wayland-protocols = { owner = "yuna" }
+wayland-protocols = { owner = "yuna-wayland", transitional = "yuna" }
+wayland-protocols-misc = { owner = "yuna-wayland" }
 wayland-protocols-wlr = { owner = "yuna-wayland", transitional = "yuna" }
 calloop = { owner = "yuna" }
-xkbcommon = { owner = "yuna-input", transitional = "yuna" }
 x11rb = { owner = "yuna" }
 zbus = { owner = "yuna" }
 # Vulkan (ADR-0203): no type of its own crosses yuna-render's interface.
@@ -121,13 +121,13 @@ tracing-subscriber = { owner = "yuna" }
 "crates/yuna/src/dmabuf.rs" = { count = 2 }
 "crates/yuna/src/fatal.rs" = { count = 2 }
 "crates/yuna/src/fences.rs" = { count = 2 }
-"crates/yuna/src/input.rs" = { count = 1 }
 "crates/yuna/src/scene/copies.rs" = { count = 1 }
 "crates/yuna/src/screencopy.rs" = { count = 1 }
 "crates/yuna/tests/command_line.rs" = { count = 1 }
 "crates/yuna/tests/common/dies_with_test.rs" = { count = 1 }
 "crates/yuna-bench/src/sandbox.rs" = { count = 1 }
 "crates/yuna-bench/src/wlcs/running.rs" = { count = 1 }
+"crates/yuna-input/src/xkb.rs" = { count = 18 }
 "crates/yuna-process/src/child.rs" = { count = 2 }
 "crates/yuna-process/src/guardian.rs" = { count = 2 }
 "crates/yuna-process/src/init.rs" = { count = 2 }
@@ -210,11 +210,9 @@ files = [
     "crates/yuna/src/scene/copies.rs",
     "crates/yuna/src/scene/read.rs",
     "crates/yuna/src/screencopy.rs",
-    "crates/yuna/src/seat_check.rs", # the comparison with Smithay's seat, until M2.12e: docs/rules/seat.md
-    "crates/yuna/src/seats.rs",
+    "crates/yuna/src/seat_events.rs",
     "crates/yuna/src/shell.rs",
     "crates/yuna/src/state.rs",
-    "crates/yuna/src/virtual_input.rs",
     "crates/yuna/src/waits.rs",
     "crates/yuna/src/wlr_screencopy.rs",
     "crates/yuna/src/xwayland/drags.rs",
@@ -252,17 +250,15 @@ files = [
     "crates/yuna/src/scene/mod.rs",
     "crates/yuna/src/scene/read.rs",
     "crates/yuna/src/screencopy.rs",
-    "crates/yuna/src/seat_check.rs", # the comparison with Smithay's seat, until M2.12e: docs/rules/seat.md
+    "crates/yuna/src/seat_events.rs",
     "crates/yuna/src/seats.rs",
     "crates/yuna/src/security_context.rs",
     "crates/yuna/src/selection/drag.rs",
     "crates/yuna/src/selection/mod.rs",
     "crates/yuna/src/selection/protocol.rs",
-    "crates/yuna/src/sent_actions.rs",
     "crates/yuna/src/shell.rs",
     "crates/yuna/src/state.rs",
     "crates/yuna/src/text_input.rs",
-    "crates/yuna/src/virtual_input.rs",
     "crates/yuna/src/waits.rs",
     "crates/yuna/src/wlr_screencopy.rs",
     "crates/yuna/src/xwayland/drags.rs",
@@ -274,7 +270,12 @@ files = [
 # The protocol modules in the shape of docs/rules/protocol-modules.md, a file or a folder each: none
 # may name `State`, Smithay or wayland-rs, whatever the lists above say.
 [protocol-modules]
-paths = ["crates/yuna/src/layer_shell"]
+paths = [
+    "crates/yuna/src/layer_shell",
+    "crates/yuna/src/seat_protocol.rs",
+    "crates/yuna/src/seat_protocol",
+    "crates/yuna/src/virtual_input/protocol.rs",
+]
 
 # Every field of `struct State` in `crates/yuna/src/state.rs`: the crate it moves to and the
 # milestone that takes it out of `State` (M2.21, docs/rules/protocol-modules.md). CI refuses an
@@ -317,12 +318,10 @@ compositor_state = { crate = "yuna-wayland", until = "M2.16" }
 xdg_shell_state = { crate = "yuna-core", until = "M2.13" }
 _xdg_decoration_state = { crate = "yuna-core", until = "M2.13" }
 shm_state = { crate = "yuna-wayland", until = "M2.16" }
-seat_state = { crate = "yuna-core", until = "M2.12e" }
 served = { crate = "yuna-core", until = "M2.12e" }
 seat = { crate = "yuna-core", until = "M2.12e" }
 _output_manager_state = { crate = "yuna-output", until = "M2.22" }
 _presentation_state = { crate = "yuna-output", until = "M2.22" }
-_cursor_shape_state = { crate = "yuna-core", until = "M2.12e" }
 selections = { crate = "yuna-core", until = "M2.12e" }
 dmabuf_state = { crate = "yuna-wayland", until = "M2.15" }
 dmabuf_offer = { crate = "yuna-wayland", until = "M2.15" }

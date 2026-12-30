@@ -339,6 +339,11 @@ fn selection_of(state: &State, source: &ClientSource) -> Option<(SeatId, Selecti
         .then_some((seat, selection))
 }
 
+/// Whether `source` is a selection now.
+pub(crate) fn is_selection(state: &State, source: &WlDataSource) -> bool {
+    selection_of(state, &ClientSource::Data(source.clone())).is_some()
+}
+
 /// `client` sets `seat`'s `selection` to `source`, or to none, in answer to the action of
 /// `serial`. Refused when it may not ([`State::action_answered`]), and on an inert device: its
 /// source is cancelled, for a program told nothing believes the selection its own and pastes its

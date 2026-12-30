@@ -376,6 +376,12 @@ impl Seat {
         self.keyboard_in_use().modifiers
     }
 
+    /// The modifiers of a keyboard, in use or not.
+    pub fn modifiers_on(&self, id: KeyboardId) -> Modifiers {
+        let keyboard = self.keyboards.iter().find(|keyboard| keyboard.id == id);
+        keyboard.map(|it| it.modifiers).unwrap_or_default()
+    }
+
     /// The keys held on the keyboard in use, in the order they were pressed.
     pub fn keys(&self) -> impl Iterator<Item = u32> + '_ {
         self.keyboard_in_use().held.iter().map(|held| held.key)

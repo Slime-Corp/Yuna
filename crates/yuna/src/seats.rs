@@ -3,7 +3,9 @@
 //! [ADR-0234](../../../docs/adr/0234-one-seat-per-yuna-as-built.md)): the owner's, or an agent's.
 //!
 //! A compositor serves one seat for its whole life, the one its [`Config`](crate::Config) names
-//! ([`ServedSeat`]): a Smithay [`Seat`] with a keyboard, and, for an agent's, a pointer. Every
+//! ([`ServedSeat`]): a keyboard, and, for an agent's, a pointer. What they hold and where they are is
+//! its rules' ([`SeatRules`]), what each client is told of it its protocol's
+//! ([`SeatProtocol`]). Every
 //! client is that seat's: its windows open on the seat's workspaces, and the seat's input reaches
 //! them (`input.rs`). Another agent has another Yuna, a process of its own. That isolates focus
 //! and input and is no security boundary between agents: any program of the user may reach any
@@ -24,22 +26,17 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use smithay::input::keyboard::{KeyboardHandle, KeymapFile, XkbConfig};
-use smithay::input::pointer::{CursorImageStatus, PointerHandle};
-use smithay::input::{Seat, SeatState};
-use smithay::utils::{Logical, Point, Serial};
-use wayland_server::DisplayHandle;
 use wayland_server::backend::{ClientId, DisconnectReason};
-use wayland_server::protocol::wl_surface::WlSurface;
-use xkbcommon::xkb;
-use yuna_input::{KeyboardLayout, MODEL, RULES, SeatKeymap};
-use yuna_types::SeatId;
+use yuna_input::{InputRefusal, KeyboardLayout, SeatKeymap};
+use yuna_types::{ClientId as ClientNumber, SeatId};
+use yuna_wayland::seat::Capabilities;
 
 use crate::command::refusal;
+use crate::congestion::StuckClients;
 use crate::frame_record::SeatRecord;
-use crate::popups::ActivePopupGrab;
-use crate::seat_check::{Did, SeatCheck};
-use crate::sent_actions::SentActions;
+use crate::keymap_file::KeymapFile;
+use crate::seat_events::{Deliveries, SeatRules};
+use crate::seat_protocol::SeatProtocol;
 use crate::state::{Access, ClientState, OWNER_SEAT, State};
 use crate::{ClientArrival, ClientProcess, Error};
 
@@ -61,11 +58,6 @@ pub const MAX_CLIENTS_PER_SEAT: usize = 256;
 /// How often a seat's refusals past [`MAX_CLIENTS_PER_SEAT`] are told at most, on real time
 /// whatever the clock: in Yuna's log, and to MCP's agents.
 const REFUSALS_TOLD_EVERY: Duration = Duration::from_secs(1);
-
-/// How long a key waits before it repeats, and how many times a second it then repeats, as most
-/// desktops have it. Clients repeat a held key themselves.
-const REPEAT_DELAY_MS: i32 = 600;
-const REPEAT_RATE: i32 = 25;
 
 /// The seat a compositor serves, from its start to its end
 /// ([ADR-0138](../../../docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)).
@@ -94,38 +86,22 @@ impl ServedSeat {
 /// The seat and its input.
 pub(crate) struct SeatData {
     pub id: SeatId,
-    pub seat: Seat<State>,
-    pub keyboard: KeyboardHandle<State>,
-    /// An agent's seat has one; the owner's, headless, has none yet.
-    pub pointer: Option<PointerHandle<State>>,
-    /// The popup grab that holds this seat's keyboard and pointer, if any.
-    pub popup_grab: Option<ActivePopupGrab>,
-    /// The cursor the client under the pointer asked for (`wl_pointer.set_cursor`,
-    /// `cursor-shape`). Yuna does not draw it yet.
-    pub cursor: CursorImageStatus,
-    /// The serial of the last key press and the surface it went to, which an activation token or
-    /// a popup grab may carry.
-    pub last_key_press: Option<(Serial, WlSurface)>,
-    /// The serial of the last button press and the toplevel surface of the window under the
-    /// pointer then.
-    pub last_button_press: Option<(Serial, WlSurface)>,
-    /// The latest keys and buttons its clients were sent, which a request to set a selection
-    /// may name.
-    pub sent_actions: SentActions,
-    /// The buttons its pointer holds, in the order they were pressed:
-    /// [`MAX_HELD_BUTTONS`](crate::input::MAX_HELD_BUTTONS) at most.
-    pub pressed_buttons: Vec<u32>,
+    /// What its pointer and its keyboard hold and are on; none while they are asked, for they ask
+    /// Yuna in turn ([`State::run_seat`]).
+    pub rules: Option<SeatRules>,
+    /// What its clients have of it, and the cursor asked for, which Yuna does not draw yet.
+    pub protocol: SeatProtocol,
+    /// Its own keymap, to find which keys type a keysym. Its rules have it too: both change
+    /// together.
+    pub keymap: SeatKeymap,
     /// Whether its pointer has moved since the seat was made: until then it is nowhere.
     pub pointer_moved: bool,
-    /// The origin, in logical coordinates, of the surface under its pointer, as last sent.
-    pub pointer_origin: Option<Point<f64, Logical>>,
-    /// An agent seat's keymap, the one its keyboard has, to find which keys type a keysym. It
-    /// changes with `own_keymap`, together.
-    pub keymap: Option<SeatKeymap>,
-    /// The keymap its keyboard was made with, or last given by a change of layout: a virtual
-    /// keyboard's keys switch the keyboard to that keyboard's own keymap, and Yuna's own keys
-    /// switch it back (`virtual_input.rs`).
-    pub own_keymap: KeymapFile,
+    /// Whether what is shown changed since its pointer last looked at what is under it.
+    pub looks_again: bool,
+    /// What its rules have for its clients (`seat_events.rs`).
+    pub deliveries: Deliveries,
+    /// Its clients that stopped reading (`congestion.rs`).
+    pub stuck: StuckClients,
     /// The clients connected through its socket, or for it through `connect_client_to`, and its
     /// Xwayland's, while they are served: [`MAX_CLIENTS_PER_SEAT`] at most, its Xwayland apart.
     pub clients: Vec<SeatClient>,
@@ -140,92 +116,52 @@ pub(crate) struct SeatData {
     pub opens_floating: bool,
     /// Its record of its frames, and of the inputs and commits between them (`frame_record.rs`).
     pub record: SeatRecord,
-    /// `yuna-seat`'s rules beside Smithay's seat, in the tests
-    /// ([`Config::check_seat`](crate::Config::check_seat)).
-    pub check: Option<SeatCheck>,
 }
 
 impl SeatData {
-    /// The owner's seat: its `wl_seat` global, named `seat0`, and a keyboard of the machine's
-    /// layout.
-    pub(crate) fn owner(
-        seat_state: &mut SeatState<State>,
-        display: &DisplayHandle,
-    ) -> Result<SeatData, Error> {
-        let mut seat = seat_state.new_wl_seat(display, "seat0");
-        // The default keymap, from XKB_CONFIG_ROOT and the XKB_DEFAULT_* variables.
-        let keyboard = seat
-            .add_keyboard(XkbConfig::default(), REPEAT_DELAY_MS, REPEAT_RATE)
-            .map_err(|e| Error::Keyboard(e.to_string()))?;
-        Ok(SeatData::new(OWNER_SEAT, seat, keyboard, None))
+    /// The owner's seat, named `seat0`: a keyboard of the machine's layout, or of
+    /// [`AGENT_KEYBOARD_LAYOUT`](crate::AGENT_KEYBOARD_LAYOUT) where that one does not compile.
+    pub(crate) fn owner() -> Result<SeatData, Error> {
+        let machines = KeyboardLayout::machines(|variable| std::env::var(variable).ok());
+        let keymap = SeatKeymap::compile(machines).or_else(|error| {
+            tracing::warn!(%error, "the machine's keyboard layout is not used");
+            SeatKeymap::compile(KeyboardLayout::agents_default())
+        });
+        let keymap = keymap.map_err(|e| Error::Keyboard(e.to_string()))?;
+        SeatData::new(OWNER_SEAT, "seat0".to_owned(), keymap, false)
     }
 
-    /// An agent's seat: its `wl_seat` global, named `agent-<id>`, a keyboard of
-    /// [`AGENT_KEYBOARD_LAYOUT`](crate::AGENT_KEYBOARD_LAYOUT), and a pointer. Yuna is its input method
+    /// An agent's seat, named `agent-<id>`: a keyboard of
+    /// [`AGENT_KEYBOARD_LAYOUT`](crate::AGENT_KEYBOARD_LAYOUT), whatever the environment says, and a
+    /// pointer. Yuna is its input method
     /// ([`State::act_as_input_method`]).
-    pub(crate) fn agent(
-        id: SeatId,
-        seat_state: &mut SeatState<State>,
-        display: &DisplayHandle,
-    ) -> Result<SeatData, Error> {
+    pub(crate) fn agent(id: SeatId) -> Result<SeatData, Error> {
         let keymap = SeatKeymap::compile(KeyboardLayout::agents_default())
             .map_err(|e| Error::Keyboard(format!("the agents' keymap: {e}")))?;
-        let mut seat = seat_state.new_wl_seat(display, format!("agent-{}", id.0));
-        // No environment names: the XKB_DEFAULT_* variables never reach an agent's keyboard.
-        let keyboard = seat
-            .add_keyboard_with_context_flags(
-                xkb_config(keymap.layout()),
-                REPEAT_DELAY_MS,
-                REPEAT_RATE,
-                xkb::CONTEXT_NO_ENVIRONMENT_NAMES,
-            )
-            .map_err(|e| Error::Keyboard(e.to_string()))?;
-        let pointer = seat.add_pointer();
-        let mut data = SeatData::new(id, seat, keyboard, Some(pointer));
-        data.keymap = Some(keymap);
-        Ok(data)
+        SeatData::new(id, format!("agent-{}", id.0), keymap, true)
     }
 
-    fn new(
-        id: SeatId,
-        seat: Seat<State>,
-        keyboard: KeyboardHandle<State>,
-        pointer: Option<PointerHandle<State>>,
-    ) -> SeatData {
-        let own_keymap = keyboard.keymap_file();
-        SeatData {
-            id,
-            seat,
-            own_keymap,
-            keyboard,
+    fn new(id: SeatId, name: String, keymap: SeatKeymap, pointer: bool) -> Result<SeatData, Error> {
+        let capabilities = Capabilities {
             pointer,
-            popup_grab: None,
-            cursor: CursorImageStatus::default_named(),
-            last_key_press: None,
-            last_button_press: None,
-            sent_actions: SentActions::default(),
-            pressed_buttons: Vec::new(),
+            keyboard: true,
+        };
+        let file = KeymapFile::new(keymap.text()).map_err(|e| Error::Keyboard(e.to_string()))?;
+        Ok(SeatData {
+            id,
+            rules: Some(SeatRules::new(&keymap)),
+            protocol: SeatProtocol::new(name, capabilities, file),
+            keymap,
             pointer_moved: false,
-            pointer_origin: None,
-            keymap: None,
+            looks_again: false,
+            deliveries: Deliveries::default(),
+            stuck: StuckClients::default(),
             clients: Vec::new(),
             refusals: Refusals::default(),
             commits: 0,
             opens_floating: false,
             record: SeatRecord::new(),
-            check: None,
-        }
-    }
-}
-
-/// What Smithay compiles an agent's keyboard from, for `layout`.
-fn xkb_config(layout: &KeyboardLayout) -> XkbConfig<'_> {
-    XkbConfig {
-        rules: RULES,
-        model: MODEL,
-        layout: &layout.layout,
-        variant: &layout.variant,
-        options: Some(layout.options.clone()),
+        })
     }
 }
 
@@ -233,6 +169,8 @@ fn xkb_config(layout: &KeyboardLayout) -> XkbConfig<'_> {
 #[derive(Debug, Clone)]
 pub(crate) struct SeatClient {
     pub id: ClientId,
+    /// Its number in the rest auditor, which the seat's rules know it by.
+    pub number: u64,
     /// Whether it is the seat's Xwayland, which [`MAX_CLIENTS_PER_SEAT`] does not count.
     pub xwayland: bool,
 }
@@ -280,31 +218,31 @@ impl State {
     /// the seat is sent, Xwayland's included, and the keymap Yuna types through, together. The
     /// keyboard's locked modifiers and group start again from none, as with a new keyboard.
     /// Refused, nothing changed, for the owner's seat, a seat that does not exist, a layout
-    /// [`SeatKeymap::compile`] refuses, and while the seat holds a key, its own or a virtual
-    /// keyboard's.
+    /// [`SeatKeymap::compile`] refuses, and while the seat holds a key on that keymap: a virtual
+    /// keyboard's with one of its own does not count.
     pub(crate) fn set_keyboard_layout(
         &mut self,
         seat: SeatId,
         layout: KeyboardLayout,
     ) -> Result<(), Error> {
-        let keyboard = self.agent_keyboard(seat)?;
-        if !keyboard.pressed_keys().is_empty() {
-            return Err(Error::Refused(
-                "the seat holds a key: release it before changing the layout".to_owned(),
-            ));
-        }
+        self.check_is_agents(seat)?;
         let keymap = SeatKeymap::compile(layout)?;
-        // From the text of Yuna's own: half the time of compiling the names again (`layout_time`).
-        keyboard
-            .set_keymap_from_string(self, keymap.text())
-            .map_err(|e| Error::Keyboard(e.to_string()))?;
-        let own_keymap = keyboard.keymap_file();
+        let set = self.run_seat(seat, |input, _, stamps, out| {
+            input.set_own_keymap(&keymap, stamps.next(), out)
+        });
+        if let Some(Err(refused)) = set {
+            return Err(Error::Refused(match refused {
+                InputRefusal::KeysHeld => {
+                    "the seat holds a key: release it before changing the layout".to_owned()
+                }
+                refused => refused.to_string(),
+            }));
+        }
         let layout = keymap.layout().clone();
         if let Some(data) = self.seat_mut(seat) {
-            data.keymap = Some(keymap);
-            data.own_keymap = own_keymap;
+            data.keymap = keymap;
         }
-        self.check_seat(seat, Did::Layout);
+        self.deliver(seat);
         tracing::info!(
             seat = seat.0,
             layout = %layout.layout,
@@ -318,10 +256,8 @@ impl State {
     /// Agent seat `seat`'s keyboard layout; none for the owner's seat and a seat that does not
     /// exist.
     pub(crate) fn keyboard_layout(&self, seat: SeatId) -> Option<KeyboardLayout> {
-        self.seat(seat)?
-            .keymap
-            .as_ref()
-            .map(|keymap| keymap.layout().clone())
+        let data = self.seat(seat).filter(|data| data.id != OWNER_SEAT)?;
+        Some(data.keymap.layout().clone())
     }
 
     /// Serves a client of `seat` on `stream`, and records it on the seat, for its removal, with
@@ -486,6 +422,7 @@ impl State {
         if let Some(seat) = self.seat_mut(seat) {
             seat.clients.push(SeatClient {
                 id: client.id(),
+                number,
                 xwayland,
             });
         }
@@ -503,11 +440,29 @@ impl State {
             .collect()
     }
 
-    /// Forgets `client` in the seat's list once the display has ended it.
+    /// Forgets `client` in the seat's list once the display has ended it: nothing more is written to
+    /// it.
     pub(crate) fn forget_client(&mut self, client: &ClientId) {
         self.waits.client_left(client);
+        if let Some(seat) = &mut self.seat
+            && let Some(index) = seat.clients.iter().position(|it| it.id == *client)
+        {
+            let gone = seat.clients.remove(index);
+            seat.stuck.forget(gone.number);
+        }
+    }
+
+    /// The objects of client `number`, which left, are freed: the seat's rules forget it. Its virtual
+    /// devices went with their objects.
+    pub(crate) fn client_leaves_seat(&mut self, number: u64) {
+        let seat = self.served.id();
+        let client = ClientNumber(number);
+        self.with_seat(seat, |input, space, stamps, out| {
+            let seat = input.seat_mut();
+            seat.client_gone(client, stamps.next(), space, out);
+        });
         if let Some(seat) = &mut self.seat {
-            seat.clients.retain(|served| served.id != *client);
+            seat.protocol.client_gone(client);
         }
     }
 
@@ -523,18 +478,19 @@ impl State {
         if self.seat(id).is_none() {
             return Err(Error::Refused(format!("no seat {}", id.0)));
         }
+        self.virtual_devices_gone(id);
         self.release_held_input(id);
+        self.cancel_drag(id);
+        self.drags_seat_closed(id);
+        let rules = self.seat(id).and_then(|data| data.rules.as_ref());
+        let popups = rules.map(|rules| rules.seat().popups().to_vec());
+        self.dismiss_seats_popups(id, &popups.unwrap_or_default());
+        self.give_keyboard_to(id, None);
         // Its focus goes nowhere, wherever its pointer is.
         if let Some(data) = self.seat_mut(id) {
-            data.check = None;
+            data.pointer_moved = false;
         }
-        self.drags_seat_closed(id);
-        self.end_popup_grab(id);
-        self.give_keyboard_to(id, None);
-        if let Some(pointer) = self.seat(id).and_then(|seat| seat.pointer.clone()) {
-            let location = pointer.current_location();
-            self.send_pointer_motion(&pointer, None, location);
-        }
+        self.look_again(id);
         Ok(())
     }
 
@@ -570,10 +526,7 @@ impl State {
         self.sandboxes.forget_all();
         self.forget_seat_selections(id);
         self.forget_seat_text_fields(id);
-        if let Some(mut closed) = self.seat.take() {
-            closed.seat.remove_keyboard();
-            closed.seat.remove_pointer();
-        }
+        self.seat = None;
         tracing::info!(seat = id.0, "the compositor serves no seat any more");
     }
 }
@@ -823,23 +776,6 @@ mod tests {
         assert_eq!(process.lineage, [helper, shell.pid()], "{process:?}");
         let group = rustix::process::getpgrp().as_raw_nonzero().get();
         assert_eq!(process.group, Some(group), "{process:?}");
-    }
-
-    /// The configuration Smithay compiles an agent's keyboard from names the evdev rules, the pc105
-    /// model and the layout's own fields.
-    #[test]
-    fn the_keyboard_is_made_from_the_layouts_own_names() {
-        let named = KeyboardLayout {
-            layout: "fr,us".to_owned(),
-            variant: "azerty,".to_owned(),
-            options: "grp:alt_shift_toggle".to_owned(),
-        };
-        let config = xkb_config(&named);
-        assert_eq!(config.rules, "evdev");
-        assert_eq!(config.model, "pc105");
-        assert_eq!(config.layout, "fr,us");
-        assert_eq!(config.variant, "azerty,");
-        assert_eq!(config.options.as_deref(), Some("grp:alt_shift_toggle"));
     }
 
     #[test]

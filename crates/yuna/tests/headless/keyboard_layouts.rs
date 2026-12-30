@@ -237,8 +237,8 @@ fn a_layout_xkb_does_not_know_is_refused_and_nothing_changes() {
     assert_eq!(client.state.typed, "a");
 }
 
-/// A change while the seat holds a key, Yuna's own or a virtual keyboard's, is refused, the
-/// keymap unchanged; once the keys are released, it is made.
+/// A change while a key of the seat's own keymap is held, by Yuna or by a virtual keyboard, is
+/// refused, the keymap unchanged; once the keys are released, it is made.
 #[test]
 fn a_change_while_a_key_is_held_is_refused() {
     let (mut compositor, a, mut client) = focused_client();
@@ -260,7 +260,7 @@ fn a_change_while_a_key_is_held_is_refused() {
     compositor.key(a, "a", false).expect("a release");
 
     let mut driver = VirtualDriver::connect(&mut compositor, a);
-    let keyboard = driver.add_keyboard("agent-2", "us");
+    let keyboard = driver.add_keyboard_without_keymap("agent-2");
     driver.key(keyboard, KEY_Y, true);
     driver.roundtrip(&mut compositor);
     assert!(compositor.set_keyboard_layout(a, fr.clone()).is_err());

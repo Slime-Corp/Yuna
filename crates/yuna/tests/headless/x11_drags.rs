@@ -3190,8 +3190,7 @@ fn an_old_targets_late_read_is_refused_after_a_new_drag_took_the_selection() {
 
 /// A Wayland drag dropped on an X11 window that takes it: once the drop is done, the seat's
 /// pointer, which has not moved since, is on the X11 window, and a click there with no motion
-/// between reaches the X11 program. Smithay's drag grab, which never targets an X11 window,
-/// leaves the pointer on none at its end; Yuna puts it back on what is under it.
+/// between reaches the X11 program.
 #[test]
 fn after_a_wayland_drop_on_an_x11_window_a_click_there_reaches_it() {
     let mut drag = DragSeat::new("dnd-w-click-after");
@@ -3219,10 +3218,9 @@ fn after_a_wayland_drop_on_an_x11_window_a_click_there_reaches_it() {
 }
 
 /// The answer to the release that ends a Wayland drop on an X11 window, which MCP tells its
-/// agent, names no window, though the pointer is over one: it is made before the round's end puts
-/// the pointer there. The debt gives it to M2.12f.
+/// agent, names the window dropped on.
 #[test]
-fn the_release_that_drops_on_an_x11_window_names_no_window() {
+fn the_release_that_drops_on_an_x11_window_names_it() {
     let mut drag = DragSeat::new("dnd-w-release-answer");
     let (target, onto, from) = x11_target_and_wayland_window(&mut drag, |atoms| {
         TargetSpec::copying(atoms, atoms.UTF8_STRING)
@@ -3235,10 +3233,7 @@ fn the_release_that_drops_on_an_x11_window_names_no_window() {
     compositor
         .pointer_button(seat, BUTTON_LEFT, false)
         .expect("released");
-    assert_eq!(compositor.pointer(seat).window, None);
-    drag.until("the pointer is on the X11 window", |drag| {
-        (drag.seat.compositor.pointer(seat).window == Some(onto)).then_some(())
-    });
+    assert_eq!(compositor.pointer(seat).window, Some(onto));
     assert_completed(&wayland_source_ends(&mut drag, source), DndAction::Copy);
     drop(target);
 }

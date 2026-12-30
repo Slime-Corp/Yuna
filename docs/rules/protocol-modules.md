@@ -47,9 +47,7 @@ and the single-owner library rule of
   entries that have none, all older than M2.21, and only goes down.
 - **Every file in the `src/` of the map's other crates that names wayland-rs is listed under
   `[wayland-rs]` in `crates/map.toml` (owner).** The list only shrinks as modules move onto
-  `yuna-wayland`. Tests, which are clients too, are not listed. One entry came on the owner's go,
-  `crates/yuna/src/seat_check.rs`, under `[smithay]` too: it compares [the seat](seat.md) with
-  Smithay's, and goes with it at M2.12e.
+  `yuna-wayland`. Tests, which are clients too, are not listed.
 - **A library moving into its level-2 crate may name `transitional = "yuna"` under `[libraries]`**
   until `yuna`'s remaining callers leave. No third crate may depend on it.
 
@@ -57,7 +55,7 @@ and the single-owner library rule of
 
 - **Yuna's own Wayland wire**, replacing wayland-rs under `yuna-wayland`: M2.25
   ([plan](../plan/m2.25-waylands-wire.md)).
-- **Moving the remaining protocol modules off Smithay and `State`**: M2.12e (seat), M2.13
+- **Moving the remaining protocol modules off Smithay and `State`**: M2.13
   (xdg-shell and popups), M2.15 (the other protocols), M2.16 (the store), and M2.23 (the core).
 
 This page was written with M2.21.

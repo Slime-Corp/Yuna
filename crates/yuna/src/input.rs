@@ -1,8 +1,11 @@
 //! Pointer and keyboard input on an agent's seat
-//! ([ADR-0095](../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)), and drag and drop.
+//! ([ADR-0095](../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)).
 //!
 //! Input reaches a seat only through these calls, which the MCP server makes for the seat an
-//! agent names; the owner's seat takes none. A pointer moves in logical units of one of its
+//! agent names, and a client's virtual devices (`virtual_input/`); the owner's seat takes none. Each
+//! goes to the seat's rules, whose events are then carried out (`seat_events.rs`).
+//!
+//! A pointer moves in logical units of one of its
 //! seat's outputs; what is under it is found among the windows that output draws at the event's
 //! time, or at the time its last frame sampled if that is later (`frames.rs`), where the motion
 //! draws them, top to bottom, each window's popups before it: the surface whose input region
@@ -10,11 +13,9 @@
 //! scroll first puts it on what is drawn under it then, and the refresh where the motion ends
 //! puts it there once ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
 //! A button press focuses the window under it, which takes the seat's keyboard at the next
-//! refresh (`frames.rs`), and its serial may start a popup grab or a drag on that window. During a
-//! drag, each motion and the release also go to the seat's drags between X11 and Wayland
-//! (`xwayland/drags.rs`), which pick the drag's target among the layout's windows alone, never
-//! an X11 menu. Every focus of a seat is on its own clients' surfaces: no event of one seat
-//! reaches another's client.
+//! refresh (`frames.rs`). A drag's target is picked among the layout's windows alone, never
+//! an X11 menu (`xwayland/drags.rs`). Every focus of a seat is on its own clients' surfaces: no event
+//! of one seat reaches another's client.
 //!
 //! Keys are pressed by their XKB keycode, a key named by a keysym it types. Text is typed through
 //! the seat's keymap, `us` unless its agent changed it (`yuna-input`): each character by its key,
@@ -22,59 +23,60 @@
 //! own switch locks first and locks back at the end. A text with a character the keymap's keys do
 //! not type is committed to the text field enabled where the keyboard is, through `text-input-v3`
 //! (`text_input.rs`), Return, Tab and BackSpace alone still by their keys; with no field, that
-//! character is typed through Smithay's `inject_text_keysyms`, which gives
-//! the focused client a keymap of its own for it, then the seat's back. Events carry Yuna's
-//! clock's time.
+//! character is typed on a keyboard whose keymap Yuna makes for it, which gives the focused client
+//! that keymap, then the seat's back. Events carry Yuna's clock's time.
 //!
 //! A seat holds [`MAX_HELD_KEYS`] keys and [`MAX_HELD_BUTTONS`] buttons at most, from every
-//! source together: a press past them, or of a keycode the keyboard's keymap names no key for, is
+//! source together: a press past them, or of a keycode the device's keymap names no key for, is
 //! refused, and a virtual device's is dropped
 //! ([ADR-0131](../../../docs/adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)).
 
-#![expect(
-    unsafe_code,
-    reason = "Smithay's `Xkb::keymap`, borrowed to ask xkbcommon whether the keymap names a key"
-)]
-
-use std::any::Any;
 use std::collections::HashSet;
-use std::os::fd::OwnedFd;
-use std::sync::{Arc, PoisonError};
 
-use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState};
+use smithay::backend::input::InputTime;
+use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::desktop::PopupManager;
 use smithay::desktop::WindowSurfaceType;
 use smithay::desktop::utils::under_from_surface_tree;
-use smithay::input::Seat;
-use smithay::input::dnd::{
-    DnDGrab, DndAction, DndFocus, DndGrabHandler, DndTarget, OfferData, Source, SourceMetadata,
-};
-use smithay::input::keyboard::{FilterResult, KeyboardHandle, KeyboardSource, KeymapFile};
-use smithay::input::pointer::{
-    AxisFrame, ButtonEvent, CursorImageStatus, Focus, MotionEvent, PointerHandle,
-};
-use smithay::utils::{IsAlive, Logical, Point, SERIAL_COUNTER, Serial};
-use smithay::wayland::compositor::{get_role, give_role};
+use smithay::utils::{Logical, Point};
+use smithay::wayland::compositor::{get_parent, get_role};
 use smithay::wayland::shell::xdg::XDG_POPUP_ROLE;
+use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{DisplayHandle, Resource};
-use xkbcommon::xkb::{self, Keycode, Keysym};
-use yuna_input::{Chord, KeyPlanner};
+use yuna_input::{Act, Chord, GivenKeymap, InputRefusal, KeyPlanner, Keycode, Keysym, SeatKeymap};
 use yuna_motion::Change;
-use yuna_seat::Modifiers;
-use yuna_types::{OutputId, SeatId, WindowId};
+use yuna_seat::{AxisScroll, Device, Modifiers, Origin, Refusal, Scroll, ScrollSource};
+use yuna_types::{OutputId, Rect, SeatId, WindowId};
 use yuna_wayland::layer_shell::Layer;
+
+pub use yuna_seat::{MAX_HELD_BUTTONS, MAX_HELD_KEYS};
 
 use crate::Error;
 use crate::command::refusal;
-use crate::frame_record::InputKind;
+use crate::frame_record::{InputDevice, InputKind};
 use crate::output::VirtualOutput;
 use crate::popups::popup_toplevel;
 use crate::render;
-use crate::seat_check::Did;
-use crate::selection::{DragOffer, DragSource};
+use crate::seat_events::on_layout;
+use crate::seat_protocol::Cursor;
+use crate::shell::Toplevel;
 use crate::state::{OWNER_SEAT, State, tree_root};
-use crate::xwayland::{WaylandDragSource, X11Toplevel};
+use crate::xwayland::X11Toplevel;
+
+/// The seat's own pointer and keyboard, which its agent drives.
+pub(crate) const AGENTS_DEVICE: Device = Device {
+    origin: Origin::Agent,
+    number: 0,
+};
+
+/// The keyboard on which Yuna types, for its agent, characters that no key of the seat's types.
+const TYPING_DEVICE: Device = Device {
+    origin: Origin::Agent,
+    number: 1,
+};
+
+/// The number of a key in XKB is that of Linux and this much.
+const XKB_KEYCODES_FROM: u32 = 8;
 
 /// The most characters one `type_text` types: a paragraph, so that one call cannot keep Yuna
 /// busy for long.
@@ -95,17 +97,6 @@ const INJECTED_BETWEEN_FLUSHES: usize = 64;
 
 /// The most wheel steps one scroll takes on each axis.
 pub const MAX_SCROLL_STEPS: f64 = 100.0;
-
-/// The most keys a seat's keyboard holds at once, Yuna's own and its clients' virtual keyboards'
-/// together. Each `wl_keyboard.enter` lists every key held, 4 bytes each, in one Wayland message
-/// of 4,096 bytes at most, all a client of wayland-rs reads: past about 1,018 keys it could not
-/// be read. 64 is far below that, and far above what hands, a chord or a game hold.
-pub const MAX_HELD_KEYS: usize = 64;
-
-/// The most buttons a seat's pointer holds at once: twice the eight of Linux's mouse range,
-/// `BTN_LEFT` to `BTN_TASK`. It bounds the seat's list of buttons held, which each press and
-/// each description of the pointer reads whole.
-pub const MAX_HELD_BUTTONS: usize = 16;
 
 /// How far one wheel step scrolls, in logical units, as libinput reports a mouse wheel's click.
 const SCROLL_STEP: f64 = 15.0;
@@ -162,28 +153,6 @@ pub(crate) fn window_of_surface(surface: &WlSurface) -> Option<WlSurface> {
     }
 }
 
-/// The keysym a character types: Return, Tab and BackSpace for their control characters.
-fn keysym_of_char(character: char) -> Keysym {
-    match character {
-        '\n' | '\r' => Keysym::Return,
-        '\t' => Keysym::Tab,
-        '\u{8}' => Keysym::BackSpace,
-        _ => xkb::utf32_to_keysym(u32::from(character)),
-    }
-}
-
-/// The keysym an XKB name gives: exactly as written, else ignoring case ("return"). None for a
-/// name holding a NUL, which xkbcommon cannot take.
-fn keysym_of_name(name: &str) -> Option<Keysym> {
-    if name.contains('\0') {
-        return None;
-    }
-    [xkb::KEYSYM_NO_FLAGS, xkb::KEYSYM_CASE_INSENSITIVE]
-        .into_iter()
-        .map(|flags| xkb::keysym_from_name(name, flags))
-        .find(|keysym| keysym.raw() != 0)
-}
-
 /// What a step of typed text does: tap a chord, the keys that pick a character's level or lock
 /// its group held before its key; commit characters the keymap's keys do not type to the text
 /// field enabled where the keyboard is; or, with none, type them through an injected keymap.
@@ -202,23 +171,50 @@ impl State {
     /// Records an input of `kind` sent to `seat`'s clients now, in its seat's record: from the
     /// device acting, sent by the MCP call being answered, if any (`frame_record.rs`).
     pub(crate) fn record_input(&mut self, seat: SeatId, kind: InputKind) {
-        let (now, device, call) = (self.clock.now(), self.input_device, self.input_call);
+        let device = match self.input_device.origin {
+            Origin::Client(client) => InputDevice::Virtual { client: client.0 },
+            Origin::Person | Origin::Agent => InputDevice::Seat,
+        };
+        let (now, call) = (self.clock.now(), self.input_call);
         if let Some(data) = self.seat_mut(seat) {
             data.record.input(now, device, kind, call);
         }
     }
 
-    /// The agent seat `seat`'s pointer; refused for the owner's seat, which takes no input from
-    /// here, and for a seat that does not exist.
-    pub(crate) fn agent_pointer(&self, seat: SeatId) -> Result<PointerHandle<State>, Error> {
+    /// Refused for the owner's seat, which takes no input from here, and for a seat that does not
+    /// exist.
+    pub(crate) fn check_is_agents(&self, seat: SeatId) -> Result<(), Error> {
         if seat == OWNER_SEAT {
             return Err(Error::Refused(
                 "input goes to agents' seats alone".to_owned(),
             ));
         }
-        self.seat(seat)
-            .and_then(|data| data.pointer.clone())
-            .ok_or_else(|| Error::Refused(format!("no seat {}", seat.0)))
+        if self.seat(seat).is_none() {
+            return Err(Error::Refused(format!("no seat {}", seat.0)));
+        }
+        Ok(())
+    }
+
+    /// The device acting does `act` on `seat`: what its rules answer waits for
+    /// [`State::deliver`]. Recorded as an input of `kind`, unless the rules refuse it.
+    fn run_act(&mut self, seat: SeatId, act: Act, kind: InputKind) -> Result<(), Error> {
+        self.check_is_agents(seat)?;
+        let device = self.input_device;
+        let done = self.run_seat(seat, |input, space, stamps, out| {
+            input.handle(device, act, stamps.next(), space, out)
+        });
+        if let Some(Err(refused)) = done {
+            return Err(Error::Refused(why_refused(act, refused)));
+        }
+        self.record_input(seat, kind);
+        Ok(())
+    }
+
+    /// The place of `seat`'s pointer, in the layout's logical coordinates; none before it first
+    /// moves.
+    pub(crate) fn pointer_place(&self, seat: SeatId) -> Option<Point<f64, Logical>> {
+        let data = self.seat(seat).filter(|data| data.pointer_moved)?;
+        Some(on_layout(data.rules.as_ref()?.seat().place()))
     }
 
     /// The output of `seat` that holds `location`, in logical coordinates.
@@ -234,9 +230,7 @@ impl State {
 
     /// The output `seat`'s pointer is on; none before it first moves.
     fn output_under_pointer(&self, seat: SeatId) -> Option<&VirtualOutput> {
-        let data = self.seat(seat).filter(|data| data.pointer_moved)?;
-        let location = data.pointer.as_ref()?.current_location();
-        self.output_at(seat, location)
+        self.output_at(seat, self.pointer_place(seat)?)
     }
 
     /// The id of the output `seat`'s pointer is on; none before it first moves.
@@ -258,17 +252,7 @@ impl State {
 
     /// The surface under `location`, in logical coordinates, among the windows that the output of
     /// `seat` holding it draws now, read at [`VirtualOutput::motion_read_at`], with that surface's
-    /// origin in the same coordinates.
-    pub(crate) fn surface_under(
-        &self,
-        seat: SeatId,
-        location: Point<f64, Logical>,
-    ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        self.hit_test(seat, location, true)
-            .map(|hit| (hit.surface, hit.origin))
-    }
-
-    /// What is under `location`, as [`State::surface_under`] finds it; X11 menus left out unless
+    /// origin in the same coordinates; X11 menus left out unless
     /// `with_menus`, as a drag's target is picked among the layout's windows alone.
     pub(crate) fn hit_test(
         &self,
@@ -343,19 +327,7 @@ impl State {
             if !inside {
                 return None;
             }
-            // Where the surface is drawn: for an X11 window, by Yuna's own element, so that the
-            // X11 pixel the pointer lands on, its position times XWayland's scale, is the one
-            // drawn under it (`render/x11_surface.rs`).
-            let origin = match toplevel.x11() {
-                Some(x11) => render::x11_surface_origin(
-                    &x11.surface,
-                    self.x11.geometry_offset(x11),
-                    rect,
-                    x11.scale,
-                    output,
-                ),
-                None => Some(corner - toplevel.geometry.loc.to_f64()),
-            };
+            let origin = self.window_origin(toplevel, rect, output);
             let (surface, origin) = hit(toplevel.wl_surface(), origin?)?;
             Some(Hit {
                 surface,
@@ -385,72 +357,113 @@ impl State {
             .or_else(|| hit_under_fullscreen(Layer::Background))
     }
 
-    /// Sends a pointer's motion to `location`, onto `focus`, and ends its frame.
-    pub(crate) fn send_pointer_motion(
-        &mut self,
-        pointer: &PointerHandle<State>,
-        focus: Option<(WlSurface, Point<f64, Logical>)>,
-        location: Point<f64, Logical>,
-    ) {
-        let event = MotionEvent {
-            location,
-            serial: SERIAL_COUNTER.next_serial(),
-            time: self.input_time(),
+    /// Where the surface of the window `toplevel` has its origin when the window is drawn at `rect`
+    /// on `output`: for an X11 window, by Yuna's own element, so that the X11 pixel the pointer
+    /// lands on, its position times XWayland's scale, is the one drawn under it
+    /// (`render/x11_surface.rs`).
+    fn window_origin(
+        &self,
+        toplevel: &Toplevel,
+        rect: Rect,
+        output: &VirtualOutput,
+    ) -> Option<Point<f64, Logical>> {
+        let Some(x11) = toplevel.x11() else {
+            let corner = Point::<f64, Logical>::from((rect.x, rect.y));
+            return Some(corner - toplevel.geometry.loc.to_f64());
         };
-        pointer.motion(self, focus, &event);
-        pointer.frame(self);
+        let geometry_offset = self.x11.geometry_offset(x11);
+        render::x11_surface_origin(&x11.surface, geometry_offset, rect, x11.scale, output)
     }
 
-    /// Puts `seat`'s pointer on what is under it as drawn now, after windows moved: a motion
-    /// where it is, sent only when the surface under it or its place in it changed.
-    pub(crate) fn refresh_pointer_focus(&mut self, seat: SeatId) {
-        let Some(pointer) = self.seat(seat).and_then(|data| data.pointer.clone()) else {
-            return;
-        };
-        if self.seat(seat).is_some_and(|data| !data.pointer_moved) {
-            return;
-        }
-        let location = pointer.current_location();
-        let under = self.surface_under(seat, location);
-        let current = pointer.current_focus();
-        let unchanged = match (&under, &current) {
-            (Some((surface, origin)), Some(focus)) => {
-                surface == focus
-                    && self
-                        .seat(seat)
-                        .is_some_and(|data| data.pointer_origin == Some(*origin))
+    /// Where `surface` has its origin as it is drawn now, in the layout's logical coordinates, as
+    /// [`State::hit_test`] finds it. None for an X11 menu, and for what no output shows.
+    pub(crate) fn surface_origin(&self, surface: &WlSurface) -> Option<Point<f64, Logical>> {
+        let mut in_root = Point::<i32, Logical>::default();
+        let mut root = surface.clone();
+        loop {
+            let view = with_renderer_surface_state(&root, |state| state.view()).flatten();
+            in_root += view?.offset;
+            match get_parent(&root) {
+                Some(parent) => root = parent,
+                None => break,
             }
-            (None, None) => true,
-            _ => false,
+        }
+        Some(self.root_origin(&root)? + in_root.to_f64())
+    }
+
+    /// [`State::surface_origin`], for the root of a surface's tree.
+    fn root_origin(&self, root: &WlSurface) -> Option<Point<f64, Logical>> {
+        let id = yuna_wayland::ObjectId::from_raw(root.id());
+        if let Some(output) = self.layer_shell.output_of(&id) {
+            let output = &self.outputs[self.output_index(output)?];
+            let layers = [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background];
+            let mut mapped = layers
+                .into_iter()
+                .flat_map(|layer| self.mapped_layers_on(output.id, layer));
+            let (_, (x, y)) = mapped.find(|(surface, _)| surface == root)?;
+            let origin = (output.rect.x + f64::from(x), output.rect.y + f64::from(y));
+            return Some(origin.into());
+        }
+        let window = window_of_surface(root)?;
+        let toplevel = self.toplevels.get(&window.id())?;
+        let output = &self.outputs[self.output_index(toplevel.shown_on?)?];
+        let at = output.motion_read_at(self.clock.now());
+        let frame = self.motion.frame(output.id, at);
+        let mut drawn = frame.windows.iter();
+        let rect = drawn
+            .find(|drawn| Some(drawn.window) == toplevel.window)?
+            .rect;
+        if window == *root {
+            return self.window_origin(toplevel, rect, output);
+        }
+        let mut popups = PopupManager::popups_for_surface(&window);
+        let (popup, at) = popups.find(|(popup, _)| popup.wl_surface() == root)?;
+        let corner = Point::<f64, Logical>::from((rect.x, rect.y));
+        Some(corner + at.to_f64() - popup.geometry().loc.to_f64())
+    }
+
+    /// Puts `seat`'s pointer on what is under it as drawn now, after windows or outputs changed:
+    /// its clients are told only of what changed. One that no output of the seat holds any more
+    /// moves to the closest place on them.
+    pub(crate) fn refresh_pointer_focus(&mut self, seat: SeatId) {
+        let Some(place) = self.pointer_place(seat) else {
+            return;
         };
-        if unchanged {
-            self.check_seat(seat, Did::Looked);
-        } else {
-            self.move_pointer(seat, &pointer, location, under);
+        if let Some(data) = self.seat_mut(seat) {
+            data.looks_again = false;
+        }
+        match self.closest_on_seat(seat, place) {
+            Some(on_seat) if self.output_at(seat, place).is_none() => {
+                self.move_pointer(seat, on_seat);
+            }
+            _ => self.look_again(seat),
         }
     }
 
-    /// Moves `seat`'s pointer to `location`, over `under`: during a drag, what the drag is over
-    /// decides where the motion goes (`xwayland/drags.rs`).
-    pub(crate) fn move_pointer(
-        &mut self,
-        seat: SeatId,
-        pointer: &PointerHandle<State>,
-        location: Point<f64, Logical>,
-        under: Option<(WlSurface, Point<f64, Logical>)>,
-    ) {
+    /// At the round's end: puts `seat`'s pointer on what is under it, if what is shown changed since
+    /// it last looked, but while windows move there, as [`State::focus_keyboard`] says.
+    pub(crate) fn pointer_follows_changes(&mut self, seat: SeatId) {
+        if self.seat(seat).is_some_and(|data| data.looks_again) && !self.pointer_in_motion(seat) {
+            self.refresh_pointer_focus(seat);
+        }
+    }
+
+    /// Moves `seat`'s pointer to `location`, in the layout's logical coordinates; to the place where
+    /// it is, its clients are told of a motion again.
+    pub(crate) fn move_pointer(&mut self, seat: SeatId, location: Point<f64, Logical>) {
+        let device = self.input_device;
         if let Some(data) = self.seat_mut(seat) {
             data.pointer_moved = true;
-            data.pointer_origin = under.as_ref().map(|(_, origin)| *origin);
         }
-        let focus = self.drag_moved(seat, location, under);
-        let is_checked = self.seat(seat).is_some_and(|data| data.check.is_some());
-        let checked = is_checked.then(|| focus.clone());
-        self.send_pointer_motion(pointer, focus, location);
-        if let Some(focus) = checked {
-            let focus = focus.as_ref();
-            self.check_seat(seat, Did::Moved { focus });
-        }
+        self.x11_drag_moves(seat, location);
+        let place = yuna_types::Point {
+            x: location.x,
+            y: location.y,
+        };
+        let moved = self.with_seat(seat, |input, space, stamps, out| {
+            input.handle(device, Act::Move(place), stamps.next(), space, out)
+        });
+        debug_assert!(!matches!(moved, Some(Err(_))), "no motion is refused");
     }
 
     /// Moves `seat`'s pointer to (`x`, `y`), logical units from the top-left corner of `output`,
@@ -462,7 +475,7 @@ impl State {
         x: f64,
         y: f64,
     ) -> Result<(), Error> {
-        let pointer = self.agent_pointer(seat)?;
+        self.check_is_agents(seat)?;
         let output = match output {
             Some(output) => output,
             None => *self
@@ -485,10 +498,8 @@ impl State {
                 output.0, rect.w, rect.h
             )));
         }
-        let location = Point::from((rect.x + x, rect.y + y));
-        let under = self.surface_under(seat, location);
         self.record_input(seat, InputKind::Motion);
-        self.move_pointer(seat, &pointer, location, under);
+        self.move_pointer(seat, Point::from((rect.x + x, rect.y + y)));
         Ok(())
     }
 
@@ -499,25 +510,24 @@ impl State {
         seat: SeatId,
         location: Point<f64, Logical>,
     ) -> Result<(), Error> {
-        let pointer = self.agent_pointer(seat)?;
+        self.check_is_agents(seat)?;
         if self.output_at(seat, location).is_none() {
             return Err(Error::Refused(format!(
                 "({}, {}) is on none of seat {}'s outputs",
                 location.x, location.y, seat.0
             )));
         }
-        let under = self.surface_under(seat, location);
         self.record_input(seat, InputKind::Motion);
-        self.move_pointer(seat, &pointer, location, under);
+        self.move_pointer(seat, location);
         Ok(())
     }
 
     /// Where `seat`'s pointer is, in the layout's logical coordinates; one that never moved is
     /// at its seat's first output's top-left corner, where a relative motion starts from.
     pub(crate) fn pointer_location(&self, seat: SeatId) -> Result<Point<f64, Logical>, Error> {
-        let pointer = self.agent_pointer(seat)?;
-        if self.seat(seat).is_some_and(|data| data.pointer_moved) {
-            return Ok(pointer.current_location());
+        self.check_is_agents(seat)?;
+        if let Some(place) = self.pointer_place(seat) {
+            return Ok(place);
         }
         let first = self
             .layout
@@ -556,89 +566,65 @@ impl State {
     }
 
     /// Presses or releases `button` of `seat`'s pointer where it is. A press focuses the window
-    /// under it, and is recorded with that window, for a popup grab or an activation token it
-    /// may carry. A press of a button held, a release of one not held, and a press while the
-    /// seat holds [`MAX_HELD_BUTTONS`] are refused.
+    /// under it. A press of a button that the device acting holds, a release of one that it does
+    /// not, and a press while the seat holds [`MAX_HELD_BUTTONS`] are refused.
     pub(crate) fn pointer_button(
         &mut self,
         seat: SeatId,
         button: u32,
         pressed: bool,
     ) -> Result<(), Error> {
-        let pointer = self.agent_pointer(seat)?;
-        let held = self
-            .seat(seat)
-            .map(|data| data.pressed_buttons.as_slice())
-            .unwrap_or_default();
-        if held.contains(&button) == pressed {
-            let state = if pressed { "held already" } else { "not held" };
-            return Err(Error::Refused(format!("button {button:#x} is {state}")));
-        }
-        if pressed && held.len() >= MAX_HELD_BUTTONS {
-            return Err(Error::Refused(format!(
-                "a seat's pointer holds {MAX_HELD_BUTTONS} buttons at most"
-            )));
-        }
+        self.check_is_agents(seat)?;
         self.focus_what_is_drawn(seat);
-        let serial = SERIAL_COUNTER.next_serial();
+        let act = Act::Button { button, pressed };
+        self.run_act(seat, act, InputKind::Button)?;
         if pressed {
-            let focused_root = pointer.current_focus().map(|surface| tree_root(&surface));
-            let clicked_layer = focused_root.as_ref().is_some_and(|root| {
-                self.layer_shell
-                    .is_layer_surface(&yuna_wayland::ObjectId::from_raw(root.id()))
-            });
-            let window = if clicked_layer {
-                if let Some(root) = &focused_root {
-                    self.layer_shell_clicked(root);
-                }
-                None
-            } else {
-                if self.layer_shell.clear_on_demand_focus() {
-                    self.focus_keyboard();
-                }
-                let window = pointer
-                    .current_focus()
-                    .and_then(|surface| window_of_surface(&surface));
-                if let Some(id) = window
-                    .as_ref()
-                    .and_then(|root| self.toplevels.get(&root.id()))
-                    .and_then(|toplevel| toplevel.window)
-                    && self.layout.focused(seat) != Some(id)
-                {
-                    match self.layout.focus_window(id) {
-                        Ok(()) => self.mark_layout_changed(Change::Animated),
-                        Err(error) => {
-                            tracing::debug!(error = %refusal(error), window = id.0, "focus refused")
-                        }
-                    }
-                }
-                window
-            };
-            if let Some(data) = self.seat_mut(seat) {
-                data.pressed_buttons.push(button);
-                data.last_button_press = window.map(|window| (serial, window));
-            }
-        } else if let Some(data) = self.seat_mut(seat) {
-            data.pressed_buttons.retain(|held| *held != button);
+            // Before the client is told of the press: the layer surface or the window clicked takes
+            // the keyboard first.
+            self.focus_what_is_pressed(seat);
         }
-        self.record_input(seat, InputKind::Button);
-        self.note_action(seat, serial, pointer.current_focus());
-        self.send_button(&pointer, button, pressed, serial);
-        let did = Did::Button {
-            button,
-            pressed,
-            serial,
-        };
-        self.check_seat(seat, did);
-        self.after_popup_grab_input(seat);
-        if !pressed
-            && self
-                .seat(seat)
-                .is_some_and(|data| data.pressed_buttons.is_empty())
-        {
-            self.drag_released(seat);
+        self.deliver(seat);
+        if !pressed {
+            self.after_a_release(seat);
         }
         Ok(())
+    }
+
+    /// Once `seat`'s pointer let a button go: with none left, an X11 program's drag is released.
+    pub(crate) fn after_a_release(&mut self, seat: SeatId) {
+        let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
+        if rules.is_some_and(|rules| rules.seat().buttons().next().is_none()) {
+            self.drag_released(seat);
+        }
+    }
+
+    /// `seat`'s pointer just pressed a button: the layer surface or the window that it is on is
+    /// focused.
+    fn focus_what_is_pressed(&mut self, seat: SeatId) {
+        let pressed = self.pointer_surface(seat);
+        let root = pressed.as_ref().map(tree_root).filter(|root| {
+            self.layer_shell
+                .is_layer_surface(&yuna_wayland::ObjectId::from_raw(root.id()))
+        });
+        if let Some(root) = root {
+            self.layer_shell_clicked(&root);
+            return;
+        }
+        if self.layer_shell.clear_on_demand_focus() {
+            self.focus_keyboard();
+        }
+        let window = pressed.as_ref().and_then(window_of_surface);
+        let window = window.and_then(|root| self.toplevels.get(&root.id())?.window);
+        if let Some(id) = window
+            && self.layout.focused(seat) != Some(id)
+        {
+            match self.layout.focus_window(id) {
+                Ok(()) => self.mark_layout_changed(Change::Animated),
+                Err(error) => {
+                    tracing::debug!(error = %refusal(error), window = id.0, "focus refused")
+                }
+            }
+        }
     }
 
     /// Before a button or a scroll of `seat`'s pointer, while windows move under it: puts its
@@ -650,76 +636,37 @@ impl State {
         }
     }
 
-    /// After input that a popup grab may have ended, Smithay's grab dismissing its popups on a
-    /// click outside them: the seat lets the grab go, its keyboard goes back to the window, and
-    /// the window's output draws again without the popups.
-    fn after_popup_grab_input(&mut self, seat: SeatId) {
-        let ended = self
-            .seat(seat)
-            .and_then(|data| data.popup_grab.as_ref())
-            .filter(|active| active.grab.has_ended())
-            .map(|active| active.toplevel.clone());
-        if let Some(toplevel) = ended {
-            self.give_keyboard_back_to(seat, Some(toplevel.clone()));
-            self.refresh_output_of(&toplevel);
-        }
-    }
-
-    fn send_button(
-        &mut self,
-        pointer: &PointerHandle<State>,
-        button: u32,
-        pressed: bool,
-        serial: Serial,
-    ) {
-        let event = ButtonEvent {
-            serial,
-            time: self.input_time(),
-            button,
-            state: if pressed {
-                ButtonState::Pressed
-            } else {
-                ButtonState::Released
-            },
-        };
-        pointer.button(self, &event);
-        pointer.frame(self);
-    }
-
     /// Scrolls `seat`'s wheel by `dx` and `dy` steps where the pointer is: positive is right and
     /// down. Refused past [`MAX_SCROLL_STEPS`] on an axis, and for no step at all.
     pub(crate) fn pointer_scroll(&mut self, seat: SeatId, dx: f64, dy: f64) -> Result<(), Error> {
-        let pointer = self.agent_pointer(seat)?;
+        self.check_is_agents(seat)?;
         let valid = |steps: f64| steps.is_finite() && steps.abs() <= MAX_SCROLL_STEPS;
         if !valid(dx) || !valid(dy) || (dx == 0.0 && dy == 0.0) {
             return Err(Error::Refused(format!(
                 "a scroll takes 1 to {MAX_SCROLL_STEPS} steps on an axis"
             )));
         }
-        let time = self.input_time();
-        let mut frame = AxisFrame::new(time).source(AxisSource::Wheel);
-        for (axis, steps) in [(Axis::Horizontal, dx), (Axis::Vertical, dy)] {
-            if steps != 0.0 {
-                frame = frame
-                    .value(axis, steps * SCROLL_STEP)
-                    .v120(axis, (steps * 120.0).round() as i32);
-            }
-        }
-        self.send_axis(seat, &pointer, frame);
-        Ok(())
+        let axis = |steps: f64| AxisScroll {
+            value: steps * SCROLL_STEP,
+            steps_120: (steps * 120.0).round() as i32,
+            ..AxisScroll::default()
+        };
+        self.scroll(
+            seat,
+            Scroll {
+                source: Some(ScrollSource::Wheel),
+                horizontal: axis(dx),
+                vertical: axis(dy),
+            },
+        )
     }
 
-    /// Sends `frame`, a scroll, to what `seat`'s pointer is on as drawn now.
-    pub(crate) fn send_axis(
-        &mut self,
-        seat: SeatId,
-        pointer: &PointerHandle<State>,
-        frame: AxisFrame,
-    ) {
+    /// Sends `scroll` to what `seat`'s pointer is on as drawn now.
+    pub(crate) fn scroll(&mut self, seat: SeatId, scroll: Scroll) -> Result<(), Error> {
         self.focus_what_is_drawn(seat);
-        self.record_input(seat, InputKind::Scroll);
-        pointer.axis(self, frame);
-        pointer.frame(self);
+        self.run_act(seat, Act::Scroll(scroll), InputKind::Scroll)?;
+        self.deliver(seat);
+        Ok(())
     }
 
     /// The window that takes the pointer at (`x`, `y`) of `output`, in logical units from its
@@ -732,57 +679,50 @@ impl State {
         self.toplevels.get(&root.id())?.window
     }
 
-    /// Where `seat`'s pointer is, and what is under it.
+    /// Where `seat`'s pointer is, and what it is on.
     pub(crate) fn describe_pointer(&self, seat: SeatId) -> PointerDescription {
-        let Some(data) = self.seat(seat) else {
-            return PointerDescription {
-                output: None,
-                x: 0.0,
-                y: 0.0,
-                window: None,
-                surface_position: None,
-                cursor: "default".to_owned(),
-                buttons: Vec::new(),
-            };
+        let nowhere = PointerDescription {
+            output: None,
+            x: 0.0,
+            y: 0.0,
+            window: None,
+            surface_position: None,
+            cursor: "default".to_owned(),
+            buttons: Vec::new(),
         };
-        let location = data
-            .pointer
-            .as_ref()
-            .map_or_else(Point::default, PointerHandle::current_location);
-        let output = data
-            .pointer_moved
-            .then(|| self.output_at(seat, location))
-            .flatten();
-        let focus = data.pointer.as_ref().and_then(PointerHandle::current_focus);
-        let window = focus
+        let Some(data) = self.seat(seat) else {
+            return nowhere;
+        };
+        let Some(rules) = data.rules.as_ref().map(|rules| rules.seat()) else {
+            return nowhere;
+        };
+        let place = rules.place();
+        let output = self.output_under_pointer(seat);
+        let window = self
+            .pointer_surface(seat)
             .as_ref()
             .and_then(window_of_surface)
             .and_then(|root| self.toplevels.get(&root.id()))
             .and_then(|toplevel| toplevel.window);
-        let surface_position = focus
-            .and(data.pointer_origin)
-            .map(|origin| (location.x - origin.x, location.y - origin.y));
-        let cursor = match &data.cursor {
-            CursorImageStatus::Hidden => "hidden".to_owned(),
-            CursorImageStatus::Named(icon) => icon.name().to_owned(),
-            CursorImageStatus::Surface(_) => "surface".to_owned(),
+        let cursor = match data.protocol.cursor() {
+            Cursor::Hidden => "hidden",
+            Cursor::Named(name) => name,
+            Cursor::Surface(_) => "surface",
         };
         PointerDescription {
             output: output.map(|output| output.id),
-            x: location.x - output.map_or(0.0, |output| output.rect.x),
-            y: location.y - output.map_or(0.0, |output| output.rect.y),
+            x: place.x - output.map_or(0.0, |output| output.rect.x),
+            y: place.y - output.map_or(0.0, |output| output.rect.y),
             window,
-            surface_position,
-            cursor,
-            buttons: data.pressed_buttons.clone(),
+            surface_position: rules.pointer_on().map(|on| (on.at.x, on.at.y)),
+            cursor: cursor.to_owned(),
+            buttons: rules.buttons().collect(),
         }
     }
 
     /// The window `seat`'s keyboard is on, or the window of the popup it is on.
     pub(crate) fn keyboard_window(&self, seat: SeatId) -> Option<WindowId> {
-        self.seat(seat)?
-            .keyboard
-            .current_focus()
+        self.keyboard_surface(seat)
             .as_ref()
             .and_then(window_of_surface)
             .and_then(|root| self.toplevels.get(&root.id()))
@@ -794,12 +734,8 @@ impl State {
     /// alone, else the key of the chord that types it with the fewest keys held. It is pressed
     /// alone: a tap names the modifiers it holds.
     pub(crate) fn keycode_of(&self, seat: SeatId, name: &str) -> Result<Keycode, Error> {
-        let (keymap, start) = self
-            .seat(seat)
-            .and_then(|data| data.keymap.as_ref())
-            .zip(self.typing_start(seat))
-            .ok_or_else(|| Error::Refused(format!("no agent seat {}", seat.0)))?;
-        let keysym = keysym_of_name(name)
+        let (keymap, start) = self.typing(seat)?;
+        let keysym = Keysym::named(name)
             .ok_or_else(|| Error::Refused(format!("no key is named {name:?}")))?;
         keymap.key_named(keysym, start.group).ok_or_else(|| {
             Error::Refused(format!(
@@ -812,13 +748,9 @@ impl State {
     /// in any group, so that a key pressed in one group is released after another is locked;
     /// else the key [`State::keycode_of`] names, which the release then finds not held.
     pub(crate) fn held_keycode_of(&self, seat: SeatId, name: &str) -> Result<Keycode, Error> {
-        let keymap = self.seat(seat).and_then(|data| data.keymap.as_ref());
-        let keysym = keysym_of_name(name);
-        if let (Some(keymap), Some(keysym)) = (keymap, keysym) {
-            let mut held: Vec<Keycode> = self
-                .seat(seat)
-                .map(|data| data.keyboard.pressed_keys().into_iter().collect())
-                .unwrap_or_default();
+        let (keymap, _) = self.typing(seat)?;
+        if let Some(keysym) = Keysym::named(name) {
+            let mut held: Vec<Keycode> = self.held_keycodes(seat).into_iter().collect();
             held.sort_by_key(|key| key.raw());
             if let Some(key) = held.into_iter().find(|&key| keymap.carries(key, keysym)) {
                 return Ok(key);
@@ -827,154 +759,55 @@ impl State {
         self.keycode_of(seat, name)
     }
 
-    /// The state `seat`'s keyboard is in when Yuna's next key reaches it, as its clients read
-    /// it: its own, or, while a virtual keyboard's keymap is in use, the state the seat's own
-    /// keymap starts with when Yuna's key switches back to it. None for a seat with no keymap of
-    /// its own.
-    fn typing_start(&self, seat: SeatId) -> Option<Modifiers> {
-        let data = self.seat(seat)?;
-        let keymap = data.keymap.as_ref()?;
-        if data.keyboard.keymap_file().id() != data.own_keymap.id() {
-            return Some(keymap.state_with(&data.keyboard.pressed_keys()));
-        }
-        let modifiers = data.keyboard.modifier_state().serialized;
-        Some(Modifiers {
-            depressed: modifiers.depressed,
-            latched: modifiers.latched,
-            locked: modifiers.locked,
-            group: modifiers.layout_effective,
-        })
+    /// The keymap of agent seat `seat`'s own, and the state that it is in, whichever keyboard is in
+    /// use.
+    fn typing(&self, seat: SeatId) -> Result<(&SeatKeymap, Modifiers), Error> {
+        self.check_is_agents(seat)?;
+        let data = self.seat(seat);
+        data.and_then(|data| Some((&data.keymap, data.rules.as_ref()?.input.own_modifiers())))
+            .ok_or_else(|| Error::Refused(format!("no agent seat {}", seat.0)))
+    }
+
+    /// The keys held on `seat`'s own keymap.
+    fn held_keycodes(&self, seat: SeatId) -> HashSet<Keycode> {
+        let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
+        let keys = rules.map(|rules| rules.input.own_keys());
+        let keys = keys.unwrap_or_default().into_iter();
+        keys.map(|key| Keycode::new(key + XKB_KEYCODES_FROM))
+            .collect()
     }
 
     /// Presses or releases `key` on `seat`'s keyboard, to the surface it is on, read with the
-    /// seat's own keymap. A press of a key held, or a release of one not held, is refused.
+    /// keymap of the device acting. A press of a key that it holds, or a release of one that it does
+    /// not, is refused, and a press past [`MAX_HELD_KEYS`] or of a key that the keymap names none
+    /// for: such a key types nothing, and would only fill what the seat holds.
     pub(crate) fn key(&mut self, seat: SeatId, key: Keycode, pressed: bool) -> Result<(), Error> {
-        self.agent_pointer(seat)?;
-        let Some((keyboard, own_keymap)) = self
-            .seat(seat)
-            .map(|data| (data.keyboard.clone(), data.own_keymap.clone()))
-        else {
-            return Err(Error::Refused(format!("no seat {}", seat.0)));
+        self.check_is_agents(seat)?;
+        let Some(code) = key.raw().checked_sub(XKB_KEYCODES_FROM) else {
+            return Err(Error::Refused(no_such_key(key)));
         };
-        if keyboard.pressed_keys().contains(&key) == pressed {
-            let state = if pressed { "held already" } else { "not held" };
-            return Err(Error::Refused(format!("that key is {state}")));
-        }
-        self.use_keymap(seat, &own_keymap)?;
-        let state = if pressed {
-            KeyState::Pressed
-        } else {
-            KeyState::Released
-        };
-        self.send_key(seat, KeyboardSource::MAIN, key, state)
+        self.run_act(seat, Act::Key { key: code, pressed }, InputKind::Key)?;
+        self.deliver(seat);
+        Ok(())
     }
 
     /// Presses or releases the key of Linux's code `code`, as [`State::key`]: XKB numbers it 8
     /// higher.
     pub(crate) fn key_code(&mut self, seat: SeatId, code: u32, pressed: bool) -> Result<(), Error> {
         let keycode = code
-            .checked_add(8)
+            .checked_add(XKB_KEYCODES_FROM)
             .ok_or_else(|| Error::Refused(format!("no key has the code {code}")))?;
         self.key(seat, Keycode::new(keycode), pressed)
     }
 
-    /// Switches `seat`'s keyboard to `keymap` unless it has it: its clients are sent the new
-    /// keymap. A virtual keyboard's keys are read with its own keymap, Yuna's with the seat's.
-    pub(crate) fn use_keymap(&mut self, seat: SeatId, keymap: &KeymapFile) -> Result<(), Error> {
-        let keyboard = self.agent_keyboard(seat)?;
-        if keyboard.keymap_file().id() != keymap.id() {
-            keyboard
-                .set_keymap_from_keymap_file(self, keymap.clone())
-                .map_err(|e| Error::Keyboard(e.to_string()))?;
-        }
-        Ok(())
-    }
-
-    /// The agent seat `seat`'s keyboard; refused for the owner's seat, as its pointer is.
-    pub(crate) fn agent_keyboard(&self, seat: SeatId) -> Result<KeyboardHandle<State>, Error> {
-        self.agent_pointer(seat)?;
-        self.seat(seat)
-            .map(|data| data.keyboard.clone())
-            .ok_or_else(|| Error::Refused(format!("no seat {}", seat.0)))
-    }
-
-    /// Sends `key` from `source` to the surface `seat`'s keyboard is on, with the keymap it has,
-    /// and records a press with that surface, for an activation token or a popup grab. Smithay
-    /// counts each key's presses by source, so that a key two sources hold is released by the
-    /// last of them. A press is refused, nothing sent, when the keymap names no key for its
-    /// keycode, and when it would make the seat hold more than [`MAX_HELD_KEYS`]; a release always
-    /// goes, and Smithay drops one of a key its source does not hold.
-    pub(crate) fn send_key(
+    /// Puts `modifiers` in effect on the keyboard of the device acting, read with its keymap.
+    pub(crate) fn set_modifiers(
         &mut self,
         seat: SeatId,
-        source: KeyboardSource,
-        key: Keycode,
-        state: KeyState,
+        modifiers: Modifiers,
     ) -> Result<(), Error> {
-        let keyboard = self.agent_keyboard(seat)?;
-        if state == KeyState::Pressed {
-            self.check_press(&keyboard, key)?;
-        }
-        self.record_input(seat, InputKind::Key);
-        let serial = SERIAL_COUNTER.next_serial();
-        self.note_action(seat, serial, keyboard.current_focus());
-        let time = self.input_time();
-        keyboard.input_from_source::<(), _>(source, self, key, state, serial, time, |_, _, _| {
-            FilterResult::Forward
-        });
-        let did = Did::Key {
-            source,
-            key,
-            pressed: state == KeyState::Pressed,
-            serial,
-        };
-        self.check_seat(seat, did);
-        if state == KeyState::Pressed
-            && let Some(focus) = keyboard.current_focus()
-            && let Some(data) = self.seat_mut(seat)
-        {
-            data.last_key_press = Some((serial, focus));
-        }
-        Ok(())
-    }
-
-    /// Records that `seat` sends the key or the button of `serial` to `surface`'s client, if to
-    /// any: it may then answer it from wherever the keyboard is ([`SentActions`]).
-    ///
-    /// [`SentActions`]: crate::sent_actions::SentActions
-    fn note_action(&mut self, seat: SeatId, serial: Serial, surface: Option<WlSurface>) {
-        let client = surface.as_ref().and_then(Resource::client);
-        if let Some((data, client)) = self.seat_mut(seat).zip(client) {
-            data.sent_actions.add(serial.into(), client.id());
-        }
-    }
-
-    /// Refuses a press of `key` on `keyboard` that would make it hold more than
-    /// [`MAX_HELD_KEYS`], a key it holds already adding none, or of a keycode the keymap it has
-    /// names no key for, inside its range or past it: such a key types nothing, and would only
-    /// fill what the seat holds.
-    fn check_press(&mut self, keyboard: &KeyboardHandle<State>, key: Keycode) -> Result<(), Error> {
-        let held = keyboard.pressed_keys();
-        if held.len() >= MAX_HELD_KEYS && !held.contains(&key) {
-            return Err(Error::Refused(format!(
-                "a seat holds {MAX_HELD_KEYS} keys at most"
-            )));
-        }
-        let named = keyboard.with_xkb_state(self, |context| {
-            let xkb = context.xkb().lock().unwrap_or_else(PoisonError::into_inner);
-            // SAFETY: Smithay asks that no reference count of the keymap outlive its `Xkb`.
-            // None is taken: the borrow asks xkbcommon whether the keymap names the key, and
-            // ends with the lock's guard, inside this closure, while the keyboard holds the
-            // `Xkb`.
-            let keymap = unsafe { xkb.keymap() };
-            keymap.key_get_name(key).is_some()
-        });
-        if !named {
-            return Err(Error::Refused(format!(
-                "the keymap has no key of keycode {}",
-                key.raw()
-            )));
-        }
+        self.run_act(seat, Act::Modifiers(modifiers), InputKind::Modifiers)?;
+        self.deliver(seat);
         Ok(())
     }
 
@@ -1001,10 +834,7 @@ impl State {
             }
             keys.push(key);
         }
-        let held = self
-            .seat(seat)
-            .map(|data| data.keyboard.pressed_keys())
-            .unwrap_or_default();
+        let held = self.held_keycodes(seat);
         if keys.iter().any(|key| held.contains(key)) {
             return Err(Error::Refused(format!(
                 "a key of {combination:?} is held already"
@@ -1023,16 +853,13 @@ impl State {
     /// needs is held. A key that fails midway stops the typing; the group it started in is
     /// locked again, if the keymap leads back there, before the error is returned.
     pub(crate) fn type_text(&mut self, seat: SeatId, text: &str) -> Result<(), Error> {
-        self.agent_pointer(seat)?;
+        self.check_is_agents(seat)?;
         if text.chars().count() > MAX_TYPED {
             return Err(Error::Refused(format!(
                 "a call types {MAX_TYPED} characters at most"
             )));
         }
-        let held = self
-            .seat(seat)
-            .map(|data| data.keyboard.pressed_keys())
-            .unwrap_or_default();
+        let held = self.held_keycodes(seat);
         let (steps, start_group) = self.typing_steps(seat, text, &held)?;
         // Checked before anything is pressed, so that a refusal types nothing and leaves no key
         // held.
@@ -1083,25 +910,34 @@ impl State {
         Ok(())
     }
 
-    /// Writes to their sockets the events each client was sent, as the loop's round does at its
-    /// end; a client that cannot take them is ended there.
-    pub(crate) fn flush_clients(&mut self) {
-        if let Err(error) = self.display_handle.flush_clients() {
-            tracing::debug!(%error, "flushing the clients failed");
-        }
-    }
-
-    /// Types `keysyms` through an injected keymap, to the surface `seat`'s keyboard is on.
+    /// Types `keysyms` on a keyboard whose keymap has a key for each, to the surface `seat`'s
+    /// keyboard is on.
     fn inject_keysyms(&mut self, seat: SeatId, keysyms: &[Keysym]) {
-        let Some(keyboard) = self.seat(seat).map(|data| data.keyboard.clone()) else {
-            return;
-        };
         self.record_input(seat, InputKind::Text);
-        let time = self.input_time();
-        // An injected keymap has room for 247 keys, from keycode 9 to 255; fewer go through
-        // each, so that a flush follows every few KiB.
         for chunk in keysyms.chunks(INJECTED_BETWEEN_FLUSHES) {
-            keyboard.inject_text_keysyms(self, chunk, time);
+            let Some((keymap, keys)) = GivenKeymap::typing(chunk) else {
+                tracing::warn!(
+                    seat = seat.0,
+                    "characters are not typed: no keymap for them"
+                );
+                continue;
+            };
+            self.with_seat(seat, |input, space, stamps, out| {
+                input.give_keymap(TYPING_DEVICE, Some(&keymap), || stamps.next(), out);
+                for key in keys {
+                    for pressed in [true, false] {
+                        let act = Act::Key { key, pressed };
+                        let typed = input.handle(TYPING_DEVICE, act, stamps.next(), space, out);
+                        if let Err(error) = typed {
+                            tracing::debug!(%error, "a character is not typed");
+                        }
+                    }
+                }
+            });
+            // Apart: the keymap is there for the clients until the events above are carried out.
+            self.with_seat(seat, |input, _, stamps, out| {
+                input.give_keymap(TYPING_DEVICE, None, || stamps.next(), out);
+            });
             self.flush_clients();
         }
     }
@@ -1110,11 +946,8 @@ impl State {
     /// the state it is in now, if the keymap leads there; a key that fails here leaves it as it
     /// is, logged.
     fn lock_group_again(&mut self, seat: SeatId, group: u32) {
-        let back = self
-            .seat(seat)
-            .and_then(|data| data.keymap.as_ref())
-            .zip(self.typing_start(seat))
-            .and_then(|(keymap, now)| keymap.chords_to_group(now, group));
+        let typing = self.typing(seat).ok();
+        let back = typing.and_then(|(keymap, now)| keymap.chords_to_group(now, group));
         let Some(chords) = back else {
             tracing::warn!(
                 seat = seat.0,
@@ -1142,23 +975,19 @@ impl State {
         held: &HashSet<Keycode>,
     ) -> Result<(Vec<Typed>, u32), Error> {
         let text_field = self.text_field_enabled(seat);
-        let (keymap, start) = self
-            .seat(seat)
-            .and_then(|data| data.keymap.as_ref())
-            .zip(self.typing_start(seat))
-            .ok_or_else(|| Error::Refused(format!("no agent seat {}", seat.0)))?;
+        let (keymap, start) = self.typing(seat)?;
         // Whole, or not at all: Qt takes a commit at once and the keys sent before it later, so that
         // a text sent in both ways would arrive in another order.
         let mut probe = KeyPlanner::new(keymap, start, held);
         let commits = text_field
             && text.chars().any(|character| {
-                !character.is_control() && probe.chords_for(keysym_of_char(character)).is_none()
+                !character.is_control() && probe.chords_for(Keysym::of_char(character)).is_none()
             });
         let mut planner = KeyPlanner::new(keymap, start, held);
         let mut steps: Vec<Typed> = Vec::new();
         for character in text.chars() {
-            let keysym = keysym_of_char(character);
-            if keysym.raw() == 0 {
+            let keysym = Keysym::of_char(character);
+            if keysym == Keysym::NO_SYMBOL {
                 return Err(Error::Refused(format!(
                     "{character:?} cannot be typed: it has no keysym"
                 )));
@@ -1192,21 +1021,53 @@ impl State {
         Ok((steps, start_group))
     }
 
-    /// Releases every key and button `seat` holds, as when its agent lets go: before its seat
+    /// Releases every key and button that `seat`'s agent holds, as when it lets go: before its seat
     /// closes.
     pub(crate) fn release_held_input(&mut self, seat: SeatId) {
-        let Some(data) = self.seat(seat) else {
-            return;
-        };
-        let keys: Vec<Keycode> = data.keyboard.pressed_keys().into_iter().collect();
-        let buttons = data.pressed_buttons.clone();
-        for key in keys {
-            let _ = self.key(seat, key, false);
-        }
-        for button in buttons {
-            let _ = self.pointer_button(seat, button, false);
+        for device in [TYPING_DEVICE, AGENTS_DEVICE] {
+            self.device_gone(seat, device);
         }
     }
+
+    /// `device` is gone: what it held on `seat` is released.
+    pub(crate) fn device_gone(&mut self, seat: SeatId, device: Device) {
+        let released = self.with_seat(seat, |input, space, stamps, out| {
+            let held_a_button = !input.seat().buttons_of(device).is_empty();
+            input.device_gone(device, || stamps.next(), space, out);
+            held_a_button
+        });
+        if released == Some(true) {
+            self.after_a_release(seat);
+        }
+    }
+}
+
+/// Why the seat's rules refused `act`, as the agent that asked it is told.
+fn why_refused(act: Act, refusal: InputRefusal) -> String {
+    match (refusal, act) {
+        (InputRefusal::NoSuchKey(key), _) => {
+            no_such_key(Keycode::new(key.saturating_add(XKB_KEYCODES_FROM)))
+        }
+        (InputRefusal::Seat(Refusal::HeldAlready), Act::Button { button, .. }) => {
+            format!("button {button:#x} is held already")
+        }
+        (InputRefusal::Seat(Refusal::NotHeld), Act::Button { button, .. }) => {
+            format!("button {button:#x} is not held")
+        }
+        (InputRefusal::Seat(Refusal::TooMany), Act::Button { .. }) => {
+            format!("a seat's pointer holds {MAX_HELD_BUTTONS} buttons at most")
+        }
+        (InputRefusal::Seat(Refusal::HeldAlready), _) => "that key is held already".to_owned(),
+        (InputRefusal::Seat(Refusal::NotHeld), _) => "that key is not held".to_owned(),
+        (InputRefusal::Seat(Refusal::TooMany), _) => {
+            format!("a seat holds {MAX_HELD_KEYS} keys at most")
+        }
+        (refusal, _) => refusal.to_string(),
+    }
+}
+
+fn no_such_key(key: Keycode) -> String {
+    format!("the keymap has no key of keycode {}", key.raw())
 }
 
 /// Presses `keys` in order, then releases them in the reverse order, each through `key` (the key,
@@ -1234,218 +1095,6 @@ fn tap_in_order(
         }
     }
     result
-}
-
-/// The role a drag's icon takes.
-const DRAG_ICON_ROLE: &str = "dnd_icon";
-
-/// A drag's icon has another role already: a protocol error.
-#[derive(Debug)]
-pub(crate) struct IconHasRole;
-
-impl State {
-    /// A client of `seat` starts a drag of `source`, from a button it holds: refused, and left
-    /// alone, unless `serial` is that of the pointer's grab, which a press starts, and the press
-    /// went to the client of `origin`: another that guessed the serial would drop what it likes on
-    /// the window the user clicks. The drag takes
-    /// the pointer until the button is released, and offers its source to the surfaces it crosses,
-    /// all of its seat's; over an X11 window it speaks XDND instead, its source wrapped so that
-    /// Smithay's cancel at a release there waits for X11's answer (`xwayland/drags.rs`). Touch
-    /// has no drag: Yuna has no touch. The drag's icon is not drawn: Yuna draws no cursor yet.
-    pub(crate) fn start_drag(
-        &mut self,
-        seat: SeatId,
-        source: DragSource,
-        origin: &WlSurface,
-        icon: Option<&WlSurface>,
-        serial: u32,
-    ) -> Result<(), IconHasRole> {
-        let serial = Serial::from(serial);
-        let Some(data) = self.seat(seat) else {
-            return Ok(());
-        };
-        let pointer = data.pointer.clone().filter(|p| p.has_grab(serial));
-        let start = pointer
-            .as_ref()
-            .and_then(PointerHandle::grab_start_data)
-            .filter(|start| {
-                let pressed = start.focus.as_ref().map(|(surface, _)| surface.id());
-                pressed.is_some_and(|pressed| pressed.same_client_as(&origin.id()))
-            });
-        let (Some(pointer), Some(start)) = (pointer, start) else {
-            tracing::debug!("a drag is refused: its client holds no button of its serial");
-            let did = Did::Drag {
-                source: &source,
-                origin,
-                serial,
-                given: false,
-            };
-            self.check_seat(seat, did);
-            return Ok(());
-        };
-        let smithay_seat = data.seat.clone();
-        if let Some(icon) = icon
-            && give_role(icon, DRAG_ICON_ROLE).is_err()
-        {
-            return Err(IconHasRole);
-        }
-        let first_of_press = !self.wayland_drag_grabs(seat);
-        let offered = source.clone();
-        let source = self.wayland_drag_started(seat, source);
-        let grab = DnDGrab::new_pointer(&self.display_handle, start, source, smithay_seat);
-        pointer.set_grab(self, grab, serial, Focus::Keep);
-        let did = Did::Drag {
-            source: &offered,
-            origin,
-            serial,
-            given: true,
-        };
-        self.check_seat(seat, did);
-        // Smithay's grab enters a window at a motion alone, and a program that starts its drag at
-        // the pointer's last motion may get no other. A press's first drag alone: a program may ask
-        // for others without end, and each would send the window under the pointer a whole offer,
-        // until Yuna cut its program off.
-        if first_of_press {
-            self.repeat_pointer_motion(seat);
-        }
-        Ok(())
-    }
-}
-
-/// A Wayland client's drag source, for Smithay's drag grab. The grab asks it whether it offers
-/// anything, and tells it how the drag ended; what a target answers never passes through it, for
-/// the offers are Yuna's own (`selection/drag.rs`).
-impl Source for WaylandDragSource {
-    /// Its MIME types, none for a drag within one client: the grab enters no target while there
-    /// are types to come. Its actions are the offers' business.
-    fn metadata(&self) -> Option<SourceMetadata> {
-        if matches!(self.source(), DragSource::Local(_)) {
-            return None;
-        }
-        let mut metadata = SourceMetadata::default();
-        self.source()
-            .each_mime_type(|mime_type| metadata.mime_types.push(mime_type.to_owned()));
-        Some(metadata)
-    }
-
-    fn choose_action(&self, _action: DndAction) {}
-
-    fn send(&self, mime_type: &str, fd: OwnedFd) {
-        self.source().send(mime_type.to_owned(), fd);
-    }
-
-    fn drop_performed(&self) {
-        self.source().dropped();
-    }
-
-    fn cancel(&self) {
-        WaylandDragSource::cancel(self);
-    }
-
-    fn finished(&self) {
-        self.source().finished();
-    }
-}
-
-impl IsAlive for WaylandDragSource {
-    fn alive(&self) -> bool {
-        self.source().is_alive()
-    }
-}
-
-/// The offer a drag's target was given, for Smithay's drag grab.
-impl OfferData for DragOffer {
-    fn disable(&self) {
-        self.withdraw();
-    }
-
-    fn drop(&self) {
-        self.mark_dropped();
-    }
-
-    fn validated(&self) -> bool {
-        self.is_accepted()
-    }
-}
-
-/// The surfaces a Wayland client's drag crosses, for Smithay's drag grab: each call goes to the
-/// drag's data (`selection/drag.rs`).
-impl DndFocus<State> for WlSurface {
-    type OfferData<S: Source> = DragOffer;
-
-    fn enter<S: Source>(
-        &self,
-        state: &mut State,
-        _display: &DisplayHandle,
-        source: Arc<S>,
-        _seat: &Seat<State>,
-        location: Point<f64, Logical>,
-        serial: &Serial,
-    ) -> Option<DragOffer> {
-        // Every grab's source is a `WaylandDragSource` (`State::start_drag`).
-        let source: &dyn Any = &*source;
-        let source = source.downcast_ref::<WaylandDragSource>()?;
-        let point = (location.x, location.y);
-        let serial = (*serial).into();
-        let seat = state.served.id();
-        let offer = state.drag_enters(seat, source.source(), self, point, serial);
-        state.check_drag_over(seat, Some(self));
-        state.wayland_drag_offered(source, offer.as_ref());
-        offer
-    }
-
-    fn motion<S: Source>(
-        &self,
-        state: &mut State,
-        offer: Option<&mut DragOffer>,
-        _seat: &Seat<State>,
-        location: Point<f64, Logical>,
-        time: InputTime,
-    ) {
-        let point = (location.x, location.y);
-        state.drag_moves(state.served.id(), offer, self, point, time.millis());
-    }
-
-    fn leave<S: Source>(
-        &self,
-        state: &mut State,
-        offer: Option<&mut DragOffer>,
-        _seat: &Seat<State>,
-    ) {
-        let seat = state.served.id();
-        state.wayland_drag_left(seat);
-        state.check_drag_over(seat, None);
-        state.drag_leaves(seat, offer.as_deref(), self);
-    }
-
-    fn drop<S: Source>(
-        &self,
-        state: &mut State,
-        offer: Option<&mut DragOffer>,
-        _seat: &Seat<State>,
-    ) {
-        state.drag_drops(state.served.id(), offer.as_deref(), self);
-    }
-}
-
-/// A drag's end: Smithay tells a Wayland target and the source itself; over an X11 window, or with
-/// none, the seat's drags decide (`xwayland/drags.rs`). Both are called from within Smithay's
-/// pointer grab: neither calls the pointer, which goes back on what is under it at the round's
-/// end.
-impl DndGrabHandler for State {
-    fn dropped(
-        &mut self,
-        _target: Option<DndTarget<'_, Self>>,
-        _validated: bool,
-        _seat: Seat<Self>,
-        _location: Point<f64, Logical>,
-    ) {
-        self.wayland_drag_ended(self.served.id(), true);
-    }
-
-    fn cancelled(&mut self, _seat: Seat<Self>, _location: Point<f64, Logical>) {
-        self.wayland_drag_ended(self.served.id(), false);
-    }
 }
 
 #[cfg(test)]

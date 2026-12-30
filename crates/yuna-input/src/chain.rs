@@ -74,7 +74,7 @@ pub struct Input {
 impl Input {
     /// A seat on nothing, whose own keymap is `own`.
     pub fn new(own: &SeatKeymap) -> Input {
-        let keyboards = Keyboards::new(own.keymap());
+        let keyboards = Keyboards::new(own.as_written());
         Input {
             seat: Seat::new(OWN, KeymapId(0)),
             keyboards,
@@ -90,6 +90,17 @@ impl Input {
     /// surfaces and clients that go. What a device does goes through [`Input::handle`].
     pub fn seat_mut(&mut self) -> &mut Seat {
         &mut self.seat
+    }
+
+    /// The keys held on the seat's own keymap, as Linux numbers them, in the order they were pressed:
+    /// what a device without a keymap finds held, whichever keyboard is in use.
+    pub fn own_keys(&self) -> Vec<u32> {
+        self.seat.keys_on(OWN)
+    }
+
+    /// The modifiers and the group in effect on the seat's own keymap.
+    pub fn own_modifiers(&self) -> Modifiers {
+        self.seat.modifiers_on(OWN)
     }
 
     /// The text of a keymap that [`Event::Keymap`] names, as clients are given it. None once no
@@ -165,14 +176,16 @@ impl Input {
         let mut stamp = stamp;
         let has_its_own = self.keyboards.of(device).id != OWN;
         match keymap {
-            Some(GivenKeymap(keymap)) if has_its_own => {
+            Some(keymap) if has_its_own => {
                 let keys = self.seat.keys_on(self.keyboards.of(device).id);
-                let (id, name, now) = self.keyboards.change(Some(device), keymap, &keys);
+                let (id, name, now) =
+                    self.keyboards
+                        .change(Some(device), keymap.as_written(), &keys);
                 self.set_keymap(id, name, now, stamp(), out);
             }
-            Some(GivenKeymap(keymap)) => {
+            Some(keymap) => {
                 self.let_keyboard_go(device, &mut stamp, out);
-                let (id, name) = self.keyboards.add(device, keymap);
+                let (id, name) = self.keyboards.add(device, keymap.as_written());
                 self.seat.add_keyboard(id, name);
             }
             None if has_its_own => self.let_keyboard_go(device, &mut stamp, out),
@@ -191,7 +204,7 @@ impl Input {
         if !self.seat.keys_on(OWN).is_empty() {
             return Err(InputRefusal::KeysHeld);
         }
-        let (id, name, now) = self.keyboards.change(None, own.keymap(), &[]);
+        let (id, name, now) = self.keyboards.change(None, own.as_written(), &[]);
         self.set_keymap(id, name, now, stamp, out);
         Ok(())
     }

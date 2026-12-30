@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use wayland_client::protocol::wl_data_device_manager::DndAction;
-use yuna::{BUTTON_LEFT, Compositor, SeatDifference};
+use yuna::{BUTTON_LEFT, Compositor};
 use yuna_types::{OutputId, SeatId, WindowId};
 
 use crate::RED;
@@ -477,10 +477,9 @@ enum SourceLeaves {
     Dead,
 }
 
-/// A drag whose surface or program goes is over at the pointer's next motion: its target is told
-/// it leaves, no drop follows the release, and a source still there is cancelled. A drag whose
-/// source is destroyed goes on, dropped at the release with nothing left to read: it should end
-/// there and then, as over an X11 window (`x11_drags.rs`). M2.12e.
+/// A drag whose source, surface or program goes is over there and then, as over an X11 window
+/// (`x11_drags.rs`): its target is told it leaves, no drop follows the release, and a source still
+/// there is cancelled.
 #[test]
 fn a_drag_ends_when_its_source_goes() {
     for leaves in [
@@ -512,29 +511,18 @@ fn a_drag_ends_when_its_source_goes() {
         drag.source.roundtrip(&mut drag.compositor);
         settle(&mut drag.compositor);
         target.roundtrip(&mut drag.compositor);
-        assert_eq!(target.state.drags, [], "{leaves:?}, before a motion");
+        let left = [DragEvent::Leave];
+        assert_eq!(target.state.drags, left, "{leaves:?}, before a motion");
 
         let windows = windows_of(&drag.compositor, drag.seat);
         drag.move_to(*windows.last().expect("the target's window"));
         drag.button(false);
         settle(&mut drag.compositor);
         target.roundtrip(&mut drag.compositor);
-        let told = if leaves == SourceLeaves::Destroyed {
-            vec![DragEvent::Motion, DragEvent::Drop, DragEvent::Leave]
-        } else {
-            vec![DragEvent::Leave]
-        };
-        assert_eq!(target.state.drags, told, "{leaves:?}");
+        assert_eq!(target.state.drags, left, "{leaves:?}");
         if leaves == SourceLeaves::SurfaceGone {
             assert_eq!(drag.told().last(), Some(&SourceDragEvent::Cancelled));
         }
-        let differs = drag.compositor.seat_differences();
-        let ends_at_once = differs.contains(&SeatDifference::DragEndsWithItsSurface);
-        assert_eq!(
-            ends_at_once,
-            leaves != SourceLeaves::Destroyed,
-            "{leaves:?}"
-        );
     }
 }
 
@@ -930,11 +918,10 @@ fn an_agents_release_waits_for_the_window_under_a_wayland_drag() {
 }
 
 /// A program that asks for one drag after another with one press, faster than the program under the
-/// pointer reads: that window is entered by the first alone until the pointer moves, and its
-/// program is not cut off
+/// pointer reads: the first goes on, the others are refused, and that program is not cut off
 /// ([ADR-0131](../../../../docs/adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)).
 #[test]
-fn a_program_starting_drags_without_end_makes_one_offer_until_a_motion() {
+fn a_program_starting_drags_without_end_makes_one_offer() {
     let mut scene = Pressed::at(3);
     scene.move_to(1, 0.0);
     scene.roundtrip();
@@ -950,7 +937,6 @@ fn a_program_starting_drags_without_end_makes_one_offer_until_a_motion() {
     for _ in 0..100 {
         scene.pressed.start_drag_again(source, &origin, press);
         scene.pressed.start_drag_again(source, &origin, press);
-        // Rounds of Yuna's between them, whose end gives an ended drag's pointer back.
         scene.pressed.roundtrip(&mut scene.compositor);
     }
     let enters = |scene: &mut Pressed| {
@@ -962,7 +948,8 @@ fn a_program_starting_drags_without_end_makes_one_offer_until_a_motion() {
     };
     assert_eq!(enters(&mut scene), 1, "by the first drag");
     scene.move_to(1, 5.0);
-    assert_eq!(enters(&mut scene), 2, "by the last, at the motion");
+    assert_eq!(enters(&mut scene), 1, "it goes on at the motion");
+    assert_eq!(scene.other.state.drags.last(), Some(&DragEvent::Motion));
 }
 
 /// A program that can start no drag, having no data device, is released at once; so is a press

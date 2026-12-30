@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# Beside it, `src/bin/yuna-keymap.rs`, which Yuna starts for each keymap that a client gives.
+default-run = "yuna"
 
 [dependencies]
 # The protocols' server side (`wayland_frontend`) and its helpers for surfaces (`desktop`); no
@@ -27,7 +29,6 @@ drm-fourcc.workspace = true
 wayland-server.workspace = true
 wayland-protocols = { workspace = true, features = ["server", "staging", "unstable"] }
 wayland-protocols-wlr = { workspace = true, features = ["server"] }
-xkbcommon.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 x11rb.workspace = true
@@ -42,7 +43,7 @@ yuna-process = { path = "../yuna-process" }
 yuna-render = { path = "../yuna-render" }
 # The retained scene, which the renderer draws (ADR-0205).
 yuna-scene = { path = "../yuna-scene" }
-# The seat's rules, which the tests compare with Smithay's seat until M2.12e wires them.
+# The seat: how its inputs are read, and what its clients are told.
 yuna-input = { path = "../yuna-input" }
 yuna-seat = { path = "../yuna-seat" }
 yuna-surfaces = { path = "../yuna-surfaces" }
@@ -56,8 +57,10 @@ x11rb = { workspace = true, features = ["xkb"] }
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["client", "staging", "unstable"] }
 # The test drivers' virtual keyboard and pointer (ADR-0089).
-wayland-protocols-misc.workspace = true
+wayland-protocols-misc = { workspace = true, features = ["client"] }
 wayland-protocols-wlr = { workspace = true, features = ["client"] }
+# What the test drivers' keymaps are made with, and the tests' clients read theirs.
+xkbcommon.workspace = true
 # The readers of `/proc`, the DRM statistics and the machine's load that the measuring examples
 # use: the repository reads them one way.
 yuna-bench = { path = "../yuna-bench" }

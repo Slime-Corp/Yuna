@@ -40,7 +40,6 @@ use crate::render::Device;
 use crate::render::vulkan::red_first;
 use crate::rest::{RestCounts, Source, Wake, insert_source};
 use crate::scene::SceneFeed;
-use crate::seat_check::{CheckSeat, SeatCheck, SeatDifference};
 use crate::seats::ServedSeat;
 use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
@@ -99,11 +98,6 @@ pub struct Config {
     /// differs. For tests: it reads each buffer that changed whole. Off by default
     /// ([ADR-0205](../../../docs/adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)).
     pub check_scene: bool,
-    /// Whether the seat's rules, `yuna-seat`'s, follow Smithay's seat and are compared with it at
-    /// each input, and until when: a difference that is not listed panics, saying what differs.
-    /// For tests. Off by default
-    /// ([rules](../../../docs/rules/seat.md)).
-    pub check_seat: CheckSeat,
 }
 
 impl Default for Config {
@@ -124,7 +118,6 @@ impl Default for Config {
             },
             xwayland: None,
             check_scene: false,
-            check_seat: CheckSeat::Never,
         }
     }
 }
@@ -538,11 +531,6 @@ impl Compositor {
             state.dmabuf_offer.device,
             config.check_scene,
         ));
-        if config.check_seat != CheckSeat::Never
-            && let Some(data) = &mut state.seat
-        {
-            data.check = Some(SeatCheck::new(data, config.check_seat));
-        }
         for mode in config.outputs {
             state.add_output(seat, mode).map_err(output_error)?;
         }
@@ -756,9 +744,7 @@ impl Compositor {
     pub fn close_seat(&mut self, seat: SeatId) -> Result<Vec<i32>, Error> {
         self.state.release_seat(seat)?;
         // The releases and the leaves reach the clients before their connections close.
-        if let Err(error) = self.display.flush_clients() {
-            tracing::debug!(%error, "flushing the clients failed");
-        }
+        self.state.flush_clients();
         if let Some(token) = self.sockets.remove(&ListeningId::Seat) {
             // Dropping the source drops its socket, which removes its file and its lock.
             self.event_loop.handle().remove(token);
@@ -1600,15 +1586,10 @@ impl Compositor {
         self.state.check_windows()
     }
 
-    /// Where the seat's rules differed from Smithay's seat so far, on purpose, each once. For tests:
-    /// nothing without [`Config::check_seat`].
+    /// How many keymaps of clients are being read, each by a process of its own. For tests.
     #[doc(hidden)]
-    pub fn seat_differences(&self) -> Vec<SeatDifference> {
-        let data = self.state.seat.as_ref();
-        let check = data.and_then(|data| data.check.as_ref());
-        check
-            .map(|check| check.listed().collect())
-            .unwrap_or_default()
+    pub fn keymaps_being_read(&self) -> usize {
+        self.state.virtual_input.keymaps_being_read()
     }
 
     /// Checks the popups and the keyboard: every popup tracked is in the tree of the mapped
@@ -2024,17 +2005,16 @@ impl Compositor {
     }
 
     /// Ends a round: frees the clients the display ended, goes on with Yuna's writes of agents'
-    /// selections (`selection/writes.rs`), puts back on what is under it each pointer whose drag's
-    /// grab ended (`xwayland/drags.rs`), then frees what closed windows, destroyed popups and
-    /// surfaces left behind, then sends the events written to every client. A client that
-    /// cannot take them is ended by the display, and freed at the next round's end; the others
-    /// go on.
+    /// selections (`selection/writes.rs`), ends the drags whose source is gone (`xwayland/drags.rs`),
+    /// frees what closed windows, destroyed popups and surfaces left behind, puts the pointer on what
+    /// is now under it, then sends the events written to every client. A client that takes none is
+    /// watched until it does (`congestion.rs`).
     pub(crate) fn flush(&mut self) {
         self.free_departed_clients();
         self.state.tell_selections_replaced_again();
         self.state.run_clipboard_writes(&self.event_loop.handle());
-        // Before the managers' commands: a pointer put back tells a drag what it is over.
-        self.state.refocus_after_drag_grabs();
+        // Before the managers' commands: the end of a drag gives them some.
+        self.state.end_drags_without_source();
         if let Some(xwayland) = &mut self.xwayland {
             xwayland.send_commands(&mut self.state);
         }
@@ -2047,9 +2027,11 @@ impl Compositor {
         self.state.release_textures();
         self.state.destroy_retired_globals();
         self.state.screencopy.cleanup();
-        if let Err(error) = self.display.flush_clients() {
-            tracing::debug!(%error, "flushing the clients failed");
-        }
+        self.state.pointer_follows_changes(self.state.served.id());
+        self.state.flush_clients();
+        let handle = self.event_loop.handle();
+        self.state.watch_stuck_clients(&handle);
+        self.state.watch_keymap_readers(&handle);
     }
 
     /// Frees the clients the display ended since the last round's end: their objects are
@@ -2081,6 +2063,7 @@ impl Compositor {
                     .display
                     .backend()
                     .dispatch_single_client(&mut self.state, departed.client);
+                self.state.client_leaves_seat(departed.number);
                 let error = match departed.reason {
                     DisconnectReason::ProtocolError(error) => Some(ProtocolError::new(
                         error.object_interface,

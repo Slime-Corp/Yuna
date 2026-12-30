@@ -157,11 +157,18 @@ pub enum Source {
     SelectionWrite,
     /// A reader of an agent's selection took nothing more in time.
     SelectionWriteTimeout,
+    /// A client that had stopped reading takes what waits for it (`congestion.rs`).
+    ClientWritable,
+    /// The keymap that a client gave its virtual keyboard is read, or refused
+    /// (`virtual_input/keymaps.rs`).
+    ClientKeymap,
+    /// The keymap that a client gave was not read in time.
+    ClientKeymapTimeout,
 }
 
 impl Source {
     /// How many there are.
-    pub const COUNT: usize = 43;
+    pub const COUNT: usize = 46;
 
     /// Every source, in the order results give them.
     pub const ALL: [Source; Source::COUNT] = [
@@ -208,6 +215,9 @@ impl Source {
         Source::ClipboardReadTimeout,
         Source::SelectionWrite,
         Source::SelectionWriteTimeout,
+        Source::ClientWritable,
+        Source::ClientKeymap,
+        Source::ClientKeymapTimeout,
     ];
 
     /// Its name, as the `rest` tool and the log give it.
@@ -256,12 +266,16 @@ impl Source {
             Source::ClipboardReadTimeout => "clipboard_read_timeout",
             Source::SelectionWrite => "selection_write",
             Source::SelectionWriteTimeout => "selection_write_timeout",
+            Source::ClientWritable => "client_writable",
+            Source::ClientKeymap => "client_keymap",
+            Source::ClientKeymapTimeout => "client_keymap_timeout",
         }
     }
 
     /// Whether it serves one seat, and is counted for that seat too: a seat's sockets, its
     /// outputs' refreshes and presentations, its programs and their init, its closing, its Xwayland, its
-    /// accessibility and session buses and calls, its clipboard's reads and writes, and the display's wakes in
+    /// accessibility and session buses and calls, its clipboard's reads and writes, its clients that
+    /// stop reading and their keymaps, and the display's wakes in
     /// which one of its clients had something. The others are Yuna's own parts: the fences of every
     /// client's drawing, watched together, the ends of every output's frames, the signals,
     /// the test seams' waker, MCP's input and output, its encoders, its waiting calls and its
@@ -297,6 +311,9 @@ impl Source {
                 | Source::ClipboardReadTimeout
                 | Source::SelectionWrite
                 | Source::SelectionWriteTimeout
+                | Source::ClientWritable
+                | Source::ClientKeymap
+                | Source::ClientKeymapTimeout
         )
     }
 
@@ -306,8 +323,8 @@ impl Source {
 }
 
 // Each source's count is at its index in arrays of `COUNT`: a source added must come before
-// `SelectionWriteTimeout`, the last, and in `ALL`, whose length is `COUNT`.
-const _: () = assert!(Source::SelectionWriteTimeout as usize + 1 == Source::COUNT);
+// `ClientKeymapTimeout`, the last, and in `ALL`, whose length is `COUNT`.
+const _: () = assert!(Source::ClientKeymapTimeout as usize + 1 == Source::COUNT);
 
 /// Why a frame was drawn: what armed its output's refresh, or joined it, since that output's
 /// last refresh.
@@ -969,6 +986,12 @@ impl RestAudit {
             }
             Err(error) => tracing::debug!(%error, "a client is not named when it wakes Yuna"),
         }
+    }
+
+    /// The second descriptor of client `number`'s socket, while it is served; none if it could not be
+    /// made.
+    pub(crate) fn client_socket(&self, number: u64) -> Option<&OwnedFd> {
+        self.sockets.get(&number)
     }
 
     /// X11 client `client` of Xwayland `server`, of `seat`, its process `pid`, had something in

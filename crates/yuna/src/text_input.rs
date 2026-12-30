@@ -166,11 +166,6 @@ impl State {
         self.text_fields.seats.remove(&seat);
     }
 
-    /// The surface `seat`'s text fields were last told the keyboard is on, while it is there.
-    pub(crate) fn text_fields_focus(&self, seat: SeatId) -> Option<&WlSurface> {
-        self.text_fields.seats.get(&seat)?.focus()
-    }
-
     /// `seat`'s keyboard is about to leave the surface it is on: its text fields are left.
     pub(crate) fn leave_text_fields(&mut self, seat: SeatId) {
         if let Some(fields) = self.text_fields.seats.get_mut(&seat) {
@@ -222,7 +217,7 @@ impl State {
     /// keyboard is, its cursor at its end; empty text clears it. Refused on the owner's seat,
     /// when no text field is enabled there, for a NUL, and past [`MAX_TEXT_BYTES`].
     pub(crate) fn compose_text(&mut self, seat: SeatId, text: &str) -> Result<(), Error> {
-        self.agent_pointer(seat)?;
+        self.check_is_agents(seat)?;
         refuse_nul(text)?;
         if text.len() > MAX_TEXT_BYTES {
             return Err(Error::Refused(format!(

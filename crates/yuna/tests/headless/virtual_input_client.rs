@@ -9,6 +9,7 @@ use std::fs::File;
 use std::io::Write;
 use std::os::fd::AsFd;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use rustix::fs::{MemfdFlags, memfd_create};
 use wayland_client::protocol::{wl_output, wl_pointer, wl_registry, wl_seat};
@@ -89,9 +90,11 @@ impl VirtualDriver {
         driver
     }
 
-    /// Sends what it wrote, lets the compositor handle it, and reads its events.
+    /// Sends what it wrote, lets the compositor handle it, the keymaps it gave read, and reads its
+    /// events.
     pub fn roundtrip(&mut self, compositor: &mut Compositor) {
         self.client.roundtrip(compositor);
+        wait_for_keymaps(compositor);
         self.queue
             .dispatch_pending(&mut self.state)
             .expect("the driver's events are read");
@@ -394,6 +397,17 @@ delegate_noop!(DriverState: ignore zwlr_virtual_pointer_manager_v1::ZwlrVirtualP
 delegate_noop!(DriverState: ignore zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1);
 delegate_noop!(DriverState: ignore zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1);
 delegate_noop!(DriverState: ignore zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1);
+
+/// Lets the compositor read the keymaps given, and do what waits for them.
+pub fn wait_for_keymaps(compositor: &mut Compositor) {
+    let until = Instant::now() + Duration::from_secs(30);
+    while compositor.keymaps_being_read() > 0 {
+        assert!(Instant::now() < until, "a keymap is still being read");
+        compositor
+            .dispatch(Some(Duration::from_millis(100)))
+            .expect("a round");
+    }
+}
 
 /// XKB's text of the keymap of `layout`.
 fn keymap_text(layout: &str) -> String {

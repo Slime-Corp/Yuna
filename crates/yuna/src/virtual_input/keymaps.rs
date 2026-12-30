@@ -1,0 +1,443 @@
+//! The keymaps that clients give their virtual keyboards, each read by a process of its own,
+//! `yuna-keymap`, which ends at once ([the rules](../../../../docs/rules/keyboards.md)).
+//!
+//! While one is read, what all of its client's virtual devices do waits behind it, in order: a
+//! client's keys are read with the keymap that it gave before them, and a click that it makes after
+//! a key comes after it. The other clients wait for nothing.
+
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsFd, OwnedFd};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+use calloop::generic::Generic;
+use calloop::timer::{TimeoutAction, Timer};
+use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
+use rustc_hash::FxHashMap;
+use rustix::fs::{MemfdFlags, memfd_create};
+use yuna_input::{GivenKeymap, KeymapRefusal};
+use yuna_process::End;
+use yuna_seat::Device;
+use yuna_types::{ClientId, SeatId};
+
+use super::protocol::DeviceAsks;
+use crate::rest::{Source, Wake, insert_source};
+use crate::state::State;
+
+/// The executable that reads a keymap.
+const READER: &str = "yuna-keymap";
+
+/// How long a reader may take, on real time: past it, it is ended. It reads real keymaps in some
+/// tens of milliseconds; on a loaded machine it waits for its turn.
+const READING_TAKES_AT_MOST: Duration = Duration::from_secs(5);
+
+/// The most that a client's virtual devices do while one of its keymaps is read: some seconds of a
+/// fast mouse. A client that does more is ended, for what it does cannot be lost silently.
+const MAX_WAITING: usize = 4_096;
+
+/// The most keymaps among them: each holds a file.
+const MAX_WAITING_KEYMAPS: usize = 16;
+
+/// What waits for a client's keymap.
+#[derive(Debug)]
+pub(super) enum Step {
+    /// A virtual device does this.
+    Asked(Device, DeviceAsks),
+    /// A virtual device is gone.
+    Gone(Device),
+}
+
+impl Step {
+    fn is_keymap(&self) -> bool {
+        matches!(self, Step::Asked(_, DeviceAsks::Keymap { .. }))
+    }
+}
+
+/// A client that has a keymap read, and what waits behind it.
+#[derive(Debug)]
+struct Waiting {
+    reading: Reading,
+    steps: VecDeque<Step>,
+    /// Whether it did more than may wait: only the ends of its devices still do.
+    is_over: bool,
+}
+
+/// The keymaps being read: one at a time for each client.
+#[derive(Debug, Default)]
+pub(crate) struct KeymapReadings {
+    of: FxHashMap<ClientId, Waiting>,
+    /// The number of the last reading.
+    last: u64,
+    /// What watched readings that are over.
+    unwatched: Vec<RegistrationToken>,
+}
+
+/// A process that reads a keymap. It is ended with this.
+#[derive(Debug)]
+struct Reading {
+    number: u64,
+    /// The virtual keyboard that brings it.
+    device: Device,
+    /// Names the process: readable once it has ended.
+    process: Arc<OwnedFd>,
+    output: File,
+    /// Its end's watch, and its time's: none until the round's end.
+    watches: Option<[RegistrationToken; 2]>,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        // Harmless for one that has ended, which its descriptor still names.
+        yuna_process::kill_and_reap(&self.process);
+    }
+}
+
+impl Reading {
+    /// Starts `reader` on the `size` bytes of `keymap`, a client's own file: Yuna passes it on, and
+    /// never reads it.
+    fn start(
+        reader: &Path,
+        (number, device): (u64, Device),
+        (keymap, size): (OwnedFd, u32),
+    ) -> io::Result<Reading> {
+        let output = File::from(memfd_create("yuna-keymap-read", MemfdFlags::CLOEXEC)?);
+        let mut reader = Command::new(reader);
+        reader
+            .arg(size.to_string())
+            .env_clear()
+            .stdin(Stdio::from(keymap))
+            .stdout(Stdio::from(output.try_clone()?))
+            .stderr(Stdio::null());
+        // Where XKB's own files are, when it is not where libxkbcommon was built to look.
+        if let Some(root) = std::env::var_os("XKB_CONFIG_ROOT") {
+            reader.env("XKB_CONFIG_ROOT", root);
+        }
+        let process = yuna_process::spawn_own_process(reader, &[])?;
+        Ok(Reading {
+            number,
+            device,
+            process: Arc::new(process.pidfd),
+            output,
+            watches: None,
+        })
+    }
+
+    /// The keymap that its process wrote, once it has ended.
+    fn keymap(&self) -> Result<GivenKeymap, KeymapRefusal> {
+        let end = yuna_process::reap(self.process.as_fd());
+        // What it wrote is judged alone; its end says why there is nothing.
+        GivenKeymap::from_reader(&self.output).map_err(|unwritten| match end {
+            Some(End::Exited(code)) => KeymapRefusal::of_code(code).unwrap_or(unwritten),
+            _ => unwritten,
+        })
+    }
+}
+
+impl KeymapReadings {
+    /// How many are being read.
+    pub(crate) fn count(&self) -> usize {
+        self.of.len()
+    }
+
+    /// Whether what `client`'s devices do waits.
+    pub(super) fn is_waiting(&self, client: ClientId) -> bool {
+        self.of.contains_key(&client)
+    }
+
+    /// `step` waits behind the keymap that `client` has read. False when too much waits: the client
+    /// is to be ended.
+    pub(super) fn wait(&mut self, client: ClientId, step: Step) -> bool {
+        let Some(waiting) = self.of.get_mut(&client) else {
+            return true;
+        };
+        let is_gone = matches!(step, Step::Gone(_));
+        if waiting.is_over && !is_gone {
+            return true;
+        }
+        let keymaps = || waiting.steps.iter().filter(|step| step.is_keymap()).count();
+        let is_full = waiting.steps.len() >= MAX_WAITING
+            || (step.is_keymap() && keymaps() >= MAX_WAITING_KEYMAPS);
+        if is_full && !is_gone {
+            waiting.is_over = true;
+            waiting.steps.retain(|step| matches!(step, Step::Gone(_)));
+            return false;
+        }
+        waiting.steps.push_back(step);
+        true
+    }
+
+    /// Has `keymap`, a file and its size, read for `device` of `client`, `behind` waiting for it.
+    pub(super) fn start(
+        &mut self,
+        client: ClientId,
+        device: Device,
+        keymap: (OwnedFd, u32),
+        behind: VecDeque<Step>,
+    ) -> Result<(), (io::Error, VecDeque<Step>)> {
+        self.last += 1;
+        let started = crate::own_executables::own_executable(READER)
+            .and_then(|reader| Reading::start(&reader, (self.last, device), keymap));
+        match started {
+            Ok(reading) => {
+                let waiting = Waiting {
+                    reading,
+                    steps: behind,
+                    is_over: false,
+                };
+                self.of.insert(client, waiting);
+                Ok(())
+            }
+            Err(error) => Err((error, behind)),
+        }
+    }
+
+    /// Ends every reading; what waited goes with them. Gives the devices whose end waited.
+    pub(super) fn end_all(&mut self) -> Vec<Device> {
+        let clients: Vec<ClientId> = self.of.keys().copied().collect();
+        let mut gone = Vec::new();
+        for client in clients {
+            let waiting = self.take(client);
+            gone.extend(waiting.into_iter().flat_map(|it| it.steps).filter_map(
+                |step| match step {
+                    Step::Gone(device) => Some(device),
+                    Step::Asked(..) => None,
+                },
+            ));
+        }
+        gone
+    }
+
+    fn take(&mut self, client: ClientId) -> Option<Waiting> {
+        let mut waiting = self.of.remove(&client)?;
+        let watches = waiting.reading.watches.take();
+        self.unwatched.extend(watches.into_iter().flatten());
+        Some(waiting)
+    }
+
+    /// Ends the process of the reading `number` of `client`, which takes too long: its end is then
+    /// told as any other.
+    fn out_of_time(&self, client: ClientId, number: u64) {
+        let waiting = self.of.get(&client);
+        if let Some(waiting) = waiting.filter(|waiting| waiting.reading.number == number) {
+            yuna_process::kill(&waiting.reading.process);
+        }
+    }
+}
+
+impl State {
+    /// At the round's end: watches the processes that began to read a keymap in it, and no longer
+    /// those that are over.
+    pub(crate) fn watch_keymap_readers(&mut self, handle: &LoopHandle<'static, State>) {
+        let seat = self.served.id();
+        let mut unwatchable = Vec::new();
+        let readings = &mut self.virtual_input.keymaps;
+        for token in readings.unwatched.drain(..) {
+            handle.remove(token);
+        }
+        for (&client, waiting) in &mut readings.of {
+            if waiting.reading.watches.is_some() {
+                continue;
+            }
+            match watch(handle, seat, client, &waiting.reading) {
+                Ok(watches) => waiting.reading.watches = Some(watches),
+                Err(error) => {
+                    tracing::error!(%error, "a keymap's reader cannot be watched");
+                    unwatchable.push(client);
+                }
+            }
+        }
+        for client in unwatchable {
+            self.keymap_is_read(client, None);
+        }
+    }
+
+    /// The process that read `client`'s keymap has ended, the reading `number` if one is named: the
+    /// keymap is its keyboard's, or refused, and what waited for it is done.
+    fn keymap_is_read(&mut self, client: ClientId, number: Option<u64>) {
+        let readings = &mut self.virtual_input.keymaps;
+        let is_that = |waiting: &Waiting| number.is_none_or(|it| it == waiting.reading.number);
+        if !readings.of.get(&client).is_some_and(is_that) {
+            return;
+        }
+        let Some(waiting) = readings.take(client) else {
+            return;
+        };
+        let device = waiting.reading.device;
+        let keymap = waiting.reading.keymap();
+        // Its process has ended: nothing is waited for.
+        drop(waiting.reading);
+        self.keymap_given(client, device, keymap);
+        self.do_what_waited(client, waiting.steps);
+    }
+}
+
+/// Watches for the end of `reading`, and for the end of its time.
+fn watch(
+    handle: &LoopHandle<'static, State>,
+    seat: SeatId,
+    client: ClientId,
+    reading: &Reading,
+) -> Result<[RegistrationToken; 2], calloop::Error> {
+    let number = reading.number;
+    let ended = insert_source(
+        handle,
+        Wake::of_seat(Source::ClientKeymap, seat),
+        Generic::new(reading.process.clone(), Interest::READ, Mode::Level),
+        move |_, _, state| {
+            state.keymap_is_read(client, Some(number));
+            Ok(PostAction::Remove)
+        },
+    )?;
+    let late = insert_source(
+        handle,
+        Wake::of_seat(Source::ClientKeymapTimeout, seat),
+        Timer::from_duration(READING_TAKES_AT_MOST),
+        move |_, _, state| {
+            tracing::warn!(
+                client = client.0,
+                "reading a client's keymap takes too long"
+            );
+            state.virtual_input.keymaps.out_of_time(client, number);
+            TimeoutAction::Drop
+        },
+    );
+    match late {
+        Ok(late) => Ok([ended, late]),
+        Err(error) => {
+            handle.remove(ended);
+            Err(error.error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use yuna_seat::Origin;
+
+    use super::super::protocol::VirtualAct;
+    use super::*;
+
+    const CLIENT: ClientId = ClientId(1);
+    const KEYBOARD: Device = Device {
+        origin: Origin::Client(CLIENT),
+        number: 1,
+    };
+
+    /// A reading by a shell with this script, in place of `yuna-keymap`.
+    fn reading_by(name: &str, script: &str) -> Reading {
+        let name = format!("yuna-reader-{}-{name}", std::process::id());
+        let reader = std::env::temp_dir().join(name);
+        std::fs::write(&reader, format!("#!/bin/sh\nprintf ''; {script}\n")).expect("written");
+        std::fs::set_permissions(&reader, PermissionsExt::from_mode(0o700)).expect("executable");
+        let given = File::from(memfd_create("given", MemfdFlags::CLOEXEC).expect("a memfd"));
+        (&given).write_all(b"given\0").expect("written");
+        let reading = Reading::start(&reader, (1, KEYBOARD), (given.into(), 6));
+        let reading = reading.expect("started");
+        // It goes with a script that ends; one that goes on is not to need it.
+        ends_within(&reading, Duration::from_secs(1));
+        std::fs::remove_file(&reader).expect("removed");
+        reading
+    }
+
+    fn ends_within(reading: &Reading, time: Duration) -> bool {
+        let mut ended = [PollFd::new(&reading.process, PollFlags::IN)];
+        let time = Timespec::try_from(time).expect("a time");
+        poll(&mut ended, Some(&time)).expect("polled") == 1
+    }
+
+    fn refusal(reading: &Reading) -> KeymapRefusal {
+        assert!(ends_within(reading, Duration::from_secs(20)));
+        let Err(refusal) = reading.keymap() else {
+            panic!("a keymap");
+        };
+        refusal
+    }
+
+    #[test]
+    fn a_reader_that_fails_gives_no_keymap() {
+        let include = KeymapRefusal::Include;
+        let refuses = format!("exit {}", include.code());
+        for (name, script, why) in [
+            ("silent", "exit 0", KeymapRefusal::Unwritten),
+            ("unknown", "exit 99", KeymapRefusal::Unwritten),
+            ("refuses", refuses.as_str(), include),
+            ("killed", "kill -KILL $$", KeymapRefusal::Unwritten),
+        ] {
+            assert_eq!(refusal(&reading_by(name, script)), why, "{script}");
+        }
+    }
+
+    #[test]
+    fn a_reader_that_writes_no_whole_keymap_gives_none() {
+        let without_bound = "s=xxxxxxxx; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; \
+                             do s=$s$s; done; printf \"$s\\000\"";
+        for (name, script, why) in [
+            ("cut", "printf 'xkb_keymap {'", KeymapRefusal::Unwritten),
+            ("other", r"printf 'nothing\000'", KeymapRefusal::Malformed),
+            ("bytes", r"printf '\377\000'", KeymapRefusal::Unwritten),
+            ("large", without_bound, KeymapRefusal::Unwritten),
+        ] {
+            assert_eq!(refusal(&reading_by(name, script)), why, "{script}");
+        }
+    }
+
+    #[test]
+    fn a_reader_out_of_time_is_ended_and_gives_no_keymap() {
+        let reading = reading_by("late", "while :; do read -r line; done");
+        assert!(!ends_within(&reading, Duration::ZERO));
+        let mut readings = KeymapReadings::default();
+        let waiting = Waiting {
+            reading,
+            steps: VecDeque::new(),
+            is_over: false,
+        };
+        readings.of.insert(CLIENT, waiting);
+        readings.out_of_time(CLIENT, 2);
+        let reading = &readings.of[&CLIENT].reading;
+        assert!(!ends_within(reading, Duration::ZERO), "another reading");
+        readings.out_of_time(CLIENT, 1);
+        assert_eq!(refusal(reading), KeymapRefusal::Unwritten);
+    }
+
+    #[test]
+    fn a_reader_goes_with_its_client() {
+        let reading = reading_by("left", "while :; do read -r line; done");
+        let process = reading.process.clone();
+        drop(reading);
+        // Ended and waited for: the kernel knows no such process.
+        let known = rustix::process::pidfd_send_signal(&process, rustix::process::Signal::TERM);
+        assert_eq!(known, Err(rustix::io::Errno::SRCH));
+    }
+
+    #[test]
+    fn what_waits_for_a_keymap_is_bounded_and_the_ends_of_devices_are_kept() {
+        let mut readings = KeymapReadings::default();
+        let waiting = Waiting {
+            reading: reading_by("bounded", "exit 0"),
+            steps: VecDeque::new(),
+            is_over: false,
+        };
+        readings.of.insert(CLIENT, waiting);
+        let act = || {
+            Step::Asked(
+                KEYBOARD,
+                DeviceAsks::Act(VirtualAct::MoveBy { dx: 1.0, dy: 0.0 }),
+            )
+        };
+        for _ in 0..MAX_WAITING {
+            assert!(readings.wait(CLIENT, act()));
+        }
+        assert!(readings.wait(CLIENT, Step::Gone(KEYBOARD)));
+        assert!(!readings.wait(CLIENT, act()), "the client is to be ended");
+        assert!(readings.wait(CLIENT, act()), "once");
+        assert_eq!(readings.end_all(), [KEYBOARD]);
+    }
+}

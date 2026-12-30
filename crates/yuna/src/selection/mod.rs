@@ -23,7 +23,8 @@
 //! The parts:
 //! - this file: who owns each selection, which devices are told, and the reads;
 //! - `protocol.rs`: the three protocols' objects, a source's bounds and a client's devices';
-//! - `drag.rs`: the data of a drag, which `wl_data_device` carries too; its grab is `input.rs`'s;
+//! - `drag.rs`: the data of a drag, which `wl_data_device` carries too; who has the pointer is the
+//!   seat's rules' (`xwayland/drags.rs`);
 //! - `writes.rs`: Yuna's writes of an agent's text.
 
 mod drag;
@@ -42,13 +43,12 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_types::SeatId;
 
-use crate::sent_actions::ActionNumber;
 use crate::state::State;
 use crate::xwayland::{MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, Selection, TransferEnd, WaylandReader};
 
 pub(crate) use drag::{DragOffer, DragSource};
-pub(crate) use protocol::drag_devices;
 use protocol::{ClientSource, Device};
+pub(crate) use protocol::{drag_devices, is_selection};
 use writes::Writes;
 pub use writes::{CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES};
 
@@ -62,6 +62,10 @@ pub(crate) const AGENT_MIME_TYPES: [&str; 3] =
 /// more. Each costs an offer and its MIME types at every selection its client is told, so one
 /// past them is inert: told nothing, and its requests set nothing.
 const MAX_DEVICES_PER_CLIENT: usize = 8;
+
+/// An action's place among those the seat's clients were sent, from 1: a serial wraps, a place does
+/// not. 0 is before them all.
+type ActionNumber = u64;
 
 /// The seat's selections, and Yuna's writes of agents' text.
 pub(crate) struct Selections {
@@ -351,11 +355,14 @@ impl State {
         selection: Selection,
         serial: u32,
     ) -> Option<ActionNumber> {
-        let sent = &self.seat(seat)?.sent_actions;
+        let data = self.seat(seat)?;
+        let rules = data.rules.as_ref()?.seat();
+        let number = data.clients.iter().find(|it| it.id == *client)?.number;
         let selections = self.selections.seats.get(&seat)?;
-        let named = sent.number_of(serial, client);
+        let named = rules.action(serial, yuna_types::ClientId(number));
+        let named = named.map(|(action, _)| action);
         if selections.has_focus(client) {
-            return Some(named.unwrap_or(sent.latest()));
+            return Some(named.unwrap_or(rules.last_action()));
         }
         named.filter(|&action| action >= selections.selection(selection).action)
     }
@@ -363,7 +370,8 @@ impl State {
     /// Notes that `seat`'s `selection` is set in answer to `action`; with none, by an agent, an
     /// X11 owner or a data-control client, which name no action: to the seat's last.
     fn note_answer(&mut self, seat: SeatId, selection: Selection, action: Option<ActionNumber>) {
-        let latest = self.seat(seat).map_or(0, |data| data.sent_actions.latest());
+        let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
+        let latest = rules.map_or(0, |rules| rules.seat().last_action());
         if let Some(selections) = self.seat_selections(seat) {
             let held = selections.selection_mut(selection);
             held.action = held.action.max(action.unwrap_or(latest));

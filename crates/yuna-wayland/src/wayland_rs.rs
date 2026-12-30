@@ -2,7 +2,14 @@
 //! `GlobalDispatch`, `New`, `DataInit` and `Resource` for protocol modules built in Yuna's shape.
 //!
 //! When M2.25 replaces `wayland-server` with Yuna's own wire, this module is replaced underneath
-//! the protocol modules without changing their code.
+//! the protocol modules without changing their code. Layer-shell's part is here; the others' are in
+//! a submodule each.
+
+mod seat;
+mod virtual_input;
+
+pub use seat::{create_cursor_shape_global, create_seat_global};
+pub use virtual_input::{create_virtual_keyboard_global, create_virtual_pointer_global};
 
 use std::ffi::CString;
 
@@ -10,6 +17,7 @@ use wayland_protocols_wlr::layer_shell::v1::server::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
     zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
+use wayland_server::backend::DisconnectReason;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
 use crate::layer_shell::{
@@ -42,6 +50,25 @@ impl Display {
             .post_error(raw.clone(), error.code, message);
     }
 
+    /// Writes `client` what it was sent. False when it does not read: some of it waits.
+    ///
+    /// True of a connection that failed too, which its next read tells.
+    pub fn flush_client(&self, client: &ClientId) -> bool {
+        let Some(raw) = client.raw() else {
+            return true;
+        };
+        let written = self.0.backend_handle().flush(Some(raw.clone()));
+        !written.is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+    }
+
+    /// Closes the connection of `client`.
+    pub fn end_client(&self, client: &ClientId) {
+        if let Some(raw) = client.raw() {
+            let backend = self.0.backend_handle();
+            backend.kill_client(raw.clone(), DisconnectReason::ConnectionClosed);
+        }
+    }
+
     /// Sends a `zwlr_layer_surface_v1` event to `object`; ignored if the object is already gone.
     pub fn send_layer_surface_event(&self, object: &ObjectId, event: SurfaceEvent) {
         let Some(raw) = object.raw() else {
@@ -61,9 +88,27 @@ impl Display {
     }
 }
 
-/// Global user data for `zwlr_layer_shell_v1`: decides which clients may see the global.
-pub struct LayerShellGlobal {
+/// What Yuna keeps with a global: which clients may see it.
+pub struct Global {
     can_view: Box<dyn Fn(&Client) -> bool + Send + Sync>,
+}
+
+impl Global {
+    /// One that every client sees.
+    fn for_all() -> Global {
+        Global::shown_where(|_| true)
+    }
+
+    /// One that the clients see for which `can_view` returns `true`.
+    fn shown_where(can_view: impl Fn(&Client) -> bool + Send + Sync + 'static) -> Global {
+        Global {
+            can_view: Box::new(can_view),
+        }
+    }
+
+    fn is_shown_to(&self, client: &Client) -> bool {
+        (self.can_view)(client)
+    }
 }
 
 /// Creates the `zwlr_layer_shell_v1` global (version 5) on `display`, shown only to clients for
@@ -72,14 +117,9 @@ pub fn create_layer_shell_global<D>(
     display: &DisplayHandle,
     can_view: impl Fn(&Client) -> bool + Send + Sync + 'static,
 ) where
-    D: GlobalDispatch<ZwlrLayerShellV1, LayerShellGlobal> + 'static,
+    D: GlobalDispatch<ZwlrLayerShellV1, Global> + 'static,
 {
-    display.create_global::<D, ZwlrLayerShellV1, _>(
-        VERSION,
-        LayerShellGlobal {
-            can_view: Box::new(can_view),
-        },
-    );
+    display.create_global::<D, ZwlrLayerShellV1, _>(VERSION, Global::shown_where(can_view));
 }
 
 /// Adaptor type that implements `wayland-server`'s `GlobalDispatch` and `Dispatch` for any core
@@ -94,7 +134,7 @@ fn handle_of<R: Resource>(client: &Client, resource: &R) -> ObjectHandle {
     )
 }
 
-impl<D> GlobalDispatch<ZwlrLayerShellV1, LayerShellGlobal, D> for Adaptor
+impl<D> GlobalDispatch<ZwlrLayerShellV1, Global, D> for Adaptor
 where
     D: LayerShellDispatch + Dispatch<ZwlrLayerShellV1, ()> + 'static,
 {
@@ -103,14 +143,14 @@ where
         _display: &DisplayHandle,
         _client: &Client,
         resource: New<ZwlrLayerShellV1>,
-        _global: &LayerShellGlobal,
+        _global: &Global,
         data_init: &mut DataInit<'_, D>,
     ) {
         data_init.init(resource, ());
     }
 
-    fn can_view(client: Client, global: &LayerShellGlobal) -> bool {
-        (global.can_view)(&client)
+    fn can_view(client: Client, global: &Global) -> bool {
+        global.is_shown_to(&client)
     }
 }
 
@@ -231,7 +271,7 @@ where
 #[macro_export]
 macro_rules! delegate_layer_shell {
     ($state:ty) => {
-        $crate::__delegate!($state, global ZwlrLayerShellV1, $crate::LayerShellGlobal);
+        $crate::__delegate!($state, global ZwlrLayerShellV1, $crate::Global);
         $crate::__delegate!($state, object ZwlrLayerShellV1);
         $crate::__delegate!($state, object ZwlrLayerSurfaceV1);
     };

@@ -83,7 +83,7 @@ use smithay::desktop::utils::{
     OutputPresentationFeedback, SurfacePresentationFeedback,
     take_presentation_feedback_surface_tree, with_surfaces_surface_tree,
 };
-use smithay::utils::{Monotonic, SERIAL_COUNTER};
+use smithay::utils::Monotonic;
 use smithay::wayland::compositor::{
     SurfaceAttributes, SurfaceData, TraversalAction, with_surface_tree_downward,
 };
@@ -102,7 +102,6 @@ use crate::flights::Refreshed;
 use crate::output::{RefreshAt, VirtualOutput};
 use crate::popups::for_each_window_surface;
 use crate::rest::{DrawCause, Source, Wake};
-use crate::seat_check::Did;
 use crate::shell::Told;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
@@ -915,7 +914,7 @@ impl State {
     /// that windows moved, unless they move on its output: then its focus waits for the next
     /// pointer event or the motion's end (ADR-0054). It runs at each arrangement, at a refresh
     /// boundary, and at once when a layer surface takes the keyboard or lets it go. Only here does
-    /// a keyboard change window: `popups.rs` moves it within the window it is on, and a click moves
+    /// a keyboard change window: the seat's rules move it between it and its popups, and a click moves
     /// the seat's focus, which the next arrangement follows.
     pub(crate) fn focus_keyboard(&mut self) {
         let seat = self.served.id();
@@ -934,40 +933,12 @@ impl State {
         self.give_keyboard_to(seat, focus);
     }
 
-    /// Gives `seat`'s keyboard to the toplevel surface `window`, or to the topmost popup of a
-    /// grab on it, and the seat's selections and text fields with it: the selections first, for
-    /// `wl_data_device` asks that a client be told the selection just before its keyboard
-    /// `enter`. A window whose surface is gone is never given it, whoever asks. Every change of a keyboard
-    /// focus goes through here.
+    /// Asks that `seat`'s keyboard be on the toplevel surface `window`, or on the topmost popup of a
+    /// grab on it. A window whose surface is gone is never given it, whoever asks. Every change of
+    /// the window that has the keyboard goes through here.
     pub(crate) fn give_keyboard_to(&mut self, seat: SeatId, window: Option<WlSurface>) {
         let window = window.filter(Resource::is_alive);
-        let focus = self.keyboard_focus(seat, window.clone());
-        let Some(keyboard) = self.seat(seat).map(|data| data.keyboard.clone()) else {
-            return;
-        };
-        // Smithay's popup grab moves the keyboard itself when a click outside ends it: the text
-        // fields follow the surface they were last told, not the keyboard's.
-        let fields_move = self.text_fields_focus(seat) != focus.as_ref();
-        if fields_move {
-            self.leave_text_fields(seat);
-        }
-        let mut entered = None;
-        if keyboard.current_focus() != focus {
-            self.give_selections_to(seat, focus.as_ref());
-            let serial = SERIAL_COUNTER.next_serial();
-            keyboard.set_focus(self, focus.clone(), serial);
-            entered = Some(serial);
-            // X11 has its own input focus, which its manager sets.
-            self.focus_x11(seat, focus.as_ref());
-        }
-        if fields_move {
-            self.enter_text_fields(seat, focus);
-        }
-        let did = Did::Keyboard {
-            window: window.as_ref(),
-            entered,
-        };
-        self.check_seat(seat, did);
+        self.set_keyboard(seat, window.as_ref());
     }
 
     /// Arms the hidden windows' deadline at the earliest time a hidden window waiting

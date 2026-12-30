@@ -185,8 +185,8 @@ pub enum Event {
         /// The keys held, in the order they were pressed, as Linux numbers them.
         keys: Vec<u32>,
     },
-    /// The keyboard leaves `surface`. Sent for a surface being destroyed too, while it still has a
-    /// name: a client repeats a held key by itself until it is told.
+    /// The keyboard leaves `surface`. Given for a surface destroyed too, which the core may no longer
+    /// be able to name to its client.
     KeyboardLeave {
         /// Its client.
         client: ClientId,
