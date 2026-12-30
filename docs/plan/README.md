@@ -11,8 +11,8 @@ what an ADR says, the file is right, and names the ADR.
 
 What agents lack comes first, unless a part about to be replaced would have to be built twice.
 
-1. M2.9, M2.12c and M2.20, done on 2026-12-28; M2.10 and M2.21, on 2026-12-29; M2.12d and M2.12e, on 2026-12-30.
-2. [M2.12f, the seat's rest](m2.12-seats-and-input.md). Then `ext-session-lock-v1`, then touch driven by a test.
+1. M2.9, M2.12c and M2.20, done on 2026-12-28; M2.10 and M2.21, on 2026-12-29; M2.12d to M2.12f, on 2026-12-30.
+2. `ext-session-lock-v1`, then touch driven by a test: neither has its file yet.
 3. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
 4. [M2.15, the other protocols](m2.15-the-other-protocols.md).
 5. M2.22, the outputs, and M2.24, the event loop, done on 2026-12-30; then
