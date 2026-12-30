@@ -1248,6 +1248,21 @@ fn a_drag_back_over_a_frozen_window_is_dropped_there() {
     }
 }
 
+/// A frozen program that Yuna ends for its error, under a drag that it accepted, is forgotten by the drag,
+/// and takes no drop.
+#[test]
+fn a_frozen_program_ended_under_a_drag_takes_no_drop() {
+    let mut scene = Scene::new();
+    let mut of = drag_over_a_frozen_window(&mut scene);
+    source_told(&mut scene, &mut of.first);
+    of.frozen.prefer_two_actions();
+    of.frozen.client.send();
+    settle(&mut scene.compositor);
+    assert_eq!(source_told(&mut scene, &mut of.first), ["actions 0x0"]);
+    scene.button(BUTTON_LEFT, false);
+    assert_eq!(source_told(&mut scene, &mut of.first), ["cancelled"]);
+}
+
 /// It keeps it too when more motions than Yuna keeps for it come before Yuna does anything else.
 #[test]
 fn a_burst_of_motions_in_a_drag_is_written_as_it_comes() {

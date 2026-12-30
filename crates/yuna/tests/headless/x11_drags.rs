@@ -46,7 +46,9 @@ use yuna_motion::Settings;
 use yuna_types::{OutputId, Rect, WindowId};
 
 use crate::advance_clock_to;
-use crate::drags::{AgentDrag, SETTLE_LIMIT};
+use crate::drags::{
+    AgentDrag, BURST_OF_ENTRIES, MOST_DATA_DEVICES, OFF_EVERY_WINDOW, SETTLE_LIMIT, longest_types,
+};
 use crate::selection_client::{DragEvent, SelectionClient, SourceDragEvent};
 use crate::x11_client::{Geometry, Image, PATIENCE, WindowSpec, X11Client, step, step_pumping};
 use crate::x11_selections::{
@@ -1045,6 +1047,47 @@ fn a_wayland_program_frozen_under_an_x11_drag_keeps_its_connection() {
         x11_finished(&mut drag, &source),
         (true, source.atoms.XdndActionCopy)
     );
+}
+
+/// A Wayland program with all the data devices that it may have keeps its connection as an X11 drag of
+/// the longest list of types goes in and out of its window over and over, before Yuna does anything else.
+#[test]
+fn a_burst_of_an_x11_drags_entries_is_written_as_it_comes() {
+    let mut drag = DragSeat::new("dnd-x-burst");
+    drag.wl.add_data_devices(MOST_DATA_DEVICES - 1);
+    let (onto, _) = drag.open_wayland();
+    let (client, window, from) = drag.open_x11("source");
+    let atoms = xdnd_atoms(&client).expect("the XDND atoms");
+    let (client, types) = step(&mut drag.seat.compositor, client, |client| {
+        let intern = |name: &String| {
+            let asked = client.connection.intern_atom(false, name.as_bytes());
+            let reply = asked.map_err(|e| e.to_string())?.reply();
+            Ok(reply.map_err(|e| e.to_string())?.atom)
+        };
+        longest_types()
+            .iter()
+            .map(intern)
+            .collect::<Result<Vec<_>, String>>()
+    });
+    let offers = types.into_iter().map(|atom| (atom, Vec::new())).collect();
+    let spec = SourceSpec::offering(offers, atoms.XdndActionCopy);
+    let source = XdndSource::start(&mut drag.seat.compositor, client, window, spec);
+    let since = drag.wl.state.drags.len();
+    press_on_source(&mut drag, &source, from);
+    move_into(&mut drag, onto);
+    wayland_entered(&mut drag, since);
+
+    let (output, x, y) = drag.point_in(onto, (0.5, 0.5));
+    for _ in 0..BURST_OF_ENTRIES {
+        for (x, y) in [OFF_EVERY_WINDOW, (x, y)] {
+            let compositor = &mut drag.seat.compositor;
+            let moved = compositor.pointer_move(drag.seat.seat, Some(output), x, y);
+            moved.expect("the pointer moves");
+        }
+    }
+    drag.settle(QUIET);
+    let read = drag.wl.try_roundtrip(&mut drag.seat.compositor);
+    read.expect("the Wayland program keeps its connection");
 }
 
 /// A Wayland program that is frozen as an X11 drag comes over its window is told of it once it reads

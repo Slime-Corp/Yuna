@@ -528,6 +528,14 @@ impl InputClient {
         let nothing = wl_data_device_manager::DndAction::empty();
         offer.set_actions(nothing, nothing);
     }
+
+    /// Prefers two actions at once of the offer that [`InputClient::accept_drag`] accepts, a protocol
+    /// error.
+    pub fn prefer_two_actions(&mut self) {
+        let offer = self.state.drag_offer.as_ref().expect("a drag's offer");
+        let two = wl_data_device_manager::DndAction::Copy | wl_data_device_manager::DndAction::Move;
+        offer.set_actions(two, two);
+    }
 }
 
 /// A keymap's text from its file, without the NUL that ends it. Read from its start whatever

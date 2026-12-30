@@ -7,6 +7,7 @@
 //! The compositor is `seats.rs`'s: an agent's seat, `agent-2`, with an output of 1920 × 1080 at
 //! scale 1.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use yuna::{BUTTON_LEFT, Compositor, MAX_VIRTUAL_DEVICES_PER_CLIENT, OWNER_SEAT};
@@ -281,14 +282,17 @@ fn keys_behind_a_keymap_that_is_never_read_are_typed_with_the_one_before() {
     driver.roundtrip(&mut compositor);
 
     // One that ended before it could be stopped is tried again.
-    let is_stopped = |pid: &str| {
+    let is_in = |pid: &str, state: &str| {
         let status = std::fs::read_to_string(format!("/proc/{pid}/status"));
-        status.is_ok_and(|status| status.contains("State:\tT"))
+        status.is_ok_and(|status| status.contains(&format!("State:\t{state}")))
     };
-    let stopped = (0..100).find_map(|_| {
+    let has_ended = |pid: &str| is_in(pid, "Z") || !Path::new(&format!("/proc/{pid}")).exists();
+    let layouts = [("us", "q"), ("fr", "a")];
+    let stopped = (0..100).find_map(|attempt| {
         wait_for_keymaps(&mut compositor);
         let before = keymap_readers();
-        driver.change_keymap(keyboard, "fr");
+        let (_, typed_before) = layouts[attempt % 2];
+        driver.change_keymap(keyboard, layouts[(attempt + 1) % 2].0);
         driver.client.send();
         compositor.dispatch(None).expect("Yuna reads the keymap");
         let reader = keymap_readers()
@@ -296,20 +300,22 @@ fn keys_behind_a_keymap_that_is_never_read_are_typed_with_the_one_before() {
             .find(|it| !before.contains(it))?;
         let pid = Pid::from_raw(reader.parse().ok()?)?;
         kill_process(pid, Signal::STOP).ok()?;
-        let until = Instant::now() + Duration::from_millis(100);
-        while !is_stopped(&reader) && Instant::now() < until {
+        // Given up while it still runs, it would be stopped later, and its keymap refused.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !is_in(&reader, "T") && !has_ended(&reader) {
+            assert!(Instant::now() < deadline, "its reader is stopped, or ends");
             std::thread::yield_now();
         }
-        is_stopped(&reader).then_some(reader)
+        is_in(&reader, "T").then_some((reader, typed_before))
     });
-    let stopped = stopped.expect("a reader stopped before its end");
+    let (stopped, typed_before) = stopped.expect("a reader stopped before its end");
     on_a.state.typed.clear();
     driver.key(keyboard, KEY_Q, true);
     driver.key(keyboard, KEY_Q, false);
     driver.client.send();
     wait_for_keymaps(&mut compositor);
     on_a.roundtrip(&mut compositor);
-    assert_eq!(on_a.state.typed.len(), 1, "typed once");
+    assert_eq!(on_a.state.typed, typed_before);
     let deadline = Instant::now() + Duration::from_secs(20);
     while keymap_readers().contains(&stopped) {
         assert!(Instant::now() < deadline, "its reader is reaped");

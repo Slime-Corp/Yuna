@@ -31,7 +31,9 @@ use std::sync::{Arc, Mutex};
 
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::compositor::give_role;
+use wayland_server::Resource as _;
 use wayland_server::protocol::wl_data_device_manager::DndAction;
+use wayland_server::protocol::wl_data_offer;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_seat::{DragId, Event, On};
 use yuna_types::{ClientId, SeatId, SurfaceId};
@@ -377,15 +379,11 @@ impl FromWayland {
         self.entered.iter_mut().find(|it| it.client == client)
     }
 
-    /// Whether what it is over, `on`, may still accept it: its program did not, or reads nothing and is
-    /// not told of it yet.
-    fn awaits_an_answer(&self, on: On) -> bool {
+    /// What it entered of `on`, which it is over: none until its program is told, which waits while that
+    /// one reads nothing.
+    fn entered_on(&self, on: On) -> Option<&Entered> {
         let mut entered = self.entered.iter();
-        let entered = entered.find(|it| it.client == on.client && it.surface == on.surface);
-        entered.is_none_or(|it| {
-            let offer = it.offer.as_ref();
-            offer.is_some_and(|offer| offer.offers_something() && !offer.is_accepted())
-        })
+        entered.find(|it| it.client == on.client && it.surface == on.surface)
     }
 
     /// Whether the drag is over each surface that it entered: `over`, a program's, or none of them.
@@ -591,6 +589,8 @@ impl State {
                         offer,
                     });
                 }
+                // An offer on each device, of some kilobytes each: written without waiting for a burst.
+                self.write_to(seat, *client);
             }
             Event::DragMotion {
                 drag,
@@ -685,12 +685,27 @@ impl State {
         let not_accepted = running
             .filter(|glue| glue.source.is_alive())
             .zip(rules.drag_over())
-            .is_some_and(|(glue, on)| glue.awaits_an_answer(on));
+            .is_some_and(|(glue, on)| self.may_still_accept(seat, glue, on));
         Some(if not_accepted {
             HeldPress::Unsettled
         } else {
             drags.sessions.held_press()
         })
+    }
+
+    /// Whether the surface under a Wayland client's drag may accept it later: its program did not yet, or
+    /// is still to be told of it and must answer, as from version 3 (`State::drag_enters`).
+    fn may_still_accept(&self, seat: SeatId, glue: &FromWayland, on: On) -> bool {
+        if let Some(entered) = glue.entered_on(on) {
+            let offer = entered.offer.as_ref();
+            return offer.is_some_and(|offer| offer.offers_something() && !offer.is_accepted());
+        }
+        let target = self.surface_named(seat, on.surface);
+        let must_answer = |target| {
+            let mut devices = drag_devices(self, seat, &target);
+            devices.any(|it| it.version() >= wl_data_offer::REQ_SET_ACTIONS_SINCE)
+        };
+        matches!(glue.source, DragSource::Client(_)) && target.is_some_and(must_answer)
     }
 
     /// The X11 window `seat`'s pointer holds a button on, if it holds one on an X11 window: the
@@ -859,11 +874,25 @@ impl State {
         }
     }
 
+    /// `client` left: the Wayland drags forget what they entered of it. The seat's rules tell nothing of
+    /// one that read nothing until its end.
+    pub(crate) fn client_leaves_drags(&mut self, client: ClientId) {
+        for glue in self.x11.drags.from_wayland.values_mut() {
+            for left in glue.entered.extract_if(.., |it| it.client == client) {
+                left.leave();
+            }
+        }
+    }
+
     /// At the round's end: tells the sources of Wayland drags what their targets answer now. One whose
-    /// client reads nothing is told once it reads again, or at the drop: however long that lasts, one
-    /// answer waits for it.
+    /// client reads nothing is told once it reads again, at the drop or at the end: however long that
+    /// lasts, one answer waits for it.
     pub(crate) fn tell_drag_sources(&self) {
         for glue in self.x11.drags.from_wayland.values() {
+            debug_assert!(
+                glue.entered.iter().all(|it| self.serves(it.client)),
+                "a client that left is forgotten"
+            );
             let client = glue.source.client();
             if !client.is_some_and(|number| self.serving.stuck.has(number)) {
                 glue.source.tell_answers();
@@ -1110,7 +1139,9 @@ impl State {
         if let Some(glue) = self.x11.drags.from_x11.get_mut(&key) {
             glue.offer = offer;
         }
-        self.write_a_burst(seat);
+        if let Some(client) = client_number(target) {
+            self.write_to(seat, ClientId(client));
+        }
     }
 
     /// Whether `target`, which X11 drag `key` enters or moves over, is told so later, for its client
