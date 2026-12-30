@@ -13,7 +13,6 @@ use super::{
     MAX_FRAMES_PER_REPLY, MAX_LOG_READ, MAX_RECORDS_PER_REPLY, MAX_WAIT, MAX_WINDOWS_PER_PAGE,
     TEXT_TYPES,
 };
-use crate::command::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
 use crate::ipc::MAX_LINE;
 use crate::mcp::accessibility::MAX_NODES;
 use crate::mcp::events::Kind;
@@ -21,6 +20,7 @@ use crate::mcp::programs::{DEFAULT_BOUND_MB, MIN_BOUND_MB};
 use crate::mcp::{MAX_CLOSING_PIDS, MAX_SEATS, QUIET, WATCH};
 use crate::rest::{Cause, Source};
 use crate::{CLIPBOARD_TIMEOUT, KEPT_COMMITS, KEPT_FRAMES, KEPT_INPUTS, MAX_LAYOUT_NAME};
+use crate::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
 
 /// What a seat's id means in a schema: every tool acts on one seat, which `clock` and `rest` may
 /// leave out while one alone is live.
@@ -717,7 +717,7 @@ pub fn definitions() -> Value {
                 selection, whoever copied it.",
                 text_types = TEXT_TYPES.join(", "),
                 timeout = CLIPBOARD_TIMEOUT.as_secs(),
-                agent_types = crate::selection::AGENT_MIME_TYPES.join(", ")),
+                agent_types = crate::AGENT_MIME_TYPES.join(", ")),
             "inputSchema": {
                 "type": "object",
                 "properties": {

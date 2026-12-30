@@ -127,13 +127,13 @@ mod tests {
 
     use super::*;
     use crate::OutputMode;
+    use crate::Selection;
     use crate::colour::{SurfaceColourDescription, SurfaceRole};
-    use crate::compositor::{ClientProcess, OutputDescription, WindowDescription};
     use crate::mcp::events::{EventLog, Kind};
     use crate::mcp::programs::{End, ProgramWakes};
     use crate::mcp::protocol::Revision;
     use crate::rest::{RestCounts, Source};
-    use crate::xwayland::Selection;
+    use crate::{ClientProcess, OutputDescription, WindowDescription};
     use yuna_colour::description::{
         Chromaticities, Description, Luminances, PG32UCDM, TransferFunction,
     };

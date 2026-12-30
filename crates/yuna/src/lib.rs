@@ -52,7 +52,6 @@ mod layer_shell;
 mod locks;
 pub mod mcp;
 mod output;
-mod own_executables;
 mod popups;
 mod recovery;
 mod render;
@@ -69,7 +68,7 @@ mod shell;
 mod showing;
 mod sources;
 mod state;
-mod tasks;
+pub mod tasks;
 mod text_input;
 mod virtual_input;
 mod waits;
@@ -90,12 +89,17 @@ pub use activation::{MAX_KEPT_TOKENS_OF_CLIENTS_GONE, TOKEN_LIFETIME};
 pub use capture::axis_taps;
 pub use capture::{
     CaptureMapping, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, LogicalRegion,
+    WatchedFrame,
 };
+pub use changes::{MAX_REGIONS, Watch};
 #[doc(hidden)]
 pub use clock::Deadline;
+pub use command::{
+    MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME, agent_output_fits, new_output_mode,
+};
 pub use compositor::{
     CLIENT_BUFFER_BYTES, ClientArrival, ClientProcess, Compositor, Config, Counters, Identity,
-    OutputDescription, SOCKET_PAUSE, WindowDescription,
+    OutputDescription, PageAsk, SOCKET_PAUSE, WindowDescription, WindowFrame, WindowPage,
 };
 #[doc(hidden)]
 pub use compositor::{ClientKey, Waker};
@@ -118,18 +122,18 @@ pub use render::Device;
 pub use screencopy::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
 pub use seats::{MAX_CLIENTS_PER_SEAT, ServedSeat};
 pub use security_context::MAX_SANDBOXES_PER_SEAT;
-pub use selection::{CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES};
+pub use selection::{AGENT_MIME_TYPES, CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES, SelectionRead};
 pub use shell::{MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT};
 pub use sources::Sources;
 pub use state::{AGENT_SEAT, OWNER_SEAT};
 pub use text_input::MAX_TEXT_BYTES;
 pub use virtual_input::MAX_VIRTUAL_DEVICES_PER_CLIENT;
 pub use xwayland::{
-    DrawnX11Menu, FAILURE_MEMORY, FIRST_PAUSE, IDLE_SECONDS, LONGEST_PAUSE, MANAGER_GRACE,
-    MANAGER_SLICE, MAX_DISPLAYS, MAX_MENUS_PER_CLIENT, MAX_MENUS_PER_XWAYLAND,
+    DrawnX11Menu, FAILURE_MEMORY, FIRST_PAUSE, HeldPress, IDLE_SECONDS, LONGEST_PAUSE,
+    MANAGER_GRACE, MANAGER_SLICE, MAX_DISPLAYS, MAX_MENUS_PER_CLIENT, MAX_MENUS_PER_XWAYLAND,
     MAX_PROPERTIES_PER_CLIENT, MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES, MAX_X11_TRANSFERS,
-    START_TIMEOUT, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT, X11_TRANSFER_TIMEOUT, X11Display,
-    XwaylandConfig, remove_displays_after_panic,
+    START_TIMEOUT, Selection, TransferEnd, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT,
+    X11_TRANSFER_TIMEOUT, X11Display, XwaylandConfig, remove_displays_after_panic,
 };
 pub use xwayland::{MANAGER_STALL, STALL_RECHECK};
 #[cfg(debug_assertions)]

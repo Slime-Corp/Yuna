@@ -51,7 +51,7 @@ use yuna_layout::WorkspaceInfo;
 use yuna_types::{Direction, OutputId, Rect, Tiling, WindowId};
 
 use super::log::Kind;
-use crate::compositor::{OutputDescription, WindowDescription};
+use crate::{OutputDescription, WindowDescription};
 
 /// The socket's protocol revision, which `version` answers and `yuna msg` compares with its own.
 /// Raised by one in the same commit as any `changed-` or `removed-` changelog fragment of the
@@ -1015,7 +1015,7 @@ pub(crate) fn window_json(window: &WindowDescription) -> Value {
 fn workspace_json(workspace: &WorkspaceInfo) -> Value {
     json!({
         "id": workspace.id.0,
-        "name": workspace.name.as_deref().map(crate::events::cut),
+        "name": workspace.name.as_deref().map(yuna_ipc::cut_text),
         "shown": workspace.shown,
         "windows": workspace.windows.iter().map(|window| window.0).collect::<Vec<u64>>(),
     })

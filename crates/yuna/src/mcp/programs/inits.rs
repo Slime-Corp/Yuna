@@ -29,13 +29,12 @@ use std::os::fd::AsFd;
 use std::rc::Rc;
 
 use yuna_loop::{After, Ready, SourceKey};
-use yuna_process::{Containment, INIT_EXECUTABLE, Seat};
+use yuna_process::{Containment, INIT_EXECUTABLE, Seat, own_executable};
 use yuna_types::SeatId;
 
 use super::memory::SeatGroup;
-use crate::own_executables::own_executable;
-use crate::rest::{Source, Wake};
 use crate::Sources;
+use crate::rest::{Source, Wake};
 
 /// The variable that, in a debug build, starts every seat's init in tree mode, as a kernel that
 /// refuses the namespaces does: what the tests of that path use. It is read when the server

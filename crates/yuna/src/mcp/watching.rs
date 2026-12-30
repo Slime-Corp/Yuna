@@ -28,7 +28,7 @@ use super::Server;
 use super::asker::Asker;
 use super::events::Kind;
 use super::tools::{self, MAX_WAIT, ToolResult};
-use crate::changes::Watch;
+use crate::Watch;
 use crate::rest::Source;
 
 /// How long nothing is drawn again before what an action changed counts as over.

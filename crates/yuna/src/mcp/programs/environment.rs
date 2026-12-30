@@ -34,7 +34,7 @@ use std::path::Path;
 
 use yuna_types::SeatId;
 
-use crate::xwayland::X11Display;
+use crate::X11Display;
 
 /// The variables of Yuna's environment a program keeps beside those everything Yuna starts keeps
 /// ([`yuna_process::SHARED_VARIABLES`] and [`yuna_process::SHARED_PREFIXES`]): its user, shell

@@ -18,8 +18,8 @@ use super::{
     DEFAULT_CLIPBOARD_BYTES, DEFAULT_STILL_WAIT, MAX_CLIPBOARD_BYTES, MAX_WAIT,
     MAX_WINDOWS_PER_PAGE, TEXT_TYPES,
 };
+use crate::Selection;
 use crate::mcp::events::Kind;
-use crate::xwayland::Selection;
 use crate::{CaptureSize, CaptureTarget, LogicalRegion};
 
 /// `seat`'s arguments.

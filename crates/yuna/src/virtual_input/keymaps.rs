@@ -202,7 +202,7 @@ impl KeymapReadings {
         behind: VecDeque<Step>,
     ) -> Result<(), (io::Error, VecDeque<Step>)> {
         self.last += 1;
-        let started = crate::own_executables::own_executable(READER)
+        let started = yuna_process::own_executable(READER)
             .and_then(|reader| Reading::start(&reader, (self.last, device), keymap));
         match started {
             Ok(reading) => {

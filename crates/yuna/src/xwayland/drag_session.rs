@@ -125,7 +125,7 @@ pub(crate) struct Pressed {
 
 /// What a program does with a button held on its window, as far as Yuna knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HeldPress {
+pub enum HeldPress {
     /// No drag: it starts none, or Yuna has not heard of it yet.
     NoDrag,
     /// A drag whose proxy, or whose target's answer, is still awaited.

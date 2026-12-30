@@ -8,8 +8,8 @@ use std::path::PathBuf;
 /// it, for a test's binary, which cargo builds in a folder under `target/<profile>/`, where it puts the
 /// programs. A release build looks beside its executable alone, as an installed Yuna's must. The
 /// error names the path beside the executable.
-pub(crate) fn own_executable(name: &str) -> io::Result<PathBuf> {
-    let beside = yuna_process::beside_current_exe(name);
+pub fn own_executable(name: &str) -> io::Result<PathBuf> {
+    let beside = crate::beside_current_exe(name);
     #[cfg(debug_assertions)]
     if beside.is_err() {
         let executable = std::env::current_exe()?;

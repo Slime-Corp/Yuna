@@ -16,8 +16,8 @@ use yuna_types::SeatId;
 
 use super::log::{self, EventLog};
 use super::socket::Socket;
+use crate::Compositor;
 use crate::Error;
-use crate::compositor::Compositor;
 
 /// The IPC socket of a seat that no agent holds, and its subscribers' log.
 pub struct Server {

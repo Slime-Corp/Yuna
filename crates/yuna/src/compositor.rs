@@ -43,9 +43,9 @@ use crate::render::vulkan::red_first;
 use crate::rest::{RestCounts, Source, Wake};
 use crate::scene::SceneFeed;
 use crate::seats::ServedSeat;
-use crate::sources::Sources;
 use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
+use crate::sources::Sources;
 use crate::state::{Access, ListeningId, OWNER_SEAT, State};
 use crate::xwayland::{DrawnX11Menu, HeldPress, Selection, X11Display, Xwayland, XwaylandConfig};
 
@@ -268,19 +268,26 @@ pub struct WindowFrame {
 /// whose id is above `after`, in id order, whose application id is `app_id` and whose client's
 /// process is `pid` when those are given, `limit` at most.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct PageAsk<'a> {
+pub struct PageAsk<'a> {
+    /// The seat whose windows are asked.
     pub seat: SeatId,
+    /// The window that the page follows; none for the first page.
     pub after: Option<WindowId>,
+    /// The most windows it holds.
     pub limit: usize,
+    /// Their application id, whole or as an event cuts it; none for any.
     pub app_id: Option<&'a str>,
+    /// Their client's process; none for any.
     pub pid: Option<i32>,
 }
 
 /// A page of windows ([`Compositor::windows_pages`]): its windows, described, and whether more
 /// windows match after them.
 #[derive(Debug, Default)]
-pub(crate) struct WindowPage {
+pub struct WindowPage {
+    /// The windows, in id order.
     pub windows: Vec<WindowDescription>,
+    /// Whether more windows match after them.
     pub more: bool,
 }
 
@@ -320,7 +327,7 @@ pub struct ClientProcess {
 
 impl ClientProcess {
     /// Its name, as the kernel gives it now: none once it has exited, or without a pid.
-    pub(crate) fn name(&self) -> Option<String> {
+    pub fn name(&self) -> Option<String> {
         let name = std::fs::read_to_string(format!("/proc/{}/comm", self.pid?)).ok()?;
         Some(name.trim_end().to_owned())
     }
@@ -903,7 +910,7 @@ impl Compositor {
 
     /// What a program does with the seat's press of `button`; none when its pointer does not hold it
     /// on a window that may start a drag (`State::held_press`).
-    pub(crate) fn held_press(&self, button: u32) -> Option<HeldPress> {
+    pub fn held_press(&self, button: u32) -> Option<HeldPress> {
         self.state.held_press(button)
     }
 
@@ -920,7 +927,7 @@ impl Compositor {
 
     /// The window that takes the pointer at (`x`, `y`) of `output`, in logical units from its
     /// corner, itself or a popup of it; none where no window does.
-    pub(crate) fn window_at(&self, output: OutputId, (x, y): (f64, f64)) -> Option<WindowId> {
+    pub fn window_at(&self, output: OutputId, (x, y): (f64, f64)) -> Option<WindowId> {
         self.state.window_at(output, (x, y))
     }
 
@@ -983,13 +990,13 @@ impl Compositor {
     }
 
     /// The MIME types the seat's `selection` offers, none when it is empty, for MCP's `clipboard`.
-    pub(crate) fn selection_mime_types(&self, selection: Selection) -> Vec<String> {
+    pub fn selection_mime_types(&self, selection: Selection) -> Vec<String> {
         self.state.selection_mime_types(selection)
     }
 
     /// Reads the seat's `selection` as `mime_type`, one of its types, as a Wayland client's paste
     /// would, for MCP's `clipboard get`: an agent's text whole, or a pipe its source writes into.
-    pub(crate) fn read_selection(
+    pub fn read_selection(
         &mut self,
         selection: Selection,
         mime_type: String,
@@ -998,12 +1005,12 @@ impl Compositor {
     }
 
     /// Makes `text` the seat's `selection`, held by Yuna for an agent, for MCP's `clipboard set`.
-    pub(crate) fn hold_agent_selection(&mut self, selection: Selection, text: Arc<[u8]>) {
+    pub fn hold_agent_selection(&mut self, selection: Selection, text: Arc<[u8]>) {
         self.state.hold_agent_selection(selection, text);
     }
 
     /// Empties the seat's `selection`, whoever holds it, for MCP's `clipboard clear`.
-    pub(crate) fn clear_selection(&mut self, selection: Selection) {
+    pub fn clear_selection(&mut self, selection: Selection) {
         self.state.clear_selection_for_agent(selection);
     }
 
@@ -1378,7 +1385,7 @@ impl Compositor {
 
     /// Names `call` the MCP call whose inputs the compositor sends from now on, until it is
     /// given none: each input it records says so (`frame_record.rs`).
-    pub(crate) fn set_input_call(&mut self, call: Option<u64>) {
+    pub fn set_input_call(&mut self, call: Option<u64>) {
         self.state.serving.input_call = call;
     }
 
@@ -1391,7 +1398,7 @@ impl Compositor {
 
     /// How many sources had something in the last round of its loop: a round a source woke
     /// alone was that source's.
-    pub(crate) fn rest_round_sources(&self) -> u32 {
+    pub fn rest_round_sources(&self) -> u32 {
         self.state.rest.round_sources()
     }
 
@@ -1406,7 +1413,7 @@ impl Compositor {
 
     /// Logs the second that ended, if one did since the last call, each client's program named
     /// by `program_of`, from the client's number.
-    pub(crate) fn log_ended_rest_second(&mut self, program_of: &dyn Fn(u64) -> Option<u64>) {
+    pub fn log_ended_rest_second(&mut self, program_of: &dyn Fn(u64) -> Option<u64>) {
         if let Some(second) = self.state.rest.take_ended_second() {
             crate::rest::log_second(&second, self.state.rest.counts(), program_of);
         }
@@ -1473,12 +1480,12 @@ impl Compositor {
 
     /// The default output: the mode whose values an output added takes for those
     /// `Command::AddOutput` leaves out, as MCP's `seat create` does for its seat's first output.
-    pub(crate) fn default_output(&self) -> OutputMode {
+    pub fn default_output(&self) -> OutputMode {
         self.state.outputs.default_mode
     }
 
     /// Sets the mode of [`Compositor::default_output`]: `yuna mcp --output`'s.
-    pub(crate) fn set_default_output(&mut self, mode: OutputMode) {
+    pub fn set_default_output(&mut self, mode: OutputMode) {
         self.state.outputs.default_mode = mode;
     }
 
@@ -1489,7 +1496,7 @@ impl Compositor {
 
     /// The seat's outputs, in the order they were created, each with its workspaces as the layout
     /// lists them: what the IPC socket's and MCP's `workspaces` answer.
-    pub(crate) fn seat_workspaces(&self) -> Vec<(OutputId, Vec<WorkspaceInfo>)> {
+    pub fn seat_workspaces(&self) -> Vec<(OutputId, Vec<WorkspaceInfo>)> {
         let seat = self.state.seat_id();
         self.output_descriptions()
             .into_iter()
@@ -1511,7 +1518,7 @@ impl Compositor {
     /// The frame of each window of the seat the layout holds, as its client last committed it,
     /// in no order: what `accessibility` calibrates a window's nodes against. A window with no
     /// committed geometry is left out.
-    pub(crate) fn window_frames(&self) -> Vec<WindowFrame> {
+    pub fn window_frames(&self) -> Vec<WindowFrame> {
         self.state.describe_window_frames()
     }
 
@@ -1552,7 +1559,7 @@ impl Compositor {
     /// in one walk for all of them: the layout's states read once, the windows walked once from
     /// the lowest cursor, and each window's application id and process read once for every page
     /// that filters by them. MCP's waiting `windows` calls are answered so, once a round.
-    pub(crate) fn windows_pages(&mut self, asks: &[PageAsk<'_>]) -> Vec<WindowPage> {
+    pub fn windows_pages(&mut self, asks: &[PageAsk<'_>]) -> Vec<WindowPage> {
         let (pages, read) = self.state.describe_windows_pages(asks);
         let counters = &mut self.state.counters;
         counters.windows_walked_for_pages += read.walked;
@@ -1919,19 +1926,17 @@ impl Compositor {
 
     /// As [`Compositor::take_captures`], each with the look kept on what it shows, from its frame
     /// on.
-    pub(crate) fn take_watched_captures(
-        &mut self,
-    ) -> Vec<(CaptureTicket, Result<WatchedFrame, String>)> {
+    pub fn take_watched_captures(&mut self) -> Vec<(CaptureTicket, Result<WatchedFrame, String>)> {
         self.state.take_captures()
     }
 
     /// Where on its output `target`, of the agent's seat, is shown now ([`State::shown_at`]).
-    pub(crate) fn shown_at(&self, target: CaptureTarget) -> Option<(OutputId, PixelRect)> {
+    pub fn shown_at(&self, target: CaptureTarget) -> Option<(OutputId, PixelRect)> {
         self.state.shown_at(target)
     }
 
     /// The size of the image a capture would have now ([`State::image_size`]).
-    pub(crate) fn image_size(
+    pub fn image_size(
         &self,
         target: CaptureTarget,
         size: CaptureSize,
@@ -1941,12 +1946,12 @@ impl Compositor {
     }
 
     /// Watches what is drawn again of `output`, or of `part` of it, from its next frame on.
-    pub(crate) fn watch_output(&mut self, output: OutputId, part: Option<PixelRect>) -> Watch {
+    pub fn watch_output(&mut self, output: OutputId, part: Option<PixelRect>) -> Watch {
         self.state.watches.watch(output, part)
     }
 
     /// `output`'s physical pixels per logical unit; none for an output there is no more.
-    pub(crate) fn output_scale(&self, output: OutputId) -> Option<f64> {
+    pub fn output_scale(&self, output: OutputId) -> Option<f64> {
         let index = self.state.output_index(output)?;
         Some(self.state.outputs[index].mode.scale().get())
     }

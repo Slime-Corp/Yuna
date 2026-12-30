@@ -110,9 +110,9 @@ use super::shapes::{
     self, Asked, CallRefusal, ErrorReason, MAX_WINDOWS_PER_PAGE, Read, ToolCall, Unreadable,
 };
 use crate::Error;
-use crate::compositor::{Compositor, SOCKET_PAUSE};
-use crate::rest::{Source, Wake};
 use crate::Sources;
+use crate::rest::{Source, Wake};
+use crate::{Compositor, SOCKET_PAUSE};
 
 /// How many connections the socket serves at once: 64, as many as MCP's calls that may wait. A
 /// script asks one request at a time; a few tools watching beside it stay far under it. Past it,

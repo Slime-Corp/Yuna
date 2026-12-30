@@ -189,8 +189,10 @@ fn image_of(pixels: &[u8], area: &Area, scale: f64) -> Vec<u8> {
 }
 
 /// An agent's capture copied, with the look kept on what it shows from its frame on.
-pub(crate) struct WatchedFrame {
+pub struct WatchedFrame {
+    /// The capture.
     pub frame: CapturedFrame,
+    /// What is drawn again of it since.
     pub changes: Watch,
 }
 

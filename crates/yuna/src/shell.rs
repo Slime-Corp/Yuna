@@ -45,7 +45,7 @@ use wayland_protocols::xdg::shell::server::{xdg_surface, xdg_toplevel};
 use wayland_server::Resource;
 use wayland_server::backend::ClientId;
 use wayland_server::protocol::{wl_output, wl_seat, wl_surface::WlSurface};
-use yuna_ipc::Refusal;
+use yuna_ipc::{Refusal, cut_text};
 use yuna_layout::{MAX_SIZE, OpenOptions, WindowInfo};
 use yuna_motion::Change;
 use yuna_types::{OutputId, Rect, Size, WindowId, WindowShell};
@@ -53,7 +53,7 @@ use yuna_types::{OutputId, Rect, Size, WindowId, WindowShell};
 use crate::activation::TokenOrigin;
 use crate::command::refusal;
 use crate::compositor::{PageAsk, WindowDescription, WindowFrame, WindowPage};
-use crate::events::{cut, cut_in_place};
+use crate::events::cut_in_place;
 use crate::frames::HiddenWait;
 use crate::render::x11_surface_size;
 use crate::rest::DrawCause;
@@ -405,7 +405,7 @@ impl FilterFacts {
             let matches = if app_id.len() > yuna_ipc::MAX_EVENT_TEXT {
                 own.as_deref() == Some(app_id)
             } else {
-                own.as_deref().map(cut) == Some(app_id)
+                own.as_deref().map(cut_text) == Some(app_id)
             };
             if !matches {
                 return false;

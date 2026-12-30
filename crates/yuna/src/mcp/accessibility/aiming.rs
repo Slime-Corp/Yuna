@@ -23,9 +23,9 @@ use yuna_types::{OutputId, WindowId};
 use super::names;
 use super::reader::{AppWalk, MAX_MATCHES, Walk};
 use super::{Match, app_status, clipped, no_rect_reason};
-use crate::compositor::OutputDescription;
-use crate::events::cut;
+use crate::OutputDescription;
 use crate::mcp::tools::{PointerAction, PointerCall};
+use yuna_ipc::cut_text;
 
 /// How many elements a refusal names.
 const MAX_NAMED: usize = 8;
@@ -281,7 +281,7 @@ fn trees_unread(walk: &Walk) -> String {
     let partly = |app: &&AppWalk| app_status(app) != "complete";
     for app in walk.apps.iter().filter(partly).take(MAX_NAMED) {
         let pid = app.app.pid.map_or("?".to_owned(), |pid| pid.to_string());
-        said.push_str(&format!("; process {pid}: {}", cut(&app_status(app))));
+        said.push_str(&format!("; process {pid}: {}", cut_text(&app_status(app))));
     }
     said
 }
@@ -294,7 +294,7 @@ fn listed(walk: &Walk, found: &[&Match<'_>]) -> String {
         .map(|found| {
             let node = &walk.apps[found.app].nodes[found.node];
             let role = node.role.map_or("node".to_owned(), names::role_name);
-            let name = cut(node.name.as_deref().unwrap_or_default());
+            let name = cut_text(node.name.as_deref().unwrap_or_default());
             let window = match found.window {
                 Some(window) => format!(" in window {}", window.id.0),
                 None => String::new(),

@@ -18,9 +18,9 @@ use yuna_types::{OutputId, SeatId, WindowId};
 
 use super::Server;
 use super::tools::{self, OutputsCall, ToolResult, WorkspacesCall};
-use crate::command::{agent_output_fits, new_output_mode};
+use crate::OutputMode;
 use crate::ipc::{self, output_settings};
-use crate::output::OutputMode;
+use crate::{agent_output_fits, new_output_mode};
 
 impl Server {
     /// An output mode from a call's values, each defaulting to the default output's

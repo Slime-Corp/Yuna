@@ -103,18 +103,18 @@ use super::asker::Asker;
 use super::tools::{
     AccessibilityCall, MAX_WAIT, PointerCall, TextBudget, ToolResult, text_block_cost,
 };
-use crate::compositor::{Compositor, OutputDescription, WindowDescription, WindowFrame};
+use crate::Sources;
 use crate::dbus::{
     BUS_INTERFACE, BUS_NAME, BUS_PATH, Body, Connection, Kind, Message, unix_address,
 };
-use crate::events::cut;
 use crate::rest::{Source, Wake};
-use crate::Sources;
+use crate::{Compositor, OutputDescription, WindowDescription, WindowFrame};
 use aiming::Aiming;
 use bus::{BusFiles, BusKind, START_LIMIT};
 use flights::Flights;
 use reader::{AppWalk, Filter, Query, Room, Walk};
 use registry::{ACCESSIBLE, Registry};
+use yuna_ipc::cut_text;
 
 pub(super) use aiming::ReadyElement;
 pub(super) use bus::DAEMON;
@@ -1969,7 +1969,7 @@ fn window_title(walk: &Walk, (app, node): (usize, usize)) -> &str {
     let name = walk
         .window_node(app, node)
         .and_then(|window_node| window_node.name.as_deref());
-    cut(name.unwrap_or_default())
+    cut_text(name.unwrap_or_default())
 }
 
 /// Those of `windows` titled `title`.

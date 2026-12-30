@@ -232,7 +232,7 @@ fn check_workspace_name(name: &str) -> Result<(), Refusal> {
 /// that gives its own rate asks for no VRR. `hdr: true` announces the PG32UCDM's colours, the
 /// one monitor Yuna knows; `false` none; left out, `default`'s. MCP's `seat create` reads its
 /// first output's mode here too.
-pub(crate) fn new_output_mode(
+pub fn new_output_mode(
     settings: OutputSettings,
     default: OutputMode,
 ) -> Result<OutputMode, Refusal> {
@@ -326,7 +326,7 @@ fn check_agent_output(
 /// configured before its change, and a change that adds none to it, a rate alone or a smaller
 /// size, is taken even past the bound, which the outputs Yuna starts with, unbounded, may have passed.
 /// MCP's `seat create` checks its first output here too.
-pub(crate) fn agent_output_fits(
+pub fn agent_output_fits(
     size: (u32, u32),
     others: impl Iterator<Item = (u32, u32)>,
     replaced: Option<(u32, u32)>,

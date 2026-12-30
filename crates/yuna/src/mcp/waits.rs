@@ -52,8 +52,8 @@ use super::tools::{
     TextBudget, ToolResult, WindowsCall, text_block_cost,
 };
 use super::watching::ActionWait;
-use crate::compositor::{Compositor, PageAsk, WindowDescription, WindowPage};
 use crate::rest::{RestCounts, Source, Wake};
+use crate::{Compositor, PageAsk, WindowDescription, WindowPage};
 
 /// A `windows` call waiting for a window.
 #[derive(Debug)]

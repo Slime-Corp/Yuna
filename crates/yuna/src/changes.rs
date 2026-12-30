@@ -20,7 +20,7 @@ use std::time::Duration;
 use yuna_types::{OutputId, PixelRect};
 
 /// The most rectangles a watch holds.
-pub(crate) const MAX_REGIONS: usize = 8;
+pub const MAX_REGIONS: usize = 8;
 
 /// The rectangle that holds both.
 fn joined(a: PixelRect, b: PixelRect) -> PixelRect {
@@ -112,26 +112,26 @@ struct Watched {
 
 /// A look kept on an output, or on a part of it, for as long as it is held.
 #[derive(Debug)]
-pub(crate) struct Watch(Rc<Watched>);
+pub struct Watch(Rc<Watched>);
 
 impl Watch {
     /// The output watched.
-    pub(crate) fn output(&self) -> OutputId {
+    pub fn output(&self) -> OutputId {
         self.0.output
     }
 
     /// The part watched; all of the output when none.
-    pub(crate) fn part(&self) -> Option<PixelRect> {
+    pub fn part(&self) -> Option<PixelRect> {
         self.0.part
     }
 
     /// What was drawn again since it started, in the output's physical pixels.
-    pub(crate) fn rects(&self) -> Vec<PixelRect> {
+    pub fn rects(&self) -> Vec<PixelRect> {
         self.0.seen.borrow().region.rects.clone()
     }
 
     /// What of `rect` was drawn again since it started: the first of its rectangles that meets it.
-    pub(crate) fn drawn_again_in(&self, rect: PixelRect) -> Option<PixelRect> {
+    pub fn drawn_again_in(&self, rect: PixelRect) -> Option<PixelRect> {
         let seen = self.0.seen.borrow();
         let rects = &seen.region.rects;
         rects
@@ -141,7 +141,7 @@ impl Watch {
     }
 
     /// When something was last drawn again, on the compositor's clock; none since it started.
-    pub(crate) fn last_drawn(&self) -> Option<Duration> {
+    pub fn last_drawn(&self) -> Option<Duration> {
         self.0.seen.borrow().last
     }
 }

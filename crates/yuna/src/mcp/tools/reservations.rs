@@ -31,7 +31,7 @@ use super::results::{
     capture_json, changed_json, clipboard_json, command_given, pointer_done_json, region_json,
     reply_envelope, seat_closed_json,
 };
-use crate::changes::MAX_REGIONS;
+use crate::MAX_REGIONS;
 use crate::mcp::image::MAX_IMAGE_BYTES;
 use crate::mcp::protocol::Revision;
 use crate::mcp::{MAX_TEXT, MAX_WINDOWS_TOLD};

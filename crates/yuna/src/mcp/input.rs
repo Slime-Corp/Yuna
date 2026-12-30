@@ -32,8 +32,8 @@ use super::tools::{
     ToolResult,
 };
 use super::watching::{Acted, Action};
+use crate::HeldPress;
 use crate::rest::Source;
-use crate::xwayland::HeldPress;
 use crate::{Error, KeyboardLayout};
 
 /// How long a program has to start its drag at a motion before its press is released.

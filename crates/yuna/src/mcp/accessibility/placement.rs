@@ -19,7 +19,7 @@
 //! Figures read from real programs (GTK 3, GTK 4, Qt, Chromium, egui) are this module's tests.
 //! Every function is pure: no Wayland object, no D-Bus.
 
-use crate::compositor::WindowFrame;
+use crate::WindowFrame;
 
 /// A node's extents as a toolkit gives them: `(x, y, width, height)`, in its window's
 /// coordinates.

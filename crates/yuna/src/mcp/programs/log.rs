@@ -16,9 +16,9 @@ use std::rc::Rc;
 use std::time::Duration;
 use yuna_loop::{After, Ready, SourceKey};
 
+use crate::Sources;
 use crate::mcp::tools::{char_cost, string_cost};
 use crate::rest::Wake;
-use crate::Sources;
 
 /// How much of the start of a program's output its log keeps: 256 KiB, where a failure to start
 /// shows.

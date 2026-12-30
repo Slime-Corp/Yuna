@@ -51,7 +51,7 @@ use serde_json::{Map, Value, json};
 use yuna_types::{SeatId, WindowId};
 
 use super::shapes;
-use crate::compositor::{Compositor, OutputDescription};
+use crate::{Compositor, OutputDescription};
 
 /// How many events a seat's log keeps: its newest. Past it, the oldest is dropped and counted.
 pub const MAX_EVENTS: usize = 1024;

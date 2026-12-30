@@ -53,8 +53,7 @@ pub use writes::{CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES};
 
 /// The MIME types an agent's text is offered as, UTF-8 under each: what Wayland programs paste
 /// text as; X11 is offered `UTF8_STRING`, `STRING` and `TEXT` from them.
-pub(crate) const AGENT_MIME_TYPES: [&str; 3] =
-    ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
+pub const AGENT_MIME_TYPES: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
 
 /// How many selection devices, of the three protocols together, a client may have on its seat. A
 /// program makes one of each; one that binds them again, a library beside its toolkit, a few
@@ -147,7 +146,7 @@ pub(crate) struct WaylandSelection {
 
 /// What reading a seat's selection gives MCP's `clipboard get`.
 #[derive(Debug)]
-pub(crate) enum SelectionRead {
+pub enum SelectionRead {
     /// Nothing: the selection turned out empty, its source gone, or it lacks the type.
     Empty,
     /// An agent's text, which Yuna holds whole.

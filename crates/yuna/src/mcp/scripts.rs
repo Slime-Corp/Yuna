@@ -15,8 +15,8 @@ use serde_json::json;
 use super::asker::Asker;
 use super::tools::ToolResult;
 use super::{Server, UnknownTool};
+use crate::Compositor;
 use crate::Error;
-use crate::compositor::Compositor;
 use crate::ipc::{CallAsked, CallRefusal, Socket, call_refused_reply};
 
 impl Server {

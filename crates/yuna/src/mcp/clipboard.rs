@@ -22,9 +22,9 @@ use super::Server;
 use super::asker::Asker;
 use super::tools::{self, ClipboardCall, ClipboardData, MAX_CLIPBOARD_TEXT_BYTES, ToolResult};
 use crate::CLIPBOARD_TIMEOUT;
+use crate::SelectionRead;
 use crate::rest::{Source, Wake};
-use crate::selection::SelectionRead;
-use crate::xwayland::{Selection, TransferEnd};
+use crate::{Selection, TransferEnd};
 
 /// A `clipboard get` reading its selection from the program that copied it, until it is
 /// answered.

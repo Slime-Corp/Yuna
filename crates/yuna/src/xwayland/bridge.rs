@@ -151,7 +151,7 @@ const PLAIN_TEXT: &str = "text/plain";
 
 /// One of a seat's two selections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Selection {
+pub enum Selection {
     /// `CLIPBOARD`, `wl_data_device`'s selection.
     Clipboard,
     /// `PRIMARY`, the primary selection's.
@@ -291,7 +291,7 @@ pub(crate) struct WaylandReader {
 }
 
 /// How a transfer to a Wayland reader ended: whole, or short, for this reason.
-pub(crate) type TransferEnd = Result<(), &'static str>;
+pub type TransferEnd = Result<(), &'static str>;
 
 impl WaylandReader {
     /// A client's reader: it sees its pipe end, as with any source.

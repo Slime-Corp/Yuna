@@ -7,7 +7,7 @@ use super::super::reader::{Filter, Node};
 use super::super::tests::{app, chromiums_window};
 use super::super::{MAX_TEXT, NoRect};
 use super::*;
-use crate::compositor::WindowDescription;
+use crate::WindowDescription;
 
 /// A button of window 1 with `name`, `states` and a place, as the walk after it finds it.
 #[derive(Clone)]

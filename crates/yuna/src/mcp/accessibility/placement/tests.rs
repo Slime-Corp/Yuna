@@ -5,7 +5,7 @@
 //! 240 × 80, in the window or the page.
 
 use super::{Extents, Placed, WindowUnits, document_scale, place, window_units};
-use crate::compositor::WindowFrame;
+use crate::WindowFrame;
 use yuna_types::WindowId;
 
 fn frame(offset: (f64, f64), size: (f64, f64), surface: (f64, f64), scale: f64) -> WindowFrame {

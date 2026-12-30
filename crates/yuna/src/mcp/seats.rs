@@ -30,8 +30,8 @@ use super::Server;
 use super::asker::Asker;
 use super::programs::{END_GRACE, KILL_WAIT, LOOK_AGAIN};
 use super::tools::{self, SeatCall, ToolResult};
+use crate::OutputMode;
 use crate::ipc::Socket;
-use crate::output::OutputMode;
 use crate::rest::{Source, Wake};
 
 /// How far the server's one seat is. Its compositor serves it from its start; its agent makes it

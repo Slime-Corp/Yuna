@@ -115,10 +115,10 @@ use serde_json::{Map, Value, json};
 use yuna_loop::{After, Ready, Received, Sender};
 use yuna_types::SeatId;
 
-use crate::compositor::Compositor;
+use crate::Compositor;
+use crate::OutputMode;
 use crate::ipc::lines::OutputQueue;
 use crate::ipc::{CallAsked, Socket};
-use crate::output::OutputMode;
 use crate::rest::{Source, Wake};
 use crate::tasks::{Task, TaskThread};
 use crate::{Error, ServedSeat};
@@ -161,7 +161,7 @@ pub use tools::{
 pub use watching::{MAX_WINDOWS_TOLD, QUIET, WATCH};
 // The bounds on what an agent's seat asks are the dispatch's, whoever asks (ADR-0183); MCP's
 // schemas state them.
-pub use crate::command::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
+pub use crate::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
 
 /// Every tool's definition, as `tools/list` gives it: its name, its description and the schema of
 /// its arguments. What `yuna msg call` reads its command line against.

@@ -48,7 +48,7 @@
 //! a round at rest, or one in which clients only draw, marks and allocates nothing.
 //!
 //! **The build** ([`take`]) turns the marks into events, comparing each fact marked with what it
-//! last told, kept for each window, output and seat, the texts cut to [`MAX_EVENT_TEXT`]: a fact
+//! last told, kept for each window, output and seat, the texts cut to [`MAX_EVENT_TEXT`](yuna_ipc::MAX_EVENT_TEXT): a fact
 //! changed and changed back tells nothing, one changed a thousand times one event. It reads the
 //! windows marked alone, counted in [`EventMarks::windows_described`]. A window's place is built
 //! once no arrangement is pending; until then its mark waits. A placed window's workspace is
@@ -96,13 +96,13 @@
 //! that told which windows' state an operation changed would cost what changed alone.
 //!
 //! **Bounds.** What was told: one entry per open window, at most
-//! [`MAX_WINDOWS`](crate::MAX_WINDOWS), with three texts of [`MAX_EVENT_TEXT`] at most, and its id
+//! [`MAX_WINDOWS`](crate::MAX_WINDOWS), with three texts of [`MAX_EVENT_TEXT`](yuna_ipc::MAX_EVENT_TEXT) at most, and its id
 //! again among those told fullscreen or minimised; one per output, at most
 //! [`MAX_OUTPUTS`](crate::MAX_OUTPUTS), with the workspace it shows; one per workspace the outputs
 //! hold, as many as the layout holds, which has no bound on them ([debt](../../../docs/debt.md)),
-//! each with a name of [`MAX_EVENT_TEXT`] at most; the window focused. The marks:
+//! each with a name of [`MAX_EVENT_TEXT`](yuna_ipc::MAX_EVENT_TEXT) at most; the window focused. The marks:
 //! the windows marked since the last build, the open ones and those opened and closed meanwhile,
-//! each of the latter with two texts of [`MAX_EVENT_TEXT`]; the clients that left and the refusals
+//! each of the latter with two texts of [`MAX_EVENT_TEXT`](yuna_ipc::MAX_EVENT_TEXT); the clients that left and the refusals
 //! since. Each watcher builds at the end of each round, the MCP server and the IPC socket's server
 //! alike, and logs what it built in its seat's log (`ipc/log.rs`), so that it holds what one
 //! round brought; a caller that watches and never builds keeps them growing.
@@ -115,7 +115,7 @@
 use std::collections::hash_map::Entry;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use yuna_ipc::{Command, Departure, Event, MAX_EVENT_TEXT};
+use yuna_ipc::{Command, Departure, Event, cut_text};
 use yuna_layout::{Layout, Placed, WorkspaceInfo};
 use yuna_types::{OutputId, Rect, SeatId, WindowId, WorkspaceId};
 
@@ -291,27 +291,16 @@ impl Arranged {
     }
 }
 
-/// `text`'s first [`MAX_EVENT_TEXT`] bytes at most, cut at a character's boundary: a text as an
-/// event and a description give it, and what a text read elsewhere is cut to before it is
-/// compared with one of theirs.
-pub(crate) fn cut(text: &str) -> &str {
-    let mut end = text.len().min(MAX_EVENT_TEXT);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
-}
-
-/// `text` as an event gives it, [`cut`].
+/// `text` as an event gives it, [`cut_text`].
 fn bounded(text: Option<&str>) -> Option<String> {
-    text.map(|text| cut(text).to_owned())
+    text.map(|text| cut_text(text).to_owned())
 }
 
-/// `text`, [`cut`] where it lies, without a copy: a title, an application id or a workspace's
+/// `text`, [`cut_text`] where it lies, without a copy: a title, an application id or a workspace's
 /// name as `Compositor::windows` describes it, so that a description gives the text its events
 /// give.
 pub(crate) fn cut_in_place(mut text: String) -> String {
-    let end = cut(&text).len();
+    let end = cut_text(&text).len();
     text.truncate(end);
     text
 }
@@ -907,7 +896,7 @@ impl Marks {
             let facts = state.window_facts(toplevel);
             // Compared as told, cut, without a copy.
             let same = |told: &Option<String>, now: &Option<String>| {
-                told.as_deref() == now.as_deref().map(cut)
+                told.as_deref() == now.as_deref().map(cut_text)
             };
             if !same(&told.title, &facts.title) || !same(&told.app_id, &facts.app_id) {
                 told.title = bounded(facts.title.as_deref());
@@ -1025,23 +1014,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_long_text_is_cut_at_a_characters_boundary() {
+    fn a_long_text_is_cut_in_place() {
         // 900 bytes of a character of 3: 512 falls inside the 171st.
         let long = "€".repeat(300);
-        assert_eq!(cut(&long).len(), 510);
-        assert!(long.starts_with(cut(&long)));
-        assert_eq!(cut("short"), "short");
-        assert_eq!(cut(""), "");
-        let exact = "a".repeat(MAX_EVENT_TEXT + 1);
-        assert_eq!(cut(&exact).len(), MAX_EVENT_TEXT);
-        assert_eq!(cut_in_place(long.clone()), cut(&long));
+        assert_eq!(cut_in_place(long.clone()), cut_text(&long));
         assert_eq!(cut_in_place("short".to_owned()), "short");
-        // Characters of 4 bytes: 512 falls on a boundary, or 3 bytes into one.
-        let wide = "\u{1F600}".repeat(200);
-        assert_eq!(cut(&wide).len(), 512);
-        let shifted = format!("a{wide}");
-        assert_eq!(cut(&shifted).len(), 509);
-        assert!(shifted.starts_with(cut(&shifted)));
     }
 
     #[test]

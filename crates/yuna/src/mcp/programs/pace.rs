@@ -26,8 +26,8 @@ use yuna_loop::Rearm;
 use yuna_types::SeatId;
 
 use super::{Program, Programs};
-use crate::rest::{Source, Wake};
 use crate::Sources;
+use crate::rest::{Source, Wake};
 
 /// How long a slowed program's period is: it runs its share of each, and is stopped the rest.
 pub const PACE_PERIOD: Duration = Duration::from_millis(100);
@@ -70,12 +70,7 @@ impl Programs {
     /// every process is stopped. Refused as [`Programs::stop`] is, and when some process could
     /// not be stopped within 2 s: the others are stopped all the same, so the program is frozen
     /// as far as it could be, and its pace says so until `thaw` continues them.
-    pub fn freeze(
-        &mut self,
-        handle: &Sources,
-        seat: SeatId,
-        id: u64,
-    ) -> Result<(), String> {
+    pub fn freeze(&mut self, handle: &Sources, seat: SeatId, id: u64) -> Result<(), String> {
         let stopped = self.signal_tree(handle, seat, id, Signal::STOP);
         if reached_the_tree(&stopped)
             && let Ok(program) = self.program_mut(seat, id)
@@ -90,12 +85,7 @@ impl Programs {
 
     /// Lets program `id` of `seat` run as it likes again: its pace ends, and its whole tree gets
     /// SIGCONT. Refused as [`Programs::stop`] is, its pace then unchanged.
-    pub fn thaw(
-        &mut self,
-        handle: &Sources,
-        seat: SeatId,
-        id: u64,
-    ) -> Result<(), String> {
+    pub fn thaw(&mut self, handle: &Sources, seat: SeatId, id: u64) -> Result<(), String> {
         self.signal_tree_and_unpace(handle, seat, id, Signal::CONT)
     }
 

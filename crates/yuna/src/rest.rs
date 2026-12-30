@@ -728,7 +728,7 @@ pub struct RestCounts {
 impl RestCounts {
     /// Leaves out one wake of `source`, a source of Yuna's own, and the time Yuna woke for it
     /// when it woke `alone`: what a call that counts a window leaves out of it, its own timer.
-    pub(crate) fn leave_out_wake(&mut self, source: Source, alone: bool) {
+    pub fn leave_out_wake(&mut self, source: Source, alone: bool) {
         let wakes = &mut self.whole.wakes[source.index()];
         *wakes = wakes.saturating_sub(1);
         if alone {

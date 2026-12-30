@@ -20,9 +20,9 @@ use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
 
 use super::arguments::Button;
 use super::bounds::{MAX_REPLY, MAX_TEXT_REPLY, TextBudget, text_block_cost, too_long};
+use crate::PointerDescription;
+use crate::WindowDescription;
 use crate::colour::SurfaceColourDescription;
-use crate::compositor::WindowDescription;
-use crate::input::PointerDescription;
 use crate::ipc::{CallRefusal, call_refused_reply, protocol_error_json};
 use crate::mcp::events::Reading;
 use crate::mcp::image::base64;

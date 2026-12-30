@@ -15,10 +15,10 @@ use yuna_loop::{After, Ready, SourceKey};
 use super::protocol::{ClientLog, Session};
 use super::{MAX_QUEUED_OUTPUT, Noted, READ_SIZE, Stop, is_not_pollable};
 use crate::Error;
+use crate::Sources;
 use crate::ipc::MAX_LINE;
 use crate::ipc::lines::{LineReader, LineTooLong, OutputQueue};
 use crate::rest::{Source, Wake};
-use crate::Sources;
 
 /// MCP's client: its two ends, what it sent and what it has not read.
 pub(super) struct Client {

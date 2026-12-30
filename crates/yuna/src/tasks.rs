@@ -110,11 +110,11 @@ use std::time::{Duration, Instant};
 use yuna_types::SeatId;
 
 /// The most bytes of a thread's name that Linux keeps (`TASK_COMM_LEN`, less its final zero).
-pub(crate) const MAX_THREAD_NAME: usize = 15;
+pub const MAX_THREAD_NAME: usize = 15;
 
 /// A task of the table: what one of Yuna's threads does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Task {
+pub enum Task {
     /// The X11 window manager of the seat's Xwayland.
     X11Manager(SeatId),
     /// One capture's PNG encoder, in `yuna mcp`.
@@ -131,7 +131,7 @@ impl Task {
     /// The name of its thread: `yuna-…`, cut to [`MAX_THREAD_NAME`] bytes. An X11 manager's
     /// holds its seat's number whole up to seat 999,999; past it, the number's last digits are
     /// cut, as Linux would cut them.
-    pub(crate) fn thread_name(self) -> String {
+    pub fn thread_name(self) -> String {
         let mut name = match self {
             Task::X11Manager(seat) => format!("yuna-x11-{}", seat.0),
             Task::Encoder => "yuna-capture".to_owned(),
@@ -145,7 +145,7 @@ impl Task {
     }
 
     /// How long a stop waits for its thread to end, at most, before it is detached.
-    pub(crate) fn join_bound(self) -> Duration {
+    pub fn join_bound(self) -> Duration {
         match self {
             // Its Xwayland killed, its connection closes and it returns at once: it waits longer
             // only blocked on its full channel of events, which nothing reads any more.
@@ -167,7 +167,7 @@ impl Task {
 
 /// A task's thread, until it is joined. Dropping it detaches the thread, which ends on its own.
 #[derive(Debug)]
-pub(crate) struct TaskThread {
+pub struct TaskThread {
     name: String,
     thread: JoinHandle<()>,
     /// Disconnected once the thread's work has returned or unwound: its sender drops then.
@@ -176,7 +176,7 @@ pub(crate) struct TaskThread {
 
 /// How a join within a bound ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Joined {
+pub enum Joined {
     /// The thread's work returned.
     Ended,
     /// The thread's work panicked; the panic hook has logged it.
@@ -187,7 +187,7 @@ pub(crate) enum Joined {
 
 /// Starts `work` on a thread of its own, named for `task`. Fails as `std::thread` does, when the
 /// system refuses a thread.
-pub(crate) fn spawn(task: Task, work: impl FnOnce() + Send + 'static) -> io::Result<TaskThread> {
+pub fn spawn(task: Task, work: impl FnOnce() + Send + 'static) -> io::Result<TaskThread> {
     let name = task.thread_name();
     let (done, finished) = mpsc::sync_channel::<Infallible>(0);
     #[expect(
@@ -210,13 +210,13 @@ pub(crate) fn spawn(task: Task, work: impl FnOnce() + Send + 'static) -> io::Res
 
 impl TaskThread {
     /// Whether the thread's work has ended. Never waits.
-    pub(crate) fn is_finished(&self) -> bool {
+    pub fn is_finished(&self) -> bool {
         self.thread.is_finished()
     }
 
     /// Waits until the thread's work ends, at most until `deadline`, then joins it. Past the
     /// deadline, the thread is detached and a warning names it: a stop never waits without end.
-    pub(crate) fn join_by(self, deadline: Instant) -> Joined {
+    pub fn join_by(self, deadline: Instant) -> Joined {
         let wait = deadline.saturating_duration_since(Instant::now());
         match self.finished.recv_timeout(wait) {
             Err(RecvTimeoutError::Disconnected) => match self.thread.join() {

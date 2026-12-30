@@ -68,10 +68,10 @@ use yuna_process::{
 };
 use yuna_types::SeatId;
 
-use crate::compositor::{ClientProcess, Identity};
-use crate::rest::{Source, Wake};
 use crate::Sources;
-use crate::xwayland::X11Display;
+use crate::X11Display;
+use crate::rest::{Source, Wake};
+use crate::{ClientProcess, Identity};
 use environment::{add_accessibility_variables, program_environment};
 use folder::{FolderLocks, PROGRAMS_FOLDER, remove_folder};
 use homes::{Homes, add_home_variables, needs_home};
@@ -376,12 +376,7 @@ impl Programs {
     /// a source of `handle`'s loop reads into it, its first [`LOG_HEAD`] bytes and its newest
     /// [`LOG_TAIL`], throttled past them with the programs' own. What one of `seat`'s
     /// dbus-daemons writes goes there.
-    pub fn bounded_log(
-        &self,
-        handle: &Sources,
-        seat: SeatId,
-        path: &Path,
-    ) -> io::Result<OwnedFd> {
+    pub fn bounded_log(&self, handle: &Sources, seat: SeatId, path: &Path) -> io::Result<OwnedFd> {
         let log = OpenOptions::new()
             .write(true)
             .create(true)
@@ -613,11 +608,7 @@ impl Programs {
     }
 
     /// `seat`'s init, started at the seat's first program.
-    fn init_of(
-        &mut self,
-        handle: &Sources,
-        seat: SeatId,
-    ) -> Result<&mut SeatInit, String> {
+    fn init_of(&mut self, handle: &Sources, seat: SeatId) -> Result<&mut SeatInit, String> {
         match self.inits.entry(seat) {
             Entry::Occupied(init) => Ok(init.into_mut()),
             Entry::Vacant(vacant) => {

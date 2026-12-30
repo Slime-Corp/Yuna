@@ -79,15 +79,14 @@ use crate::rest::{Source, Wake};
 use crate::state::State;
 use crate::tasks::{Task, TaskThread};
 pub use answers::{X11_PING_TIMEOUT, X11_SYNC_TIMEOUT};
-pub(crate) use bridge::{
-    MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, Selection, TransferEnd, WaylandReader,
-};
+pub(crate) use bridge::{MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, WaylandReader};
 pub use bridge::{
-    MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES, MAX_X11_TRANSFERS, X11_TRANSFER_TIMEOUT,
+    MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES, MAX_X11_TRANSFERS, Selection, TransferEnd,
+    X11_TRANSFER_TIMEOUT,
 };
 use display::Display;
 pub use display::{MAX_DISPLAYS, remove_displays_after_panic};
-pub(crate) use drag_session::HeldPress;
+pub use drag_session::HeldPress;
 pub(crate) use drags::{DragPick, X11DragSource};
 pub use manager::MAX_PROPERTIES_PER_CLIENT;
 use manager::{Commands, ManagerEvent, OverBound, Stop};
