@@ -45,8 +45,8 @@ pub mod wire;
 
 pub use types::{ClientId, NewObject, ObjectHandle, ObjectId, ProtocolError, Serial};
 pub use wayland_rs::{
-    Display, Global, create_cursor_shape_global, create_layer_shell_global, create_seat_global,
-    create_virtual_keyboard_global, create_virtual_pointer_global,
+    ClientWriter, Display, Global, create_cursor_shape_global, create_layer_shell_global,
+    create_seat_global, create_virtual_keyboard_global, create_virtual_pointer_global,
 };
 
 /// What each protocol's `delegate_…!` expands to; not part of the public interface, and no file of

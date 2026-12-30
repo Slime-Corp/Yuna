@@ -1013,7 +1013,15 @@ fn a_wayland_program_frozen_under_an_x11_drag_keeps_its_connection() {
     );
 
     let before = drag.wl.state.drags.len();
-    drag.settle(QUIET);
+    // The X11 source goes through all of it too: Yuna waits for one no longer than 5 s at the drop.
+    let mut seen = None;
+    drag.until("the X11 source catches up", |drag| {
+        drag.settle(QUIET);
+        let now = Some((positions_sent(&source), drag.wl.state.drags.len()));
+        let is_still = !source.awaits_status() && seen == now;
+        seen = now;
+        is_still.then_some(())
+    });
     let told = drag.drags_since(before);
     let motions = told.iter().filter(|it| **it == DragEvent::Motion).count();
     assert!(motions < 60_000, "{motions} motions");

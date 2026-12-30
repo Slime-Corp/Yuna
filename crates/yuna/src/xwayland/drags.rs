@@ -34,7 +34,7 @@ use smithay::wayland::compositor::give_role;
 use wayland_server::protocol::wl_data_device_manager::DndAction;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_seat::{DragId, Event};
-use yuna_types::{ClientId, SeatId};
+use yuna_types::{ClientId, SeatId, SurfaceId};
 
 use super::bridge::{MAX_X11_TRANSFERS, WaylandReader};
 use super::drag_session::{DragAction, DragKey, Effect, HeldPress, Pick, Pressed, SeatDrags};
@@ -277,8 +277,7 @@ impl Drags {
             action: proposed_action(actions),
             started_on: None,
             pending: None,
-            over: None,
-            offer: None,
+            entered: Vec::new(),
             is_taken: false,
         };
         self.from_wayland.insert(self.next_wayland, glue);
@@ -345,12 +344,56 @@ struct FromWayland {
     started_on: Option<u64>,
     /// The latest point to tell.
     pending: Option<Pending>,
-    /// The Wayland surface that it entered, and the offer that its client was given: none for a
-    /// client that is not told of the drag.
-    over: Option<WlSurface>,
-    offer: Option<DragOffer>,
+    /// What it entered and was not told to leave yet: the surface that it is over, and those whose
+    /// programs read nothing since it left them, one for each program at most.
+    entered: Vec<Entered>,
     /// Whether it was dropped on a target that takes it.
     is_taken: bool,
+}
+
+/// A Wayland surface that a Wayland client's drag entered.
+#[derive(Debug)]
+struct Entered {
+    client: ClientId,
+    surface: SurfaceId,
+    target: WlSurface,
+    /// What its client was given: none for one that is not told of the drag.
+    offer: Option<DragOffer>,
+}
+
+impl Entered {
+    /// The drag leaves it: its offer is withdrawn, unless the drag was dropped there and taken.
+    fn leave(self) {
+        if let Some(offer) = self.offer {
+            offer.tell_leave(&self.target);
+            offer.withdraw();
+        }
+    }
+}
+
+impl FromWayland {
+    /// What it entered of `client`.
+    fn entered_of(&mut self, client: ClientId) -> Option<&mut Entered> {
+        self.entered.iter_mut().find(|it| it.client == client)
+    }
+
+    /// The offer of the surface that it is over.
+    fn offer_under_it(&self) -> Option<&DragOffer> {
+        let mut offers = self.entered.iter().filter_map(|it| it.offer.as_ref());
+        offers.find(|offer| offer.is_under_drag())
+    }
+
+    /// Whether the drag is over each surface that it entered: `over`, a program's, or none of them.
+    fn set_over(&self, over: Option<(ClientId, SurfaceId)>) {
+        let told = |it: &Entered| over == Some((it.client, it.surface));
+        // The one left first: the source is told last of the one that the drag is over.
+        for is_over in [false, true] {
+            let those = self.entered.iter().filter(|it| told(it) == is_over);
+            for offer in those.filter_map(|it| it.offer.as_ref()) {
+                offer.set_over(is_over);
+            }
+        }
+    }
 }
 
 impl State {
@@ -442,6 +485,7 @@ impl State {
         location: Point<f64, Logical>,
         pick: DragPick,
     ) {
+        self.wayland_drag_is_over(seat);
         let drags = &mut self.x11.drags;
         let is_news = |(at, over): &(_, DragPick)| *at != location || *over != pick;
         if !drags.sessions.follows_motion() || !drags.last.as_ref().is_none_or(is_news) {
@@ -450,6 +494,19 @@ impl State {
         let effects = drags.sessions.moved(pick.pick.clone());
         drags.last = Some((location, pick));
         self.apply_drag_effects(seat, effects);
+    }
+
+    /// The Wayland drag that has the pointer, if any, is over what `seat`'s rules say: what the
+    /// programs that it left without their knowing answer no longer reaches its source.
+    fn wayland_drag_is_over(&self, seat: SeatId) {
+        let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
+        let Some((glue, rules)) = self.x11.drags.running().zip(rules) else {
+            return;
+        };
+        if rules.seat().drag().is_some() {
+            let over = rules.seat().drag_over();
+            glue.set_over(over.map(|on| (on.client, on.surface)));
+        }
     }
 
     /// `seat`'s pointer moves to `location`: an X11 program's drag is told what it is over. The
@@ -509,10 +566,10 @@ impl State {
         match event {
             Event::DragEnter {
                 drag,
+                client,
                 surface,
                 serial,
                 at,
-                ..
             } => {
                 let target = self.surface_named(seat, *surface);
                 let glue = self.x11.drags.from_wayland.get(&drag.0);
@@ -522,40 +579,58 @@ impl State {
                 };
                 let offer = self.drag_enters(seat, &source, &target, (at.x, at.y), *serial);
                 if let Some(glue) = self.x11.drags.from_wayland.get_mut(&drag.0) {
-                    glue.offer = offer;
-                    glue.over = Some(target);
+                    glue.entered.push(Entered {
+                        client: *client,
+                        surface: *surface,
+                        target,
+                        offer,
+                    });
                 }
             }
-            Event::DragMotion { drag, time, at, .. } => {
-                let Some(glue) = self.x11.drags.from_wayland.get_mut(&drag.0) else {
-                    return;
-                };
-                let (Some(target), mut offer) = (glue.over.clone(), glue.offer.take()) else {
+            Event::DragMotion {
+                drag,
+                client,
+                time,
+                at,
+            } => {
+                let glue = self.x11.drags.from_wayland.get_mut(&drag.0);
+                let Some(entered) = glue.and_then(|glue| glue.entered_of(*client)) else {
                     return;
                 };
                 let millis = time.as_millis() as u32;
-                self.drag_moves(offer.as_mut(), &target, (at.x, at.y), millis);
-                if let Some(glue) = self.x11.drags.from_wayland.get_mut(&drag.0) {
-                    glue.offer = offer;
+                if let Some(offer) = &mut entered.offer {
+                    offer.tell_motion(&entered.target, (at.x, at.y), millis);
                 }
             }
-            Event::DragDrop { drag, .. } => {
-                let Some(glue) = self.x11.drags.from_wayland.get(&drag.0) else {
+            Event::DragDrop { drag, client, .. } => {
+                let Some(glue) = self.x11.drags.from_wayland.get_mut(&drag.0) else {
                     return;
                 };
-                let Some(target) = &glue.over else {
+                let entered = glue.entered_of(*client);
+                let Some((target, offer)) =
+                    entered.and_then(|it| Some((&it.target, it.offer.as_ref()?)))
+                else {
                     return;
                 };
-                self.drag_drops(glue.offer.as_ref(), target);
-                if let Some(offer) = glue.offer.as_ref().filter(|offer| offer.is_accepted()) {
+                offer.tell_drop(target);
+                if offer.is_accepted() {
                     offer.mark_dropped();
                     glue.source.dropped();
-                    if let Some(glue) = self.x11.drags.from_wayland.get_mut(&drag.0) {
-                        glue.is_taken = true;
-                    }
+                    glue.is_taken = true;
                 }
             }
-            Event::DragLeave { drag, .. } => self.wayland_drag_leaves(drag.0),
+            Event::DragLeave {
+                drag,
+                client,
+                surface,
+            } => {
+                let glue = self.x11.drags.from_wayland.get_mut(&drag.0);
+                let is_that = |it: &mut Entered| it.client == *client && it.surface == *surface;
+                let left = glue.and_then(|glue| glue.entered.extract_if(.., is_that).next());
+                if let Some(left) = left {
+                    left.leave();
+                }
+            }
             Event::DragEnded { drag, released } => {
                 let drags = &mut self.x11.drags;
                 drags.running.take_if(|running| *running == drag.0);
@@ -569,22 +644,6 @@ impl State {
                 self.apply_drag_effects(seat, effects);
             }
             _ => {}
-        }
-    }
-
-    /// Wayland drag `drag` leaves the surface that it entered, if any: its offer is withdrawn, unless
-    /// it was dropped there and taken.
-    fn wayland_drag_leaves(&mut self, drag: u64) {
-        let Some(glue) = self.x11.drags.from_wayland.get_mut(&drag) else {
-            return;
-        };
-        let (Some(target), offer) = (glue.over.take(), glue.offer.take()) else {
-            return;
-        };
-        let is_taken = glue.is_taken;
-        self.drag_leaves(offer.as_ref(), &target);
-        if let Some(offer) = offer.filter(|_| !is_taken) {
-            offer.withdraw();
         }
     }
 
@@ -620,7 +679,7 @@ impl State {
         }
         let not_accepted = running
             .filter(|glue| glue.source.is_alive())
-            .and_then(|glue| glue.offer.as_ref())
+            .and_then(FromWayland::offer_under_it)
             .is_some_and(|offer| offer.offers_something() && !offer.is_accepted());
         Some(if not_accepted {
             HeldPress::Unsettled
@@ -1001,8 +1060,11 @@ impl State {
                 if running.take_if(|running| *running == drag).is_some() {
                     self.cancel_drag(seat);
                 }
-                self.wayland_drag_leaves(drag);
-                self.x11.drags.from_wayland.remove(&drag);
+                // Those that read nothing are told here that it left: this once for a drag.
+                let glue = self.x11.drags.from_wayland.remove(&drag);
+                for entered in glue.into_iter().flat_map(|glue| glue.entered) {
+                    entered.leave();
+                }
             }
         }
     }
@@ -1076,7 +1138,9 @@ impl State {
         let mut offer = self.take_drag_offer(key);
         let point = self.drag_point_in_target();
         let time = self.input_time();
-        self.drag_moves(offer.as_mut(), target, point, time.millis());
+        if let Some(offer) = &mut offer {
+            offer.tell_motion(target, point, time.millis());
+        }
         if let Some(glue) = self.x11.drags.from_x11.get_mut(&key) {
             glue.offer = offer;
         }
@@ -1089,9 +1153,8 @@ impl State {
 
     /// Leaves `target`, its offer withdrawn.
     fn leave_drag_target(&mut self, key: DragKey, target: &WlSurface) {
-        let offer = self.take_drag_offer(key);
-        self.drag_leaves(offer.as_ref(), target);
-        if let Some(offer) = offer {
+        if let Some(offer) = self.take_drag_offer(key) {
+            offer.tell_leave(target);
             offer.withdraw();
         }
         if let Some(glue) = self.x11.drags.from_x11.get_mut(&key) {
@@ -1107,12 +1170,11 @@ impl State {
             // Where it is dropped.
             self.tell_drag_motion(key, target);
         }
-        let offer = self.take_drag_offer(key);
-        self.drag_drops(offer.as_ref(), target);
-        if let Some(offer) = &offer {
+        if let Some(offer) = self.take_drag_offer(key) {
+            offer.tell_drop(target);
             offer.mark_dropped();
+            offer.tell_leave(target);
         }
-        self.drag_leaves(offer.as_ref(), target);
     }
 
     /// When the first drag released waits on Yuna's clock no more.

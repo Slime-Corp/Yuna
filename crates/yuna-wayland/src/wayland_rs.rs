@@ -18,6 +18,7 @@ use wayland_protocols_wlr::layer_shell::v1::server::{
     zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
 use wayland_server::backend::DisconnectReason;
+use wayland_server::protocol::wl_pointer::WlPointer;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
 use crate::layer_shell::{
@@ -25,15 +26,41 @@ use crate::layer_shell::{
 };
 use crate::{ClientId, NewObject, ObjectHandle, ObjectId, ProtocolError, Serial};
 
+/// Writes clients what they were sent, one by one: every client, at each round's end.
+pub struct ClientWriter(wayland_server::backend::Handle);
+
+impl ClientWriter {
+    /// For the clients of `display`.
+    pub fn new(display: &DisplayHandle) -> ClientWriter {
+        ClientWriter(display.backend_handle())
+    }
+
+    /// Writes `client` what it was sent. False when it does not read: some of it waits.
+    ///
+    /// True of a connection that failed too, which its next read tells.
+    pub fn write(&mut self, client: &wayland_server::backend::ClientId) -> bool {
+        let written = self.0.flush(Some(client.clone()));
+        !written.is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+    }
+}
+
 /// A Wayland display handle wrapped by `yuna-wayland`, used by the core to send protocol events
 /// and post protocol errors without naming `wayland-server` in protocol modules.
 #[derive(Clone)]
-pub struct Display(DisplayHandle);
+pub struct Display {
+    handle: DisplayHandle,
+    /// The pointer last written to: a motion's frame follows it there, and looking an object up costs
+    /// more than writing to it.
+    pointer: Option<WlPointer>,
+}
 
 impl Display {
     /// Wraps `wayland-server`'s [`DisplayHandle`].
     pub fn from_wayland(handle: DisplayHandle) -> Display {
-        Display(handle)
+        Display {
+            handle,
+            pointer: None,
+        }
     }
 
     /// Posts a protocol error on `error.object`, ending its client alone.
@@ -45,7 +72,7 @@ impl Display {
             // Protocol messages in Yuna are static ASCII strings with no interior NUL.
             CString::new("protocol error").expect("static message has no NUL")
         });
-        self.0
+        self.handle
             .backend_handle()
             .post_error(raw.clone(), error.code, message);
     }
@@ -54,17 +81,14 @@ impl Display {
     ///
     /// True of a connection that failed too, which its next read tells.
     pub fn flush_client(&self, client: &ClientId) -> bool {
-        let Some(raw) = client.raw() else {
-            return true;
-        };
-        let written = self.0.backend_handle().flush(Some(raw.clone()));
-        !written.is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+        let raw = client.raw();
+        raw.is_none_or(|raw| ClientWriter::new(&self.handle).write(raw))
     }
 
     /// Closes the connection of `client`.
     pub fn end_client(&self, client: &ClientId) {
         if let Some(raw) = client.raw() {
-            let backend = self.0.backend_handle();
+            let backend = self.handle.backend_handle();
             backend.kill_client(raw.clone(), DisconnectReason::ConnectionClosed);
         }
     }
@@ -74,7 +98,7 @@ impl Display {
         let Some(raw) = object.raw() else {
             return;
         };
-        let Ok(surface) = ZwlrLayerSurfaceV1::from_id(&self.0, raw.clone()) else {
+        let Ok(surface) = ZwlrLayerSurfaceV1::from_id(&self.handle, raw.clone()) else {
             return;
         };
         match event {

@@ -39,7 +39,7 @@ where
 impl Display {
     /// The object of `id`, while it lives.
     fn resource<R: Resource>(&self, id: &ObjectId) -> Option<R> {
-        R::from_id(&self.0, id.raw()?.clone()).ok()
+        R::from_id(&self.handle, id.raw()?.clone()).ok()
     }
 }
 
@@ -60,7 +60,9 @@ impl SeatOutbox for Display {
     }
 
     fn pointer_event(&mut self, object: &ObjectId, event: PointerEvent<'_>) {
-        let Some(pointer) = self.resource::<WlPointer>(object) else {
+        let last = self.pointer.take();
+        let last = last.filter(|pointer| object.raw() == Some(&pointer.id()));
+        let Some(pointer) = last.or_else(|| self.resource(object)) else {
             return;
         };
         match event {
@@ -109,6 +111,7 @@ impl SeatOutbox for Display {
                 pointer.axis_relative_direction(axis.into(), direction);
             }
         }
+        self.pointer = Some(pointer);
     }
 
     fn keyboard_event(&mut self, object: &ObjectId, event: KeyboardEvent<'_>) {

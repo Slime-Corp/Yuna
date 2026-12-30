@@ -108,8 +108,8 @@ pub(crate) struct Serving {
 pub(crate) struct SeatData {
     pub id: SeatId,
     /// What its pointer and its keyboard hold and are on; none while they are asked, for they ask
-    /// Yuna in turn ([`State::run_seat`]).
-    pub rules: Option<SeatRules>,
+    /// Yuna in turn ([`State::run_seat`]): in a box, since that takes them out at each input.
+    pub rules: Option<Box<SeatRules>>,
     /// What its clients have of it, and the cursor asked for, which Yuna does not draw yet.
     pub protocol: SeatProtocol,
     /// Its own keymap, to find which keys type a keysym. Its rules have it too: both change
@@ -168,7 +168,7 @@ impl SeatData {
         let file = KeymapFile::new(keymap.text()).map_err(|e| Error::Keyboard(e.to_string()))?;
         Ok(SeatData {
             id,
-            rules: Some(SeatRules::new(&keymap)),
+            rules: Some(Box::new(SeatRules::new(&keymap))),
             protocol: SeatProtocol::new(name, capabilities, file),
             keymap,
             pointer_moved: false,

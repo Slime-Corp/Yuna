@@ -7,6 +7,8 @@
 //! The compositor is `seats.rs`'s: an agent's seat, `agent-2`, with an output of 1920 × 1080 at
 //! scale 1.
 
+use std::time::{Duration, Instant};
+
 use yuna::{BUTTON_LEFT, Compositor, MAX_VIRTUAL_DEVICES_PER_CLIENT, OWNER_SEAT};
 use yuna_ipc::Event;
 use yuna_types::{SeatId, WindowId};
@@ -227,6 +229,7 @@ fn a_driver_that_leaves_while_its_keymap_is_read_releases_what_it_held() {
     compositor
         .dispatch(None)
         .expect("Yuna reads the driver leave");
+    let readers = keymap_readers();
     wait_for_keymaps(&mut compositor);
     on_a.roundtrip(&mut compositor);
     let events = on_a.take_events();
@@ -234,6 +237,25 @@ fn a_driver_that_leaves_while_its_keymap_is_read_releases_what_it_held() {
     assert!(events.iter().any(released), "{events:?}");
     let given = |event: &&InputEvent| matches!(event, InputEvent::Keymap);
     assert!(events.iter().filter(given).count() <= 1, "{events:?}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while keymap_readers().iter().any(|it| readers.contains(it)) {
+        assert!(Instant::now() < deadline, "its reader is reaped");
+        compositor
+            .dispatch(Some(Duration::from_millis(10)))
+            .expect("the compositor dispatches");
+    }
+}
+
+/// The processes that read a keymap for this thread's Yuna, those ended and not reaped too: another
+/// test's Yuna may end before it reaps its own.
+fn keymap_readers() -> Vec<String> {
+    let children = std::fs::read_to_string("/proc/thread-self/children").expect("its children");
+    let is_reader = |pid: &&str| {
+        let name = std::fs::read_to_string(format!("/proc/{pid}/comm"));
+        name.is_ok_and(|name| name.trim_end() == "yuna-keymap")
+    };
+    let children = children.split_whitespace();
+    children.filter(is_reader).map(str::to_owned).collect()
 }
 
 /// A client that makes and destroys devices without end while a keymap that it gave is read is

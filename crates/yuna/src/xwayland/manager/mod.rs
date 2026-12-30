@@ -24,7 +24,7 @@
 //!
 //! Then it serves. It follows each top-level window, a child of the root: it reads the
 //! properties Yuna needs when the window appears and each time one changes, bounded
-//! (`properties.rs`), and posts them with what the window does to Yuna's loop, through a calloop
+//! (`properties.rs`), and posts them with what the window does to Yuna's loop, through a
 //! channel, [`ManagerEvent`]: its creation, its asking to be mapped or configured, its mapping,
 //! unmapping and destruction, an override-redirect window's moves and place in X11's stacking,
 //! which the manager follows from the root's events, the serial that pairs it with its Wayland
