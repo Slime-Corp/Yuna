@@ -1,6 +1,7 @@
 //! The headless compositor as a library: what the `yuna` program runs, and what tests drive in
 //! their own process ([ADR-0025](../../../docs/adr/0025-applications-in-ci.md)).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -8,13 +9,10 @@ use std::num::NonZeroU32;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use calloop::generic::Generic;
-use calloop::ping::{Ping, make_ping};
-use calloop::timer::{TimeoutAction, Timer};
-use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::io::Errno;
 use rustix::process::{Pid, WaitStatus};
 use wayland_server::backend::ClientId;
@@ -24,6 +22,7 @@ use yuna_headless::{PlayedScreens, VirtualScreens};
 use yuna_input::KeyboardLayout;
 use yuna_ipc::{Caller, Command, Done, Event, Refusal};
 use yuna_layout::{Layout, OpenOptions, WorkspaceInfo};
+use yuna_loop::{After, EventLoop, LoopHandle, Ready, Rearm, SourceKey, waker};
 use yuna_motion::{Change, Drawn, Settings};
 use yuna_output::Backend;
 use yuna_process::{has_exited, lineage_under_yuna};
@@ -41,7 +40,7 @@ use crate::input::PointerDescription;
 use crate::output::{OutputMode, output_error};
 use crate::render::Device;
 use crate::render::vulkan::red_first;
-use crate::rest::{RestCounts, Source, Wake, insert_source};
+use crate::rest::{RestCounts, Source, Wake};
 use crate::scene::SceneFeed;
 use crate::seats::ServedSeat;
 use crate::security_context::{Sandbox, SandboxNumber};
@@ -63,6 +62,11 @@ pub const CLIENT_BUFFER_BYTES: usize = 1 << 20;
 /// How long a seat's socket rests after `accept` failed, out of descriptors most often, before it
 /// listens again.
 pub const SOCKET_PAUSE: Duration = Duration::from_millis(100);
+
+/// The most connections that one of its Wayland sockets takes in a round of the loop: the others wait
+/// for the next, so that a program that connects without end delays no other. A sandbox that ends has
+/// no next: as many as a seat may hold are then taken, as long as descriptors are left.
+const MOST_ACCEPTED_A_ROUND: usize = 16;
 
 /// How to start a compositor.
 #[derive(Debug, Clone, PartialEq)]
@@ -455,13 +459,13 @@ pub struct OutputDescription {
 /// a wake then does nothing.
 #[doc(hidden)]
 #[derive(Debug, Clone)]
-pub struct Waker(Ping);
+pub struct Waker(yuna_loop::Waker);
 
 impl Waker {
     /// Makes the compositor's next round, or the one waiting now, return at once: wakes given
     /// before that round runs count as one.
     pub fn wake(&self) {
-        self.0.ping();
+        self.0.wake();
     }
 }
 
@@ -472,6 +476,19 @@ impl Waker {
 #[derive(Debug, Clone)]
 pub struct ClientKey(ClientId);
 
+/// What the compositor's own sources noted during a round, for it to act on after it.
+#[derive(Debug, Default)]
+struct Noted {
+    /// The display's clients sent something, or left.
+    clients_readable: bool,
+    /// The sockets that paused on an `accept` error, and those whose pause ended
+    /// (`Compositor::pause_and_resume_sockets`).
+    paused_sockets: Vec<ListeningId>,
+    resumed_sockets: Vec<ListeningId>,
+    /// The program is asked to stop.
+    stop: bool,
+}
+
 /// A headless compositor: its event loop, its Wayland display and its state.
 ///
 /// Everything runs on the thread that created it: drive it with [`Compositor::dispatch`] and,
@@ -479,22 +496,20 @@ pub struct ClientKey(ClientId);
 pub struct Compositor {
     /// First, so that it drops first: its Xwaylands end while the display still serves them.
     xwayland: Option<Xwayland>,
-    event_loop: EventLoop<'static, State>,
+    event_loop: EventLoop<State>,
     display: Display<State>,
     state: State,
     socket_name: Option<OsString>,
-    /// The calloop timer armed at the clock's earliest deadline, in real mode, its time, and
-    /// what the rest auditor names its wake.
-    timer: Option<(RegistrationToken, Duration, Wake)>,
+    noted: Rc<RefCell<Noted>>,
     /// The source of each socket it listens on: the seat's, and its sandboxes'.
-    sockets: HashMap<ListeningId, RegistrationToken>,
+    sockets: HashMap<ListeningId, SourceKey>,
     /// What tells that each sandbox served ends.
-    sandbox_ends: HashMap<SandboxNumber, RegistrationToken>,
+    sandbox_ends: HashMap<SandboxNumber, SourceKey>,
     /// The parity script's injected cost, with the `parity-canary` feature alone (`canary.rs`).
     canary: ParityCanary,
-    /// What the [`Waker`]s it gave each task ping, by the task's name, once one was asked: kept,
-    /// so that their sources stay in the loop while no other handle lives.
-    wakers: Vec<(&'static str, Ping)>,
+    /// The [`Waker`] it gave each task, by the task's name, once one was asked: another call for the
+    /// task gives it again.
+    wakers: Vec<(&'static str, Waker)>,
     /// How many watch its events ([`Compositor::watch_events`]): its marks are kept while one
     /// does.
     event_watchers: u32,
@@ -519,8 +534,8 @@ impl Compositor {
         } else {
             None
         };
-        let event_loop: EventLoop<'static, State> =
-            EventLoop::try_new().map_err(|e| Error::EventLoop(e.to_string()))?;
+        let event_loop: EventLoop<State> =
+            EventLoop::new().map_err(|e| Error::EventLoop(e.to_string()))?;
         let mut display: Display<State> =
             Display::new().map_err(|e| Error::EventLoop(e.to_string()))?;
         // Before any client, so that every one gets it: those of the sockets, in process, and
@@ -541,21 +556,13 @@ impl Compositor {
             config.check_scene,
         ));
         let handle = event_loop.handle();
-        let (told, source) = make_ping().map_err(|e| Error::EventLoop(e.to_string()))?;
-        // The source ends, and wakes the loop to say so, once nothing can call it any more; a backend
-        // that never wakes the core lets go of its own at once.
-        let kept = told.clone();
-        insert_source(
-            &handle,
-            Wake::of(Source::Screen),
-            source,
-            move |(), &mut (), state| {
-                let _ = &kept;
-                state.hear_screens();
-            },
-        )
-        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
-        state.outputs.wake_by(Box::new(move || told.ping()));
+        let (told, source) = waker().map_err(|e| Error::EventLoop(e.to_string()))?;
+        handle
+            .on_wake(Wake::of(Source::Screen), source, |state| {
+                state.hear_screens()
+            })
+            .map_err(|e| Error::EventLoop(e.to_string()))?;
+        state.outputs.wake_by(Box::new(move || told.wake()));
         for mode in config.outputs {
             state.add_output(mode).map_err(output_error)?;
         }
@@ -566,47 +573,47 @@ impl Compositor {
             .poll_fd()
             .try_clone_to_owned()
             .map_err(|e| Error::EventLoop(e.to_string()))?;
-        insert_source(
-            &handle,
-            Wake::of(Source::Clients),
-            Generic::new(display_fd, Interest::READ, Mode::Level),
-            |_, _, state| {
-                state.clients_readable = true;
-                Ok(PostAction::Continue)
-            },
-        )
-        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+        let noted = Rc::new(RefCell::new(Noted::default()));
+        let readable = noted.clone();
+        handle
+            .watch(
+                Wake::of(Source::Clients),
+                display_fd,
+                Ready::ToRead,
+                move |_, _| {
+                    readable.borrow_mut().clients_readable = true;
+                    After::Continue
+                },
+            )
+            .map_err(|e| Error::EventLoop(e.to_string()))?;
         let fences = state
             .waits
             .readiness()
             .map_err(|e| Error::EventLoop(e.to_string()))?;
-        insert_source(
-            &handle,
-            Wake::of(Source::ClientFence),
-            Generic::new(fences, Interest::READ, Mode::Level),
-            |_, _, state| {
-                state.fences_done();
-                Ok(PostAction::Continue)
-            },
-        )
-        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
-        let (done, source) = make_ping().map_err(|e| Error::EventLoop(e.to_string()))?;
-        insert_source(
-            &handle,
-            Wake::of(Source::FrameDone),
-            source,
-            |(), &mut (), state| state.end_frames_done(),
-        )
-        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+        handle
+            .watch(
+                Wake::of(Source::ClientFence),
+                fences,
+                Ready::ToRead,
+                |_, state| {
+                    state.fences_done();
+                    After::Continue
+                },
+            )
+            .map_err(|e| Error::EventLoop(e.to_string()))?;
+        let (done, source) = waker().map_err(|e| Error::EventLoop(e.to_string()))?;
+        handle
+            .on_wake(Wake::of(Source::FrameDone), source, |state| {
+                state.end_frames_done()
+            })
+            .map_err(|e| Error::EventLoop(e.to_string()))?;
         state.watch_frames(done)?;
-        let (copied, source) = make_ping().map_err(|e| Error::EventLoop(e.to_string()))?;
-        insert_source(
-            &handle,
-            Wake::of(Source::CaptureCopied),
-            source,
-            |(), &mut (), state| state.take_capture_answers(),
-        )
-        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+        let (copied, source) = waker().map_err(|e| Error::EventLoop(e.to_string()))?;
+        handle
+            .on_wake(Wake::of(Source::CaptureCopied), source, |state| {
+                state.take_capture_answers()
+            })
+            .map_err(|e| Error::EventLoop(e.to_string()))?;
         state.finish_captures_apart(copied)?;
         let mut sockets = HashMap::new();
         let socket_name = match socket {
@@ -615,7 +622,7 @@ impl Compositor {
                     .socket_name()
                     .map(OsStr::to_os_string)
                     .ok_or_else(|| Error::Socket("the socket has no name".to_owned()))?;
-                let token = insert_seat_socket(&handle, seat, socket)?;
+                let token = insert_seat_socket(&handle, seat, socket, &noted)?;
                 sockets.insert(ListeningId::Seat, token);
                 tracing::info!(socket = ?name, seat = seat.0, "listening");
                 Some(name)
@@ -643,13 +650,13 @@ impl Compositor {
         if canary.wakes() {
             // Counted as a waiting call's timer: a canary's build is never shipped, and the rest
             // tool's list of sources stays the contract it is.
-            insert_source(
-                &handle,
-                Wake::of(Source::WaitingCall),
-                Timer::from_duration(Duration::from_secs(1)),
-                |_, _, _| TimeoutAction::ToDuration(Duration::from_secs(1)),
-            )
-            .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+            handle
+                .timer(
+                    Wake::of(Source::WaitingCall),
+                    Duration::from_secs(1),
+                    |_| Rearm::After(Duration::from_secs(1)),
+                )
+                .map_err(|e| Error::EventLoop(e.to_string()))?;
         }
         if let Some(spin) = canary.drawing_spin() {
             // The hook runs before Yuna reads the time a drawing ended at: the frame's time
@@ -662,7 +669,7 @@ impl Compositor {
             display,
             state,
             socket_name,
-            timer: None,
+            noted,
             sockets,
             sandbox_ends: HashMap::new(),
             canary,
@@ -723,7 +730,7 @@ impl Compositor {
     /// Serves the agent's seat on `socket`, made at `path`, and gives it an X display beside.
     fn serve_seat_socket(&mut self, socket: ListeningSocket, path: &Path) -> Result<(), Error> {
         let seat = self.state.seat_id();
-        let token = insert_seat_socket(&self.event_loop.handle(), seat, socket)?;
+        let token = insert_seat_socket(&self.event_loop.handle(), seat, socket, &self.noted)?;
         self.sockets.insert(ListeningId::Seat, token);
         if let Some(xwayland) = &mut self.xwayland {
             let folder = crate::xwayland::folder_beside(path);
@@ -1020,7 +1027,6 @@ impl Compositor {
     /// wait ([`MANAGER_SLICE`](crate::MANAGER_SLICE)). With the manual clock, time does not
     /// move: only the deadlines armed at its current time run, such as an idle output's refresh.
     pub fn dispatch(&mut self, timeout: Option<Duration>) -> Result<(), Error> {
-        self.arm_timer()?;
         // X11 events waiting from the last round are handled now, not after a sleep.
         let timeout = if Xwayland::has_backlog(&self.state) {
             Some(Duration::ZERO)
@@ -1029,18 +1035,16 @@ impl Compositor {
         };
         self.state.rest.begin_round();
         let frames_before = self.state.counters.frames_drawn;
+        let deadline = self.next_real_deadline();
         self.event_loop
-            .dispatch(timeout, &mut self.state)
+            .round(&mut self.state, timeout, deadline)
             .map_err(|e| Error::EventLoop(e.to_string()))?;
-        if std::mem::take(&mut self.state.timer_fired) {
-            // A timer that fired has removed itself.
-            self.timer = None;
-        }
         self.pause_and_resume_sockets()?;
         if let Some(xwayland) = &mut self.xwayland {
             xwayland.handle_notes(&mut self.state, &self.event_loop.handle());
         }
-        if std::mem::take(&mut self.state.clients_readable) {
+        let clients_readable = std::mem::take(&mut self.noted.borrow_mut().clients_readable);
+        if clients_readable {
             // Before the display reads them, while what they sent waits.
             self.state.rest.clients_readable();
             self.display
@@ -1060,7 +1064,7 @@ impl Compositor {
         self.state.recover_from_a_loss();
         self.state.check_the_gpu_came_back()?;
         self.state.arrange_without_outputs();
-        if std::mem::take(&mut self.state.woke) {
+        if self.state.rest.round_sources() > 0 {
             self.state.counters.wakeups += 1;
         }
         self.arm_rest_second();
@@ -1077,13 +1081,12 @@ impl Compositor {
     /// call's: what the `frame-wake` canary asks (`canary.rs`).
     fn wake_for_the_canary(&self, wakes: u64) -> Result<(), Error> {
         for _ in 0..wakes {
-            insert_source(
-                &self.event_loop.handle(),
-                Wake::of(Source::WaitingCall),
-                Timer::from_duration(Duration::ZERO),
-                |_, _, _| TimeoutAction::Drop,
-            )
-            .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+            self.event_loop
+                .handle()
+                .timer(Wake::of(Source::WaitingCall), Duration::ZERO, |_| {
+                    Rearm::Never
+                })
+                .map_err(|e| Error::EventLoop(e.to_string()))?;
         }
         Ok(())
     }
@@ -1110,25 +1113,35 @@ impl Compositor {
         let Sandbox { number, sockets } = sandbox;
         let seat = self.state.seat_id();
         let handle = self.event_loop.handle();
+        let listener = Rc::new(sockets.listener);
+        let (last_listener, last_noted) = (listener.clone(), self.noted.clone());
         // Asked for nothing, `poll` still tells a hang-up; what may be written there is no news.
-        let end = insert_source(
-            &handle,
-            Wake::of_seat(Source::SeatSocket, seat),
-            Generic::new(sockets.close, Interest::EMPTY, Mode::Level),
-            move |_, _, state| {
-                state.sandboxes.ended.push(number);
-                Ok(PostAction::Disable)
-            },
-        )
-        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+        let end = handle
+            .watch(
+                Wake::of_seat(Source::SeatSocket, seat),
+                sockets.close,
+                Ready::HungUp,
+                move |_, state| {
+                    // Those already connected have no other round. More than the seat may hold would be refused.
+                    let most = crate::MAX_CLIENTS_PER_SEAT;
+                    accept_sandboxed(&last_listener, seat, number, state, &last_noted, most);
+                    state.sandboxes.ended.push(number);
+                    After::Disable
+                },
+            )
+            .map_err(|e| Error::EventLoop(e.to_string()))?;
         self.sandbox_ends.insert(number, end);
-        let token = insert_source(
-            &handle,
-            Wake::of_seat(Source::SeatSocket, seat),
-            Generic::new(sockets.listener, Interest::READ, Mode::Level),
-            move |_, listener, state| Ok(accept_sandboxed(listener, seat, number, state)),
-        )
-        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+        let noted = self.noted.clone();
+        let token = handle
+            .watch(
+                Wake::of_seat(Source::SeatSocket, seat),
+                listener,
+                Ready::ToRead,
+                move |listener, state| {
+                    accept_sandboxed(listener, seat, number, state, &noted, MOST_ACCEPTED_A_ROUND)
+                },
+            )
+            .map_err(|e| Error::EventLoop(e.to_string()))?;
         self.sockets.insert(ListeningId::Sandbox(number), token);
         Ok(())
     }
@@ -1152,20 +1165,26 @@ impl Compositor {
     fn pause_and_resume_sockets(&mut self) -> Result<(), Error> {
         let handle = self.event_loop.handle();
         let seat = self.state.seat_id();
-        for socket in std::mem::take(&mut self.state.paused_sockets) {
-            insert_source(
-                &handle,
-                Wake::of_seat(Source::SocketPause, seat),
-                Timer::from_duration(SOCKET_PAUSE),
-                move |_, _, state| {
-                    state.resumed_sockets.push(socket);
-                    TimeoutAction::Drop
-                },
-            )
-            .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+        let (paused, resumed) = {
+            let mut noted = self.noted.borrow_mut();
+            let paused = std::mem::take(&mut noted.paused_sockets);
+            (paused, std::mem::take(&mut noted.resumed_sockets))
+        };
+        for socket in paused {
+            let noted = self.noted.clone();
+            handle
+                .timer(
+                    Wake::of_seat(Source::SocketPause, seat),
+                    SOCKET_PAUSE,
+                    move |_| {
+                        noted.borrow_mut().resumed_sockets.push(socket);
+                        Rearm::Never
+                    },
+                )
+                .map_err(|e| Error::EventLoop(e.to_string()))?;
         }
-        for socket in std::mem::take(&mut self.state.resumed_sockets) {
-            if let Some(token) = self.sockets.get(&socket) {
+        for socket in resumed {
+            if let Some(&token) = self.sockets.get(&socket) {
                 handle
                     .enable(token)
                     .map_err(|e| Error::EventLoop(e.to_string()))?;
@@ -1186,17 +1205,20 @@ impl Compositor {
         stop: OwnedFd,
         mut between_rounds: impl FnMut(&mut Compositor),
     ) -> Result<(), Error> {
-        insert_source(
-            &self.event_loop.handle(),
-            Wake::of(Source::StopSignal),
-            Generic::new(stop, Interest::READ, Mode::Level),
-            |_, _, state| {
-                state.stop_requested = true;
-                Ok(PostAction::Remove)
-            },
-        )
-        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
-        while !self.state.stop_requested {
+        let noted = self.noted.clone();
+        self.event_loop
+            .handle()
+            .watch(
+                Wake::of(Source::StopSignal),
+                stop,
+                Ready::ToRead,
+                move |_, _| {
+                    noted.borrow_mut().stop = true;
+                    After::Remove
+                },
+            )
+            .map_err(|e| Error::EventLoop(e.to_string()))?;
+        while !self.noted.borrow().stop {
             let wakeups = self.state.counters.wakeups;
             self.dispatch(None)?;
             between_rounds(self);
@@ -1285,7 +1307,7 @@ impl Compositor {
     }
 
     /// The event loop's handle, for the MCP server's sources.
-    pub(crate) fn loop_handle(&self) -> LoopHandle<'static, State> {
+    pub(crate) fn loop_handle(&self) -> LoopHandle<State> {
         self.event_loop.handle()
     }
 
@@ -1395,17 +1417,15 @@ impl Compositor {
         if !self.state.rest.take_second_needing_timer() {
             return;
         }
-        let armed = insert_source(
-            &self.event_loop.handle(),
-            Wake::of_the_auditor(),
-            Timer::from_duration(crate::rest::SECOND),
-            |_, _, state| {
-                state.rest.end_second();
-                TimeoutAction::Drop
-            },
-        );
+        let armed =
+            self.event_loop
+                .handle()
+                .timer(Wake::of_the_auditor(), crate::rest::SECOND, |state| {
+                    state.rest.end_second();
+                    Rearm::Never
+                });
         if let Err(error) = armed {
-            tracing::warn!(error = %error.error, "the rest audit's second cannot be timed");
+            tracing::warn!(%error, "the rest audit's second cannot be timed");
             self.state.rest.end_second();
         }
     }
@@ -1668,19 +1688,17 @@ impl Compositor {
     /// it at rest. Fails only if the source cannot be made, out of descriptors.
     #[doc(hidden)]
     pub fn waker(&mut self, task: &'static str) -> Result<Waker, Error> {
-        if let Some((_, ping)) = self.wakers.iter().find(|(held_by, _)| *held_by == task) {
-            return Ok(Waker(ping.clone()));
+        if let Some((_, waker)) = self.wakers.iter().find(|(held_by, _)| *held_by == task) {
+            return Ok(waker.clone());
         }
-        let (ping, source) = make_ping().map_err(|e| Error::EventLoop(e.to_string()))?;
-        insert_source(
-            &self.event_loop.handle(),
-            Wake::of_task(Source::Waker, task),
-            source,
-            |(), &mut (), _| {},
-        )
-        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
-        self.wakers.push((task, ping.clone()));
-        Ok(Waker(ping))
+        let (wakes_loop, source) = waker().map_err(|e| Error::EventLoop(e.to_string()))?;
+        self.event_loop
+            .handle()
+            .on_wake(Wake::of_task(Source::Waker, task), source, |_| {})
+            .map_err(|e| Error::EventLoop(e.to_string()))?;
+        let waker = Waker(wakes_loop);
+        self.wakers.push((task, waker.clone()));
+        Ok(waker)
     }
 
     /// A test seam (ADR-0149): [`Compositor::connect_client`], with a key that names the
@@ -1981,40 +1999,14 @@ impl Compositor {
         self.state.cancel_capture(ticket);
     }
 
-    /// Arms the calloop timer at the clock's earliest deadline, in real mode; with the manual
-    /// clock, deadlines run only when a test advances it.
-    fn arm_timer(&mut self) -> Result<(), Error> {
+    /// The clock's earliest deadline, which ends the loop's wait, and what the rest auditor names it;
+    /// none with the manual clock, whose deadlines run when a test advances it.
+    fn next_real_deadline(&self) -> Option<(Duration, Wake)> {
         if self.state.clock.mode() != ClockMode::Real {
-            return Ok(());
+            return None;
         }
-        let next = self
-            .state
-            .clock
-            .next_due()
-            .map(|(at, deadline)| (at, self.state.wake_for(deadline)));
-        if next == self.timer.map(|(_, at, wake)| (at, wake)) {
-            return Ok(());
-        }
-        let handle = self.event_loop.handle();
-        if let Some((token, _, _)) = self.timer.take() {
-            handle.remove(token);
-        }
-        if let Some((at, wake)) = next {
-            // calloop's timers take an `Instant`, which reads the same CLOCK_MONOTONIC.
-            let deadline = Instant::now() + at.saturating_sub(self.state.clock.now());
-            let token = insert_source(
-                &handle,
-                wake,
-                Timer::from_deadline(deadline),
-                |_, _, state| {
-                    state.timer_fired = true;
-                    TimeoutAction::Drop
-                },
-            )
-            .map_err(|e| Error::EventLoop(e.error.to_string()))?;
-            self.timer = Some((token, at, wake));
-        }
-        Ok(())
+        let (at, deadline) = self.state.clock.next_due()?;
+        Some((at, self.state.wake_for(deadline)))
     }
 
     /// Ends a round: frees the clients the display ended, goes on with Yuna's writes of agents'
@@ -2109,44 +2101,51 @@ pub(crate) fn screens() -> Box<dyn Backend> {
 /// descriptors most often, pauses the socket for [`SOCKET_PAUSE`] rather than stop Yuna, the
 /// owner's socket as an agent's: one client holding many descriptors must not end the others
 /// ([ADR-0080](../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)). The
-/// connection waits meanwhile in the socket's queue.
+/// connection waits meanwhile in the socket's queue, as does one past [`MOST_ACCEPTED_A_ROUND`].
 fn insert_seat_socket(
-    handle: &LoopHandle<'static, State>,
+    handle: &LoopHandle<State>,
     seat: SeatId,
     socket: ListeningSocket,
-) -> Result<RegistrationToken, Error> {
-    insert_source(
-        handle,
-        Wake::of_seat(Source::SeatSocket, seat),
-        Generic::new(socket, Interest::READ, Mode::Level),
-        move |_, socket, state| {
-            loop {
-                match socket.accept() {
-                    Ok(Some(stream)) => state.accept_connection(stream, Access::Full),
-                    Ok(None) => return Ok(PostAction::Continue),
-                    // Rests a moment rather than spin on a connection it cannot take.
-                    Err(error) => {
-                        tracing::warn!(%error, seat = seat.0, "a seat's socket pauses");
-                        state.paused_sockets.push(ListeningId::Seat);
-                        return Ok(PostAction::Disable);
+    noted: &Rc<RefCell<Noted>>,
+) -> Result<SourceKey, Error> {
+    let noted = noted.clone();
+    handle
+        .watch(
+            Wake::of_seat(Source::SeatSocket, seat),
+            socket,
+            Ready::ToRead,
+            move |socket, state| {
+                for _ in 0..MOST_ACCEPTED_A_ROUND {
+                    match socket.accept() {
+                        Ok(Some(stream)) => state.accept_connection(stream, Access::Full),
+                        Ok(None) => return After::Continue,
+                        // Rests a moment rather than spin on a connection it cannot take.
+                        Err(error) => {
+                            tracing::warn!(%error, seat = seat.0, "a seat's socket pauses");
+                            noted.borrow_mut().paused_sockets.push(ListeningId::Seat);
+                            return After::Disable;
+                        }
                     }
                 }
-            }
-        },
-    )
-    .map_err(|e| Error::EventLoop(e.error.to_string()))
+                After::Continue
+            },
+        )
+        .map_err(|e| Error::EventLoop(e.to_string()))
 }
 
 /// Accepts the clients waiting on `listener`, sandbox `number`'s of `seat`, as its sandboxed
-/// clients. Out of descriptors, it pauses as a seat's socket does; a socket that fails otherwise,
+/// clients, `most` of them at most. Out of descriptors, it pauses as a seat's socket does; a socket that fails otherwise,
 /// shut down by its engine, will never accept again, and the sandbox ends.
 fn accept_sandboxed(
     listener: &UnixListener,
     seat: SeatId,
     number: SandboxNumber,
     state: &mut State,
-) -> PostAction {
-    loop {
+    noted: &RefCell<Noted>,
+    most: usize,
+) -> After {
+    let mut shut_down = false;
+    for _ in 0..most {
         // Each time: the engine shares the socket, and may have made it block.
         let accepted = listener
             .set_nonblocking(true)
@@ -2159,20 +2158,40 @@ fn accept_sandboxed(
             Err(error) => error,
         };
         match error.raw_os_error().map(Errno::from_raw_os_error) {
-            Some(Errno::AGAIN) => return PostAction::Continue,
+            Some(Errno::AGAIN) if !shut_down => {
+                if !is_shut_down(listener) {
+                    return After::Continue;
+                }
+                // Once more: a program may have connected just before the shutdown, and none can after it.
+                shut_down = true;
+            }
             Some(Errno::INTR | Errno::CONNABORTED) => {}
             Some(Errno::MFILE | Errno::NFILE | Errno::NOBUFS | Errno::NOMEM) => {
                 tracing::warn!(%error, seat = seat.0, "a sandbox's socket pauses");
-                state.paused_sockets.push(ListeningId::Sandbox(number));
-                return PostAction::Disable;
+                noted
+                    .borrow_mut()
+                    .paused_sockets
+                    .push(ListeningId::Sandbox(number));
+                return After::Disable;
             }
             _ => {
                 tracing::debug!(%error, seat = seat.0, "a sandbox ends: its socket failed");
                 state.sandboxes.ended.push(number);
-                return PostAction::Disable;
+                return After::Disable;
             }
         }
     }
+    After::Continue
+}
+
+/// Whether `listener`, which gave no connection, was shut down and never will. Linux then answers its `accept` as if
+/// none had come yet, and shows it ready for ever: Yuna would turn without a pause.
+fn is_shut_down(listener: &UnixListener) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut asked = [PollFd::new(listener, PollFlags::RDHUP)];
+    // One that cannot be asked is looked at again in the next round, where it is ready still.
+    poll(&mut asked, Some(&Timespec::default())).is_ok()
+        && asked[0].revents().contains(PollFlags::RDHUP)
 }
 
 /// Why a socket in `XDG_RUNTIME_DIR` could not be made, for its user.

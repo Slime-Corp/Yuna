@@ -17,9 +17,8 @@
 //! SIGCHLD comes only when a child ends, never when one is stopped or continued (`SA_NOCLDSTOP`),
 //! so that a program frozen or slowed wakes nothing.
 //!
-//! The handlers are set with the C library's `sigaction`, which the standard library links:
-//! calloop's own signal source needs the `nix` crate, a dependency the owner has not accepted.
-//! Its structure is declared here as glibc and musl lay it out on x86-64 and AArch64, and another
+//! The handlers are set with the C library's `sigaction`, which the standard library links: no
+//! crate is taken for it. Its structure is declared here as glibc and musl lay it out on x86-64 and AArch64, and another
 //! target refuses to build rather than pass a wrong layout.
 //!
 //! Its globals, listed in `crates/map.toml`, are the pipe and the mark of each signal, which the

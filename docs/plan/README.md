@@ -15,8 +15,8 @@ What agents lack comes first, unless a part about to be replaced would have to b
 2. [M2.12f, the seat's rest](m2.12-seats-and-input.md). Then `ext-session-lock-v1`, then touch driven by a test.
 3. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
 4. [M2.15, the other protocols](m2.15-the-other-protocols.md).
-5. M2.22, the outputs, done on 2026-12-30; [M2.24, the event loop](m2.24-the-event-loop.md), then
-   [M2.23, the core](m2.23-the-core.md), all before M2.16.
+5. M2.22, the outputs, and M2.24, the event loop, done on 2026-12-30; then
+   [M2.23, the core](m2.23-the-core.md), before M2.16.
 6. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
    [M2.19](m2.19-smithay-removed.md), which then removes Smithay alone.
 7. [M2.25, Wayland's wire](m2.25-waylands-wire.md), and 2a's gate review.
@@ -36,7 +36,7 @@ opens that code. The sizes are rough estimates in milestones, added to those pla
 |---|---|---|
 | M2.21 | modules name Yuna's own types alone, so that the wire changes under them | 0 to 1 |
 | M2.17 | X11's wire, in the place of x11rb | 2 to 3 |
-| M2.24 | the event loop, in the place of calloop | 1 to 2 |
+| M2.24, done | the event loop, in the place of calloop | 1 |
 | M2.25, after Smithay, which names the library too | Wayland's wire, in the place of wayland-rs | 4 to 6 |
 | M2.12e, done | the binding of libxkbcommon, in the place of the crate `xkbcommon` | under 1 |
 | When their file is next opened | the hash of ids, the pixel formats' codes | under 1 |

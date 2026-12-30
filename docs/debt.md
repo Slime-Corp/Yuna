@@ -173,6 +173,9 @@ read again.
   that ask the cursor alone. Read in the code, not measured. Paid with the cursor themes, at Stage 2b.
 - An X11 drag's icon is a menu, drawn in its output's image, and so in every capture; a Wayland drag's shows
   only in those that ask it. Touch has no drag: Yuna has no touch.
+- A sandbox that ends while Yuna is out of descriptors loses the programs that had connected and waited: its socket goes at once,
+  where a living one tries again. And many sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs
+  took about 25 ms. Kept: both are rare, and end nothing else.
 - A client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
   subsurfaces and a client's windows not yet mapped are unbounded: their protocols refuse only by
   ending the client. The owner kept them so on 2026-11-18, until Stage 2's core and its queue of
@@ -1398,17 +1401,3 @@ and Yuna drawing with it
 - A fill's shader keeps llvmpipe off a shortcut that reads the wrong colour (Mesa 26.3.2, and
   26.3.3's fixes do not name it; `shaders/entry.frag`). Not reported to Mesa. Removed when a fixed
   Mesa is the oldest Yuna runs on.
-
-## Dependencies
-
-- `polling`, under calloop, is held at 3.11.0 below the 3.12.0 that `cargo update` takes. In
-  3.12.0 its epoll backend no longer disarms its timerfd before a wait without a timeout, so a
-  timer a previous wait armed wakes the next wait once for nothing
-  ([smol-rs/polling#284](https://github.com/smol-rs/polling/issues/284)). The X11 tests of
-  `crates/yuna/tests/applications.rs` see it as one context switch at rest: three runs in three
-  with 3.12.0, none in three with 3.11.0, at the field watch of 2026-12-13. Fixed on its main branch
-  on 2026-12-28 ([#285](https://github.com/smol-rs/polling/pull/285)). Kept until a release has it, none
-  at the field watch of that day: after `cargo update`,
-  `cargo update -p polling --precise 3.11.0`; looked at again at each field watch
-  ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)), until
-  [M2.24](plan/m2.24-the-event-loop.md) takes its place.

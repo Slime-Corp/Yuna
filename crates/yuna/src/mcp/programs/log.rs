@@ -14,12 +14,10 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::rc::Rc;
 use std::time::Duration;
-
-use calloop::generic::Generic;
-use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
+use yuna_loop::{After, LoopHandle, Ready, SourceKey};
 
 use crate::mcp::tools::{char_cost, string_cost};
-use crate::rest::{Wake, insert_source};
+use crate::rest::Wake;
 use crate::state::State;
 
 /// How much of the start of a program's output its log keeps: 256 KiB, where a failure to start
@@ -365,7 +363,7 @@ pub(super) fn decode_newest_within(bytes: &[u8], budget: usize) -> (String, usiz
 /// The tokens of the output sources waiting for the end of a [`THROTTLE`]. A source holds this
 /// list, never the loop's handle: a source holding the handle would keep the loop, and Yuna's
 /// socket with it, alive for ever.
-pub(super) type Throttled = Rc<RefCell<Vec<Rc<Cell<Option<RegistrationToken>>>>>>;
+pub(super) type Throttled = Rc<RefCell<Vec<Rc<Cell<Option<SourceKey>>>>>>;
 
 /// Reads a program's output as it comes, into `log`, the source named `wake`; the source goes when
 /// the output ends. Once the program has written more than its log keeps, it is read at most
@@ -373,7 +371,7 @@ pub(super) type Throttled = Rc<RefCell<Vec<Rc<Cell<Option<RegistrationToken>>>>>
 /// server lets read again at the end of the throttle. A program that writes faster waits on its
 /// pipe, rather than keep Yuna reading for what it drops.
 pub(super) fn watch_output(
-    handle: &LoopHandle<'static, State>,
+    handle: &LoopHandle<State>,
     wake: Wake,
     output: OwnedFd,
     log: Rc<RefCell<ProgramLog>>,
@@ -381,38 +379,34 @@ pub(super) fn watch_output(
 ) -> io::Result<()> {
     rustix::io::ioctl_fionbio(&output, true)?;
     let mut buffer = vec![0; READ_SIZE];
-    let source: Rc<Cell<Option<RegistrationToken>>> = Rc::default();
+    let source: Rc<Cell<Option<SourceKey>>> = Rc::default();
     let own_source = source.clone();
-    let token = insert_source(
-        handle,
-        wake,
-        Generic::new(output, Interest::READ, Mode::Level),
-        move |_, output, _| {
+    let token = handle
+        .watch(wake, output, Ready::ToRead, move |output, _| {
             log.borrow_mut().wakes += 1;
             match rustix::io::read(output.as_fd(), &mut buffer) {
                 Ok(0) => {
                     log.borrow_mut().ended = true;
-                    Ok(PostAction::Remove)
+                    After::Remove
                 }
                 Ok(read) => {
                     let mut log = log.borrow_mut();
                     log.append(&buffer[..read]);
                     if !log.is_full() {
-                        return Ok(PostAction::Continue);
+                        return After::Continue;
                     }
                     throttled.borrow_mut().push(own_source.clone());
-                    Ok(PostAction::Disable)
+                    After::Disable
                 }
-                Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => Ok(PostAction::Continue),
+                Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => After::Continue,
                 Err(error) => {
                     tracing::warn!(%error, "a program's output cannot be read");
                     log.borrow_mut().ended = true;
-                    Ok(PostAction::Remove)
+                    After::Remove
                 }
             }
-        },
-    )
-    .map_err(|e| io::Error::other(e.error.to_string()))?;
+        })
+        .map_err(|e| io::Error::other(e.to_string()))?;
     source.set(Some(token));
     Ok(())
 }

@@ -265,8 +265,7 @@ impl Yuna {
     }
 
     /// Stops Yuna with SIGTERM, as an agent does: it ends well, its IPC socket removed. Its log
-    /// holds no warning of the event loop's: each source of the socket was in the loop while
-    /// needed alone, and taken out once.
+    /// tells of no source of the socket that the event loop could not take.
     fn stop(mut self) {
         if let Err(why) = yuna_run::stop_on_sigterm_of(self.pid, &mut self.child, &self.log) {
             self.failed = true;
@@ -274,7 +273,7 @@ impl Yuna {
         }
         assert!(!self.socket.exists(), "the IPC socket was left behind");
         let log = fs::read_to_string(&self.log).unwrap_or_default();
-        if let Some(warning) = log.lines().find(|line| line.contains("calloop")) {
+        if let Some(warning) = log.lines().find(|line| line.contains("event loop")) {
             self.failed = true;
             panic!("the event loop warned: {warning}");
         }
@@ -305,8 +304,10 @@ fn msg_command(arguments: &[&str]) -> Command {
 fn printed(output: &Output) -> (Value, String) {
     let reply = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
         panic!(
-            "not JSON: {:?}",
-            String::from_utf8_lossy(&output.stdout).into_owned()
+            "not JSON, {}: {:?}, {:?}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         )
     });
     (reply, String::from_utf8_lossy(&output.stderr).into_owned())

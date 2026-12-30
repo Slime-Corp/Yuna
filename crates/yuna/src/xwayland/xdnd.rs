@@ -51,7 +51,6 @@
 
 use std::time::Duration;
 
-use calloop::channel::SyncSender;
 use x11rb::connection::Connection;
 use x11rb::protocol::xfixes::{self, SelectionEvent};
 use x11rb::protocol::xproto::{
@@ -59,6 +58,7 @@ use x11rb::protocol::xproto::{
     PropMode, SelectionNotifyEvent, SelectionRequestEvent, StackMode, Timestamp, Window,
 };
 use x11rb::wrapper::ConnectionExt as _;
+use yuna_loop::Sender;
 
 use super::bridge::{
     Bridge, Served, WaylandReader, X11_TRANSFER_TIMEOUT, offer_of_targets, refused_is_none,
@@ -391,7 +391,7 @@ enum Stage {
 /// Drag and drop on X11's side of a seat's manager.
 pub(super) struct Xdnd<'a> {
     connection: &'a ManagerConnection,
-    events: &'a SyncSender<ManagerEvent>,
+    events: &'a Sender<ManagerEvent>,
     /// The manager's time, which the drags' stages are stamped with.
     time: &'a ManagerTime,
     atoms: Atoms,
@@ -426,7 +426,7 @@ pub(super) struct Xdnd<'a> {
 impl<'a> Xdnd<'a> {
     pub(super) fn new(
         connection: &'a ManagerConnection,
-        events: &'a SyncSender<ManagerEvent>,
+        events: &'a Sender<ManagerEvent>,
         time: &'a ManagerTime,
         atoms: Atoms,
         own: Window,

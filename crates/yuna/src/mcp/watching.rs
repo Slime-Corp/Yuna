@@ -19,9 +19,9 @@
 
 use std::time::Duration;
 
-use calloop::RegistrationToken;
 use serde_json::{Value, json};
 use yuna_clock::ClockMode;
+use yuna_loop::SourceKey;
 use yuna_types::{PixelRect, SeatId, WindowId};
 
 use super::Server;
@@ -130,7 +130,7 @@ pub(super) struct ActionWait {
     number: u64,
     acted: Acted,
     watching: Watching,
-    pub(super) timer: RegistrationToken,
+    pub(super) timer: SourceKey,
 }
 
 impl ActionWait {
