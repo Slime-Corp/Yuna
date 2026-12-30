@@ -27,7 +27,10 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **M2.12e, the seat wired**: done on 2026-12-30. Yuna's own rules, `yuna-seat` ([the seat](rules/seat.md)) and `yuna-input`
   ([the keyboards](rules/keyboards.md)), hold the pointer, the keyboard, the menus, the drags and the virtual devices, in the place
   of Smithay's seat. A game frozen under a fast mouse keeps its connection, in a drag too; a client's keymap is read in a
-  process of its own. **Next**: [M2.12f](plan/m2.12-seats-and-input.md), the seat's rest.
+  process of its own.
+- **M2.12f, the seat's rest**: under way since 2026-12-30 ([its file](plan/m2.12-seats-and-input.md)). The debts left by
+  M2.12e are paid. **Next**: a drag's icon and the cursor in the captures that ask them, which waits for the owner on
+  one question.
 - **M2.22, the outputs**: done on 2026-12-30 ([rules](rules/outputs.md)). Every output's frames go to a screen behind one
   contract, held by `yuna-clock`, `yuna-output` and `yuna-headless`; the headless tests run on the virtual screens, and again
   on played ones that are busy, late, refuse or go away. The drawing and the captures leave `State` with

@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use yuna::{
-    AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Config, Error, MAX_OUTPUTS, OWNER_SEAT,
-    OutputMode, RETIRED_GLOBAL_LIFETIME,
+    CaptureSize, CaptureTarget, Compositor, Config, Error, MAX_OUTPUTS, OutputMode,
+    RETIRED_GLOBAL_LIFETIME,
 };
 use yuna_clock::ClockMode;
 use yuna_ipc::Command;
@@ -42,7 +42,7 @@ fn a_removed_output_gives_its_windows_to_another_and_discards_its_feedback() {
 
     let created_at = compositor.now();
     let second_output = compositor
-        .add_output(OWNER_SEAT, full_hd())
+        .add_output(full_hd())
         .expect("an output is added");
     assert_eq!(second_output, OutputId(2));
     // Once for the global, once for the events of the output bound.
@@ -154,11 +154,11 @@ fn outputs_past_the_cap_are_refused() {
     let small = OutputMode::new(64, 64, 60.0, 1.0).expect("a valid mode");
     for _ in 1..MAX_OUTPUTS {
         compositor
-            .add_output(OWNER_SEAT, small)
+            .add_output(small)
             .expect("an output under the cap");
     }
     assert!(matches!(
-        compositor.add_output(OWNER_SEAT, small),
+        compositor.add_output(small),
         Err(Error::Refused(_))
     ));
     assert_eq!(compositor.outputs().len(), MAX_OUTPUTS);
@@ -166,9 +166,7 @@ fn outputs_past_the_cap_are_refused() {
         .remove_output(OutputId(2))
         .expect("an output removed");
     assert_eq!(
-        compositor
-            .add_output(OWNER_SEAT, small)
-            .expect("room again"),
+        compositor.add_output(small).expect("room again"),
         OutputId(MAX_OUTPUTS as u64 + 1)
     );
 }
@@ -181,7 +179,7 @@ fn outputs_past_the_cap_are_refused() {
 fn a_removed_outputs_global_is_destroyed_after_its_lifetime_on_yunas_clock() {
     let mut compositor = manual_compositor();
     let second = compositor
-        .add_output(OWNER_SEAT, full_hd())
+        .add_output(full_hd())
         .expect("an output is added");
     let mut client = Client::connect(&mut compositor);
     compositor
@@ -264,11 +262,10 @@ fn places_on(compositor: &Compositor, output: OutputId) -> Vec<(f64, f64, f64, f
 #[test]
 fn an_output_made_smaller_places_its_windows_inside_it_and_is_captured_at_its_new_size() {
     let mut compositor = agents_compositor();
-    let seat = AGENT_SEAT;
     let output = compositor
-        .add_output(seat, full_hd())
+        .add_output(full_hd())
         .expect("an output is added");
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let first = open_at_asked_size(&mut compositor, &mut client, RED);
     let second = open_at_asked_size(&mut compositor, &mut client, BLUE);
     run_armed_deadlines(&mut compositor);
@@ -330,7 +327,6 @@ fn an_output_made_smaller_places_its_windows_inside_it_and_is_captured_at_its_ne
 
     let ticket = compositor
         .capture(
-            seat,
             CaptureTarget::Output {
                 output: Some(output),
                 region: None,
@@ -562,7 +558,7 @@ fn a_mode_the_layout_refuses_after_the_buffer_was_made_changes_nothing() {
     let added: Vec<OutputId> = (0..MAX_OUTPUTS - 1)
         .map(|_| {
             compositor
-                .add_output(OWNER_SEAT, wide)
+                .add_output(wide)
                 .expect("an output within the renderer's limit")
         })
         .collect();
@@ -573,7 +569,7 @@ fn a_mode_the_layout_refuses_after_the_buffer_was_made_changes_nothing() {
             .expect("the output is removed");
     }
     let farthest = compositor
-        .add_output(OWNER_SEAT, wide)
+        .add_output(wide)
         .expect("an output at the right edge");
     run_until_rest(&mut compositor);
     client.roundtrip(&mut compositor);

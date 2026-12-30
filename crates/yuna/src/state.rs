@@ -40,6 +40,7 @@ use wayland_server::protocol::wl_output::WlOutput;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_clock::ClockMode;
+use yuna_ipc::{Departure, ProtocolError};
 use yuna_layout::{Layout, OutputInsets};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_output::Backend;
@@ -68,7 +69,7 @@ use crate::{ClientArrival, ClientProcess, Error};
 /// The owner's seat's id, in every Yuna; an agent's is above it.
 pub const OWNER_SEAT: SeatId = SeatId(1);
 
-/// The agent's seat's id in a Yuna that no front numbers: `yuna --headless --agent-seat`'s, and
+/// The seat's id in a Yuna that no front numbers: `yuna --headless --agent-seat`'s, and
 /// the first seat's of `yuna mcp`.
 pub const AGENT_SEAT: SeatId = SeatId(2);
 
@@ -90,7 +91,7 @@ pub(crate) struct Departed {
     /// Its number in the rest auditor.
     pub number: u64,
     pub process: ClientProcess,
-    pub reason: DisconnectReason,
+    pub why: Departure,
 }
 
 /// Everything the compositor holds, beside its event loop and display.
@@ -318,7 +319,7 @@ impl State {
                 selections: Selections::new(dh),
                 text_fields: {
                     crate::text_input::manager_global(dh);
-                    crate::text_input::TextFields::default()
+                    None
                 },
                 virtual_input: crate::virtual_input::VirtualInput::default(),
                 stuck: crate::congestion::StuckClients::default(),
@@ -373,7 +374,7 @@ impl State {
             },
         };
         if served != ServedSeat::Owner {
-            state.act_as_input_method(seat);
+            state.act_as_input_method();
         }
         Ok(state)
     }
@@ -440,6 +441,8 @@ pub(crate) struct ClientState {
     pub rest_number: u64,
     /// Where the client records that the display ended it: the compositor's list.
     departed: DepartedClients,
+    /// Whether it has: the display says it again each time that a client already ended is.
+    has_departed: AtomicBool,
 }
 
 impl ClientState {
@@ -458,6 +461,7 @@ impl ClientState {
             process,
             rest_number: 0,
             departed,
+            has_departed: AtomicBool::new(false),
         }
     }
 }
@@ -470,6 +474,9 @@ impl ClientData for ClientState {
     /// display calls this under its own lock, so it only records the client, who it was and why,
     /// in the compositor's list: a call back into the display would wait for ever.
     fn disconnected(&self, client: ClientId, reason: DisconnectReason) {
+        if self.has_departed.swap(true, Ordering::Relaxed) {
+            return;
+        }
         tracing::debug!(?reason, xwayland = self.xwayland.is_some(), "a client left");
         let unfinished = self.unfinished_images.load(Ordering::Relaxed);
         if unfinished > 0 {
@@ -479,11 +486,20 @@ impl ClientData for ClientState {
                 "a client left whose images were shown while it still drew in them"
             );
         }
+        let why = match reason {
+            DisconnectReason::ProtocolError(error) => Departure::ProtocolError(ProtocolError::new(
+                error.object_interface,
+                error.object_id,
+                error.code,
+                error.message,
+            )),
+            DisconnectReason::ConnectionClosed => Departure::Closed,
+        };
         let departed = Departed {
             client,
             number: self.rest_number,
             process: self.process.clone(),
-            reason,
+            why,
         };
         self.departed
             .lock()
@@ -584,7 +600,7 @@ impl CompositorHandler for State {
         if get_role(surface) == Some(LAYER_SURFACE_ROLE) {
             self.layer_shell_surface_destroyed(surface);
         }
-        self.surface_leaves_seat(self.serving.served.id(), surface);
+        self.surface_leaves_seat(surface);
     }
 }
 
@@ -873,7 +889,7 @@ impl State {
                 display_handle: &self.display_handle,
                 outputs: &self.outputs,
                 layout: &self.layout,
-                seat: self.serving.served.id(),
+                seat: self.seat_id(),
             };
             f(&mut self.layer_shell, &view)
         };

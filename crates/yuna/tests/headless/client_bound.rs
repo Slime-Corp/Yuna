@@ -17,12 +17,13 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use yuna::{AGENT_SEAT, Compositor, Error, MAX_CLIENTS_PER_SEAT};
+use yuna::{AGENT_SEAT, Compositor, Config, Error, MAX_CLIENTS_PER_SEAT};
 use yuna_clock::ClockMode;
+use yuna_ipc::Event;
 use yuna_types::SeatId;
 
 use crate::x11_windows::{Folder, X11Seat, at_1, off};
-use crate::{agents_compositor, in_its_own_process};
+use crate::{agents_compositor, in_its_own_process, of_an_agents_seat};
 
 /// A compositor on the manual clock, without output or socket, and an agent's seat in it.
 fn compositor_with_a_seat() -> (Compositor, SeatId) {
@@ -37,11 +38,11 @@ fn round(compositor: &mut Compositor) {
 }
 
 /// `count` in-process clients of `seat`, which must all connect.
-fn fill(compositor: &mut Compositor, seat: SeatId, count: usize) -> Vec<UnixStream> {
+fn fill(compositor: &mut Compositor, count: usize) -> Vec<UnixStream> {
     (0..count)
         .map(|n| {
             compositor
-                .connect_client_to(seat)
+                .connect_client()
                 .unwrap_or_else(|error| panic!("client {n} of {count} connects: {error}"))
         })
         .collect()
@@ -105,9 +106,9 @@ fn a_seats_257th_client_in_process_is_refused_until_one_leaves() {
         return;
     }
     let (mut compositor, seat) = compositor_with_a_seat();
-    let mut clients = fill(&mut compositor, seat, MAX_CLIENTS_PER_SEAT);
+    let mut clients = fill(&mut compositor, MAX_CLIENTS_PER_SEAT);
     let refused = compositor
-        .connect_client_to(seat)
+        .connect_client()
         .expect_err("the 257th client is refused");
     let Error::Refused(reason) = &refused else {
         panic!("refused for another reason: {refused}");
@@ -118,22 +119,22 @@ fn a_seats_257th_client_in_process_is_refused_until_one_leaves() {
         "{reason}"
     );
     round(&mut compositor);
-    assert_eq!(compositor.client_pids(seat).len(), MAX_CLIENTS_PER_SEAT);
+    assert_eq!(compositor.client_pids().len(), MAX_CLIENTS_PER_SEAT);
 
     let gone = clients.pop().expect("a client");
     leave(gone);
     assert!(
-        compositor.connect_client_to(seat).is_err(),
+        compositor.connect_client().is_err(),
         "a place is free before the display read the client's end"
     );
     round(&mut compositor);
-    assert_eq!(compositor.client_pids(seat).len(), MAX_CLIENTS_PER_SEAT - 1);
+    assert_eq!(compositor.client_pids().len(), MAX_CLIENTS_PER_SEAT - 1);
     clients.push(
         compositor
-            .connect_client_to(seat)
+            .connect_client()
             .expect("the client that left freed its place"),
     );
-    assert!(compositor.connect_client_to(seat).is_err());
+    assert!(compositor.connect_client().is_err());
 }
 
 /// Past the bound, a connection through the seat's socket file is accepted and closed at once:
@@ -148,18 +149,18 @@ fn a_seats_socket_closes_its_257th_connection_and_serves_the_others() {
     ) {
         return;
     }
-    let (mut compositor, seat) = compositor_with_a_seat();
+    let (mut compositor, _) = compositor_with_a_seat();
     let folder = Folder::new("client-bound-socket");
     let path = folder.0.join("seat");
     compositor
-        .listen_for_seat(seat, path.clone())
+        .listen_for_seat(path.clone())
         .expect("the seat listens");
-    let twice = compositor.listen_for_seat(seat, folder.0.join("second"));
+    let twice = compositor.listen_for_seat(folder.0.join("second"));
     assert!(twice.is_err(), "a seat has one socket");
     let mut clients: Vec<UnixStream> = (0..MAX_CLIENTS_PER_SEAT)
         .map(|_| connect_through(&mut compositor, &path))
         .collect();
-    assert_eq!(compositor.client_pids(seat).len(), MAX_CLIENTS_PER_SEAT);
+    assert_eq!(compositor.client_pids().len(), MAX_CLIENTS_PER_SEAT);
     assert!(
         !closed_by_yuna(&mut clients[0]),
         "a client within the bound was closed"
@@ -175,7 +176,7 @@ fn a_seats_socket_closes_its_257th_connection_and_serves_the_others() {
         raw_sync(&mut compositor, &mut clients[0], 2),
         "the first client is answered"
     );
-    assert_eq!(compositor.client_pids(seat).len(), MAX_CLIENTS_PER_SEAT);
+    assert_eq!(compositor.client_pids().len(), MAX_CLIENTS_PER_SEAT);
 
     leave(clients.pop().expect("a client"));
     round(&mut compositor);
@@ -199,11 +200,11 @@ fn a_burst_of_connections_delays_no_other_client_past_a_round() {
         return;
     }
     const BURST: usize = 100;
-    let (mut compositor, seat) = compositor_with_a_seat();
+    let (mut compositor, _) = compositor_with_a_seat();
     let folder = Folder::new("client-bound-burst");
     let path = folder.0.join("seat");
     compositor
-        .listen_for_seat(seat, path.clone())
+        .listen_for_seat(path.clone())
         .expect("the seat listens");
     let mut before = connect_through(&mut compositor, &path);
     // Kept until the end: one that left would free its place.
@@ -214,7 +215,7 @@ fn a_burst_of_connections_delays_no_other_client_past_a_round() {
         raw_sync(&mut compositor, &mut before, 2),
         "the client is answered during the burst"
     );
-    let taken = compositor.client_pids(seat).len() - 1;
+    let taken = compositor.client_pids().len() - 1;
     assert!(
         (1..BURST / 2).contains(&taken),
         "{taken} connections of {BURST} taken as the client was answered"
@@ -222,7 +223,7 @@ fn a_burst_of_connections_delays_no_other_client_past_a_round() {
     for _ in 0..BURST {
         round(&mut compositor);
     }
-    assert_eq!(compositor.client_pids(seat).len(), 1 + BURST);
+    assert_eq!(compositor.client_pids().len(), 1 + BURST);
 }
 
 /// A seat's own Xwayland is never refused, and never counted: on a seat that holds the bound
@@ -238,24 +239,84 @@ fn a_seats_xwayland_is_neither_counted_nor_refused() {
         return;
     }
     let mut seat = X11Seat::new("client-bound", &[at_1()], ClockMode::Real, off());
-    let id = seat.seat;
-    let mut clients = fill(&mut seat.compositor, id, MAX_CLIENTS_PER_SEAT);
+    let mut clients = fill(&mut seat.compositor, MAX_CLIENTS_PER_SEAT);
     let _x11 = seat.client();
     assert!(
         seat.compositor
-            .x11_display(id)
+            .x11_display()
             .and_then(|display| display.server)
             .is_some(),
         "Xwayland runs"
     );
-    assert!(seat.compositor.connect_client_to(id).is_err());
+    assert!(seat.compositor.connect_client().is_err());
 
     leave(clients.pop().expect("a client"));
     round(&mut seat.compositor);
     clients.push(
         seat.compositor
-            .connect_client_to(id)
+            .connect_client()
             .expect("Xwayland does not take a place"),
     );
-    assert!(seat.compositor.connect_client_to(id).is_err());
+    assert!(seat.compositor.connect_client().is_err());
+}
+
+/// Refusals taken in a round that comes after the second has passed, before the clock's timer is
+/// looked at, are all told: with those that waited, or a second later. The seat closed, none is
+/// waited for any more.
+#[test]
+fn refusals_that_follow_a_late_round_are_told() {
+    if !in_its_own_process(
+        "client_bound::refusals_that_follow_a_late_round_are_told",
+        &[],
+    ) {
+        return;
+    }
+    let mut compositor = Compositor::new(Config {
+        clock: ClockMode::Real,
+        ..of_an_agents_seat()
+    })
+    .expect("the compositor starts");
+    let folder = Folder::new("client-bound-refusals");
+    let path = folder.0.join("seat");
+    compositor
+        .listen_for_seat(path.clone())
+        .expect("the seat listens");
+    let _clients = fill(&mut compositor, MAX_CLIENTS_PER_SEAT);
+    compositor.watch_events();
+    let refuse = |compositor: &mut Compositor, count: usize| -> Vec<u64> {
+        let refused: Vec<_> = (0..count)
+            .map(|_| UnixStream::connect(&path).expect("the socket takes the connection"))
+            .collect();
+        round(compositor);
+        drop(refused);
+        told(compositor)
+    };
+    assert_eq!(refuse(&mut compositor, 2), [1], "the first at once");
+    std::thread::sleep(Duration::from_millis(1_100));
+    let mut late = refuse(&mut compositor, 3);
+    assert!(
+        compositor.next_deadline().is_some(),
+        "those not told are waited for"
+    );
+    std::thread::sleep(Duration::from_millis(1_100));
+    round(&mut compositor);
+    late.extend(told(&mut compositor));
+    assert_eq!(late.iter().sum::<u64>(), 4, "each is told once: {late:?}");
+    assert_eq!(compositor.next_deadline(), None);
+
+    refuse(&mut compositor, 1);
+    assert!(compositor.next_deadline().is_some());
+    compositor.close_seat().expect("the seat closes");
+    round(&mut compositor);
+    assert_eq!(compositor.next_deadline(), None, "nothing is left to tell");
+}
+
+/// How many refusals each event taken now tells.
+fn told(compositor: &mut Compositor) -> Vec<u64> {
+    let events = compositor.take_events().into_iter();
+    let refused = events.filter_map(|event| match event {
+        Event::ClientRefused { refused, .. } => Some(refused),
+        _ => None,
+    });
+    refused.collect()
 }

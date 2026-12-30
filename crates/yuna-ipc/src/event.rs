@@ -206,7 +206,7 @@ pub enum Event {
         /// The workspace.
         workspace_id: WorkspaceId,
     },
-    /// A Wayland connection of the seat ended: closed, or for a protocol error.
+    /// A Wayland connection of the seat ended.
     ClientLeft {
         /// The seat it belonged to.
         seat: SeatId,
@@ -214,22 +214,56 @@ pub enum Event {
         client: u64,
         /// The process id of the client, as the kernel gave it for its socket.
         pid: Option<i32>,
-        /// The protocol error it was ended for; none when its connection closed: it left, sent
-        /// what is not Wayland, or could not take the events written to it.
-        error: Option<ProtocolError>,
+        /// Why it ended.
+        why: Departure,
     },
     /// The seat's socket refused connections, the seat serving `bound` clients already, its
-    /// Xwayland apart. Told at the seat's first refusal, then at its first a second or more, on
-    /// real time, after the last told; the refusals after the last told wait for such a
-    /// refusal.
+    /// Xwayland apart. Told at the seat's first refusal; those that follow, together, a second after
+    /// the last told, on the compositor's clock.
     ClientRefused {
         /// The seat.
         seat: SeatId,
         /// The most clients the seat serves.
         bound: usize,
-        /// How many connections it refused since its last such event, this one's included.
+        /// How many connections it refused since its last such event.
         refused: u64,
     },
+}
+
+/// Why a client's connection ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Departure {
+    /// It left, or its connection failed while it read what it was sent: it sent what is not
+    /// Wayland, or asked at once for more than is kept for a client.
+    Closed,
+    /// The compositor ended it for this protocol error.
+    ProtocolError(ProtocolError),
+    /// Its connection failed after it stopped reading: more events waited for it than are kept for a
+    /// client.
+    NotReading,
+    /// The compositor ended it: its virtual devices did more than is kept while a keymap of its is
+    /// read.
+    TooMuchWaiting,
+}
+
+impl Departure {
+    /// Its name, as MCP and the IPC socket give it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Departure::Closed => "closed",
+            Departure::ProtocolError(_) => "protocol_error",
+            Departure::NotReading => "not_reading",
+            Departure::TooMuchWaiting => "too_much_waiting",
+        }
+    }
+
+    /// The protocol error it ended for, if it did.
+    pub fn error(&self) -> Option<&ProtocolError> {
+        match self {
+            Departure::ProtocolError(error) => Some(error),
+            Departure::Closed | Departure::NotReading | Departure::TooMuchWaiting => None,
+        }
+    }
 }
 
 impl Event {
@@ -354,7 +388,7 @@ mod tests {
                 seat,
                 client: 3,
                 pid: None,
-                error: None,
+                why: Departure::Closed,
             },
             Event::ClientRefused {
                 seat,

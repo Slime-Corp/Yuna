@@ -369,9 +369,7 @@ fn a_huge_minimum_size_without_an_output_is_bounded_once_one_comes() {
         listed(compositor, "huge-minimum").then_some(())
     });
     let (client, before) = configured_sizes(&mut seat.compositor, client, window);
-    seat.compositor
-        .add_output(seat.seat, at_1_5())
-        .expect("an output");
+    seat.compositor.add_output(at_1_5()).expect("an output");
     let largest = in_x11_pixels(&client, (1920.0, 1080.0));
     let (client, last) = sizes_until(&mut seat.compositor, client, window, largest);
     pump_for(&mut seat.compositor, Duration::from_millis(500));

@@ -597,7 +597,7 @@ fn to_i32(value: u32) -> i32 {
 impl State {
     /// Xwayland `server` of `seat` started, at XWayland's scale `scale`.
     pub(crate) fn x11_server_started(&mut self, server: u64, seat: SeatId, scale: f64) {
-        let largest_output = self.largest_x11_output(seat, scale);
+        let largest_output = self.largest_x11_output(scale);
         self.x11.servers.insert(
             server,
             X11Server {
@@ -973,7 +973,7 @@ impl State {
             properties.size_hints,
             properties.frame_extents,
             record.scale,
-            self.largest_x11_output(record.seat, record.scale),
+            self.largest_x11_output(record.scale),
         );
         let parent = properties
             .transient_for
@@ -987,10 +987,11 @@ impl State {
         }
     }
 
-    /// The largest side of `seat`'s outputs on each axis, in X11 pixels at XWayland's scale
+    /// The largest side of the seat's outputs on each axis, in X11 pixels at XWayland's scale
     /// `scale`: its logical size times S, rounded, as Xwayland is told it. None for a seat without
     /// an output.
-    fn largest_x11_output(&self, seat: SeatId, scale: f64) -> Option<(u32, u32)> {
+    fn largest_x11_output(&self, scale: f64) -> Option<(u32, u32)> {
+        let seat = self.seat_id();
         // A logical side is finite and not negative: the cast is exact, or saturates.
         let x11_side = |logical: f64| (logical * scale).round() as u32;
         self.outputs
@@ -1012,7 +1013,7 @@ impl State {
             .servers
             .iter()
             .filter_map(|(&server, record)| {
-                let largest = self.largest_x11_output(record.seat, record.scale);
+                let largest = self.largest_x11_output(record.scale);
                 (largest != record.largest_output).then_some((server, largest))
             })
             .collect();
@@ -1570,9 +1571,10 @@ impl State {
         self.counters.configures += 1;
     }
 
-    /// `seat`'s keyboard went to `focus`: each of the seat's Xwaylands gives its X input focus to
+    /// The seat's keyboard went to `focus`: each of the seat's Xwaylands gives its X input focus to
     /// the X11 window of that surface, or to none when it is not one of its windows.
-    pub(crate) fn focus_x11(&mut self, seat: SeatId, focus: Option<&WlSurface>) {
+    pub(crate) fn focus_x11(&mut self, focus: Option<&WlSurface>) {
+        let seat = self.seat_id();
         let target = focus
             .and_then(window_of_surface)
             .and_then(|root| self.toplevels.get(&root.id()))

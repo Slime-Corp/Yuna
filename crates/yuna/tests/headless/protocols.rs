@@ -98,11 +98,11 @@ fn interfaces(client: &Client) -> BTreeSet<String> {
 #[test]
 fn the_offered_rows_are_the_globals_announced() {
     let mut compositor = manual_compositor();
-    let (mut agents, agent) = agent_seat();
+    let (mut agents, _) = agent_seat();
     run_armed_deadlines(&mut compositor);
     run_armed_deadlines(&mut agents);
     let owner = Client::connect(&mut compositor);
-    let on_agent = Client::connect_to(&mut agents, agent);
+    let on_agent = Client::connect(&mut agents);
     let offered = offered_rows();
     let dmabuf_offered = compositor.dmabuf_format_count() > 0;
 

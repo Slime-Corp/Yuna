@@ -26,7 +26,7 @@ use yuna::{
 };
 use yuna_clock::ClockMode;
 use yuna_ipc::{Command, Event};
-use yuna_types::{Direction, SeatId, Size, WindowId};
+use yuna_types::{Direction, Size, WindowId};
 
 use crate::client::{Client, memory_file};
 use crate::mcp::{Mcp, modern};
@@ -397,7 +397,7 @@ fn a_child_applied_after_the_surface_committed_still_gets_its_frame_callback() {
     let mut compositor = manual_compositor();
     // Its id taken, the layout refuses the window: no output shows it.
     compositor
-        .hold_window_id_in_layout(OWNER_SEAT, WindowId(1))
+        .hold_window_id_in_layout(WindowId(1))
         .expect("the id is taken");
     let mut client = Client::connect(&mut compositor);
     let window = client.open_window(&mut compositor);
@@ -882,7 +882,7 @@ fn a_page_of_windows_reads_the_layout_once_and_describes_its_windows_alone() {
     for (from, limit, given, more) in pages {
         let after = Some(all[from - 1].id);
         let before = compositor.counters();
-        let page = compositor.windows_page(OWNER_SEAT, after, limit, None, None);
+        let page = compositor.windows_page(after, limit, None, None);
         let cost = page_cost(before, compositor.counters());
         eprintln!("a page of {limit} from window {from} among {count}: {cost:?} read");
         assert_eq!(page, (all[given.clone()].to_vec(), more), "from {from}");
@@ -904,7 +904,7 @@ fn a_page_of_windows_reads_the_layout_once_and_describes_its_windows_alone() {
         .position(|window| window.id == marked[3].id)
         .expect("the fourth window marked");
     let before = compositor.counters();
-    let page = compositor.windows_page(OWNER_SEAT, None, 3, Some("org.example.Marked"), None);
+    let page = compositor.windows_page(None, 3, Some("org.example.Marked"), None);
     let cost = page_cost(before, compositor.counters());
     eprintln!("a page of 3 windows of one application among {count}: {cost:?} read");
     assert_eq!(page, (marked[..3].to_vec(), true));
@@ -917,7 +917,7 @@ fn a_page_of_windows_reads_the_layout_once_and_describes_its_windows_alone() {
     );
 
     let before = compositor.counters();
-    let every = compositor.windows_page(OWNER_SEAT, None, usize::MAX, None, None);
+    let every = compositor.windows_page(None, usize::MAX, None, None);
     let cost = page_cost(before, compositor.counters());
     assert_eq!(every, (all, false));
     assert_eq!(cost, [layout_states, layout_states, 0, layout_states]);
@@ -932,7 +932,7 @@ fn a_page_of_windows_reads_the_layout_once_and_describes_its_windows_alone() {
 fn windows_calls_that_wait_read_each_window_once_a_round() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let count = 100;
     let windows: Vec<usize> = (0..count)
         .map(|made| {

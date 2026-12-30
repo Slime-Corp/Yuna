@@ -40,7 +40,7 @@ use wayland_protocols::xdg::shell::server::xdg_wm_base;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Resource, Weak};
 use yuna_seat::PopupRefusal;
-use yuna_types::{OutputId, SeatId, SurfaceId, WindowId};
+use yuna_types::{OutputId, SurfaceId, WindowId};
 
 use crate::seats::SeatData;
 use crate::shell::{Toplevel, has_buffer, refuse_second_role};
@@ -184,7 +184,7 @@ impl State {
         if let Some(toplevel) = popup_toplevel(popup_surface) {
             self.refresh_output_of(&toplevel);
         }
-        self.popup_leaves_seat(self.serving.served.id(), popup_surface);
+        self.popup_leaves_seat(popup_surface);
     }
 
     /// An explicit grab asked by a popup: granted, or refused by dismissing the popup. See the
@@ -208,7 +208,7 @@ impl State {
         let parent = popup.get_parent_surface();
         let asked = parent.and_then(|parent| {
             let surfaces = (popup.wl_surface(), &parent, &toplevel);
-            self.ask_popup_grab(self.serving.served.id(), surfaces, serial.into())
+            self.ask_popup_grab(surfaces, serial.into())
         });
         match asked {
             Some(Ok(())) => {}
@@ -227,13 +227,13 @@ impl State {
         }
     }
 
-    /// Dismisses `popups`, which `seat`'s rules say to, the topmost last; its pointer then looks at
+    /// Dismisses `popups`, which the seat's rules say to, the topmost last; its pointer then looks at
     /// what they covered.
-    pub(crate) fn dismiss_seats_popups(&mut self, seat: SeatId, popups: &[SurfaceId]) {
+    pub(crate) fn dismiss_seats_popups(&mut self, popups: &[SurfaceId]) {
         let named = popups
             .iter()
             .rev()
-            .filter_map(|popup| self.surface_named(seat, *popup));
+            .filter_map(|popup| self.surface_named(*popup));
         for surface in named.collect::<Vec<_>>() {
             let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(&surface) else {
                 continue;
@@ -243,7 +243,7 @@ impl State {
                 None => popup.send_popup_done(),
             }
         }
-        self.look_again(seat);
+        self.look_again();
     }
 
     /// Dismisses every popup of the toplevel whose surface is `toplevel`, which unmaps or goes,
@@ -262,7 +262,7 @@ impl State {
             }
         }
         for popup in &popups {
-            self.popup_leaves_seat(self.serving.served.id(), popup.wl_surface());
+            self.popup_leaves_seat(popup.wl_surface());
         }
     }
 
@@ -327,7 +327,7 @@ impl State {
             popup.send_popup_done();
         }
         self.refresh_output_of(toplevel);
-        self.popup_leaves_seat(self.serving.served.id(), popup.wl_surface());
+        self.popup_leaves_seat(popup.wl_surface());
     }
 
     /// The toplevel surface whose popup tree holds the popup of `popup_surface`, searched among

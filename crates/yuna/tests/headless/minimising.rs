@@ -82,7 +82,7 @@ fn a_window_minimised_on_an_agents_seat_gets_nothing_for_ten_seconds_then_comes_
 {
     let (mut compositor, seat) = with_agent_seat();
     let caller = Caller::on_seat(seat);
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let neighbour = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, neighbour);
     let game = client.open_window(&mut compositor);
@@ -297,7 +297,7 @@ fn with_animations_a_minimised_window_is_not_called_back_while_the_others_move()
 fn a_window_minimised_by_the_command_gets_nothing_for_ten_seconds_then_comes_back_in_its_place() {
     let (mut compositor, seat) = with_agent_seat();
     let caller = Caller::on_seat(seat);
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let neighbour = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, neighbour);
     let game = client.open_window(&mut compositor);
@@ -388,7 +388,7 @@ fn minimise_with_no_window_minimises_the_focused_one_and_refusals_arm_nothing() 
     );
     assert_eq!(compositor.next_deadline(), None);
 
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let first = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, first);
     let second = client.open_window(&mut compositor);

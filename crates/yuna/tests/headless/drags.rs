@@ -44,7 +44,6 @@ pub fn longest_types() -> Vec<String> {
 /// the window it goes to.
 struct Drag {
     compositor: Compositor,
-    seat: SeatId,
     source: SelectionClient,
     /// The index of the drag's source among its client's.
     dragged: usize,
@@ -63,12 +62,12 @@ pub fn open(compositor: &mut Compositor, client: &mut Client) {
 
 impl Drag {
     /// Starts a drag for a copy on a seat, once `target`, connected to it, opened its window there.
-    fn start(target: impl FnOnce(&mut Compositor, SeatId)) -> Drag {
+    fn start(target: impl FnOnce(&mut Compositor)) -> Drag {
         Drag::start_for(DndAction::Copy, target)
     }
 
     /// [`Drag::start`], for `actions`.
-    fn start_for(actions: DndAction, target: impl FnOnce(&mut Compositor, SeatId)) -> Drag {
+    fn start_for(actions: DndAction, target: impl FnOnce(&mut Compositor)) -> Drag {
         Drag::start_of(&[TEXT], actions, target)
     }
 
@@ -76,17 +75,16 @@ impl Drag {
     fn start_of(
         mime_types: &[&str],
         actions: DndAction,
-        target: impl FnOnce(&mut Compositor, SeatId),
+        target: impl FnOnce(&mut Compositor),
     ) -> Drag {
-        let (mut compositor, seat) = agent_seat();
-        let mut source = SelectionClient::connect_to(&mut compositor, seat);
+        let (mut compositor, _) = agent_seat();
+        let mut source = SelectionClient::connect(&mut compositor);
         source.take_pointer(&mut compositor);
         open(&mut compositor, &mut source.client);
-        target(&mut compositor, seat);
-        let windows = windows_of(&compositor, seat);
+        target(&mut compositor);
+        let windows = windows_of(&compositor);
         let mut drag = Drag {
             compositor,
-            seat,
             source,
             dragged: 0,
             onto: windows[1],
@@ -106,8 +104,8 @@ impl Drag {
     /// [`Drag::start`], onto a window of a program with a data device at `version`.
     fn start_onto(version: u32) -> (Drag, SelectionClient) {
         let mut target = None;
-        let drag = Drag::start(|compositor, seat| {
-            let mut client = SelectionClient::connect_at(compositor, seat, version);
+        let drag = Drag::start(|compositor| {
+            let mut client = SelectionClient::connect_at(compositor, version);
             open(compositor, &mut client.client);
             target = Some(client);
         });
@@ -117,13 +115,13 @@ impl Drag {
     fn move_to(&mut self, window: WindowId) {
         let (output, x, y) = inside(&self.compositor, window);
         self.compositor
-            .pointer_move(self.seat, Some(output), x, y)
+            .pointer_move(Some(output), x, y)
             .expect("a move");
     }
 
     fn button(&mut self, pressed: bool) {
         self.compositor
-            .pointer_button(self.seat, BUTTON_LEFT, pressed)
+            .pointer_button(BUTTON_LEFT, pressed)
             .expect("a button");
     }
 
@@ -166,8 +164,8 @@ fn a_burst_of_entries_with_long_offers_is_written_as_it_comes() {
     let types = longest_types();
     let types: Vec<&str> = types.iter().map(String::as_str).collect();
     let mut target = None;
-    let mut drag = Drag::start_of(&types, DndAction::Copy, |compositor, seat| {
-        let mut client = SelectionClient::connect_to(compositor, seat);
+    let mut drag = Drag::start_of(&types, DndAction::Copy, |compositor| {
+        let mut client = SelectionClient::connect(compositor);
         client.add_data_devices(MOST_DATA_DEVICES - 1);
         open(compositor, &mut client.client);
         target = Some(client);
@@ -176,7 +174,7 @@ fn a_burst_of_entries_with_long_offers_is_written_as_it_comes() {
     let (output, x, y) = inside(&drag.compositor, drag.onto);
     for _ in 0..BURST_OF_ENTRIES {
         for (x, y) in [(x, y), OFF_EVERY_WINDOW, (x, y)] {
-            let moved = drag.compositor.pointer_move(drag.seat, Some(output), x, y);
+            let moved = drag.compositor.pointer_move(Some(output), x, y);
             moved.expect("a move");
         }
     }
@@ -229,18 +227,18 @@ fn a_frozen_source_is_told_the_action_before_the_drop_and_before_the_end() {
     use SourceDragEvent::{Action, DropPerformed, Finished, Target};
     let both = DndAction::Copy | DndAction::Move;
     let mut target = None;
-    let mut drag = Drag::start_for(both, |compositor, seat| {
-        let mut client = SelectionClient::connect_to(compositor, seat);
+    let mut drag = Drag::start_for(both, |compositor| {
+        let mut client = SelectionClient::connect(compositor);
         open(compositor, &mut client.client);
         target = Some(client);
     });
     let mut target = target.expect("the target");
     // Past what its socket holds.
-    let own = windows_of(&drag.compositor, drag.seat)[0];
+    let own = windows_of(&drag.compositor)[0];
     let (output, x, y) = inside(&drag.compositor, own);
     for motion in 0..80_000 {
         let x = x + f64::from(motion % 20);
-        let moved = drag.compositor.pointer_move(drag.seat, Some(output), x, y);
+        let moved = drag.compositor.pointer_move(Some(output), x, y);
         moved.expect("a move");
         let round = drag.compositor.dispatch(Some(Duration::ZERO));
         round.expect("a round");
@@ -320,8 +318,8 @@ fn a_target_older_than_finish_completes_the_drag_as_it_destroys_its_offer() {
 #[test]
 fn a_drop_on_a_program_without_a_data_device_is_cancelled() {
     let mut target = None;
-    let mut drag = Drag::start(|compositor, seat| {
-        let mut client = Client::connect_to(compositor, seat);
+    let mut drag = Drag::start(|compositor| {
+        let mut client = Client::connect(compositor);
         open(compositor, &mut client);
         target = Some(client);
     });
@@ -333,7 +331,6 @@ fn a_drop_on_a_program_without_a_data_device_is_cancelled() {
 /// Two programs of a seat, each with its window, the pointer pressed on the first's.
 struct Pressed {
     compositor: Compositor,
-    seat: SeatId,
     windows: Vec<WindowId>,
     pressed: SelectionClient,
     other: SelectionClient,
@@ -342,16 +339,15 @@ struct Pressed {
 impl Pressed {
     /// The first program's data device at `version`.
     fn at(version: u32) -> Pressed {
-        let (mut compositor, seat) = agent_seat();
-        let mut pressed = SelectionClient::connect_at(&mut compositor, seat, version);
+        let (mut compositor, _) = agent_seat();
+        let mut pressed = SelectionClient::connect_at(&mut compositor, version);
         pressed.take_pointer(&mut compositor);
         open(&mut compositor, &mut pressed.client);
-        let mut other = SelectionClient::connect_to(&mut compositor, seat);
+        let mut other = SelectionClient::connect(&mut compositor);
         open(&mut compositor, &mut other.client);
         let mut scene = Pressed {
-            windows: windows_of(&compositor, seat),
+            windows: windows_of(&compositor),
             compositor,
-            seat,
             pressed,
             other,
         };
@@ -365,13 +361,13 @@ impl Pressed {
     fn move_to(&mut self, at: usize, dx: f64) {
         let (output, x, y) = inside(&self.compositor, self.windows[at]);
         self.compositor
-            .pointer_move(self.seat, Some(output), x + dx, y)
+            .pointer_move(Some(output), x + dx, y)
             .expect("a move");
     }
 
     fn button(&mut self, pressed: bool) {
         self.compositor
-            .pointer_button(self.seat, BUTTON_LEFT, pressed)
+            .pointer_button(BUTTON_LEFT, pressed)
             .expect("a button");
     }
 
@@ -558,7 +554,7 @@ fn a_target_that_accepts_once_the_drag_left_is_not_heard() {
     let (serial, offer) = drag.enter(&mut target);
     let output = inside(&drag.compositor, drag.onto).0;
     drag.compositor
-        .pointer_move(drag.seat, Some(output), 1900.0, 1070.0)
+        .pointer_move(Some(output), 1900.0, 1070.0)
         .expect("a move off every window");
     // The target chose no action yet: leaving it changes nothing for the source.
     let left = [LEFT_ITS_OWN];
@@ -608,7 +604,7 @@ fn a_drag_ends_when_its_source_goes() {
                 drag.source.client.destroy_surface(0);
             }
             SourceLeaves::Dead => {
-                let bystander = SelectionClient::connect_to(&mut drag.compositor, drag.seat);
+                let bystander = SelectionClient::connect(&mut drag.compositor);
                 drop(std::mem::replace(&mut drag.source, bystander));
             }
         }
@@ -618,7 +614,7 @@ fn a_drag_ends_when_its_source_goes() {
         let left = [DragEvent::Leave];
         assert_eq!(target.state.drags, left, "{leaves:?}, before a motion");
 
-        let windows = windows_of(&drag.compositor, drag.seat);
+        let windows = windows_of(&drag.compositor);
         drag.move_to(*windows.last().expect("the target's window"));
         drag.button(false);
         settle(&mut drag.compositor);
@@ -716,18 +712,17 @@ fn a_target_that_breaks_the_protocol_leaves_alone() {
 /// its own window, the drag enters that one.
 #[test]
 fn a_drag_enters_the_window_under_the_pointer_as_it_starts() {
-    let (mut compositor, seat) = agent_seat();
-    let mut source = SelectionClient::connect_to(&mut compositor, seat);
+    let (mut compositor, _) = agent_seat();
+    let mut source = SelectionClient::connect(&mut compositor);
     source.take_pointer(&mut compositor);
     open(&mut compositor, &mut source.client);
-    let mut target = SelectionClient::connect_to(&mut compositor, seat);
+    let mut target = SelectionClient::connect(&mut compositor);
     open(&mut compositor, &mut target.client);
-    let [from, onto] = windows_of(&compositor, seat)[..] else {
+    let [from, onto] = windows_of(&compositor)[..] else {
         panic!("two windows")
     };
     let mut drag = Drag {
         compositor,
-        seat,
         source,
         dragged: 0,
         onto,
@@ -886,12 +881,12 @@ impl AgentDrag {
 /// A Wayland window of [`AgentDrag`]'s program, and another beside it: their middles.
 fn agent_over_two_windows() -> (AgentDrag, Spot, Spot) {
     let (mut compositor, seat) = agent_seat();
-    let mut wl = SelectionClient::connect_to(&mut compositor, seat);
+    let mut wl = SelectionClient::connect(&mut compositor);
     wl.take_pointer(&mut compositor);
     open(&mut compositor, &mut wl.client);
     open(&mut compositor, &mut wl.client);
     let [from, onto] = [0, 1].map(|index| {
-        let window = windows_of(&compositor, seat)[index];
+        let window = windows_of(&compositor)[index];
         let (output, x, y) = inside(&compositor, window);
         (output, x, y)
     });
@@ -1025,21 +1020,21 @@ fn an_agents_release_waits_for_the_window_under_a_wayland_drag() {
 /// nothing and whose data device is at `version`; and the middle of that one.
 fn agent_beside_a_frozen_window(version: u32) -> (AgentDrag, SelectionClient, Spot) {
     let (mut compositor, seat) = agent_seat();
-    let mut wl = SelectionClient::connect_to(&mut compositor, seat);
+    let mut wl = SelectionClient::connect(&mut compositor);
     wl.take_pointer(&mut compositor);
     open(&mut compositor, &mut wl.client);
-    let mut frozen = SelectionClient::connect_at(&mut compositor, seat, version);
+    let mut frozen = SelectionClient::connect_at(&mut compositor, version);
     frozen.take_pointer(&mut compositor);
     open(&mut compositor, &mut frozen.client);
     let [from, onto] = [0, 1].map(|index| {
-        let window = windows_of(&compositor, seat)[index];
+        let window = windows_of(&compositor)[index];
         inside(&compositor, window)
     });
     // Past what its socket holds.
     for motion in 0..80_000 {
         let x = onto.1 + f64::from(motion % 50);
         compositor
-            .pointer_move(seat, Some(onto.0), x, onto.2)
+            .pointer_move(Some(onto.0), x, onto.2)
             .expect("the pointer moves");
         compositor.dispatch(Some(Duration::ZERO)).expect("a round");
     }
@@ -1172,10 +1167,10 @@ fn an_agents_release_on_a_wayland_window_waits_only_where_a_drag_may_start() {
     assert_eq!(agent.mcp.replies().len(), 2, "no motion since the press");
 
     let (mut compositor, seat) = agent_seat();
-    let mut plain = Client::connect_to(&mut compositor, seat);
+    let mut plain = Client::connect(&mut compositor);
     open(&mut compositor, &mut plain);
-    let wl = SelectionClient::connect_to(&mut compositor, seat);
-    let (output, x, y) = inside(&compositor, windows_of(&compositor, seat)[0]);
+    let wl = SelectionClient::connect(&mut compositor);
+    let (output, x, y) = inside(&compositor, windows_of(&compositor)[0]);
     let mut agent = AgentDrag::new(compositor, seat, wl);
     agent.send(5, "press", Some((output, x, y)));
     agent.send(6, "release", Some((output, x + 40.0, y)));

@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use yuna::colour::SurfaceRole;
-use yuna::{Compositor, Config, OWNER_SEAT, OutputMode};
+use yuna::{Compositor, Config, OutputMode};
 use yuna_clock::ClockMode;
 use yuna_colour::description::{NamedPrimaries, PG32UCDM, TransferFunction as Tf};
 use yuna_ipc::Command;
@@ -56,7 +56,7 @@ fn pq_bt2020(params: &Params) {
 fn each_version_lists_kwins_list_and_only_what_it_knows() {
     let mut compositor = compositor();
     for version in 1..=3 {
-        let colour = ColourClient::connect(&mut compositor, OWNER_SEAT, version);
+        let colour = ColourClient::connect(&mut compositor, version);
         let listed = &colour.state.listed;
         assert!(listed.done);
         assert_eq!(listed.intents, [RenderIntent::Perceptual as u32]);
@@ -89,7 +89,7 @@ fn each_version_lists_kwins_list_and_only_what_it_knows() {
 fn an_hdr_output_announces_the_monitors_volume_and_an_sdr_one_srgb() {
     let mut compositor = compositor();
     for version in [1, 3] {
-        let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, version);
+        let mut colour = ColourClient::connect(&mut compositor, version);
         let hdr = colour.output_description(0);
         let sdr = colour.output_description(1);
         colour.roundtrip(&mut compositor);
@@ -137,7 +137,7 @@ fn an_hdr_output_announces_the_monitors_volume_and_an_sdr_one_srgb() {
 #[test]
 fn a_surfaces_description_is_recorded_at_its_commit_and_unset_with_its_object() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 2);
+    let mut colour = ColourClient::connect(&mut compositor, 2);
     let window = mapped_window(&mut compositor, &mut colour);
     let surface = colour.client.window(window).surface.clone();
 
@@ -210,7 +210,7 @@ fn a_surfaces_description_is_recorded_at_its_commit_and_unset_with_its_object() 
 #[test]
 fn a_subsurface_prefers_its_windows_description() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     let hdr = colour.output_description(0);
     let window = mapped_window(&mut compositor, &mut colour);
     let subsurface = colour.client.add_subsurface(window);
@@ -225,7 +225,7 @@ fn a_subsurface_prefers_its_windows_description() {
 #[test]
 fn a_subsurfaces_description_is_read_with_its_window() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     let window = mapped_window(&mut compositor, &mut colour);
     let subsurface = colour.client.add_subsurface(window);
     let surface = colour.client.subsurface(subsurface).surface.clone();
@@ -248,7 +248,7 @@ fn a_subsurfaces_description_is_read_with_its_window() {
 fn a_windows_preferred_description_follows_its_workspaces_output() {
     let mut compositor = compositor();
     for version in [1, 2] {
-        let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, version);
+        let mut colour = ColourClient::connect(&mut compositor, version);
         let hdr = colour.output_description(0);
         let sdr = colour.output_description(1);
         colour.roundtrip(&mut compositor);
@@ -349,7 +349,7 @@ fn a_windows_preferred_description_follows_its_workspaces_output() {
 #[test]
 fn hdr_turned_off_and_on_gives_an_output_new_colours_and_tells_them() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     let hdr_before = colour.output_description(0);
     colour.output_description(1);
     let window = mapped_window(&mut compositor, &mut colour);
@@ -399,7 +399,7 @@ fn hdr_turned_off_and_on_gives_an_output_new_colours_and_tells_them() {
 #[test]
 fn a_removed_outputs_description_fails_at_once() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     compositor.remove_output(SDR_OUTPUT).expect("removed");
     let description = colour.output_description(1);
     colour.roundtrip(&mut compositor);
@@ -415,7 +415,7 @@ fn a_removed_outputs_description_fails_at_once() {
 #[test]
 fn zeros_mean_unset_and_a_clients_own_description_gives_no_information() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 1);
+    let mut colour = ColourClient::connect(&mut compositor, 1);
     let params = colour.params();
     pq_bt2020(&params);
     // As Mesa and mpv send them when a clip has no metadata.
@@ -623,7 +623,7 @@ fn every_protocol_error_ends_its_client_alone() {
     ];
     let mut compositor = compositor();
     for (interface, code, what, step) in cases {
-        let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+        let mut colour = ColourClient::connect(&mut compositor, 3);
         step(&mut colour, &mut compositor);
         assert_eq!(
             colour.protocol_error(&mut compositor),
@@ -632,7 +632,7 @@ fn every_protocol_error_ends_its_client_alone() {
         );
         run_armed_deadlines(&mut compositor);
     }
-    let after = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let after = ColourClient::connect(&mut compositor, 3);
     assert!(after.state.listed.done);
     compositor
         .advance(Duration::from_secs(1))
@@ -642,7 +642,7 @@ fn every_protocol_error_ends_its_client_alone() {
 #[test]
 fn a_destroyed_surfaces_colour_objects_are_inert() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     let window = mapped_window(&mut compositor, &mut colour);
     let surface = colour.client.window(window).surface.clone();
     let colour_surface = colour.colour_surface(&surface);
@@ -743,7 +743,7 @@ struct Random {
 }
 
 fn connect_random(compositor: &mut Compositor) -> Random {
-    let mut colour = ColourClient::connect(compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(compositor, 3);
     let window = mapped_window(compositor, &mut colour);
     Random {
         colour,
@@ -883,7 +883,7 @@ fn random_colour_requests_keep_yuna_up() {
                     random = connect_random(&mut compositor);
                 }
             }
-            let after = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+            let after = ColourClient::connect(&mut compositor, 3);
             assert!(after.state.listed.done);
             drop(random);
             drop(after);
@@ -903,7 +903,7 @@ fn random_colour_requests_keep_yuna_up() {
 #[test]
 fn many_feedback_objects_cost_linear_time() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     let window = mapped_window(&mut compositor, &mut colour);
     let surface = colour.client.window(window).surface.clone();
     // In batches, so that the socket's buffers never fill.
@@ -920,7 +920,7 @@ fn many_feedback_objects_cost_linear_time() {
             .dispatch(Some(Duration::ZERO))
             .expect("dispatched");
     }
-    let after = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let after = ColourClient::connect(&mut compositor, 3);
     assert!(after.state.listed.done);
     assert!(
         began.elapsed() < Duration::from_millis(1_500),
@@ -935,7 +935,7 @@ fn many_feedback_objects_cost_linear_time() {
 #[test]
 fn a_synchronised_subsurfaces_description_applies_with_its_parents_commit() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     let window = mapped_window(&mut compositor, &mut colour);
     let subsurface = colour.client.add_subsurface(window);
     let surface = colour.client.subsurface(subsurface).surface.clone();
@@ -971,7 +971,7 @@ fn a_synchronised_subsurfaces_description_applies_with_its_parents_commit() {
 #[test]
 fn a_subsurface_desynchronised_after_its_commit_applies_at_its_own_next_commit() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     let window = mapped_window(&mut compositor, &mut colour);
     let subsurface = colour.client.add_subsurface(window);
     let surface = colour.client.subsurface(subsurface).surface.clone();
@@ -1001,7 +1001,7 @@ fn a_subsurface_desynchronised_after_its_commit_applies_at_its_own_next_commit()
 fn a_description_waits_with_the_image_it_was_committed_with() {
     let mut compositor = compositor();
     let drawings = crate::late_drawing::Drawings::of(&mut compositor);
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     let window = mapped_window(&mut compositor, &mut colour);
     let surface = colour.client.window(window).surface.clone();
     let params = colour.params();
@@ -1032,7 +1032,7 @@ fn a_description_waits_with_the_image_it_was_committed_with() {
 #[test]
 fn colour_records_end_with_their_surfaces() {
     let mut compositor = compositor();
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     let window = mapped_window(&mut compositor, &mut colour);
     let mut surfaces = Vec::new();
     for _ in 0..3 {
@@ -1076,7 +1076,7 @@ fn colour_records_end_with_their_surfaces() {
 fn two_descriptions_that_wait_apply_each_with_its_commit() {
     let mut compositor = compositor();
     let drawings = crate::late_drawing::Drawings::of(&mut compositor);
-    let mut colour = ColourClient::connect(&mut compositor, OWNER_SEAT, 3);
+    let mut colour = ColourClient::connect(&mut compositor, 3);
     let window = mapped_window(&mut compositor, &mut colour);
     let surface = colour.client.window(window).surface.clone();
     let params = colour.params();

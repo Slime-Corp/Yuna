@@ -18,7 +18,6 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1, zwlr_screencopy_manager_v1,
 };
 use yuna::Compositor;
-use yuna_types::SeatId;
 
 use crate::client::Client;
 
@@ -73,9 +72,9 @@ pub struct WlrCaptureState {
 }
 
 impl WlrCaptureClient {
-    /// Connects a client of `seat` and binds the globals.
-    pub fn connect(compositor: &mut Compositor, seat: SeatId) -> WlrCaptureClient {
-        WlrCaptureClient::bind(Client::connect_to(compositor, seat), compositor)
+    /// Connects a client and binds the globals.
+    pub fn connect(compositor: &mut Compositor) -> WlrCaptureClient {
+        WlrCaptureClient::bind(Client::connect(compositor), compositor)
     }
 
     /// Binds the globals on `client`'s connection, a client that already captures through

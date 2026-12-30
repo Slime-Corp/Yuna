@@ -23,7 +23,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 use yuna::{AGENT_SEAT, BUTTON_LEFT, Compositor, OutputMode};
 use yuna_ipc::Command;
-use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
+use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::client::{Client, Feedback, ProtocolError, sealed_memory_file};
 use crate::seats::settle;
@@ -321,8 +321,8 @@ struct LayerClient {
 }
 
 impl LayerClient {
-    fn connect_to(compositor: &mut Compositor, seat: SeatId) -> Self {
-        let client = compositor.connect_client_to(seat).expect("client connects");
+    fn connect(compositor: &mut Compositor) -> Self {
+        let client = compositor.connect_client().expect("client connects");
         let keep = client.try_clone().expect("socket clone");
         let connection = Connection::from_socket(client).expect("wayland connection");
         let queue = connection.new_event_queue();
@@ -498,7 +498,7 @@ fn pixel_at(compositor: &mut Compositor, output: OutputId, x: u32, y: u32) -> u3
 #[test]
 fn top_bar_reserves_working_area_and_fullscreen_covers_it() {
     let mut compositor = manual_compositor();
-    let mut bar_client = LayerClient::connect_to(&mut compositor, yuna::OWNER_SEAT);
+    let mut bar_client = LayerClient::connect(&mut compositor);
     let mut app_client = Client::connect(&mut compositor);
 
     // Default output is 3840x2160 at scale 1.5 -> 2560x1440 logical.
@@ -641,7 +641,7 @@ fn top_bar_reserves_working_area_and_fullscreen_covers_it() {
 #[test]
 fn visual_z_order_across_all_four_layers_and_fullscreen() {
     let mut compositor = manual_compositor();
-    let mut lc = LayerClient::connect_to(&mut compositor, yuna::OWNER_SEAT);
+    let mut lc = LayerClient::connect(&mut compositor);
     let mut app = Client::connect(&mut compositor);
 
     // 1. Background covering the whole output (exclusive_zone = -1 -> ignores bar).
@@ -735,14 +735,13 @@ fn visual_z_order_across_all_four_layers_and_fullscreen() {
 #[test]
 fn keyboard_interactivity_and_pointer_hit_testing() {
     let mut compositor = agents_compositor();
-    let seat = AGENT_SEAT;
     let output = compositor
-        .add_output(seat, OutputMode::new(1920, 1080, 60.0, 1.0).expect("mode"))
+        .add_output(OutputMode::new(1920, 1080, 60.0, 1.0).expect("mode"))
         .expect("output");
     settle(&mut compositor);
 
     // Connect a normal app client and open a window.
-    let mut app = Client::connect_to(&mut compositor, seat);
+    let mut app = Client::connect(&mut compositor);
     app.bind_keyboard(&mut compositor);
     let win = app.open_window(&mut compositor);
     let cfg = app.window(win).configures[0].clone();
@@ -758,7 +757,7 @@ fn keyboard_interactivity_and_pointer_hit_testing() {
     );
 
     // Connect a layer-shell client with keyboard & pointer bound.
-    let mut lc = LayerClient::connect_to(&mut compositor, seat);
+    let mut lc = LayerClient::connect(&mut compositor);
     lc.bind_seat_devices(&mut compositor);
 
     // 1. Exclusive keyboard interactivity on Top takes focus immediately on map and gets keys.
@@ -784,21 +783,17 @@ fn keyboard_interactivity_and_pointer_hit_testing() {
     assert_eq!(app.keyboard_focus().surface, None);
 
     // Pressing a key delivers it to the exclusive layer surface.
-    compositor.key(seat, "a", true).expect("press");
-    compositor.key(seat, "a", false).expect("release");
+    compositor.key("a", true).expect("press");
+    compositor.key("a", false).expect("release");
     lc.roundtrip(&mut compositor);
     assert_eq!(lc.state.keys_pressed, vec![KEY_A]);
 
     // Clicking the window below cannot steal keyboard focus while an Exclusive layer holds it.
     compositor
-        .pointer_move(seat, Some(output), 500.0, 500.0)
+        .pointer_move(Some(output), 500.0, 500.0)
         .expect("move");
-    compositor
-        .pointer_button(seat, BUTTON_LEFT, true)
-        .expect("down");
-    compositor
-        .pointer_button(seat, BUTTON_LEFT, false)
-        .expect("up");
+    compositor.pointer_button(BUTTON_LEFT, true).expect("down");
+    compositor.pointer_button(BUTTON_LEFT, false).expect("up");
     lc.roundtrip(&mut compositor);
     app.roundtrip(&mut compositor);
     assert_eq!(
@@ -823,13 +818,13 @@ fn keyboard_interactivity_and_pointer_hit_testing() {
 
     // Clicking the OnDemand layer surface gives it keyboard focus and delivers pointer button.
     compositor
-        .pointer_move(seat, Some(output), 50.0, 50.0)
+        .pointer_move(Some(output), 50.0, 50.0)
         .expect("move onto bar");
     compositor
-        .pointer_button(seat, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("click bar down");
     compositor
-        .pointer_button(seat, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("click bar up");
     lc.roundtrip(&mut compositor);
     app.roundtrip(&mut compositor);
@@ -845,13 +840,13 @@ fn keyboard_interactivity_and_pointer_hit_testing() {
 
     // Clicking the window behind clears on-demand focus and returns keyboard focus to the window.
     compositor
-        .pointer_move(seat, Some(output), 500.0, 500.0)
+        .pointer_move(Some(output), 500.0, 500.0)
         .expect("move onto window");
     compositor
-        .pointer_button(seat, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("click window");
     compositor
-        .pointer_button(seat, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("release window");
     lc.roundtrip(&mut compositor);
     app.roundtrip(&mut compositor);
@@ -873,13 +868,13 @@ fn keyboard_interactivity_and_pointer_hit_testing() {
 
     lc.state.pointer_buttons.clear();
     compositor
-        .pointer_move(seat, Some(output), 50.0, 50.0)
+        .pointer_move(Some(output), 50.0, 50.0)
         .expect("move over click-through layer");
     compositor
-        .pointer_button(seat, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("click through");
     compositor
-        .pointer_button(seat, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("release through");
     lc.roundtrip(&mut compositor);
     app.roundtrip(&mut compositor);
@@ -900,16 +895,15 @@ fn keyboard_interactivity_and_pointer_hit_testing() {
 #[test]
 fn output_resize_output_removal_and_popup_dismissal() {
     let mut compositor = agents_compositor();
-    let seat = AGENT_SEAT;
     let out_a = compositor
-        .add_output(seat, OutputMode::new(1920, 1080, 60.0, 1.0).expect("mode"))
+        .add_output(OutputMode::new(1920, 1080, 60.0, 1.0).expect("mode"))
         .expect("out_a");
     let out_b = compositor
-        .add_output(seat, OutputMode::new(1280, 720, 60.0, 1.0).expect("mode"))
+        .add_output(OutputMode::new(1280, 720, 60.0, 1.0).expect("mode"))
         .expect("out_b");
     settle(&mut compositor);
 
-    let mut lc = LayerClient::connect_to(&mut compositor, seat);
+    let mut lc = LayerClient::connect(&mut compositor);
     assert_eq!(lc.state.outputs.len(), 2);
 
     // Pin a top bar to output B (index 1, 1280x720).
@@ -972,7 +966,7 @@ fn protocol_errors_end_only_the_offending_client() {
 
     // Case 1: buffer attached on initial commit before initial configure (InvalidSurfaceState = 0).
     {
-        let mut bad = LayerClient::connect_to(&mut compositor, yuna::OWNER_SEAT);
+        let mut bad = LayerClient::connect(&mut compositor);
         let idx = bad.create_layer_surface(Layer::Top, None, "early-buffer");
         bad.state.surfaces[idx].layer_surface.set_size(100, 50);
         bad.attach(idx, 100, 50, GREEN);
@@ -989,7 +983,7 @@ fn protocol_errors_end_only_the_offending_client() {
 
     // Case 2: zero width without Left|Right anchors (InvalidSize = 1).
     {
-        let mut bad = LayerClient::connect_to(&mut compositor, yuna::OWNER_SEAT);
+        let mut bad = LayerClient::connect(&mut compositor);
         let idx = bad.create_layer_surface(Layer::Top, None, "zero-width");
         bad.state.surfaces[idx]
             .layer_surface
@@ -1005,7 +999,7 @@ fn protocol_errors_end_only_the_offending_client() {
 
     // Case 3: surface already has another role (xdg_surface) -> ShellError::Role (0).
     {
-        let mut bad = LayerClient::connect_to(&mut compositor, yuna::OWNER_SEAT);
+        let mut bad = LayerClient::connect(&mut compositor);
         let qh = bad.queue.handle();
         let surface = bad
             .state
@@ -1035,7 +1029,7 @@ fn protocol_errors_end_only_the_offending_client() {
 
     // Case 4: surface already had a buffer committed before get_layer_surface -> AlreadyConstructed (2).
     {
-        let mut bad = LayerClient::connect_to(&mut compositor, yuna::OWNER_SEAT);
+        let mut bad = LayerClient::connect(&mut compositor);
         let qh = bad.queue.handle();
         let surface = bad
             .state
@@ -1080,7 +1074,7 @@ fn protocol_errors_end_only_the_offending_client() {
 
     // Case 5: exclusive edge set to an edge not in anchor -> InvalidExclusiveEdge (4).
     {
-        let mut bad = LayerClient::connect_to(&mut compositor, yuna::OWNER_SEAT);
+        let mut bad = LayerClient::connect(&mut compositor);
         let idx = bad.create_layer_surface(Layer::Top, None, "bad-edge");
         let ls = &bad.state.surfaces[idx].layer_surface;
         ls.set_anchor(Anchor::Top | Anchor::Left | Anchor::Right);
@@ -1112,7 +1106,7 @@ fn protocol_errors_end_only_the_offending_client() {
 fn a_buffer_before_the_configure_is_acknowledged_is_an_error() {
     let mut compositor = manual_compositor();
     for told in [None, Some(0xDEAD_BEEF)] {
-        let mut bad = LayerClient::connect_to(&mut compositor, yuna::OWNER_SEAT);
+        let mut bad = LayerClient::connect(&mut compositor);
         let bar = bad.create_layer_surface(Layer::Top, None, "unacknowledged");
         bad.state.surfaces[bar].layer_surface.set_size(100, 50);
         bad.state.surfaces[bar].surface.commit();
@@ -1139,7 +1133,7 @@ fn a_buffer_before_the_configure_is_acknowledged_is_an_error() {
 #[test]
 fn a_surface_enters_its_output_only_while_it_is_shown() {
     let mut compositor = manual_compositor();
-    let mut client = LayerClient::connect_to(&mut compositor, yuna::OWNER_SEAT);
+    let mut client = LayerClient::connect(&mut compositor);
     let bar = client.create_layer_surface(Layer::Top, None, "bar");
     for shown in 1..=2 {
         client.state.surfaces[bar].layer_surface.set_size(100, 50);
@@ -1168,7 +1162,7 @@ fn a_surface_enters_its_output_only_while_it_is_shown() {
 #[test]
 fn a_surface_past_the_outputs_edge_takes_a_smaller_buffer_undamaged() {
     let mut compositor = manual_compositor();
-    let mut client = LayerClient::connect_to(&mut compositor, yuna::OWNER_SEAT);
+    let mut client = LayerClient::connect(&mut compositor);
     let panel = client.create_layer_surface(Layer::Top, None, "panel");
     let layer_surface = &client.state.surfaces[panel].layer_surface;
     layer_surface.set_anchor(Anchor::Top | Anchor::Bottom);
@@ -1342,9 +1336,9 @@ fn run_random_steps(steps: &[(usize, Step)]) {
     let seat = AGENT_SEAT;
     let mut compositor = agents_compositor();
     let output = compositor
-        .add_output(seat, random_output(true))
+        .add_output(random_output(true))
         .expect("an output");
-    let mut app = Client::connect_to(&mut compositor, seat);
+    let mut app = Client::connect(&mut compositor);
     let window = app.open_window(&mut compositor);
     let asked = app.window(window).configures[0].clone();
     app.ack(window);
@@ -1352,17 +1346,15 @@ fn run_random_steps(steps: &[(usize, Step)]) {
     app.commit(window);
     app.roundtrip(&mut compositor);
     run_armed_deadlines(&mut compositor);
-    let mut client = LayerClient::connect_to(&mut compositor, seat);
+    let mut client = LayerClient::connect(&mut compositor);
     client.bind_seat_devices(&mut compositor);
     for (which, step) in steps {
         match *step {
             Step::Click(x, y) => {
-                compositor
-                    .pointer_move(seat, Some(output), x, y)
-                    .expect("moved");
+                compositor.pointer_move(Some(output), x, y).expect("moved");
                 for pressed in [true, false] {
                     compositor
-                        .pointer_button(seat, BUTTON_LEFT, pressed)
+                        .pointer_button(BUTTON_LEFT, pressed)
                         .expect("clicked");
                 }
             }
@@ -1385,7 +1377,7 @@ fn run_random_steps(steps: &[(usize, Step)]) {
         }
         let ended = client.try_roundtrip(&mut compositor).is_err();
         if ended || matches!(step, Step::Disconnect) {
-            client = LayerClient::connect_to(&mut compositor, seat);
+            client = LayerClient::connect(&mut compositor);
             client.bind_seat_devices(&mut compositor);
         }
         app.roundtrip(&mut compositor);
@@ -1415,9 +1407,7 @@ const TOP_LEFT: Anchor = Anchor::Top.union(Anchor::Left);
 /// A compositor with an agent's seat, whose input tests may send, and an output of `mode`.
 fn agents_output(mode: OutputMode) -> (Compositor, OutputId) {
     let mut compositor = agents_compositor();
-    let output = compositor
-        .add_output(AGENT_SEAT, mode)
-        .expect("the output fits");
+    let output = compositor.add_output(mode).expect("the output fits");
     settle(&mut compositor);
     (compositor, output)
 }
@@ -1504,7 +1494,7 @@ fn command(compositor: &mut Compositor, command: Command) {
 
 fn move_to(compositor: &mut Compositor, output: OutputId, (x, y): (f64, f64)) {
     compositor
-        .pointer_move(AGENT_SEAT, Some(output), x, y)
+        .pointer_move(Some(output), x, y)
         .expect("on the output");
 }
 
@@ -1512,7 +1502,7 @@ fn click(compositor: &mut Compositor, output: OutputId, at: (f64, f64)) {
     move_to(compositor, output, at);
     for pressed in [true, false] {
         compositor
-            .pointer_button(AGENT_SEAT, BUTTON_LEFT, pressed)
+            .pointer_button(BUTTON_LEFT, pressed)
             .expect("the button moves");
     }
 }
@@ -1525,9 +1515,9 @@ fn click(compositor: &mut Compositor, output: OutputId, at: (f64, f64)) {
 fn a_fullscreen_window_hides_what_is_around_it_too() {
     let (mut compositor, output) = agents_output(full_hd());
     let empty = pixel_at(&mut compositor, output, 50, 50);
-    let mut app = Client::connect_to(&mut compositor, AGENT_SEAT);
+    let mut app = Client::connect(&mut compositor);
     let window = show_window(&mut compositor, &mut app, RED);
-    let mut shell = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut shell = LayerClient::connect(&mut compositor);
     shell.bind_seat_devices(&mut compositor);
     let none = KeyboardInteractivity::None;
     let wallpaper = (Layer::Background, EVERY_EDGE, (0, 0));
@@ -1573,7 +1563,7 @@ fn the_pointer_follows_the_picture_beside_a_fullscreen_window_scrolled_away() {
         &mut compositor,
         Command::SetTiling(yuna_types::Tiling::Scrolling),
     );
-    let mut app = Client::connect_to(&mut compositor, AGENT_SEAT);
+    let mut app = Client::connect(&mut compositor);
     let first = show_window(&mut compositor, &mut app, RED);
     show_fullscreen(
         &mut compositor,
@@ -1585,7 +1575,7 @@ fn the_pointer_follows_the_picture_beside_a_fullscreen_window_scrolled_away() {
     show_window(&mut compositor, &mut app, BLUE);
     show_window(&mut compositor, &mut app, CYAN);
     command(&mut compositor, Command::FocusWindow(WindowId(2)));
-    let mut shell = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut shell = LayerClient::connect(&mut compositor);
     shell.bind_seat_devices(&mut compositor);
     let panel = (Layer::Top, TOP_LEFT, (400, 200));
     let none = KeyboardInteractivity::None;
@@ -1605,9 +1595,9 @@ fn the_pointer_follows_the_picture_beside_a_fullscreen_window_scrolled_away() {
 fn game_over_a_wallpaper(animated: bool) -> (Vec<Duration>, usize) {
     let mode = OutputMode::new(1920, 1080, 120.0, 1.0).expect("a usual mode");
     let (mut compositor, _) = agents_output(mode.with_vrr(48.0).expect("within its rate"));
-    let mut game = Client::connect_to(&mut compositor, AGENT_SEAT);
+    let mut game = Client::connect(&mut compositor);
     let window = show_window(&mut compositor, &mut game, RED);
-    let mut shell = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut shell = LayerClient::connect(&mut compositor);
     let wallpaper = (Layer::Background, EVERY_EDGE, (0, 0));
     let none = KeyboardInteractivity::None;
     let wallpaper = show_layer(&mut compositor, &mut shell, wallpaper, none, CYAN);
@@ -1668,7 +1658,7 @@ fn a_wallpaper_under_a_game_delays_none_of_its_frames() {
 #[test]
 fn a_configure_on_its_way_across_an_unmap_ends_nobody() {
     let (mut compositor, output) = agents_output(full_hd());
-    let mut shell = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut shell = LayerClient::connect(&mut compositor);
     let bar = (
         Layer::Top,
         Anchor::Top | Anchor::Left | Anchor::Right,
@@ -1705,7 +1695,7 @@ fn a_configure_on_its_way_across_an_unmap_ends_nobody() {
 #[test]
 fn an_unmapped_surface_starts_again_from_its_creation() {
     let (mut compositor, output) = agents_output(full_hd());
-    let mut shell = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut shell = LayerClient::connect(&mut compositor);
     shell.bind_seat_devices(&mut compositor);
     let panel = (Layer::Top, TOP_LEFT, (400, 100));
     let exclusive = KeyboardInteractivity::Exclusive;
@@ -1737,12 +1727,12 @@ fn an_unmapped_surface_starts_again_from_its_creation() {
 #[test]
 fn a_surface_hidden_by_a_game_leaves_it_the_keyboard() {
     let (mut compositor, _) = agents_output(full_hd());
-    let mut game = Client::connect_to(&mut compositor, AGENT_SEAT);
+    let mut game = Client::connect(&mut compositor);
     game.bind_keyboard(&mut compositor);
     let window = show_window(&mut compositor, &mut game, RED);
     let shown = (window, WindowId(1));
     show_fullscreen(&mut compositor, &mut game, shown, (1920, 1080), BLUE);
-    let mut shell = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut shell = LayerClient::connect(&mut compositor);
     shell.bind_seat_devices(&mut compositor);
     let launcher = (Layer::Top, TOP_LEFT, (400, 100));
     let exclusive = KeyboardInteractivity::Exclusive;
@@ -1772,7 +1762,7 @@ fn a_surface_hidden_by_a_game_leaves_it_the_keyboard() {
 #[test]
 fn a_clicked_bar_lets_the_keyboard_go() {
     let (mut compositor, output) = agents_output(full_hd());
-    let mut shell = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut shell = LayerClient::connect(&mut compositor);
     shell.bind_seat_devices(&mut compositor);
     let wallpaper = (Layer::Background, EVERY_EDGE, (0, 0));
     let none = KeyboardInteractivity::None;
@@ -1787,7 +1777,7 @@ fn a_clicked_bar_lets_the_keyboard_go() {
     assert_eq!(shell.state.keyboard_surface, None);
 
     click(&mut compositor, output, (50.0, 50.0));
-    let mut app = Client::connect_to(&mut compositor, AGENT_SEAT);
+    let mut app = Client::connect(&mut compositor);
     app.bind_keyboard(&mut compositor);
     let window = show_window(&mut compositor, &mut app, BLUE);
     shell.roundtrip(&mut compositor);
@@ -1814,10 +1804,10 @@ fn a_clicked_bar_lets_the_keyboard_go() {
 #[test]
 fn a_window_clicked_under_a_launcher_has_the_keyboard_after_it() {
     let (mut compositor, output) = agents_output(full_hd());
-    let mut app = Client::connect_to(&mut compositor, AGENT_SEAT);
+    let mut app = Client::connect(&mut compositor);
     app.bind_keyboard(&mut compositor);
     let window = show_window(&mut compositor, &mut app, BLUE);
-    let mut shell = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut shell = LayerClient::connect(&mut compositor);
     shell.bind_seat_devices(&mut compositor);
     let bar = (Layer::Top, TOP_LEFT, (400, 100));
     let on_demand = KeyboardInteractivity::OnDemand;
@@ -1846,9 +1836,9 @@ fn a_window_clicked_under_a_launcher_has_the_keyboard_after_it() {
 #[test]
 fn a_layer_surfaces_image_is_told_shown_or_not() {
     let (mut compositor, output) = agents_output(full_hd());
-    let mut app = Client::connect_to(&mut compositor, AGENT_SEAT);
+    let mut app = Client::connect(&mut compositor);
     let window = show_window(&mut compositor, &mut app, RED);
-    let mut shell = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut shell = LayerClient::connect(&mut compositor);
     let bar = (Layer::Top, TOP_LEFT, (400, 100));
     let none = KeyboardInteractivity::None;
     let index = show_layer(&mut compositor, &mut shell, bar, none, GREEN);
@@ -1891,7 +1881,7 @@ fn a_layer_surfaces_image_is_told_shown_or_not() {
     };
     command(&mut compositor, off);
     compositor
-        .add_output(AGENT_SEAT, full_hd())
+        .add_output(full_hd())
         .expect("a second output, for a seat keeps one");
     draw(&shell, GREEN);
     shell.roundtrip(&mut compositor);
@@ -1906,7 +1896,7 @@ fn a_layer_surfaces_image_is_told_shown_or_not() {
 fn a_bar_is_told_its_scale_first_and_shows_its_subsurfaces() {
     let mode = |scale| OutputMode::new(1920, 1080, 60.0, scale).expect("a usual mode");
     let (mut compositor, output) = agents_output(mode(2.0));
-    let mut shell = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut shell = LayerClient::connect(&mut compositor);
     shell.bind_seat_devices(&mut compositor);
     let bar = (
         Layer::Top,
@@ -1957,7 +1947,7 @@ fn a_bar_is_told_its_scale_first_and_shows_its_subsurfaces() {
 #[test]
 fn a_menu_does_not_take_the_keyboard_from_an_exclusive_surface() {
     let (mut compositor, output) = agents_output(full_hd());
-    let mut app = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut app = LayerClient::connect(&mut compositor);
     app.bind_seat_devices(&mut compositor);
     let handle = app.queue.handle();
     let globals = app.state.compositor.clone().expect("wl_compositor");
@@ -1979,7 +1969,7 @@ fn a_menu_does_not_take_the_keyboard_from_an_exclusive_surface() {
     app.roundtrip(&mut compositor);
     settle(&mut compositor);
 
-    let mut holder = LayerClient::connect_to(&mut compositor, AGENT_SEAT);
+    let mut holder = LayerClient::connect(&mut compositor);
     holder.bind_seat_devices(&mut compositor);
     let corner = Anchor::Bottom | Anchor::Right;
     let exclusive = KeyboardInteractivity::Exclusive;
@@ -1993,7 +1983,7 @@ fn a_menu_does_not_take_the_keyboard_from_an_exclusive_surface() {
         (placed.x + 100.0, placed.y + 100.0),
     );
     compositor
-        .pointer_button(AGENT_SEAT, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("the button moves");
     app.roundtrip(&mut compositor);
     let pressed = app.state.button_serial;

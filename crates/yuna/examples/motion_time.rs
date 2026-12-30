@@ -1827,9 +1827,7 @@ mod tests {
         .unwrap();
         let output = compositor.output_descriptions()[0].id;
         let open = |compositor: &mut Compositor, id| {
-            compositor
-                .hold_window_id_in_layout(OWNER_SEAT, WindowId(id))
-                .unwrap();
+            compositor.hold_window_id_in_layout(WindowId(id)).unwrap();
         };
         for id in 1..=COLUMNS as u64 {
             open(&mut compositor, id);

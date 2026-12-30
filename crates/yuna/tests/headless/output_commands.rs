@@ -322,7 +322,7 @@ fn an_outputs_values_the_renderer_and_the_count_of_outputs_bound_every_seat() {
 #[test]
 fn a_workspaces_name_past_its_bound_is_refused_on_an_agents_seat() {
     let (mut compositor, agent, first) = agents_seat();
-    let mut client = Client::connect_to(&mut compositor, agent.seat);
+    let mut client = Client::connect(&mut compositor);
     open_and_commit(&mut compositor, &mut client, RED);
     run_armed_deadlines(&mut compositor);
     let window = compositor
@@ -436,9 +436,7 @@ fn an_output_configured_past_the_pixels_bound_is_taken_when_it_gains_none() {
     let (mut compositor, agent, first) = agents_seat();
     for _ in 0..2 {
         let large = OutputMode::new(MAX_OUTPUT_SIDE, MAX_OUTPUT_SIDE, 60.0, 1.0).expect("a mode");
-        compositor
-            .add_output(agent.seat, large)
-            .expect("the output comes");
+        compositor.add_output(large).expect("the output comes");
     }
     let total: u64 = compositor
         .output_descriptions()
@@ -513,7 +511,7 @@ fn a_caller_of_no_seat_is_refused_before_anything_else() {
     ];
     for seat in [SeatId(999), OWNER_SEAT, agent.seat] {
         if seat == agent.seat {
-            compositor.close_seat(seat).expect("the seat closes");
+            compositor.close_seat().expect("the seat closes");
             run_armed_deadlines(&mut compositor);
             compositor.take_events();
         }

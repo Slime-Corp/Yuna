@@ -57,15 +57,13 @@ fn compositor(folder: &Folder, outputs: Vec<OutputMode>, idle_seconds: u32) -> C
 }
 
 /// The owner's seat's display.
-fn display_of(compositor: &Compositor, seat: SeatId) -> X11Display {
-    compositor
-        .x11_display(seat)
-        .expect("the seat has a display")
+fn display_of(compositor: &Compositor) -> X11Display {
+    compositor.x11_display().expect("the seat has a display")
 }
 
 /// The process id of the Xwayland serving `seat`'s display; none at rest.
-fn server_of(compositor: &Compositor, seat: SeatId) -> Option<i32> {
-    display_of(compositor, seat).server
+fn server_of(compositor: &Compositor) -> Option<i32> {
+    display_of(compositor).server
 }
 
 /// The cookie of `display`'s Xauthority file, which must hold one entry: `FamilyWild`, no
@@ -208,7 +206,7 @@ fn xsettings_integer(blob: &[u8], name: &str) -> Option<i32> {
 fn xwayland_starts_on_the_first_connection_and_serves_it() {
     let folder = Folder::new("xwayland-first");
     let mut compositor = compositor(&folder, vec![OutputMode::default()], IDLE_SECONDS);
-    let display = display_of(&compositor, OWNER_SEAT);
+    let display = display_of(&compositor);
     assert!(display.number < MAX_DISPLAYS);
     assert_eq!(display.name(), format!(":{}", display.number));
     assert_eq!(display.xauthority, folder.0.join("owner.x11/Xauthority"));
@@ -226,7 +224,7 @@ fn xwayland_starts_on_the_first_connection_and_serves_it() {
     compositor
         .dispatch(Some(Duration::from_millis(100)))
         .expect("Yuna dispatches");
-    assert_eq!(server_of(&compositor, OWNER_SEAT), None);
+    assert_eq!(server_of(&compositor), None);
 
     let client = answered_client(display.number, checked_cookie_of(&display));
     let (connection, took) = serve(&mut compositor, client).expect("the client is answered");
@@ -234,7 +232,7 @@ fn xwayland_starts_on_the_first_connection_and_serves_it() {
         "an X11 client's first reply came {} ms after it connected",
         took.as_millis()
     );
-    let pid = server_of(&compositor, OWNER_SEAT).expect("Xwayland runs");
+    let pid = server_of(&compositor).expect("Xwayland runs");
     let name = fs::read_to_string(format!("/proc/{pid}/comm")).expect("Xwayland's process");
     assert_eq!(name.trim_end(), "Xwayland");
     drop(connection);
@@ -255,10 +253,10 @@ fn xwayland_starts_on_the_first_connection_and_serves_it() {
 fn xwayland_on_the_software_device_loads_no_gpu_driver() {
     let folder = Folder::new("xwayland-software");
     let mut compositor = compositor(&folder, vec![OutputMode::default()], IDLE_SECONDS);
-    let display = display_of(&compositor, OWNER_SEAT);
+    let display = display_of(&compositor);
     let client = answered_client(display.number, checked_cookie_of(&display));
     let (connection, _) = serve(&mut compositor, client).expect("answered");
-    let pid = server_of(&compositor, OWNER_SEAT).expect("Xwayland runs");
+    let pid = server_of(&compositor).expect("Xwayland runs");
     let maps = fs::read_to_string(format!("/proc/{pid}/maps")).expect("Xwayland's mappings");
     let drivers: Vec<&str> = maps
         .lines()
@@ -280,7 +278,7 @@ fn the_first_client_reads_xft_dpi_of_the_largest_scale() {
         OutputMode::new(1920, 1080, 60.0, 1.0).expect("a valid mode"),
     ];
     let mut compositor = compositor(&folder, outputs, IDLE_SECONDS);
-    let display = display_of(&compositor, OWNER_SEAT);
+    let display = display_of(&compositor);
     let (number, cookie) = (display.number, checked_cookie_of(&display));
     let client = thread::spawn(move || -> Result<(Vec<u8>, Vec<u8>, bool), String> {
         let connection = connect(number, Some(&cookie)).map_err(|e| e.to_string())?;
@@ -341,7 +339,7 @@ fn the_first_client_reads_xft_dpi_of_the_largest_scale() {
 fn a_client_without_the_cookie_is_refused() {
     let folder = Folder::new("xwayland-refused");
     let mut compositor = compositor(&folder, vec![OutputMode::default()], IDLE_SECONDS);
-    let display = display_of(&compositor, OWNER_SEAT);
+    let display = display_of(&compositor);
     let number = display.number;
     let refusals = thread::spawn(move || {
         let refused = |result: Result<RustConnection, ConnectError>| match result {
@@ -364,7 +362,6 @@ fn a_client_without_the_cookie_is_refused() {
 fn a_seat_s_cookie_does_not_open_another_seat_s_display() {
     struct Of {
         compositor: Compositor,
-        seat: SeatId,
         number: u32,
         cookie: Vec<u8>,
         xauthority: PathBuf,
@@ -378,16 +375,15 @@ fn a_seat_s_cookie_does_not_open_another_seat_s_display() {
             ..crate::of_an_agents_seat()
         })
         .expect("the compositor starts");
-        assert_eq!(compositor.x11_display(OWNER_SEAT), None);
+        assert_eq!(compositor.x11_display(), None);
         compositor
-            .listen_for_seat(seat, folder.0.join(format!("seat-{}", seat.0)))
+            .listen_for_seat(folder.0.join(format!("seat-{}", seat.0)))
             .expect("the seat listens");
-        let display = display_of(&compositor, seat);
+        let display = display_of(&compositor);
         let xauthority = folder.0.join(format!("seat-{}.x11/Xauthority", seat.0));
         assert_eq!(display.xauthority, xauthority);
         Of {
             compositor,
-            seat,
             number: display.number,
             cookie: checked_cookie_of(&display),
             xauthority,
@@ -409,18 +405,18 @@ fn a_seat_s_cookie_does_not_open_another_seat_s_display() {
         let client = answered_client(number, own.cookie.clone());
         serve(&mut own.compositor, client).expect("the display lets its own cookie in");
     }
-    let server_a = server_of(&a.compositor, a.seat).expect("a's Xwayland");
-    let server_b = server_of(&b.compositor, b.seat).expect("b's Xwayland");
+    let server_a = server_of(&a.compositor).expect("a's Xwayland");
+    let server_b = server_of(&b.compositor).expect("b's Xwayland");
     assert_ne!(server_a, server_b, "one Xwayland per Yuna");
 
-    a.compositor.close_seat(a.seat).expect("a's seat closes");
+    a.compositor.close_seat().expect("a's seat closes");
     dispatch_until(&mut a.compositor, "a's Xwayland is reaped", |_| {
         !exists(server_a)
     });
-    assert_eq!(a.compositor.x11_display(a.seat), None);
+    assert_eq!(a.compositor.x11_display(), None);
     assert!(!a.xauthority.exists());
     assert!(b.xauthority.exists());
-    assert_eq!(server_of(&b.compositor, b.seat), Some(server_b));
+    assert_eq!(server_of(&b.compositor), Some(server_b));
 }
 
 /// With a delay of 1 s, Xwayland ends 1 s after its last X11 client left, its manager still
@@ -429,14 +425,14 @@ fn a_seat_s_cookie_does_not_open_another_seat_s_display() {
 fn xwayland_stops_when_idle_and_starts_again() {
     let folder = Folder::new("xwayland-idle");
     let mut compositor = compositor(&folder, vec![OutputMode::default()], 1);
-    let display = display_of(&compositor, OWNER_SEAT);
+    let display = display_of(&compositor);
     let client = answered_client(display.number, checked_cookie_of(&display));
     let (connection, _) = serve(&mut compositor, client).expect("answered");
-    let first = server_of(&compositor, OWNER_SEAT).expect("Xwayland runs");
+    let first = server_of(&compositor).expect("Xwayland runs");
     drop(connection);
     let left = Instant::now();
     dispatch_until(&mut compositor, "Xwayland stops when idle", |compositor| {
-        server_of(compositor, OWNER_SEAT).is_none()
+        server_of(compositor).is_none()
     });
     let idle = left.elapsed();
     eprintln!(
@@ -451,7 +447,7 @@ fn xwayland_stops_when_idle_and_starts_again() {
 
     let client = answered_client(display.number, checked_cookie_of(&display));
     serve(&mut compositor, client).expect("a new connection is answered");
-    let second = server_of(&compositor, OWNER_SEAT).expect("Xwayland runs again");
+    let second = server_of(&compositor).expect("Xwayland runs again");
     assert_ne!(first, second);
 }
 
@@ -462,7 +458,7 @@ fn xwayland_stops_when_idle_and_starts_again() {
 fn xwaylands_idle_stop_is_named_by_the_rest_auditor() {
     let folder = Folder::new("xwayland-rest-audit");
     let mut compositor = compositor(&folder, vec![OutputMode::default()], 1);
-    let display = display_of(&compositor, OWNER_SEAT);
+    let display = display_of(&compositor);
     let client = answered_client(display.number, checked_cookie_of(&display));
     let (connection, _) = serve(&mut compositor, client).expect("answered");
     let before = compositor.rest_counts();
@@ -480,7 +476,7 @@ fn xwaylands_idle_stop_is_named_by_the_rest_auditor() {
 
     drop(connection);
     dispatch_until(&mut compositor, "Xwayland stops when idle", |compositor| {
-        server_of(compositor, OWNER_SEAT).is_none()
+        server_of(compositor).is_none()
     });
     let window = compositor.rest_counts().since(&before);
     assert_eq!(
@@ -503,16 +499,16 @@ fn xwaylands_idle_stop_is_named_by_the_rest_auditor() {
 fn a_crash_of_xwayland_leaves_yuna_running() {
     let folder = Folder::new("xwayland-crash");
     let mut compositor = compositor(&folder, vec![OutputMode::default()], IDLE_SECONDS);
-    let display = display_of(&compositor, OWNER_SEAT);
+    let display = display_of(&compositor);
     let client = answered_client(display.number, checked_cookie_of(&display));
     let (connection, _) = serve(&mut compositor, client).expect("answered");
-    let first = server_of(&compositor, OWNER_SEAT).expect("Xwayland runs");
+    let first = server_of(&compositor).expect("Xwayland runs");
     let pid = Pid::from_raw(first).expect("a process id");
     kill_process(pid, Signal::KILL).expect("Xwayland is killed");
     dispatch_until(
         &mut compositor,
         "the killed Xwayland is reaped",
-        |compositor| server_of(compositor, OWNER_SEAT).is_none(),
+        |compositor| server_of(compositor).is_none(),
     );
     assert!(!exists(first), "Xwayland was not reaped");
     // Its socket is closed: the reply fails at once.
@@ -521,7 +517,7 @@ fn a_crash_of_xwayland_leaves_yuna_running() {
 
     let client = answered_client(display.number, checked_cookie_of(&display));
     serve(&mut compositor, client).expect("a new connection is answered");
-    assert_ne!(server_of(&compositor, OWNER_SEAT), Some(first));
+    assert_ne!(server_of(&compositor), Some(first));
 }
 
 /// Xwayland killed twice in a row: the first time it starts again at once, the second its
@@ -533,7 +529,7 @@ fn a_crash_of_xwayland_leaves_yuna_running() {
 fn a_second_crash_in_a_row_pauses_before_xwayland_starts_again() {
     let folder = Folder::new("xwayland-crash-loop");
     let mut compositor = compositor(&folder, vec![OutputMode::default()], IDLE_SECONDS);
-    let display = display_of(&compositor, OWNER_SEAT);
+    let display = display_of(&compositor);
     let pauses = |compositor: &Compositor| {
         compositor
             .rest_counts()
@@ -546,13 +542,13 @@ fn a_second_crash_in_a_row_pauses_before_xwayland_starts_again() {
         let client = answered_client(display.number, checked_cookie_of(&display));
         let (connection, _) = serve(&mut compositor, client).expect("answered");
         assert_eq!(pauses(&compositor), 0, "a pause before start {start}");
-        let pid = server_of(&compositor, OWNER_SEAT).expect("Xwayland runs");
+        let pid = server_of(&compositor).expect("Xwayland runs");
         killed = Instant::now();
         kill_process(Pid::from_raw(pid).expect("a pid"), Signal::KILL).expect("killed");
         dispatch_until(
             &mut compositor,
             "the killed Xwayland is reaped",
-            |compositor| server_of(compositor, OWNER_SEAT).is_none(),
+            |compositor| server_of(compositor).is_none(),
         );
         drop(connection);
     }
@@ -590,7 +586,7 @@ fn a_display_whose_abstract_name_is_taken_is_skipped() {
     }
     assert_eq!(held.len(), 2, "two free numbers");
     let mut compositor = compositor(&folder, vec![OutputMode::default()], IDLE_SECONDS);
-    let display = display_of(&compositor, OWNER_SEAT);
+    let display = display_of(&compositor);
     for (number, listener) in &held {
         assert_ne!(display.number, *number, "Yuna took a number held");
         let lock = fs::read_to_string(format!("/tmp/.X{number}-lock"));
@@ -611,13 +607,12 @@ fn a_display_whose_abstract_name_is_taken_is_skipped() {
 fn no_xwayland_when_it_is_off() {
     let folder = Folder::new("xwayland-off");
     let mut compositor = agents_compositor();
-    let seat = AGENT_SEAT;
     let socket = folder.0.join("seat");
     compositor
-        .listen_for_seat(seat, socket.clone())
+        .listen_for_seat(socket.clone())
         .expect("the seat listens");
-    assert_eq!(compositor.x11_display(OWNER_SEAT), None);
-    assert_eq!(compositor.x11_display(seat), None);
+    assert_eq!(compositor.x11_display(), None);
+    assert_eq!(compositor.x11_display(), None);
     assert!(!folder.0.join("seat.x11").exists());
 }
 
@@ -637,12 +632,11 @@ fn xwayland_missing_from_path_gives_no_display() {
         ..crate::of_an_agents_seat()
     })
     .expect("the compositor starts without Xwayland");
-    let seat = AGENT_SEAT;
     compositor
-        .listen_for_seat(seat, folder.0.join("seat"))
+        .listen_for_seat(folder.0.join("seat"))
         .expect("the seat listens");
-    assert_eq!(compositor.x11_display(OWNER_SEAT), None);
-    assert_eq!(compositor.x11_display(seat), None);
+    assert_eq!(compositor.x11_display(), None);
+    assert_eq!(compositor.x11_display(), None);
     assert!(!folder.0.join("owner.x11").exists());
     assert!(!folder.0.join("seat.x11").exists());
 }
@@ -660,12 +654,12 @@ fn a_seat_with_a_display_is_refused_another() {
         ..crate::of_an_agents_seat()
     })
     .expect("the compositor starts");
-    let first = display_of(&compositor, AGENT_SEAT);
+    let first = display_of(&compositor);
     let refused = compositor
-        .listen_for_seat(AGENT_SEAT, folder.0.join("seat"))
+        .listen_for_seat(folder.0.join("seat"))
         .expect_err("a second display");
     assert!(refused.to_string().contains("an X display already"));
-    assert_eq!(display_of(&compositor, AGENT_SEAT), first);
+    assert_eq!(display_of(&compositor), first);
     assert!(!folder.0.join("seat").exists());
 }
 
@@ -684,17 +678,17 @@ fn yuna_rests_with_xwayland_idle() {
             .dispatch(Some(Duration::from_millis(300)))
             .expect("Yuna dispatches");
         assert_eq!(compositor.counters().wakeups, before, "Yuna woke");
-        assert_eq!(server_of(compositor, OWNER_SEAT), None);
+        assert_eq!(server_of(compositor), None);
     };
     rests(&mut compositor);
 
-    let display = display_of(&compositor, OWNER_SEAT);
+    let display = display_of(&compositor);
     let client = answered_client(display.number, checked_cookie_of(&display));
     let (connection, _) = serve(&mut compositor, client).expect("answered");
-    let pid = server_of(&compositor, OWNER_SEAT).expect("Xwayland runs");
+    let pid = server_of(&compositor).expect("Xwayland runs");
     drop(connection);
     dispatch_until(&mut compositor, "Xwayland stops when idle", |compositor| {
-        server_of(compositor, OWNER_SEAT).is_none()
+        server_of(compositor).is_none()
     });
     assert!(!exists(pid));
     rests(&mut compositor);

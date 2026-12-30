@@ -23,9 +23,11 @@
 //! fake key `<LVL3>`, which every evdev keymap has and no keyboard: a program that reads physical
 //! keys, as Chromium, SDL and Wine do, knows Right Alt.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::CStr;
 use std::ops::RangeInclusive;
+use std::rc::Rc;
 
 use yuna_seat::Modifiers;
 
@@ -208,6 +210,19 @@ pub type Chord = Vec<Keycode>;
 /// each.
 type Typed = HashMap<Keysym, Chord>;
 
+/// How many states that are not plain a keymap keeps the keys' table of. An agent types from one or
+/// two, a text that changes groups under Caps Lock from one a group; a table takes some tens of
+/// KiB.
+const MAX_TABLES_KEPT: usize = 8;
+
+/// What the keys type from one state that is not plain.
+struct Table {
+    from: Modifiers,
+    /// The level keys held then, which add nothing to a chord.
+    held: Vec<Keycode>,
+    typed: Rc<Typed>,
+}
+
 /// An agent's seat's keymap: its layout's names, the keymap compiled from them, and how its keys
 /// type and switch groups, read once when it is set.
 pub struct SeatKeymap {
@@ -226,6 +241,10 @@ pub struct SeatKeymap {
     alone: Vec<HashMap<Keysym, Keycode>>,
     /// For each group, the chords that lock another group, and that group.
     switches: Vec<Vec<(u32, Chord)>>,
+    /// What its keys type from the last states met that are not plain, such as one with Caps Lock
+    /// locked: read once for all the texts typed from there, [`MAX_TABLES_KEPT`] at most, the last
+    /// used at the end.
+    tables: RefCell<Vec<Table>>,
 }
 
 impl SeatKeymap {
@@ -288,7 +307,39 @@ impl SeatKeymap {
             typed,
             alone,
             switches,
+            tables: RefCell::default(),
         })
+    }
+
+    /// What its keys type from `state`, which is not plain, with `held` pressed: kept from the last
+    /// time, or read now.
+    fn typed_from_state(&self, state: Modifiers, held: &HashSet<Keycode>) -> Option<Rc<Typed>> {
+        let level_keys = self.level_keys.get(state.group as usize)?;
+        let held_ones = || level_keys.iter().filter(|key| held.contains(key));
+        let mut tables = self.tables.borrow_mut();
+        let kept = tables
+            .iter()
+            .position(|table| table.from == state && table.held.iter().eq(held_ones()));
+        let table = match kept {
+            Some(index) => tables.remove(index),
+            None => Table {
+                from: state,
+                held: held_ones().copied().collect(),
+                typed: Rc::new(typed_from(
+                    &self.keymap,
+                    &self.keys,
+                    level_keys,
+                    state,
+                    held,
+                )),
+            },
+        };
+        if tables.len() == MAX_TABLES_KEPT {
+            tables.remove(0);
+        }
+        let typed = table.typed.clone();
+        tables.push(table);
+        Some(typed)
     }
 
     /// The layout that it is compiled from.
@@ -370,9 +421,6 @@ pub struct KeyPlanner<'a> {
     held: &'a HashSet<Keycode>,
     start: Modifiers,
     state: Modifiers,
-    /// What the keys type from each state met that is not plain, such as one with Caps Lock
-    /// locked, or Shift held before typing started.
-    tables: HashMap<Modifiers, Typed>,
 }
 
 impl<'a> KeyPlanner<'a> {
@@ -387,7 +435,6 @@ impl<'a> KeyPlanner<'a> {
             held,
             start,
             state: start,
-            tables: HashMap::new(),
         }
     }
 
@@ -444,22 +491,17 @@ impl<'a> KeyPlanner<'a> {
     }
 
     /// The chord that types `keysym` from `state`, from the table read when the keymap was set
-    /// for a plain state, or from one read now for another. Only with keys X11 carries, so that
+    /// for a plain state, or from the one kept for another. Only with keys X11 carries, so that
     /// the character reaches an X11 window too.
-    fn chord_from(&mut self, state: Modifiers, keysym: Keysym) -> Option<Chord> {
-        let keymap = self.keymap;
-        let level_keys = keymap.level_keys.get(state.group as usize)?;
-        let chord = if is_plain(&state) {
-            keymap.typed.get(state.group as usize)?.get(&keysym)
+    fn chord_from(&self, state: Modifiers, keysym: Keysym) -> Option<Chord> {
+        let of_state;
+        let typed = if is_plain(&state) {
+            self.keymap.typed.get(state.group as usize)?
         } else {
-            let held = self.held;
-            self.tables
-                .entry(state)
-                .or_insert_with(|| {
-                    typed_from(&keymap.keymap, &keymap.keys, level_keys, state, held)
-                })
-                .get(&keysym)
-        }?;
+            of_state = self.keymap.typed_from_state(state, self.held)?;
+            &*of_state
+        };
+        let chord = typed.get(&keysym)?;
         chord
             .iter()
             .all(|&key| reaches_x11(key))
@@ -987,6 +1029,37 @@ mod tests {
             ["AC01"]
         );
         assert!(planner.chords_for(sym("a")).is_none());
+    }
+
+    /// A second text typed with Caps Lock on reads no key again; a level key held makes another table;
+    /// and the states least lately used are forgotten past the bound.
+    #[test]
+    fn what_the_keys_type_from_a_state_is_kept_for_the_next_text() {
+        let us = SeatKeymap::compile(KeyboardLayout::agents_default()).expect("us compiles");
+        let locked = |locked| Modifiers { locked, ..plain(0) };
+        let nothing = HashSet::new();
+        let table = |state, held| us.typed_from_state(state, held).expect("a group of us");
+        let caps = table(locked(1 << 1), &nothing);
+        for text in ["Yuna", "again"] {
+            let mut planner = KeyPlanner::new(&us, locked(1 << 1), &nothing);
+            for letter in text.chars() {
+                planner
+                    .chords_for(Keysym::of_char(letter))
+                    .expect("a letter of us");
+            }
+        }
+        assert!(Rc::ptr_eq(&caps, &table(locked(1 << 1), &nothing)));
+
+        let shift = HashSet::from([us.level_keys[0][0]]);
+        assert!(!Rc::ptr_eq(&caps, &table(locked(1 << 1), &shift)));
+        let of_no_level = HashSet::from([key_of(&us.keymap, "AC01")]);
+        assert!(Rc::ptr_eq(&caps, &table(locked(1 << 1), &of_no_level)));
+
+        for other in 0..MAX_TABLES_KEPT as u32 {
+            table(locked(1 << (8 + other)), &nothing);
+        }
+        assert_eq!(us.tables.borrow().len(), MAX_TABLES_KEPT);
+        assert!(!Rc::ptr_eq(&caps, &table(locked(1 << 1), &nothing)));
     }
 
     #[test]

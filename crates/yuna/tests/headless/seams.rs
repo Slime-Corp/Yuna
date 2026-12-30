@@ -109,9 +109,9 @@ fn a_waker_on_another_thread_ends_a_waiting_round_and_is_named() {
 /// for another client, an unknown id, an object that is no surface, or a client gone.
 #[test]
 fn a_clients_key_finds_its_window_by_its_surface_and_nothing_else() {
-    let (mut compositor, seat) = with_agent_seat();
-    let (key, mut client) = Client::connect_keyed(&mut compositor, seat);
-    let (other_key, mut other) = Client::connect_keyed(&mut compositor, seat);
+    let (mut compositor, _) = with_agent_seat();
+    let (key, mut client) = Client::connect_keyed(&mut compositor);
+    let (other_key, mut other) = Client::connect_keyed(&mut compositor);
     let w = client.open_window(&mut compositor);
     let surface = client.window(w).surface.id().protocol_id();
     assert_eq!(
@@ -136,14 +136,14 @@ fn a_clients_key_finds_its_window_by_its_surface_and_nothing_else() {
 
 /// A seat set to open windows floating opens its clients' new windows floating, asked 0 × 0,
 /// centred on its output at the size their client commits, which they follow at each commit,
-/// their corner kept. Set back, the seat's new windows tile. An unknown seat is refused.
+/// their corner kept. Set back, the seat's new windows tile. A closed seat is refused.
 #[test]
 fn a_floating_seats_windows_open_floating_at_their_clients_size() {
     let (mut compositor, seat) = with_agent_seat();
     compositor
-        .set_seat_opens_floating(seat, true)
+        .set_seat_opens_floating(true)
         .expect("the seat opens windows floating");
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let w = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, w, (300, 200));
     let description = compositor.windows()[0].clone();
@@ -174,7 +174,7 @@ fn a_floating_seats_windows_open_floating_at_their_clients_size() {
     );
 
     compositor
-        .set_seat_opens_floating(seat, false)
+        .set_seat_opens_floating(false)
         .expect("the seat tiles again");
     let tiled = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, tiled, (300, 200));
@@ -183,10 +183,10 @@ fn a_floating_seats_windows_open_floating_at_their_clients_size() {
     assert!(windows[0].floating, "a window open stays as it is");
     assert!(!windows[1].floating);
 
-    let unknown = SeatId(99);
+    compositor.close_seat().expect("the seat closes");
     assert_eq!(
-        compositor.set_seat_opens_floating(unknown, true),
-        Err(Refusal::UnknownSeat(unknown))
+        compositor.set_seat_opens_floating(true),
+        Err(Refusal::UnknownSeat(seat))
     );
 }
 
@@ -196,11 +196,11 @@ fn a_floating_seats_windows_open_floating_at_their_clients_size() {
 /// asked its column's size.
 #[test]
 fn an_oversized_window_opens_at_its_size_on_a_floating_seat_and_tiles_without() {
-    let (mut compositor, seat) = with_agent_seat();
+    let (mut compositor, _) = with_agent_seat();
     compositor
-        .set_seat_opens_floating(seat, true)
+        .set_seat_opens_floating(true)
         .expect("the seat opens windows floating");
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let w = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, w, (8_692, 64));
     let description = compositor.windows()[0].clone();
@@ -211,7 +211,7 @@ fn an_oversized_window_opens_at_its_size_on_a_floating_seat_and_tiles_without() 
     assert_eq!((told.width, told.height), (0, 0), "it chooses its size");
 
     compositor
-        .set_seat_opens_floating(seat, false)
+        .set_seat_opens_floating(false)
         .expect("the seat tiles again");
     let tiled = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, tiled, (8_692, 64));
@@ -229,11 +229,11 @@ fn an_oversized_window_opens_at_its_size_on_a_floating_seat_and_tiles_without() 
 /// window, an unknown one and a place that is no number are refused, nothing changed.
 #[test]
 fn a_floating_window_placed_moves_with_no_configure() {
-    let (mut compositor, seat) = with_agent_seat();
+    let (mut compositor, _) = with_agent_seat();
     compositor
-        .set_seat_opens_floating(seat, true)
+        .set_seat_opens_floating(true)
         .expect("the seat opens windows floating");
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let w = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, w, (300, 200));
     let window = compositor.windows()[0].id;
@@ -265,9 +265,9 @@ fn a_floating_window_placed_moves_with_no_configure() {
     assert_eq!(place(&compositor, window), fitted);
 
     compositor
-        .set_seat_opens_floating(seat, false)
+        .set_seat_opens_floating(false)
         .expect("the seat opens windows tiled");
-    let mut other = Client::connect_to(&mut compositor, seat);
+    let mut other = Client::connect(&mut compositor);
     let t = other.open_window(&mut compositor);
     map(&mut compositor, &mut other, t, (300, 200));
     let tiled = compositor.windows()[1].id;
@@ -311,9 +311,9 @@ fn sizes_since(client: &Client, window: usize, since: usize) -> Vec<(i32, i32)> 
 fn a_floating_window_given_a_size_is_asked_it_once_then_follows_its_client() {
     let (mut compositor, seat) = with_agent_seat();
     compositor
-        .set_seat_opens_floating(seat, true)
+        .set_seat_opens_floating(true)
         .expect("the seat opens windows floating");
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let w = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, w, (320, 240));
     let window = compositor.windows()[0].id;
@@ -367,7 +367,7 @@ fn a_floating_window_given_a_size_is_asked_it_once_then_follows_its_client() {
 #[test]
 fn a_floating_window_given_the_size_it_is_asked_already_is_told_it_and_its_answer_ends_the_ask() {
     let (mut compositor, seat) = with_agent_seat();
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let w = client.create_window();
     client.set_min_size(w, 640, 480);
     client.set_max_size(w, 640, 480);
@@ -442,13 +442,13 @@ fn a_size_given_with_no_window_sizes_the_focused_one_and_refusals_arm_nothing() 
     assert_eq!(compositor.next_deadline(), None);
 
     compositor
-        .set_seat_opens_floating(seat, true)
+        .set_seat_opens_floating(true)
         .expect("the seat opens windows floating");
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let floating = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, floating, (320, 240));
     compositor
-        .set_seat_opens_floating(seat, false)
+        .set_seat_opens_floating(false)
         .expect("the seat tiles again");
     let tiled = client.open_window(&mut compositor);
     map(&mut compositor, &mut client, tiled, (300, 200));
@@ -511,24 +511,18 @@ fn a_size_given_with_no_window_sizes_the_focused_one_and_refusals_arm_nothing() 
 /// key has, or past any key's, and a key pressed twice or released unheld, are refused.
 #[test]
 fn a_key_is_pressed_by_its_code() {
-    let (mut compositor, seat) = with_agent_seat();
-    let mut program = InputClient::connect(&mut compositor, seat, "agent-2");
+    let (mut compositor, _) = with_agent_seat();
+    let mut program = InputClient::connect(&mut compositor, "agent-2");
     let window = program.client.open_window(&mut compositor);
     map(&mut compositor, &mut program.client, window, (400, 300));
     const KEY_A: u32 = 30;
-    compositor.key_code(seat, KEY_A, true).expect("a press");
-    compositor
-        .key_code(seat, KEY_A, true)
-        .expect_err("held already");
+    compositor.key_code(KEY_A, true).expect("a press");
+    compositor.key_code(KEY_A, true).expect_err("held already");
     // The key is the one its name gives.
-    compositor.key(seat, "a", false).expect("a release");
-    compositor
-        .key_code(seat, KEY_A, false)
-        .expect_err("not held");
+    compositor.key("a", false).expect("a release");
+    compositor.key_code(KEY_A, false).expect_err("not held");
     for code in [0x2FF, u32::MAX] {
-        compositor
-            .key_code(seat, code, true)
-            .expect_err("no such key");
+        compositor.key_code(code, true).expect_err("no such key");
     }
     program.roundtrip(&mut compositor);
     assert_eq!(program.state.typed, "a");

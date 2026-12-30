@@ -100,14 +100,14 @@ impl Server {
                 }
                 let bytes = text.len();
                 let text: Arc<[u8]> = Arc::from(text.into_bytes());
-                self.compositor.hold_agent_selection(seat, selection, text);
+                self.compositor.hold_agent_selection(selection, text);
                 Some(ToolResult::done(json!({
-                    "mime_types": self.compositor.selection_mime_types(seat, selection),
+                    "mime_types": self.compositor.selection_mime_types(selection),
                     "bytes": bytes,
                 })))
             }
             ClipboardCall::Clear { .. } => {
-                self.compositor.clear_selection(seat, selection);
+                self.compositor.clear_selection(selection);
                 Some(ToolResult::done(json!({ "mime_types": [] })))
             }
         }
@@ -124,7 +124,7 @@ impl Server {
         mime: Option<String>,
         max_bytes: usize,
     ) -> Option<ToolResult> {
-        let mime_types = self.compositor.selection_mime_types(seat, selection);
+        let mime_types = self.compositor.selection_mime_types(selection);
         if mime_types.is_empty() {
             return Some(ToolResult::done(tools::clipboard_json(&[], None)));
         }
@@ -147,10 +147,7 @@ impl Server {
             Ok(reserved) => reserved,
             Err(refused) => return Some(refused),
         };
-        let (pipe, x11_end) = match self
-            .compositor
-            .read_selection(seat, selection, mime.clone())
-        {
+        let (pipe, x11_end) = match self.compositor.read_selection(selection, mime.clone()) {
             Ok(SelectionRead::Client(pipe)) => (pipe, None),
             Ok(SelectionRead::X11(pipe, end)) => (pipe, Some(end)),
             Ok(SelectionRead::Empty) => {

@@ -15,7 +15,7 @@ use rustix::event::{EventfdFlags, eventfd};
 use wayland_client::Proxy;
 use wayland_client::protocol::wl_surface::WlSurface;
 use yuna::rest::Source;
-use yuna::{Compositor, HeldFrames, OWNER_SEAT, PageLimits};
+use yuna::{Compositor, HeldFrames, PageLimits};
 use yuna_types::WindowId;
 
 use crate::client::{Client, Parent, Placement};
@@ -645,9 +645,7 @@ fn a_commit_that_waited_is_recorded_when_it_applies() {
         frames: 64,
         records: 256,
     };
-    let page = compositor
-        .frames(OWNER_SEAT, OUTPUT, 0, limits)
-        .expect("the frames");
+    let page = compositor.frames(OUTPUT, 0, limits).expect("the frames");
     let last = page.commits.last().expect("a commit");
     assert_eq!(last.time, asked + waited);
     let frame = page.frames.last().expect("a frame");

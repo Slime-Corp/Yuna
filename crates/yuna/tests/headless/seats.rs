@@ -24,9 +24,7 @@ const WINDOW: (i32, i32) = (400, 300);
 pub(crate) fn agent_seat() -> (Compositor, SeatId) {
     let mut compositor = agents_compositor();
     let mode = OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode");
-    compositor
-        .add_output(AGENT_SEAT, mode)
-        .expect("the seat's output");
+    compositor.add_output(mode).expect("the seat's output");
     (compositor, AGENT_SEAT)
 }
 
@@ -68,12 +66,11 @@ pub(crate) fn settle(compositor: &mut Compositor) {
     run_armed_deadlines(compositor);
 }
 
-/// Seat `seat`'s windows, in the order they opened.
-pub(crate) fn windows_of(compositor: &Compositor, seat: SeatId) -> Vec<WindowId> {
+/// The seat's windows, in the order they opened.
+pub(crate) fn windows_of(compositor: &Compositor) -> Vec<WindowId> {
     compositor
         .windows()
         .into_iter()
-        .filter(|window| window.seat == seat)
         .map(|window| window.id)
         .collect()
 }
@@ -102,18 +99,14 @@ pub(crate) fn inside(compositor: &Compositor, window: WindowId) -> (OutputId, f6
 }
 
 /// Moves `seat`'s pointer inside `window` and clicks `button` there.
-pub(crate) fn click(compositor: &mut Compositor, seat: SeatId, window: WindowId, button: u32) {
+pub(crate) fn click(compositor: &mut Compositor, window: WindowId, button: u32) {
     let (output, x, y) = inside(compositor, window);
     compositor
-        .pointer_move(seat, Some(output), x, y)
+        .pointer_move(Some(output), x, y)
         .expect("the pointer moves");
-    assert_eq!(compositor.pointer(seat).window, Some(window));
-    compositor
-        .pointer_button(seat, button, true)
-        .expect("a press");
-    compositor
-        .pointer_button(seat, button, false)
-        .expect("a release");
+    assert_eq!(compositor.pointer().window, Some(window));
+    compositor.pointer_button(button, true).expect("a press");
+    compositor.pointer_button(button, false).expect("a release");
 }
 
 fn roundtrip_all(compositor: &mut Compositor, clients: &mut [&mut InputClient]) {
@@ -148,19 +141,19 @@ fn output_names(client: &Client) -> Vec<&str> {
 #[test]
 fn a_client_sees_its_yunas_one_seat_and_its_outputs() {
     let mut owners = manual_compositor();
-    let owner = InputClient::connect(&mut owners, OWNER_SEAT, "seat0");
+    let owner = InputClient::connect(&mut owners, "seat0");
     assert_eq!(owner.seat_names(), ["seat0"]);
     assert_eq!(output_names(&Client::connect(&mut owners)), ["HEADLESS-1"]);
 
-    let (mut compositor, a) = agent_seat();
-    let on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let on_a = InputClient::connect(&mut compositor, "agent-2");
     assert_eq!(on_a.seat_names(), ["agent-2"]);
-    let mut clients = [(); 2].map(|()| Client::connect_to(&mut compositor, a));
+    let mut clients = [(); 2].map(|()| Client::connect(&mut compositor));
     let mode = OutputMode::new(1280, 720, 60.0, 1.0).expect("a mode");
     for client in &clients {
         assert_eq!(output_names(client), ["HEADLESS-1"]);
     }
-    compositor.add_output(a, mode).expect("an output");
+    compositor.add_output(mode).expect("an output");
     for client in &mut clients {
         client.roundtrip(&mut compositor);
         client.roundtrip(&mut compositor);
@@ -175,14 +168,14 @@ fn a_client_sees_its_yunas_one_seat_and_its_outputs() {
 /// the owner's seat.
 #[test]
 fn input_reaches_the_client_of_its_window_alone() {
-    let (mut compositor, a) = agent_seat();
-    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut other = InputClient::connect(&mut compositor, "agent-2");
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut other, &mut compositor);
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
     roundtrip_all(&mut compositor, &mut [&mut on_a, &mut other]);
-    let [other_window, window_a] = windows_of(&compositor, a)[..] else {
+    let [other_window, window_a] = windows_of(&compositor)[..] else {
         panic!("two windows");
     };
     assert!(
@@ -192,10 +185,10 @@ fn input_reaches_the_client_of_its_window_alone() {
     );
     other.take_events();
 
-    click(&mut compositor, a, window_a, BUTTON_LEFT);
-    compositor.pointer_scroll(a, 0.0, 1.0).expect("a scroll");
-    compositor.tap_keys(a, "x").expect("a tap");
-    compositor.type_text(a, "é").expect("text typed");
+    click(&mut compositor, window_a, BUTTON_LEFT);
+    compositor.pointer_scroll(0.0, 1.0).expect("a scroll");
+    compositor.tap_keys("x").expect("a tap");
+    compositor.type_text("é").expect("text typed");
     roundtrip_all(&mut compositor, &mut [&mut on_a, &mut other]);
     let events_a = on_a.take_events();
     let presses = events_a
@@ -219,23 +212,21 @@ fn input_reaches_the_client_of_its_window_alone() {
     assert_eq!(other.state.typed, "");
 
     // The other's turn: a click on its window, then, the keyboard moved there, a key.
-    click(&mut compositor, a, other_window, BUTTON_LEFT);
+    click(&mut compositor, other_window, BUTTON_LEFT);
     settle(&mut compositor);
     on_a.roundtrip(&mut compositor);
     on_a.take_events();
-    compositor.tap_keys(a, "y").expect("a tap");
+    compositor.tap_keys("y").expect("a tap");
     roundtrip_all(&mut compositor, &mut [&mut on_a, &mut other]);
     assert_eq!(other.state.typed, "y");
     let events = on_a.take_events();
     assert_eq!(input_events(&events), Vec::<&InputEvent>::new());
     assert_eq!(on_a.state.typed, "xé");
 
-    assert!(compositor.pointer_move(OWNER_SEAT, None, 1.0, 1.0).is_err());
-    assert!(compositor.tap_keys(OWNER_SEAT, "a").is_err());
     let unknown = Some(OutputId(99));
-    assert!(compositor.pointer_move(a, unknown, 1.0, 1.0).is_err());
-    assert!(compositor.pointer_move(a, None, 1920.0, 0.0).is_err());
-    assert!(compositor.pointer_move(a, None, f64::NAN, 0.0).is_err());
+    assert!(compositor.pointer_move(unknown, 1.0, 1.0).is_err());
+    assert!(compositor.pointer_move(None, 1920.0, 0.0).is_err());
+    assert!(compositor.pointer_move(None, f64::NAN, 0.0).is_err());
     compositor
         .check_windows()
         .expect("the shell agrees with the layout");
@@ -244,8 +235,8 @@ fn input_reaches_the_client_of_its_window_alone() {
         .expect("the popups and the keyboards are sound");
 
     let mut owners = manual_compositor();
-    assert!(owners.pointer_move(OWNER_SEAT, None, 1.0, 1.0).is_err());
-    assert!(owners.tap_keys(OWNER_SEAT, "a").is_err());
+    assert!(owners.pointer_move(None, 1.0, 1.0).is_err());
+    assert!(owners.tap_keys("a").is_err());
 }
 
 /// A press focuses the window under it; the seat's keyboard follows at the next refresh, and a
@@ -253,17 +244,17 @@ fn input_reaches_the_client_of_its_window_alone() {
 #[test]
 fn a_press_focuses_its_window_and_the_keyboard_follows_at_the_refresh() {
     let (mut compositor, a) = agent_seat();
-    let mut first = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut second = InputClient::connect(&mut compositor, a, "agent-2");
+    let mut first = InputClient::connect(&mut compositor, "agent-2");
+    let mut second = InputClient::connect(&mut compositor, "agent-2");
     open(&mut first, &mut compositor);
     open(&mut second, &mut compositor);
     settle(&mut compositor);
-    let [window_1, window_2] = windows_of(&compositor, a)[..] else {
+    let [window_1, window_2] = windows_of(&compositor)[..] else {
         panic!("two windows");
     };
-    assert_eq!(compositor.keyboard_window(a), Some(window_2));
+    assert_eq!(compositor.keyboard_window(), Some(window_2));
 
-    click(&mut compositor, a, window_1, BUTTON_LEFT);
+    click(&mut compositor, window_1, BUTTON_LEFT);
     let focused = |compositor: &Compositor| {
         compositor
             .windows()
@@ -272,20 +263,20 @@ fn a_press_focuses_its_window_and_the_keyboard_follows_at_the_refresh() {
             .map(|window| window.id)
     };
     assert_eq!(
-        compositor.keyboard_window(a),
+        compositor.keyboard_window(),
         Some(window_2),
         "not before the refresh"
     );
     settle(&mut compositor);
     assert_eq!(focused(&compositor), Some(window_1));
-    assert_eq!(compositor.keyboard_window(a), Some(window_1));
-    compositor.type_text(a, "ok").expect("text typed");
+    assert_eq!(compositor.keyboard_window(), Some(window_1));
+    compositor.type_text("ok").expect("text typed");
     roundtrip_all(&mut compositor, &mut [&mut first, &mut second]);
     assert_eq!(
         (first.state.typed.as_str(), second.state.typed.as_str()),
         ("ok", "")
     );
-    let pointer = compositor.pointer(a);
+    let pointer = compositor.pointer();
     assert_eq!(pointer.window, Some(window_1));
     assert_eq!(pointer.surface_position, Some((10.0, 10.0)));
     assert!(pointer.buttons.is_empty());
@@ -297,15 +288,15 @@ fn a_press_focuses_its_window_and_the_keyboard_follows_at_the_refresh() {
 /// text are refused.
 #[test]
 fn text_types_through_the_keymaps_the_client_reads() {
-    let (mut compositor, a) = agent_seat();
-    let mut client = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut client = InputClient::connect(&mut compositor, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
     client.roundtrip(&mut compositor);
     client.take_events();
 
     let text = "Hello, World!\t~ ç→😀 back to us.\n";
-    compositor.type_text(a, text).expect("text typed");
+    compositor.type_text(text).expect("text typed");
     client.roundtrip(&mut compositor);
     // Return types a carriage return, as on every keyboard.
     assert_eq!(client.state.typed, text.replace('\n', "\r"));
@@ -318,7 +309,7 @@ fn text_types_through_the_keymaps_the_client_reads() {
     assert_eq!(keymaps, 2);
 
     client.state.typed.clear();
-    compositor.tap_keys(a, "ctrl+shift+t").expect("a tap");
+    compositor.tap_keys("ctrl+shift+t").expect("a tap");
     client.roundtrip(&mut compositor);
     let events = client.take_events();
     let keys: Vec<bool> = events
@@ -336,28 +327,28 @@ fn text_types_through_the_keymaps_the_client_reads() {
     );
     assert!(events.last() == Some(&InputEvent::Modifiers { depressed: 0 }));
 
-    assert!(compositor.key(a, "NoSuchKey", true).is_err());
-    assert!(compositor.tap_keys(a, "ctrl+ctrl").is_err());
-    compositor.key(a, "Return", true).expect("a press");
-    assert!(compositor.key(a, "Return", true).is_err(), "held already");
-    assert!(compositor.tap_keys(a, "Return").is_err(), "held already");
+    assert!(compositor.key("NoSuchKey", true).is_err());
+    assert!(compositor.tap_keys("ctrl+ctrl").is_err());
+    compositor.key("Return", true).expect("a press");
+    assert!(compositor.key("Return", true).is_err(), "held already");
+    assert!(compositor.tap_keys("Return").is_err(), "held already");
     compositor
-        .key(a, "return", false)
+        .key("return", false)
         .expect("a release, any case");
-    assert!(compositor.key(a, "Return", false).is_err(), "not held");
+    assert!(compositor.key("Return", false).is_err(), "not held");
     assert!(
         compositor
-            .type_text(a, &"a".repeat(yuna::MAX_TYPED + 1))
+            .type_text(&"a".repeat(yuna::MAX_TYPED + 1))
             .is_err()
     );
     // A key the text needs, held, refuses the whole text: nothing typed, no Shift left held.
     client.roundtrip(&mut compositor);
     client.state.typed.clear();
-    compositor.key(a, "a", true).expect("a press");
-    assert!(compositor.type_text(a, "bA").is_err());
-    compositor.key(a, "a", false).expect("a release");
+    compositor.key("a", true).expect("a press");
+    assert!(compositor.type_text("bA").is_err());
+    compositor.key("a", false).expect("a release");
     assert!(
-        compositor.key(a, "Shift_L", false).is_err(),
+        compositor.key("Shift_L", false).is_err(),
         "Shift is not held"
     );
     client.roundtrip(&mut compositor);
@@ -368,27 +359,25 @@ fn text_types_through_the_keymaps_the_client_reads() {
 /// `enter` serial is what the pointer reports; a serial of no `enter` is ignored.
 #[test]
 fn the_wheel_scrolls_and_the_cursor_is_the_one_its_client_asked() {
-    let (mut compositor, a) = agent_seat();
-    let mut client = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut client = InputClient::connect(&mut compositor, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
-    let window = windows_of(&compositor, a)[0];
+    let window = windows_of(&compositor)[0];
     let (output, x, y) = inside(&compositor, window);
-    compositor
-        .pointer_move(a, Some(output), x, y)
-        .expect("a move");
+    compositor.pointer_move(Some(output), x, y).expect("a move");
     client.roundtrip(&mut compositor);
-    assert_eq!(compositor.pointer(a).cursor, "default");
+    assert_eq!(compositor.pointer().cursor, "default");
     let serial = client.pointer_enter_serial();
     client.set_cursor_shape(serial.wrapping_add(1000), Shape::Wait);
     client.roundtrip(&mut compositor);
-    assert_eq!(compositor.pointer(a).cursor, "default", "a wrong serial");
+    assert_eq!(compositor.pointer().cursor, "default", "a wrong serial");
     client.set_cursor_shape(serial, Shape::Text);
     client.roundtrip(&mut compositor);
-    assert_eq!(compositor.pointer(a).cursor, "text");
+    assert_eq!(compositor.pointer().cursor, "text");
     client.take_events();
 
-    compositor.pointer_scroll(a, -1.0, 2.0).expect("a scroll");
+    compositor.pointer_scroll(-1.0, 2.0).expect("a scroll");
     client.roundtrip(&mut compositor);
     let events = client.take_events();
     assert!(events.contains(&InputEvent::Axis {
@@ -408,8 +397,8 @@ fn the_wheel_scrolls_and_the_cursor_is_the_one_its_client_asked() {
         steps: -120
     }));
     assert_eq!(events.last(), Some(&InputEvent::Frame));
-    assert!(compositor.pointer_scroll(a, 0.0, 0.0).is_err());
-    assert!(compositor.pointer_scroll(a, 0.0, 1e9).is_err());
+    assert!(compositor.pointer_scroll(0.0, 0.0).is_err());
+    assert!(compositor.pointer_scroll(0.0, 1e9).is_err());
 }
 
 /// A menu opened on a right press takes its grab with the press's serial; a click outside the
@@ -417,22 +406,20 @@ fn the_wheel_scrolls_and_the_cursor_is_the_one_its_client_asked() {
 /// popup dismissed: the serial went to no window of its own.
 #[test]
 fn a_popup_grab_takes_a_press_serial_its_client_was_given() {
-    let (mut compositor, a) = agent_seat();
-    let mut client = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut client = InputClient::connect(&mut compositor, "agent-2");
+    let mut other = InputClient::connect(&mut compositor, "agent-2");
     let window = open(&mut client, &mut compositor);
     let other_window = open(&mut other, &mut compositor);
     settle(&mut compositor);
-    let window_a = windows_of(&compositor, a)[0];
+    let window_a = windows_of(&compositor)[0];
     client.roundtrip(&mut compositor);
     client.take_events();
 
     let (output, x, y) = inside(&compositor, window_a);
+    compositor.pointer_move(Some(output), x, y).expect("a move");
     compositor
-        .pointer_move(a, Some(output), x, y)
-        .expect("a move");
-    compositor
-        .pointer_button(a, BUTTON_RIGHT, true)
+        .pointer_button(BUTTON_RIGHT, true)
         .expect("a press");
     client.roundtrip(&mut compositor);
     let serial = client
@@ -461,7 +448,7 @@ fn a_popup_grab_takes_a_press_serial_its_client_was_given() {
     client.roundtrip(&mut compositor);
     assert!(!client.client.popup(menu).done, "the grab is granted");
     compositor
-        .pointer_button(a, BUTTON_RIGHT, false)
+        .pointer_button(BUTTON_RIGHT, false)
         .expect("a release");
 
     // The other client names the serial this one got.
@@ -480,13 +467,13 @@ fn a_popup_grab_takes_a_press_serial_its_client_was_given() {
 
     // A click outside the client's surfaces ends the grab.
     compositor
-        .pointer_move(a, Some(output), 1900.0, 1000.0)
+        .pointer_move(Some(output), 1900.0, 1000.0)
         .expect("a move");
     compositor
-        .pointer_button(a, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("a press");
     compositor
-        .pointer_button(a, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("a release");
     client.roundtrip(&mut compositor);
     assert!(
@@ -503,15 +490,15 @@ fn a_popup_grab_takes_a_press_serial_its_client_was_given() {
 /// a drag with a serial another was given starts none.
 #[test]
 fn a_drag_crosses_its_seats_windows_and_never_starts_from_anothers_press() {
-    let (mut compositor, a) = agent_seat();
-    let mut source = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut target = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut source = InputClient::connect(&mut compositor, "agent-2");
+    let mut target = InputClient::connect(&mut compositor, "agent-2");
+    let mut other = InputClient::connect(&mut compositor, "agent-2");
     let source_window = open(&mut source, &mut compositor);
     open(&mut target, &mut compositor);
     let other_window = open(&mut other, &mut compositor);
     settle(&mut compositor);
-    let [window_1, window_2, _] = windows_of(&compositor, a)[..] else {
+    let [window_1, window_2, _] = windows_of(&compositor)[..] else {
         panic!("three windows");
     };
     roundtrip_all(&mut compositor, &mut [&mut source, &mut target, &mut other]);
@@ -521,11 +508,9 @@ fn a_drag_crosses_its_seats_windows_and_never_starts_from_anothers_press() {
     // The other client first: the pointer pressed on the source's window, it starts a drag with
     // that press's serial.
     let (output, x, y) = inside(&compositor, window_1);
+    compositor.pointer_move(Some(output), x, y).expect("a move");
     compositor
-        .pointer_move(a, Some(output), x, y)
-        .expect("a move");
-    compositor
-        .pointer_button(a, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("a press");
     source.roundtrip(&mut compositor);
     let serial = source
@@ -545,7 +530,7 @@ fn a_drag_crosses_its_seats_windows_and_never_starts_from_anothers_press() {
     other.roundtrip(&mut compositor);
     let (output_2, x_2, y_2) = inside(&compositor, window_2);
     compositor
-        .pointer_move(a, Some(output_2), x_2, y_2)
+        .pointer_move(Some(output_2), x_2, y_2)
         .expect("a move");
     target.roundtrip(&mut compositor);
     assert!(
@@ -556,17 +541,15 @@ fn a_drag_crosses_its_seats_windows_and_never_starts_from_anothers_press() {
         "no drag crosses the windows"
     );
     compositor
-        .pointer_button(a, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("a release");
     other.roundtrip(&mut compositor);
     assert!(!other.state.sources[stolen].drop_performed);
 
     // Now the source's own drag.
+    compositor.pointer_move(Some(output), x, y).expect("a move");
     compositor
-        .pointer_move(a, Some(output), x, y)
-        .expect("a move");
-    compositor
-        .pointer_button(a, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("a press");
     source.roundtrip(&mut compositor);
     let serial = source
@@ -585,7 +568,7 @@ fn a_drag_crosses_its_seats_windows_and_never_starts_from_anothers_press() {
     let drag = source.start_drag(&origin, serial);
     source.roundtrip(&mut compositor);
     compositor
-        .pointer_move(a, Some(output_2), x_2, y_2)
+        .pointer_move(Some(output_2), x_2, y_2)
         .expect("a move");
     target.roundtrip(&mut compositor);
     let enter_serial = target
@@ -599,7 +582,7 @@ fn a_drag_crosses_its_seats_windows_and_never_starts_from_anothers_press() {
     target.accept_drag(enter_serial);
     target.roundtrip(&mut compositor);
     compositor
-        .pointer_button(a, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("a release");
     roundtrip_all(&mut compositor, &mut [&mut source, &mut target]);
     assert!(target.take_events().contains(&InputEvent::Drop));
@@ -612,23 +595,21 @@ fn a_drag_crosses_its_seats_windows_and_never_starts_from_anothers_press() {
 /// clients are ended; then its windows and its outputs are gone, and no client connects any more.
 #[test]
 fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
-    let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
-    let window_a = windows_of(&compositor, a)[0];
+    let window_a = windows_of(&compositor)[0];
     let (output, x, y) = inside(&compositor, window_a);
+    compositor.pointer_move(Some(output), x, y).expect("a move");
     compositor
-        .pointer_move(a, Some(output), x, y)
-        .expect("a move");
-    compositor
-        .pointer_button(a, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("a press");
-    compositor.key(a, "Shift_L", true).expect("a press");
+    compositor.key("Shift_L", true).expect("a press");
     on_a.roundtrip(&mut compositor);
     on_a.take_events();
 
-    let pids = compositor.close_seat(a).expect("the seat closes");
+    let pids = compositor.close_seat().expect("the seat closes");
     assert_eq!(
         pids,
         [std::process::id() as i32],
@@ -651,16 +632,16 @@ fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
         "{events:?}"
     );
 
-    assert_eq!(windows_of(&compositor, a), Vec::new());
+    assert_eq!(windows_of(&compositor), Vec::new());
     assert_eq!(compositor.outputs(), Vec::new());
     assert_eq!(compositor.layout().seats(), [], "the layout keeps none");
-    assert!(compositor.close_seat(a).is_err(), "closed already");
-    assert!(compositor.connect_client_to(a).is_err(), "no seat");
+    assert!(compositor.close_seat().is_err(), "closed already");
+    assert!(compositor.connect_client().is_err(), "no seat");
     let refused = compositor
-        .listen_for_seat(a, "never-made".into())
+        .listen_for_seat("never-made".into())
         .expect_err("no seat");
     assert!(refused.to_string().contains("no agent seat 2"), "{refused}");
-    assert!(compositor.tap_keys(a, "x").is_err(), "no seat");
+    assert!(compositor.tap_keys("x").is_err(), "no seat");
     settle(&mut compositor);
     crate::assert_rests(&mut compositor);
     compositor
@@ -670,7 +651,7 @@ fn closing_a_seat_lets_go_of_everything_before_its_clients_end() {
         .check_popups_and_keyboard()
         .expect("the popups and the keyboards are sound");
     let mut owners = manual_compositor();
-    assert!(owners.close_seat(OWNER_SEAT).is_err(), "never closed");
+    assert!(owners.close_seat().is_err(), "never closed");
 }
 
 /// The serial of the last keyboard `enter` among `events`.
@@ -690,16 +671,16 @@ fn last_enter(events: &[InputEvent]) -> u32 {
 /// window urgent. The clients of an agent's seat see `ext-data-control-v1`, as the owner's do.
 #[test]
 fn a_token_is_valid_for_the_client_its_serial_was_given_to() {
-    let (mut compositor, a) = agent_seat();
-    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut other = InputClient::connect(&mut compositor, "agent-2");
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     let other_first = open(&mut other, &mut compositor);
     let other_second = open(&mut other, &mut compositor);
     let first = open(&mut on_a, &mut compositor);
     let second = open(&mut on_a, &mut compositor);
     settle(&mut compositor);
     roundtrip_all(&mut compositor, &mut [&mut on_a, &mut other]);
-    let [other_window, _, window_1, _] = windows_of(&compositor, a)[..] else {
+    let [other_window, _, window_1, _] = windows_of(&compositor)[..] else {
         panic!("four windows");
     };
     let serial = last_enter(&on_a.take_events());
@@ -710,7 +691,7 @@ fn a_token_is_valid_for_the_client_its_serial_was_given_to() {
     on_a.client.activate(&valid, first);
     on_a.roundtrip(&mut compositor);
     settle(&mut compositor);
-    assert_eq!(compositor.keyboard_window(a), Some(window_1));
+    assert_eq!(compositor.keyboard_window(), Some(window_1));
     assert!(!compositor.is_urgent(window_1));
 
     roundtrip_all(&mut compositor, &mut [&mut on_a]);
@@ -723,9 +704,9 @@ fn a_token_is_valid_for_the_client_its_serial_was_given_to() {
     other.roundtrip(&mut compositor);
     settle(&mut compositor);
     assert!(compositor.is_urgent(other_window));
-    assert_eq!(compositor.keyboard_window(a), Some(window_1));
+    assert_eq!(compositor.keyboard_window(), Some(window_1));
 
-    let owner = InputClient::connect(&mut manual_compositor(), OWNER_SEAT, "seat0");
+    let owner = InputClient::connect(&mut manual_compositor(), "seat0");
     let data_control = "ext_data_control_manager_v1".to_owned();
     assert!(on_a.state.globals.contains(&data_control));
     assert!(owner.state.globals.contains(&data_control));
@@ -737,15 +718,15 @@ fn a_token_is_valid_for_the_client_its_serial_was_given_to() {
 /// and the text arrives whole and in order.
 #[test]
 fn a_long_injected_run_types_whole_through_keymaps_of_64() {
-    let (mut compositor, a) = agent_seat();
-    let mut client = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut client = InputClient::connect(&mut compositor, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
     client.roundtrip(&mut compositor);
     client.take_events();
     client.state.typed.clear();
     let text = format!("ab{}cd{}", "😀".repeat(130), "ç".repeat(64));
-    compositor.type_text(a, &text).expect("text typed");
+    compositor.type_text(&text).expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.typed, text);
     let keymaps = client

@@ -165,7 +165,7 @@ impl State {
     pub(crate) fn clear_urgency_of_focused(&mut self) {
         let focused = self
             .layout
-            .focused(self.serving.served.id())
+            .focused(self.seat_id())
             .and_then(|window| self.windows.get(&window));
         if let Some(toplevel) = focused.and_then(|surface| self.toplevels.get_mut(surface)) {
             toplevel.urgent = false;
@@ -175,7 +175,7 @@ impl State {
     /// Marks `window` urgent, unless it has the seat's focus.
     pub(crate) fn mark_urgent(&mut self, window: WindowId) {
         // A window that has the seat's focus already needs no one's attention.
-        if self.layout.focused(self.serving.served.id()) == Some(window) {
+        if self.layout.focused(self.seat_id()) == Some(window) {
             return;
         }
         let toplevel = self
@@ -194,8 +194,7 @@ impl State {
         let (Some((serial, _)), Some(surface)) = (&data.serial, &data.surface) else {
             return false;
         };
-        surface.is_alive()
-            && self.answers_the_user(self.serving.served.id(), (*serial).into(), surface)
+        surface.is_alive() && self.answers_the_user((*serial).into(), surface)
     }
 
     /// Forgets the oldest tokens of `client`, the client asking a new one, until it has room for

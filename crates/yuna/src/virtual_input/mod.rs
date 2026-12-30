@@ -22,8 +22,9 @@ use std::collections::VecDeque;
 
 use rustc_hash::FxHashMap;
 use yuna_input::{GivenKeymap, KeymapRefusal};
+use yuna_ipc::Departure;
 use yuna_seat::{Device, Origin};
-use yuna_types::{ClientId, OutputId, SeatId};
+use yuna_types::{ClientId, OutputId};
 use yuna_wayland::virtual_input::{
     VirtualKeyboardDispatch, VirtualKeyboardError, VirtualKeyboardManagerRequest,
     VirtualKeyboardRequest, VirtualPointerDispatch, VirtualPointerManagerRequest,
@@ -92,7 +93,7 @@ impl State {
                 client = client.0,
                 "a client is ended: too much waits for its keymap to be read"
             );
-            self.end_client(client);
+            self.end_client(client, Departure::TooMuchWaiting);
         }
     }
 
@@ -115,7 +116,7 @@ impl State {
                 Step::Asked(device, DeviceAsks::Act(act)) => self.virtual_act(device, act),
                 Step::Gone(device) => {
                     self.serving.virtual_input.with_keymap.remove(&device);
-                    self.device_gone(self.serving.served.id(), device);
+                    self.device_gone(device);
                 }
             }
             done += 1;
@@ -141,7 +142,7 @@ impl State {
     /// The keys of `client`'s `device` are read with `keymap`, or the seat's own, from now on.
     fn give(&mut self, client: ClientId, device: Device, keymap: Option<&GivenKeymap>) {
         if self.serving.virtual_input.acts_with_keymap(client, device) {
-            self.with_seat(self.serving.served.id(), |input, _, stamps, out| {
+            self.with_seat(|input, _, stamps, out| {
                 input.give_keymap(device, keymap, || stamps.next(), out);
             });
         }
@@ -162,17 +163,14 @@ impl State {
                 }
             }
         }
-        let seat = self.serving.served.id();
         let seats_own = std::mem::replace(&mut self.serving.input_device, device);
         let done = match act {
-            VirtualAct::MoveBy { dx, dy } => self.virtual_pointer_moves_by(seat, (dx, dy)),
-            VirtualAct::MoveTo { x, y, output } => {
-                self.virtual_pointer_moves_to(seat, (x, y), output)
-            }
-            VirtualAct::Button { button, pressed } => self.pointer_button(seat, button, pressed),
-            VirtualAct::Scroll(scroll) => self.scroll(seat, scroll),
-            VirtualAct::Key { key, pressed } => self.key_code(seat, key, pressed),
-            VirtualAct::Modifiers(modifiers) => self.set_modifiers(seat, modifiers),
+            VirtualAct::MoveBy { dx, dy } => self.virtual_pointer_moves_by((dx, dy)),
+            VirtualAct::MoveTo { x, y, output } => self.virtual_pointer_moves_to((x, y), output),
+            VirtualAct::Button { button, pressed } => self.pointer_button(button, pressed),
+            VirtualAct::Scroll(scroll) => self.scroll(scroll),
+            VirtualAct::Key { key, pressed } => self.key_code(key, pressed),
+            VirtualAct::Modifiers(modifiers) => self.set_modifiers(modifiers),
         };
         self.serving.input_device = seats_own;
         if let Err(error) = done {
@@ -181,11 +179,11 @@ impl State {
     }
 
     /// Moves the pointer by a distance, as far as the seat's outputs go.
-    fn virtual_pointer_moves_by(&mut self, seat: SeatId, by: (f64, f64)) -> Result<(), Error> {
-        let from = self.pointer_location(seat)?;
+    fn virtual_pointer_moves_by(&mut self, by: (f64, f64)) -> Result<(), Error> {
+        let from = self.pointer_location()?;
         let moved = (from.x + by.0, from.y + by.1);
-        match self.closest_on_seat(seat, moved.into()) {
-            Some(on_seat) => self.pointer_move_to(seat, on_seat),
+        match self.closest_on_seat(moved.into()) {
+            Some(on_seat) => self.pointer_move_to(on_seat),
             None => Ok(()),
         }
     }
@@ -193,10 +191,10 @@ impl State {
     /// Moves the pointer to a fraction of `output`, or of the box that the seat's outputs fill.
     fn virtual_pointer_moves_to(
         &mut self,
-        seat: SeatId,
         (x, y): (f64, f64),
         output: Option<OutputId>,
     ) -> Result<(), Error> {
+        let seat = self.seat_id();
         let of_seat = self.outputs.iter().filter(|shown| shown.seat == seat);
         let spanned = of_seat.filter(|shown| output.is_none_or(|output| output == shown.id));
         let Some(span) = spanned.map(|shown| shown.rect).reduce(|a, b| {
@@ -213,7 +211,7 @@ impl State {
         // The extent itself would be on the next output, or on none: the last unit is inside.
         let x = (span.x + x * span.w).min(span.right() - 1.0);
         let y = (span.y + y * span.h).min(span.bottom() - 1.0);
-        self.pointer_move_to(seat, (x, y).into())
+        self.pointer_move_to((x, y).into())
     }
 
     /// `client` left: what it did before is still done, once the keymap that it gave for it is read;
@@ -223,14 +221,14 @@ impl State {
         self.do_what_waited(client, ends);
     }
 
-    /// `seat` closes: its virtual devices let go of what they hold, and do nothing any more.
-    pub(crate) fn virtual_devices_gone(&mut self, seat: SeatId) {
+    /// The seat closes: its virtual devices let go of what they hold, and do nothing any more.
+    pub(crate) fn virtual_devices_gone(&mut self) {
         let gone = std::mem::take(&mut self.serving.virtual_input.devices);
         self.serving.virtual_input.with_keymap.clear();
         // Those too whose end waited for a keymap.
         let waited = self.serving.virtual_input.keymaps.end_all();
         for device in gone.devices().chain(waited) {
-            self.device_gone(seat, device);
+            self.device_gone(device);
         }
     }
 }

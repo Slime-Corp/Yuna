@@ -390,7 +390,7 @@ mod tests {
     use crate::output::OutputMode;
     use crate::render::Device;
     use crate::seats::ServedSeat;
-    use crate::state::{OWNER_SEAT, State};
+    use crate::state::State;
     use yuna_clock::ClockMode;
 
     /// The outputs of a compositor, and the display its globals live on, dropped after it.
@@ -413,7 +413,7 @@ mod tests {
             .expect("lavapipe's renderer");
             for &(width, height, scale) in outputs {
                 let mode = OutputMode::new(width, height, 60.0, scale).expect("a valid mode");
-                state.add_output(OWNER_SEAT, mode).expect("an output");
+                state.add_output(mode).expect("an output");
             }
             Outputs {
                 state,

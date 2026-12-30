@@ -210,10 +210,7 @@ read again.
   program may still open 256 connections on each seat it reaches: a bound per process follows
   Stage 2's client identity
   ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)
-  item 15). The refusals past the bound are told an agent at most once a second, without a timer:
-  those after the last told wait for a later refusal, and are not told if none comes, which a test
-  holds (`mcp.rs`). Paid at
-  Stage 2a, M2.12f (the seat's rest), with the departures MCP names.
+  item 15).
 - One commit of a window whose subsurfaces are synchronised in a deep chain costs Smithay a linear
   search of its transaction at each level (`transaction.rs:119`, `tree.rs:267` and `:277`, at
   `7ff0ede4`), about
@@ -223,10 +220,9 @@ read again.
   commits of its client wait for their drawing, with the depth times their number, 512 at most.
 - A Yuna serves one seat, and parts of it still sort by seat what holds one entry
   ([ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)). Each goes with the milestone that rewrites
-  its part, all at Stage 2a: the selections', text fields' and X11 drags' maps and the seat
-  parameter of `Compositor`'s methods at M2.12f (the seat's rest); the Xwaylands' at M2.17 (the X11
-  manager, a task); the layout's branch per seat, `yuna-motion`'s `Change::InstantFor`, the MCP
-  server's maps and the rest auditor's at M2.19 (the switch).
+  its part, all at Stage 2a: the Xwaylands' map at M2.17 (the X11 manager, a task); the layout's
+  branch per seat, `yuna-motion`'s `Change::InstantFor`, the MCP server's maps and the rest
+  auditor's at M2.19 (the switch).
 - An offer of a selection stays readable after its client loses the focus, where
   `wl_data_device` ends it. Kept: a program that pastes while its window loses the focus pastes
   what it showed, and it reads only what it was offered (`selection/protocol.rs`).
@@ -285,9 +281,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   ([measurements](measurements.md#m111--a-keyboard-layouts-change-2026-11-18)). Kept, and
   measured again at Stage 2b
   ([ADR-0224](adr/0224-keyboards-that-share-a-keymap-share-a-state-compiled-on-the-state-thread.md)).
-- `type` reads the keys again at each call from a state other than the plain one, such as Num
-  Lock or Caps Lock on: 0.2 to 0.5 ms more a call in release (measurements). A cache by state
-  would keep them. Paid at Stage 2a, M2.12f (the seat's rest), by a cache by state.
 - `type` never holds a key that reaches a group only while held, such as `grp:switch`'s Right
   Alt: it locks groups alone. Every keymap of the evdev rules has the layout key `<I592>`,
   which locks the next group (`inet(evdev)` in xkeyboard-config 2.49). X11 never gets that key, but
@@ -520,7 +513,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   and its socket's buffer are full (`CLIENT_BUFFER_BYTES`): within a few keyboard `type`s of
   4,096 characters; a pointer's motion never ends it, in a drag neither, its own or
   another's, unless a program under its drag asks for the data some 45,000 times. Its windows close,
-  and MCP tells it `closed`, as a client that left. Paid at Stage 2a, M2.12f (the seat's rest): its departure is named
+  and MCP tells it `not_reading`. Kept
   ([ADR-0223](adr/0223-the-seats-rules-a-pure-crate-and-one-input-chain.md)).
 - A program forgotten past the 128 remembered once its own process ended, while a process it
   left runs, keeps its tree's place among the 64 that run at once, and no call can name it: its
@@ -995,9 +988,6 @@ Yuna's code were not traced, but where one is named.
   moved it, some milliseconds on a loaded machine: a press then goes to it, not to the X11 window
   drawn under the pointer. The stories of `x11_drags.rs` wait for the place. Paid at Stage 2a, M2.17
   (the X11 manager, a task).
-- An X11 source's `XdndDrop` that reaches the manager after Yuna gave the drag up, 5 s after the
-  release, gets no `XdndFinished`: the source waits for its own time limit. Paid at Stage 2a,
-  M2.12f (the seat's rest), with Yuna's own drags.
 - `finish` on an offer of a selection is ignored, where `wl_data_offer` makes it an error; a source's
   `target` may name a type it never offered, as its target said it. No toolkit is known to do
   either. Kept.

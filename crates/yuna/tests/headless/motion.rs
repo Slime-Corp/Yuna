@@ -72,7 +72,7 @@ fn agent_compositor() -> (Compositor, SeatId, OutputId) {
     })
     .expect("the compositor starts");
     let seat = AGENT_SEAT;
-    let output = compositor.add_output(seat, full_hd()).expect("an output");
+    let output = compositor.add_output(full_hd()).expect("an output");
     (compositor, seat, output)
 }
 
@@ -367,7 +367,7 @@ fn failed_frames(compositor: &Compositor) -> usize {
         frames: 1_000,
         records: 1_000,
     };
-    let frames = compositor.frames(compositor.seat().id(), OUTPUT, 0, limits);
+    let frames = compositor.frames(OUTPUT, 0, limits);
     let frames = frames.expect("the output's frames").frames;
     let failed = |frame: &&FrameRecord| frame.outcome == FrameOutcome::Failed;
     frames.iter().filter(failed).count()
@@ -784,11 +784,11 @@ fn moves_during_a_motion_configure_each_window_at_most_once_each() {
 #[test]
 fn the_pointer_and_a_click_reach_the_window_drawn_under_them() {
     let (mut compositor, seat, output) = agent_compositor();
-    let mut input = InputClient::connect(&mut compositor, seat, "agent-2");
+    let mut input = InputClient::connect(&mut compositor, "agent-2");
     open_columns(&mut compositor, &mut input.client, &[RED, GREEN, BLUE]);
     // The view shows the second and third columns; the pointer rests on the third.
     compositor
-        .pointer_move(seat, Some(output), 1500.0, 500.0)
+        .pointer_move(Some(output), 1500.0, 500.0)
         .expect("the pointer moves");
     settle(&mut compositor, |compositor| input.roundtrip(compositor));
     let (first, second) = (WindowId(1), WindowId(2));
@@ -833,7 +833,7 @@ fn the_pointer_and_a_click_reach_the_window_drawn_under_them() {
     );
 
     compositor
-        .pointer_move(seat, Some(output), x, y)
+        .pointer_move(Some(output), x, y)
         .expect("the pointer moves");
     input.roundtrip(&mut compositor);
     let second_surface = input.client.window(1).surface.clone();
@@ -854,7 +854,7 @@ fn the_pointer_and_a_click_reach_the_window_drawn_under_them() {
     };
     assert_eq!(*surface, second_surface);
     assert_eq!((*local_x, *local_y), (x - drawn.x, y - drawn.y));
-    assert_eq!(compositor.pointer(seat).window, Some(second));
+    assert_eq!(compositor.pointer().window, Some(second));
 
     // Two boundaries on, the window has moved under the still pointer; the click reaches it
     // where it is drawn now.
@@ -867,10 +867,10 @@ fn the_pointer_and_a_click_reach_the_window_drawn_under_them() {
     let (drawn_now, _) = rect_of(&compositor, second);
     assert!(drawn_now.x > drawn.x);
     compositor
-        .pointer_button(seat, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("the button is pressed");
     compositor
-        .pointer_button(seat, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("the button is released");
     input.roundtrip(&mut compositor);
     let events = input.take_events();
@@ -894,7 +894,7 @@ fn the_pointer_and_a_click_reach_the_window_drawn_under_them() {
         })
         .expect("a motion before the press");
     assert_eq!(moved, (x - drawn_now.x, y - drawn_now.y));
-    assert_eq!(compositor.pointer(seat).window, Some(second));
+    assert_eq!(compositor.pointer().window, Some(second));
     settle(&mut compositor, |compositor| input.roundtrip(compositor));
 }
 
@@ -906,7 +906,7 @@ fn the_pointer_and_a_click_reach_the_window_drawn_under_them() {
 #[test]
 fn after_the_last_refresh_the_pointer_and_windows_see_the_rest() {
     let (mut compositor, seat, output) = agent_compositor();
-    let mut input = InputClient::connect(&mut compositor, seat, "agent-2");
+    let mut input = InputClient::connect(&mut compositor, "agent-2");
     open_columns(&mut compositor, &mut input.client, &[RED, GREEN, BLUE]);
     let mut reference = Motion::new(animations());
     reference.update(compositor.layout(), compositor.now(), Change::Instant);
@@ -932,14 +932,13 @@ fn after_the_last_refresh_the_pointer_and_windows_see_the_rest() {
     let origin = output_rect(&compositor, output);
     compositor
         .pointer_move(
-            seat,
             Some(output),
             place.right() - 0.5 - origin.x,
             place.y + 100.0 - origin.y,
         )
         .expect("the pointer moves");
     input.roundtrip(&mut compositor);
-    assert_eq!(compositor.pointer(seat).window, Some(WindowId(2)));
+    assert_eq!(compositor.pointer().window, Some(WindowId(2)));
     assert_rests(&mut compositor);
 }
 
@@ -948,7 +947,7 @@ fn after_the_last_refresh_the_pointer_and_windows_see_the_rest() {
 #[test]
 fn a_windows_capture_mid_scroll_is_where_its_frame_drew_it() {
     let (mut compositor, seat, output) = agent_compositor();
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     open_columns(&mut compositor, &mut client, &[RED, GREEN, BLUE]);
     let second = WindowId(2);
     compositor
@@ -959,12 +958,7 @@ fn a_windows_capture_mid_scroll_is_where_its_frame_drew_it() {
         advance_to(&mut compositor, &mut client, at);
     }
     let ticket = compositor
-        .capture(
-            seat,
-            CaptureTarget::Window(second),
-            CaptureSize::Physical,
-            None,
-        )
+        .capture(CaptureTarget::Window(second), CaptureSize::Physical, None)
         .expect("the capture is asked");
     // Copied at the next refresh, after its frame is drawn.
     let mut captured = Vec::new();
@@ -1260,7 +1254,7 @@ fn mcp_windows_gives_the_drawn_rectangle_the_place_and_the_motions_end() {
     let mut mcp = AnimatedMcp::new();
     let created = mcp.call("seat", json!({"action": "create"}));
     let seat = created["json"]["seat"].as_u64().expect("a handle");
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     open_columns(mcp.server.compositor(), &mut client, &[RED, GREEN, BLUE]);
     settle_past_the_end(mcp.server.compositor(), |compositor| {
         client.roundtrip(compositor)
@@ -1817,9 +1811,7 @@ fn a_new_output_does_not_snap_the_others_motion() {
         let at = compositor.next_deadline().expect("the scroll runs");
         advance_to(&mut compositor, &mut client, at);
     }
-    compositor
-        .add_output(OWNER_SEAT, full_hd())
-        .expect("an output");
+    compositor.add_output(full_hd()).expect("an output");
     run_a_period(&mut compositor, &mut client);
     assert!(
         !shows_the_arrangement(&compositor, OUTPUT),
@@ -1835,9 +1827,9 @@ fn a_new_output_does_not_snap_the_others_motion() {
 #[test]
 fn an_output_removed_ends_its_seats_motion() {
     let (mut compositor, seat, first) = agent_compositor();
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     open_full_width_columns(&mut compositor, &mut client, &[RED, GREEN, BLUE]);
-    let second = compositor.add_output(seat, full_hd()).expect("an output");
+    let second = compositor.add_output(full_hd()).expect("an output");
     settle(&mut compositor, |compositor| client.roundtrip(compositor));
     compositor
         .command(Caller::on_seat(seat), Command::Focus(Direction::Left))

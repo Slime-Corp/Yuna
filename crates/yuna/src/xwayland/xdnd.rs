@@ -408,6 +408,10 @@ pub(super) struct Xdnd<'a> {
     /// X11 programs' drags, oldest first.
     from_x11: Vec<FromX11>,
     next_from_x11: u64,
+    /// The source window, and its version, of the last X11 drag that Yuna gave up before its
+    /// `XdndDrop` came: one that comes late is still answered. None once it left, dropped, started
+    /// again or was destroyed.
+    given_up: Option<(Window, u8)>,
     /// The X11 drag whose taking of `XdndSelection` is the latest the manager saw, while no
     /// other took it since.
     x11_owner: Option<u64>,
@@ -440,6 +444,7 @@ impl<'a> Xdnd<'a> {
             proxy_mapped: false,
             from_x11: Vec::new(),
             next_from_x11: 1,
+            given_up: None,
             x11_owner: None,
             from_wayland: Vec::new(),
             taking: 0,
@@ -541,6 +546,7 @@ impl<'a> Xdnd<'a> {
             );
             return Ok(true);
         };
+        self.is_given_up_no_more(enter.source);
         let client = self.client_of(enter.source);
         if !self.current_x11().is_some_and(|drag| drag.client == client) {
             return Ok(true);
@@ -651,6 +657,7 @@ impl<'a> Xdnd<'a> {
 
     /// `XdndLeave` from the source: posted; a later `XdndEnter` starts again.
     fn left(&mut self, data: Data) -> Result<GoOn, Failure> {
+        self.is_given_up_no_more(data[0]);
         let Some(drag) = self.x11_from(data[0]) else {
             return Ok(true);
         };
@@ -660,9 +667,14 @@ impl<'a> Xdnd<'a> {
     }
 
     /// `XdndDrop` from the source: its time names the conversions, Yuna's finish is waited for,
-    /// and the proxy hides.
+    /// and the proxy hides. One whose drag Yuna gave up is refused at once: its source would else
+    /// wait for its own time limit.
     fn dropped(&mut self, data: Data) -> Result<GoOn, Failure> {
         let now = self.time.now();
+        if let Some(version) = self.is_given_up_no_more(data[0]) {
+            self.send_finished((data[0], version), (false, DragAction::None))?;
+            return Ok(true);
+        }
         let Some(drag) = self.x11_from(data[0]) else {
             return Ok(true);
         };
@@ -834,14 +846,30 @@ impl<'a> Xdnd<'a> {
         if let Some((window, _)) = of.deleting {
             self.connection.destroy_window(window)?;
         }
-        if let (Some((accepted, action)), Some((source, version))) = (finished, of.source) {
-            let data = finished_data(self.proxy, version, accepted, self.actions.atom(action));
-            self.send(source, source, self.atoms.XdndFinished, data)?;
+        if let (Some(finished), Some(source)) = (finished, of.source) {
+            self.send_finished(source, finished)?;
         }
         if self.x11_owner == Some(drag) {
             self.x11_owner = None;
         }
         self.update_proxy()
+    }
+
+    /// Tells `source`, a window and its version, how its drop ended: whether it was accepted, and
+    /// the action performed.
+    fn send_finished(
+        &self,
+        (source, version): (Window, u8),
+        (accepted, action): (bool, DragAction),
+    ) -> Result<(), Failure> {
+        let data = finished_data(self.proxy, version, accepted, self.actions.atom(action));
+        self.send(source, source, self.atoms.XdndFinished, data)
+    }
+
+    /// Nothing more is expected of `source`'s drag that Yuna gave up; its version, if it had one.
+    fn is_given_up_no_more(&mut self, source: Window) -> Option<u8> {
+        let given_up = self.given_up.take_if(|(window, _)| *window == source);
+        given_up.map(|(_, version)| version)
     }
 
     /// Whether the manager still follows X11 drag `drag`, an X11 program's.
@@ -856,13 +884,15 @@ impl<'a> Xdnd<'a> {
 
     /// Yuna forgets X11 drag `drag`: nothing more is said to its source, but a refused
     /// `XdndFinished` if it dropped already, its drop on its way to Yuna when Yuna's time ran
-    /// out.
+    /// out, or if it drops later.
     pub(super) fn forget(&mut self, drag: u64) -> Result<(), Failure> {
-        let finished = self
-            .from_x11
-            .iter()
-            .find(|of| of.drag == drag)
-            .and_then(FromX11::finished_when_forgotten);
+        let Some(of) = self.from_x11.iter().find(|of| of.drag == drag) else {
+            return Ok(());
+        };
+        let finished = of.finished_when_forgotten();
+        if finished.is_none() && of.source.is_some() {
+            self.given_up = of.source;
+        }
         self.end_x11(drag, finished)
     }
 
@@ -1402,6 +1432,7 @@ impl<'a> Xdnd<'a> {
 
     /// `window` was destroyed: a Wayland drag over it forgets it, and one dropping on it ends.
     pub(super) fn window_destroyed(&mut self, window: Window) -> Result<GoOn, Failure> {
+        self.is_given_up_no_more(window);
         let gone: Vec<usize> = self
             .from_wayland
             .iter()

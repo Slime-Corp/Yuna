@@ -152,7 +152,7 @@ impl Server {
         let Some(socket) = self.wayland_socket.clone() else {
             return ToolResult::failed("the seat has no Wayland socket");
         };
-        let x11 = self.compositor.x11_display(seat);
+        let x11 = self.compositor.x11_display();
         match programs.start(&handle, seat, &socket, x11.as_ref(), start) {
             Ok(program) => ToolResult::done(json!({ "program": tools::program_json(program) })),
             Err(reason) => ToolResult::failed(reason),

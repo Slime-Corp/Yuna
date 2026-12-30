@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use yuna::{AGENT_SEAT, BUTTON_LEFT, Compositor, Config, OWNER_SEAT, OutputMode, ServedSeat};
+use yuna::{AGENT_SEAT, BUTTON_LEFT, Compositor, Config, OutputMode, ServedSeat};
 use yuna_clock::ClockMode;
 
 use super::mark_client;
@@ -49,9 +49,7 @@ fn start_compositor(seat: ServedSeat, outputs: &[OutputMode]) -> (Compositor, Du
         .advance(Duration::from_nanos(u64::from(to_a_whole_millisecond)))
         .expect("the manual clock moves");
     for mode in outputs {
-        compositor
-            .add_output(seat.id(), *mode)
-            .expect("an output is added");
+        compositor.add_output(*mode).expect("an output is added");
     }
     let start = compositor.now();
     (compositor, start)
@@ -181,11 +179,9 @@ pub fn popups() {
 pub fn input() {
     let seat = AGENT_SEAT;
     let (mut compositor, start) = start_compositor(ServedSeat::Agent(seat), &[]);
-    compositor
-        .add_output(seat, full_hd())
-        .expect("the seat's output");
+    compositor.add_output(full_hd()).expect("the seat's output");
     mark_client("input");
-    let mut input = InputClient::connect(&mut compositor, seat, "agent-2");
+    let mut input = InputClient::connect(&mut compositor, "agent-2");
     let first = input.client.open_window(&mut compositor);
     redraw_input(&mut compositor, &mut input, first);
     let second = input.client.open_window(&mut compositor);
@@ -206,7 +202,7 @@ pub fn input() {
         boundary_at_60_hz(start, 2),
     );
     input.roundtrip(&mut compositor);
-    let windows = windows_of(&compositor, seat);
+    let windows = windows_of(&compositor);
 
     // Every step reads what came, then lets 5 ms pass: the refresh that gives the clicked window
     // the keyboard, 3 ms before boundary 3, comes between the press and the release.
@@ -218,19 +214,19 @@ pub fn input() {
     };
     let (output, x, y) = inside(&compositor, windows[0]);
     compositor
-        .pointer_move(seat, Some(output), x, y)
+        .pointer_move(Some(output), x, y)
         .expect("the pointer enters");
     step(&mut compositor, &mut input);
     compositor
-        .pointer_move(seat, Some(output), x + 20.5, y + 10.25)
+        .pointer_move(Some(output), x + 20.5, y + 10.25)
         .expect("the pointer moves");
     step(&mut compositor, &mut input);
     compositor
-        .pointer_button(seat, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("a press");
     step(&mut compositor, &mut input);
     compositor
-        .pointer_button(seat, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("a release");
     step(&mut compositor, &mut input);
     for (key, pressed) in [
@@ -239,16 +235,16 @@ pub fn input() {
         ("a", false),
         ("Shift_L", false),
     ] {
-        compositor.key(seat, key, pressed).expect("a key");
+        compositor.key(key, pressed).expect("a key");
         step(&mut compositor, &mut input);
     }
     let (output, x, y) = inside(&compositor, windows[1]);
     compositor
-        .pointer_move(seat, Some(output), x, y)
+        .pointer_move(Some(output), x, y)
         .expect("the pointer moves to the second window");
     step(&mut compositor, &mut input);
     compositor
-        .pointer_move(seat, Some(output), 1919.0, 1079.0)
+        .pointer_move(Some(output), 1919.0, 1079.0)
         .expect("the pointer moves off the windows");
     step(&mut compositor, &mut input);
 }
@@ -352,7 +348,7 @@ pub fn outputs() {
     mark_client("outputs");
     let mut outputs = OutputsClient::connect(&mut compositor);
     let added = compositor
-        .add_output(OWNER_SEAT, full_hd())
+        .add_output(full_hd())
         .expect("an output is added");
     // Once for the global, once for the events of the output bound.
     outputs.roundtrip(&mut compositor);
@@ -378,7 +374,7 @@ pub fn capture() {
     advance_to(&mut compositor, &mut client, boundary_at_60_hz(start, 1));
 
     mark_client("capture");
-    let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let session = capture.start_session("HEADLESS-1");
     capture.roundtrip(&mut compositor);
     let size = capture

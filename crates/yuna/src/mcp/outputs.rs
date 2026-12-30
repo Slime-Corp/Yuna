@@ -195,8 +195,6 @@ impl Server {
         if let Err(error) = changed {
             return ToolResult::failed(error.to_string());
         }
-        ToolResult::done(tools::workspaces_json(
-            &self.compositor.seat_workspaces(seat),
-        ))
+        ToolResult::done(tools::workspaces_json(&self.compositor.seat_workspaces()))
     }
 }

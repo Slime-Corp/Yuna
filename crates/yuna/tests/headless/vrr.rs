@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use yuna::{AGENT_SEAT, Compositor, Config, OutputMode};
+use yuna::{Compositor, Config, OutputMode};
 
 use crate::client::{Client, Feedback};
 use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
@@ -489,7 +489,7 @@ fn an_output_switched_to_vrr_and_back_presents_as_its_new_mode_from_each_change(
 #[test]
 fn a_refresh_aimed_again_keeps_its_frame_id() {
     use yuna::rest::Cause;
-    use yuna::{FrameOutcome, OWNER_SEAT, PageLimits};
+    use yuna::{FrameOutcome, PageLimits};
     let limits = PageLimits {
         frames: 64,
         records: 256,
@@ -503,7 +503,7 @@ fn a_refresh_aimed_again_keeps_its_frame_id() {
         .expect("the clock moves");
     answers_to_empty_callbacks(&mut compositor, &mut client, window, 1);
     let before = compositor
-        .frames(OWNER_SEAT, output, u64::MAX, limits)
+        .frames(output, u64::MAX, limits)
         .expect("the owner's output")
         .next;
     let first_armed = compositor.now();
@@ -521,7 +521,7 @@ fn a_refresh_aimed_again_keeps_its_frame_id() {
     client.roundtrip(&mut compositor);
     run_armed_deadlines(&mut compositor);
     let page = compositor
-        .frames(OWNER_SEAT, output, before, limits)
+        .frames(output, before, limits)
         .expect("the owner's output");
     let [frame] = page.frames.as_slice() else {
         panic!("one frame: {page:?}");
@@ -536,14 +536,9 @@ fn a_refresh_aimed_again_keeps_its_frame_id() {
     let content: Vec<bool> = page.commits.iter().map(|commit| commit.content).collect();
     assert_eq!(content, vec![false, true]);
     let earlier = compositor
-        .frames(OWNER_SEAT, output, before - 1, limits)
+        .frames(output, before - 1, limits)
         .expect("the owner's output");
     assert_ne!(earlier.frames[0].id, frame.id);
-    // A read by a seat Yuna does not serve, or of an output it does not have, is refused.
-    assert!(compositor.frames(AGENT_SEAT, output, 0, limits).is_err());
-    assert!(
-        compositor
-            .frames(OWNER_SEAT, OutputId(99), 0, limits)
-            .is_err()
-    );
+    // A read of an output it does not have is refused.
+    assert!(compositor.frames(OutputId(99), 0, limits).is_err());
 }

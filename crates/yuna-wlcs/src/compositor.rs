@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use yuna::{
     AGENT_SEAT, ClientKey, Compositor, Config, Device, Error, OutputMode, ServedSeat, Waker,
 };
-use yuna_types::{OutputId, SeatId};
+use yuna_types::OutputId;
 
 /// The output's width, in physical pixels and logical units alike, at scale 1.
 pub const OUTPUT_WIDTH: u32 = 1920;
@@ -59,7 +59,6 @@ pub enum NotDone {
 /// clients it connected, by the descriptor of their end of the connection.
 pub struct WlcsCompositor {
     compositor: Compositor,
-    seat: SeatId,
     output: OutputId,
     /// One refresh of the output: [`WlcsCompositor::settle`] waits for every deadline within two.
     refresh: Duration,
@@ -94,14 +93,12 @@ impl WlcsCompositor {
         config.animations.off = true;
         let mut compositor =
             Compositor::new(config).map_err(|error| format!("Yuna did not start: {error}"))?;
-        let seat = compositor.seat().id();
         let output = *compositor.outputs().first().ok_or("no output")?;
         compositor
-            .set_seat_opens_floating(seat, true)
+            .set_seat_opens_floating(true)
             .map_err(|refusal| format!("the seat's windows cannot float: {refusal}"))?;
         let mut wlcs = WlcsCompositor {
             compositor,
-            seat,
             output,
             refresh,
             clients: HashMap::new(),
@@ -184,15 +181,16 @@ impl WlcsCompositor {
     /// when Yuna refuses it, past the seat's bound of clients; a shim error when the connection
     /// cannot be made.
     pub fn connect_client(&mut self) -> Result<UnixStream, NotDone> {
-        let (key, stream) = self
-            .compositor
-            .connect_client_keyed(self.seat)
-            .map_err(|error| match error {
-                Error::Refused(why) => {
-                    NotDone::Unsupported(Unsupported::new("a client Yuna refuses to connect", why))
-                }
-                other => NotDone::ShimError(format!("no client connects: {other}")),
-            })?;
+        let (key, stream) =
+            self.compositor
+                .connect_client_keyed()
+                .map_err(|error| match error {
+                    Error::Refused(why) => NotDone::Unsupported(Unsupported::new(
+                        "a client Yuna refuses to connect",
+                        why,
+                    )),
+                    other => NotDone::ShimError(format!("no client connects: {other}")),
+                })?;
         self.clients.insert(stream.as_raw_fd(), key);
         Ok(stream)
     }
@@ -238,14 +236,14 @@ impl WlcsCompositor {
     /// unknown to Yuna.
     pub fn move_pointer_to(&mut self, x: f64, y: f64) -> Result<(), NotDone> {
         self.compositor
-            .pointer_move(self.seat, Some(self.output), x, y)
+            .pointer_move(Some(self.output), x, y)
             .map_err(|error| refused_or_fault("a pointer move Yuna refuses", error))
     }
 
     /// Moves the seat's pointer by (`dx`, `dy`) from where it is, from the output's corner
     /// before it first moved.
     pub fn move_pointer_by(&mut self, dx: f64, dy: f64) -> Result<(), NotDone> {
-        let pointer = self.compositor.pointer(self.seat);
+        let pointer = self.compositor.pointer();
         self.move_pointer_to(pointer.x + dx, pointer.y + dy)
     }
 
@@ -260,7 +258,7 @@ impl WlcsCompositor {
             ))
         })?;
         self.compositor
-            .pointer_button(self.seat, code, pressed)
+            .pointer_button(code, pressed)
             .map_err(|error| refused_or_fault("a button Yuna refuses", error))
     }
 
@@ -276,7 +274,7 @@ impl WlcsCompositor {
             ))
         })?;
         self.compositor
-            .key_code(self.seat, code, pressed)
+            .key_code(code, pressed)
             .map_err(|error| refused_or_fault("a key Yuna refuses", error))
     }
 }
