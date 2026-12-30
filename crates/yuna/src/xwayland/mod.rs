@@ -88,7 +88,7 @@ pub use bridge::{
 use display::Display;
 pub use display::{MAX_DISPLAYS, remove_displays_after_panic};
 pub(crate) use drag_session::HeldPress;
-pub(crate) use drags::{DragPick, X11DragSource};
+pub(crate) use drags::{DRAG_ICON_ROLE, DragPick, X11DragSource};
 pub use manager::MAX_PROPERTIES_PER_CLIENT;
 use manager::{Commands, ManagerEvent, OverBound, Stop};
 #[cfg(debug_assertions)]

@@ -22,6 +22,7 @@ use yuna_output::{Aim, Backend, Drawings, InvalidMode, Mode, RefreshAt, Refused,
 use yuna_types::{EPSILON, FrameId, OutputId, Point, Rect, SeatId, WindowId};
 
 use crate::Error;
+use crate::at_pointer::DrawnAtPointer;
 use crate::capture::Failure;
 use crate::clock::Deadline;
 use crate::colour::Record;
@@ -341,6 +342,8 @@ pub(crate) struct OutputState {
     pub content_pending: bool,
     /// Whether the armed refresh was armed for something new, unpaced.
     pub armed_for_content: bool,
+    /// Whether the armed refresh is for captures alone ([`State::arm_late_refresh`]).
+    pub armed_late: bool,
     /// How many refreshes in a row were armed for something new and drew nothing, its buffers
     /// all outside the output: from two, refreshes are paced again, so that a client that
     /// keeps doing so never loops.
@@ -355,6 +358,9 @@ pub(crate) struct OutputState {
     /// The latest refresh a refresh of it aimed at or was presented at; refresh 0, its
     /// creation, at first.
     pub last_refresh: RefreshAt,
+    /// The latest refresh that captures alone had of it, at which it showed nothing new: another
+    /// frame may show as soon as if there had been none.
+    pub last_late: RefreshAt,
     /// The presentation feedback of frames drawn, held until their refresh.
     pub held_feedback: Vec<HeldFeedback>,
     /// Its recent drawings, from which its lead is predicted.
@@ -381,11 +387,13 @@ pub(crate) struct OutputState {
     pub draw_causes: crate::rest::PendingCauses,
     /// Its frame the GPU draws, if any (`flights.rs`).
     pub flight: Option<Flight>,
+    /// What was drawn at the pointer for the captures that ask it (`at_pointer.rs`).
+    pub at_pointer: Option<DrawnAtPointer>,
     /// Its frame drawn that its screen, busy, has not taken yet (`showing.rs`).
     pub to_show: Option<ToShow>,
-    /// Since when a refresh is asked that waits for a frame to end, or to be taken by the screen:
-    /// armed once it has.
-    pub refresh_wanted: Option<Duration>,
+    /// The refresh asked that waits for a frame to end, or to be taken by the screen: armed once it
+    /// has.
+    pub refresh_wanted: Option<Wanted>,
     /// The frame of its armed refresh, or of its last refresh while none is armed: the id taken
     /// when that refresh was first armed (`frames.rs`).
     pub frame: FrameId,
@@ -413,7 +421,24 @@ pub(crate) struct Stack<'a> {
     pub covered: bool,
 }
 
+/// A refresh asked of an output that waits for a frame of its own.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Wanted {
+    /// When it was first asked.
+    pub since: Duration,
+    /// Whether it is for captures alone ([`State::arm_late_refresh`]).
+    pub late: bool,
+}
+
 impl OutputState {
+    /// Notes a refresh asked at `now` that waits for a frame to end, for captures alone if `late`.
+    pub(crate) fn want_refresh(&mut self, now: Duration, late: bool) {
+        let wanted = self
+            .refresh_wanted
+            .get_or_insert(Wanted { since: now, late });
+        wanted.late &= late;
+    }
+
     /// How `shown`, the windows of a frame of it, back to front, go among its layer surfaces. A
     /// fullscreen window scrolled off it counts for nothing.
     pub(crate) fn stack<'a>(&self, shown: &'a [Drawn]) -> Stack<'a> {
@@ -553,6 +578,7 @@ impl State {
             target,
             drawn_frames: 0,
             flight: None,
+            at_pointer: None,
             to_show: None,
             refresh_wanted: None,
             colour,
@@ -566,11 +592,13 @@ impl State {
             sampled_at: Duration::ZERO,
             content_pending: false,
             armed_for_content: false,
+            armed_late: false,
             content_misses: 0,
             failed_drawings: FailedDrawings::default(),
             failed_copies: FailedDrawings::default(),
             tries: crate::recovery::Tries::default(),
             last_refresh: creation,
+            last_late: creation,
             held_feedback: Vec::new(),
             drawings: Drawings::default(),
             placed: Vec::new(),
@@ -701,6 +729,8 @@ impl State {
             output
                 .screen
                 .set_mode(mode.screen(), now, output.last_refresh);
+            // Of the old timing.
+            output.last_late = output.last_refresh;
         }
         let output = &mut self.outputs[index];
         if let Some(colour) = colour {
@@ -853,8 +883,12 @@ impl State {
         if let Some(to_show) = removed.to_show {
             to_show.discard();
         }
-        if let Some(flight) = removed.flight {
-            self.keep_flight_aside(flight, removed.target);
+        match removed.flight {
+            Some(flight) => self.keep_flight_aside(flight, removed.target),
+            None => self.let_go_of_image(removed.target),
+        }
+        if let Some(drawn) = removed.at_pointer {
+            self.let_go_of_drawn_at_pointer(drawn);
         }
         self.display_handle
             .disable_global::<State>(removed.global.clone());

@@ -35,7 +35,7 @@ fn a_lost_device_says_so_to_all_and_another_draws_on() {
     let mut readback = lost.waiter().readback(64 * 48 * 4).expect("memory");
     let (frame, before) = draw(&mut lost, &mut canvas, &list, &mut stage.buffers);
     let copy = lost
-        .copy(&mut canvas, &frame, WHOLE, &mut readback)
+        .copy(&mut canvas, &frame, WHOLE, None, &mut readback)
         .expect("a copy");
     lost.fail(Fault::DeviceLost);
 
@@ -51,7 +51,7 @@ fn a_lost_device_says_so_to_all_and_another_draws_on() {
         Err(gone.clone())
     );
     assert_eq!(
-        lost.copy(&mut canvas, &frame, WHOLE, &mut readback),
+        lost.copy(&mut canvas, &frame, WHOLE, None, &mut readback),
         Err(gone.clone())
     );
     assert_eq!(lost.canvas(SIZE, FORMAT, 1).err(), Some(gone.clone()));
@@ -91,11 +91,11 @@ fn a_frame_whose_submission_is_refused_leaves_nothing_stale() {
     let mut readback = renderer.waiter().readback(64 * 48 * 4).expect("memory");
     renderer.fail(Fault::Submission);
     assert!(matches!(
-        renderer.copy(&mut canvas, &frame, WHOLE, &mut readback),
+        renderer.copy(&mut canvas, &frame, WHOLE, None, &mut readback),
         Err(RenderError::Vulkan { .. })
     ));
     let copy = renderer
-        .copy(&mut canvas, &frame, WHOLE, &mut readback)
+        .copy(&mut canvas, &frame, WHOLE, None, &mut readback)
         .expect("a copy");
     renderer.waiter().wait(copy, PATIENCE).expect("the copy");
     let expected = renderer.read(&mut canvas, &frame, WHOLE).expect("read");
@@ -141,4 +141,26 @@ fn a_readback_without_memory_is_refused() {
     let refused = renderer.waiter().readback(1 << 20);
     assert_eq!(refused.err(), Some(RenderError::OutOfMemory));
     assert_valid();
+}
+
+/// A canvas says whether the GPU still uses it, a copy of it included: dropped then, it is waited for.
+#[test]
+fn a_canvas_is_in_use_until_its_last_copy_is_over() {
+    let (mut renderer, mut stage, _) = covered();
+    let mut canvas = renderer.canvas(SIZE, FORMAT, 1).expect("a canvas");
+    assert!(canvas.is_unused());
+    let list = stage.latch().expect("a list");
+    let mut readback = renderer.waiter().readback(64 * 48 * 4).expect("memory");
+    let (frame, _) = draw(&mut renderer, &mut canvas, &list, &mut stage.buffers);
+    renderer.wait(&frame, PATIENCE).expect("drawn");
+    assert!(canvas.is_unused());
+    renderer.fail(Fault::Hang(true));
+    let copy = renderer
+        .copy(&mut canvas, &frame, WHOLE, None, &mut readback)
+        .expect("a copy");
+    assert_eq!(renderer.is_done(&frame), Ok(true), "its drawing is over");
+    assert!(!canvas.is_unused());
+    renderer.fail(Fault::Hang(false));
+    renderer.waiter().wait(copy, PATIENCE).expect("copied");
+    assert!(canvas.is_unused());
 }

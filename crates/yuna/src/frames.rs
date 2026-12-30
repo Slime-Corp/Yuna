@@ -95,7 +95,7 @@ use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_layout::Placed;
 use yuna_motion::{Change, Drawn, Frame};
-use yuna_output::{Ask, RefreshAt, RefreshLength};
+use yuna_output::{Aim, Ask, RefreshAt, RefreshLength, later};
 use yuna_types::{FrameId, OutputId, Rect, WindowId};
 
 use crate::clock::Deadline;
@@ -191,20 +191,28 @@ impl State {
     /// that calls its client back, but is no cause of what that frame shows. While the output's
     /// last frame is in flight, the refresh is only noted wanted: it is armed when that one ends.
     pub(crate) fn arm_refresh(&mut self, output: OutputId) {
-        self.arm_refresh_from(output, self.clock.now());
+        self.arm_refresh_from(output, self.clock.now(), false);
+    }
+
+    /// Arms `output`'s next refresh, unless it is armed already, for captures that ask what shows at
+    /// the pointer, with nothing to draw on the output itself: it runs at the refresh it aims at, not
+    /// its lead before, and shows nothing there, so it moves no other's. Whatever else arms one before
+    /// has it as if this one were not, and takes the captures.
+    pub(crate) fn arm_late_refresh(&mut self, output: OutputId) {
+        self.arm_refresh_from(output, self.clock.now(), true);
     }
 
     /// Arms `output`'s next refresh as [`State::arm_refresh`] would have at `now`, or just before:
     /// one that waited for a frame is due when it would have been had the loop learned that frame's
     /// end at once, though it learned it later.
-    fn arm_refresh_from(&mut self, output: OutputId, now: Duration) {
+    fn arm_refresh_from(&mut self, output: OutputId, now: Duration, late: bool) {
         let deadline = Deadline::Refresh(output);
         let Some(index) = self.output_index(output) else {
             return;
         };
         self.look_at_unwatched_frames();
         if self.must_wait_to_draw(index) {
-            self.outputs[index].refresh_wanted.get_or_insert(now);
+            self.outputs[index].want_refresh(now, late);
             return;
         }
         let output = &mut self.outputs[index];
@@ -212,7 +220,12 @@ impl State {
         // At a fixed rate nothing is paced: a refresh armed stands, as before VRR.
         let variable = output.screen.timing().is_variable();
         let armed = self.clock.is_armed(deadline);
-        if armed && (!variable || paced || output.armed_for_content) {
+        let stands = if output.armed_late {
+            late
+        } else {
+            !variable || paced || output.armed_for_content
+        };
+        if armed && stands {
             return;
         }
         // While its motion runs, a frame is ready no sooner than just after the time its last
@@ -225,21 +238,44 @@ impl State {
         } else {
             Duration::ZERO
         };
-        let aim = output.drawings.aim(
-            output.screen.timing(),
-            Ask {
+        let timing = output.screen.timing();
+        let aim = if late {
+            // One a refresh at most: after the last one that was late, too.
+            let mut last = later(output.last_refresh, output.last_late);
+            if variable {
+                // A panel at rest counts fewer refreshes: they take none of its numbers.
+                last = RefreshAt {
+                    at: output.last_refresh.at.max(output.last_late.at),
+                    seq: output.last_refresh.seq,
+                };
+            }
+            let refresh = timing.reachable(now, last, true);
+            Aim {
+                at: refresh.at,
+                at_once: false,
+                refresh,
+                sample_at: refresh.at,
+            }
+        } else {
+            let ask = Ask {
                 now,
                 last: output.last_refresh,
                 paced,
                 samples_after,
-            },
-        );
-        if armed && output.armed.at <= aim.at {
+            };
+            output.drawings.aim(timing, ask)
+        };
+        if armed && !output.armed_late && output.armed.at <= aim.at {
             // The refresh armed for nothing new comes first already: it draws the new content.
-            output.armed_for_content = true;
+            output.armed_for_content = !paced;
             return;
         }
+        if armed && output.armed_late {
+            // The clock keeps the earlier of two times, and this one may be later.
+            self.clock.disarm(deadline);
+        }
         output.armed_for_content = !paced;
+        output.armed_late = late;
         output.armed = aim;
         // A refresh armed anew is a new frame; one aimed again keeps its id (ADR-0155).
         if !armed {
@@ -256,7 +292,7 @@ impl State {
         if let Some(index) = self.output_index(output)
             && let Some(wanted) = self.outputs[index].refresh_wanted.take()
         {
-            self.arm_refresh_from(output, wanted.max(ended));
+            self.arm_refresh_from(output, wanted.since.max(ended), wanted.late);
         }
     }
 
@@ -420,7 +456,8 @@ impl State {
             if self.must_wait_to_draw(index) {
                 // Armed by the arrangement of the refresh before, whose frame was not given yet.
                 let now = self.clock.now();
-                self.outputs[index].refresh_wanted.get_or_insert(now);
+                let output = &mut self.outputs[index];
+                output.want_refresh(now, output.armed_late);
                 return;
             }
             // This is the refresh wanted.
@@ -528,6 +565,7 @@ impl State {
             // Those it will hold the pixels of: a capture asked from here on is another's, unless
             // nothing changes meanwhile.
             self.claim_captures(output_id, drew, running.frame);
+            self.draw_for_captures(index, running.frame);
         }
         let refreshed = Refreshed {
             running,
@@ -561,7 +599,7 @@ impl State {
                 // The next one drawn has the causes of both.
                 output.draw_causes.put_back(refreshed.causes.clone());
                 if crowded {
-                    output.refresh_wanted.get_or_insert(now);
+                    output.want_refresh(now, false);
                 }
                 let waits_for_a_frame = output.flight.is_some() || crowded;
                 self.log_failed_drawing(index, &error);
@@ -656,7 +694,7 @@ impl State {
     }
 
     /// Sends the frame callbacks the surfaces of the toplevel of `root` wait for, stamped `now`.
-    fn send_frames(&mut self, root: &WlSurface, now: Duration) {
+    pub(crate) fn send_frames(&mut self, root: &WlSurface, now: Duration) {
         let mut sent = 0;
         self.for_each_window_tree(root, |tree| sent += send_frame_callbacks(tree, now));
         if sent > 0 {
@@ -1087,6 +1125,8 @@ pub(crate) struct Running {
     pub at_once: bool,
     /// Whether it was armed for something new, unpaced.
     for_content: bool,
+    /// Whether it ran for captures alone ([`State::arm_late_refresh`]).
+    pub late: bool,
 }
 
 impl Running {
@@ -1100,6 +1140,7 @@ impl Running {
             sample_at: output.armed.sample_at,
             at_once: output.armed.at_once,
             for_content: std::mem::take(&mut output.armed_for_content),
+            late: std::mem::take(&mut output.armed_late),
         }
     }
 }

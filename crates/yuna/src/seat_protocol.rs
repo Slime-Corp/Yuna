@@ -53,8 +53,11 @@ pub(crate) enum Cursor {
     Hidden,
     /// The one of this CSS name.
     Named(&'static str),
-    /// One that it draws on this surface.
-    Surface(ObjectId),
+    /// One that it draws on this surface, whose point `hotspot`, in logical units, is the pointer's.
+    Surface {
+        surface: ObjectId,
+        hotspot: (f64, f64),
+    },
 }
 
 /// What the client that asks for a cursor has of the pointer.
@@ -495,6 +498,17 @@ impl SeatProtocol {
 
     pub(crate) fn cursor(&self) -> &Cursor {
         &self.cursor
+    }
+
+    /// The content of `surface` moved by `offset`: a cursor drawn there keeps its place, as its
+    /// client gave no other hotspot.
+    pub(crate) fn move_cursor(&mut self, moved: &ObjectId, offset: (f64, f64)) {
+        if let Cursor::Surface { surface, hotspot } = &mut self.cursor
+            && surface == moved
+        {
+            hotspot.0 -= offset.0;
+            hotspot.1 -= offset.1;
+        }
     }
 
     fn objects_of(&mut self, client: ClientId, scale: f64) -> &mut ClientObjects {

@@ -320,6 +320,15 @@ impl Canvas {
     }
 }
 
+impl Canvas {
+    /// Whether the GPU is done with every submission that draws into it or copies it: it is then dropped
+    /// at once, where one in use is waited for.
+    pub fn is_unused(&self) -> bool {
+        let last = self.last_used().max(self.copied);
+        !matches!(self.gpu.done(), Ok(done) if done < last)
+    }
+}
+
 impl Drop for Canvas {
     fn drop(&mut self) {
         if !self.gpu.finished_with(self.last_used().max(self.copied)) {

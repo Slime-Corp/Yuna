@@ -14,7 +14,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   measures are taken again on the new machine, at its N1.
 - **M2.10, captures off the loop, and the GPU's loss**: done on 2026-12-29 ([captures](rules/captures.md),
   [failures](rules/frames-that-fail.md)). An agent that captures without pause costs no frame at 4K on the GPU, nor at 1080p
-  on the processor. The cursor in a capture moves to M2.12f.
+  on the processor.
 - **The trial of [Wayland's wire](plan/m2.25-waylands-wire.md)**, beside the other milestones, done on 2026-12-29: the
   [messages](rules/waylands-wire.md), then [their types](rules/wayland-protocols-code.md), written from the official
   descriptions, compared with libwayland, in no program yet. The rest follows M2.19, on the owner's go of the same day.
@@ -28,9 +28,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   ([the keyboards](rules/keyboards.md)), hold the pointer, the keyboard, the menus, the drags and the virtual devices, in the place
   of Smithay's seat. A game frozen under a fast mouse keeps its connection, in a drag too; a client's keymap is read in a
   process of its own.
-- **M2.12f, the seat's rest**: under way since 2026-12-30 ([its file](plan/m2.12-seats-and-input.md)). The debts left by
-  M2.12e are paid. **Next**: a drag's icon and the cursor in the captures that ask them, which waits for the owner on
-  one question.
+- **M2.12f, the seat's rest**: done on 2026-12-30, and M2.12 with it. The debts left by M2.12e are paid: why a client left and the
+  connections refused are told, and a drag's icon and the cursor that a program draws
+  show in the captures that ask them ([captures](rules/captures.md)).
 - **M2.22, the outputs**: done on 2026-12-30 ([rules](rules/outputs.md)). Every output's frames go to a screen behind one
   contract, held by `yuna-clock`, `yuna-output` and `yuna-headless`; the headless tests run on the virtual screens, and again
   on played ones that are busy, late, refuse or go away. The drawing and the captures leave `State` with
@@ -49,7 +49,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
-  ([owner runs](owner-runs.md)).
+  ([owner runs](owner-runs.md)); what a capture shows of a cursor that a program only names, nothing today ([debt](debt.md)); then
+  the go for `ext-session-lock-v1`, which has no file yet, and for touch driven by a test ([the order](plan/README.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.
@@ -60,7 +61,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 | Stage | Goal | Status |
 |---|---|---|
 | 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12a to M2.12e, M2.14, M2.18, M2.20 to M2.22, M2.24 done |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.18, M2.20 to M2.22, M2.24 done |
 | 2b, 2c | A desktop to log in to; the features | After 2a's gate |
 
 ## Ideas

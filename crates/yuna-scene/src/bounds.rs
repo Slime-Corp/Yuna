@@ -71,8 +71,9 @@ pub const LISTS_PER_VIEW: usize = FRAMES_IN_FLIGHT as usize + 1;
 /// ([`ViewRefusal::TooManyViews`](crate::ViewRefusal::TooManyViews)).
 ///
 /// Each output, its captures, and an SDR capture of HDR: 16 covers four outputs each with three
-/// consumers.
-pub const VIEWS: usize = 16;
+/// consumers, or the 16 outputs that Yuna has at most. One more is for what shows at the pointer, taken
+/// for the time of a latch.
+pub const VIEWS: usize = 17;
 
 /// The buffer ages a view keeps the damage of. A buffer older, or of an unknown age, is drawn
 /// whole.

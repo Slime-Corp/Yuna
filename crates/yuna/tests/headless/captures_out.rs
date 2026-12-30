@@ -799,7 +799,7 @@ fn a_dmabuf_still_used_is_copied_into_once_it_is_not() {
     story.assert_over();
 }
 
-fn copy_into_a_dmabuf(wlr: &mut WlrCaptureClient, frame: usize, with_damage: bool) {
+pub(crate) fn copy_into_a_dmabuf(wlr: &mut WlrCaptureClient, frame: usize, with_damage: bool) {
     let blank = vec![0; (WHOLE.0 * WHOLE.1) as usize];
     let file = memory_file_sealed_with(&blank, SealFlags::SHRINK);
     let buffer = shared(wlr, &file, WHOLE, XRGB8888);

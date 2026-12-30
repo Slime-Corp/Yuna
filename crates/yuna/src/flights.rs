@@ -47,6 +47,7 @@ use yuna_render::{RenderError, Renderer};
 use yuna_types::{FrameId, OutputId};
 
 use crate::Error;
+use crate::at_pointer::DrawnAtPointer;
 use crate::capture::Failure;
 use crate::frame_record::{FrameOutcome, FrameRecord};
 use crate::frames::{Running, TakenFeedback};
@@ -61,7 +62,7 @@ use crate::showing::{Drawing, Presented, ToShow};
 use crate::state::State;
 
 /// The most frames the GPU is given and not done with: one an output, and as many of outputs that
-/// went. With as many, refreshes arrange the windows, call their clients back and draw nothing, until
+/// went or drawn at the pointer. With as many, refreshes arrange the windows, call their clients back and draw nothing, until
 /// one is done: a GPU that hangs while outputs come and go holds no more images.
 pub(crate) const MOST_FRAMES_OUT: usize = 2 * MAX_OUTPUTS;
 
@@ -160,8 +161,12 @@ pub(crate) struct FramesOut {
     held: HeldFrames,
     /// How long a frame may be drawn, in place of [`frame_bound`]: a test's.
     bound: Option<Duration>,
-    /// Those of outputs that went, each with the image it is drawn into.
+    /// Those of outputs that went, each with the image it is drawn into, and those drawn at the
+    /// pointer that their outputs hold no more.
     aside: Vec<(GivenFrame, Target)>,
+    /// The images that no output holds any more and no frame is drawn into: freed once no copy reads
+    /// them, which the loop would else wait for. As many as copies out at most.
+    let_go: Vec<Target>,
 }
 
 impl FramesOut {
@@ -172,6 +177,7 @@ impl FramesOut {
             held: HeldFrames::Free,
             bound: None,
             aside: Vec::new(),
+            let_go: Vec::new(),
         }
     }
 
@@ -209,13 +215,16 @@ impl State {
 
     /// Ends every frame given to the GPU, which was lost with them: each fails.
     pub(crate) fn end_lost_frames(&mut self) {
-        for (given, _image) in std::mem::take(&mut self.frames_out.aside) {
+        for (given, image) in std::mem::take(&mut self.frames_out.aside) {
             self.take_back(given);
+            self.frames_out.let_go.push(image);
         }
+        self.end_drawn_at_pointer();
         for index in 0..self.outputs.len() {
             self.end_flight(index);
             self.lose_frame_to_show(index);
         }
+        self.free_images_let_go();
     }
 
     /// Whether output `index` is to refresh only once its last frame has ended: the GPU draws it,
@@ -231,10 +240,12 @@ impl State {
         self.frames_out() >= MOST_FRAMES_OUT
     }
 
-    /// How many frames given to the GPU have not ended.
+    /// How many frames given to the GPU have not ended, those drawn at the pointer included.
     pub(crate) fn frames_out(&self) -> usize {
         let flights = self.outputs.iter().filter(|o| o.flight.is_some()).count();
-        flights + self.frames_out.aside.len()
+        let is_drawn = |drawn: &DrawnAtPointer| drawn.given.is_some();
+        let at_pointer = self.outputs.iter().filter_map(|o| o.at_pointer.as_ref());
+        flights + at_pointer.filter(|drawn| is_drawn(drawn)).count() + self.frames_out.aside.len()
     }
 
     /// Whether a task waits for the frames given to the GPU: none does once it ended.
@@ -288,6 +299,21 @@ impl State {
         }
     }
 
+    /// `frame`, drawn at the pointer, is the GPU's: it ends when the GPU is done, as an output's does,
+    /// which its captures do not wait for.
+    pub(crate) fn watch_drawn_at_pointer(&mut self, frame: &yuna_render::Frame) {
+        let watched = self.frames_out.watch.as_ref().filter(|watch| watch.runs());
+        if let Some(watch) = watched {
+            watch.add(*frame);
+        }
+        if watched.is_none() || self.clock.mode() == ClockMode::Manual {
+            // One that is not done by then is asked again at the next frame's end.
+            let bound = self.frames_out.bound(&self.renderer);
+            let _ = self.renderer.wait(frame, bound);
+            self.end_drawn_at_pointer();
+        }
+    }
+
     /// Has the frames given to the GPU from now on held as `held` says, and ends those no longer
     /// held, waiting for the GPU: a test's.
     pub(crate) fn hold_frames(&mut self, held: HeldFrames) {
@@ -337,9 +363,12 @@ impl State {
             .extract_if(.., |(given, _)| is_done(given));
         let aside: Vec<_> = aside.collect();
         let mut room = !aside.is_empty();
-        for (given, _image) in aside {
+        for (given, image) in aside {
             self.take_back(given);
+            // A copy given after it may read it still.
+            self.let_go_of_image(image);
         }
+        self.end_drawn_at_pointer();
         for index in 0..self.outputs.len() {
             if self.is_flight_done(index) {
                 room = true;
@@ -403,8 +432,12 @@ impl State {
     pub(crate) fn flight_resized(&mut self, index: usize, old: Target) {
         if let Some(flight) = &mut self.outputs[index].flight {
             flight.superseded = true;
-            flight.target.get_or_insert(old);
+            if flight.target.is_none() {
+                flight.target = Some(old);
+                return;
+            }
         }
+        self.let_go_of_image(old);
     }
 
     /// Output `index` was given another scale: its frame in flight holds the old one's.
@@ -442,8 +475,28 @@ impl State {
         self.frames_out.aside.push((given, old.unwrap_or(target)));
     }
 
+    /// Lets `drawn` go, which its output no longer holds, once the GPU uses nothing of it.
+    pub(crate) fn let_go_of_drawn_at_pointer(&mut self, drawn: DrawnAtPointer) {
+        match drawn.given {
+            Some(given) => self.frames_out.aside.push((given, drawn.target)),
+            None => self.let_go_of_image(drawn.target),
+        }
+    }
+
+    /// Lets `image` go, which no frame is drawn into, once no copy reads it.
+    pub(crate) fn let_go_of_image(&mut self, image: Target) {
+        self.frames_out.let_go.push(image);
+        self.free_images_let_go();
+    }
+
+    /// Frees the images let go that the GPU is done with.
+    pub(crate) fn free_images_let_go(&mut self) {
+        let FramesOut { let_go, .. } = &mut self.frames_out;
+        let_go.retain(|target| !target.canvas.is_unused());
+    }
+
     /// Gives back what `given`, done, held: its list to the scene, its dmabufs to their clients.
-    fn take_back(&mut self, given: GivenFrame) {
+    pub(crate) fn take_back(&mut self, given: GivenFrame) {
         if let Some(feed) = &mut self.scene_feed {
             feed.take_back(given);
         }
@@ -569,10 +622,15 @@ impl State {
             None => FrameOutcome::Unchanged,
         };
         let feedback = refreshed.feedback.take();
-        let frame = refreshed.running.frame;
+        let (frame, is_late) = (refreshed.running.frame, refreshed.running.late);
         self.record_frame(index, refreshed, outcome, drawn, Some(at));
         let output = &mut self.outputs[index];
-        output.last_refresh = later(output.last_refresh, at);
+        if is_late && drawn.is_none() {
+            // Always after the one before, though a panel at rest may give both one number.
+            output.last_late = at;
+        } else {
+            output.last_refresh = later(output.last_refresh, at);
+        }
         let id = output.id;
         self.copy_captures(id, frame, at);
         // Nothing to tell: no deadline, so that a frame nobody asked feedback for wakes nothing.

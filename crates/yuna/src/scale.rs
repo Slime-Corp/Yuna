@@ -14,20 +14,23 @@
 //! window's surface was last told, so that a subsurface or a popup added to a hidden window
 //! matches its window; else, as a new window, the scale of its client's seat's active output,
 //! where a new window opens, else the first output's, so that a window's first buffer is drawn
-//! at the right scale.
+//! at the right scale. A cursor and a drag's icon are told that of the output the pointer is on, at their
+//! commits.
 
 use std::cell::Cell;
 
 use smithay::desktop::utils::with_surfaces_surface_tree;
 use smithay::utils::Transform;
-use smithay::wayland::compositor::{SurfaceData, send_surface_state, with_states};
+use smithay::wayland::compositor::{SurfaceData, get_role, send_surface_state, with_states};
 use smithay::wayland::fractional_scale::{FractionalScaleHandler, with_fractional_scale};
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_types::OutputId;
+use yuna_wayland::seat::CURSOR_ROLE;
 
 use crate::popups::popup_toplevel;
 use crate::state::{State, tree_root};
+use crate::xwayland::DRAG_ICON_ROLE;
 
 /// What a surface is told of its output.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -78,6 +81,14 @@ impl State {
                 self.layer_shell
                     .output_of(&yuna_wayland::ObjectId::from_raw(window.id()))
             })
+            .or_else(|| self.output_of_pointer_surface(window))
+    }
+
+    /// The output that the pointer is on, for a cursor or a drag's icon.
+    fn output_of_pointer_surface(&self, surface: &WlSurface) -> Option<OutputId> {
+        matches!(get_role(surface), Some(CURSOR_ROLE | DRAG_ICON_ROLE))
+            .then(|| self.output_at(self.pointer_place()?))?
+            .map(|output| output.id)
     }
 
     fn preferred_on(&self, output: OutputId) -> Option<Preferred> {

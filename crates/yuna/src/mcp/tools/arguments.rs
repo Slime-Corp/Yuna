@@ -462,6 +462,9 @@ pub struct CaptureCall {
     pub size: SizeArgument,
     /// The most pixels on the image's longer side.
     pub max_size: Option<NonZeroU32>,
+    /// Whether what shows at the pointer is in the image.
+    #[serde(default)]
+    pub cursor: bool,
     /// How long the picture must have been still.
     pub still_ms: Option<u64>,
     /// How long that is waited for at most.

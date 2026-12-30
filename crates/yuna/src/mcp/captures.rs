@@ -105,6 +105,8 @@ struct Picture {
     size: CaptureSize,
     /// The most pixels a side, past which it is scaled down.
     most: Option<NonZeroU32>,
+    /// Whether it has what shows at the pointer.
+    cursor: bool,
 }
 
 /// A capture that waits until what it captures is still, looked at when its timer rings alone.
@@ -207,6 +209,7 @@ impl Server {
             target,
             size: call.size(),
             most: call.max_size,
+            cursor: call.cursor,
         };
         let stage = match stillness {
             Some(stillness) => self.start_settling(key, picture, stillness),
@@ -235,15 +238,23 @@ impl Server {
         picture: Picture,
         wait: Duration,
     ) -> Result<CaptureStage, String> {
-        let Picture { target, size, most } = picture;
+        let Picture {
+            target,
+            size,
+            most,
+            cursor,
+        } = picture;
         let image = self.compositor.image_size(target, size, most);
         if let Some(refusal) = image.and_then(too_large) {
             return Err(refusal);
         }
-        let ticket = self
-            .compositor
-            .capture(target, size, most)
-            .map_err(|error| error.to_string())?;
+        let compositor = &mut self.compositor;
+        let ticket = if cursor {
+            compositor.capture_with_pointer(target, size, most)
+        } else {
+            compositor.capture(target, size, most)
+        };
+        let ticket = ticket.map_err(|error| error.to_string())?;
         match self.arm_wait_timer(key, wait, Source::CaptureTimeout) {
             Ok(timer) => Ok(CaptureStage::Copying { ticket, timer }),
             Err(error) => {

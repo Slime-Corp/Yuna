@@ -1900,11 +1900,29 @@ impl Compositor {
         size: CaptureSize,
         most: Option<NonZeroU32>,
     ) -> Result<CaptureTicket, Error> {
+        self.check_agents_seat()?;
+        self.state.capture(target, size, most, false)
+    }
+
+    /// As [`Compositor::capture`], with what shows at the pointer: the cursor that a client draws, and
+    /// the icon of the drag that the pointer leads. Its output's frame is then its next.
+    pub fn capture_with_pointer(
+        &mut self,
+        target: CaptureTarget,
+        size: CaptureSize,
+        most: Option<NonZeroU32>,
+    ) -> Result<CaptureTicket, Error> {
+        self.check_agents_seat()?;
+        self.state.capture(target, size, most, true)
+    }
+
+    /// Refuses the owner's seat, and one that closed.
+    fn check_agents_seat(&self) -> Result<(), Error> {
         let seat = self.state.seat_id();
         if seat == OWNER_SEAT || self.state.seat().is_none() {
             return Err(Error::Refused(format!("no agent seat {}", seat.0)));
         }
-        self.state.capture(target, size, most)
+        Ok(())
     }
 
     /// The captures copied since the last call, each with its ticket, or why it failed: its
@@ -2015,6 +2033,8 @@ impl Compositor {
         self.state.destroy_retired_globals();
         self.state.screencopy.cleanup();
         self.state.pointer_follows_changes();
+        // A pointer that moved, a cursor that changed or a drag that ended.
+        self.state.reconsider_waiting_captures();
         self.state.tell_drag_sources();
         self.state.flush_clients();
         let handle = self.event_loop.handle();

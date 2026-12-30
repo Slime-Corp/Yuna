@@ -7,7 +7,7 @@
 //! Every client but a sandboxed one sees the global. A frame is one copy of an output, whole or a
 //! region of it in its logical coordinates, cut to the output, at its physical size, into a
 //! `wl_shm` buffer of `XRGB8888` or `ARGB8888`, or a dmabuf of `XRGB8888` where the renderer copies
-//! into one; Yuna draws no cursor, so `overlay_cursor` is ignored. `copy` takes the output's newest
+//! into one, with what shows at the pointer if `overlay_cursor` asks it (`at_pointer.rs`). `copy` takes the output's newest
 //! frame, at its next refresh, armed if needed, as an `ext-image-copy-capture-v1` session's first
 //! frame does. `copy_with_damage` takes a frame the manager object has not copied yet: at once if
 //! the output drew since that manager's last copy of this region, or for its first; otherwise at the next
@@ -43,6 +43,7 @@ use wayland_server::protocol::wl_shm::Format;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 use yuna_types::{OutputId, PixelRect, Rect};
 
+use crate::at_pointer::Shown;
 use crate::capture::{Destination, physical_area};
 use crate::captures_out::{ClientEnd, LastCopy};
 use crate::dmabuf::ClientDmabuf;
@@ -85,6 +86,7 @@ struct RegionCopy {
     manager: Weak<Manager>,
     output: OutputId,
     part: PixelRect,
+    with_pointer: bool,
     copied: LastCopy,
 }
 
@@ -92,6 +94,7 @@ impl RegionCopy {
     fn matches(&self, frame: &WlrFrame) -> bool {
         self.output == frame.output
             && self.part == frame.part
+            && self.with_pointer == frame.with_pointer
             && self.manager.as_ptr() == Arc::as_ptr(&frame.manager)
     }
 }
@@ -122,6 +125,7 @@ impl WlrCopies {
             manager: Arc::downgrade(&frame.manager),
             output: frame.output,
             part: frame.part,
+            with_pointer: frame.with_pointer,
             copied,
         });
         frame.frame.flags(zwlr_screencopy_frame_v1::Flags::empty());
@@ -143,6 +147,8 @@ impl WlrCopies {
 /// its creation; whether it was copied already; and its manager.
 pub(crate) struct FrameData {
     source: Option<(OutputId, PixelRect)>,
+    /// Whether it asks what shows at the pointer.
+    with_pointer: bool,
     used: Mutex<bool>,
     manager: Arc<Manager>,
 }
@@ -165,6 +171,7 @@ pub(crate) struct WlrFrame {
     client: ClientId,
     output: OutputId,
     part: PixelRect,
+    with_pointer: bool,
     with_damage: bool,
     manager: Arc<Manager>,
 }
@@ -178,7 +185,13 @@ impl WlrFrame {
     pub(crate) fn same_region(&self, other: &Self) -> bool {
         self.output == other.output
             && self.part == other.part
+            && self.with_pointer == other.with_pointer
             && Arc::ptr_eq(&self.manager, &other.manager)
+    }
+
+    /// Whether it asks what shows at the pointer.
+    pub(crate) fn with_pointer(&self) -> bool {
+        self.with_pointer
     }
 
     pub(crate) fn with_damage(&self) -> bool {
@@ -187,10 +200,10 @@ impl WlrFrame {
 
     /// What this manager has received or is about to receive. A failed or abandoned copy
     /// stops counting as soon as it leaves the copies in progress.
-    pub(crate) fn last_picture(&self, state: &State) -> Option<u64> {
-        let last = state.wlr_copies.last(self);
-        last.map(|copy| copy.drawn_frames)
-            .max(state.captures_out.copied_for(self))
+    pub(crate) fn last_picture(&self, state: &State) -> Option<Shown> {
+        let last = state.wlr_copies.last(self).map(|copy| &copy.shown);
+        let mut copied = state.captures_out.copied_for(self);
+        copied.next_back().or(last).cloned()
     }
 
     /// Whether it is the frame `frame`.
@@ -285,10 +298,12 @@ impl Dispatch<ZwlrScreencopyManagerV1, Arc<Manager>> for State {
         _display: &DisplayHandle,
         data_init: &mut DataInit<'_, State>,
     ) {
-        let (frame, output, region) = match request {
-            zwlr_screencopy_manager_v1::Request::CaptureOutput { frame, output, .. } => {
-                (frame, output, None)
-            }
+        let (frame, output, region, overlay_cursor) = match request {
+            zwlr_screencopy_manager_v1::Request::CaptureOutput {
+                frame,
+                output,
+                overlay_cursor,
+            } => (frame, output, None, overlay_cursor),
             zwlr_screencopy_manager_v1::Request::CaptureOutputRegion {
                 frame,
                 output,
@@ -296,8 +311,11 @@ impl Dispatch<ZwlrScreencopyManagerV1, Arc<Manager>> for State {
                 y,
                 width,
                 height,
-                ..
-            } => (frame, output, Some((x, y, width, height))),
+                overlay_cursor,
+            } => {
+                let region = Some((x, y, width, height));
+                (frame, output, region, overlay_cursor)
+            }
             // Its frames stay.
             _ => return,
         };
@@ -306,6 +324,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, Arc<Manager>> for State {
             frame,
             FrameData {
                 source,
+                with_pointer: overlay_cursor != 0,
                 used: Mutex::new(false),
                 manager: Arc::clone(manager),
             },
@@ -379,6 +398,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for State {
             client: client.id(),
             output,
             part,
+            with_pointer: data.with_pointer,
             with_damage,
             manager: Arc::clone(&data.manager),
         };

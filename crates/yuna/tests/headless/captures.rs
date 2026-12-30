@@ -85,7 +85,7 @@ fn seat_with_a_window(colour: u32) -> (Mcp, u64, Client, u64) {
 }
 
 /// A `capture` call with `arguments`, as request `id`.
-fn capture_request(id: u64, arguments: Value) -> Value {
+pub(crate) fn capture_request(id: u64, arguments: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
            "params": modern(json!({"name": "capture", "arguments": arguments}))})
 }
@@ -98,7 +98,7 @@ fn capture_reply(mcp: &mut Mcp, id: u64, arguments: Value) -> Value {
 }
 
 /// The reply to request `id`, waited for up to `time` of real time; none if it did not come.
-fn wait_for(mcp: &mut Mcp, id: u64, time: Duration) -> Option<Value> {
+pub(crate) fn wait_for(mcp: &mut Mcp, id: u64, time: Duration) -> Option<Value> {
     let until = Instant::now() + time;
     while Instant::now() < until {
         if let Some(reply) = mcp.replies().into_iter().find(|r| r["id"] == json!(id)) {
@@ -110,7 +110,7 @@ fn wait_for(mcp: &mut Mcp, id: u64, time: Duration) -> Option<Value> {
 }
 
 /// The image a capture's result carries, decoded: its width, height and R, G, B pixels.
-fn image_of(result: &Value) -> (u32, u32, Vec<u8>) {
+pub(crate) fn image_of(result: &Value) -> (u32, u32, Vec<u8>) {
     assert_eq!(result["isError"], json!(false), "{result}");
     let content = &result["content"][1];
     assert_eq!(content["type"], json!("image"));

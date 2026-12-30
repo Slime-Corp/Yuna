@@ -166,7 +166,7 @@ mod textures;
 mod vulkan;
 
 pub use canvas::{CANVAS_IMAGES, Canvas};
-pub use copies::{DmabufTarget, Readback};
+pub use copies::{DmabufTarget, Over, Readback};
 pub use dmabuf::{Dmabuf, DmabufPlane};
 pub use error::RenderError;
 #[doc(hidden)]

@@ -940,10 +940,10 @@ fn a_drag_takes_the_pointer_and_leaves_the_keys() {
     assert!(first.state.sources[source].cancelled);
 }
 
-/// A drag's icon is drawn nowhere: neither under the pointer nor beside it. The debt gives it to
-/// M2.12f.
+/// A drag's icon is not in its output's image, neither under the pointer nor beside it: the captures
+/// that ask it alone show it (`at_pointer.rs`).
 #[test]
-fn a_drags_icon_is_not_drawn() {
+fn a_drags_icon_is_not_in_its_outputs_image() {
     let mut scene = Scene::new();
     let mut program = SelectionClient::connect(&mut scene.compositor);
     program.take_pointer(&mut scene.compositor);

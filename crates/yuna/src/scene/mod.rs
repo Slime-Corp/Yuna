@@ -20,6 +20,8 @@ mod picture;
 mod read;
 mod tree;
 
+pub(crate) use read::{SurfaceShown, shown_in};
+
 use rustc_hash::FxHashMap;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_surface::WlSurface;
@@ -33,6 +35,7 @@ use yuna_scene::{
 use yuna_types::{DeviceId, OutputId, PixelRect};
 
 use crate::Error;
+use crate::at_pointer::AtPointer;
 use crate::flights::{no_room_for_a_frame, overdue_frame};
 use crate::frames::FailedDrawings;
 use crate::render::{self, Target};
@@ -40,6 +43,7 @@ use crate::state::State;
 use crate::xwayland::ShownMenus;
 
 use check::{Checked, FrameCheck};
+use picture::Picture;
 use read::{HeldBuffers, Reader};
 use tree::{Fed, OutputTree, Shape};
 
@@ -58,6 +62,8 @@ pub(crate) struct SceneFeed {
     /// The surfaces of the picture being fed, in its order: what the check finds Smithay's
     /// elements by.
     surfaces: Vec<WlSurface>,
+    /// What shows at the pointer, as last read: empty but while it is drawn for captures.
+    at_pointer: Picture,
     /// The nodes past a bound, so that a client that keeps making some logs a few lines.
     past_bounds: FailedDrawings,
     /// The batches the scene refused, so that a bug met at each frame logs a few lines.
@@ -106,6 +112,7 @@ impl SceneFeed {
             check: is_checked.then(|| FrameCheck::new(longest_side)),
             target: BlendTarget::sdr(BlendFormat::Unorm8),
             surfaces: Vec::new(),
+            at_pointer: Picture::default(),
             past_bounds: FailedDrawings::default(),
             refused: FailedDrawings::default(),
             undrawn: FailedDrawings::default(),
@@ -315,6 +322,54 @@ impl SceneFeed {
         }
     }
 
+    /// Has the GPU draw into `target` what output `index` of `state`, just fed, shows in the pixels of
+    /// `shown`, with `shown` over it. Its surfaces are in the scene for that list alone.
+    fn draw_over_output(
+        &mut self,
+        state: &mut State,
+        index: usize,
+        shown: &AtPointer,
+        target: &mut Target,
+    ) -> Result<GivenFrame, Error> {
+        let output = &state.outputs[index];
+        let (id, frame, scale) = (output.id, output.frame, output.mode.scale());
+        let tree = self.trees.get(&id);
+        let root = tree.and_then(OutputTree::root);
+        let root = root.ok_or_else(|| no_frame(id, "it has no node"))?;
+        let mut picture = std::mem::take(&mut self.at_pointer);
+        picture.clear();
+        for (surface, corner) in &shown.surfaces {
+            if let Some(surface) = state.wl_surface_of(surface) {
+                let surfaces = &mut self.surfaces;
+                self.reader
+                    .read_at_pointer(&surface, *corner, scale, &mut picture, surfaces);
+            }
+        }
+        self.batch.clear();
+        let nodes = tree::add_at_pointer(&mut self.scene, &mut self.batch, root, &picture);
+        self.at_pointer = picture;
+        let applied = self.scene.apply(&self.batch, &mut self.effects);
+        let config = tree::view_at_pointer(root, shown.rect, scale, self.target);
+        let list = applied.map_err(|e| no_frame(id, e)).and_then(|()| {
+            let view = self.scene.add_view(config).map_err(|e| no_frame(id, e))?;
+            let latch = self.scene.latch(view, frame, &mut self.effects);
+            // Its list stays out until the GPU is done with it.
+            if self.scene.remove_view(view).is_err() {
+                tracing::error!("the scene has no such view to remove");
+            }
+            match latch {
+                Ok(Latch::List(list)) => Ok(list),
+                Ok(_) => Err(no_frame(id, "its first list is not whole")),
+                Err(e) => Err(no_frame(id, e)),
+            }
+        });
+        let (scene, batch, effects) = (&mut self.scene, &mut self.batch, &mut self.effects);
+        tree::remove_at_pointer(scene, batch, effects, &nodes);
+        let list = list?;
+        let given = self.draw_list(&mut state.renderer, target, id, list)?;
+        given.ok_or_else(|| no_frame(id, "its first list draws nothing"))
+    }
+
     fn view_of(&self, output: OutputId) -> Option<ViewId> {
         self.trees.get(&output).and_then(OutputTree::view)
     }
@@ -408,6 +463,26 @@ impl State {
             Damage::Rects(rects) => rects,
         };
         self.watches.drew(output.id, rects, self.clock.now());
+    }
+
+    /// Has the GPU draw `shown` over what output `index` shows, just drawn or found unchanged: see
+    /// [`SceneFeed::draw_over_output`].
+    pub(crate) fn draw_over_output(
+        &mut self,
+        index: usize,
+        shown: &AtPointer,
+        target: &mut Target,
+    ) -> Result<GivenFrame, Error> {
+        let id = self.outputs[index].id;
+        if self.too_many_frames_out() {
+            return Err(no_room_for_a_frame(id));
+        }
+        let Some(mut feed) = self.scene_feed.take() else {
+            return Err(no_frame(id, "it is being fed"));
+        };
+        let drawing = feed.draw_over_output(self, index, shown, target);
+        self.scene_feed = Some(feed);
+        drawing
     }
 
     /// Draws what changed of output `index`, which shows `shown` and the X11 menus `menus`, by giving

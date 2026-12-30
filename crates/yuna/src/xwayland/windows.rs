@@ -116,7 +116,7 @@ pub(crate) struct X11Windows {
     /// (`selections.rs`).
     pub(super) wayland_changed: Vec<(SeatId, Selection)>,
     /// The seats' drags between X11 and Wayland (`drags.rs`).
-    pub(super) drags: Drags,
+    pub(crate) drags: Drags,
     /// The X11 shell's record of each surface Xwayland gave its role (`shell.rs`).
     pub(crate) shell_surfaces: super::shell::ShellSurfaces,
 }
