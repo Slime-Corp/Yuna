@@ -111,11 +111,11 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-scene` | the retained scene, fed from each frame ([ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)): nodes changed by batches, refused whole; views that latch recycled render lists and find their damage per entry and per buffer age; occlusion, ordered groups and the release of buffers in two steps; the lock, captures' filters, a capture's copy of its output and views rooted at a window; groups faded or rounded as one picture ([ADR-0217](adr/0217-a-group-faded-or-rounded-one-picture-an-image-only-where-its-layers-overlap.md)); snapshots of windows, within bounds, and live previews ([ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md), [ADR-0188](adr/0188-the-scenes-contract-recycled-lists-two-releases-refusal-and-its-bounds.md), [ADR-0193](adr/0193-the-scene-as-built-a-groups-box-clips-ordered-groups-draw-by-place-lists-name-their-scene.md), [ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md), [ADR-0202](adr/0202-snapshots-and-previews-as-built-a-frozen-copy-walked-as-its-window-yunas-own-bounds.md)) | `yuna-types`, `yuna-colour`, rustc-hash |
 | `yuna-render` | the Vulkan renderer, which alone draws ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)): draws the scene's render lists into images, a group whose layers show through one another apart and then joined once, copies the clients' pixels it is handed, and reads frames back ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)); level 2 of the map, with `unsafe` code | `ash`, `yuna-colour`, `yuna-scene`, `yuna-types`, drm-fourcc, rustc-hash; `glslangValidator` to build |
 | `yuna-surfaces` | the queue of commits and the surfaces' store, not yet wired ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md) to [ADR-0167](adr/0167-the-content-update-graph-where-the-text-is-silent-drops-and-merges.md)) | `yuna-types`, rustc-hash |
-| `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed, not yet wired ([rules](rules/seat.md)) | `yuna-types` |
+| `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed ([rules](rules/seat.md)) | `yuna-types` |
 | `yuna-clock` | the time, real or manual, and a set of deadlines, each armed once at most; its user names them | nothing |
 | `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
 | `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
-| `yuna-input` | the keymaps, which keys type each character, and, not yet wired, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | xkbcommon, `yuna-seat`, `yuna-types` |
+| `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
 | `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-clock`, `yuna-colour`, `yuna-headless`, `yuna-input`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-output`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-surfaces`, `yuna-types`, `yuna-wayland`, and the crates below |
@@ -228,22 +228,25 @@ an arrangement.
 ## The seat's rules
 
 `yuna-seat` decides what a seat's clients are told of its pointer and its keyboard ([rules](rules/seat.md)). Its crate
-documentation, [`lib.rs`](../crates/yuna-seat/src/lib.rs), states its contract, its bounds and how it fails. It is built alone:
-Yuna still gives its devices to Smithay's seat, and M2.12e wires the crate.
+documentation, [`lib.rs`](../crates/yuna-seat/src/lib.rs), states its contract, its bounds and how it fails.
 
 - **Its boundary.** It knows surfaces and clients by `yuna-types`' ids, and a drag, a keymap and a keyboard by a number that the core
   gives. The core calls it for each input and each surface that goes, with a serial and a time; it answers with the list of events
   to send, and asks the core what is under a place, and which window a surface is part of, through the trait `Space`.
-- **Its check.** [`seat_check.rs`](../crates/yuna/src/seat_check.rs) has it follow Smithay's seat, input by input, with
-  `Config::check_seat`, which the tests turn on: a difference outside its list panics. It goes with Smithay's seat.
+- **In Yuna**, [`seat_events.rs`](../crates/yuna/src/seat_events.rs) makes every call and carries out the events in order: on the wire
+  through [`seat_protocol.rs`](../crates/yuna/src/seat_protocol.rs), which writes them as each version of an object knows them; to the
+  popups; to the drags. What this makes the rules answer waits its turn. The selections, the text fields and X11's focus follow
+  the keyboard.
+- **A client that stops reading** is found by [`congestion.rs`](../crates/yuna/src/congestion.rs), which writes to each client apart, and
+  watches the socket of one that takes no more until it does.
 
 `yuna-input` reads the inputs before it, with the keymaps ([rules](rules/keyboards.md)). Its crate documentation,
 [`lib.rs`](../crates/yuna-input/src/lib.rs), states its contract.
 
 - **Its boundary.** It owns libxkbcommon and a `yuna-seat`, the seat of its devices. The core gives it what each device does; it answers with
   the same list of events, and gives the text of the keymaps that they name.
-- **What Yuna uses of it today**: an agent's keymap and which keys type each keysym. `seat_check.rs` drives the rest beside Smithay's
-  keyboard.
+- **A client's keymap** is read by `yuna-keymap`, Yuna's third executable, which Yuna starts for each and which ends at once
+  ([`keymaps.rs`](../crates/yuna/src/virtual_input/keymaps.rs)); what its client's virtual devices do meanwhile waits, in order.
 
 ## The queue of commits
 
@@ -298,12 +301,13 @@ wires the crate behind a switch.
 | [`activation.rs`](../crates/yuna/src/activation.rs) | `xdg-activation-v1`: tokens, activation, urgent windows |
 | [`dialog.rs`](../crates/yuna/src/dialog.rs) | `xdg-dialog-v1`: the modal hint, read and not used yet |
 | [`seats.rs`](../crates/yuna/src/seats.rs) | the seat served, the owner's or an agent's, and its clients |
-| [`input.rs`](../crates/yuna/src/input.rs) | pointer and keyboard input on an agent's seat, and drag and drop |
+| [`input.rs`](../crates/yuna/src/input.rs) | pointer and keyboard input on an agent's seat, and what is under a place |
 | [`text_input.rs`](../crates/yuna/src/text_input.rs) | `text-input-v3`, Yuna as the input method of agents' seats |
-| [`virtual_input.rs`](../crates/yuna/src/virtual_input.rs) | the virtual keyboard and pointer of agents' seats' clients |
+| [`seat_events.rs`](../crates/yuna/src/seat_events.rs), [`seat_protocol.rs`](../crates/yuna/src/seat_protocol.rs) | the seat's rules called and what they answer carried out; `wl_seat` and `cursor-shape-v1`, a module [in the new shape](#the-boundary) |
+| [`congestion.rs`](../crates/yuna/src/congestion.rs) | the clients that stop reading |
+| [`virtual_input/`](../crates/yuna/src/virtual_input/mod.rs) | the virtual keyboards and pointers of agents' seats' clients, and their keymaps |
 | [`locks.rs`](../crates/yuna/src/locks.rs) | the lock of what Yuna's thread alone holds |
 | [`security_context.rs`](../crates/yuna/src/security_context.rs) | `wp-security-context-v1`: sandboxes' sockets, and which clients see the sensitive protocols |
-| [`sent_actions.rs`](../crates/yuna/src/sent_actions.rs) | the last keys and buttons each seat's clients were sent |
 | [`selection/`](../crates/yuna/src/selection/mod.rs) | the clipboard, the primary selection, data control and a drag's data; the selections Yuna holds itself |
 | [`flights.rs`](../crates/yuna/src/flights.rs), [`render/watch.rs`](../crates/yuna/src/render/watch.rs) | a frame from its drawing to its end, with Vulkan while the GPU draws it; the task that waits for the GPU |
 | [`recovery.rs`](../crates/yuna/src/recovery.rs) | what follows a frame that failed: the output drawn again, the GPU opened again if it was lost |
@@ -626,8 +630,8 @@ window told unresponsive, then responsive, is a story of `x11_windows.rs`.
 Popups ([`popups.rs`](../crates/yuna/src/popups.rs)) are not windows of the layout: Smithay's
 `PopupManager` keeps each window's popups in a tree on its toplevel's surface. A popup is placed
 by its positioner within the output its window is shown on, drawn just above its window, called
-back with it, and dismissed with it. An explicit grab is granted only with a serial the seat sent
-to the window. Between refreshes, the keyboard moves only within the window it is on. A popup past
+back with it, and dismissed with it. An explicit grab is granted only in answer to the user, by a serial the seat sent
+([the seat](rules/seat.md#popups)). Between refreshes, the keyboard moves only within the window it is on. A popup past
 a bound (`MAX_POPUPS_PER_WINDOW`, `MAX_POPUP_DEPTH`), or with a nonsense positioner, is dismissed
 at once.
 
@@ -779,12 +783,12 @@ Yuna's socket or bus.
   tree the process is in, as its seat's init tells; for a process in no seat, from that record.
 - **Input** reaches an agent's seat through the compositor's calls, which MCP makes
   ([`input.rs`](../crates/yuna/src/input.rs)), and through its clients' virtual keyboards and
-  pointers ([`virtual_input.rs`](../crates/yuna/src/virtual_input.rs)). A pointer finds what is
+  pointers ([`virtual_input/`](../crates/yuna/src/virtual_input/mod.rs)). A pointer finds what is
   under it where the frame drew it. A press focuses the window under it, whose keyboard follows
   at the next refresh. Keys are named by keysym and typed through the seat's keymap
   ([`yuna-input`](../crates/yuna-input/src/keymap.rs)), which its agent may change. Text that no key
   types goes to the focused text field through `text-input-v3`, Yuna being the input method
-  ([`text_input.rs`](../crates/yuna/src/text_input.rs)), or else through a keymap Smithay injects
+  ([`text_input.rs`](../crates/yuna/src/text_input.rs)), or else through a keymap made
   for it. A seat holds `MAX_HELD_KEYS` keys and `MAX_HELD_BUTTONS` buttons at once, whoever
   presses them.
 - **Closing an agent's seat** (`Compositor::close_seat`), once: its keys and buttons are released
@@ -798,7 +802,7 @@ Yuna's socket or bus.
   per seat, with the refusals since the last told. An in-process connection
   (`Compositor::connect_client_to`) gets an error. A place is free once the display has ended
   the client that left. Yuna keeps up to `CLIENT_BUFFER_BYTES`, 1 MiB, of events for a client that
-  does not read them; the display ends one whose next event passes it
+  does not read them, its pointer's and its drag's merged into where they are; the display ends one whose next event passes it
   ([ADR-0136](adr/0136-a-client-that-stops-reading-1-mib-and-its-motion-merged.md)).
 - **How it fails.** A seat's socket that fails to `accept`, most often out of descriptors, pauses
   `SOCKET_PAUSE` rather than stop Yuna, the owner's in `yuna --headless` too. The program raises
@@ -812,8 +816,7 @@ part each: the requests and offers of `wl_data_device`, `primary-selection` and 
 (`protocol.rs`), a drag's data (`drag.rs`), and Yuna's own writes (`writes.rs`). Between Wayland
 clients, Yuna passes the reader's pipe to the source and never touches the data. The client with the
 keyboard may set a selection, and another only in answer to a key or click it was sent, no older
-than the last copy's ([ADR-0219](adr/0219-who-sets-a-selection-the-keyboard-or-a-later-action.md),
-[`sent_actions.rs`](../crates/yuna/src/sent_actions.rs)); one refused is told. Yuna holds a seat's
+than the last copy's ([ADR-0219](adr/0219-who-sets-a-selection-the-keyboard-or-a-later-action.md)); one refused is told. Yuna holds a seat's
 selection itself for two kinds of owner: an X11 program of the seat, and an agent through MCP. A
 client's devices, and a source's MIME types, are bounded (`MAX_DEVICES_PER_CLIENT`,
 `MAX_MIME_TYPES_PER_SOURCE`), and a selection replaced many times in a round is told twice, so that
@@ -842,12 +845,11 @@ its own copy before its next request is answered.
 
 #### Drag and drop
 
-A drag starts from a button an agent's pointer holds: it is accepted only with the serial of the
-pointer's grab, from the client that was sent the press. The grab is Smithay's, behind a thin
-adapter in `input.rs`; what the drag offers, and what its target answers, is Yuna's
-(`selection/drag.rs`). It offers its source to the surfaces of its seat that the pointer crosses,
+A drag starts from a button an agent's pointer holds: it is accepted only with the serial of that
+press, from the client that was sent it. `yuna-seat` decides where the drag is and when it ends; what it
+offers, and what its target answers, is in `selection/drag.rs`. It offers its source to the surfaces of its seat that the pointer crosses,
 and drops where the button is released. The owner's seat has no pointer headless, so its clients
-start no drag. The drag's icon is not drawn ([debt](debt.md)). `input.rs` gives the rules.
+start no drag. The drag's icon is not drawn ([debt](debt.md)). [The seat's page](rules/seat.md) gives the rules.
 
 A drag enters the window under the pointer as it starts. A program starts it at a motion, and an
 agent may ask for the release at once: MCP's `release` alone waits, for the program to start its drag
@@ -1391,7 +1393,7 @@ and each test file's documentation says what the file covers.
   sequences compared with a plain model of the protocol's text, and checked for safety and for
   liveness, every queue empty once every token is cleared.
 - **The seat's rules**: `crates/yuna-seat/tests/`: `scenarios.rs`, one test per rule; `properties.rs`, random sequences run twice,
-  with programs that stop reading and without, which must end alike. `references/seat/` compares random sequences with Smithay's seat.
+  with programs that stop reading and without, which must end alike.
   `crates/yuna-input/tests/`: `scenarios.rs`, a story for each rule of the keyboards; `properties.rs`, random devices that press, ask
   modifiers and go; its keymaps are tested beside their code.
 - **Wayland's messages**: `crates/yuna-wayland/tests/`: `wire/`, one test per behaviour, libwayland's own cases among them;
@@ -1517,7 +1519,7 @@ To add a test:
   (`crates/yuna/tests/headless/input_fuzzing.rs`). `scripts/fuzz.sh` runs them in the `fuzz` shell,
   on a pinned nightly toolchain, and `fuzz.yml` weekly.
 - [`references/`](../references/wayland/Cargo.toml): the libraries that judge what Yuna writes itself, in projects of their own as
-  `fuzz/` is. `seat/` gives Smithay's seat and `yuna-input`'s the same devices. `wayland/` sends the same bytes to libwayland
+  `fuzz/` is. `wayland/` sends the same bytes to libwayland
   and to `yuna-wayland`, and measures what a message costs on each.
 - `deny.toml`: the dependency policy. `clippy.toml`: the rule that every event source goes
   through the rest auditor, and the refusal of `thread_local!`. `crates/map.toml`: the crate map.

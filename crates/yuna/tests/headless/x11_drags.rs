@@ -3276,8 +3276,8 @@ fn a_copy_only_wayland_source_moved_by_an_x11_window_is_told_copy() {
 /// A Wayland program starts a second drag in the same press, then the button is released over
 /// its own window, which takes neither: each source is cancelled once, never dropped; then the
 /// pointer, no button held, moves onto an XDND-aware X11 window, which gets no XDND message, the
-/// pointer on it as on any window. A guard: Smithay ends the first drag's grab when the second
-/// starts, and Yuna follows each grab's end to its own drag.
+/// pointer on it as on any window. The second is refused, since the first goes on: its source is
+/// cancelled at once.
 #[test]
 fn a_second_wayland_drag_in_one_press_ends_both_and_leaves_x11_alone() {
     let mut drag = DragSeat::new("dnd-w-second-in-press");

@@ -11,8 +11,8 @@ what an ADR says, the file is right, and names the ADR.
 
 What agents lack comes first, unless a part about to be replaced would have to be built twice.
 
-1. M2.9, M2.12c and M2.20, done on 2026-12-28; M2.10 and M2.21, on 2026-12-29; M2.12d, on 2026-12-30.
-2. [M2.12e and M2.12f, the seat](m2.12-seats-and-input.md). Then `ext-session-lock-v1`, then touch driven by a test.
+1. M2.9, M2.12c and M2.20, done on 2026-12-28; M2.10 and M2.21, on 2026-12-29; M2.12d and M2.12e, on 2026-12-30.
+2. [M2.12f, the seat's rest](m2.12-seats-and-input.md). Then `ext-session-lock-v1`, then touch driven by a test.
 3. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
 4. [M2.15, the other protocols](m2.15-the-other-protocols.md).
 5. M2.22, the outputs, done on 2026-12-30; [M2.24, the event loop](m2.24-the-event-loop.md), then
@@ -23,8 +23,8 @@ What agents lack comes first, unless a part about to be replaced would have to b
 
 M2.11, uwui hosted, is at Stage 2c ([ADR-0230](../adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 
-Refused: every need of agents before the rest of the base, since the lock and touch would be written on a seat that
-M2.12e replaces; and the order as it was, which left agents working round Yuna until 2a's end.
+Refused: every need of agents before the rest of the base, since the lock and touch would have been written on
+Smithay's seat; and the order as it was, which left agents working round Yuna until 2a's end.
 
 ## What Yuna writes itself, and when
 
@@ -38,7 +38,7 @@ opens that code. The sizes are rough estimates in milestones, added to those pla
 | M2.17 | X11's wire, in the place of x11rb | 2 to 3 |
 | M2.24 | the event loop, in the place of calloop | 1 to 2 |
 | M2.25, after Smithay, which names the library too | Wayland's wire, in the place of wayland-rs | 4 to 6 |
-| M2.12e, which writes the keyboard | the binding of libxkbcommon, in the place of the crate `xkbcommon` | under 1 |
+| M2.12e, done | the binding of libxkbcommon, in the place of the crate `xkbcommon` | under 1 |
 | When their file is next opened | the hash of ids, the pixel formats' codes | under 1 |
 | Stage 2b, from its first line | the display's calls, without drm-rs; the session, without libseat; D-Bus's wire, in the place of zbus's; the bindings of libinput and libgbm; a monitor's EDID, cursor themes | 3 to 6 |
 | Once uwui has them | JSON and the log, before its 1.0; PNG and Vulkan's names, after | 2 to 4 |

@@ -1,4 +1,4 @@
-//! The rest of the net under the seat's rewrite (`input_net.rs`, whose scene and helpers these
+//! More of what a program is told of the seat (`input_net.rs`, whose scene and helpers these
 //! stories use): behaviours of the seat that no other story, no trace and no test of WLCS held,
 //! found by changing one behaviour at a time and running them all.
 

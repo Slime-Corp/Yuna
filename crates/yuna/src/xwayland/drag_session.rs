@@ -1639,7 +1639,7 @@ mod tests {
                 drag: 4,
                 server: SERVER
             }],
-            "Smithay's cancel is held"
+            "the seat's own cancel is held"
         );
         assert!(!drags.in_hand());
         assert_eq!(

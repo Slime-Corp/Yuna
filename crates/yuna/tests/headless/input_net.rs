@@ -1,9 +1,9 @@
-//! The net under the seat's rewrite: what a program is told of the pointer, the keyboard, their
-//! grabs, the drags and the virtual devices today, on Smithay's seat, event for event, where no
-//! other test holds it. Yuna's own seat replaces Smithay's whole, at Stage 2a's M2.12e
-//! ([ADR-0223](../../../../docs/adr/0223-the-seats-rules-a-pure-crate-and-one-input-chain.md)), and
-//! passes these tests; a story that names a milestone holds what `docs/debt.md` says is wrong
-//! today, and changes at that milestone, on purpose.
+//! What a program is told of the pointer, the keyboard, their grabs, the drags and the virtual
+//! devices, event for event, where no other test holds it. Written on Smithay's seat, before
+//! Yuna's own replaced it
+//! ([ADR-0223](../../../../docs/adr/0223-the-seats-rules-a-pure-crate-and-one-input-chain.md)):
+//! what it changed for a program is on `docs/rules/seat.md`. A story that names a milestone holds
+//! what `docs/debt.md` says is wrong today, and changes at that milestone, on purpose.
 //!
 //! One seat of an agent, `agent-2`, with one output of 1920 × 1080 at scale 1. A client's events are read as lines ([`told`]), so that a
 //! story shows the whole conversation, its order and its frames included.
