@@ -27,7 +27,7 @@ mod message;
 mod names;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use connection::{BUS_INTERFACE, BUS_NAME, BUS_PATH, Connection};
 #[cfg(test)]

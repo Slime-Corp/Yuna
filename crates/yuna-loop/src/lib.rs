@@ -26,8 +26,6 @@
 //!
 //! **At rest** nothing runs: the thread sleeps in the kernel, and the timerfd is set only while a time is waited for.
 
-#![forbid(unsafe_code)]
-
 mod event_loop;
 mod messages;
 mod sources;

@@ -595,14 +595,23 @@ proptest! {
 }
 
 /// A `dbus-daemon` of the test's own, on a socket in a folder of its own; killed when dropped.
-struct Daemon {
+pub(crate) struct Daemon {
     child: Child,
     folder: PathBuf,
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
 }
 
 impl Daemon {
     fn start(name: &str) -> Daemon {
+        Daemon::start_with(name, None)
+    }
+
+    /// A bus that `service` may still join, as systemd does its user's: a call to its name waits for it.
+    pub(crate) fn expecting(name: &str, service: &str) -> Daemon {
+        Daemon::start_with(name, Some(service))
+    }
+
+    fn start_with(name: &str, expected: Option<&str>) -> Daemon {
         let program = find_daemon().expect("the development shell gives dbus-daemon");
         let folder = std::env::temp_dir().join(format!("yuna-dbus-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -614,11 +623,20 @@ impl Daemon {
         let configuration = folder.join("bus.conf");
         std::fs::write(&configuration, format!(
             "<busconfig><type>session</type><listen>{}</listen><auth>EXTERNAL</auth>\
+             <servicedir>{}</servicedir>\
              <policy context=\"default\"><allow send_destination=\"*\"/><allow eavesdrop=\"false\"/>\
              <allow own=\"*\"/></policy></busconfig>",
-            unix_address(&socket)
+            unix_address(&socket),
+            folder.display()
         )).expect("a configuration");
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        if let Some(service) = expected {
+            // The bus waits for the name, and never runs the program.
+            let file = format!("[D-BUS Service]\nName={service}\nExec=/bin/false\n");
+            std::fs::write(folder.join(format!("{service}.service")), file).expect("a service");
+            command.arg("--systemd-activation");
+        }
+        let mut child = command
             .arg("--nofork")
             .arg(format!("--config-file={}", configuration.display()))
             .arg("--print-address")
