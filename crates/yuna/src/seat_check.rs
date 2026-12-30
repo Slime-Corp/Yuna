@@ -203,6 +203,9 @@ pub(crate) struct SeatCheck {
     press_under_a_menu: Option<u32>,
     /// Whether that popup took the pointer from a held button, and Yuna has not looked since.
     menu_took_the_pointer: bool,
+    /// Whose surface was under the pointer when the menus last changed; none where it was not their
+    /// program's, which alone has the pointer while they are open.
+    menu_leaves_on: Option<ClientId>,
     /// The devices that hold the buttons.
     holders: Vec<(u32, Device)>,
     /// The keys that each device holds, by what it was seen to do.
@@ -367,6 +370,7 @@ impl SeatCheck {
             first_press: None,
             press_under_a_menu: None,
             menu_took_the_pointer: false,
+            menu_leaves_on: None,
             holders: Vec::new(),
             keys_pressed: Vec::new(),
             pressed_on: Vec::new(),
@@ -422,6 +426,7 @@ impl SeatCheck {
                 let is_dragged = self.input.seat().drag().is_some();
                 if is_dragged
                     && under.is_none()
+                    && self.input.seat().drag_over().is_none()
                     && self.names.living(self.drag_over.clone()).is_some()
                 {
                     self.listed.insert(SeatDifference::DragOverWhatWent);
@@ -492,6 +497,7 @@ impl SeatCheck {
                     self.menu_took_the_pointer |= self.first_press.is_some();
                     self.popups_root = Some(root.clone());
                     self.popup_serial = Some(serial);
+                    self.note_what_menus_leave(state, data);
                 }
                 self.asked = Some((popup.clone(), answer, names_the_last));
                 self.waits_for_a_look = true;
@@ -647,6 +653,20 @@ impl SeatCheck {
         answer
     }
 
+    /// Notes whose surface the menus leave the pointer on, as they change: another may be drawn under it
+    /// before the next button.
+    fn note_what_menus_leave(&mut self, state: &State, data: &SeatData) {
+        let place = pointer_place(data);
+        let under = self.on(state, data, |_, space, _| space.under(place));
+        let root = self.popups_root.clone();
+        let program = root
+            .and_then(|root| self.names.surface(&root))
+            .map(|it| it.1);
+        let has_popups = !self.input.seat().popups().is_empty();
+        let under = under.map(|under| under.client);
+        self.menu_leaves_on = under.filter(|under| !has_popups || Some(*under) == program);
+    }
+
     /// The serial that `yuna-seat` knows for one that a client names.
     fn serial(&self, named: Serial) -> u32 {
         let named = named.into();
@@ -679,12 +699,7 @@ impl SeatCheck {
         let let_go_by_a_menu = self.waits_for_a_look
             && self.first_press.is_some()
             && self.press_under_a_menu == self.first_press;
-        // Over its own program, a menu that takes the pointer from a button changes nothing.
-        let place = pointer_place(data);
-        let under = state.surface_under(data.id, (place.x, place.y).into());
-        let under = under.and_then(|(surface, _)| surface.client());
-        let program = self.popups_root.as_ref().and_then(Resource::client);
-        let is_off_its_program = under.map(|it| it.id()) != program.map(|it| it.id());
+        let is_where_menus_left_it = on.map(|on| on.client) == self.menu_leaves_on;
         self.serials_held.retain(|(held, _)| *held != button);
         if pressed {
             self.serials_held.push((button, stamp.serial));
@@ -712,13 +727,14 @@ impl SeatCheck {
             self.source = None;
             self.waits_for_a_look = true;
             self.first_press = None;
+            self.dragged_from = None;
             self.drag_apart = false;
         }
         let was_apart = self.pointer_apart;
         let closes_menus = pressed && had_popups && self.input.seat().popups().is_empty();
         if closes_menus
             && self.menu_took_the_pointer
-            && is_off_its_program
+            && is_where_menus_left_it
             && on.is_none()
             && self.names.living(pointer_focus(data)).is_some()
         {
@@ -751,7 +767,7 @@ impl SeatCheck {
         } else if !pressed
             && sent.yuna.is_none()
             && let_go_by_a_menu
-            && is_off_its_program
+            && is_where_menus_left_it
             && on.map(|on| on.client) != sent.smithay
         {
             self.listed.insert(SeatDifference::MenuUnderAHeldButton);
@@ -814,10 +830,10 @@ impl SeatCheck {
                 self.pointer_apart = true;
                 self.popups_apart = true;
             }
-            self.dragged_from = named.and_then(|(named, _)| {
-                let mut pressed = self.pressed_on.iter();
-                pressed.find(|(held, ..)| held == named).map(|it| it.1)
-            });
+            // A second drag of one press starts from where the first did.
+            let mut pressed = self.pressed_on.iter();
+            let from = pressed.find(|(held, ..)| named.is_some_and(|(named, _)| held == named));
+            self.dragged_from = from.map(|it| it.1).or(self.dragged_from);
             self.pressed_on.clear();
         } else {
             self.source = source_before;
@@ -999,6 +1015,13 @@ impl SeatCheck {
             is_alive
         });
         self.waits_for_a_look |= !gone.is_empty();
+        // The next press holds the pointer.
+        for (button, surface, _) in &self.pressed_on {
+            let serial = self.serials_held.iter().find(|(held, _)| held == button);
+            if gone.contains(surface) && serial.map(|it| it.1) == self.first_press {
+                self.first_press = None;
+            }
+        }
         self.pressed_on
             .retain(|(_, surface, _)| !gone.contains(surface));
         let is_its_own = self.dragged_from.is_some_and(|from| gone.contains(&from));
@@ -1007,6 +1030,7 @@ impl SeatCheck {
             self.on(state, data, |input, space, out| {
                 input.seat_mut().surface_gone(surface, stamp, space, out);
             });
+            self.note_what_menus_leave(state, data);
         }
         if ends && self.input.seat().drag().is_none() {
             self.listed.insert(SeatDifference::DragEndsWithItsSurface);
@@ -1031,6 +1055,7 @@ impl SeatCheck {
             self.on(state, data, |input, space, out| {
                 input.seat_mut().popup_closed(popup, stamp, space, out);
             });
+            self.note_what_menus_leave(state, data);
         }
     }
 
