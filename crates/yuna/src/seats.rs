@@ -482,6 +482,7 @@ impl State {
         if let Some(seat) = &mut self.serving.seat {
             seat.protocol.client_gone(client);
         }
+        self.client_leaves_virtual_input(client);
     }
 
     /// The first step of closing agent seat `id`: releases the keys and buttons it holds, ends

@@ -8,12 +8,13 @@
 //! scale 1.
 
 use yuna::{BUTTON_LEFT, Compositor, MAX_VIRTUAL_DEVICES_PER_CLIENT, OWNER_SEAT};
+use yuna_ipc::Event;
 use yuna_types::{SeatId, WindowId};
 
 use crate::input_client::{InputClient, InputEvent};
 use crate::manual_compositor;
 use crate::seats::{agent_seat, open, settle, windows_of};
-use crate::virtual_input_client::VirtualDriver;
+use crate::virtual_input_client::{VirtualDriver, wait_for_keymaps};
 
 const KEYBOARD_MANAGER: &str = "zwp_virtual_keyboard_manager_v1";
 const POINTER_MANAGER: &str = "zwlr_virtual_pointer_manager_v1";
@@ -203,6 +204,56 @@ fn a_driver_that_leaves_releases_what_it_held() {
     compositor
         .pointer_button(a, BUTTON_LEFT, true)
         .expect("the button was released");
+}
+
+/// So does one that leaves while a keymap that it gave is read: that keymap, which no key of its
+/// was to be read with, is given to no one.
+#[test]
+fn a_driver_that_leaves_while_its_keymap_is_read_releases_what_it_held() {
+    let (mut compositor, a) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    open(&mut on_a, &mut compositor);
+    settle(&mut compositor);
+    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let keyboard = driver.add_keyboard("agent-2", "us");
+    driver.key(keyboard, KEY_X, true);
+    driver.roundtrip(&mut compositor);
+    on_a.roundtrip(&mut compositor);
+    on_a.take_events();
+
+    driver.change_keymap(keyboard, "de");
+    driver.client.send();
+    drop(driver);
+    compositor
+        .dispatch(None)
+        .expect("Yuna reads the driver leave");
+    wait_for_keymaps(&mut compositor);
+    on_a.roundtrip(&mut compositor);
+    let events = on_a.take_events();
+    let released = |event: &InputEvent| matches!(event, InputEvent::Key { pressed: false, .. });
+    assert!(events.iter().any(released), "{events:?}");
+    let given = |event: &&InputEvent| matches!(event, InputEvent::Keymap);
+    assert!(events.iter().filter(given).count() <= 1, "{events:?}");
+}
+
+/// A client that makes and destroys devices without end while a keymap that it gave is read is
+/// ended, as one that types without end is.
+#[test]
+fn a_client_that_makes_devices_without_end_behind_a_keymap_is_ended() {
+    let (mut compositor, a) = agent_seat();
+    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    compositor.watch_events();
+    driver.add_keyboard("agent-2", "us");
+    for _ in 0..5_000 {
+        let pointer = driver.add_pointer(None);
+        driver.destroy_pointer(pointer);
+    }
+    driver.client.send();
+    compositor.dispatch(None).expect("Yuna reads them");
+    settle(&mut compositor);
+    let events = compositor.take_events();
+    let mut left = events.iter();
+    assert!(left.any(|event| matches!(event, Event::ClientLeft { .. })));
 }
 
 /// A client's devices past [`MAX_VIRTUAL_DEVICES_PER_CLIENT`] do nothing; those before act.

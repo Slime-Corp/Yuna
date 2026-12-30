@@ -216,6 +216,13 @@ impl State {
         self.pointer_move_to(seat, (x, y).into())
     }
 
+    /// `client` left: what it did before is still done, once the keymap that it gave for it is read;
+    /// with nothing to do, what its devices hold is let go at once.
+    pub(crate) fn client_leaves_virtual_input(&mut self, client: ClientId) {
+        let ends = self.serving.virtual_input.keymaps.client_gone(client);
+        self.do_what_waited(client, ends);
+    }
+
     /// `seat` closes: its virtual devices let go of what they hold, and do nothing any more.
     pub(crate) fn virtual_devices_gone(&mut self, seat: SeatId) {
         let gone = std::mem::take(&mut self.serving.virtual_input.devices);

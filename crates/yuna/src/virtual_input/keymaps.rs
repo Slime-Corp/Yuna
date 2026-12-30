@@ -162,20 +162,34 @@ impl KeymapReadings {
         let Some(waiting) = self.of.get_mut(&client) else {
             return true;
         };
-        let is_gone = matches!(step, Step::Gone(_));
-        if waiting.is_over && !is_gone {
+        if waiting.is_over {
+            if matches!(step, Step::Gone(_)) {
+                waiting.steps.push_back(step);
+            }
             return true;
         }
         let keymaps = || waiting.steps.iter().filter(|step| step.is_keymap()).count();
         let is_full = waiting.steps.len() >= MAX_WAITING
             || (step.is_keymap() && keymaps() >= MAX_WAITING_KEYMAPS);
-        if is_full && !is_gone {
+        waiting.steps.push_back(step);
+        if is_full {
             waiting.is_over = true;
             waiting.steps.retain(|step| matches!(step, Step::Gone(_)));
-            return false;
         }
-        waiting.steps.push_back(step);
-        true
+        !is_full
+    }
+
+    /// `client` left: when nothing that it did waits, its keymap is read for no one, and the reading
+    /// ends. Gives the ends of its devices that waited, to be done now.
+    pub(super) fn client_gone(&mut self, client: ClientId) -> VecDeque<Step> {
+        let does = |step: &Step| matches!(step, Step::Asked(_, DeviceAsks::Act(_)));
+        let waits_for_nothing = |waiting: &Waiting| !waiting.steps.iter().any(does);
+        if !self.of.get(&client).is_some_and(waits_for_nothing) {
+            return VecDeque::new();
+        }
+        let mut steps = self.take(client).map_or_else(VecDeque::new, |it| it.steps);
+        steps.retain(|step| matches!(step, Step::Gone(_)));
+        steps
     }
 
     /// Has `keymap`, a file and its size, read for `device` of `client`, `behind` waiting for it.
@@ -468,9 +482,26 @@ mod tests {
         for _ in 0..MAX_WAITING {
             assert!(readings.wait(CLIENT, act()));
         }
-        assert!(readings.wait(CLIENT, Step::Gone(KEYBOARD)));
         assert!(!readings.wait(CLIENT, act()), "the client is to be ended");
         assert!(readings.wait(CLIENT, act()), "once");
+        assert!(readings.wait(CLIENT, Step::Gone(KEYBOARD)));
         assert_eq!(readings.end_all(), [KEYBOARD]);
+    }
+
+    #[test]
+    fn the_ends_of_devices_that_wait_are_bounded_too() {
+        let mut readings = KeymapReadings::default();
+        let waiting = Waiting {
+            reading: reading_by("ends", "exit 0"),
+            steps: VecDeque::new(),
+            is_over: false,
+        };
+        readings.of.insert(CLIENT, waiting);
+        for _ in 0..MAX_WAITING {
+            assert!(readings.wait(CLIENT, Step::Gone(KEYBOARD)));
+        }
+        assert!(!readings.wait(CLIENT, Step::Gone(KEYBOARD)));
+        assert!(readings.wait(CLIENT, Step::Gone(KEYBOARD)), "once");
+        assert_eq!(readings.end_all().len(), MAX_WAITING + 2, "all are let go");
     }
 }

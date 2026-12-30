@@ -50,12 +50,14 @@ What a device does goes through one chain, `Input::handle`, which reads its keys
   waits for it, even if a file that never answers holds it in the kernel.
 - **It is read, never mapped**: a file cut while a map of it is read ends its reader.
 - **It includes XKB's own files alone, by plain names**: `wtype` sends such keymaps.
-- **While it is read, all that its client's virtual devices do waits, in order**, so that a click made after a key comes after it. Past 4,096 acts
-  or 16 keymaps waiting, the client is ended: what it did cannot be dropped in silence. Its `wl_display.sync` does not wait: it may be answered some
+- **While it is read, all that its client's virtual devices do waits, in order**, so that a click made after a key comes after it. Past 4,096 steps,
+  the ends of its devices counted, or 16 keymaps waiting, the client is ended: what it did cannot be dropped in silence. Its `wl_display.sync` does not wait: it may be answered some
   milliseconds before its keys reach the window ([debt](../debt.md)).
 - **Nothing watches when no keymap is read**: the process and its time limit are the two sources, gone with it.
 
 ## A virtual device
 
+- **What a client did before it left is still done**, once its keymap is read: tools type, then exit. With nothing left to do, the reading
+  ends with it, and what its devices hold is let go at once.
 - **A virtual pointer's requests wait for its `frame`**, as `wlr-virtual-pointer` says: motions are merged, 32 acts at most are kept, then done.
 - **A client has 8 virtual devices at most**: those past it do nothing. Each is a keyboard's state, and what it holds.
