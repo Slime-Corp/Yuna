@@ -34,10 +34,13 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   [M2.23](plan/m2.23-the-core.md), as the owner chose.
 - **M2.24, the event loop**: done on 2026-12-30 ([rules](rules/event-loop.md)). Yuna runs on `yuna-loop`; calloop stays in `Cargo.lock` for
   Smithay until M2.19, and in `references/loop`, which compares the two. **Its trial goes on beside, to 2027-01-06**: agents use the build of
-  `1cd156a2`, whose store path begins with `yvvsp3yp`, since system generation 695, on 2026-12-30. That day, whoever leads says here whether
-  agents called its tools on most days (the calls named `mcp__yuna__` in their transcripts), whether a signal ended one
-  (`coredumpctl list`, looked at every few days: the journal keeps less than a week), and whether one was lost to a panic, waited for ever or
-  kept a processor busy at rest, as agents reported. **Next**: [M2.23, the core](plan/m2.23-the-core.md).
+  `1cd156a2`, whose store path begins with `yvvsp3yp`, since system generation 695, on 2026-12-30; a session begun before keeps the old one.
+  That day, whoever leads says here whether each generation since holds that path or a fixed build's, whether agents called its tools on
+  most days (the calls named `mcp__yuna__` in their transcripts), whether a signal ended one (`coredumpctl list`, looked at every few
+  days: the journal keeps less than a week), and whether one was lost to a panic, waited for ever or kept a processor busy at rest, as
+  agents reported. A fault found is fixed in `main` before other work, and the trial takes the fixed build; the week starts again if the fix
+  touches the loop or the order in which things run. One that would need calloop back goes to the owner, and what builds on the loop stops.
+  **Next**: [M2.23, the core](plan/m2.23-the-core.md).
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program

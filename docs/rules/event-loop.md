@@ -33,9 +33,11 @@ auditor* counts what woke Yuna and what made it draw. `(owner)`: the owner decid
   inserted, and a timer that it armed, wait for the next round, or a round might never end. A channel that disables or removes itself gives
   no other message, where calloop gave all that waited. Checked by `a_channel_that_disables_or_removes_itself_gives_no_other_message`.
 - **One source never delays another past a round.** Each runs once a round. A channel gives as many messages as it holds, and one more, then waits
-  for the next. A descriptor's callback bounds what it reads: the kernel puts it behind the others that are ready. A Wayland
-  socket takes 16 connections a round; one that ends with its sandbox, which has no other round, as many as its seat may hold. Checked by
+  for the next. A descriptor's callback bounds what it reads: the kernel puts it behind the others that are ready. Checked by
   `a_source_that_never_empties_delays_no_other_past_a_round`.
+- **A Wayland socket takes 16 connections a round**; one that ends with its sandbox, which has no other round, as many as its seat may
+  hold. Checked by `a_burst_of_connections_delays_no_other_client_past_a_round`, `a_burst_of_a_sandboxs_programs_is_taken_over_several_rounds`
+  and `programs_connected_as_their_sandbox_ends_are_served`.
 - **A waker dropped wakes nobody**, the last one too, and its source stays until it is removed. A part of Yuna that never calls its waker
   then costs no wake at the start, and no copy of the waker is kept for that. calloop ended the source, and woke the loop to do it. Refused: the
   same, since only a channel's reader has to know that nobody is left; it is told `Closed`. Checked by
