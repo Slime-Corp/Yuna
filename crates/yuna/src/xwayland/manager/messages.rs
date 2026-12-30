@@ -325,7 +325,8 @@ pub(crate) enum Command {
         accepted: bool,
         action: DragAction,
     },
-    /// Ends X11 drag `drag` with nothing more said to its source.
+    /// Ends X11 drag `drag`, which Yuna gave up: its source is told no more, but that its drop is
+    /// refused, whether it dropped already or does later.
     ForgetX11Drag(u64),
     /// Wayland drag `drag` reached an X11 window for the first time: its MIME types, 64 at most
     /// of 255 bytes at most, and the action it proposes.

@@ -992,9 +992,6 @@ Yuna's code were not traced, but where one is named.
   moved it, some milliseconds on a loaded machine: a press then goes to it, not to the X11 window
   drawn under the pointer. The stories of `x11_drags.rs` wait for the place. Paid at Stage 2a, M2.17
   (the X11 manager, a task).
-- An X11 source's `XdndDrop` that reaches the manager after Yuna gave the drag up, 5 s after the
-  release, gets no `XdndFinished`: the source waits for its own time limit. Paid at Stage 2a,
-  M2.12f (the seat's rest), with Yuna's own drags.
 - `finish` on an offer of a selection is ignored, where `wl_data_offer` makes it an error; a source's
   `target` may name a type it never offered, as its target said it. No toolkit is known to do
   either. Kept.

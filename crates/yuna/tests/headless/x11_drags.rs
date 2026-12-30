@@ -1446,10 +1446,10 @@ fn a_wayland_window_that_never_finishes_an_x11_drop_is_refused_in_time() {
 }
 
 /// An X11 program slow to see its button's release sends its `XdndDrop` once Yuna gave the drag
-/// up, the time limit passed: Yuna answers it nothing, no `XdndFinished`, and the Wayland window
-/// is not dropped on. The debt gives the answer to M2.12f.
+/// up, the time limit passed: it is told at once that its drop is refused, rather than wait for its
+/// own time limit, and the Wayland window is not dropped on.
 #[test]
-fn an_x11_drop_sent_after_yuna_gave_the_drag_up_gets_no_finished() {
+fn an_x11_drop_sent_after_yuna_gave_the_drag_up_is_refused_at_once() {
     let seat = X11Seat::new("dnd-x-late", &[at_1_5()], ClockMode::Manual, off());
     let mut drag = DragSeat::on(seat);
     let (source, from, onto) = open_x11_source_and_wayland_window(&mut drag, |atoms| {
@@ -1486,12 +1486,9 @@ fn an_x11_drop_sent_after_yuna_gave_the_drag_up_gets_no_finished() {
     drag.until("the source drops", |_| {
         source.sent().iter().any(is_drop).then_some(())
     });
-    drag.never("the late drop is answered", QUIET, |drag| {
-        source
-            .got()
-            .iter()
-            .any(|message| matches!(message, Xdnd::Finished { .. }))
-            || drag.drags_since(since).contains(&DragEvent::Drop)
+    assert_eq!(x11_finished(&mut drag, &source), (false, x11rb::NONE));
+    drag.never("the Wayland window is dropped on", QUIET, |drag| {
+        drag.drags_since(since).contains(&DragEvent::Drop)
     });
 }
 
