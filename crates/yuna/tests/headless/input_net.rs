@@ -11,7 +11,10 @@
 use std::time::Duration;
 
 use wayland_client::protocol::wl_surface::WlSurface;
-use yuna::{AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, OutputMode, PointerDescription};
+use yuna::{
+    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, KeyboardLayout, OutputMode,
+    PointerDescription,
+};
 use yuna_ipc::Event;
 use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
 
@@ -1039,4 +1042,32 @@ fn a_frozen_game_keeps_its_connection_under_a_drag() {
             "frame".to_owned()
         ]
     );
+}
+
+/// A game frozen under the pointer, the keyboard on another program, while the agent changes the
+/// seat's layout over and over: once it reads again, it is given the last keymap alone, before any
+/// key.
+#[test]
+fn a_frozen_game_is_given_the_last_keymap_alone() {
+    let mut scene = Scene::new();
+    let (mut frozen, window) = scene.program();
+    let (_other, _) = scene.program();
+    scene.forget(&mut [&mut frozen]);
+    moves_while_frozen(&mut scene, window);
+    for name in ["fr", "us"].into_iter().cycle().take(20).chain(["de"]) {
+        let mut layout = KeyboardLayout::agents_default();
+        layout.layout = name.to_owned();
+        scene
+            .compositor
+            .set_keyboard_layout(scene.seat, layout)
+            .expect("a layout");
+        scene
+            .compositor
+            .dispatch(Some(Duration::ZERO))
+            .expect("the compositor dispatches");
+    }
+    let told = scene.lines(&mut frozen);
+    let keymaps = told.iter().filter(|line| *line == "keymap").count();
+    assert_eq!(keymaps, 1);
+    assert_eq!(frozen.keymap_layouts(), ["German"]);
 }
