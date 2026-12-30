@@ -1,0 +1,15 @@
+//! The machine's cursor themes: the pictures of a cursor that a program only names, an arrow or a hand.
+//!
+//! [`Theme::of_the_environment`] says which theme the machine uses, and [`Theme::cursor`] reads one of its cursors at one
+//! size. Both follow libXcursor, by which most programs find theirs: `references/cursor` gives both the same files and
+//! compares what they read. Where they differ on purpose, the function's documentation says so.
+//!
+//! The crate knows neither Wayland nor the renderer. **It reads files, and so waits for the disk**: call it from a task,
+//! never from the event loop. It keeps nothing between two calls.
+
+mod names;
+mod pictures;
+mod theme;
+
+pub use pictures::{Picture, Refused, read_pictures};
+pub use theme::{Found, RefusedFile, Theme};

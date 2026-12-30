@@ -32,7 +32,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   connections refused are told, and a drag's icon and the cursor that a program draws
   show in the captures that ask them ([captures](rules/captures.md)).
 - **M2.26, the cursor themes**: taken on 2026-12-30 ([its file](plan/m2.26-cursor-themes.md)), which the owner moved here from Stage 2b.
-  **Next**: M2.26a, the crate that reads them, beside M2.23.
+  M2.26a, the crate that reads them, `yuna-cursor`, is written and reads what libXcursor reads. **Next**: M2.26b, wired after M2.23.
 - **M2.22, the outputs**: done on 2026-12-30 ([rules](rules/outputs.md)). Every output's frames go to a screen behind one
   contract, held by `yuna-clock`, `yuna-output` and `yuna-headless`; the headless tests run on the virtual screens, and again
   on played ones that are busy, late, refuse or go away. The drawing and the captures leave `State` with

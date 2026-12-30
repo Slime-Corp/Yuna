@@ -969,6 +969,13 @@ name = "yuna-colour"
 version = "0.1.0"
 
 [[package]]
+name = "yuna-cursor"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "yuna-headless"
 version = "0.1.0"
 dependencies = [
