@@ -928,7 +928,7 @@ impl State {
                 let memory = self.captures.pending.remove(at).memory;
                 return self.take_back_memory(memory.held());
             }
-            // The arrangement it waits for comes with a refresh ([`State::claim_captures`]), or at the
+            // The arrangement it waits for comes with a refresh ([`State::place_captures`]), or at the
             // round's end once no output is left.
             (None, _) if self.layout_dirty => return,
             (None, _) => match self.output_of_window(pending) {
@@ -987,34 +987,37 @@ impl State {
             .ok_or_else(|| hidden(window))
     }
 
-    /// At output `id`'s refresh, after its arrangement: the captures that waited for it are of its
-    /// frame `frame`, those that wait for new content only if it `drew`. A window's capture that
-    /// waited for the arrangement takes its window's output now, or fails if the window is hidden.
-    pub(crate) fn claim_captures(&mut self, id: OutputId, drew: bool, frame: FrameId) {
+    /// Once a refresh arranged the windows, before it draws: each capture that waited for it takes its
+    /// window's output, or fails if the window is hidden. Were it left to the drawing, one that fails
+    /// would leave it without an answer.
+    pub(crate) fn place_captures(&mut self) {
         let mut at = 0;
         while at < self.captures.pending.len() {
             let pending = &self.captures.pending[at];
-            if !pending.is_queued() {
+            if !pending.is_queued() || pending.output.is_some() {
                 at += 1;
                 continue;
             }
-            let output = match pending.output {
-                Some(output) => Ok(output),
-                None => self.output_of_window(pending),
-            };
-            match output {
+            match self.output_of_window(pending) {
                 Ok(output) => {
-                    let pending = &mut self.captures.pending[at];
-                    pending.output = Some(output);
-                    if output == id && (drew || !pending.new_content) {
-                        pending.frame = Some(frame);
-                    }
+                    self.captures.pending[at].output = Some(output);
                     at += 1;
                 }
                 Err(why) => {
                     let pending = self.captures.pending.remove(at);
                     self.fail_pending(pending, &why, Failure::ForNow);
                 }
+            }
+        }
+    }
+
+    /// At output `id`'s refresh: the captures that waited for it are of its frame `frame`, those that
+    /// wait for new content only if it `drew`.
+    pub(crate) fn claim_captures(&mut self, id: OutputId, drew: bool, frame: FrameId) {
+        for pending in &mut self.captures.pending {
+            let waits = pending.is_queued() && pending.output == Some(id);
+            if waits && (drew || !pending.new_content) {
+                pending.frame = Some(frame);
             }
         }
     }

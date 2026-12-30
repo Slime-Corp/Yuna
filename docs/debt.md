@@ -313,9 +313,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   larger than the new size is not refused.
 - `png` and `flate2` build two versions of `miniz_oxide`, 0.8 and 0.9, until `png` moves to 0.9:
   looked at again when the crates are raised, at each field watch.
-- A window's capture that waits for an arrangement is answered late if the refresh that arranges cannot draw, as while a GPU
-  hangs: it is given its output only at a refresh that draws (`claim_captures`). An agent's call has a limit of its own; a
-  library's caller waits until the GPU ends the frame. To pay with the captures' work at M2.23.
 - A commit that brings nothing new, made while the frame before it is late, is told the clock's refresh, not the
   screen's (`Presented::AsAimed`): on a monitor late by more than one refresh, that would come before the frame's. No virtual
   output is late. Paid with the first real screen (Stage 2b).

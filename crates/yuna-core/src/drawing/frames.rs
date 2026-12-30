@@ -433,6 +433,7 @@ impl State {
             .map(|index| Running::take(&mut self.outputs[index]));
         if self.layout_dirty {
             self.arrange();
+            self.place_captures();
         }
         let (Some(running), Some(index)) = (running, self.output_index(output)) else {
             return;

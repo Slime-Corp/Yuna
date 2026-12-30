@@ -8,7 +8,11 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::SealFlags;
 use yuna_clock::ClockMode;
-use yuna_core::{Compositor, Fault, FrameOutcome, FrameRecord, HeldFrames, PageLimits, Reopened};
+use yuna_core::{
+    AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Fault, FrameOutcome, FrameRecord,
+    HeldFrames, PageLimits, Reopened,
+};
+use yuna_ipc::{Caller, Command};
 use yuna_types::PixelRect;
 
 use crate::capture_client::{FailureReason, Format};
@@ -296,6 +300,40 @@ fn a_frame_that_failed_is_drawn_again_by_itself() {
     assert_eq!(failed.outcome, FrameOutcome::Failed);
     assert_eq!(last.outcome, FrameOutcome::Drawn);
     assert!(last.causes == failed.causes, "{last:?}");
+    assert_rests(&mut story.compositor);
+}
+
+/// A window minimised, then captured before the windows are arranged again: the capture fails at the
+/// refresh that arranges them, though its drawing fails too, not once the output is drawn again.
+#[test]
+fn a_hidden_windows_capture_is_refused_though_its_refresh_draws_nothing() {
+    let mut story = Story::new(ClockMode::Manual);
+    let window = story.compositor.windows()[0].id;
+    let minimise = Command::Minimise(Some(window));
+    story
+        .compositor
+        .command(Caller::on_seat(AGENT_SEAT), minimise)
+        .expect("the window is minimised");
+    let target = CaptureTarget::Window(window);
+    story
+        .compositor
+        .capture(target, CaptureSize::Physical, None)
+        .expect("the capture waits for the arrangement");
+    story.compositor.fail_renderer(Fault::Submission);
+    let asked_at = story.compositor.now();
+    let failed = story.failed();
+    while story.failed() == failed {
+        let next = story.compositor.next_deadline().expect("a refresh is due");
+        let wait = next.saturating_sub(story.compositor.now());
+        story.compositor.advance(wait).expect("the clock moves");
+    }
+    let captures = story.compositor.take_captures();
+    let [(_, Err(why))] = captures.as_slice() else {
+        panic!("one capture, refused: {captures:?}");
+    };
+    assert!(why.contains("hidden"), "{why}");
+    assert!(story.compositor.now() - asked_at < Duration::from_millis(500));
+    story.settle();
     assert_rests(&mut story.compositor);
 }
 
