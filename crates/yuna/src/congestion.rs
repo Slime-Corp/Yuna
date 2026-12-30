@@ -6,12 +6,11 @@
 //! costs nothing here. A game that freezes for some seconds under a fast mouse so keeps its
 //! connection, and finds the pointer where it is.
 
-use calloop::generic::Generic;
-use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
+use yuna_loop::{After, LoopHandle, Ready, SourceKey};
 use yuna_types::{ClientId, SeatId};
 use yuna_wayland::Display;
 
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::seats::SeatClient;
 use crate::state::State;
 
@@ -21,7 +20,7 @@ pub(crate) struct StuckClients {
     clients: Vec<StuckClient>,
     /// What watched clients that left since: a watch holds a descriptor of its client's socket, which
     /// would keep the connection open.
-    unwatched: Vec<RegistrationToken>,
+    unwatched: Vec<SourceKey>,
 }
 
 #[derive(Debug)]
@@ -29,7 +28,7 @@ struct StuckClient {
     number: u64,
     id: yuna_wayland::ClientId,
     /// What watches its socket: none until the round's end.
-    watch: Option<RegistrationToken>,
+    watch: Option<SourceKey>,
 }
 
 impl StuckClients {
@@ -130,7 +129,7 @@ impl State {
 
     /// At the round's end: watches the socket of each client found stuck in it, and no longer those of
     /// clients that left.
-    pub(crate) fn watch_stuck_clients(&mut self, handle: &LoopHandle<'static, State>) {
+    pub(crate) fn watch_stuck_clients(&mut self, handle: &LoopHandle<State>) {
         for token in self.serving.stuck.unwatched.drain(..) {
             handle.remove(token);
         }
@@ -145,11 +144,11 @@ impl State {
             let Some(Ok(socket)) = socket else {
                 continue;
             };
-            let watched = insert_source(
-                handle,
+            let watched = handle.watch(
                 Wake::of_seat(Source::ClientWritable, seat),
-                Generic::new(socket, Interest::WRITE, Mode::Level),
-                move |_, _, state| Ok(state.stuck_client_reads(seat, number)),
+                socket,
+                Ready::ToWrite,
+                move |_, state| state.stuck_client_reads(seat, number),
             );
             match watched {
                 Ok(token) => client.watch = Some(token),
@@ -160,15 +159,15 @@ impl State {
 
     /// Client `number` takes some of what waits for it. Once it took it all, it is told where the
     /// pointer and the drag are now.
-    fn stuck_client_reads(&mut self, seat: SeatId, number: u64) -> PostAction {
+    fn stuck_client_reads(&mut self, seat: SeatId, number: u64) -> After {
         let stuck = &self.serving.stuck.clients;
         let Some(index) = stuck.iter().position(|it| it.number == number) else {
-            return PostAction::Remove;
+            return After::Remove;
         };
         let id = stuck[index].id.clone();
         let mut out = Display::from_wayland(self.display_handle.clone());
         if !out.flush_client(&id) {
-            return PostAction::Continue;
+            return After::Continue;
         }
         tracing::debug!(client = number, "a client reads again");
         self.serving.stuck.clients.swap_remove(index);
@@ -181,6 +180,6 @@ impl State {
             seat.drained(ClientId(number), stamps.next(), out);
         });
         self.x11_drag_catches_up(seat, number);
-        PostAction::Remove
+        After::Remove
     }
 }

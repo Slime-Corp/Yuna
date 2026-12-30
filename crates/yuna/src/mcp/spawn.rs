@@ -16,9 +16,9 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use calloop::timer::{TimeoutAction, Timer};
 use rustix::process::Signal;
 use serde_json::{Map, Value, json};
+use yuna_loop::Rearm;
 use yuna_types::SeatId;
 
 use super::Server;
@@ -28,7 +28,7 @@ use super::programs::{
     self, END_GRACE, KILL_WAIT, LOOK_AGAIN, Programs, SeatBuses, Start, THROTTLE,
 };
 use super::tools::{self, AccessibilityCall, SpawnCall, ToolResult};
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 
 /// A `spawn start` with accessibility, waiting for its seat's buses.
 #[derive(Debug)]
@@ -353,15 +353,10 @@ impl Server {
             return;
         }
         let events = self.events.clone();
-        let armed = insert_source(
-            &handle,
-            Wake::of(Source::ProgramsThrottle),
-            Timer::from_duration(THROTTLE),
-            move |_, _, _| {
-                events.borrow_mut().throttle_ended = true;
-                TimeoutAction::Drop
-            },
-        );
+        let armed = handle.timer(Wake::of(Source::ProgramsThrottle), THROTTLE, move |_| {
+            events.borrow_mut().throttle_ended = true;
+            Rearm::Never
+        });
         match armed {
             Ok(_) => self.throttle_armed = true,
             // Without a timer, the output is read again at once rather than never.

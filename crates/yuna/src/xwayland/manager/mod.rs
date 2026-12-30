@@ -125,8 +125,6 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use calloop::channel::SyncSender;
-use calloop::ping::Ping;
 use rustix::net::SendFlags;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::errors::{ConnectionError, ReplyError};
@@ -141,6 +139,7 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::{DefaultStream, RustConnection};
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
+use yuna_loop::{Sender, Waker};
 use yuna_types::SeatId;
 
 use super::bridge::Bridge;
@@ -334,8 +333,8 @@ pub(crate) fn start(
     wm: UnixStream,
     scale: f64,
     clock: &Clock,
-    events: SyncSender<ManagerEvent>,
-    taken: Ping,
+    events: Sender<ManagerEvent>,
+    taken: Waker,
 ) -> io::Result<(Commands, TaskThread)> {
     let owed = Arc::new(Mutex::new(Owed::bounded_at(owed::owed_bound())));
     let (mode, now) = (clock.mode(), clock.now());
@@ -382,9 +381,9 @@ fn run(
     wm: UnixStream,
     scale: f64,
     time: &ManagerTime,
-    events: &SyncSender<ManagerEvent>,
+    events: &Sender<ManagerEvent>,
     owed: &Mutex<Owed>,
-    taken: Ping,
+    taken: Waker,
     woken: &UnixStream,
 ) -> Result<(), Failure> {
     let (stream, _) = DefaultStream::from_unix_stream(wm)?;
@@ -650,12 +649,12 @@ struct Manager<'a> {
     /// On the manual clock, the earliest time limit it last told Yuna of
     /// ([`ManagerEvent::NextLimit`]).
     limit_told: Option<Duration>,
-    events: &'a SyncSender<ManagerEvent>,
+    events: &'a Sender<ManagerEvent>,
     /// What Yuna owes it.
     owed: &'a Mutex<Owed>,
     /// Pings Yuna's loop when it takes commands Yuna's watchdog waited on, which Yuna then
     /// disarms. Apart from `events`, whose kinds Yuna's state reads.
-    taken: Ping,
+    taken: Waker,
     /// The seat's selections on X11's side.
     bridge: Bridge<'a>,
     /// The seat's drags on X11's side.
@@ -674,9 +673,9 @@ impl<'a> Manager<'a> {
         connection: &'a ManagerConnection,
         charge: Charge,
         time: &'a ManagerTime,
-        events: &'a SyncSender<ManagerEvent>,
+        events: &'a Sender<ManagerEvent>,
         owed: &'a Mutex<Owed>,
-        taken: Ping,
+        taken: Waker,
     ) -> Result<Manager<'a>, Failure> {
         let Charge { atoms, own, proxy } = charge;
         let setup = connection.setup();

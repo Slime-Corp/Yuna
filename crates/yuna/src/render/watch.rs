@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use calloop::ping::Ping;
+use yuna_loop::Waker;
 use yuna_render::{Frame, GpuWaiter, RenderError};
 
 use crate::Error;
@@ -69,7 +69,7 @@ impl FrameWatch {
     pub(crate) fn start(
         waiter: GpuWaiter,
         bound: Duration,
-        done: Ping,
+        done: Waker,
     ) -> Result<FrameWatch, Error> {
         let shared = Arc::new(Shared {
             asked: Mutex::default(),
@@ -133,18 +133,18 @@ impl Drop for FrameWatch {
 /// still out itself.
 struct TellTheEnd<'a> {
     shared: &'a Shared,
-    done: &'a Ping,
+    done: &'a Waker,
 }
 
 impl Drop for TellTheEnd<'_> {
     fn drop(&mut self) {
         self.shared.lock().ended = true;
-        self.done.ping();
+        self.done.wake();
     }
 }
 
 /// The task: waits for each frame asked, in turn, and pings `done` after it, and for each overdue.
-fn watch(shared: &Shared, waiter: &GpuWaiter, bound: Duration, done: &Ping) {
+fn watch(shared: &Shared, waiter: &GpuWaiter, bound: Duration, done: &Waker) {
     let _end = TellTheEnd { shared, done };
     while let Some(frame) = next(shared) {
         if !wait(shared, waiter, (&frame, bound), done) {
@@ -159,7 +159,7 @@ fn watch(shared: &Shared, waiter: &GpuWaiter, bound: Duration, done: &Ping) {
         asked.ended_at.push_back((frame, now));
         asked.told_overdue = asked.told_overdue.saturating_sub(1);
         drop(asked);
-        done.ping();
+        done.wake();
     }
 }
 
@@ -186,7 +186,7 @@ fn wait(
     shared: &Shared,
     waiter: &GpuWaiter,
     (frame, bound): (&Frame, Duration),
-    done: &Ping,
+    done: &Waker,
 ) -> bool {
     loop {
         match waiter.wait(frame.submission(), SLICE) {
@@ -200,7 +200,7 @@ fn wait(
                 let overdue = asked.frames.iter().take_while(is_overdue).count();
                 if overdue > asked.told_overdue {
                     asked.told_overdue = overdue;
-                    done.ping();
+                    done.wake();
                 }
                 drop(asked);
                 // A wait that failed may have returned at once.
@@ -220,7 +220,7 @@ mod tests {
 
     fn a_watch() -> FrameWatch {
         let renderer = crate::render::vulkan::open(&crate::Device::Software).expect("a renderer");
-        let (done, _source) = calloop::ping::make_ping().expect("a ping");
+        let (done, _source) = yuna_loop::waker().expect("a ping");
         FrameWatch::start(renderer.waiter(), Duration::from_secs(1), done).expect("a task")
     }
 
@@ -261,7 +261,7 @@ mod tests {
             asked: Mutex::default(),
             changed: Condvar::new(),
         };
-        let (done, _source) = calloop::ping::make_ping().expect("a ping");
+        let (done, _source) = yuna_loop::waker().expect("a ping");
         let ended = catch_unwind(AssertUnwindSafe(|| {
             let _end = TellTheEnd {
                 shared: &shared,

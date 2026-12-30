@@ -1,12 +1,12 @@
 //! The rest auditor
-//! ([ADR-0096](../../../docs/adr/0096-a-rest-auditor-naming-what-wakes-yuna-or-makes-it-draw.md)):
+//! ([the rules](../../../docs/rules/event-loop.md)):
 //! what woke Yuna and what made it draw, named and counted, so that an agent, or a log line,
 //! names each program or part of Yuna that broke its rest.
 //!
-//! **Wakes.** Every source of the event loop is inserted through `insert_source`, with what it
-//! is: a `Wake`, one of a closed list of [`Source`]s, with the seat it serves when it serves
-//! one. Clippy refuses calloop's own `insert_source` anywhere else (`clippy.toml`). A source
-//! counts once a round in which it had something, however many events it gave in that round;
+//! **Wakes.** Every source of the event loop is inserted with its name, a `Wake`: one of a closed
+//! list of [`Source`]s, with the seat it serves when it serves one. The loop takes no source without
+//! one (`yuna_loop::Woken`), and tells it once a round in which the source had something, however
+//! many events it gave in that round;
 //! with the manual clock, each distinct time at which an advance runs deadlines counts as the
 //! clock's timer would have, named by the deadline due first.
 //!
@@ -47,7 +47,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 
-use calloop::{EventSource, InsertError, LoopHandle, RegistrationToken};
 use rustix::event::epoll;
 use yuna_types::SeatId;
 
@@ -904,7 +903,7 @@ impl RestAudit {
         self.round_sources
     }
 
-    /// `source` had something, once in a round: from [`insert_source`]'s callbacks.
+    /// `source` had something, once in a round.
     fn source_woke(&mut self, source: Source, wake: Wake) {
         self.round_sources += 1;
         self.count_wake(source, wake.seat);
@@ -1181,35 +1180,15 @@ impl RestAudit {
     }
 }
 
-/// Inserts `source` into the event loop, as calloop's `LoopHandle::insert_source` does, with
-/// what it is: each round in which it has something, it is counted once, and Yuna is noted as
-/// woken, before `callback` runs; the auditor's own source is neither. The one way Yuna inserts
-/// a source (`clippy.toml`).
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the one insertion of a source, which names and counts its wakes"
-)]
-pub(crate) fn insert_source<S, F>(
-    handle: &LoopHandle<'static, State>,
-    wake: Wake,
-    source: S,
-    mut callback: F,
-) -> Result<RegistrationToken, InsertError<S>>
-where
-    S: EventSource + 'static,
-    F: FnMut(S::Event, &mut S::Metadata, &mut State) -> S::Ret + 'static,
-{
-    let mut counted_in = None;
-    handle.insert_source(source, move |event, metadata, state: &mut State| {
-        if let Some(kind) = wake.source
-            && counted_in != Some(state.rest.round)
-        {
-            counted_in = Some(state.rest.round);
-            state.woke = true;
-            state.rest.source_woke(kind, wake);
+impl yuna_loop::Woken for State {
+    type Name = Wake;
+
+    /// Counts the source, unless it is the auditor's own.
+    fn woken_by(&mut self, wake: Wake) {
+        if let Some(source) = wake.source {
+            self.rest.source_woke(source, wake);
         }
-        callback(event, metadata, state)
-    })
+    }
 }
 
 /// Logs `second` in one line at `info`: what woke Yuna in it, by source, each client by its

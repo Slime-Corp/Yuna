@@ -113,13 +113,13 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-surfaces` | the queue of commits and the surfaces' store, not yet wired ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md) to [ADR-0167](adr/0167-the-content-update-graph-where-the-text-is-silent-drops-and-merges.md)) | `yuna-types`, rustc-hash |
 | `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed ([rules](rules/seat.md)) | `yuna-types` |
 | `yuna-clock` | the time, real or manual, and a set of deadlines, each armed once at most; its user names them | nothing |
-| `yuna-loop` | the event loop: descriptors, timers, wakes and bounded channels, each with its name, served in rounds; not yet wired ([rules](rules/event-loop.md)); level 2 of the map | `yuna-clock`, rustix |
+| `yuna-loop` | the event loop: descriptors, timers, wakes and bounded channels, each with its name, served in rounds ([rules](rules/event-loop.md)); level 2 of the map | `yuna-clock`, rustix |
 | `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
 | `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
-| `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-clock`, `yuna-colour`, `yuna-headless`, `yuna-input`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-output`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-surfaces`, `yuna-types`, `yuna-wayland`, and the crates below |
+| `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-clock`, `yuna-colour`, `yuna-headless`, `yuna-input`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-motion`, `yuna-output`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-surfaces`, `yuna-types`, `yuna-wayland`, and the crates below |
 | `yuna-wlcs` | [WLCS](#wlcs)'s integration module, a shared library WLCS loads, on the `yuna` library's interface | `yuna`, `yuna-types` |
 | `yuna-wayland-generator` | the tool that writes `yuna-wayland`'s types of a protocol from its official description; outside the map, as `yuna-bench`: no program holds it | uwui-xml |
 | `yuna-bench` | the rivals' bench, the parity script and WLCS's runner | nothing of Yuna's |
@@ -131,7 +131,7 @@ One Cargo workspace; its crates live in `crates/`.
 - `yuna` uses Yuna's fork of Smithay at a pinned revision
   ([ADR-0112](adr/0112-smithay-pinned-patched-in-a-public-fork-left-at-stage-2.md), its
   [patches](smithay-patches.md)), with only its `wayland_frontend` and `desktop`
-  features. Beside it, named directly though Smithay depends on them too: wayland-server, calloop,
+  features. Beside it, named directly though Smithay depends on them too: wayland-server,
   the server side of wayland-protocols and wayland-protocols-wlr, xkbcommon, drm-fourcc, and rustix
   for the system calls; rustc-hash for its maps of ids; x11rb for the X11 window manager; zbus's
   wire format for D-Bus; `serde` and `serde_json` for MCP; `png` for captures; `tracing` for the
@@ -335,11 +335,11 @@ wires the crate behind a switch.
 ([The IPC socket](#the-ipc-socket)); in a seat's Yuna of `yuna mcp`, `Server::dispatch` runs each round, then
 serves what came; tests call `dispatch` themselves, and `Compositor::advance` on the manual clock.
 
-1. On the real clock, one calloop timer is armed at the clock's earliest deadline. The loop then
-   waits for a source: a client, a new connection, that timer, an X11 window manager's events,
+1. The loop (`yuna-loop`) waits for a source, on the real clock until the clock's earliest deadline at
+   most: a client, a new connection, an X11 window manager's events,
    in `yuna --headless` the IPC socket's connections, or in a seat's Yuna the MCP server's pipes
-   and timers. Every source is inserted through the
-   [rest auditor](#the-rest-auditor), which counts what woke Yuna.
+   and timers. Every source is inserted with its name, by which the
+   [rest auditor](#the-rest-auditor) counts what woke Yuna.
 2. The sockets that paused on a failed `accept` listen again once their pause ends. The
    X11 window manager's events are handled, in a slice of the round (`MANAGER_SLICE`).
 3. The clients' requests are read: Smithay dispatches them to Yuna's handlers.
@@ -1036,8 +1036,8 @@ At rest, nothing runs, polls or draws. The rest auditor ([`rest.rs`](../crates/y
 [rules](rules/event-loop.md)) names what broke
 that rest: each wake of the loop, by source, seat and client, and each frame drawn, by cause.
 
-- Every event source is inserted through `rest::insert_source`, with what it is. Clippy refuses
-  calloop's own insertion anywhere else (`clippy.toml`).
+- The event loop takes no source without its name (`yuna_loop::Woken`), and tells it to `State` once a
+  round.
 - It counts, and makes no text unless asked: by MCP's `rest` (`Compositor::rest_counts`), or by
   `--rest-audit`'s line for each second that woke Yuna, whose own timer it never counts.
 - A [`Waker`](../crates/yuna/src/compositor.rs)'s wakes are named by the task that holds it,
@@ -1524,8 +1524,8 @@ To add a test:
 - [`references/`](../references/wayland/Cargo.toml): the libraries that judge what Yuna writes itself, in projects of their own as
   `fuzz/` is. `loop/` plays the same scripts on calloop and on `yuna-loop`. `wayland/` sends the same bytes to libwayland
   and to `yuna-wayland`, and measures what a message costs on each.
-- `deny.toml`: the dependency policy. `clippy.toml`: the rule that every event source goes
-  through the rest auditor, and the refusal of `thread_local!`. `crates/map.toml`: the crate map.
+- `deny.toml`: the dependency policy. `clippy.toml`: the rule that every thread goes through
+  the table of tasks, and the refusal of `thread_local!`. `crates/map.toml`: the crate map.
 - The measuring examples, each documented in its file, their figures in
   [`measurements.md`](measurements.md):
   - in `crates/yuna/examples/`: `frame_time.rs`, a frame's cost while `vkcube` draws;

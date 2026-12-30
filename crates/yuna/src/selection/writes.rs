@@ -7,14 +7,12 @@ use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use calloop::generic::Generic;
-use calloop::timer::{TimeoutAction, Timer};
-use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
+use yuna_loop::{After, LoopHandle, Ready, Rearm, SourceKey};
 use yuna_types::SeatId;
 
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::state::State;
 
 /// How long one of Yuna's own transfers of a selection may wait on its peer. MCP's `clipboard
@@ -55,9 +53,9 @@ struct ClipboardWrite {
     /// When it last wrote a byte.
     progress: Instant,
     /// The source that wakes the loop when the pipe may take more, on a copy of the pipe.
-    source: RegistrationToken,
+    source: SourceKey,
     /// The timer that ends it once [`CLIPBOARD_TIMEOUT`] passes without progress.
-    timer: RegistrationToken,
+    timer: SourceKey,
 }
 
 /// How far a write into a pipe went.
@@ -114,7 +112,7 @@ impl Writes {
         seat: SeatId,
         pipe: OwnedFd,
         text: Arc<[u8]>,
-        handle: &LoopHandle<'static, State>,
+        handle: &LoopHandle<State>,
     ) {
         let mut written = 0;
         match write_some(&pipe, &text, &mut written) {
@@ -134,33 +132,32 @@ impl Writes {
                 return;
             }
         };
-        let source = insert_source(
-            handle,
+        let source = handle.watch(
             Wake::of_seat(Source::SelectionWrite, seat),
-            Generic::new(watched, Interest::WRITE, Mode::Level),
-            move |_, _, state| {
+            watched,
+            Ready::ToWrite,
+            move |_, state| {
                 if !state.serving.selections.writes.writable.contains(&key) {
                     state.serving.selections.writes.writable.push(key);
                 }
-                Ok(PostAction::Continue)
+                After::Continue
             },
         );
-        let timer = insert_source(
-            handle,
+        let timer = handle.timer(
             Wake::of_seat(Source::SelectionWriteTimeout, seat),
-            Timer::from_duration(CLIPBOARD_TIMEOUT),
-            move |_, _, state| {
+            CLIPBOARD_TIMEOUT,
+            move |state| {
                 let writes = &state.serving.selections.writes.running;
                 match writes.get(&key).map(|write| write.progress.elapsed()) {
                     // It wrote since: its limit runs from then.
                     Some(idle) if idle < CLIPBOARD_TIMEOUT => {
-                        TimeoutAction::ToDuration(CLIPBOARD_TIMEOUT - idle)
+                        Rearm::After(CLIPBOARD_TIMEOUT - idle)
                     }
                     Some(_) => {
                         state.serving.selections.writes.ended.push(key);
-                        TimeoutAction::Drop
+                        Rearm::Never
                     }
-                    None => TimeoutAction::Drop,
+                    None => Rearm::Never,
                 }
             },
         );
@@ -192,7 +189,7 @@ impl Writes {
     }
 
     /// Ends write `key`, if it runs: its pipe closes, and its reader sees it end.
-    fn end_write(&mut self, key: u64, handle: &LoopHandle<'static, State>) -> Option<usize> {
+    fn end_write(&mut self, key: u64, handle: &LoopHandle<State>) -> Option<usize> {
         let write = self.running.remove(&key)?;
         handle.remove(write.source);
         // A timer that fired has dropped itself: its token is then stale, and nothing happens.
@@ -235,7 +232,7 @@ impl State {
     /// Yuna's writes of agents' selections, at a round's end: ends those that made no progress
     /// for [`CLIPBOARD_TIMEOUT`] or whose seat went, goes on with those whose pipe takes more,
     /// and starts those asked. Each writes until its pipe is full, and never waits.
-    pub(crate) fn run_clipboard_writes(&mut self, handle: &LoopHandle<'static, State>) {
+    pub(crate) fn run_clipboard_writes(&mut self, handle: &LoopHandle<State>) {
         let writes = &mut self.serving.selections.writes;
         for key in std::mem::take(&mut writes.ended) {
             if let Some(written) = writes.end_write(key, handle) {

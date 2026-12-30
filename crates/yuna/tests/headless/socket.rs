@@ -274,7 +274,7 @@ impl Yuna {
         }
         assert!(!self.socket.exists(), "the IPC socket was left behind");
         let log = fs::read_to_string(&self.log).unwrap_or_default();
-        if let Some(warning) = log.lines().find(|line| line.contains("calloop")) {
+        if let Some(warning) = log.lines().find(|line| line.contains("event loop")) {
             self.failed = true;
             panic!("the event loop warned: {warning}");
         }

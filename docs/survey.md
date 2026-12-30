@@ -1353,7 +1353,7 @@ lore.kernel.org (refused; the DRM pulls read as merge commits in Linus's tree), 
   Outcomes: `serde_json`'s floor raised to 1.0.157 and zbus to 6.6.0 at this watch. `polling`
   3.12.0 (2026-12-03) wakes an untimed wait once for nothing
   ([smol-rs/polling#284](https://github.com/smol-rs/polling/issues/284)), which Yuna's rest
-  tests caught: held at 3.11.0 ([debt](debt.md#dependencies)).
+  tests caught: held at 3.11.0.
 - wayland-rs: no release since 0.31.14; its main branch reshapes `Dispatch`, drops
   `delegate_dispatch!` and `WEnum`, and carries wayland 1.26's `wl_seat`. *Read at M2.13's
   design*: Stage 2's core does not tie itself to 0.31's shapes. calloop, x11rb, drm-rs and
@@ -1530,7 +1530,7 @@ Steam and Discord.
   Yuna's code does not call. polling's needless wake is fixed on its main branch
   ([#285](https://github.com/smol-rs/polling/pull/285), 2026-12-28), in no release. wayland-rs, calloop,
   x11rb, drm-rs, xkbcommon and ash have no release. *Sixteen crates raised at this watch; polling still
-  held at 3.11.0 ([debt](debt.md#dependencies)).*
+  held at 3.11.0.*
 - Upstream Smithay, 0.7.1 released on 2026-12-16 for an overflow in the DRM cursor's buffers, which
   Yuna does not build; on its main branch: a pool resized to 0 and a subsurface placed by itself are
   refused, as Yuna's patches 7 and 12 do; a popup destroyed before its surface's last commit is no

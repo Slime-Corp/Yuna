@@ -14,18 +14,16 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use calloop::generic::Generic;
-use calloop::timer::{TimeoutAction, Timer};
-use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustc_hash::FxHashMap;
 use rustix::fs::{MemfdFlags, memfd_create};
 use yuna_input::{GivenKeymap, KeymapRefusal};
+use yuna_loop::{After, LoopHandle, Ready, Rearm, SourceKey};
 use yuna_process::End;
 use yuna_seat::Device;
 use yuna_types::{ClientId, SeatId};
 
 use super::protocol::DeviceAsks;
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::state::State;
 
 /// The executable that reads a keymap.
@@ -73,7 +71,7 @@ pub(crate) struct KeymapReadings {
     /// The number of the last reading.
     last: u64,
     /// What watched readings that are over.
-    unwatched: Vec<RegistrationToken>,
+    unwatched: Vec<SourceKey>,
 }
 
 /// A process that reads a keymap. It is ended with this.
@@ -86,7 +84,7 @@ struct Reading {
     process: Arc<OwnedFd>,
     output: File,
     /// Its end's watch, and its time's: none until the round's end.
-    watches: Option<[RegistrationToken; 2]>,
+    watches: Option<[SourceKey; 2]>,
     /// Whether its time is over: its end's watch then reaps it, whenever it ends.
     is_late: bool,
 }
@@ -256,7 +254,7 @@ impl KeymapReadings {
 impl State {
     /// At the round's end: watches the processes that began to read a keymap in it, and no longer
     /// those that are over.
-    pub(crate) fn watch_keymap_readers(&mut self, handle: &LoopHandle<'static, State>) {
+    pub(crate) fn watch_keymap_readers(&mut self, handle: &LoopHandle<State>) {
         let seat = self.serving.served.id();
         let mut unwatchable = Vec::new();
         let readings = &mut self.serving.virtual_input.keymaps;
@@ -315,37 +313,36 @@ impl State {
 
 /// Watches for the end of `reading`, and for the end of its time.
 fn watch(
-    handle: &LoopHandle<'static, State>,
+    handle: &LoopHandle<State>,
     seat: SeatId,
     client: ClientId,
     reading: &Reading,
-) -> Result<[RegistrationToken; 2], calloop::Error> {
+) -> Result<[SourceKey; 2], io::Error> {
     let number = reading.number;
-    let ended = insert_source(
-        handle,
+    let ended = handle.watch(
         Wake::of_seat(Source::ClientKeymap, seat),
-        Generic::new(reading.process.clone(), Interest::READ, Mode::Level),
-        move |_, process, state| {
+        reading.process.clone(),
+        Ready::ToRead,
+        move |process, state| {
             state.keymap_is_read(client, Some(number));
             // One that was late is over without being reaped; the others are already.
             yuna_process::reap(process.as_fd());
-            Ok(PostAction::Remove)
+            After::Remove
         },
     )?;
-    let late = insert_source(
-        handle,
+    let late = handle.timer(
         Wake::of_seat(Source::ClientKeymapTimeout, seat),
-        Timer::from_duration(READING_TAKES_AT_MOST),
-        move |_, _, state| {
+        READING_TAKES_AT_MOST,
+        move |state| {
             state.keymap_is_late(client, number);
-            TimeoutAction::Drop
+            Rearm::Never
         },
     );
     match late {
         Ok(late) => Ok([ended, late]),
         Err(error) => {
             handle.remove(ended);
-            Err(error.error)
+            Err(error)
         }
     }
 }

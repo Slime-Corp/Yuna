@@ -107,7 +107,6 @@ wayland-server = { owner = "yuna-wayland", transitional = "yuna" }
 wayland-protocols = { owner = "yuna-wayland", transitional = "yuna" }
 wayland-protocols-misc = { owner = "yuna-wayland" }
 wayland-protocols-wlr = { owner = "yuna-wayland", transitional = "yuna" }
-calloop = { owner = "yuna" }
 x11rb = { owner = "yuna" }
 zbus = { owner = "yuna" }
 # Vulkan (ADR-0203): no type of its own crosses yuna-render's interface.
@@ -301,12 +300,6 @@ buffers_changed = { crate = "yuna-core", until = "M2.23" }
 counters = { crate = "yuna-core", until = "M2.23" }
 draw_hook = { crate = "yuna-core", until = "M2.23" }
 dmabuf_import_hook = { crate = "yuna-core", until = "M2.23" }
-clients_readable = { crate = "yuna-core", until = "M2.24" }
-timer_fired = { crate = "yuna-core", until = "M2.24" }
-stop_requested = { crate = "yuna-core", until = "M2.24" }
-woke = { crate = "yuna-core", until = "M2.24" }
-paused_sockets = { crate = "yuna-wayland", until = "M2.24" }
-resumed_sockets = { crate = "yuna-wayland", until = "M2.24" }
 sandboxes = { crate = "yuna-wayland", until = "M2.15" }
 departed_clients = { crate = "yuna-wayland", until = "M2.25" }
 client_arrivals = { crate = "yuna-wayland", until = "M2.25" }
@@ -337,7 +330,7 @@ applied_in_tree = { crate = "yuna-core", until = "M2.16" }
 applied_unread = { crate = "yuna-core", until = "M2.16" }
 committed_content = { crate = "yuna-core", until = "M2.16" }
 committing_client = { crate = "yuna-core", until = "M2.16" }
-rest = { crate = "yuna-core", until = "M2.24" }
+rest = { crate = "yuna-core", until = "M2.23", reason = "it counts commits and frames inside the handlers of `State`, which the core takes whole" }
 colour = { crate = "yuna-output", until = "M2.15" }
 xwayland_notes = { crate = "yuna-xwm", until = "M2.17" }
 x11 = { crate = "yuna-xwm", until = "M2.17" }

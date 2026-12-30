@@ -11,8 +11,8 @@ auditor* counts what woke Yuna and what made it draw.
 - **At rest, nothing runs, polls or draws.** The loop's timer in the kernel is set only while a time is waited for, and unset when
   that time no longer counts. Checked by `a_loop_at_rest_is_not_scheduled`, and on the program by
   `applications_run_and_yuna_rests`: ten seconds without a context switch in any of its threads.
-- **Every source is inserted with its name**, one of the closed list `Source`, with the seat that it serves. An agent whose Yuna
-  does not rest then reads which part, or which program, wakes it.
+- **Every source is inserted with its name**, one of the closed list `Source`, with the seat that it serves: the loop's type takes none
+  without. An agent whose Yuna does not rest then reads which part, or which program, wakes it.
 - **A source counts once a round**, however many events it had. Refused: a count of each event, which counts messages, not wakes.
 - **A client is named without help from the Wayland library**: a second descriptor of its socket, in an epoll of the auditor's own, says
   which clients had something to read. Refused: a fork of wayland-rs for that alone.
@@ -38,12 +38,6 @@ auditor* counts what woke Yuna and what made it draw.
   round its next deadline. Limits that protect from a stuck program stay on real time when Yuna's clock is moved by hand.
 - **epoll, and one timer for all.** Refused: io_uring, until a measure shows that epoll costs a budget; a timeout given to the wait itself, which
   counts whole milliseconds, or in its newer form lets the kernel wake late by 50 µs or more.
-
-## Not built yet
-
-- **Yuna runs on `yuna-loop`**, with [M2.24](../plan/m2.24-the-event-loop.md)'s second part. Until then it runs on calloop, by
-  `rest::insert_source`, which Clippy holds; a source whose last waker is dropped ends there, so `compositor.rs` keeps a copy; and Yuna's
-  deadlines are a timer of calloop's, armed again when the earliest changes.
 
 This page takes the place of [ADR-0096](../adr/0096-a-rest-auditor-naming-what-wakes-yuna-or-makes-it-draw.md). When a frame is drawn is in
 [ADR-0118](../adr/0118-frames-presentation-times-and-the-clock.md); the threads, in
