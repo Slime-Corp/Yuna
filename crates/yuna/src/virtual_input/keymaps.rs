@@ -74,6 +74,9 @@ pub(crate) struct KeymapReadings {
     last: u64,
     /// What watched readings that are over.
     unwatched: Vec<RegistrationToken>,
+    /// The processes ended before the round's end that would have watched them: each is watched there
+    /// until it is reaped.
+    unreaped: Vec<Arc<OwnedFd>>,
 }
 
 /// A process that reads a keymap. It is ended with this.
@@ -87,13 +90,13 @@ struct Reading {
     output: File,
     /// Its end's watch, and its time's: none until the round's end.
     watches: Option<[RegistrationToken; 2]>,
-    /// Whether its time is over: its end's watch then reaps it, whenever it ends.
-    is_late: bool,
+    /// Whether the loop reaps its process, whenever that ends: its time is over, or its client left.
+    is_reaped_by_the_loop: bool,
 }
 
 impl Drop for Reading {
     fn drop(&mut self) {
-        if self.is_late {
+        if self.is_reaped_by_the_loop {
             // A file that never answers may hold it in the kernel: nothing waits for that.
             yuna_process::kill(&self.process);
         } else {
@@ -130,7 +133,7 @@ impl Reading {
             process: Arc::new(process.pidfd),
             output,
             watches: None,
-            is_late: false,
+            is_reaped_by_the_loop: false,
         })
     }
 
@@ -187,7 +190,7 @@ impl KeymapReadings {
         if !self.of.get(&client).is_some_and(waits_for_nothing) {
             return VecDeque::new();
         }
-        let mut steps = self.take(client).map_or_else(VecDeque::new, |it| it.steps);
+        let mut steps = self.end(client).map_or_else(VecDeque::new, |it| it.steps);
         steps.retain(|step| matches!(step, Step::Gone(_)));
         steps
     }
@@ -222,7 +225,7 @@ impl KeymapReadings {
         let clients: Vec<ClientId> = self.of.keys().copied().collect();
         let mut gone = Vec::new();
         for client in clients {
-            let waiting = self.take(client);
+            let waiting = self.end(client);
             gone.extend(waiting.into_iter().flat_map(|it| it.steps).filter_map(
                 |step| match step {
                     Step::Gone(device) => Some(device),
@@ -233,6 +236,20 @@ impl KeymapReadings {
         gone
     }
 
+    /// Ends the reading of `client`, whose keymap is for no one any more, without waiting for its
+    /// process: a file that never answers may hold it.
+    fn end(&mut self, client: ClientId) -> Option<Waiting> {
+        let mut ended = self.of.remove(&client)?;
+        let reading = &mut ended.reading;
+        match reading.watches {
+            Some([_, late]) => self.unwatched.push(late),
+            None => self.unreaped.push(reading.process.clone()),
+        }
+        reading.is_reaped_by_the_loop = true;
+        Some(ended)
+    }
+
+    /// Takes the reading of `client`, whose process has ended.
     fn take(&mut self, client: ClientId) -> Option<Waiting> {
         let mut waiting = self.of.remove(&client)?;
         let watches = waiting.reading.watches.take();
@@ -248,7 +265,7 @@ impl KeymapReadings {
             return None;
         }
         let mut late = self.of.remove(&client)?;
-        late.reading.is_late = true;
+        late.reading.is_reaped_by_the_loop = true;
         Some(late)
     }
 }
@@ -260,8 +277,16 @@ impl State {
         let seat = self.serving.served.id();
         let mut unwatchable = Vec::new();
         let readings = &mut self.serving.virtual_input.keymaps;
+        if readings.of.is_empty() && readings.unwatched.is_empty() && readings.unreaped.is_empty() {
+            return;
+        }
         for token in readings.unwatched.drain(..) {
             handle.remove(token);
+        }
+        for process in readings.unreaped.drain(..) {
+            if let Err(error) = watch_end(handle, seat, process, |_| {}) {
+                tracing::error!(%error, "a keymap's reader, ended, cannot be reaped");
+            }
         }
         for (&client, waiting) in &mut readings.of {
             if waiting.reading.watches.is_some() {
@@ -321,17 +346,9 @@ fn watch(
     reading: &Reading,
 ) -> Result<[RegistrationToken; 2], calloop::Error> {
     let number = reading.number;
-    let ended = insert_source(
-        handle,
-        Wake::of_seat(Source::ClientKeymap, seat),
-        Generic::new(reading.process.clone(), Interest::READ, Mode::Level),
-        move |_, process, state| {
-            state.keymap_is_read(client, Some(number));
-            // One that was late is over without being reaped; the others are already.
-            yuna_process::reap(process.as_fd());
-            Ok(PostAction::Remove)
-        },
-    )?;
+    let ended = watch_end(handle, seat, reading.process.clone(), move |state| {
+        state.keymap_is_read(client, Some(number));
+    })?;
     let late = insert_source(
         handle,
         Wake::of_seat(Source::ClientKeymapTimeout, seat),
@@ -350,10 +367,26 @@ fn watch(
     }
 }
 
+/// Has `when_ended` called once `process` ends, then reaps it if that did not.
+fn watch_end(
+    handle: &LoopHandle<'static, State>,
+    seat: SeatId,
+    process: Arc<OwnedFd>,
+    when_ended: impl Fn(&mut State) + 'static,
+) -> Result<RegistrationToken, calloop::Error> {
+    let wake = Wake::of_seat(Source::ClientKeymap, seat);
+    let ended = Generic::new(process, Interest::READ, Mode::Level);
+    let token = insert_source(handle, wake, ended, move |_, process, state| {
+        when_ended(state);
+        yuna_process::reap(process.as_fd());
+        Ok(PostAction::Remove)
+    })?;
+    Ok(token)
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
 
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use yuna_seat::Origin;
@@ -371,8 +404,14 @@ mod tests {
     fn reading_by(name: &str, script: &str) -> Reading {
         let name = format!("yuna-reader-{}-{name}", std::process::id());
         let reader = std::env::temp_dir().join(name);
-        std::fs::write(&reader, format!("#!/bin/sh\nprintf ''; {script}\n")).expect("written");
-        std::fs::set_permissions(&reader, PermissionsExt::from_mode(0o700)).expect("executable");
+        // Written by another process: a test that starts one while this one wrote it would hold it
+        // open there, and it could not be started.
+        let script = format!("#!/bin/sh\nprintf ''; {script}\n");
+        let written = Command::new("/bin/sh")
+            .args(["-c", "printf %s \"$1\" > \"$2\" && chmod 700 \"$2\"", "sh"])
+            .args([std::ffi::OsStr::new(&script), reader.as_os_str()])
+            .status();
+        assert!(written.expect("a shell").success());
         let given = File::from(memfd_create("given", MemfdFlags::CLOEXEC).expect("a memfd"));
         (&given).write_all(b"given\0").expect("written");
         let reading = Reading::start(&reader, (1, KEYBOARD), (given.into(), 6));
@@ -454,8 +493,37 @@ mod tests {
         );
     }
 
+    /// A client that leaves waits for its reader's end no more than one whose time is over.
     #[test]
-    fn a_reader_goes_with_its_client() {
+    fn a_reader_whose_client_leaves_is_ended_and_not_waited_for() {
+        let events = calloop::EventLoop::<State>::try_new().expect("a loop");
+        for is_watched in [false, true] {
+            let mut reading = reading_by("leaves", "while :; do read -r line; done");
+            let watched = watch(&events.handle(), SeatId(2), CLIENT, &reading);
+            reading.watches = is_watched.then(|| watched.expect("watched"));
+            let late = reading.watches.map(|[_, late]| late);
+            let process = reading.process.clone();
+            let mut readings = KeymapReadings::default();
+            let waiting = Waiting {
+                reading,
+                steps: VecDeque::from([Step::Gone(KEYBOARD)]),
+                is_over: false,
+            };
+            readings.of.insert(CLIENT, waiting);
+            assert_eq!(readings.client_gone(CLIENT).len(), 1);
+            assert_eq!(readings.unwatched.first(), late.as_ref(), "its time's");
+            assert_eq!(readings.unreaped.len(), usize::from(!is_watched));
+            assert!(has_ended_within(&process, Duration::from_secs(20)));
+            assert_eq!(
+                yuna_process::reap(process.as_fd()),
+                Some(End::Killed(rustix::process::Signal::KILL.as_raw())),
+                "left to the loop, which reaps it"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reader_goes_with_yuna() {
         let reading = reading_by("left", "while :; do read -r line; done");
         let process = reading.process.clone();
         drop(reading);
