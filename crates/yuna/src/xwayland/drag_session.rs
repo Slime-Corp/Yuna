@@ -66,13 +66,18 @@ pub(crate) const MAX_SESSIONS: usize = 2;
 /// as long as an X11 transfer waits ([`X11_TRANSFER_TIMEOUT`](crate::X11_TRANSFER_TIMEOUT)).
 pub(crate) const X11_DROP_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How many times an X11 program's drag may enter the proxy each time the proxy is shown: a
+/// How many times an X11 program's drag may enter the proxy for each time the proxy is shown: a
 /// toolkit enters it once, when the pointer comes over a Wayland window or over nothing, which
 /// only the pointer's moves repeat. Each enter offers the Wayland window under the pointer the
 /// drag again, up to 64 types of 255 bytes: past the bound, an X11 program that leaves and enters
 /// again without end gets nothing more until the proxy is shown again, so that it cannot flood a
 /// Wayland program with offers until Yuna cuts it off.
 pub(crate) const MAX_X11_ENTERS: u8 = 2;
+
+/// How many of those enters it may keep for later: a program that reads late what the pointer did
+/// enters the proxy for showings that are past, and would have none left where the pointer rests.
+/// All at once, they are 128 KiB of offers, of the 1 MiB that Yuna keeps for a client.
+const MAX_X11_ENTERS_KEPT: u8 = 8;
 
 /// What a drop does with the data, as Wayland and XDND both name it; none for a target that
 /// accepts nothing.
@@ -213,9 +218,9 @@ struct FromX11<T> {
     /// The source's `XdndEnter` reached the proxy, and no `XdndLeave` since: its types are
     /// known, and a Wayland target may be entered.
     entered: bool,
-    /// How many times the source entered the proxy since it was last shown, up to
-    /// [`MAX_X11_ENTERS`].
-    enters: u8,
+    /// How many times the source may still enter the proxy: [`MAX_X11_ENTERS`] more each time that it
+    /// is hidden, for its next showing, up to [`MAX_X11_ENTERS_KEPT`].
+    enters_left: u8,
     /// What the drag was last over.
     pick: Pick<T>,
     /// Whether the proxy is shown, as the manager was last told.
@@ -353,8 +358,8 @@ impl<T: Clone + PartialEq> FromX11<T> {
     fn show_proxy(&mut self, shown: bool, effects: &mut Vec<Effect<T>>) {
         if shown != self.proxy_shown {
             self.proxy_shown = shown;
-            if shown {
-                self.enters = 0;
+            if !shown {
+                self.enters_left = (self.enters_left + MAX_X11_ENTERS).min(MAX_X11_ENTERS_KEPT);
             }
             effects.push(Effect::ShowProxy {
                 server: self.server,
@@ -588,7 +593,7 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
             drag,
             stage: X11Stage::Dragging,
             entered: false,
-            enters: 0,
+            enters_left: MAX_X11_ENTERS,
             pick: Pick::Nothing,
             proxy_shown: false,
             proxy_mapped: false,
@@ -686,10 +691,10 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         if let Some(session) = self.x11_session(server, drag)
             && session.stage == X11Stage::Dragging
         {
-            if session.enters >= MAX_X11_ENTERS {
+            let Some(left) = session.enters_left.checked_sub(1) else {
                 return effects;
-            }
-            session.enters += 1;
+            };
+            session.enters_left = left;
             session.leave_target(&mut effects);
             session.entered = true;
             session.follow_pick(&mut effects);
@@ -1169,6 +1174,27 @@ mod tests {
             crossing += entered(drags.x11_entered(SERVER, 1));
         }
         assert_eq!(crossing, 40, "each return over Wayland is offered");
+    }
+
+    /// An X11 source that reads late what the pointer did leaves the proxy and enters it for crossings
+    /// that are over: each showing of the proxy lets it in, those past ones too, so that the last of
+    /// its enters is offered where the pointer rests.
+    #[test]
+    fn an_x11_source_that_is_late_is_offered_where_the_pointer_rests() {
+        let mut drags = SeatDrags::default();
+        drags.x11_offered(SERVER, 1, CLIENT, PRESSED, over_x11(5));
+        for _ in 0..5_000 {
+            drags.moved(Pick::Wayland(30));
+            drags.moved(over_x11(5));
+        }
+        drags.moved(Pick::Wayland(30));
+        for _ in 0..4 {
+            drags.x11_entered(SERVER, 1);
+            drags.x11_left(SERVER, 1);
+        }
+        let entered = drags.x11_entered(SERVER, 1);
+        let is_offered = |effect: &Effect<u32>| matches!(effect, Effect::Enter { target: 30, .. });
+        assert!(entered.iter().any(is_offered), "{entered:?}");
     }
 
     /// The proxy after the release: kept, for a source that entered it and for one that has not

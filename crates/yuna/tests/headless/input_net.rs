@@ -1322,44 +1322,88 @@ fn a_data_device_taken_during_a_drag_waits_for_the_next() {
     assert_eq!(scene.lines(&mut target), ["drag over window 0"; 2]);
 }
 
-/// So does the program that a drag is from, frozen while the one under the drag answers each motion:
-/// it is told what the answer is, not each answer.
+/// So does the program that a drag is from, frozen while the one under the drag answers each motion,
+/// the same or by turns: it is told what the answer is, not each answer.
 #[test]
 fn a_frozen_program_keeps_its_connection_while_its_drag_is_answered() {
-    let mut scene = Scene::new();
-    let (mut frozen, one) = scene.program();
-    let (mut target, two) = scene.program();
-    scene.move_to(scene.place(one, (0.0, 0.0)));
-    scene.button(BUTTON_LEFT, true);
-    settle(&mut scene.compositor);
-    frozen.roundtrip(&mut scene.compositor);
-    let serial = press_serial(&mut frozen);
-    let origin = frozen.client.window(0).surface.clone();
-    frozen.start_drag(&origin, serial);
-    frozen.roundtrip(&mut scene.compositor);
-    scene.move_to(scene.place(two, (0.0, 0.0)));
-    target.roundtrip(&mut scene.compositor);
-    let entered = target.take_events().iter().find_map(|event| match event {
-        InputEvent::DragEnter { serial, .. } => Some(*serial),
-        _ => None,
-    });
-    let entered = entered.expect("the drag enters");
-    scene.compositor.watch_events();
-    // Some 24 bytes each, for the 1 MiB that Yuna keeps and what the socket holds.
-    for answer in 0..80_000 {
-        target.accept_drag(entered);
-        if answer % 100 == 0 {
-            target.roundtrip(&mut scene.compositor);
+    for by_turns in [false, true] {
+        let mut scene = Scene::new();
+        let (mut frozen, one) = scene.program();
+        let (mut target, two) = scene.program();
+        scene.move_to(scene.place(one, (0.0, 0.0)));
+        scene.button(BUTTON_LEFT, true);
+        settle(&mut scene.compositor);
+        frozen.roundtrip(&mut scene.compositor);
+        let serial = press_serial(&mut frozen);
+        let origin = frozen.client.window(0).surface.clone();
+        frozen.start_drag(&origin, serial);
+        frozen.roundtrip(&mut scene.compositor);
+        scene.move_to(scene.place(two, (0.0, 0.0)));
+        target.roundtrip(&mut scene.compositor);
+        let entered = target.take_events().iter().find_map(|event| match event {
+            InputEvent::DragEnter { serial, .. } => Some(*serial),
+            _ => None,
+        });
+        let entered = entered.expect("the drag enters");
+        scene.compositor.watch_events();
+        // Some 24 bytes each, for the 1 MiB that Yuna keeps and what the socket holds.
+        for answer in 0..80_000 {
+            if by_turns && answer % 2 == 0 {
+                target.refuse_drag();
+                target.roundtrip(&mut scene.compositor);
+            }
+            target.accept_drag(entered);
+            if by_turns || answer % 100 == 0 {
+                target.roundtrip(&mut scene.compositor);
+            }
         }
+        target.roundtrip(&mut scene.compositor);
+        assert_no_one_left(&mut scene);
+        scene.lines(&mut frozen);
+        let told = std::mem::take(&mut frozen.state.source_events);
+        let last = ["type text/plain", "actions 0x1"].map(str::to_owned);
+        assert!(told.ends_with(&last), "by turns: {by_turns}");
     }
-    target.roundtrip(&mut scene.compositor);
-    let left = scene.compositor.take_events();
-    let mut left = left.iter();
-    assert!(
-        !left.any(|event| matches!(event, Event::ClientLeft { .. })),
-        "the frozen program keeps its connection"
-    );
-    scene.lines(&mut frozen);
+}
+
+/// So does the program that a drag is from, frozen as the drag goes from one window to another and
+/// back for 10 s, both programs frozen too. It is told at last what the one under the drag answered.
+#[test]
+fn a_frozen_program_keeps_its_connection_while_its_drag_crosses_windows() {
+    let mut scene = Scene::new();
+    let mut of = drag_over_a_frozen_window(&mut scene);
+    source_told(&mut scene, &mut of.first);
+    let places = [of.three, of.two].map(|window| scene.place(window, (0.0, 0.0)));
+    scene.compositor.watch_events();
+    for crossing in 0..FROZEN_MOTIONS {
+        scene.move_to(places[crossing as usize % 2]);
+        let round = scene.compositor.dispatch(Some(Duration::ZERO));
+        round.expect("the compositor dispatches");
+    }
+    assert_no_one_left(&mut scene);
+    let told = source_told(&mut scene, &mut of.first);
+    assert_eq!(told.last().map(String::as_str), Some("actions 0x1"));
+    scene.button(BUTTON_LEFT, false);
+    assert_eq!(source_told(&mut scene, &mut of.first), ["dropped"]);
+}
+
+/// A program of a version whose keyboards read a file of their own is given the seat's new keymap when
+/// the layout changes, not again the file of the one before.
+#[test]
+fn an_older_program_is_given_the_new_keymap_when_the_layout_changes() {
+    // Its keyboards map the keymap for themselves alone from version 7.
+    for version in [6, 7] {
+        let mut scene = Scene::new();
+        let mut program = InputClient::connect_at(&mut scene.compositor, scene.seat, SEAT, version);
+        scene.window(&mut program);
+        assert_ne!(program.keymap_layouts(), ["German"]);
+        let mut layout = KeyboardLayout::agents_default();
+        layout.layout = "de".to_owned();
+        let set = scene.compositor.set_keyboard_layout(scene.seat, layout);
+        set.expect("a layout");
+        scene.lines(&mut program);
+        assert_eq!(program.keymap_layouts(), ["German"], "version {version}");
+    }
 }
 
 /// Closing its seat closes the connection of a frozen game too, though it reads nothing of what waits

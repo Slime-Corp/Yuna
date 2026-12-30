@@ -21,9 +21,9 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource};
 use yuna_types::SeatId;
 
-use super::protocol::{drag_devices, offers_of};
+use super::protocol::{Offers, drag_devices, offers_of};
 use crate::locks::lock;
-use crate::state::State;
+use crate::state::{State, client_number};
 use crate::xwayland::X11DragSource;
 
 /// Who a drag is from.
@@ -90,13 +90,13 @@ impl DragSource {
         }
     }
 
-    /// The target accepts `mime_type`, or nothing. A client is told only what changes, here and of
-    /// the action; an X11 source waits for an answer to each place.
+    /// The target accepts `mime_type`, or nothing. A client is told so, as of the action, by
+    /// [`DragSource::tell_answers`]; an X11 source waits for an answer to each place.
     pub(crate) fn accepted(&self, mime_type: Option<String>) {
         match self {
             DragSource::Client(source) => {
-                if offers_of(source).is_none_or(|offers| offers.is_new_type(mime_type.as_ref())) {
-                    source.target(mime_type);
+                if let Some(offers) = offers_of(source) {
+                    offers.is_accepted_as(mime_type);
                 }
             }
             DragSource::Local(_) => {}
@@ -108,14 +108,38 @@ impl DragSource {
     pub(crate) fn action_chosen(&self, action: DndAction) {
         match self {
             DragSource::Client(source) => {
-                if source.version() >= wl_data_source::EVT_ACTION_SINCE
-                    && offers_of(source).is_none_or(|offers| offers.is_new_action(action))
-                {
-                    source.action(action);
+                if let Some(offers) = offers_of(source) {
+                    offers.will_take(action);
                 }
             }
             DragSource::Local(_) => {}
             DragSource::X11(source) => source.action_chosen(action),
+        }
+    }
+
+    /// Tells a client what its target answers now, if that changed since it was last told: a target
+    /// answers each motion, and may answer by turns.
+    pub(crate) fn tell_answers(&self) {
+        let DragSource::Client(source) = self else {
+            return;
+        };
+        let answers = offers_of(source).map(Offers::take_answers);
+        let (accepted_type, action) = answers.unwrap_or_default();
+        if let Some(mime_type) = accepted_type {
+            source.target(mime_type);
+        }
+        if let Some(action) = action
+            && source.version() >= wl_data_source::EVT_ACTION_SINCE
+        {
+            source.action(action);
+        }
+    }
+
+    /// The number of the client that it is of, for a client's source.
+    pub(crate) fn client(&self) -> Option<u64> {
+        match self {
+            DragSource::Client(source) => client_number(source),
+            DragSource::Local(_) | DragSource::X11(_) => None,
         }
     }
 
@@ -128,8 +152,9 @@ impl DragSource {
         }
     }
 
-    /// It was dropped on a target that takes it.
+    /// It was dropped on a target that takes it, by its last answers.
     pub(crate) fn dropped(&self) {
+        self.tell_answers();
         if let DragSource::Client(source) = self
             && source.version() >= wl_data_source::EVT_DND_DROP_PERFORMED_SINCE
         {
@@ -139,6 +164,7 @@ impl DragSource {
 
     /// No target takes it.
     pub(crate) fn cancelled(&self) {
+        self.tell_answers();
         match self {
             DragSource::Client(source) => source.cancelled(),
             DragSource::Local(_) => {}
@@ -146,8 +172,10 @@ impl DragSource {
         }
     }
 
-    /// Its target has read all it wants.
+    /// Its target has read all it wants, and did what it last answered: it may choose the action after
+    /// the drop.
     pub(crate) fn finished(&self) {
+        self.tell_answers();
         match self {
             DragSource::Client(source) => {
                 if source.version() >= wl_data_source::EVT_DND_FINISHED_SINCE {
@@ -371,11 +399,6 @@ impl DragOffer {
         if before != Stage::Away {
             self.answers.source.action_chosen(DndAction::empty());
         }
-    }
-
-    /// Whether the drag is over the target, or dropped there.
-    pub(crate) fn is_under_drag(&self) -> bool {
-        matches!(self.answers.lock().stage, Stage::Over | Stage::Dropped)
     }
 
     /// Whether the drag is over the target, which may not be told yet. The source is told what the

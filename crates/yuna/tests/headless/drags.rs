@@ -46,8 +46,13 @@ pub fn open(compositor: &mut Compositor, client: &mut Client) {
 }
 
 impl Drag {
-    /// Starts a drag on a seat, once `target`, connected to it, opened its window there.
+    /// Starts a drag for a copy on a seat, once `target`, connected to it, opened its window there.
     fn start(target: impl FnOnce(&mut Compositor, SeatId)) -> Drag {
+        Drag::start_for(DndAction::Copy, target)
+    }
+
+    /// [`Drag::start`], for `actions`.
+    fn start_for(actions: DndAction, target: impl FnOnce(&mut Compositor, SeatId)) -> Drag {
         let (mut compositor, seat) = agent_seat();
         let mut source = SelectionClient::connect_to(&mut compositor, seat);
         source.take_pointer(&mut compositor);
@@ -68,7 +73,7 @@ impl Drag {
         let serial = drag.source.press_serial();
         drag.dragged = drag
             .source
-            .start_drag_for(&[TEXT], Some(DndAction::Copy), &origin, serial);
+            .start_drag_for(&[TEXT], Some(actions), &origin, serial);
         drag.source.roundtrip(&mut drag.compositor);
         drag
     }
@@ -135,8 +140,11 @@ fn the_source_of_a_drag_is_told_what_its_target_accepts() {
     use SourceDragEvent::{Action, DropPerformed, Finished, Target};
     let (mut drag, mut target) = Drag::start_onto(3);
     let (serial, offer) = drag.enter(&mut target);
+    // Each in a round of its own: of the answers of one round, the source is told the last.
     target.accept(offer, serial, None);
+    target.roundtrip(&mut drag.compositor);
     target.set_actions(offer, DndAction::Copy, DndAction::Copy);
+    target.roundtrip(&mut drag.compositor);
     target.accept(offer, serial, Some(TEXT));
     target.roundtrip(&mut drag.compositor);
     let copy = DndAction::Copy.bits();
@@ -158,6 +166,50 @@ fn the_source_of_a_drag_is_told_what_its_target_accepts() {
     target.finish(offer);
     target.roundtrip(&mut drag.compositor);
     assert_eq!(drag.told()[4..], [DropPerformed, Finished]);
+}
+
+/// A source whose program reads nothing as its drag is accepted and dropped finds the answer before the
+/// drop, and the action that the target chose after it before the end: by it, it deletes what it moved.
+#[test]
+fn a_frozen_source_is_told_the_action_before_the_drop_and_before_the_end() {
+    use SourceDragEvent::{Action, DropPerformed, Finished, Target};
+    let both = DndAction::Copy | DndAction::Move;
+    let mut target = None;
+    let mut drag = Drag::start_for(both, |compositor, seat| {
+        let mut client = SelectionClient::connect_to(compositor, seat);
+        open(compositor, &mut client.client);
+        target = Some(client);
+    });
+    let mut target = target.expect("the target");
+    // Past what its socket holds.
+    let own = windows_of(&drag.compositor, drag.seat)[0];
+    let (output, x, y) = inside(&drag.compositor, own);
+    for motion in 0..80_000 {
+        let x = x + f64::from(motion % 20);
+        let moved = drag.compositor.pointer_move(drag.seat, Some(output), x, y);
+        moved.expect("a move");
+        let round = drag.compositor.dispatch(Some(Duration::ZERO));
+        round.expect("a round");
+    }
+
+    let (serial, offer) = drag.enter(&mut target);
+    target.accept(offer, serial, Some(TEXT));
+    target.set_actions(offer, both, DndAction::Copy);
+    target.roundtrip(&mut drag.compositor);
+    drag.button(false);
+    target.roundtrip(&mut drag.compositor);
+    target.set_actions(offer, both, DndAction::Move);
+    target.finish(offer);
+    target.roundtrip(&mut drag.compositor);
+    let told = drag.told();
+    let last = [
+        Target(Some(TEXT.to_owned())),
+        Action(DndAction::Copy.bits()),
+        DropPerformed,
+        Action(DndAction::Move.bits()),
+        Finished,
+    ];
+    assert!(told.ends_with(&last), "{told:?}");
 }
 
 /// A target that finishes before the drop is left: the source, told so, could delete what it
@@ -913,6 +965,63 @@ fn an_agents_release_waits_for_the_window_under_a_wayland_drag() {
             told.contains(&end).then_some(())
         });
     }
+}
+
+/// It waits too for a window whose program reads nothing as the drag comes over it, so that nothing
+/// is told of it yet: once that program reads and accepts, the drop is its own.
+#[test]
+fn an_agents_release_waits_for_a_window_that_was_frozen_as_the_drag_came() {
+    let (mut compositor, seat) = agent_seat();
+    let mut wl = SelectionClient::connect_to(&mut compositor, seat);
+    wl.take_pointer(&mut compositor);
+    open(&mut compositor, &mut wl.client);
+    let mut frozen = SelectionClient::connect_to(&mut compositor, seat);
+    frozen.take_pointer(&mut compositor);
+    open(&mut compositor, &mut frozen.client);
+    let [from, onto] = [0, 1].map(|index| {
+        let window = windows_of(&compositor, seat)[index];
+        inside(&compositor, window)
+    });
+    // Past what its socket holds.
+    for motion in 0..80_000 {
+        let x = onto.1 + f64::from(motion % 50);
+        compositor
+            .pointer_move(seat, Some(onto.0), x, onto.2)
+            .expect("the pointer moves");
+        compositor.dispatch(Some(Duration::ZERO)).expect("a round");
+    }
+
+    let mut agent = AgentDrag::new(compositor, seat, wl);
+    agent.pointer(1, "press", Some(from), false);
+    agent.settle(Duration::from_millis(50));
+    let origin = agent.wl.client.window(0).surface.clone();
+    let serial = agent.wl.press_serial();
+    let source = agent
+        .wl
+        .start_drag_for(&[TEXT], Some(DndAction::Copy), &origin, serial);
+    agent.wl.client.send();
+    agent.settle(Duration::from_millis(50));
+    agent.pointer(2, "move", Some(onto), false);
+    let sent = Instant::now();
+    agent.send(3, "release", None);
+    while sent.elapsed() < Duration::from_millis(300) {
+        assert!(agent.mcp.replies().is_empty(), "nothing accepted yet");
+        thread::sleep(Duration::from_millis(1));
+    }
+    let (serial, offer) = agent.until("the drag enters", false, |_, _| {
+        frozen.read_events();
+        frozen.state.drags.iter().find_map(|event| match event {
+            DragEvent::Enter { serial, offer } => Some((*serial, (*offer)?)),
+            _ => None,
+        })
+    });
+    frozen.accept(offer, serial, Some(TEXT));
+    frozen.set_actions(offer, DndAction::Copy, DndAction::Copy);
+    frozen.client.send();
+    agent.until("the drop", false, |agent, _| {
+        let told = &agent.wl.source(source).drag;
+        told.contains(&SourceDragEvent::DropPerformed).then_some(())
+    });
 }
 
 /// A program that asks for one drag after another with one press, faster than the program under the

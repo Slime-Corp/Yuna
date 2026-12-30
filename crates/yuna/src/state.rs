@@ -728,9 +728,9 @@ fn applied_top(surface: &WlSurface) -> (WlSurface, WlSurface) {
     (chain[top.min(root)].clone(), chain[root].clone())
 }
 
-/// The rest auditor's number of the client of `surface`: none once that client has left.
-pub(crate) fn client_number(surface: &WlSurface) -> Option<u64> {
-    let client = surface.client()?;
+/// The rest auditor's number of the client of `resource`: none once that client has left.
+pub(crate) fn client_number(resource: &impl Resource) -> Option<u64> {
+    let client = resource.client()?;
     client
         .get_data::<ClientState>()
         .map(|data| data.rest_number)

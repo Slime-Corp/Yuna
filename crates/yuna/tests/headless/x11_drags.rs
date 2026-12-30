@@ -1047,6 +1047,114 @@ fn a_wayland_program_frozen_under_an_x11_drag_keeps_its_connection() {
     );
 }
 
+/// A Wayland program that is frozen as an X11 drag comes over its window is told of it once it reads
+/// again, the pointer at rest; nothing, if the drag left by then.
+#[test]
+fn a_frozen_wayland_program_is_told_of_an_x11_drag_that_is_still_there() {
+    for leaves in [false, true] {
+        let (mut drag, source, from, _) = x11_source_and_wayland_window("dnd-x-came", |atoms| {
+            SourceSpec::offering(
+                vec![(atoms.UTF8_STRING, b"it came".to_vec())],
+                atoms.XdndActionCopy,
+            )
+        });
+        let seat = drag.seat.seat;
+        let mut frozen = SelectionClient::connect_to(&mut drag.seat.compositor, seat);
+        frozen.take_pointer(&mut drag.seat.compositor);
+        let onto = open_wayland_window(&mut drag.seat, &mut frozen);
+        // Past what its socket holds.
+        let (output, x, y) = drag.point_in(onto, (0.5, 0.5));
+        for motion in 0..80_000 {
+            let compositor = &mut drag.seat.compositor;
+            let moved = compositor.pointer_move(seat, Some(output), x + f64::from(motion % 20), y);
+            moved.expect("the pointer moves");
+            compositor.dispatch(Some(Duration::ZERO)).expect("a round");
+        }
+
+        press_on_source(&mut drag, &source, from);
+        move_into(&mut drag, onto);
+        drag.until("the X11 source looks there", |_| {
+            (positions_sent(&source) > 0 && !source.awaits_status()).then_some(())
+        });
+        if leaves {
+            let back = drag.point_in(from, (0.5, 0.5));
+            drag.move_to(back);
+        }
+        drag.settle(QUIET);
+        for _ in 0..3 {
+            frozen.roundtrip(&mut drag.seat.compositor);
+        }
+        let told = &frozen.state.drags;
+        let came = matches!(told[..], [DragEvent::Enter { .. }]);
+        assert_eq!((came, told.is_empty()), (!leaves, leaves), "{told:?}");
+    }
+}
+
+/// A Wayland drag that goes from a frozen Wayland window that accepted it over an X11 window, then
+/// back, is the frozen one's again: its source is told so last, and the drop names the action.
+#[test]
+fn a_wayland_drag_back_from_x11_over_a_frozen_window_is_accepted_there() {
+    let mut drag = DragSeat::new("dnd-w-back");
+    let (client, window, x11) = drag.open_x11("target");
+    let atoms = xdnd_atoms(&client).expect("the XDND atoms");
+    let spec = TargetSpec::copying(&atoms, atoms.UTF8_STRING);
+    let _target = XdndTarget::start(&mut drag.seat.compositor, client, window, spec);
+    let from = drag.open_wayland();
+    let seat = drag.seat.seat;
+    let mut frozen = SelectionClient::connect_to(&mut drag.seat.compositor, seat);
+    frozen.take_pointer(&mut drag.seat.compositor);
+    let onto = open_wayland_window(&mut drag.seat, &mut frozen);
+    let source = wayland_drag_starts(&mut drag, from, &[TEXT], DndAction::Copy, b"back");
+    let over_frozen = drag.point_in(onto, (0.5, 0.5));
+    drag.move_to(over_frozen);
+    frozen.roundtrip(&mut drag.seat.compositor);
+    let entered = frozen
+        .state
+        .drags
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            DragEvent::Enter { serial, offer } => Some((*serial, (*offer)?)),
+            _ => None,
+        });
+    let (serial, offer) = entered.expect("the drag enters");
+    frozen.accept(offer, serial, Some(TEXT));
+    frozen.set_actions(offer, DndAction::Copy, DndAction::Copy);
+    frozen.roundtrip(&mut drag.seat.compositor);
+    wayland_source_told(&mut drag, source, DndAction::Copy);
+    // Past what its socket holds.
+    let (output, x, y) = over_frozen;
+    for motion in 0..80_000 {
+        let compositor = &mut drag.seat.compositor;
+        let moved = compositor.pointer_move(seat, Some(output), x + f64::from(motion % 20), y);
+        moved.expect("the pointer moves");
+        compositor.dispatch(Some(Duration::ZERO)).expect("a round");
+    }
+
+    let accepted = [
+        SourceDragEvent::Target(Some(TEXT.to_owned())),
+        SourceDragEvent::Action(DndAction::Copy.bits()),
+    ];
+    let before = drag.source_events(source).len();
+    let over_x11 = drag.point_in(x11, (0.5, 0.5));
+    drag.move_to(over_x11);
+    drag.until("the X11 window accepts", |drag| {
+        let told = &drag.source_events(source)[before..];
+        (told.len() > accepted.len() && told.ends_with(&accepted)).then_some(())
+    });
+    drag.move_to(over_frozen);
+    drag.settle(QUIET);
+    assert!(drag.source_events(source).ends_with(&accepted), "back");
+    drag.release();
+    drag.settle(QUIET);
+    let told = drag.source_events(source);
+    let dropped = told.strip_suffix(&[SourceDragEvent::DropPerformed]);
+    assert!(
+        dropped.is_some_and(|told| told.ends_with(&accepted)),
+        "{told:?}"
+    );
+}
+
 /// The Wayland window reads an X11 drag's data while it is dragged, before any drop, as a
 /// target that looks at it first: the read gets the data whole, at once; the drop then goes
 /// through and completes.
