@@ -59,11 +59,12 @@ column tells how it fits with the others
 
 | Part | Its role | In ARCHITECTURE |
 |---|---|---|
-| [`yuna`](crates/yuna) | The compositor itself and the `yuna` program: the event loop, the Wayland protocols, the virtual outputs. | [The headless compositor](docs/ARCHITECTURE.md#the-headless-compositor) |
-| [`yuna`, `xwayland`](crates/yuna-core/src/xwayland/mod.rs) | X11 programs, with Yuna's own window manager. | [XWayland](docs/ARCHITECTURE.md#xwayland) |
-| [`yuna`, `mcp`](crates/yuna-mcp/src/lib.rs) | An agent's seat, driven over MCP. | [The MCP server](docs/ARCHITECTURE.md#the-mcp-server) |
-| [`yuna`, accessibility](crates/yuna-mcp/src/accessibility/mod.rs) | What the programs say of their windows' content, on [D-Bus](crates/yuna-mcp/src/dbus/mod.rs). | [Accessibility](docs/ARCHITECTURE.md#accessibility) |
-| [`yuna`, `ipc`](crates/yuna-socket/src/server.rs) | The socket `yuna msg` speaks to. | [The IPC socket](docs/ARCHITECTURE.md#the-ipc-socket) |
+| [`yuna-core`](crates/yuna-core) | The compositor itself: the event loop, the Wayland protocols, the drawing, the virtual outputs. | [The headless compositor](docs/ARCHITECTURE.md#the-headless-compositor) |
+| [`yuna-core`, `xwayland`](crates/yuna-core/src/xwayland/mod.rs) | X11 programs, with Yuna's own window manager. | [XWayland](docs/ARCHITECTURE.md#xwayland) |
+| [`yuna-mcp`](crates/yuna-mcp) | An agent's seat, driven over MCP. | [The MCP server](docs/ARCHITECTURE.md#the-mcp-server) |
+| [`yuna-mcp`, accessibility](crates/yuna-mcp/src/accessibility/mod.rs) | What the programs say of their windows' content, on [D-Bus](crates/yuna-mcp/src/dbus/mod.rs). | [Accessibility](docs/ARCHITECTURE.md#accessibility) |
+| [`yuna-socket`](crates/yuna-socket) | The socket `yuna msg` speaks to. | [The IPC socket](docs/ARCHITECTURE.md#the-ipc-socket) |
+| [`yuna`](crates/yuna) | The program: its command line, and `yuna msg`. | [The program](docs/ARCHITECTURE.md#the-program) |
 | [`yuna-types`](crates/yuna-types) | The words every other part shares: the ids of windows, outputs and seats, the geometry, and an output's scale. | [Crates and dependencies](docs/ARCHITECTURE.md#crates-and-dependencies) |
 | [`yuna-ipc`](crates/yuna-ipc) | What a caller may ask of Yuna, why Yuna refuses, and what it tells has happened: the commands and the events. | [Crates and dependencies](docs/ARCHITECTURE.md#crates-and-dependencies) |
 | [`yuna-layout`](crates/yuna-layout) | Where every window goes: dwindle, scrolling columns, floating windows, special workspaces. | [The layout model](docs/ARCHITECTURE.md#the-layout-model) |

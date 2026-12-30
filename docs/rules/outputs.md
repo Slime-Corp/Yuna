@@ -52,8 +52,8 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
 
 - **A real screen**, `yuna-kms`: Stage 2b. The contract gains what it needs then: the colours a mode carries, the planes, a
   descriptor to watch, a monitor plugged in. A mode the kernel refuses after it said yes is then a frame refused.
-- **Drawing and captures outside `State`**: M2.23. **The outputs' Wayland messages in modules of their own**: M2.15. Until then they
-  stay in `crates/yuna/src`, on Smithay's `Output`.
+- **The outputs' Wayland messages in modules of their own**: M2.15. Until then they stay in `crates/yuna-core/src`, on Smithay's
+  `Output`.
 
 This page was written with M2.22. An output's scale and the grid of its pixels are in
 [ADR-0187](../adr/0187-coordinate-spaces-a-windows-corner-snapped-once-the-scale-in-120ths.md); when a frame is drawn, in

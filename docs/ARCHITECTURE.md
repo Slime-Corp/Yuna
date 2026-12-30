@@ -17,7 +17,7 @@ of this page that is written again explains its own.
   [`yuna-surfaces`](#the-queue-of-commits) holds the queue of commits and the surfaces' store,
   built alone and wired at M2.16. None knows Wayland, Smithay, a renderer or a clock. They name
   their ids and geometry from `yuna-types`, the shared vocabulary that depends on nothing.
-- **The headless compositor**, the `yuna` crate's library, on Smithay. In front: the Wayland
+- **The headless compositor**, `yuna-core`, on Smithay, behind [one interface](rules/core.md). In front: the Wayland
   protocols, and for each seat [XWayland](#xwayland) with Yuna's own X11 window manager. Behind:
   the layout and the motion. Underneath: [outputs](#outputs), each on a screen that a backend opens,
   the virtual ones today, refreshed by one
@@ -28,6 +28,7 @@ of this page that is written again explains its own.
 - **[The MCP server](#the-mcp-server)** around the compositor, for agents: seats, programs,
   input, captures, events, the clipboard and each seat's [accessibility buses](#accessibility);
   in front of it, a small process with no compositor, *the front*, which starts one for each seat.
+  It is `yuna-mcp`; **[the IPC socket](#the-ipc-socket)**, for scripts, is `yuna-socket`.
   **[The program](#the-program)**, `yuna`, runs `yuna --headless` or `yuna mcp`.
 - **[The rivals' bench](#the-rivals-bench)**, `yuna-bench`, apart: it measures every compositor,
   Yuna included, from outside; beside it, **[the parity script](#the-parity-script)** compares
@@ -56,7 +57,7 @@ of this page that is written again explains its own.
 - [`Compositor`](../crates/yuna-core/src/compositor.rs) owns the event loop, the Wayland display,
   `State`, the seat's socket and its Xwayland, which it ends first when it drops. `State` holds
   the rest: the layout, the motion, the clock, the outputs, the seat, the record of windows, the
-  renderer, the selections and the rest auditor.
+  selections, the rest auditor, and the drawing and the captures, whose insides are their own.
 - The layout alone decides where each window goes and which window has the seat's focus. The
   shell's record, `Toplevel`, ties each `WindowId` to its surface.
 - The clock owns every deadline of the frame loop.
@@ -119,8 +120,11 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
-| `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-clock`, `yuna-colour`, `yuna-headless`, `yuna-input`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-motion`, `yuna-output`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-surfaces`, `yuna-types`, `yuna-wayland`, and the crates below |
-| `yuna-wlcs` | [WLCS](#wlcs)'s integration module, a shared library WLCS loads, on the `yuna` library's interface | `yuna`, `yuna-types` |
+| `yuna-core` | the headless compositor, behind `Compositor` ([rules](rules/core.md)); level 3 of the map | Smithay, every crate above, and the libraries below |
+| `yuna-socket` | [the IPC socket](#the-ipc-socket): its lines and shapes, its server, the seat's log of events | `yuna-core`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-process`, `yuna-types`, serde |
+| `yuna-mcp` | [the MCP server](#the-mcp-server) and its front, the seats' programs, their D-Bus | `yuna-core`, `yuna-socket`, `yuna-clock`, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-output`, `yuna-process`, `yuna-types`, serde, zbus, png |
+| `yuna` | [the program](#the-program), and the tests that drive the whole | `yuna-core`, `yuna-socket`, `yuna-mcp`, and what its options name: `yuna-clock`, `yuna-colour`, `yuna-input`, `yuna-motion`, `yuna-process`, `yuna-types` |
+| `yuna-wlcs` | [WLCS](#wlcs)'s integration module, a shared library WLCS loads, on the core's interface | `yuna-core`, `yuna-types` |
 | `yuna-wayland-generator` | the tool that writes `yuna-wayland`'s types of a protocol from its official description; outside the map, as `yuna-bench`: no program holds it | uwui-xml |
 | `yuna-bench` | the rivals' bench, the parity script and WLCS's runner | nothing of Yuna's |
 
@@ -128,14 +132,14 @@ One Cargo workspace; its crates live in `crates/`.
   `[workspace.dependencies]` and in each crate's manifest. `deny.toml` holds the policy on
   licences and advisories; [CONTRIBUTING](../CONTRIBUTING.md#dependencies) says how a new
   dependency is accepted.
-- `yuna` uses Yuna's fork of Smithay at a pinned revision
+- `yuna-core` uses Yuna's fork of Smithay at a pinned revision
   ([ADR-0112](adr/0112-smithay-pinned-patched-in-a-public-fork-left-at-stage-2.md), its
   [patches](smithay-patches.md)), with only its `wayland_frontend` and `desktop`
   features. Beside it, named directly though Smithay depends on them too: wayland-server,
   the server side of wayland-protocols and wayland-protocols-wlr, xkbcommon, drm-fourcc, and rustix
-  for the system calls; rustc-hash for its maps of ids; x11rb for the X11 window manager; zbus's
-  wire format for D-Bus; `serde` and `serde_json` for MCP; `png` for captures; `tracing` for the
-  logs. Its tests and measuring examples add proptest,
+  for the system calls; rustc-hash for its maps of ids; x11rb for the X11 window manager; `tracing` for the
+  logs. `yuna-mcp` takes zbus's wire format for D-Bus and `png` for captures; it and `yuna-socket`, `serde` and `serde_json`.
+  The program's tests and measuring examples add proptest,
   the Wayland client crates, and `yuna-bench`'s readers of `/proc` and the DRM statistics.
 - At run time Yuna needs libxkbcommon, linked; Vulkan's loader, `libvulkan.so.1`, and Mesa's
   lavapipe, or with `--gpu` the GPU's Vulkan driver, loaded; Xwayland, which draws with EGL on a GPU, found on `PATH`; and `dbus-daemon` for the seats' accessibility
@@ -150,13 +154,13 @@ One Cargo workspace; its crates live in `crates/`.
   ([ADR-0151](adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md)): the map
   file, [`crates/map.toml`](../crates/map.toml), holds each crate's level, the outside libraries
   and who may use them, the modules allowed `unsafe` code with their counts, every `static` by
-  name, and the files of `yuna` that name Smithay; `scripts/check.sh`'s `map` step compares it with
+  name, and the files of `yuna-core` that name Smithay; `scripts/check.sh`'s `map` step compares it with
   `cargo metadata` and with rustc's `unsafe_code` lint. The workspace denies `unsafe` code; a
   module allowed it expects the lint, and the pure crates forbid it. Clippy refuses
   `thread_local!`, but in `yuna`'s program, whose root expects the lint for `fatal.rs`'s mark
   ([debt](debt.md)); there the map's list of statics refuses a second one. Clippy refuses
   `std::thread`'s spawns outside `tasks::spawn`; the tests, the examples and `yuna-bench` allow
-  them at their roots, and WLCS's module's one thread expects the lint. `yuna` is the
+  them at their roots, and WLCS's module's one thread expects the lint. `yuna-core` is the
   transitional crate until M2.19: the check keeps its lists exact, and review keeps them
   shrinking. The map also lists crates not made yet, each made with its milestone
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md)).
@@ -278,7 +282,8 @@ wires the crate behind a switch.
 
 ### Modules
 
-`crates/yuna/src`, one job per module. Each module's documentation gives its contracts.
+`crates/yuna-core/src`, one job per module; those of the drawing and the captures are in `drawing/`, which alone reaches
+what it holds. Each module's documentation gives its contracts.
 
 | Module | Its job |
 |---|---|
@@ -323,10 +328,6 @@ wires the crate behind a switch.
 | [`canary.rs`](../crates/yuna-core/src/canary.rs) | the parity script's canaries, costs injected only with the `parity-canary` feature, which no shipped build has |
 | [`tasks.rs`](../crates/yuna-core/src/tasks.rs) | the table of tasks and the one spawner of Yuna's threads, with their bounded joins |
 | [`xwayland/`](../crates/yuna-core/src/xwayland/mod.rs) | each seat's X display, its Xwayland and its X11 window manager |
-| [`yuna-mcp/src/dbus/`](../crates/yuna-mcp/src/dbus/mod.rs) | Yuna's own D-Bus client, for the seats' accessibility and session buses |
-| [`yuna-mcp`](../crates/yuna-mcp/src/lib.rs) | the MCP server of a seat's Yuna, and `yuna mcp`'s front (`front/`) |
-| [`yuna-socket`](../crates/yuna-socket/src/lib.rs) | the IPC socket: its JSON shapes, which MCP shares, the JSON lines' framing, which MCP shares too, and its server |
-| [`main.rs`](../crates/yuna/src/main.rs), `fatal.rs`, `msg.rs` | the program alone: its command line, its signals, its fatal path, and `yuna msg`, the IPC socket's client; its logs start through the library's `start_logging`, which WLCS's module shares |
 
 ### A round of the event loop
 

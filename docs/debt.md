@@ -1127,9 +1127,9 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 59 fields, 49 of them public, implements 24 of Smithay's handler traits on
-  2026-11-19 (`grep -E '^impl .*Handler for State' -r crates/yuna/src | wc -l` counts them): any
-  handler can change any state. Smithay's shape; Stage 2's core gives each protocol module its
+- One `State` of 49 fields implements 13 of Smithay's handler traits on
+  2026-12-30 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
+  handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).
 - The boundary's modules, colour management and the X11 shell, keep their records of surfaces
   and return their notices
@@ -1154,9 +1154,9 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   for a `wl_registry.bind` of a long and malformed interface name, sent to that client alone as it
   is ended, and none else, since a client's requests are read 4 KiB at most and an event forwards
   one request's string at most.
-- `yuna` is the transitional crate
+- `yuna-core` is the transitional crate
   ([ADR-0151](adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md)): levels
-  2 to 4 at once, it holds `unsafe` code, globals and files that name Smithay, each listed in
+  2 and 3 at once, it holds `unsafe` code, globals and files that name Smithay, each listed in
   [`crates/map.toml`](../crates/map.toml). The check keeps the lists exact; review keeps them
   shrinking, an entry added only by a page of rules that names it. Each milestone that empties a module
   removes its entries. Paid at Stage 2a, M2.19's done-when (Smithay removed).

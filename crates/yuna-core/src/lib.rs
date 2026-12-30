@@ -1,5 +1,6 @@
-//! Yuna, a Wayland compositor for Linux: its headless mode, as a library that the `yuna`
-//! program runs and that tests drive in their own process
+//! Yuna's compositor, whole, behind one interface: [`Compositor`]. The program, the command socket
+//! (`yuna-socket`), the agents' server (`yuna-mcp`), WLCS and the tests call its methods alone, and it
+//! knows none of them ([the core's rules](../../../docs/rules/core.md)). It runs headless today
 //! ([ADR-0002](../../../docs/adr/0002-the-headless-mode-first.md),
 //! [ADR-0123](../../../docs/adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)).
 //!
@@ -12,16 +13,20 @@
 //! ([ADR-0118](../../../docs/adr/0118-frames-presentation-times-and-the-clock.md)).
 //!
 //! **Threads.** Everything the compositor holds runs on one thread, the *state thread*: the thread
-//! that made it, which runs its event loop, in `yuna mcp` the server, and in `yuna --headless` the
-//! IPC socket's server (`yuna-socket`). It never waits on a client, a program's pipe or an X server: each
-//! source only notes what came, and the loop reads it when it is ready. Beside it run one X11
+//! that made it, which runs its event loop, and with it the server around it: MCP's in `yuna mcp`, the
+//! command socket's in `yuna --headless`. It never waits on a client, a program's pipe or an X server:
+//! each source only notes what came, and the loop reads it when it is ready. Beside it run one X11
 //! window manager for each running Xwayland, on a thread of its own (`yuna-x11-<seat>`,
 //! `xwayland/manager/`), which waits on X11 so that the loop never does; and, in `yuna mcp`, the
 //! threads that encode captures (`yuna-capture`, `yuna-mcp/src/captures.rs`). `yuna mcp`'s front
 //! (`yuna-mcp/src/front/`) holds no compositor: it runs on its process's first thread, and sweeps old
 //! folders on another (`yuna-sweep`). A panic of the state thread is fatal; one of another thread
-//! ends that thread's work alone (`yuna/src/fatal.rs`). Every thread starts through one spawner, and the
-//! table of tasks in `tasks.rs` gives each its owner, its inbox, its stop and its failure.
+//! ends that thread's work alone (`yuna/src/fatal.rs`). Every thread starts through one spawner, and
+//! the table of tasks in `tasks.rs` gives each its owner, its inbox, its stop and its failure.
+//!
+//! **Failures and limits.** What a caller asks and cannot have is an [`Error`], which changes nothing.
+//! A client's fault ends that client alone. What clients, programs and callers may hold is bounded by
+//! the `MAX_*` constants below, each saying what happens past it.
 //!
 //! Each module has one job; `docs/ARCHITECTURE.md` lists them (*Modules*) and gives the flows
 //! across them.
