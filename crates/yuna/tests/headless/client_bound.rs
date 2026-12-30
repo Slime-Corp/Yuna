@@ -188,6 +188,44 @@ fn a_seats_socket_closes_its_257th_connection_and_serves_the_others() {
     );
 }
 
+/// A burst of connections through the seat's socket file is taken over several rounds, each of
+/// which serves the clients that spoke: a client connected before the burst is answered in the
+/// first, whatever is left of it.
+#[test]
+fn a_burst_of_connections_delays_no_other_client_past_a_round() {
+    if !in_its_own_process(
+        "client_bound::a_burst_of_connections_delays_no_other_client_past_a_round",
+        &[],
+    ) {
+        return;
+    }
+    const BURST: usize = 100;
+    let (mut compositor, _) = compositor_with_a_seat();
+    let folder = Folder::new("client-bound-burst");
+    let path = folder.0.join("seat");
+    compositor
+        .listen_for_seat(path.clone())
+        .expect("the seat listens");
+    let mut before = connect_through(&mut compositor, &path);
+    // Kept until the end: one that left would free its place.
+    let _burst: Vec<UnixStream> = (0..BURST)
+        .map(|_| UnixStream::connect(&path).expect("the socket's queue has room"))
+        .collect();
+    assert!(
+        raw_sync(&mut compositor, &mut before, 2),
+        "the client is answered during the burst"
+    );
+    let taken = compositor.client_pids().len() - 1;
+    assert!(
+        (1..BURST / 2).contains(&taken),
+        "{taken} connections of {BURST} taken as the client was answered"
+    );
+    for _ in 0..BURST {
+        round(&mut compositor);
+    }
+    assert_eq!(compositor.client_pids().len(), 1 + BURST);
+}
+
 /// A seat's own Xwayland is never refused, and never counted: on a seat that holds the bound
 /// of clients, Xwayland starts for an X11 client and serves it; the seat refuses its next Wayland
 /// client still; and once one of them has left, one more connects, the seat then serving its

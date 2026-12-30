@@ -1,7 +1,7 @@
 //! What Yuna's clock waits for (`yuna_clock`).
 //!
 //! Every timer of the frame loop is a deadline the clock holds. In real mode, time is
-//! `CLOCK_MONOTONIC` and the compositor arms one calloop timer at the earliest deadline. In manual
+//! `CLOCK_MONOTONIC` and the earliest deadline ends the event loop's wait. In manual
 //! mode, for tests and for `yuna mcp --manual-clock`, time starts at the real monotonic time and
 //! moves only when [`Compositor::advance`](crate::Compositor::advance) moves it, a test's call or
 //! MCP's `clock` tool, which never moves it past real time; every deadline it passes runs, at its

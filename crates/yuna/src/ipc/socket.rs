@@ -96,14 +96,12 @@ use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use calloop::generic::Generic;
-use calloop::timer::{TimeoutAction, Timer};
-use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use serde_json::Value;
 use yuna_ipc::{Caller, Command, Done, Refusal};
+use yuna_loop::{After, LoopHandle, Ready, Rearm, SourceKey};
 use yuna_types::{OutputId, SeatId, WindowId};
 
 use super::lines::{LineReader, LineTooLong, OutputQueue};
@@ -113,7 +111,7 @@ use super::shapes::{
 };
 use crate::Error;
 use crate::compositor::{Compositor, SOCKET_PAUSE};
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::state::State;
 
 /// How many connections the socket serves at once: 64, as many as MCP's calls that may wait. A
@@ -151,7 +149,7 @@ impl Noted {
 
 /// What a source notes when its descriptor is ready.
 #[derive(Debug, Clone, Copy)]
-enum Ready {
+enum Came {
     /// The socket has a connection to accept.
     Listener,
     /// The connection of this key can be read or written.
@@ -168,9 +166,9 @@ struct Connection {
     /// namespace.
     pid: Option<i32>,
     /// The source that wakes the loop for its peer, and what it wakes it for.
-    read_source: Option<(RegistrationToken, PeerWatch)>,
+    read_source: Option<(SourceKey, PeerWatch)>,
     /// The source that wakes the loop when it can take more: there while a reply waits.
-    write_source: Option<RegistrationToken>,
+    write_source: Option<SourceKey>,
     reader: LineReader,
     /// Its lines read and not yet answered, while a reply waits.
     lines: VecDeque<Vec<u8>>,
@@ -285,14 +283,14 @@ enum Served {
 /// The IPC socket of one seat, and its connections.
 ///
 /// Each source is in the loop only while it is needed, inserted and removed rather than
-/// disabled: calloop unregisters a disabled source a second time when it is removed, and warns.
+/// disabled.
 pub(crate) struct Socket {
     seat: SeatId,
     path: PathBuf,
-    handle: LoopHandle<'static, State>,
+    handle: LoopHandle<State>,
     listener: OwnedFd,
     /// The socket's source: none while it pauses after a failed `accept`.
-    listener_source: Option<RegistrationToken>,
+    listener_source: Option<SourceKey>,
     connections: Vec<Connection>,
     next_key: u64,
     noted: Rc<RefCell<Noted>>,
@@ -353,9 +351,9 @@ impl Socket {
             &handle,
             seat,
             &listener,
-            Interest::READ,
+            Ready::ToRead,
             &noted,
-            Ready::Listener,
+            Came::Listener,
         )
         .inspect_err(|_| {
             let _ = fs::remove_file(&path);
@@ -565,13 +563,12 @@ impl Socket {
     /// than never.
     fn pause(&mut self) {
         let noted = self.noted.clone();
-        let armed = insert_source(
-            &self.handle,
+        let armed = self.handle.timer(
             Wake::of_seat(Source::SocketPause, self.seat),
-            Timer::from_duration(SOCKET_PAUSE),
-            move |_, _, _| {
+            SOCKET_PAUSE,
+            move |_| {
                 noted.borrow_mut().resumed = true;
-                TimeoutAction::Drop
+                Rearm::Never
             },
         );
         if armed.is_ok()
@@ -590,9 +587,9 @@ impl Socket {
             &self.handle,
             self.seat,
             &self.listener,
-            Interest::READ,
+            Ready::ToRead,
             &self.noted,
-            Ready::Listener,
+            Came::Listener,
         );
         match watched {
             Ok(source) => self.listener_source = Some(source),
@@ -957,7 +954,7 @@ impl Connection {
     /// ended its input while it still reads. Nothing is read of it.
     fn look_for_hangup(
         &mut self,
-        handle: &LoopHandle<'static, State>,
+        handle: &LoopHandle<State>,
         seat: SeatId,
         noted: &Rc<RefCell<Noted>>,
     ) -> Served {
@@ -977,11 +974,7 @@ impl Connection {
 
     /// Reads what it sent, once, into its lines. At its end, or a failure, its read source goes:
     /// a socket at its end is always readable. Fails on a line past [`MAX_LINE`](super::MAX_LINE).
-    fn read(
-        &mut self,
-        buffer: &mut [u8],
-        handle: &LoopHandle<'static, State>,
-    ) -> Result<(), LineTooLong> {
+    fn read(&mut self, buffer: &mut [u8], handle: &LoopHandle<State>) -> Result<(), LineTooLong> {
         match rustix::io::read(&self.stream, &mut *buffer) {
             Ok(0) => {
                 if self.reader.has_partial_line() {
@@ -1013,7 +1006,7 @@ impl Connection {
     }
 
     /// Stops reading it for good.
-    fn end_input(&mut self, handle: &LoopHandle<'static, State>) {
+    fn end_input(&mut self, handle: &LoopHandle<State>) {
         self.input_ended = true;
         if let Some((source, _)) = self.read_source.take() {
             handle.remove(source);
@@ -1041,11 +1034,11 @@ impl Connection {
     /// the loop refuses a source, and the connection is then closed.
     fn watch(
         &mut self,
-        handle: &LoopHandle<'static, State>,
+        handle: &LoopHandle<State>,
         seat: SeatId,
         noted: &Rc<RefCell<Noted>>,
     ) -> Result<(), Error> {
-        let ready = Ready::Connection(self.key);
+        let ready = Came::Connection(self.key);
         let reads = if self.may_read() {
             Some(PeerWatch::Input)
         } else if self.calling || self.subscribes() {
@@ -1070,8 +1063,8 @@ impl Connection {
                 }
                 if let Some(wanted) = wanted {
                     let interest = match wanted {
-                        PeerWatch::Input => Interest::READ,
-                        PeerWatch::Leaving => Interest::EMPTY,
+                        PeerWatch::Input => Ready::ToRead,
+                        PeerWatch::Leaving => Ready::HungUp,
                     };
                     let source = watch(handle, seat, &self.stream, interest, noted, ready)?;
                     self.read_source = Some((source, wanted));
@@ -1084,7 +1077,7 @@ impl Connection {
             .is_some_and(|subscription| subscription.due_next_round);
         match (!self.queue.is_empty() || due, self.write_source.take()) {
             (true, None) => {
-                let source = watch(handle, seat, &self.stream, Interest::WRITE, noted, ready)?;
+                let source = watch(handle, seat, &self.stream, Ready::ToWrite, noted, ready)?;
                 self.write_source = Some(source);
             }
             (true, Some(kept)) => self.write_source = Some(kept),
@@ -1095,7 +1088,7 @@ impl Connection {
     }
 
     /// Takes its sources out of the loop; dropped, it closes.
-    fn remove_sources(self, handle: &LoopHandle<'static, State>) {
+    fn remove_sources(self, handle: &LoopHandle<State>) {
         let read_source = self.read_source.map(|(source, _)| source);
         for source in [read_source, self.write_source].into_iter().flatten() {
             handle.remove(source);
@@ -1141,34 +1134,35 @@ fn hangup_seen(polled: rustix::io::Result<PollFlags>) -> Looked {
     }
 }
 
-/// Watches `fd`, the socket's or a connection's, for `interest`, on a source of `seat`'s that
-/// notes `ready` in `noted`.
+/// Watches `fd`, the socket's or a connection's, until it is ready as `until` says, on a source of
+/// `seat`'s that notes what `came` in `noted`.
 fn watch(
-    handle: &LoopHandle<'static, State>,
+    handle: &LoopHandle<State>,
     seat: SeatId,
     fd: &OwnedFd,
-    interest: Interest,
+    until: Ready,
     noted: &Rc<RefCell<Noted>>,
-    ready: Ready,
-) -> Result<RegistrationToken, Error> {
+    came: Came,
+) -> Result<SourceKey, Error> {
     let watched = fd
         .try_clone()
         .map_err(|error| Error::IpcSocket(format!("a descriptor: {error}")))?;
     let noted = noted.clone();
-    insert_source(
-        handle,
-        Wake::of_seat(Source::IpcSocket, seat),
-        Generic::new(watched, interest, Mode::Level),
-        move |_, _, _| {
-            let mut noted = noted.borrow_mut();
-            match ready {
-                Ready::Listener => noted.listener = true,
-                Ready::Connection(key) => noted.ready.push(key),
-            }
-            Ok(PostAction::Continue)
-        },
-    )
-    .map_err(|error| Error::EventLoop(error.error.to_string()))
+    handle
+        .watch(
+            Wake::of_seat(Source::IpcSocket, seat),
+            watched,
+            until,
+            move |_, _| {
+                let mut noted = noted.borrow_mut();
+                match came {
+                    Came::Listener => noted.listener = true,
+                    Came::Connection(key) => noted.ready.push(key),
+                }
+                After::Continue
+            },
+        )
+        .map_err(|error| Error::EventLoop(error.to_string()))
 }
 
 /// What a request of a connection gets.

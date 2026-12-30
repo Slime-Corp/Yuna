@@ -60,7 +60,8 @@ cost; the stop at twice that cost, where the owner decides. What a compositor ch
   failures are simulated, and real applications run.
 - **A week of agents' real use, on a trial build, comes before the switch (owner)**, in the place of screen readers. Then the
   library leaves the same day, and the way back is a revert. For what needs a screen, it is the owner's evening. Refused: both
-  kept behind a switch during the week.
+  kept behind a switch during the week. The event loop alone entered `main` on its first day of trial, as the owner chose on 2026-12-30:
+  agents run the trial build whether `main` holds it or not, and two milestones waited.
 - **The figures** are Yuna's [budgets](../budgets.md) and the parity script's, on the high tier, on the laptop and on the
   processor alone.
 - **A replaced library stays as a reference** in `references/`, beside the judge. The clients of the tests and the bench are

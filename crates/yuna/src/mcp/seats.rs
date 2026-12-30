@@ -16,13 +16,13 @@
 //! the seat every other tool names; `outputs.rs` reads the mode of a new seat's output;
 //! `waits.rs` fails the calls waiting on a seat that closes.
 
+use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::time::Duration;
 
-use calloop::RegistrationToken;
-use calloop::timer::{TimeoutAction, Timer};
 use rustix::process::{Pid, Signal};
 use serde_json::{Map, Value, json};
+use yuna_loop::{Rearm, SourceKey};
 use yuna_process::{Process, has_exited};
 use yuna_types::SeatId;
 
@@ -32,7 +32,7 @@ use super::programs::{END_GRACE, KILL_WAIT, LOOK_AGAIN};
 use super::tools::{self, SeatCall, ToolResult};
 use crate::ipc::Socket;
 use crate::output::OutputMode;
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 
 /// How far the server's one seat is. Its compositor serves it from its start; its agent makes it
 /// and closes it, once each.
@@ -63,10 +63,10 @@ pub(super) struct SeatClosing {
     /// Whether SIGKILL was sent: the last stage.
     killed: bool,
     /// The timer of its stage, once armed.
-    pub(super) timer: Option<RegistrationToken>,
+    pub(super) timer: Option<SourceKey>,
     /// The timer that looks again for what is left under no program, or for the memory to send
     /// SIGTERM, once armed.
-    look: Option<RegistrationToken>,
+    look: Option<SourceKey>,
 }
 
 /// The reply a seat's closing owes.
@@ -311,18 +311,16 @@ impl Server {
         key: u64,
         seat: SeatId,
         after: Duration,
-    ) -> Result<RegistrationToken, calloop::Error> {
+    ) -> Result<SourceKey, io::Error> {
         let events = self.events.clone();
-        insert_source(
-            &self.compositor.loop_handle(),
+        self.compositor.loop_handle().timer(
             Wake::of_seat(Source::SeatClosing, seat),
-            Timer::from_duration(after),
-            move |_, _, _| {
+            after,
+            move |_| {
                 events.borrow_mut().closings_due.push(key);
-                TimeoutAction::Drop
+                Rearm::Never
             },
         )
-        .map_err(|e| e.error)
     }
 
     /// A closing's stage is up: after SIGTERM, the seat's init is killed, every process of the
@@ -407,11 +405,10 @@ impl Server {
         if closing.look.is_some() || (told && !to_terminate) {
             return;
         }
-        let armed = insert_source(
-            &self.compositor.loop_handle(),
+        let armed = self.compositor.loop_handle().timer(
             Wake::of_seat(Source::SeatClosing, closing.seat),
-            Timer::from_duration(LOOK_AGAIN),
-            |_, _, _| TimeoutAction::ToDuration(LOOK_AGAIN),
+            LOOK_AGAIN,
+            |_| Rearm::After(LOOK_AGAIN),
         );
         match armed {
             Ok(look) => self.closings[index].look = Some(look),

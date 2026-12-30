@@ -19,10 +19,9 @@
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::{Duration, Instant};
 
-use calloop::RegistrationToken;
-use calloop::timer::{TimeoutAction, Timer};
 use serde_json::{Map, Value};
 use yuna_clock::ClockMode;
+use yuna_loop::{Rearm, SourceKey};
 use yuna_types::SeatId;
 
 use super::Server;
@@ -32,7 +31,7 @@ use super::tools::{self, CaptureCall, CopiedCapture, MAX_WAIT, ToolResult};
 use super::watching::{Stillness, stillness};
 use crate::capture::WatchedFrame;
 use crate::changes::Watch;
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::tasks::{self, Task};
 use crate::{CaptureMapping, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame};
 
@@ -121,7 +120,7 @@ pub(super) struct Settling {
     since: Duration,
     /// What is drawn again there; none while the layout waits to be arranged.
     watch: Option<Watch>,
-    timer: RegistrationToken,
+    timer: SourceKey,
 }
 
 /// Where a capture is: waiting for stillness, if asked, its frame waited for, its image encoded, then held until its frame's
@@ -133,7 +132,7 @@ pub(super) enum CaptureStage {
     /// Waiting for its frame, at most [`MAX_WAIT`]: the timer that fails it.
     Copying {
         ticket: CaptureTicket,
-        timer: RegistrationToken,
+        timer: SourceKey,
     },
     /// Copied: its image is made on an encoder's thread, while what it shows is watched.
     Encoding {
@@ -477,13 +476,11 @@ impl Server {
             if copied.presented_at > now {
                 if real && !*woken {
                     let wait = copied.presented_at.saturating_sub(now);
-                    *woken = insert_source(
-                        &self.compositor.loop_handle(),
-                        Wake::of(Source::CaptureBoundary),
-                        Timer::from_duration(wait),
-                        |_, _, _| TimeoutAction::Drop,
-                    )
-                    .is_ok();
+                    *woken = self
+                        .compositor
+                        .loop_handle()
+                        .timer(Wake::of(Source::CaptureBoundary), wait, |_| Rearm::Never)
+                        .is_ok();
                 }
                 index += 1;
                 continue;

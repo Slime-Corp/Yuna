@@ -104,23 +104,22 @@ mod watching;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use calloop::channel::{self, SyncSender};
-use calloop::generic::Generic;
-use calloop::{Interest, Mode, PostAction};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Map, Value, json};
+use yuna_loop::{After, Ready, Received, Sender};
 use yuna_types::SeatId;
 
 use crate::compositor::Compositor;
 use crate::ipc::lines::OutputQueue;
 use crate::ipc::{CallAsked, Socket};
 use crate::output::OutputMode;
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::tasks::{Task, TaskThread};
 use crate::{Error, ServedSeat};
 use accessibility::Accessibility;
@@ -273,7 +272,7 @@ pub struct Server {
     clipboard_reads: Vec<ClipboardRead>,
     /// Where the encoders send the captures' images, by key: bounded by [`MAX_ENCODERS`], since
     /// each encoder sends one and no more run.
-    encoder_results: SyncSender<EncodedCapture>,
+    encoder_results: Sender<EncodedCapture>,
     /// Each seat's last captures, newest last, which `pointer` takes.
     recent_captures: HashMap<SeatId, VecDeque<RecentCapture>>,
     /// The next capture's id: ids increase and are never reused.
@@ -356,9 +355,8 @@ pub fn runtime_folder() -> Result<PathBuf, Error> {
 
 /// Whether epoll refused a descriptor because it cannot be watched: a regular file, or a device
 /// such as `/dev/null`.
-fn is_not_pollable(error: &calloop::Error) -> bool {
-    matches!(error, calloop::Error::IoError(io)
-        if io.raw_os_error() == Some(rustix::io::Errno::PERM.raw_os_error()))
+fn is_not_pollable(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(rustix::io::Errno::PERM.raw_os_error())
 }
 
 impl Server {
@@ -411,34 +409,32 @@ impl Server {
                     .try_clone()
                     .map_err(|e| failed("descriptors", &e))?;
                 let noted = events.clone();
-                insert_source(
-                    &handle,
-                    Wake::of(Source::ChildEnded),
-                    Generic::new(watched, Interest::READ, Mode::Level),
-                    move |_, _, _| {
-                        noted.borrow_mut().children_ended = true;
-                        Ok(PostAction::Continue)
-                    },
-                )
-                .map_err(|e| failed("SIGCHLD", &e.error))?;
+                handle
+                    .watch(
+                        Wake::of(Source::ChildEnded),
+                        watched,
+                        Ready::ToRead,
+                        move |_, _| {
+                            noted.borrow_mut().children_ended = true;
+                            After::Continue
+                        },
+                    )
+                    .map_err(|e| failed("SIGCHLD", &e))?;
                 let programs = Programs::new(&runtime_folder()?)
                     .map_err(|e| failed("programs' folder", &e))?;
                 Some((programs, children))
             }
         };
-        let (encoder_results, encoded) = channel::sync_channel(MAX_ENCODERS);
+        let (encoder_results, encoded) =
+            yuna_loop::channel(MAX_ENCODERS).map_err(|e| failed("event loop", &e))?;
         let noted = events.clone();
-        insert_source(
-            &handle,
-            Wake::of(Source::Encoders),
-            encoded,
-            move |event, _, _| {
-                if let channel::Event::Msg(message) = event {
+        handle
+            .on_message(Wake::of(Source::Encoders), encoded, move |event, _| {
+                if let Received::Message(message) = event {
                     noted.borrow_mut().encoded.push(message);
                 }
-            },
-        )
-        .map_err(|e| failed("event loop", &e.error))?;
+            })
+            .map_err(|e| failed("event loop", &e))?;
         // A compositor handed over with an output has its seat made already.
         let seat_stage = if compositor.outputs().is_empty() {
             SeatStage::NotMade
@@ -677,16 +673,18 @@ impl Server {
     /// write to) can be read, or the connection breaks; then ends the programs and returns why.
     pub fn run(mut self, stop: OwnedFd) -> Result<Stop, Error> {
         let events = self.events.clone();
-        insert_source(
-            &self.compositor.loop_handle(),
-            Wake::of(Source::StopSignal),
-            Generic::new(stop, Interest::READ, Mode::Level),
-            move |_, _, _| {
-                events.borrow_mut().stop = true;
-                Ok(PostAction::Remove)
-            },
-        )
-        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+        self.compositor
+            .loop_handle()
+            .watch(
+                Wake::of(Source::StopSignal),
+                stop,
+                Ready::ToRead,
+                move |_, _| {
+                    events.borrow_mut().stop = true;
+                    After::Remove
+                },
+            )
+            .map_err(|e| Error::EventLoop(e.to_string()))?;
         let result = loop {
             if self.stopping.is_some() {
                 break Ok(());

@@ -24,7 +24,6 @@ rustix = { workspace = true, features = ["event", "fs", "mm", "net", "pipe", "pr
 rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-calloop.workspace = true
 drm-fourcc.workspace = true
 wayland-server.workspace = true
 wayland-protocols = { workspace = true, features = ["server", "staging", "unstable"] }
@@ -39,6 +38,7 @@ yuna-colour = { path = "../yuna-colour" }
 yuna-headless = { path = "../yuna-headless" }
 yuna-ipc = { path = "../yuna-ipc" }
 yuna-layout = { path = "../yuna-layout" }
+yuna-loop = { path = "../yuna-loop" }
 yuna-motion = { path = "../yuna-motion" }
 # What an output promises, and the contract its screens meet.
 yuna-output = { path = "../yuna-output" }

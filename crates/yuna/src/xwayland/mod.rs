@@ -66,20 +66,16 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use calloop::channel::{self, Channel};
-use calloop::generic::Generic;
-use calloop::ping::{self, Ping};
-use calloop::timer::{TimeoutAction, Timer};
-use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::io::Errno;
 use rustix::process::{Pid, WaitStatus};
 use yuna_clock::ClockMode;
+use yuna_loop::{After, LoopHandle, Ready, Rearm, Received, Sender, SourceKey, Waker, waker};
 use yuna_process::{End, find_program, kill, kill_and_reap, reap};
 use yuna_types::SeatId;
 
 use crate::clock::Deadline;
 use crate::render::Device;
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::state::State;
 use crate::tasks::{Task, TaskThread};
 pub use answers::{X11_PING_TIMEOUT, X11_SYNC_TIMEOUT};
@@ -298,7 +294,7 @@ pub(crate) struct Xwayland {
 struct SeatDisplay {
     display: Display,
     /// The sources that watch its sockets.
-    watchers: Vec<RegistrationToken>,
+    watchers: Vec<SourceKey>,
     phase: Phase,
     /// The starts that failed in a row, and when the last one did.
     failures: u32,
@@ -310,7 +306,7 @@ enum Phase {
     /// Its sockets are watched for a first connection.
     Watching,
     /// Its sockets wait, after failed starts, until this timer fires.
-    Paused(RegistrationToken),
+    Paused(SourceKey),
     /// This Xwayland serves it.
     Serving(u64),
 }
@@ -337,14 +333,14 @@ struct XServer {
     /// Whether its manager said why it stopped: an end without it is a panic.
     manager_stopped: bool,
     /// Its `-displayfd` and manager's sources.
-    sources: Vec<RegistrationToken>,
+    sources: Vec<SourceKey>,
     /// Its manager's channel, among `sources`: paused while a backlog waits.
-    manager_events: Option<RegistrationToken>,
+    manager_events: Option<SourceKey>,
     /// The timer that ends it if it does not start, or exit, in time.
-    overdue: Option<RegistrationToken>,
+    overdue: Option<SourceKey>,
     /// The timer that checks, while its manager owes commands from an earlier round, that it
     /// takes them within [`MANAGER_STALL`].
-    watchdog: Option<RegistrationToken>,
+    watchdog: Option<SourceKey>,
     /// When the oldest command its manager owed was sent, once its watchdog found it stalled:
     /// it is ended if it still owes that one [`STALL_RECHECK`] later.
     stall_suspected: Option<Instant>,
@@ -353,13 +349,13 @@ struct XServer {
 impl XServer {
     /// Ends it: SIGKILL, its sources but its pidfd's removed, its manager let go. Its pidfd's
     /// source reaps it, and its exit is handled then.
-    fn end(&mut self, handle: &LoopHandle<'static, State>) {
+    fn end(&mut self, handle: &LoopHandle<State>) {
         kill(&self.pidfd);
         self.release(handle);
     }
 
     /// Removes its sources but its pidfd's, and lets its manager's thread go.
-    fn release(&mut self, handle: &LoopHandle<'static, State>) {
+    fn release(&mut self, handle: &LoopHandle<State>) {
         self.manager_events = None;
         let timers = self.overdue.take().into_iter().chain(self.watchdog.take());
         for token in self.sources.drain(..).chain(timers) {
@@ -370,30 +366,29 @@ impl XServer {
     }
 
     /// Arms its watchdog at `due`, replacing the one armed.
-    fn arm_watchdog(&mut self, id: u64, due: Instant, handle: &LoopHandle<'static, State>) {
+    fn arm_watchdog(&mut self, id: u64, due: Instant, handle: &LoopHandle<State>) {
         if let Some(token) = self.watchdog.take() {
             handle.remove(token);
         }
-        let armed = insert_source(
-            handle,
+        let armed = handle.timer(
             Wake::of_seat(Source::XwaylandTimeout, self.seat),
-            Timer::from_deadline(due),
-            move |_, _, state| {
+            due.saturating_duration_since(Instant::now()),
+            move |state| {
                 state.xwayland_notes.push(Note::Stalled { server: id });
-                TimeoutAction::Drop
+                Rearm::Never
             },
         );
         match armed {
             Ok(token) => self.watchdog = Some(token),
             Err(error) => {
-                tracing::warn!(error = %error.error, "a manager's watchdog cannot be armed");
+                tracing::warn!(%error, "a manager's watchdog cannot be armed");
             }
         }
     }
 
     /// Disarms its watchdog, and forgets a stall it suspected: its manager owes nothing it
     /// waited on.
-    fn disarm_watchdog(&mut self, handle: &LoopHandle<'static, State>) {
+    fn disarm_watchdog(&mut self, handle: &LoopHandle<State>) {
         self.stall_suspected = None;
         if let Some(token) = self.watchdog.take() {
             handle.remove(token);
@@ -401,22 +396,21 @@ impl XServer {
     }
 
     /// Arms the timer that ends it after `delay`, replacing the one armed.
-    fn arm_overdue(&mut self, id: u64, delay: Duration, handle: &LoopHandle<'static, State>) {
+    fn arm_overdue(&mut self, id: u64, delay: Duration, handle: &LoopHandle<State>) {
         if let Some(token) = self.overdue.take() {
             handle.remove(token);
         }
-        let armed = insert_source(
-            handle,
+        let armed = handle.timer(
             Wake::of_seat(Source::XwaylandTimeout, self.seat),
-            Timer::from_duration(delay),
-            move |_, _, state| {
+            delay,
+            move |state| {
                 state.xwayland_notes.push(Note::Overdue { server: id });
-                TimeoutAction::Drop
+                Rearm::Never
             },
         );
         match armed {
             Ok(token) => self.overdue = Some(token),
-            Err(error) => tracing::warn!(error = %error.error, "Xwayland's timer cannot be armed"),
+            Err(error) => tracing::warn!(%error, "Xwayland's timer cannot be armed"),
         }
     }
 }
@@ -451,12 +445,7 @@ impl Xwayland {
     /// display that cannot be made is logged, and the seat goes without: X11 programs never stop
     /// a seat
     /// ([ADR-0080](../../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).
-    pub(crate) fn add_seat(
-        &mut self,
-        seat: SeatId,
-        folder: &Path,
-        handle: &LoopHandle<'static, State>,
-    ) {
+    pub(crate) fn add_seat(&mut self, seat: SeatId, folder: &Path, handle: &LoopHandle<State>) {
         let (display, shortfall) = match Display::reserve(folder) {
             Ok(reserved) => reserved,
             Err(error) => {
@@ -502,7 +491,7 @@ impl Xwayland {
 
     /// Takes `seat`'s display away: ends its Xwayland, stops watching its sockets, and removes
     /// its files.
-    pub(crate) fn remove_seat(&mut self, seat: SeatId, handle: &LoopHandle<'static, State>) {
+    pub(crate) fn remove_seat(&mut self, seat: SeatId, handle: &LoopHandle<State>) {
         let Some(removed) = self.seats.remove(&seat) else {
             return;
         };
@@ -548,7 +537,7 @@ impl Xwayland {
     /// ([`Xwayland::has_backlog`]), so that the deadlines due between, the frames first, run on
     /// time. Meanwhile the managers' channels are not read: once one is full, its manager waits,
     /// and X11's own buffers hold what comes.
-    pub(crate) fn handle_notes(&mut self, state: &mut State, handle: &LoopHandle<'static, State>) {
+    pub(crate) fn handle_notes(&mut self, state: &mut State, handle: &LoopHandle<State>) {
         let slice_end = manager_slice_end(state);
         let notes = std::mem::take(&mut state.xwayland_notes);
         let mut backlog = handle_within_slice(notes, slice_end, |note| match note {
@@ -576,7 +565,7 @@ impl Xwayland {
     /// when the manager says it took them ([`Note::CommandsTaken`]), so that none stays armed at
     /// rest. None is armed while the managers' events wait in Yuna's backlog: a manager may be
     /// waiting to post then.
-    fn watch_managers(&mut self, handle: &LoopHandle<'static, State>) {
+    fn watch_managers(&mut self, handle: &LoopHandle<State>) {
         for (&id, xserver) in &mut self.servers {
             let owed_since = xserver
                 .manager
@@ -599,7 +588,7 @@ impl Xwayland {
     /// [`MANAGER_STALL`] while Yuna read its events, it is stalled; it is looked at once more
     /// [`STALL_RECHECK`] later, and if it still owes the same oldest command, its Xwayland ends
     /// as when it fails. If it took some since, its watchdog counts from the oldest it owes now.
-    fn stalled(&mut self, id: u64, handle: &LoopHandle<'static, State>) {
+    fn stalled(&mut self, id: u64, handle: &LoopHandle<State>) {
         let Some(xserver) = self.servers.get_mut(&id) else {
             return;
         };
@@ -632,7 +621,7 @@ impl Xwayland {
 
     /// Manager `id` took the commands its watchdog waited on: the watchdog is disarmed, and the
     /// round's check arms it again if the manager owes newer ones.
-    fn commands_taken(&mut self, id: u64, handle: &LoopHandle<'static, State>) {
+    fn commands_taken(&mut self, id: u64, handle: &LoopHandle<State>) {
         if let Some(xserver) = self.servers.get_mut(&id) {
             xserver.disarm_watchdog(handle);
         }
@@ -641,7 +630,7 @@ impl Xwayland {
     /// Manager `id` was owed more than its bound at the last round's end, which let it go with
     /// what it was owed ([`Xwayland::send_commands`]): it is stalled, and its Xwayland ends as
     /// when its manager fails.
-    fn over_bound(&mut self, id: u64, handle: &LoopHandle<'static, State>) {
+    fn over_bound(&mut self, id: u64, handle: &LoopHandle<State>) {
         if let Some(xserver) = self.servers.get_mut(&id) {
             xserver.end(handle);
         }
@@ -665,7 +654,7 @@ impl Xwayland {
     }
 
     /// Reads the managers' channels, or stops reading them while a backlog waits.
-    fn read_managers(&mut self, read: bool, handle: &LoopHandle<'static, State>) {
+    fn read_managers(&mut self, read: bool, handle: &LoopHandle<State>) {
         if self.reading_managers == read {
             return;
         }
@@ -678,9 +667,9 @@ impl Xwayland {
                 continue;
             };
             let changed = if read {
-                handle.enable(&token)
+                handle.enable(token)
             } else {
-                handle.disable(&token)
+                handle.disable(token)
             };
             if let Err(error) = changed {
                 tracing::warn!(%error, "a manager's channel cannot be paused or resumed");
@@ -693,7 +682,7 @@ impl Xwayland {
     /// ([ADR-0174](../../../../docs/adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)):
     /// Xwayland's parent-death signal follows the thread that starts it, which lives as long as
     /// Yuna.
-    fn start(&mut self, seat: SeatId, state: &mut State, handle: &LoopHandle<'static, State>) {
+    fn start(&mut self, seat: SeatId, state: &mut State, handle: &LoopHandle<State>) {
         let Some(seat_display) = self.seats.get_mut(&seat) else {
             return;
         };
@@ -701,7 +690,7 @@ impl Xwayland {
             return;
         }
         // Xwayland accepts on them from now on; Yuna would only wake for nothing.
-        for token in &seat_display.watchers {
+        for &token in &seat_display.watchers {
             if let Err(error) = handle.disable(token) {
                 tracing::warn!(%error, "an X11 socket cannot stop being watched");
             }
@@ -779,7 +768,7 @@ impl Xwayland {
         id: u64,
         number: Option<u32>,
         state: &State,
-        handle: &LoopHandle<'static, State>,
+        handle: &LoopHandle<State>,
     ) {
         let Some(xserver) = self.servers.get_mut(&id) else {
             return;
@@ -800,13 +789,12 @@ impl Xwayland {
             display = number,
             "Xwayland is ready for its manager"
         );
-        let (events, channel) = channel::sync_channel(manager::EVENT_QUEUE);
         let reading = self.reading_managers;
         let seat = xserver.seat;
-        let started = listen_to_manager(channel, id, seat, handle).and_then(|token| {
+        let started = listen_to_manager(id, seat, handle).and_then(|(events, token)| {
             xserver.sources.push(token);
             xserver.manager_events = Some(token);
-            if !reading && let Err(error) = handle.disable(&token) {
+            if !reading && let Err(error) = handle.disable(token) {
                 tracing::warn!(%error, "a manager's channel cannot be paused");
             }
             let (taken, taken_source) = listen_for_taken(id, seat, handle)?;
@@ -833,7 +821,7 @@ impl Xwayland {
         id: u64,
         event: ManagerEvent,
         state: &mut State,
-        handle: &LoopHandle<'static, State>,
+        handle: &LoopHandle<State>,
     ) {
         let Some(xserver) = self.servers.get_mut(&id) else {
             return;
@@ -961,7 +949,7 @@ impl Xwayland {
     }
 
     /// Manager `id`'s thread has ended: without saying why, it panicked, and its Xwayland ends.
-    fn manager_gone(&mut self, id: u64, handle: &LoopHandle<'static, State>) {
+    fn manager_gone(&mut self, id: u64, handle: &LoopHandle<State>) {
         let Some(xserver) = self.servers.get_mut(&id) else {
             return;
         };
@@ -975,7 +963,7 @@ impl Xwayland {
         }
     }
 
-    fn overdue(&mut self, id: u64, handle: &LoopHandle<'static, State>) {
+    fn overdue(&mut self, id: u64, handle: &LoopHandle<State>) {
         let Some(xserver) = self.servers.get_mut(&id) else {
             return;
         };
@@ -997,13 +985,7 @@ impl Xwayland {
 
     /// Xwayland `id` has ended and been reaped: its seat's display is watched again, or pauses
     /// after starts that failed in a row.
-    fn exited(
-        &mut self,
-        id: u64,
-        end: End,
-        state: &mut State,
-        handle: &LoopHandle<'static, State>,
-    ) {
+    fn exited(&mut self, id: u64, end: End, state: &mut State, handle: &LoopHandle<State>) {
         let Some(mut xserver) = self.servers.remove(&id) else {
             return;
         };
@@ -1031,7 +1013,7 @@ impl Xwayland {
 
     /// Once `seat`'s Xwayland has ended, or failed to start: counts a failure in a row, then
     /// watches the display again, at once or after a pause.
-    fn after_server(&mut self, seat: SeatId, failed: bool, handle: &LoopHandle<'static, State>) {
+    fn after_server(&mut self, seat: SeatId, failed: bool, handle: &LoopHandle<State>) {
         let Some(seat_display) = self.seats.get_mut(&seat) else {
             return;
         };
@@ -1064,13 +1046,12 @@ impl Xwayland {
             ?pause,
             "Xwayland failed in a row: its X11 programs wait"
         );
-        let armed = insert_source(
-            handle,
+        let armed = handle.timer(
             Wake::of_seat(Source::XwaylandPause, seat),
-            Timer::from_duration(pause),
-            move |_, _, state| {
+            pause,
+            move |state| {
                 state.xwayland_notes.push(Note::PauseEnded(seat));
-                TimeoutAction::Drop
+                Rearm::Never
             },
         );
         match armed {
@@ -1081,12 +1062,12 @@ impl Xwayland {
     }
 
     /// Watches `seat`'s sockets again for a connection.
-    fn watch(&mut self, seat: SeatId, handle: &LoopHandle<'static, State>) {
+    fn watch(&mut self, seat: SeatId, handle: &LoopHandle<State>) {
         let Some(seat_display) = self.seats.get_mut(&seat) else {
             return;
         };
         seat_display.phase = Phase::Watching;
-        for token in &seat_display.watchers {
+        for &token in &seat_display.watchers {
             if let Err(error) = handle.enable(token) {
                 tracing::warn!(%error, seat = seat.0, "an X11 socket cannot be watched again");
             }
@@ -1139,22 +1120,19 @@ fn largest_scale(state: &State, seat: SeatId) -> f64 {
 }
 
 /// Watches a display's listening socket for a connection, for `seat`.
-fn watch(
-    socket: &OwnedFd,
-    seat: SeatId,
-    handle: &LoopHandle<'static, State>,
-) -> Result<RegistrationToken, String> {
+fn watch(socket: &OwnedFd, seat: SeatId, handle: &LoopHandle<State>) -> Result<SourceKey, String> {
     let socket = socket.try_clone().map_err(|error| error.to_string())?;
-    insert_source(
-        handle,
-        Wake::of_seat(Source::X11Connection, seat),
-        Generic::new(socket, Interest::READ, Mode::Level),
-        move |_, _, state| {
-            state.xwayland_notes.push(Note::Connection(seat));
-            Ok(PostAction::Continue)
-        },
-    )
-    .map_err(|error| error.error.to_string())
+    handle
+        .watch(
+            Wake::of_seat(Source::X11Connection, seat),
+            socket,
+            Ready::ToRead,
+            move |_, state| {
+                state.xwayland_notes.push(Note::Connection(seat));
+                After::Continue
+            },
+        )
+        .map_err(|error| error.to_string())
 }
 
 /// Watches Xwayland `id`'s process, `seat`'s, through a copy of `pidfd`, until it ends, then
@@ -1163,22 +1141,23 @@ fn reap_on_exit(
     pidfd: &OwnedFd,
     id: u64,
     seat: SeatId,
-    handle: &LoopHandle<'static, State>,
-) -> Result<RegistrationToken, String> {
+    handle: &LoopHandle<State>,
+) -> Result<SourceKey, String> {
     let pidfd = pidfd.try_clone().map_err(|error| error.to_string())?;
-    insert_source(
-        handle,
-        Wake::of_seat(Source::XwaylandExited, seat),
-        Generic::new(pidfd, Interest::READ, Mode::Level),
-        move |_, pidfd, state| {
-            let Some(end) = reap(pidfd.as_fd()) else {
-                return Ok(PostAction::Continue);
-            };
-            state.xwayland_notes.push(Note::Exited { server: id, end });
-            Ok(PostAction::Remove)
-        },
-    )
-    .map_err(|error| error.error.to_string())
+    handle
+        .watch(
+            Wake::of_seat(Source::XwaylandExited, seat),
+            pidfd,
+            Ready::ToRead,
+            move |pidfd, state| {
+                let Some(end) = reap(pidfd.as_fd()) else {
+                    return After::Continue;
+                };
+                state.xwayland_notes.push(Note::Exited { server: id, end });
+                After::Remove
+            },
+        )
+        .map_err(|error| error.to_string())
 }
 
 /// Reads Xwayland `id`'s `-displayfd`, `seat`'s, until a whole line, its display number, or
@@ -1187,43 +1166,44 @@ fn watch_displayfd(
     displayfd: OwnedFd,
     id: u64,
     seat: SeatId,
-    handle: &LoopHandle<'static, State>,
+    handle: &LoopHandle<State>,
 ) -> Result<(), String> {
     let mut line = Vec::new();
-    insert_source(
-        handle,
-        Wake::of_seat(Source::XwaylandDisplay, seat),
-        Generic::new(displayfd, Interest::READ, Mode::Level),
-        move |_, displayfd, state| {
-            let mut bytes = [0; 16];
-            let number = loop {
-                match rustix::io::read(displayfd.as_fd(), &mut bytes) {
-                    Ok(0) => break None,
-                    Ok(read) => {
-                        line.extend_from_slice(&bytes[..read]);
-                        if let Some(end) = line.iter().position(|&byte| byte == b'\n') {
-                            break std::str::from_utf8(&line[..end])
-                                .ok()
-                                .and_then(|text| text.trim().parse().ok());
+    handle
+        .watch(
+            Wake::of_seat(Source::XwaylandDisplay, seat),
+            displayfd,
+            Ready::ToRead,
+            move |displayfd, state| {
+                let mut bytes = [0; 16];
+                let number = loop {
+                    match rustix::io::read(displayfd.as_fd(), &mut bytes) {
+                        Ok(0) => break None,
+                        Ok(read) => {
+                            line.extend_from_slice(&bytes[..read]);
+                            if let Some(end) = line.iter().position(|&byte| byte == b'\n') {
+                                break std::str::from_utf8(&line[..end])
+                                    .ok()
+                                    .and_then(|text| text.trim().parse().ok());
+                            }
+                            // A number is a few digits: a longer line is no number.
+                            if line.len() > 32 {
+                                break None;
+                            }
                         }
-                        // A number is a few digits: a longer line is no number.
-                        if line.len() > 32 {
-                            break None;
-                        }
+                        Err(Errno::AGAIN) => return After::Continue,
+                        Err(Errno::INTR) => {}
+                        Err(_) => break None,
                     }
-                    Err(Errno::AGAIN) => return Ok(PostAction::Continue),
-                    Err(Errno::INTR) => {}
-                    Err(_) => break None,
-                }
-            };
-            state
-                .xwayland_notes
-                .push(Note::Displayed { server: id, number });
-            Ok(PostAction::Remove)
-        },
-    )
-    .map(|_| ())
-    .map_err(|error| error.error.to_string())
+                };
+                state
+                    .xwayland_notes
+                    .push(Note::Displayed { server: id, number });
+                After::Remove
+            },
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 /// The ping manager `id`'s thread, `seat`'s, gives when it takes commands its watchdog waited
@@ -1232,42 +1212,44 @@ fn watch_displayfd(
 fn listen_for_taken(
     id: u64,
     seat: SeatId,
-    handle: &LoopHandle<'static, State>,
-) -> Result<(Ping, RegistrationToken), String> {
-    let (taken, source) = ping::make_ping().map_err(|error| error.to_string())?;
-    let token = insert_source(
-        handle,
-        Wake::of_seat(Source::X11Manager, seat),
-        source,
-        move |(), (), state| {
-            state
-                .xwayland_notes
-                .push(Note::CommandsTaken { server: id });
-        },
-    )
-    .map_err(|error| error.error.to_string())?;
+    handle: &LoopHandle<State>,
+) -> Result<(Waker, SourceKey), String> {
+    let (taken, source) = waker().map_err(|error| error.to_string())?;
+    let token = handle
+        .on_wake(
+            Wake::of_seat(Source::X11Manager, seat),
+            source,
+            move |state| {
+                state
+                    .xwayland_notes
+                    .push(Note::CommandsTaken { server: id });
+            },
+        )
+        .map_err(|error| error.to_string())?;
     Ok((taken, token))
 }
 
-/// Passes manager `id`'s events, `seat`'s, to Yuna's loop.
+/// What manager `id`'s thread, `seat`'s, sends its events through, and its source in Yuna's loop.
 fn listen_to_manager(
-    channel: Channel<ManagerEvent>,
     id: u64,
     seat: SeatId,
-    handle: &LoopHandle<'static, State>,
-) -> Result<RegistrationToken, String> {
-    insert_source(
-        handle,
-        Wake::of_seat(Source::X11Manager, seat),
-        channel,
-        move |event, _, state| {
-            state.xwayland_notes.push(match event {
-                channel::Event::Msg(event) => Note::Manager { server: id, event },
-                channel::Event::Closed => Note::ManagerGone { server: id },
-            });
-        },
-    )
-    .map_err(|error| error.error.to_string())
+    handle: &LoopHandle<State>,
+) -> Result<(Sender<ManagerEvent>, SourceKey), String> {
+    let (events, messages) =
+        yuna_loop::channel(manager::EVENT_QUEUE).map_err(|error| error.to_string())?;
+    let token = handle
+        .on_message(
+            Wake::of_seat(Source::X11Manager, seat),
+            messages,
+            move |event, state| {
+                state.xwayland_notes.push(match event {
+                    Received::Message(event) => Note::Manager { server: id, event },
+                    Received::Closed => Note::ManagerGone { server: id },
+                });
+            },
+        )
+        .map_err(|error| error.to_string())?;
+    Ok((events, token))
 }
 
 #[cfg(test)]

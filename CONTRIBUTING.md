@@ -712,6 +712,7 @@ home. The owner's decisions:
   ask for them).
 - 2026-12-12 (M2.5): `rustc-hash`, for the layout model's maps keyed by Yuna's own ids
   ([ADR-0160](docs/adr/0160-the-layouts-maps-hashed-by-rustc-hash.md)).
+- 2026-12-30 (M2.24): `calloop` leaves, for `yuna-loop`; Smithay keeps it in `Cargo.lock`.
 - 2026-12-29: which of these Yuna replaces by its own code or uwui's, and which it keeps
   ([the rule](docs/rules/independence.md)); and `uwui-xml`, uwui's reader of XML, which depends on nothing, by an exact
   commit: `yuna-wayland-generator` alone reads the protocols' descriptions with it.
