@@ -42,7 +42,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   system's next change of Yuna; the week starts again if the fix
   touches the loop or the order in which things run. A sandbox whose socket is shut
   down keeps a processor busy in the build of `1cd156a2`: known, fixed at the merge, and no reason to start again. One that would need calloop back goes to the owner, and what builds on the loop stops.
-  **Next**: [M2.23, the core](plan/m2.23-the-core.md).
+- **M2.23, the core**: taken on 2026-12-30 ([its file](plan/m2.23-the-core.md)). Files move once M2.12f's work is in `main`.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
