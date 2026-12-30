@@ -116,7 +116,7 @@ where
     C: FnMut(&mut D),
 {
     fn file(&self) -> Option<BorrowedFd<'_>> {
-        Some(self.wakes.as_fd())
+        Some(self.wakes.file())
     }
 
     fn run(&mut self, name: D::Name, data: &mut D, _: &dyn Fn() -> bool) -> Outcome {
@@ -139,7 +139,7 @@ where
     C: FnMut(Received<T>, &mut D),
 {
     fn file(&self) -> Option<BorrowedFd<'_>> {
-        Some(self.messages.as_fd())
+        Some(self.messages.wakes.file())
     }
 
     fn run(&mut self, name: D::Name, data: &mut D, wanted: &dyn Fn() -> bool) -> Outcome {

@@ -24,7 +24,8 @@ auditor* counts what woke Yuna and what made it draw. `(owner)`: the owner decid
 ## In a round
 
 - **The sources ready run in the order in which the kernel saw them, then the timers due, the earliest first.** Of two timers due at the
-  same time, the one armed first. calloop had this order, but for that last case, and Yuna leans on it. Checked by
+  same time, the one armed first (`due_deadlines_come_out_in_order_of_time_then_of_arming`). calloop had this order, but for that last
+  case, and Yuna leans on it. Checked by
   `the_same_callbacks_run_in_the_same_order`, which plays random scripts on both; it neither waits nor uses other threads, which
   `yuna-loop`'s own tests do.
 - **What a callback changes holds at once.** A source that it removed or disabled does not run, even if it was ready. One that it
@@ -37,8 +38,8 @@ auditor* counts what woke Yuna and what made it draw. `(owner)`: the owner decid
   then costs no wake at the start, and no copy of the waker is kept for that. calloop ended the source, and woke the loop to do it. Refused: the
   same, since only a channel's reader has to know that nobody is left; it is told `Closed`. Checked by
   `the_last_waker_dropped_wakes_nobody`.
-- **There is one clock type, `yuna-clock`'s.** The loop's timers are held by one, on real time; Yuna's own, real or moved by hand, gives each
-  round its next deadline. Limits that protect from a stuck program stay on real time when Yuna's clock is moved by hand.
+- **There is one clock type, `yuna-clock`'s.** The loop's timers are held by one, on real time. Yuna's own gives each round its next deadline
+  while it is real; moved by hand, it gives none, since the call that moves it runs what came due. Limits that protect from a stuck program stay on real time when Yuna's clock is moved by hand.
 - **epoll, and one timer for all.** Refused: io_uring, until a measure shows that epoll costs a budget; a timeout given to the wait itself, which
   counts whole milliseconds, or in its newer form lets the kernel wake late by 50 µs or more.
 

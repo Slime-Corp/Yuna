@@ -196,15 +196,19 @@ fn a_round_tells_the_kernels_error_once_every_source_ran() {
 fn a_regular_file_is_refused_as_not_pollable_and_leaves_nothing() {
     let (_event_loop, handle, _log) = event_loop();
     let file = File::open("/proc/self/exe").expect("this test's own program");
+    let held = Rc::new(());
+    let weak = Rc::downgrade(&held);
     let refused = handle
-        .watch("file", file, Ready::ToRead, |_, _| After::Continue)
+        .watch("file", file, Ready::ToRead, move |_, _| {
+            let _held = &held;
+            After::Continue
+        })
         .expect_err("a regular file");
     assert_eq!(
         refused.raw_os_error(),
         Some(rustix::io::Errno::PERM.raw_os_error())
     );
-    // Its place is free again.
-    always_ready(&handle, "next");
+    assert!(weak.upgrade().is_none(), "what it holds was dropped");
 }
 
 #[test]
