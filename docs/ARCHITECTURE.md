@@ -317,7 +317,7 @@ wires the crate behind a switch.
 | [`screencopy.rs`](../crates/yuna/src/screencopy.rs) | `ext-image-copy-capture-v1`, on captures |
 | [`wlr_screencopy.rs`](../crates/yuna/src/wlr_screencopy.rs) | `wlr-screencopy-unstable-v1`, on captures |
 | [`colour/`](../crates/yuna/src/colour/mod.rs) | `color-management-v1`: what outputs announce and surfaces declare |
-| [`rest.rs`](../crates/yuna/src/rest.rs) | the rest auditor, through which every event source is inserted |
+| [`rest.rs`](../crates/yuna/src/rest.rs) | the rest auditor, which counts what every event source wakes, by its name |
 | [`events.rs`](../crates/yuna/src/events.rs) | the compositor's events: the marks at each change point, and their build into `yuna_ipc::Event`s |
 | [`changes.rs`](../crates/yuna/src/changes.rs) | the watches: which parts of an output each frame drew again, told to those who ask |
 | [`canary.rs`](../crates/yuna/src/canary.rs) | the parity script's canaries, costs injected only with the `parity-canary` feature, which no shipped build has |
@@ -373,8 +373,8 @@ through `Compositor::advance`, a test's call or MCP's `clock` tool, which never 
 time; each deadline it passes runs at its own time, in order. A *draw hook*
 (`Compositor::set_draw_hook`) may move manual time while a frame draws, to make a drawing late.
 
-Every other timer is an event source of its own, inserted through the rest auditor, which names
-each kind in `rest::Source`: MCP's waiting calls and captures, the programs' pace and throttle, a
+Every other timer is an event source of its own, inserted with its name for the rest auditor, a
+kind of `rest::Source`: MCP's waiting calls and captures, the programs' pace and throttle, a
 seat's closing, Xwayland's start, end and pauses and its manager's watchdog, a seat socket's
 pause, the accessibility buses' start and walks, an agent's clipboard reads and writes, and the
 rest log's own second, among others.
@@ -1272,7 +1272,7 @@ Every seat has a socket for programs: `yuna --headless` serves `yuna-N` beside i
   contract, `tests/contracts/socket.json`, is checked both ways, its revision with it
   ([ADR-0181](adr/0181-the-ipcs-contract-in-0-x-examples-checked-both-ways-a-protocol-revision.md)).
 - **On the loop** (`ipc/socket.rs`). The socket and each connection are sources, inserted
-  through the rest auditor as `ipc_socket`, that only note what came. After each round,
+  as `ipc_socket`, that only note what came. After each round,
   `Socket::serve` accepts, reads, answers through the `Compositor`'s interface, `command` and its
   reads, as MCP's server does, and writes. `ipc/server.rs` calls it on the owner's seat, and MCP's
   server on an agent's, whose log of events it shares. A request is answered in the round that

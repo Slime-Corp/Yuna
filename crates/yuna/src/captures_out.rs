@@ -258,7 +258,6 @@ struct SharedCopy {
 impl State {
     /// Has captures finished off the loop, which `answered` wakes, unless the clock is manual.
     pub(crate) fn finish_captures_apart(&mut self, answered: Waker) -> Result<(), Error> {
-        // Kept whatever the clock: a ping dropped wakes the loop once.
         self.captures_out.answered = Some(answered);
         let task = self
             .captures_out
