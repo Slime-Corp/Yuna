@@ -469,6 +469,10 @@ impl State {
             .is_some_and(|rules| rules.surfaces.names.contains_key(&surface.id()));
         if !is_known {
             return;
+        if let Some(data) = self.seat_mut(seat) {
+            let gone = yuna_wayland::ObjectId::from_raw(surface.id());
+            data.protocol.surface_gone(&gone);
+        }
         }
         self.with_seat(seat, |input, space, stamps, out| {
             space.surfaces.going = Some(surface.id());

@@ -269,6 +269,17 @@ impl SeatProtocol {
         self.clients.remove(&client);
     }
 
+    /// `surface` is destroyed: the pointer left it, which its client is not told, for it could not be
+    /// named.
+    pub(crate) fn surface_gone(&mut self, surface: &ObjectId) {
+        for objects in self.clients.values_mut() {
+            let left = |on: &mut PointerOn| on.surface == *surface;
+            if objects.pointer_on.take_if(left).is_some() {
+                objects.forget_parts_of_steps();
+            }
+        }
+    }
+
     /// Whether one keymap more may wait for `client`, as each keyboard that it makes brings one.
     pub(crate) fn may_give_keymap(&self, client: ClientId) -> bool {
         let objects = self.clients.get(&client);
@@ -355,9 +366,7 @@ impl SeatProtocol {
                     };
                     objects.tell_pointers(left, out);
                 }
-                for pointer in &mut objects.pointers {
-                    pointer.part_of_a_step = [0, 0];
-                }
+                objects.forget_parts_of_steps();
             }
             Event::PointerMotion { time, at, .. } => {
                 let at = *at;
@@ -499,6 +508,13 @@ impl ClientObjects {
     fn tell_pointers(&self, event: PointerEvent<'_>, out: &mut impl SeatOutbox) {
         for pointer in &self.pointers {
             out.pointer_event(&pointer.object, event);
+        }
+    }
+
+    /// The pointer left: what a wheel turned there is no part of a step elsewhere.
+    fn forget_parts_of_steps(&mut self) {
+        for pointer in &mut self.pointers {
+            pointer.part_of_a_step = [0, 0];
         }
     }
 

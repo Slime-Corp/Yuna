@@ -300,6 +300,23 @@ fn a_part_destroyed_under_a_still_pointer_leaves_it_to_the_window() {
 /// the window under it is told nothing; a second button changes nothing. The last release ends it:
 /// the window under the pointer is entered at once, and a click without a motion reaches it.
 #[test]
+/// A window destroyed under the pointer is not named to a pointer that its program takes after that.
+#[test]
+fn a_pointer_taken_after_its_window_went_is_told_nothing() {
+    let mut scene = Scene::new();
+    let (mut program, window) = scene.program();
+    scene.move_to(scene.place(window, (0.0, 0.0)));
+    assert_eq!(
+        scene.lines(&mut program),
+        ["enter window 0 at 10,10", "frame"]
+    );
+    program.client.close(0);
+    program.client.destroy_surface(0);
+    scene.forget(&mut [&mut program]);
+    program.take_pointer(SEAT);
+    assert_eq!(scene.lines(&mut program), NOTHING);
+}
+
 fn a_button_held_keeps_the_pointer_on_its_window_until_the_last_release() {
     let mut scene = Scene::new();
     let (mut first, one) = scene.program();
