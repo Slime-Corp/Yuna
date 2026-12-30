@@ -154,7 +154,8 @@ impl<D: Woken> EventLoop<D> {
     /// the round ends then, `data` told its name, and it is `data`'s to act on. It is the same time as the
     /// loop's timers', which `data`'s own clock holds rather than the loop ([`Clock::next_due`]).
     ///
-    /// Fails with the first error of the kernel, once every source ready has run. A callback that panics leaves the loop
+    /// Fails with the kernel's error if the wait does, nothing having run, or with the first of the sources', once
+    /// every one that was ready has run. A callback that panics leaves the loop
     /// unfit for another round.
     pub fn round(
         &mut self,
@@ -468,7 +469,7 @@ impl<D: Woken> Sources<D> {
         };
         if let Some(source) = removed {
             if let Some(file) = source.file() {
-                // Not there when its callback disabled it before: `settle` waited for its end.
+                // Still watched even when its callback disabled it before: `settle` waited for its end.
                 let _ = epoll::delete(&self.epoll, file);
             }
             return Ok(());
