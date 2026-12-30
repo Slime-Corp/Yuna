@@ -873,15 +873,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
-name = "yuna"
+name = "yuna-clock"
+version = "0.1.0"
+
+[[package]]
+name = "yuna-colour"
+version = "0.1.0"
+
+[[package]]
+name = "yuna-core"
 version = "0.1.0"
 dependencies = [
  "drm-fourcc",
- "png",
  "rustc-hash",
  "rustix",
- "serde",
- "serde_json",
  "smithay",
  "tracing",
  "tracing-subscriber",
@@ -905,16 +910,7 @@ dependencies = [
  "yuna-surfaces",
  "yuna-types",
  "yuna-wayland",
- "zbus",
 ]
-
-[[package]]
-name = "yuna-clock"
-version = "0.1.0"
-
-[[package]]
-name = "yuna-colour"
-version = "0.1.0"
 
 [[package]]
 name = "yuna-fuzz"
@@ -927,9 +923,11 @@ dependencies = [
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "xkbcommon",
- "yuna",
  "yuna-clock",
+ "yuna-core",
+ "yuna-mcp",
  "yuna-seat",
+ "yuna-socket",
  "yuna-types",
  "yuna-wayland",
 ]
@@ -972,6 +970,28 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "yuna-clock",
+]
+
+[[package]]
+name = "yuna-mcp"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tracing",
+ "yuna-clock",
+ "yuna-colour",
+ "yuna-core",
+ "yuna-ipc",
+ "yuna-layout",
+ "yuna-loop",
+ "yuna-output",
+ "yuna-process",
+ "yuna-socket",
+ "yuna-types",
+ "zbus",
 ]
 
 [[package]]
@@ -1023,6 +1043,23 @@ dependencies = [
 name = "yuna-seat"
 version = "0.1.0"
 dependencies = [
+ "yuna-types",
+]
+
+[[package]]
+name = "yuna-socket"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tracing",
+ "yuna-core",
+ "yuna-ipc",
+ "yuna-layout",
+ "yuna-loop",
+ "yuna-process",
  "yuna-types",
 ]
 

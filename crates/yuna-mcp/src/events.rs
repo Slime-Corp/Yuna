@@ -1,5 +1,5 @@
 //! What happens on agents' seats, as the `events` tool tells it: each seat's log of its last
-//! [`MAX_EVENTS`] events, the log the IPC socket's subscribers read too (`yuna_socket`'s
+//! [`MAX_EVENTS`](yuna_socket::MAX_EVENTS) events, the log the IPC socket's subscribers read too (`yuna_socket`'s
 //! [`EventLog`]), which holds the compositor's events (`yuna_ipc::Event`, from
 //! `Compositor::take_events`) and the programs' exits, which are MCP's.
 //!
@@ -14,7 +14,7 @@
 //! call (`Server::record_events`); the compositor builds them from what changed alone, so that a
 //! round in which clients only drew builds nothing.
 
-pub use yuna_socket::{EventLog, Kind, MAX_EVENTS, Reading};
+pub use yuna_socket::{EventLog, Kind, Reading};
 
 /// How many events one reply of `events` gives at most: its `next` reads on from the last.
 pub const MAX_EVENTS_PER_REPLY: usize = 256;

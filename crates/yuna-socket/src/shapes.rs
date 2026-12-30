@@ -33,7 +33,7 @@
 //!   fails the lints until it is named there. The lint reaches no further: the variant's kind in
 //!   `Request`, in [`KINDS`] and in the contract file is the author's to add.
 //! - [`KINDS`] lists every kind; a test here reads each one, never as a kind Yuna does not know.
-//!   `tests/contracts.rs` requires the contract file's requests to be those kinds, each once,
+//!   `yuna/tests/contracts.rs` requires the contract file's requests to be those kinds, each once,
 //!   each read as its kind, with one example of each kind that has optional fields, read without
 //!   them; its refusals to be those its list of refusals gives, and its errors those of
 //!   [`ErrorReason::ALL`]; its stream to hold `state`, `windows`, `synced`, `missed` and one
@@ -677,7 +677,7 @@ pub fn error_reply(unreadable: &Unreadable) -> Value {
 /// A refusal: its `reason`, the variant's name in snake case; the variant's data as fields; and
 /// its `message`, [`Refusal`]'s sentence, MCP's text for it. It names every variant: one added to
 /// `yuna-ipc` fails clippy's `wildcard_enum_match_arm` here until it has its reason; its example
-/// in the contract file, and in `tests/contracts.rs`'s list of refusals, are added by hand.
+/// in the contract file, and in `yuna/tests/contracts.rs`'s list of refusals, are added by hand.
 #[deny(clippy::wildcard_enum_match_arm)]
 pub fn refusal_json(refusal: &Refusal) -> Value {
     let (reason, fields) = match refusal {

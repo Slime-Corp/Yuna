@@ -406,7 +406,7 @@ impl Server {
             );
             if let Err(unsent) = results.send(EncodedCapture { key, image, frame }) {
                 // The server is gone: the memory keeps the device open, and the last to let it go
-                // closes it, which only the loop's thread may do (`render/watch.rs`).
+                // closes it, which only the loop's thread may do (`yuna-core/src/render/watch.rs`).
                 std::mem::forget(unsent);
             }
         });

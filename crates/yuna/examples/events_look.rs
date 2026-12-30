@@ -1,6 +1,6 @@
 //! Measures what `yuna mcp`'s events cost a round: the compositor's build of what changed since
-//! the last round (`Compositor::take_events`, `events.rs`), recorded in the seat's log
-//! (`mcp/events.rs`), as `Server::record_events` runs at each round's end, at 100, 1,000 and
+//! the last round (`Compositor::take_events`, `yuna-core/src/events.rs`), recorded in the seat's log
+//! (`yuna-mcp/src/events.rs`), as `Server::record_events` runs at each round's end, at 100, 1,000 and
 //! 2,000 windows, the figures `docs/measurements.md` keeps.
 //!
 //! It runs the MCP server in its own process, on a manual clock, with one agent seat and its

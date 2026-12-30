@@ -359,7 +359,7 @@ pub fn containment_name(containment: Containment) -> &'static str {
 /// given whole, their commands made a reply of up to 110 MB. Cut, a command costs 28,671 bytes at
 /// most in the line, one argument of control characters (`a_programs_command_is_cut_to_4_kib`),
 /// and `spawn list` of 128 programs whose commands hold 120 KiB of them took 3,714,557 bytes, under
-/// [`MAX_REPLY`] (`tests/mcp.rs`, `a_program_list_of_long_commands_stays_under_the_bound`).
+/// [`MAX_REPLY`] (`yuna/tests/mcp.rs`, `a_program_list_of_long_commands_stays_under_the_bound`).
 pub const MAX_COMMAND_BYTES: usize = 4 << 10;
 
 /// The arguments of `command` a program's description gives: whole while they take

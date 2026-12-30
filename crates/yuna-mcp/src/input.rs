@@ -335,7 +335,7 @@ impl Server {
     }
 
     /// Runs `act`, the compositor's part of an input call, numbered: the inputs it sends name
-    /// that number, which its result gives as `call` (`frame_record.rs`).
+    /// that number, which its result gives as `call` (`yuna-core/src/frame_record.rs`).
     fn numbered<T>(&mut self, act: impl FnOnce(&mut Server) -> T) -> (u64, T) {
         self.input_calls += 1;
         let number = self.input_calls;

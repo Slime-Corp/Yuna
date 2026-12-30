@@ -726,7 +726,7 @@ mod tests {
 
     /// A program's exit, recorded on its seat's log as the server records it, gives its number,
     /// time and kind, and how it ended. The compositor's events are the IPC socket's
-    /// (`ipc/log.rs`'s tests).
+    /// (`yuna-socket/src/log.rs`'s tests).
     #[test]
     fn a_program_exited_gives_its_number_time_kind_and_end() {
         let seat = SeatId(2);
@@ -1310,7 +1310,7 @@ mod tests {
     fn a_workspaces_answer_stops_before_1_mib_across_its_outputs() {
         let named = |n: u64| yuna_layout::WorkspaceInfo {
             id: WorkspaceId(n),
-            name: Some("\u{1}".repeat(crate::MAX_WORKSPACE_NAME)),
+            name: Some("\u{1}".repeat(yuna_core::MAX_WORKSPACE_NAME)),
             shown: false,
             tiling: yuna_types::Tiling::Scrolling,
             windows: Vec::new(),

@@ -46,7 +46,7 @@
 //! **Calls.** A connection asks one tool's call at a time: until it is answered
 //! ([`Socket::answer`]), nothing more of it is read and the lines it sent already wait. Its peer
 //! gone meanwhile, its call is dropped ([`Round::left`]). An answer is one line of
-//! [`MAX_REPLY`](yuna_mcp::MAX_REPLY) at most.
+//! `yuna_mcp::MAX_REPLY` at most.
 //!
 //! **Subscriptions**
 //! ([ADR-0182](../../../docs/adr/0182-the-ipcs-events-the-seats-log-read-by-a-cursor-the-state-first.md)).
@@ -385,7 +385,7 @@ impl Socket {
         })
     }
 
-    /// Has it give the tools' calls asked to its caller ([`Round::calls`]), the server of an
+    /// Has it give the tools' calls asked to its caller (`Round::calls`), the server of an
     /// agent's seat, rather than refuse them.
     pub fn run_calls(&mut self) {
         self.runs_calls = true;

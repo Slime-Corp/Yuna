@@ -3,7 +3,7 @@
 //! [ADR-0182](../../../docs/adr/0182-the-ipcs-events-the-seats-log-read-by-a-cursor-the-state-first.md)):
 //! its last [`MAX_EVENTS`] events, what MCP's `events` tool and the IPC socket's subscribers read,
 //! each with a cursor of its own. Who holds one: MCP's server, a log for each agent's seat
-//! (`mcp/waits.rs`), which its MCP client and its socket's subscribers share; in
+//! (`yuna-mcp/src/waits.rs`), which its MCP client and its socket's subscribers share; in
 //! `yuna --headless` on the owner's seat, the IPC socket's server, a log for its seat
 //! (`server.rs`).
 //!

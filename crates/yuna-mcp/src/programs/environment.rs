@@ -63,11 +63,11 @@ pub const CALLER_PREFIX: &str = "YUNA_CALLER_";
 /// The variables a program started with `accessibility: true` gets, beside its seat's two buses
 /// ([`BUS_VARIABLE`], `DBUS_SESSION_BUS_ADDRESS`): GTK 4 finds the accessibility bus through its
 /// address alone; AccessKit once its session bus says so, by one of two
-/// properties (`mcp/accessibility/session.rs`); Qt turns on with the
+/// properties (`accessibility/session.rs`); Qt turns on with the
 /// address, `QT_LINUX_ACCESSIBILITY_ALWAYS_ON` past it; the ATK bridge of GTK 3, Firefox,
 /// Chromium and Electron, which ask whether accessibility is on, read `GNOME_ACCESSIBILITY` and
 /// `ACCESSIBILITY_ENABLED`. A Chromium page's own tree comes once Yuna asks its root's
-/// attributes, when it joins the bus (`mcp/accessibility`, ADR-0196).
+/// attributes, when it joins the bus (`accessibility`, ADR-0196).
 pub const ACCESSIBILITY_VARIABLES: &[(&str, &str)] = &[
     ("GNOME_ACCESSIBILITY", "1"),
     ("ACCESSIBILITY_ENABLED", "1"),

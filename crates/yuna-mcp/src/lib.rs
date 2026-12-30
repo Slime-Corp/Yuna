@@ -24,7 +24,7 @@
 //!
 //! Bounds ([ADR-0179](../../../docs/adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)):
 //!
-//! - A line over [`MAX_LINE`] ends the connection.
+//! - A line over [`MAX_LINE`](yuna_socket::MAX_LINE) ends the connection.
 //! - A reply line takes [`MAX_REPLY`] at most, each tool's bounded by construction: every reply
 //!   is written once, as its line, through one of three places that replace one past it by a
 //!   failure that says so: `Server::queue_reply` for a reply that is not a tool's result,
@@ -130,11 +130,9 @@ use spawn::SpawnWait;
 use tools::ToolResult;
 use waits::{EventWait, RestWait, WindowWait};
 use watching::ActionWait;
-use yuna_core::Compositor;
-use yuna_core::OutputMode;
 use yuna_core::rest::{Source, Wake};
 use yuna_core::tasks::{Task, TaskThread};
-use yuna_core::{Error, ServedSeat};
+use yuna_core::{Compositor, Error, OutputMode, ServedSeat};
 use yuna_socket::lines::OutputQueue;
 use yuna_socket::{CallAsked, Socket};
 
@@ -142,7 +140,7 @@ pub use accessibility::{
     APP_DEADLINE, MAX_IN_FLIGHT, MAX_NODES, MAX_TEXT, REWALK_AFTER, REWALK_INTERVAL,
 };
 pub use captures::{MAX_ENCODERS, RECENT_CAPTURES};
-pub use events::{MAX_EVENTS, MAX_EVENTS_PER_REPLY};
+pub use events::MAX_EVENTS_PER_REPLY;
 pub use front::{IDS_APART, MAX_SEATS, first_id, run_front};
 pub use image::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE};
 #[cfg(debug_assertions)]
@@ -159,10 +157,6 @@ pub use tools::{
     MAX_WAITING_CALLS, MAX_WINDOWS_PER_PAGE,
 };
 pub use watching::{MAX_WINDOWS_TOLD, QUIET, WATCH};
-pub use yuna_socket::MAX_LINE;
-// The bounds on what an agent's seat asks are the dispatch's, whoever asks (ADR-0183); MCP's
-// schemas state them.
-pub use yuna_core::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
 
 /// What the fuzz targets call (`fuzz/`): compiled for them alone.
 #[cfg(fuzzing)]
@@ -709,7 +703,7 @@ impl Server {
 
     /// Ends the server: writes, for up to a second, the replies the client has not read, gives
     /// its output back its flags, ends every program and removes their folder, and joins the
-    /// encoders still running within their bound (`tasks.rs`). Returns why it stopped.
+    /// encoders still running within their bound (`yuna-core/src/tasks.rs`). Returns why it stopped.
     pub fn finish(mut self) -> Stop {
         let handle = self.compositor.sources();
         // Nothing more is read; what is left to write is written here.

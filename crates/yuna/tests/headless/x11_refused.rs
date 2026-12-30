@@ -1,9 +1,9 @@
 //! An X11 window refused a place in the layout outside a commit still gets its frame callbacks.
 //! Xwayland may commit a new window's surface, its buffer and a frame callback with it, before
 //! Yuna's window manager reads the window's serial: the surface waits, and the serial's pairing
-//! later opens the window, or tries to, outside any commit (`xwayland/windows.rs`). Refused, over
+//! later opens the window, or tries to, outside any commit (`yuna-core/src/xwayland/windows.rs`). Refused, over
 //! its client's cap or by the layout, the window gets its frame callbacks at the hidden windows'
-//! rate all the same (`State::map` in `shell.rs`, `frames.rs`): Xwayland posts none of its next
+//! rate all the same (`State::map` in `yuna-core/src/shell.rs`, `yuna-core/src/frames.rs`): Xwayland posts none of its next
 //! damage before them, and would never draw it again.
 //!
 //! Each story holds the window's serial back as `x11_pairing.rs` does: just after its program

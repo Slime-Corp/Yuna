@@ -105,7 +105,7 @@ fn null_reference(name: &str) -> (String, OwnedObjectPath) {
 
 /// The bus name of the application `call` speaks for, which it names `named`: its sender's, which
 /// the bus sets and guarantees. An empty name is the sender's too, as registryd takes it; GTK 4
-/// and Qt name their own (`tests/mcp.rs`). Another name is refused, so that no program has Yuna
+/// and Qt name their own (`yuna/tests/mcp.rs`). Another name is refused, so that no program has Yuna
 /// call, or forget, another connection, nor a name that is no bus name, for which the bus would
 /// disconnect Yuna and end the seat's bus.
 fn caller_name(call: &Message, named: &str) -> Result<String, (&'static str, String)> {

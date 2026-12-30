@@ -77,7 +77,7 @@
 //! was told to show, an output configured or moved. When one may have changed, it reads them all,
 //! the layout giving no lighter read: its cost follows the workspaces and the windows on outputs,
 //! not what changed among them. A change point that came to add, rename, move or empty a workspace
-//! otherwise would need its mark here: the oracle, `tests/headless/event_stream.rs`, compares the
+//! otherwise would need its mark here: the oracle, `yuna/tests/headless/event_stream.rs`, compares the
 //! workspaces after each of its steps.
 //!
 //! **A state no change point names.** Two changes reach a window through another's operation,
@@ -104,7 +104,7 @@
 //! the windows marked since the last build, the open ones and those opened and closed meanwhile,
 //! each of the latter with two texts of [`MAX_EVENT_TEXT`](yuna_ipc::MAX_EVENT_TEXT); the clients that left and the refusals
 //! since. Each watcher builds at the end of each round, the MCP server and the IPC socket's server
-//! alike, and logs what it built in its seat's log (`ipc/log.rs`), so that it holds what one
+//! alike, and logs what it built in its seat's log (`yuna-socket/src/log.rs`), so that it holds what one
 //! round brought; a caller that watches and never builds keeps them growing.
 //!
 //! **Limits.** A window's process id, shell and texts are read when a build first tells it, or at

@@ -48,7 +48,7 @@ use super::display::Display;
 /// values: what it, the drivers glamor loads with `--gpu` and the `xkbcomp` it runs read.
 /// Xwayland takes Yuna's own values of the variables Yuna's package sets for Yuna alone
 /// (`flake.nix`), its drivers', where an agent's program gets back its caller's
-/// (`mcp/programs/environment.rs`). No `DISPLAY`, `XAUTHORITY` or
+/// (`yuna-mcp/src/programs/environment.rs`). No `DISPLAY`, `XAUTHORITY` or
 /// `WAYLAND_DISPLAY`: Xwayland is the display, reads its cookie from `-auth`, and gets its
 /// Wayland connection through `WAYLAND_SOCKET`.
 const XWAYLAND_VARIABLES: &[&str] = &["HOME", "XDG_CACHE_HOME"];

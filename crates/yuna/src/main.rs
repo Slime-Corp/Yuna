@@ -20,14 +20,14 @@
 //! The log goes to standard error, at `YUNA_LOG`'s level. At `debug`, tests and measures read
 //! these lines, by their message and their fields:
 //!
-//! - `window opened` (`shell.rs`), when a window maps;
-//! - `frame drawn` (`frames.rs`), for each frame: `took_us`, its drawing's time; `lead_us`, how
+//! - `window opened` (`yuna-core/src/shell.rs`), when a window maps;
+//! - `frame drawn` (`yuna-core/src/frames.rs`), for each frame: `took_us`, its drawing's time; `lead_us`, how
 //!   long before the boundary it aimed at its refresh was due; `at_once`, whether its output was
 //!   idle; `boundary`, the boundary it aimed at; `presented` and `presented_at_us`, the one it
 //!   was presented at;
-//! - `counters` (`compositor.rs`), after each round that woke: frames drawn, frame callbacks,
+//! - `counters` (`yuna-core/src/compositor.rs`), after each round that woke: frames drawn, frame callbacks,
 //!   configures, commits and wake-ups so far;
-//! - `capture copied` (`captures_out.rs`) and `capture encoded` (`mcp/captures.rs`), each with its
+//! - `capture copied` (`captures_out.rs`) and `capture encoded` (`yuna-mcp/src/captures.rs`), each with its
 //!   `took_us`.
 
 // The one `thread_local!` ADR-0151 allows, `fatal.rs`'s `STATE_THREAD`: the panic hook runs on
@@ -65,15 +65,15 @@ use yuna_types::SeatId;
 
 // The command line's contract (ADR-0079), held in `tests/contracts/help.txt`. The environment lists
 // every variable a user sets that Yuna's own code reads, `TMPDIR` for `yuna mcp`'s agents'
-// throwaway homes among them (`mcp/programs/homes.rs`). It leaves out the switches that exist in
+// throwaway homes among them (`yuna-mcp/src/programs/homes.rs`). It leaves out the switches that exist in
 // debug builds alone, for the tests of failures: `YUNA_PANIC_ON_TOOL`, `YUNA_PANIC_IN_ENCODERS`,
-// `YUNA_SEATS_IN_TREE_MODE` (`mcp/`), `YUNA_IPC_PROTOCOL` (`ipc/server.rs`),
-// `YUNA_PANIC_ON_X11_CLOSE` and `YUNA_X11_OWED_BOUND` (`xwayland/manager/`), and `YUNA_PLAYED_SCREENS`
-// (`compositor.rs`); `YUNA_PARITY_CANARY`,
-// read only in a build with the parity script's `parity-canary` feature (`canary.rs`); and the
+// `YUNA_SEATS_IN_TREE_MODE` (`yuna-mcp`), `YUNA_IPC_PROTOCOL` (`yuna-socket/src/server.rs`),
+// `YUNA_PANIC_ON_X11_CLOSE` and `YUNA_X11_OWED_BOUND` (`yuna-core/src/xwayland/manager/`), and `YUNA_PLAYED_SCREENS`
+// (`yuna-core/src/compositor.rs`); `YUNA_PARITY_CANARY`,
+// read only in a build with the parity script's `parity-canary` feature (`yuna-core/src/canary.rs`); and the
 // variables Yuna's package sets for itself (`flake.nix`): `YUNA_WRAPPED_VARIABLES` and
 // `YUNA_CALLER_<name>`, which give mcp's programs the caller's own values back
-// (`mcp/programs/environment.rs`). Of the options, it leaves out `--seat-server[=HANDLE]` and
+// (`yuna-mcp/src/programs/environment.rs`). Of the options, it leaves out `--seat-server[=HANDLE]` and
 // `--say-why-to=PATH`, which `yuna mcp`'s front starts its seats' Yunas with, and the tests and the
 // parity script one server (ADR-0222): no contract, they change as Yuna needs. The libraries read
 // their own, xkbcommon's `XKB_*` and Mesa's among them, and mcp's programs are given a few of

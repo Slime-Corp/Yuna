@@ -293,7 +293,7 @@ pub struct WindowPage {
 
 /// Who a client is, read once, when Yuna accepts its connection: its process, and, for a client
 /// of an agent's seat, the processes above it up to Yuna, which name the program it belongs to
-/// (`mcp/programs/mod.rs`). The MCP server resolves that program once, from this record, as the
+/// (`yuna-mcp/src/programs/mod.rs`). The MCP server resolves that program once, from this record, as the
 /// compositor tells it the client arrived ([`Compositor::take_client_arrivals`]), and keeps it
 /// with the client, even once the program is forgotten.
 ///
@@ -1204,7 +1204,7 @@ impl Compositor {
     /// Runs until `stop` can be read, then returns: the program's loop. `stop` is the read end
     /// of the pipe its signal handler writes to. After each round, `between_rounds` serves what
     /// came for a part outside the compositor, through its interface: `yuna --headless`'s IPC
-    /// socket ([`ipc::Server::serve`](crate::ipc::Server::serve)). After each round that woke, it
+    /// socket (`yuna_socket::Server::serve`). After each round that woke, it
     /// logs its [`Counters`] at the `debug` level, in one line whose message is `counters`; with
     /// [`Compositor::log_rest_each_second`], each second that woke it, its clients named by
     /// process and seat.
@@ -1406,7 +1406,7 @@ impl Compositor {
     /// time whatever the clock: what woke it, by source, by client, and what it drew, by cause.
     /// A second's timer is armed by the first wake after a quiet second, never by itself: at
     /// rest nothing runs and nothing is logged. [`Compositor::run_until`] logs them, and the MCP
-    /// server ([`Server::dispatch`](crate::mcp::Server::dispatch)) at the end of each round.
+    /// server (`yuna_mcp::Server::dispatch`) at the end of each round.
     pub fn log_rest_each_second(&mut self) {
         self.state.rest.log_each_second();
     }
@@ -1654,10 +1654,10 @@ impl Compositor {
     /// On an agent's seat, whoever asks, an output's side, all outputs' pixels together and the name
     /// of every workspace a command names are bounded
     /// ([ADR-0183](../../../docs/adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)):
-    /// [`MAX_OUTPUT_SIDE`](crate::mcp::MAX_OUTPUT_SIDE),
-    /// [`MAX_OUTPUT_PIXELS`](crate::mcp::MAX_OUTPUT_PIXELS), past which an output configured is
+    /// [`MAX_OUTPUT_SIDE`](crate::MAX_OUTPUT_SIDE),
+    /// [`MAX_OUTPUT_PIXELS`](crate::MAX_OUTPUT_PIXELS), past which an output configured is
     /// refused only when it gains pixels, and
-    /// [`MAX_WORKSPACE_NAME`](crate::mcp::MAX_WORKSPACE_NAME).
+    /// [`MAX_WORKSPACE_NAME`](crate::MAX_WORKSPACE_NAME).
     pub fn command(&mut self, caller: Caller, command: Command) -> Result<Done, Refusal> {
         crate::command::run(&mut self.state, caller, command)
     }
@@ -1733,7 +1733,7 @@ impl Compositor {
     /// (ADR-0149): from now on, the new xdg-shell windows of the seat's clients open floating when
     /// `floating`, tiled otherwise, as a window rule would; those open already stay as they are.
     /// A floating window is asked 0 × 0, chooses its own size and follows its client's commits
-    /// (`yuna-layout`'s `floating.rs`). It breaks what [`Compositor::command`] holds: it takes no [`Caller`], so that it
+    /// (`yuna-layout/src/floating.rs`). It breaks what [`Compositor::command`] holds: it takes no [`Caller`], so that it
     /// checks none (ADR-0138, ADR-0146). Refused once the seat closed.
     #[doc(hidden)]
     pub fn set_seat_opens_floating(&mut self, floating: bool) -> Result<(), Refusal> {
@@ -1930,12 +1930,12 @@ impl Compositor {
         self.state.take_captures()
     }
 
-    /// Where on its output `target`, of the agent's seat, is shown now ([`State::shown_at`]).
+    /// Where on its output `target`, of the agent's seat, is shown now (`State::shown_at`).
     pub fn shown_at(&self, target: CaptureTarget) -> Option<(OutputId, PixelRect)> {
         self.state.shown_at(target)
     }
 
-    /// The size of the image a capture would have now ([`State::image_size`]).
+    /// The size of the image a capture would have now (`State::image_size`).
     pub fn image_size(
         &self,
         target: CaptureTarget,

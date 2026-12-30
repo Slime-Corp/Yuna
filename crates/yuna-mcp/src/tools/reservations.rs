@@ -44,7 +44,7 @@ use yuna_core::{CaptureMapping, MAX_OUTPUTS, PointerDescription};
 /// replies Yuna holds for a client that does not read: 16 + 7 + 32 MiB and the closings. The
 /// queue is passed by one reply or one answer, [`MAX_REPLY`](super::MAX_REPLY) at most; or, when
 /// a request closes a seat, by one of its calls' failures and its own reply, a sentence and a
-/// closing's 65,876 bytes, with ids under [`MAX_LINE`](crate::MAX_LINE) (`../mod.rs`). A
+/// closing's 65,876 bytes, with ids under [`MAX_LINE`](yuna_socket::MAX_LINE) (`../mod.rs`). A
 /// closing is answered within [`END_GRACE`](crate::END_GRACE) and
 /// [`KILL_WAIT`](crate::KILL_WAIT), 3 s, once its seat's init answers. While it waits for a
 /// program's tree, that tree is one of the 64 that run at once for every seat together

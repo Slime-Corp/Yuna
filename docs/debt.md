@@ -368,7 +368,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   its state ends them and removes the folders
   ([ADR-0080](adr/0080-what-survives-a-failure-and-yunas-own-panics.md)). Kept: no process is left
   to remove a folder once Yuna is killed, and the next start sweeps every folder that no living Yuna
-  holds, one a crash cut as it was made included (`mcp/programs/folder.rs`).
+  holds, one a crash cut as it was made included (`yuna-mcp/src/programs/folder.rs`).
 - A Yuna started with one of its standard streams closed (`2>&-`) may give that number to a
   socket: Xwayland and a seat's dbus-daemon, which take their descriptors above 2, are then
   refused their start with `InvalidInput`, where before they got the wrong descriptor silently.
@@ -440,7 +440,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   bytes ([ADR-0179](adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)). Kept: `from`
   and `to` are byte offsets, which a read from `to` follows without skipping or repeating a byte.
 - Every reply is written once, as its line (`tools/bounds.rs`, `bounded_line`;
-  `ToolResult::into_line`), then copied into the output queue (`ipc/lines.rs`,
+  `ToolResult::into_line`), then copied into the output queue (`yuna-socket/src/lines.rs`,
   `OutputQueue::push_line`, shared with the IPC socket): a capture's 5 MB once more. Kept: the
   queue is the IPC socket's too; one that took the line's own buffer when it is empty would save
   the copy.
@@ -470,9 +470,9 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   boundary, and the reads cut them alike (ADR-0182): a change past the cut is not told. Kept: an
   event holds 1 KiB of text at most (`yuna_ipc::MAX_EVENT_TEXT`), and once read its line, those
   texts escaped, 6.3 KB at the very worst; a seat's log some 7.7 MB at the very worst, about 0.4 MB
-  in practice (`ipc/log.rs`).
+  in practice (`yuna-socket/src/log.rs`).
 - An event read keeps its texts twice: as they came, from which its line was written, and escaped
-  in its line, up to 1 KiB more an event than the line alone (`ipc/log.rs`). Kept: the line is
+  in its line, up to 1 KiB more an event than the line alone (`yuna-socket/src/log.rs`). Kept: the line is
   written when first read, so that an event no reader reads costs no JSON, and dropping the texts
   then would need the log's readers to hold it mutably.
 - After any arrangement while a reader watches the events, every window told fullscreen, on every
@@ -522,7 +522,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   nowhere, until it ends or its seat closes. Kept: a program is forgotten once its own process
   ends, so that a client keeps its forgotten program's name (`tests/mcp.rs`); a guardian is
   killed only from inside its seat.
-- **A bound on memory that is not a group's holds less** (`mcp/programs/memory.rs`): without a
+- **A bound on memory that is not a group's holds less** (`yuna-mcp/src/programs/memory.rs`): without a
   systemd of the user's, a container or `agent-headless` say, the kernel's `RLIMIT_DATA` bounds each
   process apart, and neither counts memory shared between processes nor tells that it was reached.
   CI's machines have none for the tests: the group's own story, in `tests/mcp.rs`, is skipped there,
@@ -619,7 +619,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   rename or empty one, an output added or removed, a window closed on an unnamed workspace not
   last told shown, or an output that shows another (`events.rs`). Kept: the layout gives no
   lighter read; one comes with the layout's work at M2.13.
-- A subscription's state and pages wait until no arrangement is pending (`ipc/server.rs`): a
+- A subscription's state and pages wait until no arrangement is pending (`yuna-socket/src/server.rs`): a
   client that changes the layout after every refresh holds them back as long. Kept: the wait keeps a page
   from mixing a window's new workspace with its old place. The scene, which alone draws since M2.9, changes neither reason.
 - An idle connection keeps its place among the socket's 64 for as long as it stays open: a
@@ -627,7 +627,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   it closes them or ends. `yuna msg` has no time limit on a reply: a Yuna that stops answering
   holds it until it is killed. Kept: the socket is the user's own, and no consumer leaks or
   waits yet; taken up with Hollow's interface (Stage 2c), which keeps connections open.
-- The socket's mode, 0600, is set by its path after `bind` (`ipc/server.rs`, `bind`): a program
+- The socket's mode, 0600, is set by its path after `bind` (`yuna-socket/src/server.rs`, `bind`): a program
   of the same user that swaps the file in the runtime folder, mode 0700, between the two calls
   makes `chmod` change its file instead, and the socket keeps the mode the umask gave it. Kept:
   another user cannot reach the folder, and each connection's user is checked all the same;
@@ -646,7 +646,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   next kind added.
 - A subscriber of a seat with more than 1,024 windows, slower than its events, may fall off the
   log while its state's pages go out, and be sent `missed` and the state again, round after round,
-  as long as the events come faster than it reads (`ipc/server.rs`). Kept: inherent to ADR-0182's
+  as long as the events come faster than it reads (`yuna-socket/src/server.rs`). Kept: inherent to ADR-0182's
   log; no such seat or reader yet.
 
 ## Accessibility

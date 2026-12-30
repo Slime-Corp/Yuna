@@ -77,7 +77,7 @@ pub enum Source {
     /// that failed paused it.
     SocketPause,
     /// A seat's IPC socket: a program connected to it, sent a request, or can take more of its
-    /// reply (`ipc/server.rs`).
+    /// reply (`yuna-socket/src/server.rs`).
     IpcSocket,
     /// The clock's timer, due for an output's refresh.
     ClockRefresh,

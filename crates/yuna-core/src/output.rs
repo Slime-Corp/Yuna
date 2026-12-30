@@ -890,9 +890,9 @@ impl State {
 /// The most outputs a compositor keeps. Each costs its buffer, 4 bytes a pixel: about 33 MB at
 /// 3840 × 2160, but 1 GiB at 16,384 × 16,384, llvmpipe's limit on a side, so that the count
 /// alone bounds nothing. The commands of an agent's seat, through MCP or any other way, bound
-/// their size as well: a side of [`MAX_OUTPUT_SIDE`](crate::mcp::MAX_OUTPUT_SIDE), and the pixels
+/// their size as well: a side of [`MAX_OUTPUT_SIDE`](crate::MAX_OUTPUT_SIDE), and the pixels
 /// of 16 outputs at 3840 × 2160 for all of them together
-/// ([`MAX_OUTPUT_PIXELS`](crate::mcp::MAX_OUTPUT_PIXELS)), about 530 MB of buffers. The outputs
+/// ([`MAX_OUTPUT_PIXELS`](crate::MAX_OUTPUT_PIXELS)), about 530 MB of buffers. The outputs
 /// of `--output`, of the owner's seat's commands and of Yuna's library's methods are bounded by
 /// this count and the renderer's limit alone.
 pub const MAX_OUTPUTS: usize = 16;

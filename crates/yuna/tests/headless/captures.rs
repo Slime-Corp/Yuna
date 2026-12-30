@@ -717,7 +717,7 @@ fn a_capture_waiting_on_a_removed_output_fails() {
 }
 
 /// How long a capture waits for its frame before it fails: `MAX_WAIT`'s 50 s
-/// (`src/mcp/tools/mod.rs`). Written here rather than read from Yuna, so that `MAX_WAIT` moved
+/// (`yuna-mcp/src/tools/mod.rs`). Written here rather than read from Yuna, so that `MAX_WAIT` moved
 /// either way fails the test that waits for it; a timer set later than `MAX_WAIT` where the
 /// capture arms it passes if by less than [`LATE_BY_AT_MOST`].
 const CAPTURE_LIMIT: Duration = Duration::from_secs(50);
@@ -772,7 +772,7 @@ fn serve(mcp: &mut Mcp, answers: &mut HashMap<u64, (Instant, Value)>, id: u64, u
 /// not move: the frame never comes.
 ///
 /// It waits the whole 50 s (`docs/debt.md`, *Captures*): the limit runs on real time whatever
-/// the clock (`mcp/waits.rs`), and nothing shortens it without changing Yuna. It holds no lock
+/// the clock (`yuna-mcp/src/waits.rs`), and nothing shortens it without changing Yuna. It holds no lock
 /// meanwhile, its thread asleep in the server's rounds, and runs beside the rest of the suite.
 /// The wait is timed from before the request is sent, so that a correct Yuna can never answer
 /// earlier, however loaded the machine. [`STILL_WAITING_BEFORE`] the limit, a second capture of

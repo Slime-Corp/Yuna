@@ -44,7 +44,7 @@ pub struct Start {
     pub output: (u32, u32, f64, f64),
 }
 
-/// The starts ADR-0100 budgets: 1920 × 1080 at 60 Hz, `examples/instances.rs`'s default, and the
+/// The starts ADR-0100 budgets: 1920 × 1080 at 60 Hz, `yuna/examples/instances.rs`'s default, and the
 /// seats' default output, 3840 × 2160 at 240 Hz and scale 1.5.
 pub const STARTS: [Start; 2] = [
     Start {

@@ -2,7 +2,7 @@
 //! to the others and to the client
 //! ([ADR-0222](../../../docs/adr/0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md)).
 //! What a seat's Yuna does is tested on it alone, without the front (`mcp.rs`), and what the front
-//! decides on its model, without a process (`src/mcp/front/model/tests.rs`).
+//! decides on its model, without a process (`yuna-mcp/src/front/model/tests.rs`).
 
 #![allow(
     clippy::disallowed_methods,

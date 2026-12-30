@@ -1,6 +1,6 @@
 //! What is drawn again on the outputs, kept for those that watch: an agent's action, whose answer
 //! says what it changed; a capture that waits until its picture is still; a capture a click may
-//! aim at, refused once what it aims at was drawn again (`mcp/`).
+//! aim at, refused once what it aims at was drawn again (`yuna-mcp`).
 //!
 //! Each frame the scene draws comes with the rectangles it damaged. [`Watches::drew`] adds them to
 //! every [`Watch`] of that output, as the frame is given to the renderer: the frame a watch starts

@@ -3,7 +3,7 @@
 //! ([ADR-0170](../../../docs/adr/0170-a-command-interface-for-programs-an-ipc-socket-and-yuna-msg.md),
 //! [ADR-0180](../../../docs/adr/0180-the-ipcs-wire-json-lines-its-shapes-written-once-in-yuna-shared-with-mcp.md)
 //! to [ADR-0184](../../../docs/adr/0184-the-ipcs-socket-one-per-seat-the-users-alone-its-bounds-mcps.md)).
-//! `yuna msg` is its client, in the program (`main.rs`, `msg.rs`).
+//! `yuna msg` is its client, in the program (`yuna/src/main.rs`, `yuna/src/msg.rs`).
 //!
 //! - `shapes.rs`: the requests, replies and a subscription's messages, JSON lines, written once;
 //!   MCP's results use them for windows, outputs, workspaces and events. Their contract is

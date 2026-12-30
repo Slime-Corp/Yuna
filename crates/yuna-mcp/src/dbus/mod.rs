@@ -1,5 +1,5 @@
 //! Yuna's own D-Bus client: what the accessibility bus and the session bus of an agent's seat
-//! need, and nothing more (`mcp/accessibility/`).
+//! need, and nothing more (`accessibility/`).
 //!
 //! - `message.rs`: a message, its header Yuna's own, its header and body encoded through zbus's
 //!   `wire` module, the D-Bus wire format alone: no connection, runtime or executor of zbus's.

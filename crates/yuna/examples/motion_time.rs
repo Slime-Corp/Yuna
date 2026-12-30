@@ -1425,7 +1425,7 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             log_phase_started(Phase::Motion);
             log_operation(Operation::WorkspaceDown);
-            // What Yuna writes for a frame (`frames.rs`), with the fields read.
+            // What Yuna writes for a frame (`yuna-core/src/frames.rs`), with the fields read.
             tracing::debug!(
                 target: "yuna_core::frames",
                 output = 1,

@@ -321,7 +321,7 @@ impl Server {
     /// accepted it (`Server::resolve_arrivals`), which keeps the protocol error it was ended for
     /// while it is remembered; and the programs that ended, as their seats' inits told. Each
     /// event is written to JSON once, a program's exit here, the compositor's when `events`
-    /// first reads it (`ipc/log.rs`). The seat has a log from the first call after it was
+    /// first reads it (`yuna-socket/src/log.rs`). The seat has a log from the first call after it was
     /// made; closed, its log went with it, and its events are not told.
     pub(super) fn record_events(&mut self) {
         if let Some(seat) = self.live_seat() {

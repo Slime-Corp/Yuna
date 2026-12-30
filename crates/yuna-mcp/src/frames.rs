@@ -1,6 +1,6 @@
 //! The `frames` tool
 //! ([ADR-0155](../../../docs/adr/0155-a-frames-identity-an-opaque-id-numbered-rings-and-a-frames-tool.md)):
-//! an output's frames after the agent's cursor, from its seat's record (`frame_record.rs`), with
+//! an output's frames after the agent's cursor, from its seat's record (`yuna-core/src/frame_record.rs`), with
 //! the inputs and commits of the seat they cover, and when each was presented.
 //!
 //! It never waits: a frame comes at its output's refresh, which on a manual clock comes only once

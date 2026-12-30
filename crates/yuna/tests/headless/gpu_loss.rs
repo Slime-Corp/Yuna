@@ -1,4 +1,4 @@
-//! The GPU lost on demand ([`Compositor::lose_gpu`]) and frames that fail (`src/recovery.rs`): every
+//! The GPU lost on demand ([`Compositor::lose_gpu`]) and frames that fail (`yuna-core/src/recovery.rs`): every
 //! window keeps its picture, captures fail in a way that may be asked again, and Yuna tries again a
 //! bounded number of times. lavapipe, which nothing resets, plays the GPU.
 //!

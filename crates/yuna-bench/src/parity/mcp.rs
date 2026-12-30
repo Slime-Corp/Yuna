@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-/// The revision of MCP the client speaks, each call stating it (`yuna mcp`'s `protocol.rs`).
+/// The revision of MCP the client speaks, each call stating it (`yuna-mcp/src/protocol.rs`).
 const REVISION: &str = "2026-07-28";
 
 /// A call's error.

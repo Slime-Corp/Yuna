@@ -1879,7 +1879,7 @@ fn the_window_an_x11_drag_finds_over_a_wayland_window_is_named_and_xdnd_aware() 
 const REPEATED_ENTERS: usize = 200;
 
 /// How many times Yuna lets an X11 drag enter its proxy while it stays shown (`MAX_X11_ENTERS`
-/// in `xwayland/drag_session.rs`).
+/// in `yuna-core/src/xwayland/drag_session.rs`).
 const MOST_X11_ENTERS: usize = 2;
 
 /// A hostile X11 program, its drag over a Wayland window, sends Yuna's window over the root

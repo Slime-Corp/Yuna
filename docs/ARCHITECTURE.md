@@ -66,7 +66,7 @@ of this page that is written again explains its own.
 - The MCP `Server` owns the `Compositor`, the agents' programs, their logs, folder and homes, its
   seat's log of events and its accessibility buses.
 - On the owner's seat of `yuna --headless`, the IPC socket's `Server`
-  ([`ipc/server.rs`](../crates/yuna-socket/src/server.rs)) owns its socket, its connections and its
+  ([`yuna-socket/src/server.rs`](../crates/yuna-socket/src/server.rs)) owns its socket, its connections and its
   seat's log of events; the program holds it beside the `Compositor`, which it reaches between
   rounds through the `Compositor`'s interface ([The IPC socket](#the-ipc-socket)). On an agent's
   seat, MCP's `Server` owns the socket too, with or without an MCP client.
@@ -323,9 +323,9 @@ wires the crate behind a switch.
 | [`canary.rs`](../crates/yuna-core/src/canary.rs) | the parity script's canaries, costs injected only with the `parity-canary` feature, which no shipped build has |
 | [`tasks.rs`](../crates/yuna-core/src/tasks.rs) | the table of tasks and the one spawner of Yuna's threads, with their bounded joins |
 | [`xwayland/`](../crates/yuna-core/src/xwayland/mod.rs) | each seat's X display, its Xwayland and its X11 window manager |
-| [`dbus/`](../crates/yuna-mcp/src/dbus/mod.rs) | Yuna's own D-Bus client, for the seats' accessibility and session buses |
-| [`mcp/`](../crates/yuna-mcp/src/lib.rs) | the MCP server of a seat's Yuna, and `yuna mcp`'s front (`front/`) |
-| [`ipc/`](../crates/yuna-socket/src/lib.rs) | the IPC socket: its JSON shapes, which MCP shares, the JSON lines' framing, which MCP shares too, and its server |
+| [`yuna-mcp/src/dbus/`](../crates/yuna-mcp/src/dbus/mod.rs) | Yuna's own D-Bus client, for the seats' accessibility and session buses |
+| [`yuna-mcp`](../crates/yuna-mcp/src/lib.rs) | the MCP server of a seat's Yuna, and `yuna mcp`'s front (`front/`) |
+| [`yuna-socket`](../crates/yuna-socket/src/lib.rs) | the IPC socket: its JSON shapes, which MCP shares, the JSON lines' framing, which MCP shares too, and its server |
 | [`main.rs`](../crates/yuna/src/main.rs), `fatal.rs`, `msg.rs` | the program alone: its command line, its signals, its fatal path, and `yuna msg`, the IPC socket's client; its logs start through the library's `start_logging`, which WLCS's module shares |
 
 ### A round of the event loop
@@ -569,7 +569,7 @@ A command added is a variant in `yuna-ipc`, its window, output and workspace in
 that the compiler asks for them, and its dispatch here, with its story in
 `tests/headless/commands.rs`, or `output_commands.rs` for the outputs and the agents' bounds. Its
 wire form follows ([ADR-0180](adr/0180-the-ipcs-wire-json-lines-its-shapes-written-once-in-yuna-shared-with-mcp.md)):
-its request in `ipc/shapes.rs` (`Request`, `asked`, `command_kind`, `KINDS`), its example in
+its request in `yuna-socket/src/shapes.rs` (`Request`, `asked`, `command_kind`, `KINDS`), its example in
 `tests/contracts/socket.json`, full and minimal, and an `added-` changelog fragment; the lint on
 `command_kind` and the contract's test say what is missing.
 
@@ -606,7 +606,7 @@ socket's subscribers today, Hollow later ([ADR-0153](adr/0153-one-event-stream-m
    windows' ids copied.
 4. **Each event names its seat.** The core keeps no queue per reader: the seat's log is the bound,
    one type for MCP's `events` and the socket's subscribers
-   ([`ipc/log.rs`](../crates/yuna-socket/src/log.rs)): its last 1,024 events, numbered per seat, each
+   ([`yuna-socket/src/log.rs`](../crates/yuna-socket/src/log.rs)): its last 1,024 events, numbered per seat, each
    kept as the compositor told it and written to JSON once, when a reader first reads it, an
    output added or changed carrying its description as it was then. Each reader holds a cursor in
    it. MCP's server holds one ([The MCP server](#the-mcp-server)); the IPC socket's server one,
@@ -855,7 +855,7 @@ start no drag. The drag's icon is not drawn ([debt](debt.md)). [The seat's page]
 A drag enters the window under the pointer as it starts. A program starts it at a motion, and an
 agent may ask for the release at once: MCP's `release` alone waits, for the program to start its drag
 and the target to answer ([ADR-0232](adr/0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md),
-`mcp/input.rs`).
+`yuna-mcp/src/input.rs`).
 
 Between X11 and Wayland, drags go both ways in XDND
 ([ADR-0102](adr/0102-drag-and-drop-between-x11-and-wayland-a-drag-session-beside-smithays-grabs.md)).
@@ -1014,7 +1014,7 @@ layout outgrows the memory prepared for it after a mode change, its caller can a
 - **An agent's capture**, MCP's `capture`: the pixels of the whole output, a region in logical
   units, or the rectangle a window was drawn at. Its *capture mapping* says where the image lies in the output's logical units. The server
   encodes the PNG on its encoder threads, `MAX_ENCODERS` (4) or the cores less one at most
-  ([`mcp/captures.rs`](../crates/yuna-mcp/src/captures.rs)), and answers once the clock has
+  ([`yuna-mcp/src/captures.rs`](../crates/yuna-mcp/src/captures.rs)), and answers once the clock has
   reached the frame's boundary.
 - **A client's capture**, through `ext-image-copy-capture-v1`
   ([`screencopy.rs`](../crates/yuna-core/src/screencopy.rs)) or `wlr-screencopy-unstable-v1`
@@ -1059,7 +1059,7 @@ the agent's client ── lines ── the front ──┬── lines ── se
                                            └── lines ── seat 3's Yuna ── its programs
 ```
 
-- **The front** ([`mcp/front/`](../crates/yuna-mcp/src/front/mod.rs)) is what the client starts: one
+- **The front** ([`yuna-mcp/src/front/`](../crates/yuna-mcp/src/front/mod.rs)) is what the client starts: one
   thread and one `poll`, no compositor, no Mesa. It answers `initialize`, `ping` and `tools/list`
   itself, starts a Yuna at each `seat create`, 16 at most, and passes each other call to its seat's
   Yuna, under a number of its own, with its parameters. `model.rs` decides all of it without a
@@ -1078,7 +1078,7 @@ the agent's client ── lines ── the front ──┬── lines ── se
 - **The bounds** of the front, and what they come to for 16 seats, are in its module's
   documentation; those below are each Yuna's.
 
-[`mcp/mod.rs`](../crates/yuna-mcp/src/lib.rs) gives the server's parts, one module for each group
+[`yuna-mcp/src/lib.rs`](../crates/yuna-mcp/src/lib.rs) gives the server's parts, one module for each group
 of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools' schemas, which
 `tests/contracts/tools-list.json` holds as a contract
 ([ADR-0079](adr/0079-yunas-contracts-in-0-x-changes-announced-never-silent.md)). In a seat's Yuna:
@@ -1096,14 +1096,14 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   manual. The compositor has its seat from the start; `seat create` makes it live, once
   (`SeatStage`), and a Yuna asked for a second refuses it. Its `floating` has the seat's windows open
   floating ([rules](rules/layouts.md)).
-- **Two ways in** ([`mcp/client.rs`](../crates/yuna-mcp/src/client.rs), `asker.rs`,
+- **Two ways in** ([`yuna-mcp/src/client.rs`](../crates/yuna-mcp/src/client.rs), `asker.rs`,
   [`scripts.rs`](../crates/yuna-mcp/src/scripts.rs)). A tool's call comes from MCP's client or from a
   script, through the seat's [IPC socket](#the-ipc-socket); the call keeps its *asker*, to which its
   result goes. What each may do, and why, is on the [rules' page](rules/agents-tools.md).
 - **The tools**: `seat`, `outputs`, `workspaces`, `spawn`, `windows`, `events`, `frames`,
   `accessibility`, `capture`, `pointer`, `keyboard`, `clipboard`, `clock` and `rest`. Each one's
-  arguments are its schema and its results are told in its description (`mcp/tools/schemas.rs`); the
-  arguments are read in `mcp/tools/arguments.rs`, and the results made in `mcp/tools/results.rs` and
+  arguments are its schema and its results are told in its description (`yuna-mcp/src/tools/schemas.rs`); the
+  arguments are read in `yuna-mcp/src/tools/arguments.rs`, and the results made in `yuna-mcp/src/tools/results.rs` and
   the tool's own module.
 - **Calls that wait**, `windows`, `events`, `rest`, `clipboard get`, `accessibility`, a
   `spawn` waiting for its seat's buses, and `pointer` and `keyboard` until what they changed is
@@ -1112,18 +1112,18 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   start, its answer's worst size in bytes, kept in its own record; a call whose reservation would
   take what the calls waiting and the answers held reserve past `MAX_PROMISED` (32 MiB) is
   refused, a seat's closing never
-  ([`mcp/tools/reservations.rs`](../crates/yuna-mcp/src/tools/reservations.rs),
+  ([`yuna-mcp/src/tools/reservations.rs`](../crates/yuna-mcp/src/tools/reservations.rs),
   [ADR-0179](adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)).
   `notifications/cancelled` drops one, and a seat's closing fails those on it
-  ([`mcp/waits.rs`](../crates/yuna-mcp/src/waits.rs)). A capture waits for its frame, its encoder
+  ([`yuna-mcp/src/waits.rs`](../crates/yuna-mcp/src/waits.rs)). A capture waits for its frame, its encoder
   and its frame's boundary, its 5 MB image reserved. A seat has one capture at a time.
-- **What an action changed** ([`mcp/watching.rs`](../crates/yuna-mcp/src/watching.rs)). An action, a
+- **What an action changed** ([`yuna-mcp/src/watching.rs`](../crates/yuna-mcp/src/watching.rs)). An action, a
   capture that waits for a still picture, and each capture kept for `pointer` hold a *watch* on an
   output or a part of it ([`changes.rs`](../crates/yuna-core/src/changes.rs)): each frame drawn tells the
   watches its damage. A timer looks whether the watch is still, armed again only while something was
   drawn. A press aimed at a capture reads that capture's watch, and is refused where the pixel was
   drawn again.
-- **Programs** ([`mcp/programs/`](../crates/yuna-mcp/src/programs/mod.rs)). Each program `spawn`
+- **Programs** ([`yuna-mcp/src/programs/`](../crates/yuna-mcp/src/programs/mod.rs)). Each program `spawn`
   starts gets an environment of its own (`environment.rs`), its seat's *throwaway home*
   (`homes.rs`, [ADR-0105](adr/0105-an-agents-programs-on-a-throwaway-home.md)) and a log of its
   output (`log.rs`). Their folder, `yuna-mcp-<pid>` in `XDG_RUNTIME_DIR`, holds the seats'
@@ -1163,21 +1163,21 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   of their own, with SIGKILL as their parent-death signal, so that they end with Yuna however
   Yuna ends, and with none of Yuna's ambient capabilities
   ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)).
-- **Events** ([`mcp/events.rs`](../crates/yuna-mcp/src/events.rs),
+- **Events** ([`yuna-mcp/src/events.rs`](../crates/yuna-mcp/src/events.rs),
   [ADR-0153](adr/0153-one-event-stream-marks-at-the-change-mcps-log-per-seat-the-bound.md)). The
   server keeps a log of its seat's last `MAX_EVENTS` events, numbered per seat, so that `missed` is
   exact: the log type the IPC socket's subscribers read too
-  ([`ipc/log.rs`](../crates/yuna-socket/src/log.rs)), each event written to JSON once, when first
+  ([`yuna-socket/src/log.rs`](../crates/yuna-socket/src/log.rs)), each event written to JSON once, when first
   read, which `events` gives as it is. At each round's end, and at each `events` call, the server records the
   events the compositor built from its marks ([The compositor's events](#the-compositors-events)),
   an output added or changed with its description, a client that left with the program kept for
   it, and the programs reaped. The cursor is the agent's: the server keeps no state of a call.
-- **Frames** ([`mcp/frames.rs`](../crates/yuna-mcp/src/frames.rs)). `frames` reads an output's
+- **Frames** ([`yuna-mcp/src/frames.rs`](../crates/yuna-mcp/src/frames.rs)). `frames` reads an output's
   frames after the agent's cursor from its seat's record ([A frame](#a-frame)), with the inputs
   and commits they cover, `MAX_FRAMES_PER_REPLY` frames and `MAX_RECORDS_PER_REPLY` records each
   at most. `pointer` and `keyboard` number each call, and the inputs it sends name it. It never
   waits.
-- **Closing a seat** (`seat close`, [`mcp/seats.rs`](../crates/yuna-mcp/src/seats.rs)). The
+- **Closing a seat** (`seat close`, [`yuna-mcp/src/seats.rs`](../crates/yuna-mcp/src/seats.rs)). The
   compositor closes the seat at once ([Seats and input](#seats-and-input)) and the calls waiting
   on it fail. Then every process of the seat's init gets SIGTERM and SIGCONT through it (in
   namespace mode `kill(-1)` from the namespace's pid 1), and the seat's two bus daemons
@@ -1187,9 +1187,9 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   with the processes it found, as Yuna sees them; the seat's home goes. A process belongs to a seat by its init alone: `YUNA_SEAT`
   is given to each program and never read back.
 - **Bounds.** A line over `MAX_LINE` ends the connection, in the framing the IPC socket shares
-  (`ipc/lines.rs`). A reply's line takes `MAX_REPLY` (7 MiB) at most, and a reply that lists
+  (`yuna-socket/src/lines.rs`). A reply's line takes `MAX_REPLY` (7 MiB) at most, and a reply that lists
   records stops at 1 MiB of text and says where to read on
-  ([`mcp/tools/bounds.rs`](../crates/yuna-mcp/src/tools/bounds.rs)). While `MAX_QUEUED_OUTPUT` of
+  ([`yuna-mcp/src/tools/bounds.rs`](../crates/yuna-mcp/src/tools/bounds.rs)). While `MAX_QUEUED_OUTPUT` of
   replies wait, no further request is read, and a waiting call's answer is held, as its line,
   until the client reads. `windows` gives pages of
   `mcp::MAX_WINDOWS_PER_PAGE` (128) windows when asked, by window id; the socket's pages hold
@@ -1214,12 +1214,12 @@ which Yuna is the AT-SPI registry and the one reader, and a session bus given on
 started with accessibility, on which Yuna owns `org.a11y.Bus` and says that accessibility is on and a screen reader runs
 ([ADR-0190](adr/0190-accessibility-a-session-bus-beside-each-seats-chromium-woken-nothing-awake-at-rest.md)).
 An agent reads the trees of the programs it started with `accessibility: true` through the
-`accessibility` tool. [`mcp/accessibility/mod.rs`](../crates/yuna-mcp/src/accessibility/mod.rs)
+`accessibility` tool. [`yuna-mcp/src/accessibility/mod.rs`](../crates/yuna-mcp/src/accessibility/mod.rs)
 gives the call and its bounds; `bus.rs` the buses' start; `registry.rs` the registry's answers;
 `session.rs` the session bus's; `reader.rs` a walk, bounded in what it keeps of each reply;
 `placement.rs` where a node is in its window; `aiming.rs` the element a `pointer` action names; `flights.rs` the walks' calls waiting, and what a
 program that does not answer owes;
-[`dbus/`](../crates/yuna-mcp/src/dbus/mod.rs) Yuna's own D-Bus client.
+[`yuna-mcp/src/dbus/`](../crates/yuna-mcp/src/dbus/mod.rs) Yuna's own D-Bus client.
 
 - The seat's first `spawn` with `accessibility: true` starts both daemons, never before, once both
   sockets' paths are checked; a bus a failed start began is ended. Yuna owns
@@ -1261,9 +1261,9 @@ program that does not answer owes;
 Every seat has a socket for programs: `yuna --headless` serves `yuna-N` beside its `wayland-N` in
 `XDG_RUNTIME_DIR`, and each seat of `yuna mcp` one that `seat create` tells, `yuna_socket`
 ([rules](rules/agents-tools.md), [ADR-0184](adr/0184-the-ipcs-socket-one-per-seat-the-users-alone-its-bounds-mcps.md));
-`yuna msg` is its client. [`ipc/mod.rs`](../crates/yuna-socket/src/lib.rs) gives its parts.
+`yuna msg` is its client. [`yuna-socket/src/lib.rs`](../crates/yuna-socket/src/lib.rs) gives its parts.
 
-- **The wire** (`ipc/shapes.rs`,
+- **The wire** (`yuna-socket/src/shapes.rs`,
   [ADR-0180](adr/0180-the-ipcs-wire-json-lines-its-shapes-written-once-in-yuna-shared-with-mcp.md)).
   JSON lines: a request is one object with a snake-case `kind`, its unknown fields refused; a
   reply is `ok`, `refused` with the refusal's reason, its data and `Refusal`'s sentence, or
@@ -1271,10 +1271,10 @@ Every seat has a socket for programs: `yuna --headless` serves `yuna-N` beside i
   `yuna_ipc::Command`; MCP gives windows, outputs and workspaces with the same functions. The
   contract, `tests/contracts/socket.json`, is checked both ways, its revision with it
   ([ADR-0181](adr/0181-the-ipcs-contract-in-0-x-examples-checked-both-ways-a-protocol-revision.md)).
-- **On the loop** (`ipc/socket.rs`). The socket and each connection are sources, inserted
+- **On the loop** (`yuna-socket/src/socket.rs`). The socket and each connection are sources, inserted
   as `ipc_socket`, that only note what came. After each round,
   `Socket::serve` accepts, reads, answers through the `Compositor`'s interface, `command` and its
-  reads, as MCP's server does, and writes. `ipc/server.rs` calls it on the owner's seat, and MCP's
+  reads, as MCP's server does, and writes. `yuna-socket/src/server.rs` calls it on the owner's seat, and MCP's
   server on an agent's, whose log of events it shares. A request is answered in the round that
   reads it, but a tool's call that waits; a command's changes reach the clients at that round's end.
 - **The tools** (`call`). On an agent's seat, the request `call` runs a tool of MCP's as an agent's
@@ -1286,7 +1286,7 @@ Every seat has a socket for programs: `yuna --headless` serves `yuna-N` beside i
   credentials (`SO_PEERCRED`, `yuna_process::peer_credentials`), is closed at once; its pid is
   logged at debug, none for a program outside Yuna's PID namespace, which is served all the same.
   Each connection is a caller of the socket's seat: on an agent's seat it reaches that seat alone.
-- **Bounds**, MCP's framing (`ipc/lines.rs`): a line is `MAX_LINE`, 1 MiB, at most, past which
+- **Bounds**, MCP's framing (`yuna-socket/src/lines.rs`): a line is `MAX_LINE`, 1 MiB, at most, past which
   it is told why and closed; a line the input ends inside is told `malformed` after the lines
   before it, then closed; a connection holds one reply beyond what its socket takes, and no
   request of it is read meanwhile; `MAX_CONNECTIONS`, 64, are served at once, one more told why
@@ -1300,7 +1300,7 @@ Every seat has a socket for programs: `yuna --headless` serves `yuna-N` beside i
   of it is read or answered. The first subscriber has the compositor watch its events; the build
   that then tells every window, output and workspace is dropped, no subscriber having a cursor
   before it. Each round's end, the server logs the round's events in its seat's log
-  ([`ipc/log.rs`](../crates/yuna-socket/src/log.rs), the log type MCP's `events` reads too, 1,024
+  ([`yuna-socket/src/log.rs`](../crates/yuna-socket/src/log.rs), the log type MCP's `events` reads too, 1,024
   events numbered per seat), each written to JSON once, when first read, an output added or
   changed described as it is then, and sends each subscriber, one message at a time as its socket drains:
   1. `state`, once no arrangement is pending, right after a round's events were logged: the
@@ -1505,7 +1505,7 @@ To add a test:
   draws with the package's own Mesa and finds Xwayland and `dbus-daemon`, for Yuna alone: the
   caller's own `PATH`, `LD_LIBRARY_PATH`, `__EGL_VENDOR_LIBRARY_FILENAMES`, `VK_DRIVER_FILES` and
   `VK_LOADER_LAYERS_DISABLE` are kept in `YUNA_CALLER_*`, which `yuna mcp`'s programs get back
-  (`mcp/programs/environment.rs`). Its `bench` shell holds what the rivals' bench runs.
+  (`yuna-mcp/src/programs/environment.rs`). Its `bench` shell holds what the rivals' bench runs.
   `rust-toolchain.toml` pins the toolchain
   ([ADR-0125](adr/0125-the-rust-toolchain-an-exact-stable-version-a-nightly-for-fuzzing.md)).
 - `scripts/check.sh`: every automated check, which CI runs (`.github/workflows/ci.yml`);
@@ -1885,11 +1885,11 @@ test.
 4. For X11: [`xwayland/mod.rs`](../crates/yuna-core/src/xwayland/mod.rs), then
    [`xwayland/windows.rs`](../crates/yuna-core/src/xwayland/windows.rs) and the manager's
    [`manager/mod.rs`](../crates/yuna-core/src/xwayland/manager/mod.rs).
-5. For agents: [`mcp/mod.rs`](../crates/yuna-mcp/src/lib.rs), then the module of the tool you
+5. For agents: [`yuna-mcp/src/lib.rs`](../crates/yuna-mcp/src/lib.rs), then the module of the tool you
    change, and [`tests/headless/mcp.rs`](../crates/yuna/tests/headless/mcp.rs).
 6. For the rivals' bench: [`crates/yuna-bench/src/lib.rs`](../crates/yuna-bench/src/lib.rs), then
    [`scenarios.rs`](../crates/yuna-bench/src/scenarios.rs).
-7. For programs that drive Yuna: [`ipc/mod.rs`](../crates/yuna-socket/src/lib.rs), then
+7. For programs that drive Yuna: [`yuna-socket/src/lib.rs`](../crates/yuna-socket/src/lib.rs), then
    [`shapes.rs`](../crates/yuna-socket/src/shapes.rs) and
    [`server.rs`](../crates/yuna-socket/src/server.rs), the client
    [`msg.rs`](../crates/yuna/src/msg.rs), and the stories of

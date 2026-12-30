@@ -3,7 +3,7 @@
 //! [ADR-0184](../../../docs/adr/0184-the-ipcs-socket-one-per-seat-the-users-alone-its-bounds-mcps.md)).
 //! Bounded both ways: a line over [`MAX_LINE`] ends the connection, and replies wait in a queue
 //! whose length each server reads to stop reading requests while its client does not read its
-//! replies: MCP's past [`MAX_QUEUED_OUTPUT`](yuna_mcp::MAX_QUEUED_OUTPUT), the socket's as soon
+//! replies: MCP's past `yuna_mcp::MAX_QUEUED_OUTPUT`, the socket's as soon
 //! as one reply waits, and a subscriber's next message is queued only once the last was written
 //! whole.
 
@@ -144,7 +144,7 @@ impl OutputQueue {
     }
 
     /// Writes what waits to `fd`, which must not block, until it is all written or `fd` is full;
-    /// once all is written, frees a buffer past [`KEPT_CAPACITY`]. Fails when the reader has gone.
+    /// once all is written, frees a buffer past `KEPT_CAPACITY`. Fails when the reader has gone.
     pub fn write_to(&mut self, fd: impl AsFd) -> io::Result<()> {
         while self.written < self.bytes.len() {
             match rustix::io::write(&fd, &self.bytes[self.written..]) {

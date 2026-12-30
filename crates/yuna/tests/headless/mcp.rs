@@ -12,13 +12,16 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use yuna_clock::ClockMode;
 use yuna_colour::description::PG32UCDM;
-use yuna_core::{Compositor, Config, HeldFrames, OutputMode};
+use yuna_core::{
+    Compositor, Config, HeldFrames, MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME,
+    OutputMode,
+};
 use yuna_ipc::{Caller, Command};
 use yuna_mcp::{
-    MAX_CLIPBOARD_BYTES, MAX_LINE, MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_PROMISED,
-    MAX_QUEUED_OUTPUT, MAX_TEXT_REPLY, MAX_WAITING_CALLS, MAX_WINDOWS_PER_PAGE, MAX_WORKSPACE_NAME,
-    MODERN_REVISION, Server, Stop,
+    MAX_CLIPBOARD_BYTES, MAX_PROMISED, MAX_QUEUED_OUTPUT, MAX_TEXT_REPLY, MAX_WAITING_CALLS,
+    MAX_WINDOWS_PER_PAGE, MODERN_REVISION, Server, Stop,
 };
+use yuna_socket::{MAX_EVENTS, MAX_LINE};
 use yuna_types::{OutputId, SeatId};
 
 use crate::RED;
@@ -2119,7 +2122,7 @@ fn a_cursor_older_than_the_log_is_told_what_it_missed() {
     let newest = cursor(&mut mcp, seat);
     assert_eq!(newest, 4_002);
     let old = events(&mut mcp, json!({"seat": seat, "after": 0}));
-    let kept = yuna_mcp::MAX_EVENTS as u64;
+    let kept = MAX_EVENTS as u64;
     assert_eq!(old["missed"], json!(newest - kept), "{}", old["missed"]);
     let numbers = seqs(&old);
     assert_eq!(numbers.len(), yuna_mcp::MAX_EVENTS_PER_REPLY);
@@ -2506,7 +2509,7 @@ fn a_wait_whose_cursor_missed_events_is_answered_at_once() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
     let old = cursor(&mut mcp, seat);
-    for _ in 0..(yuna_mcp::MAX_EVENTS / 2 + 1) {
+    for _ in 0..(MAX_EVENTS / 2 + 1) {
         let created = mcp.call(
             "outputs",
             json!({"action": "create", "seat": seat, "width": 64, "height": 64, "rate": 60,
@@ -2681,7 +2684,7 @@ fn a_workspaces_name_past_its_bound_is_refused_wherever_it_is_named() {
 /// made by `seat create` or `outputs create` or given by `outputs configure`, is refused plainly
 /// before anything is made or changed. A side at the bound is taken, and an output configured is
 /// counted with its new mode alone. The pixels' bound itself is checked to the pixel by the
-/// dispatch's tests (`src/command.rs`), which allocate nothing: here, one output of
+/// dispatch's tests (`yuna-core/src/command.rs`), which allocate nothing: here, one output of
 /// 8,192 × 8,192 costs 256 MiB.
 #[test]
 fn an_output_past_its_side_or_the_pixels_of_16_4k_outputs_is_refused() {

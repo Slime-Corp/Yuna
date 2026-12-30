@@ -14,7 +14,7 @@ rustix = { workspace = true, features = ["event", "fs", "mm", "net", "pipe", "pr
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-# D-Bus's wire format, for the seats' accessibility and session buses (`src/dbus/`).
+# D-Bus's wire format, for the seats' accessibility and session buses (`dbus/`).
 zbus.workspace = true
 # The clock's mode, the colours, the workspaces and the refreshes that the core's descriptions name.
 yuna-clock = { path = "../yuna-clock" }

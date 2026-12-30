@@ -1,4 +1,4 @@
-//! What happens while a capture is copied, off the loop (`src/captures_out.rs`): the output is drawn
+//! What happens while a capture is copied, off the loop (`yuna-core/src/captures_out.rs`): the output is drawn
 //! again, its size changes, it goes, or whoever asked stops waiting. The copies are held where the
 //! moment matters ([`Compositor::hold_captures`]).
 //!

@@ -14,16 +14,16 @@
 //! its scheduling class; and its clock.
 //!
 //! - **The state thread**, the thread that made the [`Compositor`](crate::Compositor).
-//!   - Owner: the program (`main.rs`), or the test that made it.
+//!   - Owner: the program (`yuna/src/main.rs`), or the test that made it.
 //!   - Inbox: the event loop's sources, each bounded where it reads
 //!     ([ADR-0131](../../../docs/adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)); what
 //!     it sends is bounded too: a client past 1 MiB of unread events is ended
 //!     ([ADR-0136](../../../docs/adr/0136-a-client-that-stops-reading-1-mib-and-its-motion-merged.md)).
 //!   - Stop: last; it stops every other task, then returns.
-//!   - Failure: fatal. The panic hook ends the process (`fatal.rs`,
+//!   - Failure: fatal. The panic hook ends the process (`yuna/src/fatal.rs`,
 //!     [ADR-0080](../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)); the
 //!     keeper that starts Yuna again comes with the desktop, at Stage 2b.
-//!   - Class: normal. Clock: Yuna's [`Clock`](crate::Clock), real or manual.
+//!   - Class: normal. Clock: Yuna's [`Clock`](yuna_clock::Clock), real or manual.
 //! - **[`Task::X11Manager`]**, `yuna-x11-<seat>`, one per running Xwayland (`xwayland/manager/`).
 //!   - Owner: its seat's Xwayland, in `xwayland/mod.rs`.
 //!   - Inbox: what Yuna owes it (`owed.rs`), a list under a `Mutex` that the state thread locks
@@ -40,7 +40,7 @@
 //!   - Class: normal. Clock: Yuna's. On the real clock, the monotonic clock; on the manual
 //!     clock, the time Yuna sends it at each round's end, its next time limit told back so that
 //!     an advance passes it (`manager/time.rs`, [debt](../../../docs/debt.md#xwayland)).
-//! - **[`Task::Encoder`]**, `yuna-capture`, in `yuna mcp` (`mcp/captures.rs`).
+//! - **[`Task::Encoder`]**, `yuna-capture`, in `yuna mcp` (`yuna-mcp/src/captures.rs`).
 //!   - Owner: `yuna mcp`'s server.
 //!   - Inbox: none; it takes its frame when it starts, and sends its one image back on a channel
 //!     that holds `MAX_ENCODERS` images, in its type. At most `MAX_ENCODERS`, 4, run at once, or
@@ -75,7 +75,7 @@
 //!     its work from then on.
 //!   - Class: normal. Clock: none; on the manual clock the loop does its work in its place.
 //!
-//! - **[`Task::Sweep`]**, `yuna-sweep`, in `yuna mcp`'s front (`mcp/front/`), which has no state
+//! - **[`Task::Sweep`]**, `yuna-sweep`, in `yuna mcp`'s front (`yuna-mcp/src/front/`), which has no state
 //!   thread: its process's first thread runs it.
 //!   - Owner: the front.
 //!   - Inbox: none; it removes the folders that killed Yunas left, once, and ends. One at a time.

@@ -13,14 +13,14 @@
 //!
 //! **Threads.** Everything the compositor holds runs on one thread, the *state thread*: the thread
 //! that made it, which runs its event loop, in `yuna mcp` the server, and in `yuna --headless` the
-//! IPC socket's server (`ipc/`). It never waits on a client, a program's pipe or an X server: each
+//! IPC socket's server (`yuna-socket`). It never waits on a client, a program's pipe or an X server: each
 //! source only notes what came, and the loop reads it when it is ready. Beside it run one X11
 //! window manager for each running Xwayland, on a thread of its own (`yuna-x11-<seat>`,
 //! `xwayland/manager/`), which waits on X11 so that the loop never does; and, in `yuna mcp`, the
-//! threads that encode captures (`yuna-capture`, `mcp/captures.rs`). `yuna mcp`'s front
-//! (`mcp/front/`) holds no compositor: it runs on its process's first thread, and sweeps old
+//! threads that encode captures (`yuna-capture`, `yuna-mcp/src/captures.rs`). `yuna mcp`'s front
+//! (`yuna-mcp/src/front/`) holds no compositor: it runs on its process's first thread, and sweeps old
 //! folders on another (`yuna-sweep`). A panic of the state thread is fatal; one of another thread
-//! ends that thread's work alone (`fatal.rs`). Every thread starts through one spawner, and the
+//! ends that thread's work alone (`yuna/src/fatal.rs`). Every thread starts through one spawner, and the
 //! table of tasks in `tasks.rs` gives each its owner, its inbox, its stop and its failure.
 //!
 //! Each module has one job; `docs/ARCHITECTURE.md` lists them (*Modules*) and gives the flows
@@ -148,7 +148,7 @@ pub enum Error {
     Keyboard(String),
     /// The Wayland socket could not be created, most often because `XDG_RUNTIME_DIR` is unset.
     Socket(String),
-    /// The IPC socket could not be created beside the Wayland socket (`ipc/server.rs`).
+    /// The IPC socket could not be created beside the Wayland socket (`yuna-socket/src/server.rs`).
     IpcSocket(String),
     /// The event loop or the display failed.
     EventLoop(String),

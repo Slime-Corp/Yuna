@@ -1,6 +1,6 @@
 //! An X11 window's opening, from Yuna's side of XWayland: its pairing with the surface Xwayland
 //! draws it into, in each order the two meet, the order taken read from Yuna's counters
-//! (`xwayland/windows.rs` tests every order alone, on the struct that pairs them); the size its
+//! (`yuna-core/src/xwayland/windows.rs` tests every order alone, on the struct that pairs them); the size its
 //! hints may ask, bounded by its seat's outputs as they are when it opens and as they change; the
 //! activation token its startup id names; and the menus one Xwayland shows at once, and shows again once others go.
 //!
@@ -53,7 +53,7 @@ pub(crate) fn pairings_since(compositor: &Compositor, before: (u64, u64)) -> (u6
 /// window of its own [`RENAMES`] times, then maps a menu: X11 queues the menu's serial for the
 /// manager behind every rename, each of which the manager reads, while Xwayland commits the
 /// menu's surface to Yuna at once. Yuna's counters say the menu was paired commit first, and the
-/// menu is drawn where its program put it. `xwayland/windows.rs`'s tests force each order alone.
+/// menu is drawn where its program put it. `yuna-core/src/xwayland/windows.rs`'s tests force each order alone.
 #[test]
 fn a_surface_committed_before_its_windows_serial_is_paired_with_it() {
     let mut seat = X11Seat::new("pair-commit", &[at_1_5()], ClockMode::Real, off());
