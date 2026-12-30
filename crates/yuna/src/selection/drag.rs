@@ -89,10 +89,15 @@ impl DragSource {
         }
     }
 
-    /// The target accepts `mime_type`, or nothing.
+    /// The target accepts `mime_type`, or nothing. A client is told only what changes, here and of
+    /// the action; an X11 source waits for an answer to each place.
     pub(crate) fn accepted(&self, mime_type: Option<String>) {
         match self {
-            DragSource::Client(source) => source.target(mime_type),
+            DragSource::Client(source) => {
+                if offers_of(source).is_none_or(|offers| offers.is_new_type(mime_type.as_ref())) {
+                    source.target(mime_type);
+                }
+            }
             DragSource::Local(_) => {}
             DragSource::X11(source) => source.accepted(mime_type),
         }
@@ -102,7 +107,9 @@ impl DragSource {
     pub(crate) fn action_chosen(&self, action: DndAction) {
         match self {
             DragSource::Client(source) => {
-                if source.version() >= wl_data_source::EVT_ACTION_SINCE {
+                if source.version() >= wl_data_source::EVT_ACTION_SINCE
+                    && offers_of(source).is_none_or(|offers| offers.is_new_action(action))
+                {
                     source.action(action);
                 }
             }

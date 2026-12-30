@@ -73,6 +73,9 @@ struct Offered {
     actions: DndAction,
     /// The selection it was last set as, on which seat.
     set_as: Option<(SeatId, Selection)>,
+    /// What it was last told of its drag's target, once it was: the type accepted and the action.
+    told_type: Option<Option<String>>,
+    told_action: Option<DndAction>,
 }
 
 impl Default for Offered {
@@ -82,6 +85,8 @@ impl Default for Offered {
             bytes: 0,
             actions: DndAction::empty(),
             set_as: None,
+            told_type: None,
+            told_action: None,
         }
     }
 }
@@ -120,6 +125,22 @@ impl Offers {
 
     pub(super) fn actions(&self) -> DndAction {
         self.lock().actions
+    }
+
+    /// Its drag's target accepts `mime_type`, or nothing: whether its client is yet to be told. A
+    /// target answers each motion, and a source that is frozen would be sent every answer.
+    pub(super) fn is_new_type(&self, mime_type: Option<&String>) -> bool {
+        let told = &mut self.lock().told_type;
+        let is_new = told.as_ref().map(Option::as_ref) != Some(mime_type);
+        if is_new {
+            *told = Some(mime_type.cloned());
+        }
+        is_new
+    }
+
+    /// Its drag will take `action`: whether its client is yet to be told.
+    pub(super) fn is_new_action(&self, action: DndAction) -> bool {
+        self.lock().told_action.replace(action) != Some(action)
     }
 }
 

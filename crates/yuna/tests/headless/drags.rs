@@ -454,10 +454,8 @@ fn a_target_that_accepts_once_the_drag_left_is_not_heard() {
     drag.compositor
         .pointer_move(drag.seat, Some(output), 1900.0, 1070.0)
         .expect("a move off every window");
-    let left = [
-        LEFT_ITS_OWN,
-        SourceDragEvent::Action(DndAction::empty().bits()),
-    ];
+    // The target chose no action yet: leaving it changes nothing for the source.
+    let left = [LEFT_ITS_OWN];
     assert_eq!(drag.told(), left);
     target.accept(offer, serial, Some(TEXT));
     target.set_actions(offer, DndAction::Copy, DndAction::Copy);
