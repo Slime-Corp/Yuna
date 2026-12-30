@@ -137,6 +137,71 @@ fn the_theme_default_is_looked_in_however_many_come_before() {
     assert_eq!(machine.shown("one", "text"), Some(2));
 }
 
+/// `default` may be of another look: a theme's own near cursor suits it better.
+#[test]
+fn a_themes_own_near_cursor_comes_before_the_theme_default() {
+    let machine = Machine::new();
+    machine.write("a/one/index.theme", "Inherits=two");
+    machine.cursor("a/two/cursors/size_all", 1);
+    machine.cursor("a/two/cursors/left_ptr", 2);
+    machine.cursor("a/default/cursors/all-resize", 3);
+    machine.cursor("a/default/cursors/pointer", 4);
+    assert_eq!(machine.shown("one", "all-resize"), Some(1));
+    assert_eq!(
+        machine.shown("one", "pointer"),
+        Some(4),
+        "better than the theme's arrow"
+    );
+}
+
+#[test]
+fn what_default_inherits_from_is_looked_in_even_where_the_themes_before_it_end_with_it() {
+    let machine = Machine::new();
+    machine.write("a/default/index.theme", "Inherits=last");
+    machine.cursor("a/last/cursors/pointer", 1);
+    for count in 28..34 {
+        let mut before: Vec<_> = (0..count).map(|number| format!("none{number}")).collect();
+        before.push("default".to_owned());
+        machine.write(
+            "a/one/index.theme",
+            format!("Inherits={}", before.join(",")),
+        );
+        assert_eq!(machine.shown("one", "pointer"), Some(1), "{count}");
+    }
+}
+
+/// A service whose user's folders are closed to it still finds the system's themes.
+#[test]
+fn files_that_cannot_be_opened_do_not_end_a_search() {
+    let machine = Machine::new();
+    machine.write("b/one/index.theme", "Inherits=two");
+    let closed: Vec<_> = (0..9).map(|number| format!("closed{number}")).collect();
+    for folder in &closed {
+        for theme in ["one", "two"] {
+            // A folder in a file's place cannot be opened as one, whoever runs the test, root included.
+            for name in ["ew-resize", "sb_h_double_arrow"] {
+                let path = machine.folder(&format!("{folder}/{theme}/cursors/{name}"));
+                fs::create_dir_all(path).unwrap();
+            }
+        }
+    }
+    machine.cursor("b/two/cursors/ew-resize", 1);
+    let mut folders: Vec<_> = closed.iter().map(|folder| machine.folder(folder)).collect();
+    folders.push(machine.folder("b"));
+    let found = Theme::new("one", 24, folders).cursor("ew-resize", 24);
+    assert_eq!(found.pictures, [picture(1)]);
+}
+
+#[test]
+fn a_faulty_file_is_told_once() {
+    let machine = Machine::new();
+    machine.write("a/one/cursors/left_ptr", "a text, longer than a header");
+    let theme = Theme::new("one", 24, vec![machine.folder("a")]);
+    for shape in ["default", "context-menu"] {
+        assert_eq!(theme.cursor(shape, 24).refused.len(), 1, "{shape}");
+    }
+}
+
 /// A pipe that nobody writes to would hold a plain opening for ever.
 #[test]
 fn a_pipe_is_refused_without_waiting() {

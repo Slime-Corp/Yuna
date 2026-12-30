@@ -104,6 +104,10 @@ proptest! {
             true => "default".to_owned(),
             false => format!("{case}-{theme}"),
         };
+        // What a case that failed left: every case has its own.
+        for folder in folders {
+            let _ = fs::remove_dir_all(folder.join("default"));
+        }
         for (at, theme) in themes.iter().enumerate() {
             for (part, (folder, (cursors, inherited))) in folders.iter().zip(theme).enumerate() {
                 let folder = folder.join(name(at));
