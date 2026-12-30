@@ -891,11 +891,14 @@ dependencies = [
  "wayland-server",
  "x11rb",
  "xkbcommon",
+ "yuna-clock",
  "yuna-colour",
+ "yuna-headless",
  "yuna-input",
  "yuna-ipc",
  "yuna-layout",
  "yuna-motion",
+ "yuna-output",
  "yuna-process",
  "yuna-render",
  "yuna-scene",
@@ -905,6 +908,10 @@ dependencies = [
  "yuna-wayland",
  "zbus",
 ]
+
+[[package]]
+name = "yuna-clock"
+version = "0.1.0"
 
 [[package]]
 name = "yuna-colour"
@@ -922,9 +929,18 @@ dependencies = [
  "wayland-protocols-wlr",
  "xkbcommon",
  "yuna",
+ "yuna-clock",
  "yuna-seat",
  "yuna-types",
  "yuna-wayland",
+]
+
+[[package]]
+name = "yuna-headless"
+version = "0.1.0"
+dependencies = [
+ "yuna-output",
+ "yuna-types",
 ]
 
 [[package]]
@@ -957,6 +973,13 @@ version = "0.1.0"
 dependencies = [
  "rustc-hash",
  "yuna-layout",
+ "yuna-types",
+]
+
+[[package]]
+name = "yuna-output"
+version = "0.1.0"
+dependencies = [
  "yuna-types",
 ]
 

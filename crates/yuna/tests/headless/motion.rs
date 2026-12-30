@@ -18,9 +18,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use yuna::mcp::Server;
 use yuna::{
-    AGENT_SEAT, BUTTON_LEFT, CaptureSize, CaptureTarget, ClockMode, Compositor, Config, Fault,
-    FrameOutcome, FrameRecord, OWNER_SEAT, OutputMode, PageLimits,
+    AGENT_SEAT, BUTTON_LEFT, CaptureSize, CaptureTarget, Compositor, Config, Fault, FrameOutcome,
+    FrameRecord, OWNER_SEAT, OutputMode, PageLimits,
 };
+use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command};
 use yuna_motion::{Change, Drawn, Motion, Settings, SpringParams};
 use yuna_types::{Direction, OutputId, PixelRect, Rect, SeatId, WindowId};

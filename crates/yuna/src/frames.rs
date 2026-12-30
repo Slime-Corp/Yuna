@@ -13,7 +13,8 @@
 //! drawing ends before that refresh: at a fixed rate, the first boundary after its last refresh
 //! whose time minus the lead is not yet past, and, while its motion runs, after the boundary its
 //! last frame sampled (step 2 below). The lead is the longest drawing of the last
-//! [`DRAWING_WINDOW`], each at least [`DRAWING_FLOOR`], plus [`LEAD_MARGIN`], at most one period;
+//! [`DRAWING_WINDOW`], each at least [`DRAWING_FLOOR`](yuna_output::DRAWING_FLOOR), plus
+//! [`LEAD_MARGIN`](yuna_output::LEAD_MARGIN), at most one period;
 //! a drawing is timed from its deadline to its end, which with Vulkan the GPU's own clock gives, or on the
 //! processor the task that waits for it (`flights.rs`).
 //!
@@ -59,7 +60,7 @@
 //!
 //! What follows what is drawn, hit tests, the pointer's focus and MCP's `windows`, reads an
 //! output's motion now, or at the time its last frame sampled if that is later
-//! (`VirtualOutput::motion_read_at`): never a motion that frame drew past. Once the refresh that
+//! (`OutputState::motion_read_at`): never a motion that frame drew past. Once the refresh that
 //! sampled a motion's end has run, they read the output at rest, as that frame shows it, though
 //! the clock has not reached that end.
 //!
@@ -73,7 +74,8 @@
 //! A window's popups go with it: drawn just above it, at its rectangle and alpha, called back,
 //! reported presented or discarded, and entering or leaving outputs with its own surfaces.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
+use std::fmt;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -87,23 +89,24 @@ use smithay::utils::{Monotonic, SERIAL_COUNTER};
 use smithay::wayland::compositor::{
     SurfaceAttributes, SurfaceData, TraversalAction, with_surface_tree_downward,
 };
-use smithay::wayland::presentation::PresentationFeedbackCachedState;
+use smithay::wayland::presentation::{PresentationFeedbackCachedState, Refresh};
 use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_layout::Placed;
 use yuna_motion::{Change, Drawn, Frame};
+use yuna_output::{Ask, RefreshAt, RefreshLength};
 use yuna_types::{FrameId, OutputId, Rect, SeatId, WindowId};
 
-use crate::Error;
 use crate::clock::Deadline;
 use crate::command::refusal;
-use crate::flights::Refreshed;
-use crate::output::{RefreshAt, VirtualOutput};
+use crate::flights::{NOT_DRAWN, Refreshed};
+use crate::output::OutputState;
 use crate::popups::for_each_window_surface;
 use crate::rest::{DrawCause, Source, Wake};
 use crate::seat_check::Did;
 use crate::shell::Told;
+use crate::showing::Presented;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
@@ -111,23 +114,17 @@ use crate::xwayland::ShownMenus;
 /// presented, or discarded.
 pub(crate) type TakenFeedback = OutputPresentationFeedback;
 
-/// The later of two refreshes, by number.
-pub(crate) fn later(a: RefreshAt, b: RefreshAt) -> RefreshAt {
-    if b.seq > a.seq { b } else { a }
+/// Tells the clients of `feedback` that their frame showed at the refresh `at`, of `length`.
+pub(crate) fn tell_presented(feedback: &mut TakenFeedback, at: RefreshAt, length: RefreshLength) {
+    let refresh = match length {
+        RefreshLength::Fixed(period) => Refresh::Fixed(period),
+        RefreshLength::Variable(shortest) => Refresh::Variable(shortest),
+    };
+    feedback.presented::<Duration, Monotonic>(at.at, refresh, at.seq, Kind::Vsync);
 }
 
 /// The shortest time between two frame callbacks of a hidden window.
 pub const HIDDEN_FRAME_INTERVAL: Duration = Duration::from_secs(1);
-
-/// How long a drawing counts in its output's lead after it ended.
-pub const DRAWING_WINDOW: Duration = Duration::from_millis(500);
-
-/// The least a drawing counts in its output's lead, KWin's: power states of a CPU or a GPU may
-/// slow the next drawing ([ADR-0031](../../../docs/adr/0031-frames-drawn-ahead-of-their-boundary.md)).
-pub const DRAWING_FLOOR: Duration = Duration::from_millis(2);
-
-/// What the lead keeps beyond the longest recent drawing, KWin's.
-pub const LEAD_MARGIN: Duration = Duration::from_millis(1);
 
 impl State {
     /// Marks the layout changed: every output arranges it again at its next refresh, a change of
@@ -214,8 +211,9 @@ impl State {
         let output = &mut self.outputs[index];
         let paced = !output.content_pending || output.content_misses >= 2;
         // At a fixed rate nothing is paced: a refresh armed stands, as before VRR.
-        let variable = output.timing.is_variable();
-        if self.clock.is_armed(deadline) && (!variable || paced || output.armed_for_content) {
+        let variable = output.screen.timing().is_variable();
+        let armed = self.clock.is_armed(deadline);
+        if armed && (!variable || paced || output.armed_for_content) {
             return;
         }
         // While its motion runs, a frame is ready no sooner than just after the time its last
@@ -223,50 +221,34 @@ impl State {
         // that frame, if drawn at once and faster than predicted, showed before the refresh it
         // sampled (ADR-0054). At rest, the frame is the arrangement whatever the time it
         // samples: a client's frames keep the soonest refresh they can reach.
-        let ready_after = if output.in_motion {
+        let samples_after = if output.in_motion {
             output.sampled_at.saturating_add(Duration::from_nanos(1))
         } else {
             Duration::ZERO
         };
-        let period = output.mode.period();
-        // At a fixed rate, the boundary after its last refresh has passed; under VRR, the panel
-        // may start a refresh now: no frame waits for its own.
-        let idle = output.timing.is_idle(now, output.last_refresh, paced);
-        let (at, aimed, sampled) = if idle {
-            // Drawn at once, a frame is shown at the first refresh after its drawing ends: its
-            // motion is sampled there, its drawing predicted from the output's recent ones. Not
-            // the lead, whose floor and margin keep a deadline safe rather than predict: a frame
-            // shown before the refresh it sampled leaves that refresh nothing new to show.
-            let drawing = output.drawings.expected(now, period);
-            let ready = now.saturating_add(drawing).max(ready_after);
-            (
+        let aim = output.drawings.aim(
+            output.screen.timing(),
+            Ask {
                 now,
-                output.timing.reachable(now, output.last_refresh, paced),
-                output.timing.reachable(ready, output.last_refresh, paced),
-            )
-        } else {
-            let lead = output.drawings.lead(now, period);
-            let ready = now.saturating_add(lead).max(ready_after);
-            let ready = output.timing.reachable(ready, output.last_refresh, paced);
-            (ready.at.saturating_sub(lead), ready, ready)
-        };
-        if self.clock.is_armed(deadline) && output.armed_at <= at {
+                last: output.last_refresh,
+                paced,
+                samples_after,
+            },
+        );
+        if armed && output.armed.at <= aim.at {
             // The refresh armed for nothing new comes first already: it draws the new content.
             output.armed_for_content = true;
             return;
         }
         output.armed_for_content = !paced;
-        output.armed_refresh = aimed;
-        output.armed_sample_at = sampled.at;
-        output.armed_at = at;
-        output.armed_at_once = idle;
+        output.armed = aim;
         // A refresh armed anew is a new frame; one aimed again keeps its id (ADR-0155).
-        if !self.clock.is_armed(deadline) {
-            output.frame = FrameId(self.next_frame_id);
+        if !armed {
             output.frame_armed_at = now;
-            self.next_frame_id += 1;
+            let frame = self.outputs.take_frame_id();
+            self.outputs[index].frame = frame;
         }
-        self.clock.arm(deadline, at);
+        self.clock.arm(deadline, aim.at);
     }
 
     /// Arms `output`'s next refresh if one was wanted while it waited for a frame, which ended at
@@ -304,7 +286,7 @@ impl State {
         let cause = DrawCause::Commit(self.committing_client);
         if mapped && self.layout_dirty && !self.outputs.is_empty() {
             // The arrangement arms every output; the commit is among its own output's causes. With
-            // no output, no arrangement comes: a hidden window waits below.
+            // no output, it arms none: a hidden window waits below.
             if let Some(output) = shown_on
                 && content
             {
@@ -404,6 +386,7 @@ impl State {
         };
         match deadline {
             Deadline::Refresh(output) => of_output(Source::ClockRefresh, output),
+            Deadline::ShowAgain(output) => of_output(Source::ClockRefresh, output),
             Deadline::Presentation(output) => of_output(Source::ClockPresentation, output),
             Deadline::HiddenFrames => Wake::of(Source::ClockHiddenFrames),
             Deadline::Again => Wake::of(Source::ClockRefresh),
@@ -417,7 +400,8 @@ impl State {
     pub(crate) fn fire(&mut self, deadline: Deadline) {
         match deadline {
             Deadline::Refresh(output) => self.refresh(output),
-            Deadline::Presentation(output) => self.send_presentations(output),
+            Deadline::ShowAgain(output) => self.show_again(output),
+            Deadline::Presentation(output) => self.hear_screen(output),
             Deadline::HiddenFrames => self.send_hidden_frames(),
             Deadline::X11Answers => self.x11_answers_due(),
             Deadline::Drags => self.drags_due(),
@@ -557,24 +541,18 @@ impl State {
         match drawing {
             Ok(Some(given)) => self.frame_given(index, refreshed, given),
             Ok(None) => {
-                self.need_not_draw_again(index, false);
-                let output = &mut self.outputs[index];
-                if let Some(failed) = output.failed_drawings.drew() {
-                    tracing::info!(output = output.id.0, failed, "frames are drawn again");
-                }
+                let output = &self.outputs[index];
                 // While a motion runs, a VRR panel is shown the same frame again, so that it
                 // refreshes where this refresh is counted and keeps the motion's pace: shown
                 // nothing, it would show the next frame sooner than a shortest refresh after this
                 // one, and after a few such refreshes insert its own below its range. Otherwise
                 // content updates show with the frame this refresh aimed at.
-                let presented = if output.in_motion && output.timing.is_variable() {
-                    output
-                        .timing
-                        .present(now, running.aimed, output.last_refresh)
+                if output.in_motion && output.screen.timing().is_variable() {
+                    self.show_unchanged(index, refreshed);
                 } else {
-                    running.aimed
-                };
-                self.end_refresh(index, refreshed, None, presented);
+                    self.need_not_draw_again(index);
+                    self.end_refresh(index, refreshed, None, Presented::AsAimed);
+                }
             }
             Err(error) => {
                 let crowded = self.too_many_frames_out();
@@ -586,7 +564,7 @@ impl State {
                 }
                 let waits_for_a_frame = output.flight.is_some() || crowded;
                 self.log_failed_drawing(index, &error);
-                self.fail_refresh(index, refreshed);
+                self.fail_refresh(index, refreshed, None, NOT_DRAWN);
                 if !waits_for_a_frame {
                     self.draw_again_later(index);
                 }
@@ -644,9 +622,9 @@ impl State {
         any.then_some(feedback)
     }
 
-    /// Logs that output `index`'s frame could not be drawn, for `error`, at most a line a
+    /// Logs that output `index`'s frame could not be drawn, or shown, for `error`, at most a line a
     /// [`FAILED_DRAWINGS_LOG_PERIOD`].
-    pub(crate) fn log_failed_drawing(&mut self, index: usize, error: &Error) {
+    pub(crate) fn log_failed_drawing(&mut self, index: usize, error: &dyn fmt::Display) {
         let now = self.clock.now();
         let output = &mut self.outputs[index];
         if let Some(not_logged) = output.failed_drawings.failed(now) {
@@ -656,35 +634,6 @@ impl State {
                 failed_since_last_line = not_logged,
                 "a frame could not be drawn"
             );
-        }
-    }
-
-    /// An output's presentation deadline: the feedback held for each boundary now reached is
-    /// sent, presented at that boundary; the deadline is armed again for the next one held.
-    fn send_presentations(&mut self, output: OutputId) {
-        let now = self.clock.now();
-        let Some(index) = self.output_index(output) else {
-            return;
-        };
-        let VirtualOutput {
-            timing,
-            held_feedback,
-            mode,
-            ..
-        } = &mut self.outputs[index];
-        let refresh = timing.refresh(mode.period());
-        let mut next = None;
-        held_feedback.retain_mut(|(presented, feedback)| {
-            let at = presented.at;
-            if at > now {
-                next = Some(next.map_or(at, |next: Duration| next.min(at)));
-                return true;
-            }
-            feedback.presented::<Duration, Monotonic>(at, refresh, presented.seq, Kind::Vsync);
-            false
-        });
-        if let Some(at) = next {
-            self.clock.arm(Deadline::Presentation(output), at);
         }
     }
 
@@ -741,6 +690,16 @@ impl State {
         self.arm_hidden_frames();
         // Windows may have moved to another output, with other colours.
         self.update_preferred_descriptions();
+    }
+
+    /// Arranges at once a seat left without any output, which no refresh would: its windows are told that
+    /// they are hidden, neither the pointer nor the keyboard stays on one, and the captures that waited
+    /// for the arrangement fail.
+    pub(crate) fn arrange_without_outputs(&mut self) {
+        if self.layout_dirty && self.outputs.is_empty() && self.seat.is_some() {
+            self.arrange();
+            self.fail_captures_without_output();
+        }
     }
 
     /// The refresh where `output`'s motion ended, its last frame sampled at `at`: the windows it
@@ -1159,14 +1118,14 @@ pub(crate) struct Running {
 
 impl Running {
     /// What `output`'s refresh was armed with, which no longer waits for something new.
-    fn take(output: &mut VirtualOutput) -> Running {
+    fn take(output: &mut OutputState) -> Running {
         Running {
             frame: output.frame,
             armed: output.frame_armed_at,
-            ran: output.armed_at,
-            aimed: output.armed_refresh,
-            sample_at: output.armed_sample_at,
-            at_once: output.armed_at_once,
+            ran: output.armed.at,
+            aimed: output.armed.refresh,
+            sample_at: output.armed.sample_at,
+            at_once: output.armed.at_once,
             for_content: std::mem::take(&mut output.armed_for_content),
         }
     }
@@ -1211,70 +1170,6 @@ impl FailedDrawings {
         let run = self.run;
         *self = FailedDrawings::default();
         Some(run)
-    }
-}
-
-/// An output's recent drawings, from which its lead is predicted.
-#[derive(Debug, Default)]
-pub(crate) struct Drawings {
-    /// When each drawing ended and how long it took from its deadline, oldest first, none
-    /// ended [`DRAWING_WINDOW`] or longer ago: at most one a boundary, so a scan stays short.
-    recent: VecDeque<(Duration, Duration)>,
-    /// How long the last drawing took, however long ago it ended.
-    last: Option<Duration>,
-}
-
-impl Drawings {
-    /// Records a drawing that ended at `ended` and took `took` from its deadline.
-    pub(crate) fn record(&mut self, ended: Duration, took: Duration) {
-        self.forget_old(ended);
-        self.recent.push_back((ended, took));
-        self.last = Some(took);
-    }
-
-    /// The lead at `now` of an output of refresh period `period`: the longest drawing of the
-    /// last [`DRAWING_WINDOW`], at least [`DRAWING_FLOOR`], plus [`LEAD_MARGIN`], at most
-    /// `period`.
-    pub(crate) fn lead(&mut self, now: Duration, period: Duration) -> Duration {
-        self.longest(now)
-            .max(DRAWING_FLOOR)
-            .saturating_add(LEAD_MARGIN)
-            .min(period)
-    }
-
-    /// The longest drawing of the last [`DRAWING_WINDOW`] at `now`, as it took; zero when there
-    /// was none.
-    pub(crate) fn longest(&mut self, now: Duration) -> Duration {
-        self.forget_old(now);
-        self.recent
-            .iter()
-            .map(|&(_, took)| took)
-            .max()
-            .unwrap_or(Duration::ZERO)
-    }
-
-    /// How long a drawing starting at `now` is expected to take, on an output of refresh period
-    /// `period`: the longest of the last [`DRAWING_WINDOW`], or after rest the last one, however
-    /// old; zero before any drawing; at most `period`, as the lead is, so that one slow drawing
-    /// never has a frame drawn at once sample several refreshes ahead.
-    pub(crate) fn expected(&mut self, now: Duration, period: Duration) -> Duration {
-        let longest = self.longest(now);
-        let expected = if self.recent.is_empty() {
-            self.last.unwrap_or(Duration::ZERO)
-        } else {
-            longest
-        };
-        expected.min(period)
-    }
-
-    fn forget_old(&mut self, now: Duration) {
-        while self
-            .recent
-            .front()
-            .is_some_and(|&(ended, _)| ended.saturating_add(DRAWING_WINDOW) <= now)
-        {
-            self.recent.pop_front();
-        }
     }
 }
 
@@ -1415,87 +1310,6 @@ mod tests {
         assert_eq!(failures.drew(), Some(4803));
         assert_eq!(failures.drew(), None);
         assert_eq!(failures.failed(30 * 1000 * MS), Some(0));
-    }
-
-    #[test]
-    fn with_no_drawing_the_lead_is_the_floor_and_the_margin() {
-        let mut drawings = Drawings::default();
-        assert_eq!(drawings.lead(Duration::ZERO, PERIOD_240_HZ), 3 * MS);
-        assert_eq!(drawings.longest(Duration::ZERO), Duration::ZERO);
-    }
-
-    #[test]
-    fn the_longest_recent_drawing_has_neither_floor_nor_margin() {
-        let mut drawings = Drawings::default();
-        let t = Duration::from_secs(100);
-        drawings.record(t, MS / 2);
-        drawings.record(t + 4 * MS, MS / 4);
-        assert_eq!(drawings.longest(t + 5 * MS), MS / 2);
-        assert_eq!(drawings.longest(t + DRAWING_WINDOW), MS / 4);
-        assert_eq!(
-            drawings.longest(t + 4 * MS + DRAWING_WINDOW),
-            Duration::ZERO
-        );
-    }
-
-    #[test]
-    fn after_rest_a_drawing_is_expected_to_take_as_long_as_the_last() {
-        let mut drawings = Drawings::default();
-        assert_eq!(
-            drawings.expected(Duration::ZERO, PERIOD_240_HZ),
-            Duration::ZERO
-        );
-        let t = Duration::from_secs(100);
-        drawings.record(t, 3 * MS);
-        drawings.record(t + 4 * MS, MS);
-        assert_eq!(drawings.expected(t + 5 * MS, PERIOD_240_HZ), 3 * MS);
-        assert_eq!(
-            drawings.expected(t + 60 * DRAWING_WINDOW, PERIOD_240_HZ),
-            MS
-        );
-    }
-
-    #[test]
-    fn a_drawing_is_expected_to_take_at_most_one_period() {
-        let mut drawings = Drawings::default();
-        let t = Duration::from_secs(100);
-        drawings.record(t, 20 * MS);
-        assert_eq!(drawings.expected(t + MS, PERIOD_240_HZ), PERIOD_240_HZ);
-        assert_eq!(
-            drawings.expected(t + 60 * DRAWING_WINDOW, PERIOD_240_HZ),
-            PERIOD_240_HZ
-        );
-    }
-
-    #[test]
-    fn the_lead_is_the_longest_recent_drawing_and_the_margin() {
-        let mut drawings = Drawings::default();
-        let t = Duration::from_secs(100);
-        drawings.record(t, 2_500 * Duration::from_micros(1));
-        drawings.record(t + 4 * MS, MS);
-        assert_eq!(
-            drawings.lead(t + 5 * MS, PERIOD_240_HZ),
-            3_500 * Duration::from_micros(1)
-        );
-    }
-
-    #[test]
-    fn the_lead_is_at_most_one_period() {
-        let mut drawings = Drawings::default();
-        let t = Duration::from_secs(100);
-        drawings.record(t, 50 * MS);
-        assert_eq!(drawings.lead(t, PERIOD_240_HZ), PERIOD_240_HZ);
-    }
-
-    #[test]
-    fn a_drawing_stops_counting_half_a_second_after_it_ended() {
-        let mut drawings = Drawings::default();
-        let t = Duration::from_secs(100);
-        drawings.record(t, 3 * MS);
-        let just_before = t + DRAWING_WINDOW - Duration::from_nanos(1);
-        assert_eq!(drawings.lead(just_before, PERIOD_240_HZ), 4 * MS);
-        assert_eq!(drawings.lead(t + DRAWING_WINDOW, PERIOD_240_HZ), 3 * MS);
-        assert!(drawings.recent.is_empty());
     }
 
     #[test]

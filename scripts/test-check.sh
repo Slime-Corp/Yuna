@@ -78,6 +78,8 @@ expect_stopped rules "a test naming Smithay through an alias" "name Smithay" \
     "printf 'use smithay as sm;\\n' >> crates/yuna/tests/headless/commands.rs"
 expect_stopped rules "WLCS's shim naming Smithay" "name Smithay" \
     "printf 'use smithay::utils::Rectangle;\\n' >> crates/yuna-wlcs/src/lib.rs"
+expect_stopped rules "the core naming the headless backend" "compositor.rs alone names the headless backend" \
+    "printf 'use yuna_headless::VirtualScreens;\\n' >> crates/yuna/src/output.rs"
 expect_stopped wlcs "a WLCS test expected to pass that fails" "\\[pass\\] PrimarySelection.sink_can_listen" \
     "sed -i 's/^fail PrimarySelection.sink_can_listen$/pass PrimarySelection.sink_can_listen/' crates/yuna-wlcs/expected.txt"
 expect_stopped wlcs "WLCS's outcomes recorded for another version" "\\[version\\]" \
@@ -171,6 +173,8 @@ expect_stopped first-tests "a test of the first half that fails" "motion_broken:
     "printf '\n#[cfg(test)]\nmod motion_broken { #[test] fn fails() { panic!(\"broken\") } }\n' >> crates/yuna/src/lib.rs"
 expect_stopped other-tests "a test of the other half that fails" "test broken::fails \\.\\.\\. FAILED" \
     "printf '\n#[cfg(test)]\nmod broken { #[test] fn fails() { panic!(\"broken\") } }\n' >> crates/yuna/src/lib.rs"
+expect_stopped played-tests "a test that passes on the virtual screens alone" "on_virtual_screens \\.\\.\\. FAILED" \
+    "printf '\n#[test]\nfn on_virtual_screens() { assert!(std::env::var_os(\"YUNA_PLAYED_SCREENS\").is_none()); }\n' >> crates/yuna/tests/headless/main.rs"
 expect_stopped first-tests "an image Yuna draws otherwise than the one held" "differs from its held image" \
     "cp crates/yuna/tests/captures/opaque_columns_at_1.png crates/yuna/tests/captures/fullscreen_at_1.png"
 expect_stopped other-tests "the help changed without its contract's file (ADR-0079)" "differs from the contract" \
@@ -207,7 +211,7 @@ expect_stopped script-tests "Opium's job leaving out the drawing path" "files th
     "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna/src/render.rs\"|' .github/workflows/opium.yml"
 
 expect_stopped script-tests "a step that no job of CI runs" "each step runs in one job of CI" \
-    "sed -i 's/except first-tests other-tests wlcs/except first-tests other-tests wlcs rustdoc/' .github/workflows/ci.yml"
+    "sed -i 's/except first-tests other-tests played-tests wlcs/except first-tests other-tests played-tests wlcs rustdoc/' .github/workflows/ci.yml"
 expect_stopped script-tests "a scenario of the parity script that no job of CI runs" "each scenario runs in one job of CI" \
     "sed -i 's/scaled,many,input/scaled,many/' .github/workflows/ci.yml"
 expect_stopped script-tests "a half of the tests that leaves out more than the other runs" "test_the_two_steps_of_the_tests_leave_none_out" \

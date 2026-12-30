@@ -71,7 +71,7 @@ use super::properties::{FrameExtents, Properties, SizeHints, Wishes, X11Rect};
 use crate::activation::TokenOrigin;
 use crate::command::refusal;
 use crate::input::window_of_surface;
-use crate::output::VirtualOutput;
+use crate::output::OutputState;
 use crate::render::{x11_buffer_size, x11_surface_size};
 use crate::shell::{Shell, Told, Toplevel, has_buffer};
 use crate::state::State;
@@ -524,7 +524,7 @@ fn x11_point(point: (f64, f64), scale: f64) -> (i32, i32) {
 /// An output's top-left corner in X11 pixels, as Xwayland is told it: its logical position, in
 /// whole units, times XWayland's scale, rounded, as Smithay gives `xdg_output` to a client of
 /// that scale.
-pub(super) fn x11_origin(output: &VirtualOutput, scale: f64) -> (i32, i32) {
+pub(super) fn x11_origin(output: &OutputState, scale: f64) -> (i32, i32) {
     let origin = |logical: f64| (logical.round() * scale).round() as i32;
     (origin(output.rect.x), origin(output.rect.y))
 }
@@ -1665,7 +1665,7 @@ impl State {
 
 /// The rectangle of the mode `properties`' client emulates on `output`, as Xwayland put it in
 /// `_XWAYLAND_RANDR_EMU_MONITOR_RECTS`: the one at that output's X11 position.
-fn emulated_rect(properties: &Properties, output: &VirtualOutput, scale: f64) -> Option<X11Rect> {
+fn emulated_rect(properties: &Properties, output: &OutputState, scale: f64) -> Option<X11Rect> {
     let origin = x11_origin(output, scale);
     properties
         .emulated

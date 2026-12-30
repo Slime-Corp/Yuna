@@ -10,9 +10,8 @@
 
 use std::time::Duration;
 
-use yuna::{
-    AGENT_SEAT, BUTTON_LEFT, ClockMode, Compositor, Config, OWNER_SEAT, OutputMode, ServedSeat,
-};
+use yuna::{AGENT_SEAT, BUTTON_LEFT, Compositor, Config, OWNER_SEAT, OutputMode, ServedSeat};
+use yuna_clock::ClockMode;
 
 use super::mark_client;
 use super::output_client::OutputsClient;

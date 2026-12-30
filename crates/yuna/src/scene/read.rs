@@ -42,7 +42,7 @@ use super::copies::{Copies, SharedMemory, ShownDmabuf};
 use super::picture::{
     Bounds, GroupKey, Picture, Place, ShownGroup, ShownSurface, popup_place, whole_of,
 };
-use crate::output::VirtualOutput;
+use crate::output::OutputState;
 use crate::render;
 use crate::state::{State, client_number};
 use crate::xwayland::ShownMenus;
@@ -184,7 +184,7 @@ impl Reader {
     pub(super) fn read(
         &mut self,
         state: &State,
-        output: &VirtualOutput,
+        output: &OutputState,
         (shown, menus): (&[Drawn], &ShownMenus),
         picture: &mut Picture,
         surfaces: &mut Vec<WlSurface>,
@@ -214,7 +214,7 @@ impl Reader {
     fn read_layers(
         &mut self,
         state: &State,
-        output: &VirtualOutput,
+        output: &OutputState,
         layer: Layer,
         picture: &mut Picture,
         surfaces: &mut Vec<WlSurface>,
@@ -246,7 +246,7 @@ impl Reader {
     fn read_windows(
         &mut self,
         state: &State,
-        output: &VirtualOutput,
+        output: &OutputState,
         shown: &[Drawn],
         menus: &ShownMenus,
         picture: &mut Picture,
@@ -316,7 +316,7 @@ impl Reader {
     /// Reads lone X11 menus, back to front.
     fn read_lone_menus(
         &mut self,
-        output: &VirtualOutput,
+        output: &OutputState,
         menus: &ShownMenus,
         picture: &mut Picture,
         surfaces: &mut Vec<WlSurface>,
@@ -339,7 +339,7 @@ impl Reader {
         &mut self,
         surface: &WlSurface,
         (corner, x11_scale, opacity): ((i32, i32), f64, f32),
-        output: &VirtualOutput,
+        output: &OutputState,
         picture: &mut Picture,
         surfaces: &mut Vec<WlSurface>,
     ) {
@@ -723,7 +723,7 @@ fn move_by(picture: &mut Picture, start: usize, by: Point) {
 }
 
 /// A window's rectangle, in the layout's coordinates, on `output`.
-fn window_place(rect: Rect, output: &VirtualOutput) -> Place {
+fn window_place(rect: Rect, output: &OutputState) -> Place {
     Place {
         corner: Point {
             x: rect.x - output.rect.x,

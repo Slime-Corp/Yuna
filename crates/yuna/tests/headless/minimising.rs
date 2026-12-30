@@ -246,7 +246,7 @@ fn a_minimised_window_asking_fullscreen_is_answered_and_stays_minimised() {
 #[test]
 fn with_animations_a_minimised_window_is_not_called_back_while_the_others_move() {
     let mut compositor = Compositor::new(yuna::Config {
-        clock: yuna::ClockMode::Manual,
+        clock: yuna_clock::ClockMode::Manual,
         listen: false,
         animations: crate::motion::animations(),
         ..crate::checked()

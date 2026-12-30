@@ -56,9 +56,10 @@ use tracing::Level;
 use yuna::ipc;
 use yuna::mcp::{Server, Stop};
 use yuna::{
-    AGENT_SEAT, CheckSeat, ClockMode, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode,
-    ServedSeat, XwaylandConfig,
+    AGENT_SEAT, CheckSeat, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, ServedSeat,
+    XwaylandConfig,
 };
+use yuna_clock::ClockMode;
 use yuna_motion::Settings;
 use yuna_process::Interruption;
 use yuna_types::SeatId;
@@ -68,7 +69,8 @@ use yuna_types::SeatId;
 // throwaway homes among them (`mcp/programs/homes.rs`). It leaves out the switches that exist in
 // debug builds alone, for the tests of failures: `YUNA_PANIC_ON_TOOL`, `YUNA_PANIC_IN_ENCODERS`,
 // `YUNA_SEATS_IN_TREE_MODE` (`mcp/`), `YUNA_IPC_PROTOCOL` (`ipc/server.rs`),
-// `YUNA_PANIC_ON_X11_CLOSE` and `YUNA_X11_OWED_BOUND` (`xwayland/manager/`); `YUNA_PARITY_CANARY`,
+// `YUNA_PANIC_ON_X11_CLOSE` and `YUNA_X11_OWED_BOUND` (`xwayland/manager/`), and `YUNA_PLAYED_SCREENS`
+// (`compositor.rs`); `YUNA_PARITY_CANARY`,
 // read only in a build with the parity script's `parity-canary` feature (`canary.rs`); and the
 // variables Yuna's package sets for itself (`flake.nix`): `YUNA_WRAPPED_VARIABLES` and
 // `YUNA_CALLER_<name>`, which give mcp's programs the caller's own values back

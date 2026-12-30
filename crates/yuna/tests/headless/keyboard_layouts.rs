@@ -12,7 +12,8 @@ use x11rb::protocol::Event;
 use x11rb::protocol::xkb::ConnectionExt as _;
 use x11rb::protocol::xproto::ConnectionExt as _;
 use xkbcommon::xkb::Keysym;
-use yuna::{ClockMode, Compositor, KeyboardLayout, MAX_LAYOUT_NAME, OWNER_SEAT};
+use yuna::{Compositor, KeyboardLayout, MAX_LAYOUT_NAME, OWNER_SEAT};
+use yuna_clock::ClockMode;
 use yuna_types::SeatId;
 
 use crate::input_client::{InputClient, InputEvent};

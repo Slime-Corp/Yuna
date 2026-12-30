@@ -745,7 +745,8 @@ pub fn refusal_json(refusal: &Refusal) -> Value {
             "output_refused_by_layout",
             json!({ "layout": refusal_json(why) }),
         ),
-        // The renderer's reason is in the sentence.
+        // The screen's reason and the renderer's are in the sentence.
+        Refusal::OutputRefusedByScreen(_) => ("output_refused_by_screen", json!({})),
         Refusal::RendererFailed(_) => ("renderer_failed", json!({})),
         Refusal::WorkspaceNamePastBound { bytes, most } => (
             "workspace_name_past_bound",

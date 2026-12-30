@@ -15,7 +15,7 @@ What agents lack comes first, unless a part about to be replaced would have to b
 2. [M2.12e and M2.12f, the seat](m2.12-seats-and-input.md). Then `ext-session-lock-v1`, then touch driven by a test.
 3. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
 4. [M2.15, the other protocols](m2.15-the-other-protocols.md).
-5. [M2.22, the outputs](m2.22-the-outputs.md), [M2.24, the event loop](m2.24-the-event-loop.md), then
+5. M2.22, the outputs, done on 2026-12-30; [M2.24, the event loop](m2.24-the-event-loop.md), then
    [M2.23, the core](m2.23-the-core.md), all before M2.16.
 6. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
    [M2.19](m2.19-smithay-removed.md), which then removes Smithay alone.
@@ -62,7 +62,8 @@ new dependency is put to the owner at its milestone's start.
 
 [ADR-0139](../adr/0139-stage-2-in-three-gated-parts-2as-path-revised.md) stands. A second track, writing `yuna-kms`
 beside 2a, was weighed and refused: what it plugs into does not exist before M2.22, it shares files with the
-milestones under way, and it would serve nothing before the core and the seat. Looked at again once M2.22 is done.
+milestones under way, and it would serve nothing before the core and the seat. M2.22 has made that contract; the two other reasons stand until the core
+and the seat are done.
 
 ## The configuration's reader
 

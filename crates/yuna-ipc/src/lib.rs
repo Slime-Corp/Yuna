@@ -422,6 +422,8 @@ pub enum Refusal {
     /// The layout refuses the output's mode, for the reason it holds: most often an output that
     /// would pass the range of the layout's coordinates.
     OutputRefusedByLayout(Box<Refusal>),
+    /// The output's screen does not take its mode; the reason is the screen's.
+    OutputRefusedByScreen(String),
     /// The renderer could not make what the command needs, an output's buffer; the reason is the
     /// renderer's.
     RendererFailed(String),
@@ -512,6 +514,9 @@ impl fmt::Display for Refusal {
             ),
             Refusal::OutputRefusedByLayout(reason) => {
                 write!(f, "invalid output: the layout refuses it: {reason}")
+            }
+            Refusal::OutputRefusedByScreen(reason) => {
+                write!(f, "invalid output: its screen refuses it: {reason}")
             }
             Refusal::RendererFailed(reason) => write!(f, "renderer: {reason}"),
             Refusal::WorkspaceNamePastBound { bytes, most } => write!(
@@ -748,6 +753,10 @@ mod tests {
                 "invalid output: the layout refuses it: a value is not finite or out of range",
             ),
             (
+                Refusal::OutputRefusedByScreen("the monitor has no such mode".to_owned()),
+                "invalid output: its screen refuses it: the monitor has no such mode",
+            ),
+            (
                 Refusal::RendererFailed("cannot allocate an output's buffer: no memory".to_owned()),
                 "renderer: cannot allocate an output's buffer: no memory",
             ),
@@ -792,6 +801,7 @@ mod tests {
                 | Refusal::TooManyOutputs(_)
                 | Refusal::LastOutputOfSeat(_)
                 | Refusal::OutputRefusedByLayout(_)
+                | Refusal::OutputRefusedByScreen(_)
                 | Refusal::RendererFailed(_)
                 | Refusal::WorkspaceNamePastBound { .. }
                 | Refusal::UnknownCommand => {}

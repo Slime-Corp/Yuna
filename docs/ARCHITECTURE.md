@@ -19,7 +19,8 @@ of this page that is written again explains its own.
   their ids and geometry from `yuna-types`, the shared vocabulary that depends on nothing.
 - **The headless compositor**, the `yuna` crate's library, on Smithay. In front: the Wayland
   protocols, and for each seat [XWayland](#xwayland) with Yuna's own X11 window manager. Behind:
-  the layout and the motion. Underneath: virtual [outputs](#outputs), refreshed by one
+  the layout and the motion. Underneath: [outputs](#outputs), each on a screen that a backend opens,
+  the virtual ones today, refreshed by one
   [clock](#time-and-deadlines) and [drawn through Vulkan](#drawn-through-vulkan) by Yuna's own
   renderer, on the processor with Mesa's lavapipe or, with `--gpu`, on a GPU's render node: the one
   `--gpu=NODE` names, else the primary GPU
@@ -111,10 +112,13 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-render` | the Vulkan renderer, which alone draws ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)): draws the scene's render lists into images, a group whose layers show through one another apart and then joined once, copies the clients' pixels it is handed, and reads frames back ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)); level 2 of the map, with `unsafe` code | `ash`, `yuna-colour`, `yuna-scene`, `yuna-types`, drm-fourcc, rustc-hash; `glslangValidator` to build |
 | `yuna-surfaces` | the queue of commits and the surfaces' store, not yet wired ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md) to [ADR-0167](adr/0167-the-content-update-graph-where-the-text-is-silent-drops-and-merges.md)) | `yuna-types`, rustc-hash |
 | `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed, not yet wired ([rules](rules/seat.md)) | `yuna-types` |
+| `yuna-clock` | the time, real or manual, and a set of deadlines, each armed once at most; its user names them | nothing |
+| `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
+| `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
 | `yuna-input` | the keymaps, which keys type each character, and, not yet wired, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | xkbcommon, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
-| `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-colour`, `yuna-input`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-surfaces`, `yuna-types`, `yuna-wayland`, and the crates below |
+| `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-clock`, `yuna-colour`, `yuna-headless`, `yuna-input`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-output`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-surfaces`, `yuna-types`, `yuna-wayland`, and the crates below |
 | `yuna-wlcs` | [WLCS](#wlcs)'s integration module, a shared library WLCS loads, on the `yuna` library's interface | `yuna`, `yuna-types` |
 | `yuna-wayland-generator` | the tool that writes `yuna-wayland`'s types of a protocol from its official description; outside the map, as `yuna-bench`: no program holds it | uwui-xml |
 | `yuna-bench` | the rivals' bench, the parity script and WLCS's runner | nothing of Yuna's |
@@ -136,7 +140,7 @@ One Cargo workspace; its crates live in `crates/`.
   lavapipe, or with `--gpu` the GPU's Vulkan driver, loaded; Xwayland, which draws with EGL on a GPU, found on `PATH`; and `dbus-daemon` for the seats' accessibility
   and session buses, named by `YUNA_DBUS_DAEMON`, else found on `PATH`. The development shell and
   Yuna's package give them all (`flake.nix`).
-- The rules: `yuna-types`, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-scene`, `yuna-seat` and `yuna-surfaces` hold no
+- The rules: `yuna-types`, `yuna-clock`, `yuna-colour`, `yuna-headless`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-output`, `yuna-scene`, `yuna-seat` and `yuna-surfaces` hold no
   Wayland or Smithay object;
   `yuna-types` depends on nothing; no crate re-exports another's types: each names the crate
   that defines them (ADR-0146); `yuna-bench` depends on nothing of `yuna`, so that it measures Yuna as it measures the
@@ -277,10 +281,10 @@ wires the crate behind a switch.
 | [`compositor.rs`](../crates/yuna/src/compositor.rs) | `Compositor`, the public face: the event loop, the display and `State`; a round; its one seat closed, outputs added and removed |
 | [`command.rs`](../crates/yuna/src/command.rs) | `yuna-ipc`'s commands turned into the layout's operations for their caller's seat, or, to close a window, a request to its client |
 | [`state.rs`](../crates/yuna/src/state.rs) | `State`, and the handlers that are not the shell's: surfaces, shared memory, outputs, presentation time, cursors |
-| [`clock.rs`](../crates/yuna/src/clock.rs) | the clock and its deadlines |
-| [`output.rs`](../crates/yuna/src/output.rs) | virtual outputs: their mode, buffer, damage, refresh boundaries and removal |
-| [`vrr.rs`](../crates/yuna/src/vrr.rs) | the VRR panel an output may emulate |
+| [`clock.rs`](../crates/yuna/src/clock.rs) | the deadlines that `yuna-clock` holds for the frame loop |
+| [`output.rs`](../crates/yuna/src/output.rs) | the outputs: their screen, mode, image and damage; added, changed and removed |
 | [`frames.rs`](../crates/yuna/src/frames.rs) | the frame loop |
+| [`showing.rs`](../crates/yuna/src/showing.rs) | a frame drawn, from its screen to its refresh: promised, refused, or given again to a busy screen; what a screen tells |
 | [`frame_record.rs`](../crates/yuna/src/frame_record.rs) | each seat's record of its frames, inputs and commits: three rings, written in place |
 | [`waits.rs`](../crates/yuna/src/waits.rs) | the commits that wait for their buffer to be drawn; the number of a surface's commits, for [the boundary](#the-boundary) |
 | [`fences.rs`](../crates/yuna/src/fences.rs) | the fences those commits wait for: a dma-buf's, taken from the kernel, all watched as one source |
@@ -342,11 +346,12 @@ serves what came; tests call `dispatch` themselves, and `Compositor::advance` on
 
 ### Time and deadlines
 
-The clock ([`clock.rs`](../crates/yuna/src/clock.rs),
+The clock (`yuna-clock`,
 [ADR-0118](adr/0118-frames-presentation-times-and-the-clock.md)) owns every deadline of the frame
-loop. Its `Deadline` names each kind, each armed once at most:
+loop. `Deadline` ([`clock.rs`](../crates/yuna/src/clock.rs)) names each kind, each armed once at most:
 
-- two per output: its next refresh, and the boundary its held presentation feedback waits for;
+- three per output: its next refresh, when its screen has news or the next feedback it holds is due, and when
+  a frame that its busy screen did not take is given again;
 - the hidden windows' frame callbacks, at the earliest time among the windows no output shows
   that wait for them, kept in a set ordered by that time (`frames.rs`);
 - the X11 windows' sync requests and pings (`xwayland/answers.rs`);
@@ -370,8 +375,8 @@ pause, the accessibility buses' start and walks, an agent's clipboard reads and 
 rest log's own second, among others.
 
 An output's *refresh boundaries* come at its rate from its creation, each computed from the rate,
-so that errors never add up (`Boundaries`, in `output.rs`). An output under VRR asks its panel
-instead (`vrr.rs`). Both answer the frame loop through `Timing`.
+so that errors never add up. An output under VRR asks its panel instead. Both answer the frame loop through
+`yuna_output::Timing`, which each screen holds.
 
 ### A frame
 
@@ -389,11 +394,12 @@ step; in short:
   whose last frame the GPU still draws waits for its end ([below](#drawn-through-vulkan)).
 - **At the refresh**:
   1. If the layout changed, the motion takes it and every output is arranged again. Windows are
-     told their sizes and states. The seat's keyboard focus changes window only here.
+     told their sizes and states. The seat's keyboard focus changes window only here. A seat whose last output went is
+     arranged at the round's end.
   2. The motion gives the frame at the time it is shown. The output is drawn if anything on it is
      damaged, and keeps what it drew, which captures cut.
-  3. Frame callbacks go out once the frame is given to the GPU. Presentation feedback is held until the boundary the frame is shown
-     at, through the output's presentation deadline.
+  3. Frame callbacks go out once the frame is given to the GPU. Presentation feedback is held until the output's screen tells the
+     refresh the frame showed at ([`showing.rs`](../crates/yuna/src/showing.rs)).
   4. While the motion runs, the next refresh is armed.
 - **A frame's identity**
   ([ADR-0155](adr/0155-a-frames-identity-an-opaque-id-numbered-rings-and-a-frames-tool.md)). A
@@ -426,7 +432,7 @@ step; in short:
   hidden windows waiting, so nothing of Yuna runs for them until activation or `FocusWindow`
   brings them back; the frame callbacks they asked meanwhile come at the first refresh that
   shows them.
-- **How it fails.** A drawing the renderer fails is logged, once every
+- **How it fails.** A drawing the renderer fails, or a frame that the screen refuses, is logged, once every
   `FAILED_DRAWINGS_LOG_PERIOD` at most; its presentation feedback is discarded, the captures
   waiting on it fail, and the output is drawn again
   ([`recovery.rs`](../crates/yuna/src/recovery.rs)). A client's buffer that fails to draw is left out of the frame by the
@@ -479,8 +485,9 @@ what its refresh found. The task `yuna-gpu` ([`render/watch.rs`](../crates/yuna/
 waits for it and wakes the loop, which ends it: it learns when the drawing ended, from the GPU, or on
 the processor from that task
 ([ADR-0237](adr/0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md)), takes the
-list back, records the frame, gives the GPU its captures' copies ([below](#captures)), holds its
-feedback until its boundary, and arms the refresh asked meanwhile. On the manual clock, the loop waits for the frame in the call that drew it.
+list back and gives the frame to the output's screen, which promises a refresh ([Outputs](#outputs)); then it
+records the frame, gives the GPU its captures' copies ([below](#captures)), holds its
+feedback until that refresh, and arms the refresh asked meanwhile. On the manual clock, the loop waits for the frame in the call that drew it.
 
 A frame that lacked a client's pixels has the next one drawn whole. One not done after 5 seconds
 on a GPU, 60 on the processor (`frame_bound`), is *overdue*: its refresh has failed, the next ones
@@ -639,9 +646,11 @@ parent through `xdg_toplevel.set_parent`; the modal hint is read, and nothing us
 
 ### Outputs
 
-Virtual outputs ([`output.rs`](../crates/yuna/src/output.rs),
-[ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)) have any size,
-rate and scale, and no monitor. A compositor keeps `MAX_OUTPUTS` at most. A caller adds, changes and
+Each output ([`output.rs`](../crates/yuna/src/output.rs)) has a *screen*, which shows its frames, opened by the
+compositor's *backend*: the [rules](rules/outputs.md) give the contract between them and why. The one backend of
+today's programs, `yuna_headless::VirtualScreens`, takes any size, rate and scale, and has no monitor. Another,
+`PlayedScreens`, is busy, late, refuses a frame or goes away as a test commands; the headless tests run on both.
+A compositor keeps `MAX_OUTPUTS` at most. A caller adds, changes and
 removes them by commands ([A command](#a-command)); `Compositor::add_output`, `configure_output` and
 `remove_output` do the same with a whole mode, for MCP's `seat create`, the examples and the tests.
 `--output`'s outputs are in the `Config` it starts with.
@@ -668,12 +677,12 @@ check.
   another output of its seat. Its surfaces leave it, its held feedback is discarded, its deadlines
   are disarmed, and its captures fail (`State::drop_output`). Its global is disabled at once and
   destroyed `RETIRED_GLOBAL_LIFETIME` later, so that a client that bound it late is not ended for
-  it.
+  it. An output whose screen is gone is removed so, the seat's last one too.
 - **Under VRR**, an output emulates amdgpu driving the owner's DisplayPort Adaptive-Sync monitor
   ([ADR-0119](adr/0119-emulated-vrr-as-amdgpu-and-the-owners-monitor-do.md)). Its panel
-  ([`vrr.rs`](../crates/yuna/src/vrr.rs)) computes when a frame ready at a given time would show,
+  ([`vrr.rs`](../crates/yuna-output/src/vrr.rs)) computes when a frame ready at a given time would show,
   when asked, never on a timer. A test in `vrr.rs` replays the monitor's traces
-  (`crates/yuna/tests/fixtures/`); what the emulation does not reproduce is in the
+  (`crates/yuna-output/tests/fixtures/`); what the emulation does not reproduce is in the
   [debt](debt.md#vrr).
 - **HDR**: an HDR output announces the owner's monitor's colours ([Colours](#colours)).
 
@@ -1410,7 +1419,9 @@ and each test file's documentation says what the file covers.
   holds the others. Each test is a short story with exact figures, most on the default output,
   3840 × 2160 at 240 Hz and scale 1.5. Each starts from `checked()`, the default configuration with
   the scene fed and checked at every frame
-  ([above](#the-scene-fed-and-checked)); WLCS's compositor does too.
+  ([above](#the-scene-fed-and-checked)); WLCS's compositor does too. They all run twice, on the virtual
+  screens and, with `YUNA_PLAYED_SCREENS`, on the played ones; `played_screen.rs` commands these.
+- **The contract of the outputs**: `crates/yuna-headless/tests/contract.rs`, on both backends.
 - **Robustness**: `misbehaving.rs` and `x11_misbehaving.rs` run hostile clients beside a
   well-behaved *sentinel*. Each story checks that Yuna's state stays sound
   (`Compositor::check_windows`, `Compositor::check_popups_and_keyboard`), that the sentinel is

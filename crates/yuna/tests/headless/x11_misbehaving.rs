@@ -30,9 +30,10 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::wrapper::ConnectionExt as _;
 use yuna::{
-    AGENT_SEAT, ClockMode, Compositor, Config, Counters, MAX_MENUS_PER_CLIENT,
-    MAX_WINDOWS_PER_CLIENT, OutputMode, X11Display, XwaylandConfig,
+    AGENT_SEAT, Compositor, Config, Counters, MAX_MENUS_PER_CLIENT, MAX_WINDOWS_PER_CLIENT,
+    OutputMode, X11Display, XwaylandConfig,
 };
+use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command, MAX_EVENT_TEXT};
 use yuna_types::{OutputId, Rect, SeatId, WindowId};
 

@@ -34,9 +34,10 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use xkbcommon::xkb;
-use yuna::{AGENT_SEAT, ClockMode, Compositor, Config, KeyboardLayout, ServedSeat};
+use yuna::{AGENT_SEAT, Compositor, Config, KeyboardLayout, ServedSeat};
 use yuna_bench::machine::MachineWatch;
 use yuna_bench::sandbox::RENDER_NODE;
+use yuna_clock::ClockMode;
 
 /// The largest layout an agent may set: four layouts, and group options up to the bound.
 const LIMIT: &str = "us,fr,de,ru";

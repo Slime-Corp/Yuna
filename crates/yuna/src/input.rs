@@ -68,7 +68,7 @@ use yuna_wayland::layer_shell::Layer;
 use crate::Error;
 use crate::command::refusal;
 use crate::frame_record::InputKind;
-use crate::output::VirtualOutput;
+use crate::output::OutputState;
 use crate::popups::popup_toplevel;
 use crate::render;
 use crate::seat_check::Did;
@@ -222,7 +222,7 @@ impl State {
     }
 
     /// The output of `seat` that holds `location`, in logical coordinates.
-    fn output_at(&self, seat: SeatId, location: Point<f64, Logical>) -> Option<&VirtualOutput> {
+    fn output_at(&self, seat: SeatId, location: Point<f64, Logical>) -> Option<&OutputState> {
         self.outputs.iter().find(|output| {
             output.seat == seat
                 && location.x >= output.rect.x
@@ -233,7 +233,7 @@ impl State {
     }
 
     /// The output `seat`'s pointer is on; none before it first moves.
-    fn output_under_pointer(&self, seat: SeatId) -> Option<&VirtualOutput> {
+    fn output_under_pointer(&self, seat: SeatId) -> Option<&OutputState> {
         let data = self.seat(seat).filter(|data| data.pointer_moved)?;
         let location = data.pointer.as_ref()?.current_location();
         self.output_at(seat, location)
@@ -257,7 +257,7 @@ impl State {
     }
 
     /// The surface under `location`, in logical coordinates, among the windows that the output of
-    /// `seat` holding it draws now, read at [`VirtualOutput::motion_read_at`], with that surface's
+    /// `seat` holding it draws now, read at [`OutputState::motion_read_at`], with that surface's
     /// origin in the same coordinates.
     pub(crate) fn surface_under(
         &self,

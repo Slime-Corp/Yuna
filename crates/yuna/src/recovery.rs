@@ -84,6 +84,11 @@ impl Recovery {
             reopened: Reopened::Sound,
         }
     }
+
+    /// The GPU drew a frame: it is sound.
+    pub(crate) fn gpu_drew(&mut self) {
+        self.opened = 0;
+    }
 }
 
 impl State {
@@ -108,14 +113,20 @@ impl State {
         tries.waits || tries.count == MOST_TRIES
     }
 
-    /// Output `index`'s frame did not fail, and was drawn unless nothing had changed: nothing is to
-    /// try again for it.
-    pub(crate) fn need_not_draw_again(&mut self, index: usize, drawn: bool) {
-        if drawn {
-            self.recovery.opened = 0;
+    /// Output `index`'s frame is shown, or nothing had changed: nothing is to try again for it.
+    pub(crate) fn need_not_draw_again(&mut self, index: usize) {
+        let output = &mut self.outputs[index];
+        if let Some(failed) = output.failed_drawings.drew() {
+            tracing::info!(output = output.id.0, failed, "frames are drawn again");
         }
+        self.try_no_more(index);
+    }
+
+    /// Forgets that output `index`'s last frame failed. A GPU lost waits for the same deadline.
+    pub(crate) fn try_no_more(&mut self, index: usize) {
         let tries = std::mem::take(&mut self.outputs[index].tries);
-        if tries.waits && !self.outputs.iter().any(|output| output.tries.waits) {
+        let others_wait = || self.outputs.iter().any(|output| output.tries.waits);
+        if tries.waits && !others_wait() && !self.renderer.is_lost() {
             self.clock.disarm(Deadline::Again);
         }
     }

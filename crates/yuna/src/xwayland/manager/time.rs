@@ -13,7 +13,8 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use crate::ClockMode;
+use yuna_clock::ClockMode;
+
 use crate::clock::monotonic_now;
 
 /// Where the manager's "now" comes from. See the module's documentation.
@@ -48,7 +49,7 @@ impl ManagerTime {
     }
 
     /// Moves the manual time to Yuna's time `yunas_now`, sent by Yuna, unless that would move it
-    /// back, as [`Clock::move_to`](crate::clock::Clock::move_to) does. Real time moves by
+    /// back, as [`Clock::move_to`](yuna_clock::Clock::move_to) does. Real time moves by
     /// itself: Yuna sends none, and it takes none.
     pub(crate) fn move_to(&self, yunas_now: Duration) {
         if let ManagerTime::Manual(now) = self {
@@ -66,7 +67,7 @@ mod tests {
 
     #[test]
     fn the_real_time_is_the_monotonic_clock_yunas_reads() {
-        let yunas = Clock::new(ClockMode::Real);
+        let yunas = Clock::new(ClockMode::Real, monotonic_now);
         let time = ManagerTime::new(ClockMode::Real, Duration::ZERO);
         assert!(!time.is_manual());
         let before = yunas.now();

@@ -15,7 +15,8 @@ use yuna::mcp::{
     MAX_QUEUED_OUTPUT, MAX_TEXT_REPLY, MAX_WAITING_CALLS, MAX_WINDOWS_PER_PAGE, MAX_WORKSPACE_NAME,
     MODERN_REVISION, Server, Stop,
 };
-use yuna::{ClockMode, Compositor, Config, HeldFrames, OutputMode};
+use yuna::{Compositor, Config, HeldFrames, OutputMode};
+use yuna_clock::ClockMode;
 use yuna_colour::description::PG32UCDM;
 use yuna_ipc::{Caller, Command};
 use yuna_types::{OutputId, SeatId};

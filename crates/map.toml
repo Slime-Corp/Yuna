@@ -33,7 +33,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 77
+state-fields-from-before = 73
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
@@ -191,7 +191,6 @@ SETUP = { kind = "fatal-or-signal", reason = "the panic hook that aborts, and Yu
 files = [
     "crates/yuna/src/activation.rs",
     "crates/yuna/src/capture.rs",
-    "crates/yuna/src/clock.rs",
     "crates/yuna/src/colour/mod.rs",
     "crates/yuna/src/colour/protocol.rs",
     "crates/yuna/src/dialog.rs",
@@ -281,13 +280,10 @@ paths = ["crates/yuna/src/layer_shell"]
 # unlisted field or a stale entry; any newly added entry must state its `reason`.
 [state-fields]
 display_handle = { crate = "yuna-wayland", until = "M2.25" }
-clock = { crate = "yuna-clock", until = "M2.22" }
+clock = { crate = "yuna-core", until = "M2.23" }
 layout = { crate = "yuna-core", until = "M2.23" }
-renderer = { crate = "yuna-output", until = "M2.22" }
-max_output_side = { crate = "yuna-output", until = "M2.22" }
-outputs = { crate = "yuna-output", until = "M2.22" }
-next_output_id = { crate = "yuna-output", until = "M2.22" }
-default_output = { crate = "yuna-output", until = "M2.22" }
+renderer = { crate = "yuna-core", until = "M2.23" }
+outputs = { crate = "yuna-core", until = "M2.23" }
 retired_globals = { crate = "yuna-wayland", until = "M2.25" }
 toplevels = { crate = "yuna-core", until = "M2.13" }
 windows = { crate = "yuna-core", until = "M2.13" }
@@ -299,10 +295,10 @@ layout_dirty = { crate = "yuna-core", until = "M2.23" }
 events = { crate = "yuna-core", until = "M2.23" }
 layout_change = { crate = "yuna-core", until = "M2.23" }
 motion = { crate = "yuna-core", until = "M2.23" }
-buffers_changed = { crate = "yuna-output", until = "M2.22" }
-counters = { crate = "yuna-output", until = "M2.22" }
-draw_hook = { crate = "yuna-output", until = "M2.22" }
-dmabuf_import_hook = { crate = "yuna-output", until = "M2.22" }
+buffers_changed = { crate = "yuna-core", until = "M2.23" }
+counters = { crate = "yuna-core", until = "M2.23" }
+draw_hook = { crate = "yuna-core", until = "M2.23" }
+dmabuf_import_hook = { crate = "yuna-core", until = "M2.23" }
 clients_readable = { crate = "yuna-core", until = "M2.24" }
 timer_fired = { crate = "yuna-core", until = "M2.24" }
 stop_requested = { crate = "yuna-core", until = "M2.24" }
@@ -320,8 +316,8 @@ shm_state = { crate = "yuna-wayland", until = "M2.16" }
 seat_state = { crate = "yuna-core", until = "M2.12e" }
 served = { crate = "yuna-core", until = "M2.12e" }
 seat = { crate = "yuna-core", until = "M2.12e" }
-_output_manager_state = { crate = "yuna-output", until = "M2.22" }
-_presentation_state = { crate = "yuna-output", until = "M2.22" }
+_output_manager_state = { crate = "yuna-core", until = "M2.15" }
+_presentation_state = { crate = "yuna-core", until = "M2.15" }
 _cursor_shape_state = { crate = "yuna-core", until = "M2.12e" }
 selections = { crate = "yuna-core", until = "M2.12e" }
 dmabuf_state = { crate = "yuna-wayland", until = "M2.15" }
@@ -334,27 +330,26 @@ _xdg_dialog_state = { crate = "yuna-core", until = "M2.13" }
 screencopy = { crate = "yuna-output", until = "M2.15" }
 text_fields = { crate = "yuna-core", until = "M2.12e" }
 virtual_input = { crate = "yuna-core", until = "M2.12e" }
-pending_captures = { crate = "yuna-output", until = "M2.22" }
-captures_out = { crate = "yuna-output", until = "M2.22" }
+pending_captures = { crate = "yuna-core", until = "M2.23" }
+captures_out = { crate = "yuna-core", until = "M2.23" }
 wlr_copies = { crate = "yuna-output", until = "M2.15" }
-captured = { crate = "yuna-output", until = "M2.22" }
-watches = { crate = "yuna-output", until = "M2.22" }
-next_capture_ticket = { crate = "yuna-output", until = "M2.22" }
+captured = { crate = "yuna-core", until = "M2.23" }
+watches = { crate = "yuna-core", until = "M2.23" }
+next_capture_ticket = { crate = "yuna-core", until = "M2.23" }
 applied = { crate = "yuna-core", until = "M2.16" }
 applied_in_tree = { crate = "yuna-core", until = "M2.16" }
 applied_unread = { crate = "yuna-core", until = "M2.16" }
 committed_content = { crate = "yuna-core", until = "M2.16" }
 committing_client = { crate = "yuna-core", until = "M2.16" }
-next_frame_id = { crate = "yuna-output", until = "M2.22" }
 input_device = { crate = "yuna-core", until = "M2.12e" }
 input_call = { crate = "yuna-core", until = "M2.12e" }
 rest = { crate = "yuna-core", until = "M2.24" }
 colour = { crate = "yuna-output", until = "M2.15" }
 xwayland_notes = { crate = "yuna-xwm", until = "M2.17" }
 x11 = { crate = "yuna-xwm", until = "M2.17" }
-scene_feed = { crate = "yuna-output", until = "M2.22" }
-frame_lists = { crate = "yuna-output", until = "M2.22" }
-frames_out = { crate = "yuna-output", until = "M2.22" }
-recovery = { crate = "yuna-output", until = "M2.22" }
+scene_feed = { crate = "yuna-core", until = "M2.23" }
+frame_lists = { crate = "yuna-core", until = "M2.23" }
+frames_out = { crate = "yuna-core", until = "M2.23" }
+recovery = { crate = "yuna-core", until = "M2.23" }
 waits = { crate = "yuna-core", until = "M2.16" }
 layer_shell = { crate = "yuna-core", until = "M2.23", reason = "first protocol module in the new shape (M2.21); moves into yuna-core when State is replaced" }

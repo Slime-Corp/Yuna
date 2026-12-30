@@ -35,7 +35,7 @@ use yuna_types::{OutputId, WindowId};
 
 use super::properties::X11Rect;
 use super::windows::{X11Server, X11Windows, x11_origin};
-use crate::output::VirtualOutput;
+use crate::output::OutputState;
 use crate::render;
 use crate::shell::has_buffer;
 use crate::state::State;
@@ -526,7 +526,7 @@ impl State {
     /// The override-redirect windows `output` shows, as its frame draws them: those drawn alone
     /// that show there, at their X11 position less the output's X11 corner × s / S; and each
     /// window's, by its id in the layout.
-    pub(crate) fn x11_shown_menus(&self, output: &VirtualOutput) -> ShownMenus {
+    pub(crate) fn x11_shown_menus(&self, output: &OutputState) -> ShownMenus {
         let mut shown = ShownMenus::default();
         for (&server, record) in &self.x11.servers {
             if record.seat != output.seat {

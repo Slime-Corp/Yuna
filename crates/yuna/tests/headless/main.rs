@@ -51,6 +51,7 @@ mod motion;
 mod motion_pacing;
 mod output_commands;
 mod outputs;
+mod played_screen;
 mod popups;
 mod protocols;
 mod random_requests;
@@ -97,9 +98,9 @@ use std::time::Duration;
 
 use client::{Client, Feedback, Kind, Mode, State};
 use yuna::{
-    AGENT_SEAT, CheckSeat, ClockMode, Compositor, Config, Counters, Error, OWNER_SEAT, OutputMode,
-    ServedSeat,
+    AGENT_SEAT, CheckSeat, Compositor, Config, Counters, Error, OWNER_SEAT, OutputMode, ServedSeat,
 };
+use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command};
 use yuna_types::{OutputId, PixelRect, Tiling, WindowId};
 

@@ -3,7 +3,8 @@
 //! ([rules](../../../../docs/rules/layouts.md)).
 
 use serde_json::{Value, json};
-use yuna::{AGENT_SEAT, CheckSeat, ClockMode, Compositor, Config, ServedSeat};
+use yuna::{AGENT_SEAT, CheckSeat, Compositor, Config, ServedSeat};
+use yuna_clock::ClockMode;
 use yuna_types::PixelRect;
 
 use crate::client::Client;

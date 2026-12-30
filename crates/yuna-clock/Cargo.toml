@@ -1,0 +1,13 @@
+[package]
+name = "yuna-clock"
+description = "Yuna's time, real or moved by hand, and the deadlines it waits for"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 use calloop::ping::Ping;
 use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_buffer::WlBuffer;
+use yuna_clock::ClockMode;
+use yuna_output::RefreshAt;
 use yuna_render::{Readback, RenderError, Renderer, Submission};
 use yuna_types::{OutputId, PixelRect, WindowId};
 
@@ -28,9 +30,7 @@ use crate::capture_task::{
     Abandoned, Answer, CaptureTask, CopiedInto, EndedCopy, GivenCopy, Job, SPARES_KEPT, ShmWrite,
 };
 use crate::changes::Watch;
-use crate::clock::ClockMode;
 use crate::dmabuf::ClientDmabuf;
-use crate::output::RefreshAt;
 use crate::recovery::CAPTURE_AGAIN;
 use crate::render::vulkan::frame_bound;
 use crate::screencopy::ClientFrame;
