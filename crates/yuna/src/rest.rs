@@ -281,7 +281,8 @@ impl Source {
         }
     }
 
-    /// Whether it serves one seat, and is counted for that seat too: a seat's sockets, its
+    /// Whether it serves one seat, and is counted for that seat too: a seat's sockets and the
+    /// connections they refused, its
     /// outputs' refreshes and presentations, its programs and their init, its closing, its Xwayland, its
     /// accessibility and session buses and calls, its clipboard's reads and writes, its clients that
     /// stop reading and their keymaps, and the display's wakes in
@@ -300,6 +301,7 @@ impl Source {
                 | Source::ClockRefresh
                 | Source::ClockPresentation
                 | Source::ClockX11Manager
+                | Source::ClockRefusals
                 | Source::ProgramOutput
                 | Source::ProgramPace
                 | Source::SeatInit

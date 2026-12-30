@@ -366,6 +366,9 @@ impl State {
         let Some(refused) = data.and_then(|data| data.refusals.due(now)) else {
             return;
         };
+        // Told in a round that came late, before its own deadline was taken: that one would answer
+        // for the refusals to come, too early for them.
+        self.clock.disarm(Deadline::Refusals);
         tracing::warn!(
             seat = seat.0,
             bound = MAX_CLIENTS_PER_SEAT,
@@ -567,6 +570,8 @@ impl State {
         self.forget_seat_selections();
         self.forget_seat_text_fields();
         self.serving.seat = None;
+        // Those it refused last are told to no one.
+        self.clock.disarm(Deadline::Refusals);
         tracing::info!(seat = id.0, "the compositor serves no seat any more");
     }
 }

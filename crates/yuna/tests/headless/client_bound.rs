@@ -17,12 +17,13 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use yuna::{AGENT_SEAT, Compositor, Error, MAX_CLIENTS_PER_SEAT};
+use yuna::{AGENT_SEAT, Compositor, Config, Error, MAX_CLIENTS_PER_SEAT};
 use yuna_clock::ClockMode;
+use yuna_ipc::Event;
 use yuna_types::SeatId;
 
 use crate::x11_windows::{Folder, X11Seat, at_1, off};
-use crate::{agents_compositor, in_its_own_process};
+use crate::{agents_compositor, in_its_own_process, of_an_agents_seat};
 
 /// A compositor on the manual clock, without output or socket, and an agent's seat in it.
 fn compositor_with_a_seat() -> (Compositor, SeatId) {
@@ -219,4 +220,65 @@ fn a_seats_xwayland_is_neither_counted_nor_refused() {
             .expect("Xwayland does not take a place"),
     );
     assert!(seat.compositor.connect_client().is_err());
+}
+
+/// Refusals taken in a round that comes after the second has passed, before the clock's timer is
+/// looked at, are all told: with those that waited, or a second later. The seat closed, none is
+/// waited for any more.
+#[test]
+fn refusals_that_follow_a_late_round_are_told() {
+    if !in_its_own_process(
+        "client_bound::refusals_that_follow_a_late_round_are_told",
+        &[],
+    ) {
+        return;
+    }
+    let mut compositor = Compositor::new(Config {
+        clock: ClockMode::Real,
+        ..of_an_agents_seat()
+    })
+    .expect("the compositor starts");
+    let folder = Folder::new("client-bound-refusals");
+    let path = folder.0.join("seat");
+    compositor
+        .listen_for_seat(path.clone())
+        .expect("the seat listens");
+    let _clients = fill(&mut compositor, MAX_CLIENTS_PER_SEAT);
+    compositor.watch_events();
+    let refuse = |compositor: &mut Compositor, count: usize| -> Vec<u64> {
+        let refused: Vec<_> = (0..count)
+            .map(|_| UnixStream::connect(&path).expect("the socket takes the connection"))
+            .collect();
+        round(compositor);
+        drop(refused);
+        told(compositor)
+    };
+    assert_eq!(refuse(&mut compositor, 2), [1], "the first at once");
+    std::thread::sleep(Duration::from_millis(1_100));
+    let mut late = refuse(&mut compositor, 3);
+    assert!(
+        compositor.next_deadline().is_some(),
+        "those not told are waited for"
+    );
+    std::thread::sleep(Duration::from_millis(1_100));
+    round(&mut compositor);
+    late.extend(told(&mut compositor));
+    assert_eq!(late.iter().sum::<u64>(), 4, "each is told once: {late:?}");
+    assert_eq!(compositor.next_deadline(), None);
+
+    refuse(&mut compositor, 1);
+    assert!(compositor.next_deadline().is_some());
+    compositor.close_seat().expect("the seat closes");
+    round(&mut compositor);
+    assert_eq!(compositor.next_deadline(), None, "nothing is left to tell");
+}
+
+/// How many refusals each event taken now tells.
+fn told(compositor: &mut Compositor) -> Vec<u64> {
+    let events = compositor.take_events().into_iter();
+    let refused = events.filter_map(|event| match event {
+        Event::ClientRefused { refused, .. } => Some(refused),
+        _ => None,
+    });
+    refused.collect()
 }

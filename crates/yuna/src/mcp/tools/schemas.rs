@@ -796,7 +796,7 @@ pub fn definitions() -> Value {
                 in that order, before the entry that would take the reply past 1 MiB, \
                 left_out_programs, left_out_clients and left_out_x11_clients then counting \
                 those left out. With seat, only that seat's clients, \
-                programs, sockets, outputs' refreshes, Xwayland, accessibility and session buses (counted \
+                programs, sockets and the connections they refused, outputs' refreshes, Xwayland, accessibility and session buses (counted \
                 together as accessibility_*) and \
                 clipboard reads and writes, beside Yuna's own parts: \
                 the fences of the clients' drawing, the ends of the outputs' frames, signals, \
