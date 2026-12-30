@@ -242,26 +242,26 @@ fn damage_since<'a>(
         y: rect.y - part.y,
         ..rect
     };
-    match last.filter(|last| last.size == size) {
-        Some(last) => {
-            // Each place where what shows at the pointer was, and where it is.
-            let mut at_pointer: Vec<_> = std::iter::once(&last.shown)
-                .chain(between)
-                .chain([shown])
-                .map(|shown| &shown.at_pointer)
-                .collect();
-            at_pointer.dedup();
-            let changed_there = at_pointer.len() > 1;
-            let at_pointer = at_pointer.into_iter().flatten().map(|shown| shown.rect);
-            let at_pointer = at_pointer.filter(|_| changed_there);
-            let changed = last.changes.rects().into_iter().chain(at_pointer);
-            changed
-                .filter_map(|rect| crate::changes::common(rect, part))
-                .map(from_corner)
-                .collect()
+    let Some(last) = last.filter(|last| last.size == size) else {
+        return vec![from_corner(part)];
+    };
+    let in_part = |rect| crate::changes::common(rect, part).map(from_corner);
+    // Collected apart, in the memory of the changes: most captures have nothing more.
+    let changes = last.changes.rects().into_iter();
+    let mut changed: Vec<PixelRect> = changes.filter_map(in_part).collect();
+    // Each place where what shows at the pointer was, and where it is, once it changed.
+    let mut before = &last.shown.at_pointer;
+    let mut is_first = true;
+    for shown in between.chain([shown]) {
+        let now = &shown.at_pointer;
+        if now != before {
+            let was = before.iter().filter(|_| is_first);
+            let places = was.chain(now).map(|shown| shown.rect);
+            changed.extend(places.filter_map(in_part));
+            (before, is_first) = (now, false);
         }
-        None => vec![from_corner(part)],
     }
+    changed
 }
 
 /// The clients' `wl_shm` frames that show one part of an output, with what shows at the pointer or
