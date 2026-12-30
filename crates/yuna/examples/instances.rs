@@ -1394,7 +1394,8 @@ mod tests {
 
     #[test]
     fn log_times_are_read_to_the_microsecond() {
-        let line = "2026-11-18T04:12:58.637080Z DEBUG yuna_core::frames: frame drawn output=1";
+        let line =
+            "2026-11-18T04:12:58.637080Z DEBUG yuna_core::drawing::frames: frame drawn output=1";
         let at = log_time(line).expect("a time");
         assert_eq!(yuna_bench::cli::utc(at), "2026-11-18T04:12:58Z");
         assert_eq!(
@@ -1432,12 +1433,12 @@ mod tests {
 
     #[test]
     fn a_seats_first_frames_are_found_on_its_output() {
-        let log = "2026-11-18T04:12:58.100000Z DEBUG yuna_core::frames: frame drawn output=2 \
+        let log = "2026-11-18T04:12:58.100000Z DEBUG yuna_core::drawing::frames: frame drawn output=2 \
                    elements=0 took_us=1\n\
-                   2026-11-18T04:12:58.200000Z DEBUG yuna_core::frames: frame drawn output=1 \
+                   2026-11-18T04:12:58.200000Z DEBUG yuna_core::drawing::frames: frame drawn output=1 \
                    elements=0 took_us=1\n\
                    2026-11-18T04:12:58.300000Z DEBUG yuna_core::shell: window opened window=1\n\
-                   2026-11-18T04:12:58.400000Z DEBUG yuna_core::frames: frame drawn output=1 \
+                   2026-11-18T04:12:58.400000Z DEBUG yuna_core::drawing::frames: frame drawn output=1 \
                    elements=1 took_us=1\n";
         let at = |micros: u64| {
             log_time("2026-11-18T04:12:58.000000Z").map(|t| t + Duration::from_micros(micros))

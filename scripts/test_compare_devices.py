@@ -81,7 +81,7 @@ class Faults(unittest.TestCase):
         self.assertEqual(compare.faults(shown(self.TILED)), [])
 
     def test_what_proves_nothing_is_a_fault(self):
-        missing = "2026-12-25T00:00:00Z  WARN yuna_core::scene: a frame lacks buffers\n"
+        missing = "2026-12-25T00:00:00Z  WARN yuna_core::drawing::scene: a frame lacks buffers\n"
         blank = png([bytes(160)] * 5)
         for case, faults in [
             (shown(""), 2),

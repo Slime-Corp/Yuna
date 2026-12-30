@@ -73,7 +73,7 @@ yuna-process = { level = 2, unsafe-code = true }
 # that Smithay serves, so it owns the outside libraries that code uses, and holds `unsafe` code and
 # files naming Smithay, each listed.
 yuna-core = { level = 3, transitional = { until = "M2.19", level = 3 }, unsafe-code = true }
-# The socket of the scripts and of Hollow: commands, queries and events (docs/rules/ipc.md). It asks
+# The socket of the scripts and of Hollow: commands, queries and events (docs/rules/core.md). It asks
 # yuna-process who is at the other end, and describes the layout's workspaces.
 yuna-socket = { level = 4, level-4-edges = ["yuna-layout", "yuna-loop", "yuna-process"] }
 # The MCP server, its seats' programs, and their D-Bus. The seat's socket hosts its tools for scripts

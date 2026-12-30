@@ -334,7 +334,6 @@ impl ProtocolError {
 mod tests {
     use super::*;
 
-    /// Every kind names its seat.
     #[test]
     fn a_long_text_is_cut_at_a_characters_boundary() {
         // 900 bytes of a character of 3: 512 falls inside the 171st.
@@ -353,6 +352,7 @@ mod tests {
         assert!(shifted.starts_with(cut_text(&shifted)));
     }
 
+    /// Every kind names its seat.
     #[test]
     fn every_event_names_its_seat() {
         let seat = SeatId(4);

@@ -313,7 +313,7 @@ fn long_strip(windows: u64) -> Rig {
     rig
 }
 
-/// The compositor's cap on windows, 10,000 (`yuna::MAX_WINDOWS`), on one strip: a column left of
+/// The compositor's cap on windows, 10,000 (`yuna_core::MAX_WINDOWS`), on one strip: a column left of
 /// the focused one widens, which moves the strip under the view, then the focus jumps to the
 /// other end. Each update finds the camera's anchor among every column through an index of
 /// their left edges, so that it stays linear in the windows. Not timed, so that a slow runner

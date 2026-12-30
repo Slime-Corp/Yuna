@@ -13,7 +13,7 @@ use yuna_core::{
     HeldFrames, PageLimits, Reopened,
 };
 use yuna_ipc::{Caller, Command};
-use yuna_types::PixelRect;
+use yuna_types::{PixelRect, WindowId};
 
 use crate::capture_client::{FailureReason, Format};
 use crate::captures_out::{
@@ -303,17 +303,16 @@ fn a_frame_that_failed_is_drawn_again_by_itself() {
     assert_rests(&mut story.compositor);
 }
 
-/// A window minimised, then captured before the windows are arranged again: the capture fails at the
-/// refresh that arranges them, though its drawing fails too, not once the output is drawn again.
-#[test]
-fn a_hidden_windows_capture_is_refused_though_its_refresh_draws_nothing() {
+/// A capture of a story's window, asked after `command` and before the windows are arranged again, is
+/// refused at the refresh that arranges them, whose drawing fails, not once the output is drawn again.
+/// Gives why.
+fn refused_at_a_failed_arrangement(command: impl FnOnce(WindowId) -> Command) -> String {
     let mut story = Story::new(ClockMode::Manual);
     let window = story.compositor.windows()[0].id;
-    let minimise = Command::Minimise(Some(window));
     story
         .compositor
-        .command(Caller::on_seat(AGENT_SEAT), minimise)
-        .expect("the window is minimised");
+        .command(Caller::on_seat(AGENT_SEAT), command(window))
+        .expect("the command is carried out");
     let target = CaptureTarget::Window(window);
     story
         .compositor
@@ -327,14 +326,32 @@ fn a_hidden_windows_capture_is_refused_though_its_refresh_draws_nothing() {
         let wait = next.saturating_sub(story.compositor.now());
         story.compositor.advance(wait).expect("the clock moves");
     }
+    assert!(story.compositor.now() - asked_at < Duration::from_millis(500));
     let captures = story.compositor.take_captures();
     let [(_, Err(why))] = captures.as_slice() else {
         panic!("one capture, refused: {captures:?}");
     };
-    assert!(why.contains("hidden"), "{why}");
-    assert!(story.compositor.now() - asked_at < Duration::from_millis(500));
+    let why = why.clone();
     story.settle();
     assert_rests(&mut story.compositor);
+    why
+}
+
+/// A window that the arrangement hides is said to be hidden, though nothing is drawn.
+#[test]
+fn a_hidden_windows_capture_is_refused_though_its_refresh_draws_nothing() {
+    let why = refused_at_a_failed_arrangement(|window| Command::Minimise(Some(window)));
+    assert!(why.contains("hidden"), "{why}");
+}
+
+/// A window that the arrangement shows is captured no more than its output, whose frame failed.
+#[test]
+fn a_shown_windows_capture_fails_with_the_frame_that_arranges_it() {
+    let why = refused_at_a_failed_arrangement(|window| Command::SetFullscreen {
+        window: Some(window),
+        on: true,
+    });
+    assert!(!why.contains("hidden"), "{why}");
 }
 
 /// An output whose frames keep failing is drawn again ten times, then waits for something to change:

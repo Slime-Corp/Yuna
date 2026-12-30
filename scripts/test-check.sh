@@ -111,7 +111,7 @@ expect_stopped lints "a thread started outside the table of tasks, its builder a
 # refuses the stale lock, which the step reports too.
 expect_stopped map "a pure crate depending on another without its edge" "yuna-layout \\(level 1\\) depends on yuna-ipc \\(level 1\\)" \
     "sed -i 's|^yuna-types = { path = \"../yuna-types\" }$|&\nyuna-ipc = { path = \"../yuna-ipc\" }|' crates/yuna-layout/Cargo.toml"
-expect_stopped map "a second crate depending on a library yuna owns" "yuna-wlcs depends on zbus, which yuna owns" \
+expect_stopped map "a second crate depending on a library yuna-mcp owns" "yuna-wlcs depends on zbus, which yuna-mcp owns" \
     "sed -i 's|^tracing.workspace = true$|&\nzbus.workspace = true|' crates/yuna-wlcs/Cargo.toml"
 expect_stopped map "rustix in a pure crate" "yuna-motion \\(level 1\\) depends on rustix, allowed from level 2" \
     "sed -i 's|^yuna-types = { path = \"../yuna-types\" }$|&\nrustix.workspace = true|' crates/yuna-motion/Cargo.toml"

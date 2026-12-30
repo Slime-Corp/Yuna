@@ -8,9 +8,10 @@ Concerns: `crates/yuna-core`, `crates/yuna-socket`, `crates/yuna-mcp`, `crates/y
 
 ## Its crates
 
-- **`yuna-core` is the whole compositor, and says nothing of who drives it.** Its public interface is `Compositor` and what its
+- **`yuna-core` is the whole compositor, and knows nothing of who drives it.** Its public interface is `Compositor` and what its
   methods name. The program, the socket, the agents' server, WLCS and the tests call that alone: the language refuses the
-  rest, since each is another crate. What one of them lacks becomes a method of `Compositor`, never a field shown.
+  rest, since each is another crate. What one of them lacks becomes a method of `Compositor`, never a field shown. Two lists alone name them, since they count or join what is
+  theirs: the rest auditor's sources and the table of tasks. A new source or thread of a server is added there.
 - **The command socket is a crate of its own, `yuna-socket` (owner)**: Hollow and the scripts depend on nothing made for
   agents. An agent's seat has that socket too, so `yuna-mcp` depends on it, never the reverse. Refused: the socket inside
   `yuna-mcp`, which would tie the desktop's shell to the agents' server; and inside the core, which would then know its callers.
@@ -18,6 +19,8 @@ Concerns: `crates/yuna-core`, `crates/yuna-socket`, `crates/yuna-mcp`, `crates/y
 - **A change in `yuna-mcp` or `yuna-socket` builds the core no second time**: neither is under it, and no crate is made a
   library and a program at once.
 - **No crate re-exports another's types**: each names the crate that defines them, so that a type has one name and one place.
+  `yuna-core` still does it for the keyboard's layouts, two limits of the seat and the renderer's `Fault`: no more are added.
+- **Each crate's documentation says what it promises, its bounds, how it fails and what it never does.**
 
 ## Its state
 
@@ -50,8 +53,8 @@ Concerns: `crates/yuna-core`, `crates/yuna-socket`, `crates/yuna-mcp`, `crates/y
   inbox and what happens when it is full, its stop, its failure. Threads exchange messages, never the state. Clippy refuses
   the other ways to start one. `yuna-mcp`'s encoders are in the same table.
 - **The map's lists have no global that a state passed down could replace**: the kinds allowed are in `crates/map.toml`.
-- **A map keyed by an id that Yuna gives hashes with rustc-hash; one keyed by what a client chooses keeps the standard hash**,
-  or a client could choose keys that collide.
+- **On a frame's path, a map keyed by an id that Yuna gives hashes with rustc-hash**; the others change when a measure asks it. **One keyed by
+  what a client chooses keeps the standard hash**, or a client could choose keys that collide.
 
 ## Not built yet
 

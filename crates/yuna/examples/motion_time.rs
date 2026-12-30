@@ -1342,27 +1342,27 @@ mod tests {
     #[test]
     fn frames_are_read_by_phase_with_their_operation_and_what_entered() {
         let log = "\
-            t DEBUG yuna_core::frames: frame drawn output=1 took_us=1 boundary=1 presented=1\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=1 boundary=1 presented=1\n\
             t DEBUG motion_time: frame shown windows=1\n\
             t  INFO motion_time: phase started phase=baseline\n\
-            t DEBUG yuna_core::frames: frame drawn output=1 elements=1 took_us=900 lead_us=3000 at_once=false boundary=5 presented=5 presented_at_us=20\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 elements=1 took_us=900 lead_us=3000 at_once=false boundary=5 presented=5 presented_at_us=20\n\
             t DEBUG motion_time: frame shown windows=1\n\
             t DEBUG yuna: counters frames_drawn=7\n\
-            t DEBUG yuna_core::frames: frame drawn output=1 elements=1 took_us=5000 lead_us=3000 at_once=false boundary=6 presented=7 presented_at_us=29\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 elements=1 took_us=5000 lead_us=3000 at_once=false boundary=6 presented=7 presented_at_us=29\n\
             t DEBUG motion_time: frame shown windows=1\n\
             t  INFO motion_time: phase ended\n\
-            t DEBUG yuna_core::frames: frame drawn output=1 took_us=1 boundary=8 presented=8\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=1 boundary=8 presented=8\n\
             t DEBUG motion_time: frame shown windows=1\n\
             t  INFO motion_time: phase started phase=motion\n\
             t  INFO motion_time: operation started operation=focus-right\n\
-            t DEBUG yuna_core::frames: frame drawn output=1 took_us=2000 boundary=10 presented=11\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=2000 boundary=10 presented=11\n\
             t DEBUG motion_time: frame shown windows=1,2\n\
-            t DEBUG yuna_core::frames: frame drawn output=1 took_us=1000 boundary=11 presented=11\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=1000 boundary=11 presented=11\n\
             t DEBUG motion_time: frame shown windows=1,2\n\
-            t DEBUG yuna_core::frames: frame drawn output=1 took_us=1100 boundary=12 presented=12\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=1100 boundary=12 presented=12\n\
             t DEBUG motion_time: frame shown windows=2\n\
             t  INFO motion_time: operation started operation=special-in\n\
-            t DEBUG yuna_core::frames: frame drawn output=1 took_us=1200 boundary=13 presented=13\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=1200 boundary=13 presented=13\n\
             t DEBUG motion_time: frame shown windows=2,6\n\
             t  INFO motion_time: phase ended\n";
         let phases = read_phases(log).unwrap();
@@ -1387,7 +1387,8 @@ mod tests {
     #[test]
     fn a_line_of_a_phase_that_cannot_be_read_is_refused() {
         let started = "t  INFO motion_time: phase started phase=baseline\n";
-        let no_time = "t DEBUG yuna_core::frames: frame drawn output=1 boundary=5 presented=5\n";
+        let no_time =
+            "t DEBUG yuna_core::drawing::frames: frame drawn output=1 boundary=5 presented=5\n";
         assert!(read_phases(&format!("{started}{no_time}")).is_err());
         // Outside a phase, a frame is not read.
         assert_eq!(read_phases(no_time), Ok(Phases::default()));
@@ -1427,7 +1428,7 @@ mod tests {
             log_operation(Operation::WorkspaceDown);
             // What Yuna writes for a frame (`yuna-core/src/drawing/frames.rs`), with the fields read.
             tracing::debug!(
-                target: "yuna_core::frames",
+                target: "yuna_core::drawing::frames",
                 output = 1,
                 elements = 2,
                 took_us = 4200,
@@ -1655,11 +1656,11 @@ mod tests {
     fn frames_drawn_at_once_are_read_and_counted_with_their_misses() {
         let log = "\
             t  INFO motion_time: phase started phase=baseline\n\
-            t DEBUG yuna_core::frames: frame drawn output=1 took_us=1 lead_us=0 at_once=true boundary=5 presented=6\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=1 lead_us=0 at_once=true boundary=5 presented=6\n\
             t DEBUG motion_time: frame shown windows=1\n\
-            t DEBUG yuna_core::frames: frame drawn output=1 took_us=1 lead_us=0 at_once=true boundary=6 presented=6\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=1 lead_us=0 at_once=true boundary=6 presented=6\n\
             t DEBUG motion_time: frame shown windows=1\n\
-            t DEBUG yuna_core::frames: frame drawn output=1 took_us=1 lead_us=3000 at_once=false boundary=7 presented=8\n\
+            t DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=1 lead_us=3000 at_once=false boundary=7 presented=8\n\
             t DEBUG motion_time: frame shown windows=1\n\
             t  INFO motion_time: phase ended\n";
         let phases = read_phases(log).unwrap();

@@ -14,6 +14,9 @@ A GPU is *lost* when its driver resets it, or when it goes away: what it held is
 - **A frame that its screen refuses has failed too**, though it was drawn: [what follows is the same](outputs.md).
 - **A capture lost with the GPU fails, and says that it may be asked again.** It is not taken again in secret: its client
   may have given it a buffer that the GPU held. Checked by `captures_fail_at_a_loss_and_may_be_asked_again`.
+- **A capture asked before the windows are arranged is answered at the refresh that arranges them, even if its drawing fails**: a hidden
+  window's says so, a shown one's fails with its output's frame. Refused: leaving it to the next frame drawn, which a hung GPU
+  never gives. Checked by `a_shown_windows_capture_fails_with_the_frame_that_arranges_it`.
 - **What fails is tried again within a second, ten times in a row at most.** Else a picture drawn halfway would stay until
   something changes, and a GPU that keeps failing would never rest. An output then waits for its next change; a motion whose
   time is over is no exception. Checked by `an_output_that_keeps_failing_is_drawn_again_ten_times` and

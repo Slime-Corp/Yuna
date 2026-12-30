@@ -147,8 +147,8 @@ One Cargo workspace; its crates live in `crates/`.
   Yuna's package give them all (`flake.nix`).
 - The rules: `yuna-types`, `yuna-clock`, `yuna-colour`, `yuna-headless`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-motion`, `yuna-output`, `yuna-scene`, `yuna-seat` and `yuna-surfaces` hold no
   Wayland or Smithay object;
-  `yuna-types` depends on nothing; no crate re-exports another's types: each names the crate
-  that defines them (ADR-0146); `yuna-bench` depends on nothing of `yuna`, so that it measures Yuna as it measures the
+  `yuna-types` depends on nothing; no crate re-exports another's types, but for a few of `yuna-core`'s: each names the crate
+  that defines them ([the core](rules/core.md)); `yuna-bench` depends on nothing of `yuna`, so that it measures Yuna as it measures the
   others; `yuna` uses `yuna-bench` only in its tests and examples.
 - The crate map is checked
   ([ADR-0151](adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md)): the map

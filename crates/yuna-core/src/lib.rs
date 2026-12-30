@@ -1,6 +1,6 @@
 //! Yuna's compositor, whole, behind one interface: [`Compositor`]. The program, the command socket
 //! (`yuna-socket`), the agents' server (`yuna-mcp`), WLCS and the tests call its methods alone, and it
-//! knows none of them ([the core's rules](../../../docs/rules/core.md)). It runs headless today
+//! calls none of them ([the core's rules](../../../docs/rules/core.md)). It runs headless today
 //! ([ADR-0002](../../../docs/adr/0002-the-headless-mode-first.md),
 //! [ADR-0123](../../../docs/adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)).
 //!

@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn fields_are_read() {
-        let line = "DEBUG yuna_core::frames: frame drawn output=1 elements=2 took_us=4170";
+        let line = "DEBUG yuna_core::drawing::frames: frame drawn output=1 elements=2 took_us=4170";
         assert_eq!(field(line, "took_us"), Some(4170));
         assert_eq!(field(line, "took"), None);
     }
