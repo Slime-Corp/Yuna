@@ -32,10 +32,12 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   contract, held by `yuna-clock`, `yuna-output` and `yuna-headless`; the headless tests run on the virtual screens, and again
   on played ones that are busy, late, refuse or go away. The drawing and the captures leave `State` with
   [M2.23](plan/m2.23-the-core.md), as the owner chose.
-- **M2.24, the event loop**: under way since 2026-12-30 ([its file](plan/m2.24-the-event-loop.md),
-  [rules](rules/event-loop.md)). `yuna-loop` is in `main`, compared with calloop in `references/loop`; there, Yuna still runs on
-  calloop. Yuna on its own loop is on the branch `m2.24-switch` (#74), checked and reviewed. **Next**: the week of agents' use, from the
-  day the owner switches to the trial build, then [the merge](plan/m2.24-the-event-loop.md#the-trial). M2.23 and M2.17 wait for it.
+- **M2.24, the event loop**: done on 2026-12-30 ([rules](rules/event-loop.md)). Yuna runs on `yuna-loop`; calloop stays in `Cargo.lock` for
+  Smithay until M2.19, and in `references/loop`, which compares the two. **Its trial goes on beside, to 2027-01-06**: agents use the build of
+  `1cd156a2`, whose store path begins with `yvvsp3yp`, since system generation 695, on 2026-12-30. That day, whoever leads says here whether
+  agents called its tools on most days (the calls named `mcp__yuna__` in their transcripts), whether a signal ended one
+  (`coredumpctl list`, looked at every few days: the journal keeps less than a week), and whether one was lost to a panic, waited for ever or
+  kept a processor busy at rest, as agents reported. **Next**: [M2.23, the core](plan/m2.23-the-core.md).
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
@@ -50,7 +52,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 | Stage | Goal | Status |
 |---|---|---|
 | 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12a to M2.12e, M2.14, M2.18, M2.20 to M2.22 done |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12a to M2.12e, M2.14, M2.18, M2.20 to M2.22, M2.24 done |
 | 2b, 2c | A desktop to log in to; the features | After 2a's gate |
 
 ## Ideas
