@@ -1,0 +1,32 @@
+# calloop beside Yuna's own event loop (crates/yuna-loop): the tests give both the same sources, wakes,
+# timers and removals, from outside and from their callbacks, and compare what runs, in which order
+# (docs/rules/event-loop.md, docs/rules/independence.md).
+#
+#   nix develop -c scripts/check.sh only references
+#
+# A project of its own, outside Yuna's workspace, as references/seat is, with its own Cargo.lock, which holds Yuna's
+# versions of the rest: `scripts/check.sh only rules` says when it no longer does.
+[package]
+name = "yuna-loop-reference"
+description = "calloop beside Yuna's own event loop"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+calloop = "0.14.5"
+rustix = { version = "1.1.6", features = ["use-libc-auxv", "pipe", "time"] }
+yuna-loop = { path = "../../crates/yuna-loop" }
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+
+[workspace]

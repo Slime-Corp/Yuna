@@ -113,6 +113,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-surfaces` | the queue of commits and the surfaces' store, not yet wired ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md) to [ADR-0167](adr/0167-the-content-update-graph-where-the-text-is-silent-drops-and-merges.md)) | `yuna-types`, rustc-hash |
 | `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed, not yet wired ([rules](rules/seat.md)) | `yuna-types` |
 | `yuna-clock` | the time, real or manual, and a set of deadlines, each armed once at most; its user names them | nothing |
+| `yuna-loop` | the event loop: descriptors, timers, wakes and bounded channels, each with its name, served in rounds; not yet wired ([rules](rules/event-loop.md)); level 2 of the map | `yuna-clock`, rustix |
 | `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
 | `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
 | `yuna-input` | the keymaps, which keys type each character, and, not yet wired, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | xkbcommon, `yuna-seat`, `yuna-types` |
@@ -140,7 +141,7 @@ One Cargo workspace; its crates live in `crates/`.
   lavapipe, or with `--gpu` the GPU's Vulkan driver, loaded; Xwayland, which draws with EGL on a GPU, found on `PATH`; and `dbus-daemon` for the seats' accessibility
   and session buses, named by `YUNA_DBUS_DAEMON`, else found on `PATH`. The development shell and
   Yuna's package give them all (`flake.nix`).
-- The rules: `yuna-types`, `yuna-clock`, `yuna-colour`, `yuna-headless`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-output`, `yuna-scene`, `yuna-seat` and `yuna-surfaces` hold no
+- The rules: `yuna-types`, `yuna-clock`, `yuna-colour`, `yuna-headless`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-motion`, `yuna-output`, `yuna-scene`, `yuna-seat` and `yuna-surfaces` hold no
   Wayland or Smithay object;
   `yuna-types` depends on nothing; no crate re-exports another's types: each names the crate
   that defines them (ADR-0146); `yuna-bench` depends on nothing of `yuna`, so that it measures Yuna as it measures the
@@ -1030,7 +1031,7 @@ layout outgrows the memory prepared for it after a mode change, its caller can a
 ### The rest auditor
 
 At rest, nothing runs, polls or draws. The rest auditor ([`rest.rs`](../crates/yuna/src/rest.rs),
-[ADR-0096](adr/0096-a-rest-auditor-naming-what-wakes-yuna-or-makes-it-draw.md)) names what broke
+[rules](rules/event-loop.md)) names what broke
 that rest: each wake of the loop, by source, seat and client, and each frame drawn, by cause.
 
 - Every event source is inserted through `rest::insert_source`, with what it is. Clippy refuses
@@ -1394,6 +1395,8 @@ and each test file's documentation says what the file covers.
   with programs that stop reading and without, which must end alike. `references/seat/` compares random sequences with Smithay's seat.
   `crates/yuna-input/tests/`: `scenarios.rs`, a story for each rule of the keyboards; `properties.rs`, random devices that press, ask
   modifiers and go; its keymaps are tested beside their code.
+- **The event loop**: `crates/yuna-loop/tests/rounds.rs`, one test per behaviour; `references/loop/` plays random scripts on calloop and
+  on `yuna-loop`, and compares what ran, in which order.
 - **Wayland's messages**: `crates/yuna-wayland/tests/`: `wire/`, one test per behaviour, libwayland's own cases among them;
   `exhausted.rs`, a program of its own, whose limit of open files it changes; `listening.rs`, the socket. `references/wayland/`
   compares random sessions, the generated types and the trace with libwayland's. `crates/yuna-wayland-generator/tests/` reads
@@ -1517,7 +1520,7 @@ To add a test:
   (`crates/yuna/tests/headless/input_fuzzing.rs`). `scripts/fuzz.sh` runs them in the `fuzz` shell,
   on a pinned nightly toolchain, and `fuzz.yml` weekly.
 - [`references/`](../references/wayland/Cargo.toml): the libraries that judge what Yuna writes itself, in projects of their own as
-  `fuzz/` is. `seat/` gives Smithay's seat and `yuna-input`'s the same devices. `wayland/` sends the same bytes to libwayland
+  `fuzz/` is. `loop/` plays the same scripts on calloop and on `yuna-loop`. `seat/` gives Smithay's seat and `yuna-input`'s the same devices. `wayland/` sends the same bytes to libwayland
   and to `yuna-wayland`, and measures what a message costs on each.
 - `deny.toml`: the dependency policy. `clippy.toml`: the rule that every event source goes
   through the rest auditor, and the refusal of `thread_local!`. `crates/map.toml`: the crate map.
