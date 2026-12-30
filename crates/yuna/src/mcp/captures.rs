@@ -350,7 +350,7 @@ impl Server {
                 continue;
             };
             if let CaptureStage::Copying { timer, .. } = self.captures[index].stage {
-                self.compositor.loop_handle().remove(timer);
+                self.compositor.sources().remove(timer);
             }
             let WatchedFrame { frame, changes } = match copied {
                 Ok(watched) => watched,
@@ -478,8 +478,8 @@ impl Server {
                     let wait = copied.presented_at.saturating_sub(now);
                     *woken = self
                         .compositor
-                        .loop_handle()
-                        .timer(Wake::of(Source::CaptureBoundary), wait, |_| Rearm::Never)
+                        .sources()
+                        .timer(Wake::of(Source::CaptureBoundary), wait, || Rearm::Never)
                         .is_ok();
                 }
                 index += 1;
@@ -531,10 +531,10 @@ impl Server {
         let capture = self.captures.remove(index);
         match &capture.stage {
             CaptureStage::Settling(settling) => {
-                self.compositor.loop_handle().remove(settling.timer);
+                self.compositor.sources().remove(settling.timer);
             }
             CaptureStage::Copying { ticket, timer } => {
-                self.compositor.loop_handle().remove(*timer);
+                self.compositor.sources().remove(*timer);
                 self.compositor.cancel_capture(*ticket);
             }
             CaptureStage::Encoding { .. } | CaptureStage::Encoded { .. } => {}

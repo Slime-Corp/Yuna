@@ -396,7 +396,7 @@ impl Server {
             Error::EventLoop(format!("the MCP server's {what}: {error}"))
         };
         let events = Noted::default();
-        let handle = compositor.loop_handle();
+        let handle = compositor.sources();
         let client = match client {
             Some((input, output)) => Some(Client::new(handle.clone(), &events, input, output)?),
             None => None,
@@ -414,7 +414,7 @@ impl Server {
                         Wake::of(Source::ChildEnded),
                         watched,
                         Ready::ToRead,
-                        move |_, _| {
+                        move |_| {
                             noted.borrow_mut().children_ended = true;
                             After::Continue
                         },
@@ -429,7 +429,7 @@ impl Server {
             yuna_loop::channel(MAX_ENCODERS).map_err(|e| failed("event loop", &e))?;
         let noted = events.clone();
         handle
-            .on_message(Wake::of(Source::Encoders), encoded, move |event, _| {
+            .on_message(Wake::of(Source::Encoders), encoded, move |event| {
                 if let Received::Message(message) = event {
                     noted.borrow_mut().encoded.push(message);
                 }
@@ -601,7 +601,7 @@ impl Server {
         // Before any call is answered: a slowed program's step due is sent before a call ends
         // its pace, and a tree that ended is known.
         if let Some((programs, _)) = &mut self.programs {
-            programs.service(&self.compositor.loop_handle());
+            programs.service(&self.compositor.sources());
         }
         for key in events.closings_due {
             self.closing_stage_up(key);
@@ -674,12 +674,12 @@ impl Server {
     pub fn run(mut self, stop: OwnedFd) -> Result<Stop, Error> {
         let events = self.events.clone();
         self.compositor
-            .loop_handle()
+            .sources()
             .watch(
                 Wake::of(Source::StopSignal),
                 stop,
                 Ready::ToRead,
-                move |_, _| {
+                move |_| {
                     events.borrow_mut().stop = true;
                     After::Remove
                 },
@@ -706,7 +706,7 @@ impl Server {
     /// its output back its flags, ends every program and removes their folder, and joins the
     /// encoders still running within their bound (`tasks.rs`). Returns why it stopped.
     pub fn finish(mut self) -> Stop {
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         // Nothing more is read; what is left to write is written here.
         if let Some(client) = &self.client {
             client.leave_loop();

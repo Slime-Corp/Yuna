@@ -101,7 +101,7 @@ use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use serde_json::Value;
 use yuna_ipc::{Caller, Command, Done, Refusal};
-use yuna_loop::{After, LoopHandle, Ready, Rearm, SourceKey};
+use yuna_loop::{After, Ready, Rearm, SourceKey};
 use yuna_types::{OutputId, SeatId, WindowId};
 
 use super::lines::{LineReader, LineTooLong, OutputQueue};
@@ -112,7 +112,7 @@ use super::shapes::{
 use crate::Error;
 use crate::compositor::{Compositor, SOCKET_PAUSE};
 use crate::rest::{Source, Wake};
-use crate::state::State;
+use crate::Sources;
 
 /// How many connections the socket serves at once: 64, as many as MCP's calls that may wait. A
 /// script asks one request at a time; a few tools watching beside it stay far under it. Past it,
@@ -287,7 +287,7 @@ enum Served {
 pub(crate) struct Socket {
     seat: SeatId,
     path: PathBuf,
-    handle: LoopHandle<State>,
+    handle: Sources,
     listener: OwnedFd,
     /// The socket's source: none while it pauses after a failed `accept`.
     listener_source: Option<SourceKey>,
@@ -345,7 +345,7 @@ impl Socket {
     ) -> Result<Socket, Error> {
         remove_left_socket(&path)?;
         let listener = bind(&path)?;
-        let handle = compositor.loop_handle();
+        let handle = compositor.sources();
         let noted = Rc::new(RefCell::new(Noted::default()));
         let listener_source = watch(
             &handle,
@@ -566,7 +566,7 @@ impl Socket {
         let armed = self.handle.timer(
             Wake::of_seat(Source::SocketPause, self.seat),
             SOCKET_PAUSE,
-            move |_| {
+            move || {
                 noted.borrow_mut().resumed = true;
                 Rearm::Never
             },
@@ -954,7 +954,7 @@ impl Connection {
     /// ended its input while it still reads. Nothing is read of it.
     fn look_for_hangup(
         &mut self,
-        handle: &LoopHandle<State>,
+        handle: &Sources,
         seat: SeatId,
         noted: &Rc<RefCell<Noted>>,
     ) -> Served {
@@ -974,7 +974,7 @@ impl Connection {
 
     /// Reads what it sent, once, into its lines. At its end, or a failure, its read source goes:
     /// a socket at its end is always readable. Fails on a line past [`MAX_LINE`](super::MAX_LINE).
-    fn read(&mut self, buffer: &mut [u8], handle: &LoopHandle<State>) -> Result<(), LineTooLong> {
+    fn read(&mut self, buffer: &mut [u8], handle: &Sources) -> Result<(), LineTooLong> {
         match rustix::io::read(&self.stream, &mut *buffer) {
             Ok(0) => {
                 if self.reader.has_partial_line() {
@@ -1006,7 +1006,7 @@ impl Connection {
     }
 
     /// Stops reading it for good.
-    fn end_input(&mut self, handle: &LoopHandle<State>) {
+    fn end_input(&mut self, handle: &Sources) {
         self.input_ended = true;
         if let Some((source, _)) = self.read_source.take() {
             handle.remove(source);
@@ -1034,7 +1034,7 @@ impl Connection {
     /// the loop refuses a source, and the connection is then closed.
     fn watch(
         &mut self,
-        handle: &LoopHandle<State>,
+        handle: &Sources,
         seat: SeatId,
         noted: &Rc<RefCell<Noted>>,
     ) -> Result<(), Error> {
@@ -1088,7 +1088,7 @@ impl Connection {
     }
 
     /// Takes its sources out of the loop; dropped, it closes.
-    fn remove_sources(self, handle: &LoopHandle<State>) {
+    fn remove_sources(self, handle: &Sources) {
         let read_source = self.read_source.map(|(source, _)| source);
         for source in [read_source, self.write_source].into_iter().flatten() {
             handle.remove(source);
@@ -1137,7 +1137,7 @@ fn hangup_seen(polled: rustix::io::Result<PollFlags>) -> Looked {
 /// Watches `fd`, the socket's or a connection's, until it is ready as `until` says, on a source of
 /// `seat`'s that notes what `came` in `noted`.
 fn watch(
-    handle: &LoopHandle<State>,
+    handle: &Sources,
     seat: SeatId,
     fd: &OwnedFd,
     until: Ready,
@@ -1153,7 +1153,7 @@ fn watch(
             Wake::of_seat(Source::IpcSocket, seat),
             watched,
             until,
-            move |_, _| {
+            move |_| {
                 let mut noted = noted.borrow_mut();
                 match came {
                     Came::Listener => noted.listener = true,

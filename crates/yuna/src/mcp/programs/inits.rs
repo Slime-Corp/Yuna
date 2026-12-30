@@ -28,14 +28,14 @@ use std::io;
 use std::os::fd::AsFd;
 use std::rc::Rc;
 
-use yuna_loop::{After, LoopHandle, Ready, SourceKey};
+use yuna_loop::{After, Ready, SourceKey};
 use yuna_process::{Containment, INIT_EXECUTABLE, Seat};
 use yuna_types::SeatId;
 
 use super::memory::SeatGroup;
 use crate::own_executables::own_executable;
 use crate::rest::{Source, Wake};
-use crate::state::State;
+use crate::Sources;
 
 /// The variable that, in a debug build, starts every seat's init in tree mode, as a kernel that
 /// refuses the namespaces does: what the tests of that path use. It is read when the server
@@ -80,7 +80,7 @@ impl SeatInit {
     /// `woken`. Waits at most [`yuna_process::START_BOUND`], twice the first time the kernel
     /// refuses. Refused, with why, when `yuna-init` is missing, of another build, or silent.
     pub(super) fn start(
-        handle: &LoopHandle<State>,
+        handle: &Sources,
         seat: SeatId,
         wanted: Containment,
         woken: &Woken,
@@ -101,7 +101,7 @@ impl SeatInit {
                     Wake::of_seat(Source::SeatInit, seat),
                     fd,
                     Ready::ToRead,
-                    move |_, _| {
+                    move |_| {
                         woken.borrow_mut().push(seat);
                         After::Continue
                     },
@@ -143,7 +143,7 @@ impl SeatInit {
     /// Takes its report socket's source out of `handle`'s loop, once no report can come: the
     /// socket has closed, or the seat was ended. Its first process's pidfd's stays, to tell its
     /// end.
-    pub(super) fn stop_reading(&mut self, handle: &LoopHandle<State>) {
+    pub(super) fn stop_reading(&mut self, handle: &Sources) {
         if let Some(reports) = self.reports.take() {
             handle.remove(reports);
         }
@@ -151,18 +151,18 @@ impl SeatInit {
 
     /// Takes its sources out of `handle`'s loop, and ends it: every process of its seat ends, as
     /// [`Seat::kill`] says, within its bounds.
-    pub(super) fn end(mut self, handle: &LoopHandle<State>) {
+    pub(super) fn end(mut self, handle: &Sources) {
         self.forget_sources(handle);
         self.seat.kill();
     }
 
     /// Takes its sources out of `handle`'s loop, the init having ended by itself.
-    pub(super) fn forget(mut self, handle: &LoopHandle<State>) {
+    pub(super) fn forget(mut self, handle: &Sources) {
         self.forget_sources(handle);
     }
 
     /// Takes both its sources out of `handle`'s loop.
-    fn forget_sources(&mut self, handle: &LoopHandle<State>) {
+    fn forget_sources(&mut self, handle: &Sources) {
         self.stop_reading(handle);
         handle.remove(self.ended);
     }

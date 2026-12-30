@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
 
 use rustix::fs::OFlags;
-use yuna_loop::{After, LoopHandle, Ready, SourceKey};
+use yuna_loop::{After, Ready, SourceKey};
 
 use super::protocol::{ClientLog, Session};
 use super::{MAX_QUEUED_OUTPUT, Noted, READ_SIZE, Stop, is_not_pollable};
@@ -18,13 +18,13 @@ use crate::Error;
 use crate::ipc::MAX_LINE;
 use crate::ipc::lines::{LineReader, LineTooLong, OutputQueue};
 use crate::rest::{Source, Wake};
-use crate::state::State;
+use crate::Sources;
 
 /// MCP's client: its two ends, what it sent and what it has not read.
 pub(super) struct Client {
     pub(super) session: Session,
     pub(super) log: ClientLog,
-    handle: LoopHandle<State>,
+    handle: Sources,
     input: OwnedFd,
     input_source: SourceKey,
     input_paused: bool,
@@ -52,7 +52,7 @@ impl Client {
     /// `handle`'s loop, which note in `noted` what came. It leaves `output` as it was: blocking,
     /// until [`Client::start`].
     pub(super) fn new(
-        handle: LoopHandle<State>,
+        handle: Sources,
         noted: &Noted,
         input: OwnedFd,
         output: OwnedFd,
@@ -64,7 +64,7 @@ impl Client {
         let watch = |fd: &OwnedFd, ready: Ready, source: Source, reads: bool| {
             let fd = fd.try_clone().map_err(|e| failed("descriptors", &e))?;
             let noted = noted.clone();
-            let inserted = handle.watch(Wake::of(source), fd, ready, move |_, _| {
+            let inserted = handle.watch(Wake::of(source), fd, ready, move |_| {
                 // Writable only wakes the loop: each round writes what waits.
                 noted.borrow_mut().input_readable |= reads;
                 After::Continue

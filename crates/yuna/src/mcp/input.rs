@@ -275,7 +275,7 @@ impl Server {
             return;
         }
         if let Some((timer, _)) = held.timer.take() {
-            self.compositor.loop_handle().remove(timer);
+            self.compositor.sources().remove(timer);
         }
         if now < due {
             let key = self.next_wait;

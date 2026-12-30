@@ -43,6 +43,7 @@ use crate::render::vulkan::red_first;
 use crate::rest::{RestCounts, Source, Wake};
 use crate::scene::SceneFeed;
 use crate::seats::ServedSeat;
+use crate::sources::Sources;
 use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
 use crate::state::{Access, ListeningId, OWNER_SEAT, State};
@@ -1306,9 +1307,9 @@ impl Compositor {
         self.state.layout_dirty
     }
 
-    /// The event loop's handle, for the MCP server's sources.
-    pub(crate) fn loop_handle(&self) -> LoopHandle<State> {
-        self.event_loop.handle()
+    /// The event loop, for the sources of who runs this compositor: the MCP server's, the IPC socket's.
+    pub fn sources(&self) -> Sources {
+        Sources::of(self.event_loop.handle())
     }
 
     /// The clock's earliest armed deadline; none at rest, nor while each output that waits for one

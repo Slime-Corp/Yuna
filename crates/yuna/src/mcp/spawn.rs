@@ -123,7 +123,7 @@ impl Server {
                 session: programs.session_folder(seat),
             };
             let environment = programs::daemon_environment(std::env::vars_os(), seat);
-            let handle = self.compositor.loop_handle();
+            let handle = self.compositor.sources();
             let log = |path: &std::path::Path| programs.bounded_log(&handle, seat, path);
             if let Err(reason) = self
                 .accessibility
@@ -148,7 +148,7 @@ impl Server {
         let Some((programs, _)) = &mut self.programs else {
             return ToolResult::failed("this Yuna starts no program: run `yuna mcp`");
         };
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         let Some(socket) = self.wayland_socket.clone() else {
             return ToolResult::failed("the seat has no Wayland socket");
         };
@@ -257,7 +257,7 @@ impl Server {
             Ok(seat) => seat,
             Err(failed) => return failed,
         };
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         // A paced program, as its result tells it.
         let paced = |programs: &Programs, program: u64| {
             let listed = programs.program(seat, program).map(tools::program_json);
@@ -344,7 +344,7 @@ impl Server {
         let Some((programs, _)) = &self.programs else {
             return;
         };
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         if ended {
             self.throttle_armed = false;
             programs.resume_throttled(&handle);
@@ -353,7 +353,7 @@ impl Server {
             return;
         }
         let events = self.events.clone();
-        let armed = handle.timer(Wake::of(Source::ProgramsThrottle), THROTTLE, move |_| {
+        let armed = handle.timer(Wake::of(Source::ProgramsThrottle), THROTTLE, move || {
             events.borrow_mut().throttle_ended = true;
             Rearm::Never
         });
@@ -374,7 +374,7 @@ impl Server {
     /// it; for those left under no program, whose end nothing tells, it looks again every
     /// [`LOOK_AGAIN`], as a seat's closing does.
     pub(super) fn end_programs(&mut self, programs: &mut Programs, children: &OwnedFd) {
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         programs.unpace_all(&handle);
         tracing::info!("ending every program");
         let mut to_terminate = programs.seats_with_init();

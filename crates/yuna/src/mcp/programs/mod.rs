@@ -60,7 +60,7 @@ use std::time::Instant;
 
 use rustix::pipe::{PipeFlags, pipe_with};
 use rustix::process::{Pid, Signal, WaitStatus};
-use yuna_loop::{LoopHandle, SourceKey};
+use yuna_loop::SourceKey;
 
 use yuna_ipc::ProtocolError;
 use yuna_process::{
@@ -70,7 +70,7 @@ use yuna_types::SeatId;
 
 use crate::compositor::{ClientProcess, Identity};
 use crate::rest::{Source, Wake};
-use crate::state::State;
+use crate::Sources;
 use crate::xwayland::X11Display;
 use environment::{add_accessibility_variables, program_environment};
 use folder::{FolderLocks, PROGRAMS_FOLDER, remove_folder};
@@ -378,7 +378,7 @@ impl Programs {
     /// dbus-daemons writes goes there.
     pub fn bounded_log(
         &self,
-        handle: &LoopHandle<State>,
+        handle: &Sources,
         seat: SeatId,
         path: &Path,
     ) -> io::Result<OwnedFd> {
@@ -427,7 +427,7 @@ impl Programs {
     /// init's start at a seat's first program.
     pub fn start(
         &mut self,
-        handle: &LoopHandle<State>,
+        handle: &Sources,
         seat: SeatId,
         socket: &Path,
         x11: Option<&X11Display>,
@@ -546,7 +546,7 @@ impl Programs {
     /// log.
     fn launch(
         &mut self,
-        handle: &LoopHandle<State>,
+        handle: &Sources,
         seat: SeatId,
         start: &Start,
         new: NewProgram<'_>,
@@ -615,7 +615,7 @@ impl Programs {
     /// `seat`'s init, started at the seat's first program.
     fn init_of(
         &mut self,
-        handle: &LoopHandle<State>,
+        handle: &Sources,
         seat: SeatId,
     ) -> Result<&mut SeatInit, String> {
         match self.inits.entry(seat) {
@@ -643,7 +643,7 @@ impl Programs {
     /// short of memory, its pace then unchanged.
     pub fn stop(
         &mut self,
-        handle: &LoopHandle<State>,
+        handle: &Sources,
         seat: SeatId,
         id: u64,
         force: bool,
@@ -667,7 +667,7 @@ impl Programs {
     /// seat's, one whose whole tree has ended, and a signal that missed some processes.
     fn signal_tree(
         &mut self,
-        handle: &LoopHandle<State>,
+        handle: &Sources,
         seat: SeatId,
         id: u64,
         signal: Signal,
@@ -766,7 +766,7 @@ impl Programs {
     /// programs' timers made due, then reads, without waiting, what the inits that woke Yuna
     /// told: the programs and the trees that ended. An init that ended is forgotten, every
     /// program it ran told ended; the seat's next program starts another.
-    pub fn service(&mut self, handle: &LoopHandle<State>) {
+    pub fn service(&mut self, handle: &Sources) {
         self.send_pace_steps(handle);
         let mut woken = std::mem::take(&mut *self.woken.borrow_mut());
         woken.sort_by_key(|seat| seat.0);
@@ -785,7 +785,7 @@ impl Programs {
     /// Reads what `seat`'s init told, without waiting, into its programs. An init that has
     /// ended, or that sent what it should not, which ends it, is forgotten, every program it ran
     /// told ended, its end unknown where its guardian said nothing.
-    fn read_init(&mut self, handle: &LoopHandle<State>, seat: SeatId) {
+    fn read_init(&mut self, handle: &Sources, seat: SeatId) {
         let Some(init) = self.inits.get_mut(&seat) else {
             return;
         };
@@ -818,7 +818,7 @@ impl Programs {
 
     /// Records what `seat`'s init reported of its programs: a program's own end, which the
     /// events tell, and its tree's, which ends its pace.
-    fn take_reports(&mut self, handle: &LoopHandle<State>, seat: SeatId, reports: Vec<Report>) {
+    fn take_reports(&mut self, handle: &Sources, seat: SeatId, reports: Vec<Report>) {
         for report in reports {
             match report {
                 Report::ProgramEnded { program, end } => {
@@ -864,7 +864,7 @@ impl Programs {
     }
 
     /// Lets the output sources that waited for a [`THROTTLE`] read again.
-    pub fn resume_throttled(&self, handle: &LoopHandle<State>) {
+    pub fn resume_throttled(&self, handle: &Sources) {
         for source in self.throttled.borrow_mut().drain(..) {
             if let Some(token) = source.get() {
                 let _ = handle.enable(token);
@@ -888,7 +888,7 @@ impl Programs {
     /// when the machine had no memory for the request, which is then to make again, [`LOOK_AGAIN`]
     /// later, lest the programs hear nothing before SIGKILL.
     #[must_use]
-    pub fn terminate_seat(&mut self, handle: &LoopHandle<State>, seat: SeatId) -> bool {
+    pub fn terminate_seat(&mut self, handle: &Sources, seat: SeatId) -> bool {
         let Some(init) = self.inits.get_mut(&seat) else {
             return true;
         };
@@ -921,7 +921,7 @@ impl Programs {
     /// Ends `seat`'s init, and with it every process of the seat, SIGKILL, within its bounds
     /// (`Seat::kill`): in namespace mode, once the kernel has ended the whole namespace, a
     /// second at most. Its programs are told ended.
-    pub fn end_seat(&mut self, handle: &LoopHandle<State>, seat: SeatId) {
+    pub fn end_seat(&mut self, handle: &Sources, seat: SeatId) {
         let Some(init) = self.inits.get_mut(&seat) else {
             return;
         };
@@ -989,7 +989,7 @@ impl Programs {
     /// ended, a tree it left included: that tree, which no call can name any more, keeps its
     /// place among the [`MAX_RUNNING`] until it ends or its seat closes, and is left to run as
     /// it likes, continued if it was paced.
-    fn forget_oldest_ended(&mut self, handle: &LoopHandle<State>) {
+    fn forget_oldest_ended(&mut self, handle: &Sources) {
         while self.list.len() > MAX_KEPT {
             let Some(index) = self.list.iter().position(|p| p.end.is_some()) else {
                 return;
@@ -1001,7 +1001,7 @@ impl Programs {
     /// Forgets the program at `index` of the list, which has ended, as
     /// [`Programs::forget_oldest_ended`] says. A tree it left may still write: its log's file,
     /// which no call can read any more, is emptied, and what comes next is dropped.
-    fn forget(&mut self, handle: &LoopHandle<State>, index: usize) {
+    fn forget(&mut self, handle: &Sources, index: usize) {
         let mut program = self.list.remove(index);
         if program.pace() != Pace::Free {
             unpace(handle, &mut program);

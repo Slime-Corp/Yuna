@@ -239,7 +239,7 @@ impl Server {
         for (wait, page) in answered {
             let result =
                 ToolResult::done(page_reply(&self.compositor, &wait.call, &page).json(&wait.call));
-            self.compositor.loop_handle().remove(wait.timer);
+            self.compositor.sources().remove(wait.timer);
             self.answer_waited(wait.asker, wait.reserved, result);
         }
     }
@@ -385,7 +385,7 @@ impl Server {
             }
             let result = ToolResult::done(tools::events_json(&reading, false));
             let wait = self.event_waits.remove(index);
-            self.compositor.loop_handle().remove(wait.timer);
+            self.compositor.sources().remove(wait.timer);
             self.answer_waited(wait.asker, wait.reserved, result);
         }
     }
@@ -553,8 +553,8 @@ impl Server {
     ) -> Result<SourceKey, io::Error> {
         let events = self.events.clone();
         self.compositor
-            .loop_handle()
-            .timer(Wake::of(source), after, move |_| {
+            .sources()
+            .timer(Wake::of(source), after, move || {
                 events.borrow_mut().timed_out.push(key);
                 Rearm::Never
             })
@@ -667,7 +667,7 @@ impl Server {
             self.drop_clipboard_read(index);
             tracing::debug!(?asker, "a clipboard read is cancelled");
         }
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         self.waits.retain(|wait| {
             let cancelled = wait.asker.is_of(asker);
             if cancelled {
@@ -710,7 +710,7 @@ impl Server {
         self.recent_captures.remove(&seat);
         self.last_moves.remove(&seat);
         self.event_log.remove_seat(seat);
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         let (closed, counting): (Vec<RestWait>, Vec<RestWait>) =
             std::mem::take(&mut self.rest_waits)
                 .into_iter()

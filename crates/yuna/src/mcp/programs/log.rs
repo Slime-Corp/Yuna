@@ -14,11 +14,11 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::rc::Rc;
 use std::time::Duration;
-use yuna_loop::{After, LoopHandle, Ready, SourceKey};
+use yuna_loop::{After, Ready, SourceKey};
 
 use crate::mcp::tools::{char_cost, string_cost};
 use crate::rest::Wake;
-use crate::state::State;
+use crate::Sources;
 
 /// How much of the start of a program's output its log keeps: 256 KiB, where a failure to start
 /// shows.
@@ -371,7 +371,7 @@ pub(super) type Throttled = Rc<RefCell<Vec<Rc<Cell<Option<SourceKey>>>>>>;
 /// server lets read again at the end of the throttle. A program that writes faster waits on its
 /// pipe, rather than keep Yuna reading for what it drops.
 pub(super) fn watch_output(
-    handle: &LoopHandle<State>,
+    handle: &Sources,
     wake: Wake,
     output: OwnedFd,
     log: Rc<RefCell<ProgramLog>>,
@@ -382,7 +382,7 @@ pub(super) fn watch_output(
     let source: Rc<Cell<Option<SourceKey>>> = Rc::default();
     let own_source = source.clone();
     let token = handle
-        .watch(wake, output, Ready::ToRead, move |output, _| {
+        .watch(wake, output, Ready::ToRead, move |output| {
             log.borrow_mut().wakes += 1;
             match rustix::io::read(output.as_fd(), &mut buffer) {
                 Ok(0) => {

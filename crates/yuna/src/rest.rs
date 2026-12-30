@@ -437,7 +437,7 @@ impl std::fmt::Display for Causes {
 /// task that wakes it through a [`Waker`](crate::Waker), if any; no kind for the auditor's own,
 /// which is never counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Wake {
+pub struct Wake {
     source: Option<Source>,
     seat: Option<SeatId>,
     task: Option<&'static str>,
@@ -445,7 +445,7 @@ pub(crate) struct Wake {
 
 impl Wake {
     /// A source of Yuna's own, which serves no seat.
-    pub(crate) fn of(source: Source) -> Wake {
+    pub fn of(source: Source) -> Wake {
         Wake {
             source: Some(source),
             seat: None,
@@ -454,7 +454,7 @@ impl Wake {
     }
 
     /// A source that serves `seat`.
-    pub(crate) fn of_seat(source: Source, seat: SeatId) -> Wake {
+    pub fn of_seat(source: Source, seat: SeatId) -> Wake {
         Wake {
             source: Some(source),
             seat: Some(seat),
@@ -464,7 +464,7 @@ impl Wake {
 
     /// The source of the [`Waker`](crate::Waker)s that `task` holds, the thread that wakes Yuna
     /// through them: each wake is counted under its name too.
-    pub(crate) fn of_task(source: Source, task: &'static str) -> Wake {
+    pub fn of_task(source: Source, task: &'static str) -> Wake {
         Wake {
             source: Some(source),
             seat: None,

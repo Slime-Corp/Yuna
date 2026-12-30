@@ -251,7 +251,7 @@ impl Server {
         // Its scripts are told, then their connections close with the seat.
         self.scripts = None;
         self.script_calls.clear();
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         let mut found = Vec::new();
         if let Some((programs, _)) = &mut self.programs {
             programs.unpace_seat(&handle, seat);
@@ -313,10 +313,10 @@ impl Server {
         after: Duration,
     ) -> Result<SourceKey, io::Error> {
         let events = self.events.clone();
-        self.compositor.loop_handle().timer(
+        self.compositor.sources().timer(
             Wake::of_seat(Source::SeatClosing, seat),
             after,
-            move |_| {
+            move || {
                 events.borrow_mut().closings_due.push(key);
                 Rearm::Never
             },
@@ -337,7 +337,7 @@ impl Server {
             self.answer_closing(closing);
             return;
         }
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         let closing = &mut self.closings[index];
         if let Some((programs, _)) = &mut self.programs {
             // Those started since the closing began are named too.
@@ -386,7 +386,7 @@ impl Server {
     /// not quite ended itself; unseen, its end would leave the closing to its stage's limit. So
     /// too while SIGTERM is still to send, which each round's end tries again once this timer runs.
     fn look_again_for_what_is_left(&mut self, index: usize) {
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         let closing = &mut self.closings[index];
         if closing.look.is_some()
             && !closing.terminated
@@ -405,10 +405,10 @@ impl Server {
         if closing.look.is_some() || (told && !to_terminate) {
             return;
         }
-        let armed = self.compositor.loop_handle().timer(
+        let armed = self.compositor.sources().timer(
             Wake::of_seat(Source::SeatClosing, closing.seat),
             LOOK_AGAIN,
-            |_| Rearm::After(LOOK_AGAIN),
+            || Rearm::After(LOOK_AGAIN),
         );
         match armed {
             Ok(look) => self.closings[index].look = Some(look),
@@ -428,7 +428,7 @@ impl Server {
             }
             let closing = self.closings.remove(index);
             if let Some(timer) = closing.timer {
-                self.compositor.loop_handle().remove(timer);
+                self.compositor.sources().remove(timer);
             }
             self.answer_closing(closing);
         }
@@ -447,10 +447,10 @@ impl Server {
     /// Ends `closing`'s seat's init, when it was not yet, and gives the closed seat's result.
     fn closing_answer(&mut self, closing: SeatClosing) -> ToolResult {
         if let Some(look) = closing.look {
-            self.compositor.loop_handle().remove(look);
+            self.compositor.sources().remove(look);
         }
         if let Some((programs, _)) = &mut self.programs {
-            programs.end_seat(&self.compositor.loop_handle(), closing.seat);
+            programs.end_seat(&self.compositor.sources(), closing.seat);
         }
         self.seat_closed(closing.seat, &closing.found, &closing.daemons)
     }

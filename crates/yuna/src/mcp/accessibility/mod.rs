@@ -95,7 +95,7 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, WaitStatus};
 use serde_json::{Value, json};
-use yuna_loop::{After, LoopHandle, Ready, Rearm, SourceKey};
+use yuna_loop::{After, Ready, Rearm, SourceKey};
 use yuna_process::{End, kill, reap};
 use yuna_types::{OutputId, Rect, SeatId, WindowId};
 
@@ -109,7 +109,7 @@ use crate::dbus::{
 };
 use crate::events::cut;
 use crate::rest::{Source, Wake};
-use crate::state::State;
+use crate::Sources;
 use aiming::Aiming;
 use bus::{BusFiles, BusKind, START_LIMIT};
 use flights::Flights;
@@ -442,7 +442,7 @@ struct UnderWay {
 
 /// The buses of the seats and the calls in flight.
 pub(super) struct Accessibility {
-    handle: LoopHandle<State>,
+    handle: Sources,
     notes: Rc<RefCell<Notes>>,
     buses: Buses,
     next_bus: u64,
@@ -457,7 +457,7 @@ pub(super) struct Accessibility {
 }
 
 impl Accessibility {
-    pub(super) fn new(handle: LoopHandle<State>) -> Accessibility {
+    pub(super) fn new(handle: Sources) -> Accessibility {
         Accessibility {
             handle,
             notes: Rc::default(),
@@ -632,7 +632,7 @@ impl Accessibility {
             .timer(
                 Wake::of_seat(Source::AccessibilityStart, seat),
                 START_LIMIT,
-                move |_| {
+                move || {
                     notes.borrow_mut().late_starts.push(number);
                     Rearm::Never
                 },
@@ -709,7 +709,7 @@ impl Accessibility {
             .map_err(|error| error.to_string())?;
         let notes = self.notes.clone();
         self.handle
-            .watch(wake, fd, ready, move |_, _| {
+            .watch(wake, fd, ready, move |_| {
                 notes.borrow_mut().buses.push(number);
                 After::Continue
             })
@@ -1629,7 +1629,7 @@ impl Accessibility {
                 .timer(
                     Wake::of_seat(Source::AccessibilityCall, seat),
                     at.saturating_duration_since(Instant::now()),
-                    move |_| {
+                    move || {
                         notes.borrow_mut().calls.push(key);
                         Rearm::Never
                     },

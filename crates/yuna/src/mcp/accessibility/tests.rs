@@ -468,7 +468,7 @@ impl Bus {
             ..Config::default()
         })
         .expect("the compositor starts");
-        let accessibility = Accessibility::new(compositor.loop_handle());
+        let accessibility = Accessibility::new(compositor.sources());
         let folder = short_folder(name);
         let _ = fs::remove_dir_all(&folder);
         Bus {

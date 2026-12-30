@@ -196,7 +196,7 @@ impl Server {
         seat: SeatId,
         pipe: &OwnedFd,
     ) -> Result<(SourceKey, SourceKey), String> {
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         let watched = pipe.try_clone().map_err(|error| error.to_string())?;
         let events = self.events.clone();
         let source = handle
@@ -204,7 +204,7 @@ impl Server {
                 Wake::of_seat(Source::ClipboardRead, seat),
                 watched,
                 Ready::ToRead,
-                move |_, _| {
+                move |_| {
                     let readable = &mut events.borrow_mut().clipboards_readable;
                     if !readable.contains(&key) {
                         readable.push(key);
@@ -217,7 +217,7 @@ impl Server {
         let timer = handle.timer(
             Wake::of_seat(Source::ClipboardReadTimeout, seat),
             CLIPBOARD_TIMEOUT,
-            move |_| {
+            move || {
                 events.borrow_mut().timed_out.push(key);
                 Rearm::Never
             },
@@ -303,7 +303,7 @@ impl Server {
     /// Takes the clipboard read at `index` out, unanswered, its sources removed.
     pub(super) fn drop_clipboard_read(&mut self, index: usize) -> ClipboardRead {
         let read = self.clipboard_reads.remove(index);
-        let handle = self.compositor.loop_handle();
+        let handle = self.compositor.sources();
         handle.remove(read.source);
         // A timer that fired has dropped itself: its token is then stale, and nothing happens.
         handle.remove(read.timer);
