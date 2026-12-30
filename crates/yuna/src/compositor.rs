@@ -65,7 +65,7 @@ pub const SOCKET_PAUSE: Duration = Duration::from_millis(100);
 
 /// The most connections that one of its Wayland sockets takes in a round of the loop: the others wait
 /// for the next, so that a program that connects without end delays no other. A sandbox that ends has
-/// no next: all that wait on its socket are then taken.
+/// no next: as many as a seat may hold are then taken, as long as descriptors are left.
 const MOST_ACCEPTED_A_ROUND: usize = 16;
 
 /// How to start a compositor.

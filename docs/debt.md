@@ -165,6 +165,9 @@ read again.
   block again and take a connection in the moment between Yuna's `fcntl` and its `accept`: Yuna's
   loop would wait there until another program connects. Linux has no accept that never waits on a
   shared socket. Kept: an engine is no sandboxed program, and already acts as the user.
+- A sandbox that ends while Yuna is out of descriptors loses the programs that had connected and waited: its socket goes at once,
+  where a living one tries again. And many sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs
+  took about 25 ms. Kept: both are rare, and end nothing else.
 - A Wayland drag's icon (`wl_drag_icon`) is dropped, and the cursors clients ask are recorded,
   not drawn: a capture shows neither, and a client asking cursors painted into its frames gets
   none. An X11 drag's icon is a menu, drawn. Touch has no drag: Yuna has no touch. Since M2.7b

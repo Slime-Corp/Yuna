@@ -9,7 +9,8 @@
 //! A context's life: `create_listener` gives the socket and a `close_fd`, the metadata names the
 //! sandbox, `commit` has Yuna listen from the round's end on (`Compositor::serve_sandboxes`),
 //! whether its client stays or not. It ends when the other end of `close_fd` closes, when the
-//! socket can accept no more, or with its seat. A seat has [`MAX_SANDBOXES_PER_SEAT`] at once.
+//! socket can accept no more, or with its seat. The programs that connected before that end was
+//! seen are served, up to what a seat may hold: their connection was made. A seat has [`MAX_SANDBOXES_PER_SEAT`] at once.
 //!
 //! The socket is shared with the engine, which could take a connection between Yuna's check and
 //! its `accept` once it made the socket block again: the engine is no sandboxed program, and

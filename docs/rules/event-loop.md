@@ -23,8 +23,8 @@ auditor* counts what woke Yuna and what made it draw. `(owner)`: the owner decid
 
 ## In a round
 
-- **The sources ready run in the order in which the kernel saw them, then the timers due, the earliest first, then what Yuna's own clock
-  has due.** Of two timers due at the
+- **The sources ready run in the order in which the kernel saw them, then the timers due, the earliest first, then, once the clients'
+  requests are read, what Yuna's own clock has due.** Of two timers due at the
   same time, the one armed first (`due_deadlines_come_out_in_order_of_time_then_of_arming`). calloop had this order, but for that last
   case, and Yuna leans on it. Checked by
   `the_same_callbacks_run_in_the_same_order`, which plays random scripts on both; it neither waits nor uses other threads, which
@@ -33,7 +33,8 @@ auditor* counts what woke Yuna and what made it draw. `(owner)`: the owner decid
   inserted, and a timer that it armed, wait for the next round, or a round might never end. A channel that disables or removes itself gives
   no other message, where calloop gave all that waited. Checked by `a_channel_that_disables_or_removes_itself_gives_no_other_message`.
 - **One source never delays another past a round.** Each runs once a round. A channel gives as many messages as it holds, and one more, then waits
-  for the next. A descriptor's callback bounds what it reads: the kernel puts it behind the others that are ready. Checked by
+  for the next. A descriptor's callback bounds what it reads: the kernel puts it behind the others that are ready. A Wayland
+  socket takes 16 connections a round; one that ends with its sandbox, which has no other round, as many as its seat may hold. Checked by
   `a_source_that_never_empties_delays_no_other_past_a_round`.
 - **A waker dropped wakes nobody**, the last one too, and its source stays until it is removed. A part of Yuna that never calls its waker
   then costs no wake at the start, and no copy of the waker is kept for that. calloop ended the source, and woke the loop to do it. Refused: the

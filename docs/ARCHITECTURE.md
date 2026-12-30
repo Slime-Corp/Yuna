@@ -317,7 +317,7 @@ wires the crate behind a switch.
 | [`screencopy.rs`](../crates/yuna/src/screencopy.rs) | `ext-image-copy-capture-v1`, on captures |
 | [`wlr_screencopy.rs`](../crates/yuna/src/wlr_screencopy.rs) | `wlr-screencopy-unstable-v1`, on captures |
 | [`colour/`](../crates/yuna/src/colour/mod.rs) | `color-management-v1`: what outputs announce and surfaces declare |
-| [`rest.rs`](../crates/yuna/src/rest.rs) | the rest auditor, which counts what every event source wakes, by its name |
+| [`rest.rs`](../crates/yuna/src/rest.rs) | the rest auditor, which counts what wakes Yuna, by the name of its source |
 | [`events.rs`](../crates/yuna/src/events.rs) | the compositor's events: the marks at each change point, and their build into `yuna_ipc::Event`s |
 | [`changes.rs`](../crates/yuna/src/changes.rs) | the watches: which parts of an output each frame drew again, told to those who ask |
 | [`canary.rs`](../crates/yuna/src/canary.rs) | the parity script's canaries, costs injected only with the `parity-canary` feature, which no shipped build has |
