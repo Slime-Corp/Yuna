@@ -23,7 +23,8 @@ auditor* counts what woke Yuna and what made it draw. `(owner)`: the owner decid
 
 ## In a round
 
-- **The sources ready run in the order in which the kernel saw them, then the timers due, the earliest first.** Of two timers due at the
+- **The sources ready run in the order in which the kernel saw them, then the timers due, the earliest first, then what Yuna's own clock
+  has due.** Of two timers due at the
   same time, the one armed first (`due_deadlines_come_out_in_order_of_time_then_of_arming`). calloop had this order, but for that last
   case, and Yuna leans on it. Checked by
   `the_same_callbacks_run_in_the_same_order`, which plays random scripts on both; it neither waits nor uses other threads, which

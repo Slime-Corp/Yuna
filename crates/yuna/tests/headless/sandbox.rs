@@ -326,7 +326,7 @@ fn a_burst_of_a_sandboxs_programs_is_taken_over_several_rounds() {
         .dispatch(Some(Duration::from_secs(5)))
         .expect("a round");
     let taken = compositor.client_pids(seat).len() - before;
-    assert!((1..BURST / 2).contains(&taken), "{taken} taken in a round");
+    assert_eq!(taken, 16, "taken in a round");
     rounds(&mut compositor, BURST);
     assert_eq!(compositor.client_pids(seat).len(), before + BURST);
 }
