@@ -319,7 +319,7 @@ fn a_rest_call_waits_as_the_others_do() {
     // it are refused, and the next `rest` or `windows` too.
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = small_seat(&mut mcp);
-    for id in 0..yuna::mcp::MAX_WAITING_CALLS as u64 {
+    for id in 0..yuna_mcp::MAX_WAITING_CALLS as u64 {
         send_rest(
             &mut mcp,
             1000 + id,
@@ -327,18 +327,14 @@ fn a_rest_call_waits_as_the_others_do() {
         );
     }
     let past = mcp.replies();
-    assert_eq!(
-        yuna::mcp::MAX_WAITING_CALLS - past.len(),
-        31,
-        "{past:.300?}"
-    );
+    assert_eq!(yuna_mcp::MAX_WAITING_CALLS - past.len(), 31, "{past:.300?}");
     for reply in &past {
         assert_eq!(reply["result"]["isError"], json!(true), "{reply}");
         let reason = reply["result"]["content"][0]["text"]
             .as_str()
             .unwrap_or_default();
         assert!(
-            reason.contains(&format!("past the {} ", yuna::mcp::MAX_PROMISED))
+            reason.contains(&format!("past the {} ", yuna_mcp::MAX_PROMISED))
                 && reason.contains(" by 31 calls that wait and 0 by 0 answers not read yet"),
             "{reason}"
         );
@@ -356,8 +352,8 @@ fn a_rest_call_waits_as_the_others_do() {
 /// the change draws is the change's, not the commit's, whose client is named for no draw.
 #[test]
 fn a_refresh_disarmed_by_a_change_of_rate_takes_its_causes_with_it() {
-    use yuna::OutputMode;
-    use yuna::rest::Cause;
+    use yuna_core::OutputMode;
+    use yuna_core::rest::Cause;
     let mut compositor = crate::manual_compositor();
     let mut client = Client::connect(&mut compositor);
     let window = client.open_window(&mut compositor);
@@ -398,7 +394,7 @@ fn a_refresh_disarmed_by_a_change_of_rate_takes_its_causes_with_it() {
 /// (ADR-0155).
 #[test]
 fn a_windows_first_buffer_is_its_clients_commit() {
-    use yuna::rest::Cause;
+    use yuna_core::rest::Cause;
     let mut compositor = crate::manual_compositor();
     let mut client = Client::connect(&mut compositor);
     let window = client.open_window(&mut compositor);
@@ -422,7 +418,7 @@ fn a_windows_first_buffer_is_its_clients_commit() {
 /// commit, which brought nothing new, is no cause of what the frame shows (ADR-0155).
 #[test]
 fn a_commit_that_brought_nothing_new_is_no_cause_of_the_frame() {
-    use yuna::rest::Cause;
+    use yuna_core::rest::Cause;
     let mut compositor = crate::manual_compositor();
     let mut drawing = Client::connect(&mut compositor);
     let mut asking = Client::connect(&mut compositor);

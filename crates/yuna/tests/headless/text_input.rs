@@ -6,7 +6,7 @@
 //! are never entered, and it takes no text. Text holding a NUL, and a key name holding one, are
 //! refused.
 
-use yuna::{BUTTON_LEFT, MAX_TEXT_BYTES};
+use yuna_core::{BUTTON_LEFT, MAX_TEXT_BYTES};
 
 use crate::client::{Parent, Placement};
 use crate::input_client::{InputClient, InputEvent, TextEvent};
@@ -23,7 +23,7 @@ fn keymaps(events: &[InputEvent]) -> usize {
 }
 
 /// A client of seat A, its window open and focused, its text field entered.
-fn focused_field() -> (yuna::Compositor, yuna_types::SeatId, InputClient) {
+fn focused_field() -> (yuna_core::Compositor, yuna_types::SeatId, InputClient) {
     let (mut compositor, a) = agent_seat();
     let mut client = InputClient::connect(&mut compositor, "agent-2");
     open(&mut client, &mut compositor);

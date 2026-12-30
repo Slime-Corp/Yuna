@@ -44,7 +44,7 @@ pub struct Start {
     pub output: (u32, u32, f64, f64),
 }
 
-/// The starts ADR-0100 budgets: 1920 × 1080 at 60 Hz, `examples/instances.rs`'s default, and the
+/// The starts ADR-0100 budgets: 1920 × 1080 at 60 Hz, `yuna/examples/instances.rs`'s default, and the
 /// seats' default output, 3840 × 2160 at 240 Hz and scale 1.5.
 pub const STARTS: [Start; 2] = [
     Start {
@@ -281,10 +281,10 @@ mod tests {
     #[test]
     fn a_start_is_timed_from_the_launchers_spawn_to_the_outputs_first_frame() {
         let log = "parity launch: spawned_unix_ns=1794975178500000000\n\
-                   2026-11-18T04:12:58.600000Z  INFO yuna::mcp: seat created seat=1\n\
-                   2026-11-18T04:12:58.610000Z DEBUG yuna::frames: frame drawn output=10 \
+                   2026-11-18T04:12:58.600000Z  INFO yuna_mcp: seat created seat=1\n\
+                   2026-11-18T04:12:58.610000Z DEBUG yuna_core::drawing::frames: frame drawn output=10 \
                    took_us=900\n\
-                   2026-11-18T04:12:58.637080Z DEBUG yuna::frames: frame drawn output=1 \
+                   2026-11-18T04:12:58.637080Z DEBUG yuna_core::drawing::frames: frame drawn output=1 \
                    elements=0 took_us=4000\n";
         let (spawned, drawn) = first_frame(log, 1).expect("both times");
         assert_eq!(

@@ -23,11 +23,13 @@ use x11rb::protocol::xproto::{
     PropMode, Window,
 };
 use x11rb::wrapper::ConnectionExt as _;
-use yuna::rest::{RestCounts, Source};
-use yuna::{Compositor, MANAGER_SLICE, MANAGER_STALL, MAX_PROPERTIES_PER_CLIENT, STALL_RECHECK};
-#[cfg(debug_assertions)]
-use yuna::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
 use yuna_clock::ClockMode;
+use yuna_core::rest::{RestCounts, Source};
+use yuna_core::{
+    Compositor, MANAGER_SLICE, MANAGER_STALL, MAX_PROPERTIES_PER_CLIENT, STALL_RECHECK,
+};
+#[cfg(debug_assertions)]
+use yuna_core::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
 use yuna_ipc::{Caller, Command};
 
 use crate::client::Client;
@@ -491,7 +493,7 @@ fn called_back(seat: &mut X11Seat, wayland: &mut Client, hidden: usize) {
 }
 
 /// Once the seat rests, `wayland`'s window `hidden`, which no output shows, is called back, then
-/// asks its next frame callback, due [`yuna::HIDDEN_FRAME_INTERVAL`] later. Yuna's loop then stands
+/// asks its next frame callback, due [`yuna_core::HIDDEN_FRAME_INTERVAL`] later. Yuna's loop then stands
 /// still while `client` asks [`BURST`] times that its window `asking`, never mapped, be resized,
 /// and its manager posts each request, until the callback is overdue. Then two rounds of the loop
 /// run, and the loop runs on until every request is answered. Each answer is one of Yuna's
@@ -876,7 +878,7 @@ fn answer_targets(client: &mut X11Client, owner: Window, targets: &[Atom]) -> Re
 }
 
 /// The bridge keeps the name of every atom an X11 owner's `TARGETS` lists, up to 4,096 names
-/// (`MAX_NAMES`, `bridge.rs`), whatever their length: X11 allows 65,535 bytes. An X11 client
+/// (`MAX_NAMES`, `yuna-core/src/xwayland/bridge.rs`), whatever their length: X11 allows 65,535 bytes. An X11 client
 /// interns 512 atoms of 60,000 bytes and takes the clipboard twice, its `TARGETS` 256 of them each
 /// time. None of them is a MIME type, which is 255 bytes at most: Yuna keeps next to nothing of
 /// them.
@@ -926,7 +928,7 @@ fn long_atom_names_in_targets_are_not_kept() {
     );
 }
 
-/// The variables of Yuna's environment Xwayland keeps (`xwayland/server.rs`), and the prefixes
+/// The variables of Yuna's environment Xwayland keeps (`yuna-core/src/xwayland/server.rs`), and the prefixes
 /// of those it keeps by family.
 const XWAYLAND_KEPT: &[&str] = &[
     "PATH",

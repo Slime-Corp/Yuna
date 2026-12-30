@@ -21,10 +21,10 @@ use wayland_client::protocol::{
     wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
-use yuna::{
+use yuna_clock::ClockMode;
+use yuna_core::{
     Compositor, Counters, HIDDEN_FRAME_INTERVAL, MAX_WINDOWS_PER_CLIENT, OWNER_SEAT, OutputMode,
 };
-use yuna_clock::ClockMode;
 use yuna_ipc::{Command, Event};
 use yuna_types::{Direction, Size, WindowId};
 

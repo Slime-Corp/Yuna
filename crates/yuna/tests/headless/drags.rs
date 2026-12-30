@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use wayland_client::protocol::wl_data_device_manager::DndAction;
-use yuna::{BUTTON_LEFT, Compositor};
+use yuna_core::{BUTTON_LEFT, Compositor};
 use yuna_types::{OutputId, SeatId, WindowId};
 
 use crate::RED;
@@ -24,7 +24,7 @@ const TEXT: &str = "text/plain;charset=utf-8";
 /// left it for the target's, and no action is chosen.
 const LEFT_ITS_OWN: SourceDragEvent = SourceDragEvent::Action(0);
 
-/// How many data devices a program may have (`MAX_DEVICES_PER_CLIENT` in `selection/mod.rs`).
+/// How many data devices a program may have (`MAX_DEVICES_PER_CLIENT` in `yuna-core/src/selection/mod.rs`).
 pub const MOST_DATA_DEVICES: usize = 8;
 
 /// How many times a drag goes in a window and out of it, within one round: more than what Yuna keeps
@@ -34,7 +34,7 @@ pub const BURST_OF_ENTRIES: usize = 30;
 /// A place of an output that no window of these stories covers.
 pub const OFF_EVERY_WINDOW: (f64, f64) = (1900.0, 1070.0);
 
-/// The most types that a source may offer, of the longest names (`selection/protocol.rs`).
+/// The most types that a source may offer, of the longest names (`yuna-core/src/selection/protocol.rs`).
 pub fn longest_types() -> Vec<String> {
     let name = |n| format!("application/x-yuna-long-{n:02}-{}", "a".repeat(228));
     (0..64).map(name).collect()
@@ -769,7 +769,7 @@ fn a_drag_enters_the_window_under_the_pointer_as_it_starts() {
     assert!(target.state.drags.contains(&DragEvent::Drop));
 }
 
-/// How long MCP's `release` waits at most for a drag to settle (`mcp/input.rs`).
+/// How long MCP's `release` waits at most for a drag to settle (`yuna-mcp/src/input.rs`).
 pub(crate) const SETTLE_LIMIT: Duration = Duration::from_secs(1);
 
 /// A place of a seat's pointer: an output, and logical units from its corner.

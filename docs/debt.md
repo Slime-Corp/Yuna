@@ -319,10 +319,9 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   looked at again when the crates are raised, at each field watch.
 - A client's capture of the picture an output at rest shows already arms a refresh at once (`capture_ready`), which counts
   as a frame shown: a program that draws just after shows a refresh later. Only a client that asks without damage and without a pause
-  does so often. The captures that ask the cursor no longer do (`arm_late_refresh`). To pay with the captures' work at M2.23.
-- A window's capture that waits for an arrangement is answered late if the refresh that arranges cannot draw, as while a GPU
-  hangs: it is given its output only at a refresh that draws (`claim_captures`). An agent's call has a limit of its own; a
-  library's caller waits until the GPU ends the frame. To pay with the captures' work at M2.23.
+  does so often. The captures that ask the cursor no longer do (`arm_late_refresh`). Tried at M2.23 for the others, and undone: they
+  were then answered at the next refresh, no longer at once, which `a_capture_without_the_cursor_waits_for_no_other` refuses. Waits for the
+  owner: such a capture a refresh later, or a program's frame.
 - A commit that brings nothing new, made while the frame before it is late, is told the clock's refresh, not the
   screen's (`Presented::AsAimed`): on a monitor late by more than one refresh, that would come before the frame's. No virtual
   output is late. Paid with the first real screen (Stage 2b).
@@ -375,7 +374,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   its state ends them and removes the folders
   ([ADR-0080](adr/0080-what-survives-a-failure-and-yunas-own-panics.md)). Kept: no process is left
   to remove a folder once Yuna is killed, and the next start sweeps every folder that no living Yuna
-  holds, one a crash cut as it was made included (`mcp/programs/folder.rs`).
+  holds, one a crash cut as it was made included (`yuna-mcp/src/programs/folder.rs`).
 - A Yuna started with one of its standard streams closed (`2>&-`) may give that number to a
   socket: Xwayland and a seat's dbus-daemon, which take their descriptors above 2, are then
   refused their start with `InvalidInput`, where before they got the wrong descriptor silently.
@@ -447,7 +446,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   bytes ([ADR-0179](adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)). Kept: `from`
   and `to` are byte offsets, which a read from `to` follows without skipping or repeating a byte.
 - Every reply is written once, as its line (`tools/bounds.rs`, `bounded_line`;
-  `ToolResult::into_line`), then copied into the output queue (`ipc/lines.rs`,
+  `ToolResult::into_line`), then copied into the output queue (`yuna-socket/src/lines.rs`,
   `OutputQueue::push_line`, shared with the IPC socket): a capture's 5 MB once more. Kept: the
   queue is the IPC socket's too; one that took the line's own buffer when it is empty would save
   the copy.
@@ -477,9 +476,9 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   boundary, and the reads cut them alike (ADR-0182): a change past the cut is not told. Kept: an
   event holds 1 KiB of text at most (`yuna_ipc::MAX_EVENT_TEXT`), and once read its line, those
   texts escaped, 6.3 KB at the very worst; a seat's log some 7.7 MB at the very worst, about 0.4 MB
-  in practice (`ipc/log.rs`).
+  in practice (`yuna-socket/src/log.rs`).
 - An event read keeps its texts twice: as they came, from which its line was written, and escaped
-  in its line, up to 1 KiB more an event than the line alone (`ipc/log.rs`). Kept: the line is
+  in its line, up to 1 KiB more an event than the line alone (`yuna-socket/src/log.rs`). Kept: the line is
   written when first read, so that an event no reader reads costs no JSON, and dropping the texts
   then would need the log's readers to hold it mutably.
 - After any arrangement while a reader watches the events, every window told fullscreen, on every
@@ -529,7 +528,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   nowhere, until it ends or its seat closes. Kept: a program is forgotten once its own process
   ends, so that a client keeps its forgotten program's name (`tests/mcp.rs`); a guardian is
   killed only from inside its seat.
-- **A bound on memory that is not a group's holds less** (`mcp/programs/memory.rs`): without a
+- **A bound on memory that is not a group's holds less** (`yuna-mcp/src/programs/memory.rs`): without a
   systemd of the user's, a container or `agent-headless` say, the kernel's `RLIMIT_DATA` bounds each
   process apart, and neither counts memory shared between processes nor tells that it was reached.
   CI's machines have none for the tests: the group's own story, in `tests/mcp.rs`, is skipped there,
@@ -626,7 +625,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   rename or empty one, an output added or removed, a window closed on an unnamed workspace not
   last told shown, or an output that shows another (`events.rs`). Kept: the layout gives no
   lighter read; one comes with the layout's work at M2.13.
-- A subscription's state and pages wait until no arrangement is pending (`ipc/server.rs`): a
+- A subscription's state and pages wait until no arrangement is pending (`yuna-socket/src/server.rs`): a
   client that changes the layout after every refresh holds them back as long. Kept: the wait keeps a page
   from mixing a window's new workspace with its old place. The scene, which alone draws since M2.9, changes neither reason.
 - An idle connection keeps its place among the socket's 64 for as long as it stays open: a
@@ -634,7 +633,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   it closes them or ends. `yuna msg` has no time limit on a reply: a Yuna that stops answering
   holds it until it is killed. Kept: the socket is the user's own, and no consumer leaks or
   waits yet; taken up with Hollow's interface (Stage 2c), which keeps connections open.
-- The socket's mode, 0600, is set by its path after `bind` (`ipc/server.rs`, `bind`): a program
+- The socket's mode, 0600, is set by its path after `bind` (`yuna-socket/src/server.rs`, `bind`): a program
   of the same user that swaps the file in the runtime folder, mode 0700, between the two calls
   makes `chmod` change its file instead, and the socket keeps the mode the umask gave it. Kept:
   another user cannot reach the folder, and each connection's user is checked all the same;
@@ -653,7 +652,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   next kind added.
 - A subscriber of a seat with more than 1,024 windows, slower than its events, may fall off the
   log while its state's pages go out, and be sent `missed` and the state again, round after round,
-  as long as the events come faster than it reads (`ipc/server.rs`). Kept: inherent to ADR-0182's
+  as long as the events come faster than it reads (`yuna-socket/src/server.rs`). Kept: inherent to ADR-0182's
   log; no such seat or reader yet.
 
 ## Accessibility
@@ -871,6 +870,9 @@ Yuna's code were not traced, but where one is named.
 
 ## Tests and examples
 
+- `a_program_a_script_starts_ends_with_yuna` fails rarely on a loaded machine, seen since 2026-12-29: `yuna msg call spawn start`
+  answers no JSON, and no program started. Cause unknown; not seen again in 840 runs side by side. The test now shows the exit code and the
+  error: whoever sees it fail keeps that message, which says why.
 - `yuna-bench`'s test `jobs_run_their_batches_at_once` tells that three batches run together by
   their time, under 2 s where one after another takes 3: on a machine whose processor or disk other
   builds fill it takes 3 to 11 s, and `scripts/check.sh` fails, as on 2026-12-24. So did, once, the
@@ -883,8 +885,8 @@ Yuna's code were not traced, but where one is named.
   or rewriting history, is the owner's decision when it first happens. Kept: a move is tried first in
   a pull request, whose run checks it on the same runner without `main`
   ([CONTRIBUTING](../CONTRIBUTING.md)).
-- The parity script's `full: heap growth a frame` was called worse twice by chance, on `main` on 2026-12-29:
-  5 bytes a frame for 2 allowed, and passed when run again. Its spread on CI's machines is not measured; until
+- The parity script's `full: heap growth a frame` was called worse three times by chance, on `main` on 2026-12-29 and in M2.23's pull request on
+  2026-12-30: 5 bytes a frame for 2 allowed, and passed when run again on the same commit. Its spread on CI's machines is not measured; until
   it is, a CI job that fails on it alone is run again.
 - So was its `scaled: instructions a frame` once, on `main` on 2026-12-29 at `a21ff682`: 229,782 for the baseline's
   226,404, 3,000 allowed, on an AMD EPYC 7763, of which 423 are Yuna's own; it passed when run again. The push before, `5a379c32`, was as bad in
@@ -966,7 +968,7 @@ Yuna's code were not traced, but where one is named.
   manager, a task), where the manager runs inline.
 - Four cases of an X11 drag go wrong when the pointer moves and its button changes at once, Yuna's
   loop never waiting for the manager's thread
-  ([drag_session.rs](../crates/yuna/src/xwayland/drag_session.rs)). MCP's `release` waits, and avoids
+  ([drag_session.rs](../crates/yuna-core/src/xwayland/drag_session.rs)). MCP's `release` waits, and avoids
   the first three
   ([ADR-0232](adr/0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md)); they stay for a hand,
   which gives the manager the time, and for a program that drives a virtual pointer. The owner kept
@@ -1134,9 +1136,9 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 59 fields, 49 of them public, implements 24 of Smithay's handler traits on
-  2026-11-19 (`grep -E '^impl .*Handler for State' -r crates/yuna/src | wc -l` counts them): any
-  handler can change any state. Smithay's shape; Stage 2's core gives each protocol module its
+- One `State` of 49 fields implements 13 of Smithay's handler traits on
+  2026-12-30 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
+  handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).
 - The boundary's modules, colour management and the X11 shell, keep their records of surfaces
   and return their notices
@@ -1161,9 +1163,9 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   for a `wl_registry.bind` of a long and malformed interface name, sent to that client alone as it
   is ended, and none else, since a client's requests are read 4 KiB at most and an event forwards
   one request's string at most.
-- `yuna` is the transitional crate
+- `yuna-core` is the transitional crate
   ([ADR-0151](adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md)): levels
-  2 to 4 at once, it holds `unsafe` code, globals and files that name Smithay, each listed in
+  2 and 3 at once, it holds `unsafe` code, globals and files that name Smithay, each listed in
   [`crates/map.toml`](../crates/map.toml). The check keeps the lists exact; review keeps them
   shrinking, an entry added only by a page of rules that names it. Each milestone that empties a module
   removes its entries. Paid at Stage 2a, M2.19's done-when (Smithay removed).
@@ -1217,7 +1219,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 
 - The random requests with animations and images drawn late find now and then a frame whose scene draws
   again only what an opaque window hides, where Smithay draws nothing: the check of
-  `crates/yuna/src/scene/check` stops, and the test fails
+  `crates/yuna-core/src/drawing/scene/check` stops, and the test fails
   ([#57](https://github.com/Slime-Corp/Yuna/issues/57), with the case). Seen once, on 2026-12-29, and older than
   M2.10; its cause is not looked for. For the owner: its milestone. Until then, a CI job that
   fails on this message, compared with the ticket's, is run again.
@@ -1367,7 +1369,7 @@ and Yuna drawing with it
   shown between the two, is told it may draw in it when that frame ends, though its surface shows it:
   Smithay tells so for each commit. No program known does. Paid at M2.16, which owns the buffers.
 - No test sees two faults of Yuna's own: what a frame of the size or scale before says it holds
-  (`Flight::superseded`), since another check stands beside it (`crates/yuna/src/flights.rs`); a dmabuf's
+  (`Flight::superseded`), since another check stands beside it (`crates/yuna-core/src/drawing/flights.rs`); a dmabuf's
   memory allocated without saying which image it is for (`crates/yuna-render`), which lavapipe takes as
   well. Kept: the first is a second guard, and `scripts/compare-devices.py` meets the second on a GPU
   whose driver asks for it.

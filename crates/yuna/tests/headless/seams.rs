@@ -8,8 +8,8 @@
 use std::time::{Duration, Instant};
 
 use wayland_client::Proxy;
-use yuna::rest::Source;
-use yuna::{Compositor, Waker};
+use yuna_core::rest::Source;
+use yuna_core::{Compositor, Waker};
 use yuna_ipc::{Caller, Command, Refusal};
 use yuna_types::{Rect, SeatId, WindowId};
 

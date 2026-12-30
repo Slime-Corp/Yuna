@@ -53,7 +53,7 @@ pub enum Placement {
     Root,
     /// An X11 window's surface: its corner as a root surface's, its far edges each rounded once
     /// from that corner above it, so that the window keeps the width its rectangle gives it
-    /// whatever its offset (`crates/yuna/src/render/x11_surface.rs`). It places nothing else.
+    /// whatever its offset (`crates/yuna-core/src/drawing/render/x11_surface.rs`). It places nothing else.
     /// A far edge that lies exactly half way between two pixels rounds up here; today's
     /// arithmetic in floats can land just under the half at some XWayland scales (140/120 on an
     /// output at 1.25), and draws the window a pixel narrower there. At XWayland scales of 1,

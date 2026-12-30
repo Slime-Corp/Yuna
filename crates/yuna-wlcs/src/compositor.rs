@@ -9,7 +9,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use yuna::{
+use yuna_core::{
     AGENT_SEAT, ClientKey, Compositor, Config, Device, Error, OutputMode, ServedSeat, Waker,
 };
 use yuna_types::OutputId;

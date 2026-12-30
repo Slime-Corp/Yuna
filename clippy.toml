@@ -1,4 +1,4 @@
-# Every thread of Yuna's starts through `tasks::spawn` (crates/yuna/src/tasks.rs), which names it
+# Every thread of Yuna's starts through `tasks::spawn` (crates/yuna-core/src/tasks.rs), which names it
 # `yuna-…` and is the table of tasks (ADR-0152): `std::thread`'s spawns are refused everywhere
 # else. The tests, the examples and `yuna-bench` allow them at their roots, and the test modules
 # inside `src/` expect them at theirs: their threads are not Yuna's. WLCS's module's one thread

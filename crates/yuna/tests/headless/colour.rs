@@ -7,10 +7,10 @@
 
 use std::time::Duration;
 
-use yuna::colour::SurfaceRole;
-use yuna::{Compositor, Config, OutputMode};
 use yuna_clock::ClockMode;
 use yuna_colour::description::{NamedPrimaries, PG32UCDM, TransferFunction as Tf};
+use yuna_core::colour::SurfaceRole;
+use yuna_core::{Compositor, Config, OutputMode};
 use yuna_ipc::Command;
 use yuna_types::{OutputId, WindowId};
 

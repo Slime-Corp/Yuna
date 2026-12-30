@@ -16,8 +16,7 @@ What agents lack comes first, unless a part about to be replaced would have to b
    its file yet.
 3. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
 4. [M2.15, the other protocols](m2.15-the-other-protocols.md).
-5. M2.22, the outputs, and M2.24, the event loop, done on 2026-12-30; then
-   [M2.23, the core](m2.23-the-core.md), before M2.16.
+5. M2.22, the outputs, M2.23, [the core](../rules/core.md), and M2.24, the event loop, done on 2026-12-30.
 6. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
    [M2.19](m2.19-smithay-removed.md), which then removes Smithay alone.
 7. [M2.25, Wayland's wire](m2.25-waylands-wire.md), and 2a's gate review.

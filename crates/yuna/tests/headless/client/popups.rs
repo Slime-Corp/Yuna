@@ -7,7 +7,7 @@ use wayland_client::{Connection, Dispatch, QueueHandle};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1;
 use wayland_protocols::wp::presentation_time::client::wp_presentation_feedback;
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface};
-use yuna::Compositor;
+use yuna_core::Compositor;
 
 use super::{Client, ClientState, Feedback};
 

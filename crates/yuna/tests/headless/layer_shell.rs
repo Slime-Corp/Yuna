@@ -21,7 +21,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{self, Layer, ZwlrLayerShellV1},
     zwlr_layer_surface_v1::{self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1},
 };
-use yuna::{AGENT_SEAT, BUTTON_LEFT, Compositor, OutputMode};
+use yuna_core::{AGENT_SEAT, BUTTON_LEFT, Compositor, OutputMode};
 use yuna_ipc::Command;
 use yuna_types::{OutputId, PixelRect, WindowId};
 

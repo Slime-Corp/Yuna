@@ -56,8 +56,8 @@ check_rules() {
     # The core asks no screen what it is (docs/rules/outputs.md): one file chooses the backend, and
     # none else names it.
     if named=$(grep -rnw --include='*.rs' 'yuna_headless' crates/*/src |
-        grep -Ev '^crates/(yuna-headless/|yuna/src/compositor\.rs:)'); then
-        echo "crates/yuna/src/compositor.rs alone names the headless backend:"
+        grep -Ev '^crates/(yuna-headless/|yuna-core/src/compositor\.rs:)'); then
+        echo "crates/yuna-core/src/compositor.rs alone names the headless backend:"
         echo "$named"
         return 1
     fi
@@ -113,7 +113,7 @@ check_lints() {
         --features yuna/parity-canary,yuna-layout/parity-canary,yuna-motion/parity-canary \
         -- -D warnings
     # The fuzz targets built from the tests' files: only their weekly run would tell that a change to
-    # them broke one. The others read modules of `yuna` that `--cfg fuzzing` alone compiles, a flag
+    # them broke one. The others read modules of `yuna-mcp` that `--cfg fuzzing` alone compiles, a flag
     # that would build every dependency again.
     cargo clippy --manifest-path fuzz/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
         --bin input --bin input_whole --bin requests --bin wire --locked -- -D warnings
@@ -127,7 +127,7 @@ check_lints() {
 # The crate map (ADR-0151): scripts/crate-map.py compares crates/map.toml with the code. It guards
 # the crates' levels and the edges between them, the outside libraries' owners and lowest levels,
 # each module's `unsafe` code, as rustc counts it, against its entry, every global of the map's
-# crates, and the files of `yuna` that name Smithay; its header says what it cannot see. It runs
+# crates, and the files of `yuna-core` that name Smithay; its header says what it cannot see. It runs
 # clippy once more, its own flag (`--force-warn unsafe_code`) reaching the workspace's crates
 # alone, so that the dependencies' builds are reused.
 check_map() {

@@ -3,7 +3,7 @@
 //! what a command with no window acts on, and what a caller sees when one is refused. Each
 //! operation's own behaviour is the layout model's, tested there and in the stories that use it.
 
-use yuna::{OWNER_SEAT, OutputMode};
+use yuna_core::{OWNER_SEAT, OutputMode};
 use yuna_ipc::{Caller, Command, Event, Refusal};
 use yuna_types::{Direction, OutputId, WindowId};
 
@@ -119,7 +119,7 @@ fn a_relative_focus_steps_through_the_outputs_workspaces() {
             )
             .expect("a new workspace");
     }
-    let shown = |compositor: &yuna::Compositor| {
+    let shown = |compositor: &yuna_core::Compositor| {
         compositor
             .layout()
             .workspaces(output)

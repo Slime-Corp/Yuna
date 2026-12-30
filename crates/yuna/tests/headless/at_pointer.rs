@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use wayland_client::protocol::wl_surface::WlSurface;
-use yuna::{BUTTON_LEFT, CaptureSize, CaptureTarget, CapturedFrame, OutputMode};
 use yuna_clock::ClockMode;
+use yuna_core::{BUTTON_LEFT, CaptureSize, CaptureTarget, CapturedFrame, OutputMode};
 use yuna_types::WindowId;
 
 use crate::BLUE;

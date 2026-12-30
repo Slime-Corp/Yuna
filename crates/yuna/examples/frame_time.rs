@@ -64,7 +64,7 @@ use common::{PATIENCE, Run, field, percentile};
 use rustix::process::{Pid, Signal, kill_process};
 use usage::{Usage, WARM_UP, print_usage};
 use vkcube::{Clients, vkcube_command};
-use yuna::OutputMode;
+use yuna_core::OutputMode;
 
 /// What the command line asks for.
 struct Options {
@@ -492,8 +492,8 @@ mod tests {
     #[test]
     fn missed_and_at_once_frames_are_counted() {
         let log = "\
-            DEBUG yuna::frames: frame drawn output=1 took_us=900 lead_us=3000 at_once=false boundary=5 presented=5\n\
-            DEBUG yuna::frames: frame drawn output=1 took_us=4900 lead_us=0 at_once=true boundary=9 presented=10\n\
+            DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=900 lead_us=3000 at_once=false boundary=5 presented=5\n\
+            DEBUG yuna_core::drawing::frames: frame drawn output=1 took_us=4900 lead_us=0 at_once=true boundary=9 presented=10\n\
             DEBUG yuna: counters frames_drawn=2\n";
         assert_eq!(frame_timing(log), (1, 1, vec![3000, 0]));
     }
@@ -501,10 +501,10 @@ mod tests {
     #[test]
     fn presentation_intervals_are_read_between_consecutive_frames() {
         let log = "\
-            DEBUG yuna::frames: frame drawn output=1 presented=5 presented_at_us=1000\n\
-            DEBUG yuna::frames: counters frames_drawn=1\n\
-            DEBUG yuna::frames: frame drawn output=1 presented=6 presented_at_us=5167\n\
-            DEBUG yuna::frames: frame drawn output=1 presented=8 presented_at_us=15000\n";
+            DEBUG yuna_core::drawing::frames: frame drawn output=1 presented=5 presented_at_us=1000\n\
+            DEBUG yuna_core::drawing::frames: counters frames_drawn=1\n\
+            DEBUG yuna_core::drawing::frames: frame drawn output=1 presented=6 presented_at_us=5167\n\
+            DEBUG yuna_core::drawing::frames: frame drawn output=1 presented=8 presented_at_us=15000\n";
         assert_eq!(presentation_intervals(log), vec![4167, 9833]);
     }
 }

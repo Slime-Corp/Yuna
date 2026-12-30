@@ -377,7 +377,7 @@ fn=(1) lp_rast
 0 1000
 cob=(2) /w/bin/base/yuna
 cfi=(2) ???
-cfn=(2) yuna::draw
+cfn=(2) yuna_core::draw
 calls=2 0
 0 70
 ob=(2)
@@ -437,7 +437,7 @@ totals: 1175
             ],
             "ftbl": ["[root]",
                 "0x1: malloc (in /nix/store/v-valgrind/vgpreload_dhat.so)",
-                "0x2: yuna::frames::draw (frames.rs:440)",
+                "0x2: yuna_core::drawing::frames::draw (frames.rs:440)",
                 "0x3: lp_scene_new (in /nix/store/m-mesa/lib/libgallium.so)",
                 "0x4: main (in /w/bin/base/yuna)",
                 "0x5: SmallVectorBase::grow_pod (in /nix/store/l-llvm/lib/libLLVM.so.21.1)"]}"#;

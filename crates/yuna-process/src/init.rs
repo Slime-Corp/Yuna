@@ -74,7 +74,7 @@ use crate::signals::{self, PARENT_DEATH_SIGNAL};
 use crate::tree::{Finish, TREE_SIGNAL_BOUND, signal_tree, signal_tree_then_continue};
 
 /// The most programs a seat runs at once: guardians whose tree has not ended. Yuna's MCP server
-/// runs fewer (`MAX_RUNNING`, 64, in `yuna`'s `mcp/programs/mod.rs`); this bound keeps the init's
+/// runs fewer (`MAX_RUNNING`, 64, in `yuna-mcp/src/programs/mod.rs`); this bound keeps the init's
 /// poll set and its reports bounded whatever its caller.
 pub(crate) const MAX_PROGRAMS: usize = 256;
 

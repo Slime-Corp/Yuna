@@ -1,6 +1,6 @@
 # What wakes Yuna, and in which order
 
-Concerns: `crates/yuna-loop`, `crates/yuna-clock`, `crates/yuna/src/rest.rs`, `crates/yuna/src/compositor.rs`, `references/loop`
+Concerns: `crates/yuna-loop`, `crates/yuna-clock`, `crates/yuna-core/src/rest.rs`, `crates/yuna-core/src/compositor.rs`, `references/loop`
 
 The *event loop* is where Yuna's main thread sleeps, and what runs once something wakes it. A *source* is one thing that may:
 a descriptor, a timer, a wake or a channel from another thread. A *round* is one wait, and all that is done after it. The *rest

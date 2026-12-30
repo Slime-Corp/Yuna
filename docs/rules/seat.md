@@ -1,6 +1,6 @@
 # What a seat tells its clients
 
-Concerns: `crates/yuna-seat`, `crates/yuna/src/seat_events.rs`, `crates/yuna/src/seat_protocol.rs`, `crates/yuna/src/congestion.rs`, `fuzz/targets/input.rs`
+Concerns: `crates/yuna-seat`, `crates/yuna-core/src/seat_events.rs`, `crates/yuna-core/src/seat_protocol.rs`, `crates/yuna-core/src/congestion.rs`, `fuzz/targets/input.rs`
 
 Where a seat's pointer and keyboard are, what they hold, and what each client is told, once an input
 [is read](keyboards.md). `yuna-seat` holds these rules alone, with no Wayland object.

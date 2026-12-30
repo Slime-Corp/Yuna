@@ -1,9 +1,9 @@
 //! An X11 window refused a place in the layout outside a commit still gets its frame callbacks.
 //! Xwayland may commit a new window's surface, its buffer and a frame callback with it, before
 //! Yuna's window manager reads the window's serial: the surface waits, and the serial's pairing
-//! later opens the window, or tries to, outside any commit (`xwayland/windows.rs`). Refused, over
+//! later opens the window, or tries to, outside any commit (`yuna-core/src/xwayland/windows.rs`). Refused, over
 //! its client's cap or by the layout, the window gets its frame callbacks at the hidden windows'
-//! rate all the same (`State::map` in `shell.rs`, `frames.rs`): Xwayland posts none of its next
+//! rate all the same (`State::map` in `yuna-core/src/shell.rs`, `yuna-core/src/drawing/frames.rs`): Xwayland posts none of its next
 //! damage before them, and would never draw it again.
 //!
 //! Each story holds the window's serial back as `x11_pairing.rs` does: just after its program
@@ -16,14 +16,14 @@
 //! A cap refuses an X11 window outside a commit only when the layout holds [`MAX_WINDOWS`]: one
 //! X11 program never passes its own cap with a window Yuna is told of, since its seat's window
 //! manager tells Yuna of 1,000 windows of one X11 client at most, the cap's own figure
-//! ([`yuna::MAX_PROPERTIES_PER_CLIENT`]).
+//! ([`yuna_core::MAX_PROPERTIES_PER_CLIENT`]).
 
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
-use yuna::{MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT, OutputMode};
 use yuna_clock::ClockMode;
+use yuna_core::{MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT, OutputMode};
 use yuna_types::WindowId;
 
 use crate::client::Client;

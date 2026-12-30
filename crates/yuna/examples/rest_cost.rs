@@ -39,9 +39,9 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-use yuna::rest::Source;
-use yuna::{AGENT_SEAT, Compositor, Config, OutputMode, ServedSeat};
 use yuna_clock::ClockMode;
+use yuna_core::rest::Source;
+use yuna_core::{AGENT_SEAT, Compositor, Config, OutputMode, ServedSeat};
 
 /// The client counts measured.
 const COUNTS: [usize; 2] = [10, 100];

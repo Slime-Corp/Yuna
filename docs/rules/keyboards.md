@@ -1,6 +1,6 @@
 # How an input is read, and with which keymap
 
-Concerns: `crates/yuna-input`, `crates/yuna/src/input.rs`, `crates/yuna/src/virtual_input`, `crates/yuna/src/bin/yuna-keymap.rs`
+Concerns: `crates/yuna-input`, `crates/yuna-core/src/input.rs`, `crates/yuna-core/src/virtual_input`, `crates/yuna/src/bin/yuna-keymap.rs`
 
 What a device does goes through one chain, `Input::handle`, which reads its keys with its keymap, then gives them to
 [the seat's rules](seat.md). `yuna-input` owns libxkbcommon, by the few functions that it declares itself, and holds the keyboards' states.

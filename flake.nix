@@ -94,7 +94,7 @@
 
         # The dbus-daemon Yuna runs for each of an agent's seat's two buses, its accessibility bus
         # and its session bus, by its absolute path, nixpkgs' own, never the host's
-        # (crates/yuna/src/dbus/mod.rs); the package's wrapper sets the same.
+        # (crates/yuna-mcp/src/dbus/mod.rs); the package's wrapper sets the same.
         YUNA_DBUS_DAEMON = "${pkgs.dbus}/bin/dbus-daemon";
 
         # The `unshare` that puts Opium in a network namespace of its own in the weekly job's test
@@ -258,7 +258,7 @@
         ];
         buildInputs = [ pkgs.libxkbcommon ];
         # The variables set here are Yuna's alone: the programs `yuna mcp` starts get the caller's
-        # own values back, kept in YUNA_CALLER_<name> (crates/yuna/src/mcp/programs/environment.rs).
+        # own values back, kept in YUNA_CALLER_<name> (crates/yuna-mcp/src/programs/environment.rs).
         # Vulkan's loader is given lavapipe alone, and every driver only when `--gpu` asks for a GPU:
         # a driver loaded for nothing costs its start and its memory.
         postInstall = ''

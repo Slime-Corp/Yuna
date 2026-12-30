@@ -10,8 +10,8 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
-use yuna::MAX_X11_MIME_ATOMS;
 use yuna_clock::ClockMode;
+use yuna_core::MAX_X11_MIME_ATOMS;
 
 use crate::selection_client::SelectionClient;
 use crate::x11_client::{X11Client, step_pumping};

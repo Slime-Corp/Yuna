@@ -52,7 +52,7 @@ fn test_folder(name: &str) -> PathBuf {
 }
 
 /// The `DISPLAY` Yuna itself is started with: a number no seat of any Yuna takes
-/// ([`yuna::MAX_DISPLAYS`]).
+/// ([`yuna_core::MAX_DISPLAYS`]).
 const OWN_DISPLAY: &str = ":9999";
 
 /// The longest a step may take: a debug build of Yuna starts llvmpipe, and CI's runners are slow.
@@ -616,7 +616,7 @@ fn a_program_gets_no_descriptor_of_yunas_a_bounded_log_and_a_group_that_stops() 
     assert_eq!(descriptors, "0\n1\n2\n");
 
     let over = 1 << 17;
-    let kept = yuna::mcp::LOG_HEAD + yuna::mcp::LOG_TAIL;
+    let kept = yuna_mcp::LOG_HEAD + yuna_mcp::LOG_TAIL;
     let flood = format!("head -c {} /dev/zero", kept + over);
     yuna.call(
         "spawn",
@@ -758,7 +758,7 @@ fn a_file_as_input_is_refused() {
 /// new program's log keeps 64 KiB of each end.
 #[test]
 fn the_programs_logs_keep_to_their_share() {
-    use yuna::mcp::{LOG_HEAD, LOG_TAIL, LOGS_SHARE};
+    use yuna_mcp::{LOG_HEAD, LOG_TAIL, LOGS_SHARE};
     let mut yuna = Yuna::start("logs-share");
     let whole = LOG_HEAD + LOG_TAIL;
     let start = |yuna: &mut Yuna, script: &str| {
@@ -816,7 +816,7 @@ fn the_programs_logs_keep_to_their_share() {
 /// Starts programs until whole logs fill the logs' share, each with `then` behind its output; gives
 /// their ids once all is written.
 fn fill_the_logs_share(yuna: &mut Yuna, then: &str) -> Vec<u64> {
-    use yuna::mcp::{LOG_HEAD, LOG_TAIL, LOGS_SHARE};
+    use yuna_mcp::{LOG_HEAD, LOG_TAIL, LOGS_SHARE};
     let whole = LOG_HEAD + LOG_TAIL;
     // Not one byte more: Yuna then reads slowly, and sees the output's end only later.
     let written = whole - 1;
@@ -1158,11 +1158,11 @@ fn running_out_of_descriptors_pauses_a_seats_socket_and_stops_nothing() {
 }
 
 /// The variables that make a debug build's Yuna panic on `clock`'s call
-/// ([`yuna::mcp::PANIC_ON_TOOL`]), with no backtrace, which a debug build takes a while to write:
+/// ([`yuna_mcp::PANIC_ON_TOOL`]), with no backtrace, which a debug build takes a while to write:
 /// the time measured is the fatal path's alone.
 #[cfg(debug_assertions)]
 const PANIC_ON_CLOCK: &[(&str, &str)] =
-    &[(yuna::mcp::PANIC_ON_TOOL, "clock"), ("RUST_BACKTRACE", "0")];
+    &[(yuna_mcp::PANIC_ON_TOOL, "clock"), ("RUST_BACKTRACE", "0")];
 
 /// Whether Yuna's errors hold the panic `clock`'s call asked for, as the standard hook writes it.
 #[cfg(debug_assertions)]
@@ -1188,7 +1188,7 @@ fn a_panic_of_the_state_ends_every_program_and_removes_the_folder() {
 
 #[cfg(debug_assertions)]
 fn a_panic_of_the_state_ends_every_program_and_removes_the_folder_in(mode: Mode) {
-    use yuna::mcp::{END_GRACE, KILL_WAIT};
+    use yuna_mcp::{END_GRACE, KILL_WAIT};
     let mut variables = PANIC_ON_CLOCK.to_vec();
     variables.extend(mode.variables());
     let mut yuna = Yuna::launch(&format!("panic-{}", mode.name()), None, &variables);
@@ -1249,7 +1249,7 @@ fn a_panic_of_the_state_ends_every_program_and_removes_the_folder_in(mode: Mode)
 #[cfg(debug_assertions)]
 #[test]
 fn a_panic_with_no_program_stops_yuna_at_once() {
-    use yuna::mcp::END_GRACE;
+    use yuna_mcp::END_GRACE;
     let mut yuna = Yuna::launch("panic-alone", None, PANIC_ON_CLOCK);
     let created = yuna.call("seat", json!({"action": "create"}));
     let socket = PathBuf::from(
@@ -1389,7 +1389,7 @@ fn a_programs_protocol_error_is_told_and_kept_on_the_program() {
 /// and never gives bytes across what it dropped.
 #[test]
 fn a_programs_log_is_read_by_offsets_and_keeps_its_head_and_tail() {
-    use yuna::mcp::{DEFAULT_LOG_READ, LOG_HEAD, LOG_TAIL, MAX_LOG_READ};
+    use yuna_mcp::{DEFAULT_LOG_READ, LOG_HEAD, LOG_TAIL, MAX_LOG_READ};
     let mut yuna = Yuna::start("log");
     let flood = 3 << 20;
     let started = yuna.call(
@@ -1500,7 +1500,7 @@ fn text_block_length(result: &Value) -> usize {
 /// byte the program wrote, once, as lossy UTF-8 (ADR-0179).
 #[test]
 fn a_logs_reads_stay_within_1_mib_and_read_on_from_to() {
-    use yuna::mcp::{MAX_LOG_READ, MAX_TEXT_REPLY};
+    use yuna_mcp::{MAX_LOG_READ, MAX_TEXT_REPLY};
     let mut yuna = Yuna::start("log-bounded");
     let colours = b"\x1b[31m".repeat((1 << 20) / 5 + 1)[..1 << 20].to_vec();
     let invalid: Vec<u8> = (0..1_u32 << 20)
@@ -1567,7 +1567,7 @@ fn a_logs_reads_stay_within_1_mib_and_read_on_from_to() {
 /// `command_bytes` gives its whole length (ADR-0179).
 #[test]
 fn a_program_list_of_long_commands_stays_under_the_bound() {
-    use yuna::mcp::{MAX_KEPT, MAX_REPLY};
+    use yuna_mcp::{MAX_KEPT, MAX_REPLY};
     let mut yuna = Yuna::start("long-commands");
     let argument = "\u{1}".repeat(120 << 10);
     for _ in 0..MAX_KEPT {
@@ -1788,7 +1788,7 @@ fn taken(refused: &Value) -> (usize, usize) {
 /// its reservation back.
 #[test]
 fn a_seats_closing_is_never_refused_and_counts_among_what_is_reserved() {
-    use yuna::mcp::{MAX_PROMISED, MAX_TEXT_REPLY};
+    use yuna_mcp::{MAX_PROMISED, MAX_TEXT_REPLY};
     let mut yuna = Yuna::start("closing-reserved");
     let started = yuna.call(
         "spawn",
@@ -1836,7 +1836,7 @@ fn a_seats_closing_is_never_refused_and_counts_among_what_is_reserved() {
     assert_eq!(closed["isError"], json!(false), "{closed}");
     assert_eq!(closed["json"]["closed"], json!(SEAT));
     assert!(
-        asked.elapsed() >= yuna::mcp::END_GRACE,
+        asked.elapsed() >= yuna_mcp::END_GRACE,
         "{:?}",
         asked.elapsed()
     );
@@ -2607,7 +2607,7 @@ fn stopping_took(log: &str) -> Duration {
 /// hundreds of tests write to at once.
 fn time_between(log: &str, from: &str, to: &str) -> Duration {
     let time_of = |message: &str| {
-        // After the time, the level and the module: ` INFO yuna::mcp::seats: seat closed seat=2`.
+        // After the time, the level and the module: ` INFO yuna_mcp::seats: seat closed seat=2`.
         let says = |line: &&str| {
             line.split_once(": ")
                 .is_some_and(|(_, said)| said.starts_with(message))
@@ -2644,7 +2644,7 @@ fn time_of_day(line: &str) -> Option<Duration> {
 /// a seat's closing and Yuna's stopping.
 #[test]
 fn a_frozen_program_ends_at_sigterm() {
-    use yuna::mcp::END_GRACE;
+    use yuna_mcp::END_GRACE;
     let start_frozen = |yuna: &mut Yuna| {
         let started = yuna.call(
             "spawn",
@@ -2733,7 +2733,7 @@ fn staging_folders(parent: &std::path::Path, prefix: &str) -> Vec<String> {
 /// follow; and any other name. A live Yuna holds its own folder's lock.
 #[test]
 fn an_old_yunas_folder_is_removed_at_start_and_a_living_ones_kept() {
-    use yuna::mcp::LOCK_FILE;
+    use yuna_mcp::LOCK_FILE;
     let top = test_folder("stale");
     let runtime = top.join("runtime");
     // Above any pid Linux gives (`pid_max` is 2²² at most), and the test's own, which lives:
@@ -2803,7 +2803,7 @@ fn an_old_yunas_folder_is_removed_at_start_and_a_living_ones_kept() {
 /// holds is kept, its lock file free or not: a folder still being made among them.
 #[test]
 fn folders_no_living_yuna_holds_are_swept_and_held_ones_kept() {
-    use yuna::mcp::LOCK_FILE;
+    use yuna_mcp::LOCK_FILE;
     let top = test_folder("swept");
     let runtime = top.join("runtime");
     let temp = top.join("tmp");
@@ -2962,7 +2962,7 @@ fn a_seats_bus_starts_on_demand_is_its_own_and_ends_with_its_seat() {
         session_address,
         format!("unix:path={}", session_folder.join("bus").display())
     );
-    for (name, value) in yuna::mcp::ACCESSIBILITY_VARIABLES {
+    for (name, value) in yuna_mcp::ACCESSIBILITY_VARIABLES {
         assert_eq!(
             printed_variable(&log, name).as_deref(),
             Some(*value),
@@ -3251,8 +3251,8 @@ fn a_program_that_stops_answering_costs_its_deadline_alone() {
         };
         if attempts == 1 {
             assert!(
-                took >= yuna::mcp::APP_DEADLINE
-                    && took < yuna::mcp::APP_DEADLINE + Duration::from_secs(2),
+                took >= yuna_mcp::APP_DEADLINE
+                    && took < yuna_mcp::APP_DEADLINE + Duration::from_secs(2),
                 "{took:?}"
             );
             assert_eq!(
@@ -3262,7 +3262,7 @@ fn a_program_that_stops_answering_costs_its_deadline_alone() {
             );
         } else {
             assert!(
-                took < yuna::mcp::APP_DEADLINE + Duration::from_secs(2),
+                took < yuna_mcp::APP_DEADLINE + Duration::from_secs(2),
                 "{took:?}"
             );
             assert!(
@@ -3335,7 +3335,7 @@ fn programs_that_stop_answering_are_skipped_until_they_answer() {
     };
     let (first, took) = find(&mut yuna);
     eprintln!("the first call took {} ms", took.as_millis());
-    assert!(took >= yuna::mcp::APP_DEADLINE, "{took:?}");
+    assert!(took >= yuna_mcp::APP_DEADLINE, "{took:?}");
     for program in stopped {
         assert_eq!(
             app_status(&first, &program["pid"]),
@@ -3365,7 +3365,7 @@ fn programs_that_stop_answering_are_skipped_until_they_answer() {
             .is_some_and(|nodes| nodes.iter().any(|node| node["app"] == live["pid"])),
         "{second}"
     );
-    assert!(took < yuna::mcp::APP_DEADLINE, "{took:?}");
+    assert!(took < yuna_mcp::APP_DEADLINE, "{took:?}");
     for program in stopped {
         let status = app_status(&second, &program["pid"]);
         assert!(status.starts_with("not answering: "), "{second}");
@@ -3802,7 +3802,7 @@ fn a_bus_that_never_starts_fails_its_program_at_the_limit() {
         .join("seat-2.a11y/bus.log");
     let kept = wait_for("the daemon's log", || {
         let size = fs::metadata(&log).ok()?.len();
-        (size == yuna::mcp::LOG_HEAD + yuna::mcp::LOG_TAIL).then_some(size)
+        (size == yuna_mcp::LOG_HEAD + yuna_mcp::LOG_TAIL).then_some(size)
     });
     assert_eq!(kept, (256 << 10) + (1 << 20));
     let status = yuna.close_and_wait();
@@ -4748,7 +4748,7 @@ impl Mode {
         match self {
             Mode::Namespace => Vec::new(),
             #[cfg(debug_assertions)]
-            Mode::Tree => vec![(yuna::mcp::SEATS_IN_TREE_MODE, "1")],
+            Mode::Tree => vec![(yuna_mcp::SEATS_IN_TREE_MODE, "1")],
         }
     }
 }
@@ -5075,7 +5075,7 @@ fn a_program_that_exits_leaving_a_child_keeps_its_place_among_the_64_in(mode: Mo
         (left["state"] == json!("exited")).then_some(left)
     });
     assert_eq!(left["group_running"], json!(true), "{left}");
-    for _ in 1..yuna::mcp::MAX_RUNNING {
+    for _ in 1..yuna_mcp::MAX_RUNNING {
         let started = yuna.call(
             "spawn",
             json!({"action": "start", "seat": SEAT, "command": ["sleep", "600"]}),
@@ -5502,7 +5502,7 @@ fn a_process_under_no_program_gets_its_seats_grace_in(mode: Mode, by_closing: bo
         let log = yuna.log();
         let took = closing_took(&log);
         assert!(
-            took < yuna::mcp::END_GRACE,
+            took < yuna_mcp::END_GRACE,
             "{mode:?}: answered at the grace's end, not once the process ended: {took:?}\n{log}"
         );
     } else {
@@ -5511,7 +5511,7 @@ fn a_process_under_no_program_gets_its_seats_grace_in(mode: Mode, by_closing: bo
         assert!(status.success(), "{status}\n{log}");
         let took = stopping_took(&log);
         assert!(
-            took < yuna::mcp::END_GRACE,
+            took < yuna_mcp::END_GRACE,
             "{mode:?}: stopped at the grace's end, not once the process ended: {took:?}\n{log}"
         );
     }
@@ -5829,7 +5829,7 @@ fn a_seats_programs_share_a_throwaway_home_that_goes_with_the_seat() {
 /// and any other name, a runtime folder's among them. A live Yuna holds its own homes' lock.
 #[test]
 fn an_old_yunas_homes_are_removed_at_start_and_a_living_ones_kept() {
-    use yuna::mcp::LOCK_FILE;
+    use yuna_mcp::LOCK_FILE;
     let top = test_folder("homes-stale");
     let temp = top.join("tmp");
     let gone = temp.join("yuna-mcp-homes-999999999");
@@ -5935,7 +5935,7 @@ fn a_panic_of_the_state_removes_the_seats_homes() {
 #[cfg(debug_assertions)]
 #[test]
 fn a_panic_never_follows_the_homes_link_out_of_yunas_temporary_folder() {
-    use yuna::mcp::HOMES_LINK;
+    use yuna_mcp::HOMES_LINK;
     let mut yuna = Yuna::launch("panic-link", None, PANIC_ON_CLOCK);
     let created = yuna.call("seat", json!({"action": "create"}));
     assert_eq!(created["json"]["seat"], json!(SEAT), "{created}");
@@ -5987,7 +5987,7 @@ fn a_panic_never_follows_the_homes_link_out_of_yunas_temporary_folder() {
 #[cfg(debug_assertions)]
 #[test]
 fn a_panic_never_follows_a_link_put_at_the_homes_folders_name() {
-    use yuna::mcp::HOMES_LINK;
+    use yuna_mcp::HOMES_LINK;
     let mut yuna = Yuna::launch("panic-slash", None, PANIC_ON_CLOCK);
     let created = yuna.call("seat", json!({"action": "create"}));
     assert_eq!(created["json"]["seat"], json!(SEAT), "{created}");
@@ -6056,7 +6056,7 @@ fn start_in_home(yuna: &mut Yuna) -> PathBuf {
 /// made in the other, and Yuna removes its own alone.
 #[test]
 fn a_homes_folder_removed_while_yuna_runs_is_made_again() {
-    use yuna::mcp::{HOMES_LINK, LOCK_FILE};
+    use yuna_mcp::{HOMES_LINK, LOCK_FILE};
     let mut yuna = Yuna::start("homes-again");
     let first = start_in_home(&mut yuna);
     assert!(
@@ -6266,7 +6266,7 @@ fn a_seats_gpu_is_lost_on_demand() {
 #[cfg(debug_assertions)]
 #[test]
 fn an_encoders_panic_fails_its_capture_alone() {
-    use yuna::mcp::{MAX_ENCODERS, PANIC_IN_ENCODERS};
+    use yuna_mcp::{MAX_ENCODERS, PANIC_IN_ENCODERS};
     let panics = (MAX_ENCODERS + 1).to_string();
     let mut yuna = Yuna::launch(
         "encoder-panic",
@@ -6311,7 +6311,7 @@ fn an_encoders_panic_fails_its_capture_alone() {
 #[cfg(debug_assertions)]
 #[test]
 fn an_encoders_panic_gives_its_captures_reservation_back() {
-    use yuna::mcp::PANIC_IN_ENCODERS;
+    use yuna_mcp::PANIC_IN_ENCODERS;
     let mut yuna = Yuna::launch(
         "encoder-panic-reserved",
         None,

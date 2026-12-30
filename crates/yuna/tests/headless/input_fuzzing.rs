@@ -12,11 +12,11 @@ use std::time::Duration;
 
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{DispatchError, Proxy};
-use yuna::{
+use yuna_clock::ClockMode;
+use yuna_core::{
     AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, Config, KeyboardLayout, OutputMode,
     ServedSeat,
 };
-use yuna_clock::ClockMode;
 use yuna_types::{OutputId, Tiling};
 
 use crate::client::{Parent, Placement};

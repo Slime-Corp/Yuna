@@ -38,8 +38,8 @@ use namespaces::unshare_works;
 
 use rustix::process::Pid;
 use serde_json::{Value, json};
-use yuna::ipc::{MAX_CONNECTIONS, MAX_LINE, PROTOCOL};
-use yuna::rest::Source;
+use yuna_core::rest::Source;
+use yuna_socket::{MAX_CONNECTIONS, MAX_LINE, PROTOCOL};
 
 use crate::client::Client;
 use crate::traces::dies_with_test::dies_with_test;
@@ -47,7 +47,7 @@ use crate::traces::yuna_run;
 use crate::{RED, agents_compositor};
 use folders::fresh_folder;
 use socket_contract::assert_reply_held;
-use yuna::AGENT_SEAT;
+use yuna_core::AGENT_SEAT;
 
 /// The longest a step may take: a debug build of Yuna starts llvmpipe, and CI's runners are slow.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -726,7 +726,7 @@ fn yuna_msg_names_a_yuna_older_than_itself() {
     let yuna = Yuna::start(
         "older",
         &["--output", "1920x1080@60,1"],
-        &[(yuna::ipc::PROTOCOL_VARIABLE, "0")],
+        &[(yuna_socket::PROTOCOL_VARIABLE, "0")],
     );
     let mut asker = Asker::connect(&yuna.socket);
     let version = asker.ask(r#"{"kind":"version"}"#);
@@ -946,10 +946,11 @@ fn an_idle_or_closed_connection_wakes_nothing() {
     let folder = fresh_folder("socket-rest");
     let mut compositor = agents_compositor();
     let seat = AGENT_SEAT;
-    let mut server = yuna::ipc::Server::listen(&compositor, seat, &folder, OsStr::new("wayland-1"))
-        .expect("the socket listens");
+    let mut server =
+        yuna_socket::Server::listen(&compositor, seat, &folder, OsStr::new("wayland-1"))
+            .expect("the socket listens");
     assert_eq!(server.path(), folder.join("yuna-1"));
-    let mut rounds = |compositor: &mut yuna::Compositor, count: usize| {
+    let mut rounds = |compositor: &mut yuna_core::Compositor, count: usize| {
         let before = compositor.rest_counts();
         for _ in 0..count {
             compositor.dispatch(Some(Duration::ZERO)).expect("a round");

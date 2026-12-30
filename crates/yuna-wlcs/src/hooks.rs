@@ -82,7 +82,7 @@ struct TouchDevice {
 
 /// Sets what the whole process keeps once the module is loaded, at the first server: panics
 /// abort, and Yuna logs to standard error at the level `YUNA_LOG` names, as Yuna's program does,
-/// `warn` without it ([`yuna::start_logging`]). The logger is the module's own copy of
+/// `warn` without it ([`yuna_core::start_logging`]). The logger is the module's own copy of
 /// `tracing`'s, so that no logger of WLCS's is touched.
 fn setup_process() {
     static SETUP: Once = Once::new();
@@ -93,7 +93,7 @@ fn setup_process() {
             report_error("a panic in Yuna or its shim is fatal: WLCS stops");
             std::process::abort();
         }));
-        yuna::start_logging(Level::WARN);
+        yuna_core::start_logging(Level::WARN);
     });
 }
 

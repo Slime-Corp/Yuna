@@ -15,7 +15,7 @@ use wayland_protocols::wp::security_context::v1::client::{
     wp_security_context_manager_v1::WpSecurityContextManagerV1,
     wp_security_context_v1::WpSecurityContextV1,
 };
-use yuna::{Compositor, MAX_SANDBOXES_PER_SEAT, OWNER_SEAT};
+use yuna_core::{Compositor, MAX_SANDBOXES_PER_SEAT, OWNER_SEAT};
 
 use crate::client::{Client, ProtocolError};
 use crate::protocols::hidden_from_sandboxes;

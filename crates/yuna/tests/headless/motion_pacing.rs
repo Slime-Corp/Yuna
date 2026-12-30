@@ -18,8 +18,8 @@
 
 use std::time::Duration;
 
-use yuna::{Compositor, Config, OutputMode};
 use yuna_clock::ClockMode;
+use yuna_core::{Compositor, Config, OutputMode};
 use yuna_ipc::Command;
 use yuna_motion::{Change, Drawn, Motion};
 use yuna_types::Direction;

@@ -42,7 +42,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 # 1.0.157 at least: RUSTSEC-2026-0649, -0650 and -0659 affect the versions before it.
 # `float_roundtrip`: a number is read as the nearest float, so that a float written is read back
 # as it was. Without it serde_json reads about one float in nine a unit of the last place off:
-# MCP's `events` reads each event back from the line the seat's log wrote (`ipc/log.rs`), which
+# MCP's `events` reads each event back from the line the seat's log wrote (`yuna-socket/src/log.rs`), which
 # must equal the socket's, and a float an agent sends is read as it meant it.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # A capture's image, a compressed PNG, which MCP's clients show to the model (ADR-0034). Its
@@ -54,7 +54,7 @@ png = "0.18.1"
 # Xwayland's outputs; XRes, for the client behind a window; Sync, for `_NET_WM_SYNC_REQUEST`.
 x11rb = { version = "0.14.0", default-features = false, features = ["composite", "xfixes", "randr", "res", "sync"] }
 # The D-Bus wire format of the accessibility bus's messages, zbus's `wire` module alone: without
-# its default features it holds no connection, no runtime and no executor (crates/yuna/src/dbus/).
+# its default features it holds no connection, no runtime and no executor (crates/yuna-mcp/src/dbus/).
 # zvariant, its former home, is unmaintained (RUSTSEC-2026-0370). 6.10.0 at least: before it, a
 # message of 1 MiB could take 3 GiB of memory to read (RUSTSEC-2026-0740).
 zbus = { version = "6.10.0", default-features = false }

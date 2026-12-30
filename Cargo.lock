@@ -911,41 +911,31 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 name = "yuna"
 version = "0.1.0"
 dependencies = [
- "drm-fourcc",
  "png",
  "proptest",
- "rustc-hash",
  "rustix",
- "serde",
  "serde_json",
- "smithay",
  "tracing",
  "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
- "wayland-server",
  "x11rb",
  "xkbcommon",
  "yuna-bench",
  "yuna-clock",
  "yuna-colour",
+ "yuna-core",
  "yuna-headless",
  "yuna-input",
  "yuna-ipc",
  "yuna-layout",
- "yuna-loop",
+ "yuna-mcp",
  "yuna-motion",
- "yuna-output",
  "yuna-process",
- "yuna-render",
- "yuna-scene",
- "yuna-seat",
- "yuna-surfaces",
+ "yuna-socket",
  "yuna-types",
- "yuna-wayland",
- "zbus",
 ]
 
 [[package]]
@@ -967,6 +957,39 @@ version = "0.1.0"
 [[package]]
 name = "yuna-colour"
 version = "0.1.0"
+
+[[package]]
+name = "yuna-core"
+version = "0.1.0"
+dependencies = [
+ "drm-fourcc",
+ "proptest",
+ "rustc-hash",
+ "rustix",
+ "smithay",
+ "tracing",
+ "tracing-subscriber",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "wayland-server",
+ "x11rb",
+ "yuna-clock",
+ "yuna-colour",
+ "yuna-headless",
+ "yuna-input",
+ "yuna-ipc",
+ "yuna-layout",
+ "yuna-loop",
+ "yuna-motion",
+ "yuna-output",
+ "yuna-process",
+ "yuna-render",
+ "yuna-scene",
+ "yuna-seat",
+ "yuna-surfaces",
+ "yuna-types",
+ "yuna-wayland",
+]
 
 [[package]]
 name = "yuna-cursor"
@@ -1017,6 +1040,29 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "yuna-clock",
+]
+
+[[package]]
+name = "yuna-mcp"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "proptest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tracing",
+ "yuna-clock",
+ "yuna-colour",
+ "yuna-core",
+ "yuna-ipc",
+ "yuna-layout",
+ "yuna-loop",
+ "yuna-output",
+ "yuna-process",
+ "yuna-socket",
+ "yuna-types",
+ "zbus",
 ]
 
 [[package]]
@@ -1079,6 +1125,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "yuna-socket"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tracing",
+ "yuna-core",
+ "yuna-ipc",
+ "yuna-layout",
+ "yuna-loop",
+ "yuna-process",
+ "yuna-types",
+]
+
+[[package]]
 name = "yuna-surfaces"
 version = "0.1.0"
 dependencies = [
@@ -1116,7 +1179,7 @@ name = "yuna-wlcs"
 version = "0.1.0"
 dependencies = [
  "tracing",
- "yuna",
+ "yuna-core",
  "yuna-types",
 ]
 
