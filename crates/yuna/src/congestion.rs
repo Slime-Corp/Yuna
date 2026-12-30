@@ -105,8 +105,15 @@ impl State {
         }
     }
 
-    /// Closes the connection of `client`, if it is still served, for `why`.
+    /// Closes the connection of `client`, if it is still served, for `why`. One that ended already, for
+    /// a reason of its own, keeps that reason: it is served until the round's end.
     pub(crate) fn end_client(&mut self, client: ClientId, why: Departure) {
+        if lock(&self.departed_clients)
+            .iter()
+            .any(|it| it.number == client.0)
+        {
+            return;
+        }
         let mut clients = self.serving.seat.iter().flat_map(|seat| &seat.clients);
         if let Some(served) = clients.find(|served| served.number == client.0) {
             let id = yuna_wayland::ClientId::from_raw(served.id.clone());
@@ -120,7 +127,8 @@ impl State {
     }
 
     /// Why `departed` ended. The display says no more of one whose events it could keep no longer than
-    /// of one that left: the first did not read, and its program still holds its socket.
+    /// of one that left: the first had stopped reading, and its program still holds its socket. One
+    /// that asks for more than is kept within a round was not found so, and is told as one that left.
     pub(crate) fn why_it_left(&self, departed: &Departed) -> Departure {
         let has_not_read = self.serving.stuck.has(departed.number);
         let socket = self.rest.client_socket(departed.number);

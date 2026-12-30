@@ -380,9 +380,10 @@ pub fn definitions() -> Value {
                 moved, null for none); program_exited (program, exit_code or signal, the other \
                 null, both null when its end is unknown); client_left (pid, program, reason, error: a Wayland connection of the \
                 seat ended; reason protocol_error, with error's interface, object, code and \
-                message; else error null, and reason closed: it left, or sent what is not \
-                Wayland; not_reading: Yuna ended it, more events waiting for it than it keeps, as \
-                for a program frozen while it is typed to; or too_much_waiting: Yuna ended it, its \
+                message; else error null, and reason closed: it left, sent what is not Wayland, or \
+                asked at once for more than Yuna keeps; not_reading: Yuna ended it, more events \
+                waiting than it keeps since it stopped reading, as for a program frozen while it \
+                is typed to; or too_much_waiting: Yuna ended it, its \
                 virtual devices doing too much while its keymap was read; pid as windows gives it; program null for a client of no \
                 program, or one whose process had exited before Yuna accepted it); \
                 client_refused (bound, refused: the seat's socket closed connections at once, \

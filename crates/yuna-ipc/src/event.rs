@@ -233,11 +233,12 @@ pub enum Event {
 /// Why a client's connection ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Departure {
-    /// It left, or sent what is not Wayland.
+    /// It left, or its connection failed while it read what it was sent: it sent what is not
+    /// Wayland, or asked at once for more than is kept for a client.
     Closed,
     /// The compositor ended it for this protocol error.
     ProtocolError(ProtocolError),
-    /// The compositor ended it: it read nothing, and more events waited for it than are kept for a
+    /// Its connection failed after it stopped reading: more events waited for it than are kept for a
     /// client.
     NotReading,
     /// The compositor ended it: its virtual devices did more than is kept while a keymap of its is

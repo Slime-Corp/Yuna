@@ -203,7 +203,7 @@ struct ClientState {
 }
 
 impl WindowsClient {
-    /// Connects to `seat` and opens `count` windows, each acknowledged and drawn.
+    /// Connects and opens `count` windows, each acknowledged and drawn.
     fn open(server: &mut Server, count: usize) -> Result<WindowsClient, String> {
         let stream = server
             .compositor()

@@ -504,7 +504,7 @@ impl State {
         self.client_leaves_virtual_input(client);
     }
 
-    /// The first step of closing agent seat `id`: releases the keys and buttons it holds, ends
+    /// The first step of closing an agent's seat: releases the keys and buttons it holds, ends
     /// its drags and its popup grab, and moves its focus off every surface, so that its clients
     /// are told. Refused for the owner's seat, and for one closed already.
     pub(crate) fn release_seat(&mut self) -> Result<(), Error> {

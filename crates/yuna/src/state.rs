@@ -456,6 +456,8 @@ pub(crate) struct ClientState {
     pub rest_number: u64,
     /// Where the client records that the display ended it: the compositor's list.
     departed: DepartedClients,
+    /// Whether it has: the display says it again each time that a client already ended is.
+    has_departed: AtomicBool,
 }
 
 impl ClientState {
@@ -474,6 +476,7 @@ impl ClientState {
             process,
             rest_number: 0,
             departed,
+            has_departed: AtomicBool::new(false),
         }
     }
 }
@@ -486,6 +489,9 @@ impl ClientData for ClientState {
     /// display calls this under its own lock, so it only records the client, who it was and why,
     /// in the compositor's list: a call back into the display would wait for ever.
     fn disconnected(&self, client: ClientId, reason: DisconnectReason) {
+        if self.has_departed.swap(true, Ordering::Relaxed) {
+            return;
+        }
         tracing::debug!(?reason, xwayland = self.xwayland.is_some(), "a client left");
         let unfinished = self.unfinished_images.load(Ordering::Relaxed);
         if unfinished > 0 {
