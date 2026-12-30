@@ -218,7 +218,10 @@ impl State {
             ),
             Some(Err(refusal)) => {
                 tracing::debug!(?refusal, "a popup grab is refused");
-                self.dismiss_popup(&toplevel, &popup);
+                // The refusal may have dismissed it already, with the popups that it closed.
+                if is_tracked(&toplevel, popup.wl_surface()) {
+                    self.dismiss_popup(&toplevel, &popup);
+                }
             }
             None => self.dismiss_popup(&toplevel, &popup),
         }

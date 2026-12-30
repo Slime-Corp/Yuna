@@ -1518,6 +1518,24 @@ fn a_submenu_takes_its_grab_with_its_menus_serial() {
     assert!(!program.client.popup(popup).done && !program.client.popup(nested).done);
 }
 
+/// A menu refused its grab, for one of its parent's is open already, is told once that it is
+/// dismissed, as are those that go with it.
+#[test]
+fn a_menu_refused_its_grab_is_told_once() {
+    let mut scene = Scene::new();
+    let (mut program, window, popup, _other, _) = grabbing_menu(&mut scene);
+    scene.move_to(scene.place(window, (15.0, 15.0)));
+    scene.button(BUTTON_LEFT, true);
+    program.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut program);
+    let nested = submenu(&mut scene, &mut program, popup, serial);
+    let sibling = ask_submenu(&mut scene, &mut program, popup, serial);
+    let told = |program: &InputClient, popup| program.client.popup(popup).times_done;
+    assert_eq!(told(&program, popup), 1);
+    assert_eq!(told(&program, nested), 1);
+    assert_eq!(told(&program, sibling), 1);
+}
+
 /// A menu that asks for a grab over one that asked for none ends its program, as xdg-shell has it.
 #[test]
 fn a_menu_that_grabs_over_one_without_is_an_error() {
