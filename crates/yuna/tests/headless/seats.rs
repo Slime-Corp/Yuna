@@ -8,7 +8,9 @@
 //!
 //! The compositor serves an agent's seat, `agent-2`, with an output of 1920 × 1080 at scale 1.
 
-use yuna_core::{AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, Config, OWNER_SEAT, OutputMode, ServedSeat};
+use yuna_core::{
+    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, Config, OWNER_SEAT, OutputMode, ServedSeat,
+};
 use yuna_types::{OutputId, SeatId, WindowId};
 
 use crate::client::{Client, Parent, Placement};

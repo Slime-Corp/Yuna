@@ -50,8 +50,8 @@ pub use results::{
     seat_closed_json, window_json, workspaces_json,
 };
 // An output's shape is the IPC socket's (ADR-0180), as a window's and a workspace's are.
-pub(crate) use yuna_socket::output_json;
 pub use schemas::definitions;
+pub(crate) use yuna_socket::output_json;
 
 /// The longest a call may wait: under the 60 s at which Codex gives up on a call by default
 /// ([survey](../../../../docs/survey.md#agents-and-mcp)).
@@ -126,17 +126,17 @@ mod tests {
     use serde_json::{Map, Value, json};
 
     use super::*;
-    use yuna_core::OutputMode;
-    use yuna_core::Selection;
-    use yuna_core::colour::{SurfaceColourDescription, SurfaceRole};
     use crate::events::{EventLog, Kind};
     use crate::programs::{End, ProgramWakes};
     use crate::protocol::Revision;
-    use yuna_core::rest::{RestCounts, Source};
-    use yuna_core::{ClientProcess, OutputDescription, WindowDescription};
     use yuna_colour::description::{
         Chromaticities, Description, Luminances, PG32UCDM, TransferFunction,
     };
+    use yuna_core::OutputMode;
+    use yuna_core::Selection;
+    use yuna_core::colour::{SurfaceColourDescription, SurfaceRole};
+    use yuna_core::rest::{RestCounts, Source};
+    use yuna_core::{ClientProcess, OutputDescription, WindowDescription};
     use yuna_types::{OutputId, Rect, SeatId, WindowId, WindowShell, WorkspaceId};
 
     fn args(value: Value) -> Map<String, Value> {

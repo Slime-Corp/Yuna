@@ -198,15 +198,16 @@ enum PeerWatch {
 
 /// A tool's call that a connection asks, for the server of its agent's seat to run.
 #[derive(Debug)]
-pub(crate) struct CallAsked {
+pub struct CallAsked {
     /// The connection's key, which [`Socket::answer`] takes.
     pub connection: u64,
+    /// The tool, and what it is given.
     pub call: ToolCall,
 }
 
 /// What [`Socket::serve`] leaves to the seat's server.
 #[derive(Debug, Default)]
-pub(crate) struct Round {
+pub struct Round {
     /// The calls asked, in order.
     pub calls: Vec<CallAsked>,
     /// The connections closed before their call was answered.
@@ -284,7 +285,7 @@ enum Served {
 ///
 /// Each source is in the loop only while it is needed, inserted and removed rather than
 /// disabled.
-pub(crate) struct Socket {
+pub struct Socket {
     seat: SeatId,
     path: PathBuf,
     handle: Sources,
@@ -1285,7 +1286,10 @@ fn command_reply(command: Command, seat: SeatId, compositor: &mut Compositor) ->
 }
 
 /// `output`, described, if Yuna holds it.
-fn describe_output(compositor: &Compositor, output: OutputId) -> Option<yuna_core::OutputDescription> {
+fn describe_output(
+    compositor: &Compositor,
+    output: OutputId,
+) -> Option<yuna_core::OutputDescription> {
     compositor
         .output_descriptions()
         .into_iter()

@@ -9,8 +9,10 @@
 
 use std::time::Duration;
 
-use yuna_core::{Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode};
 use yuna_clock::ClockMode;
+use yuna_core::{
+    Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode,
+};
 use yuna_types::{OutputId, PixelRect};
 
 use crate::capture_client::{CaptureClient, FailureReason, Format};

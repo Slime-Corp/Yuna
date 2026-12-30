@@ -10,53 +10,28 @@ publish.workspace = true
 default-run = "yuna"
 
 [dependencies]
-# The protocols' server side (`wayland_frontend`) and its helpers for surfaces (`desktop`); no
-# renderer (ADR-0233), no DRM, no input backend (ADR-0022).
-smithay = { workspace = true, features = ["wayland_frontend", "desktop"] }
-png.workspace = true
-# The epoll the rest auditor wraps and poll (`event`), the D-Bus socket and the IPC socket
-# (`net`), the processes Yuna starts, watches, reaps and ends (`process`), memfds and descriptors'
-# flags (`fs`), mappings (`mm`), pipes (`pipe`), and the clocks the tests read (`time`). The same
-# crate and version Smithay uses: declared, so that Yuna reaches it directly rather than through
-# Smithay's re-exports (the owner, 2026-11-18).
-rustix = { workspace = true, features = ["event", "fs", "mm", "net", "pipe", "process", "system", "time"] }
-# The maps keyed by ids that Yuna gives itself (ADR-0228).
-rustc-hash.workspace = true
-serde.workspace = true
+rustix = { workspace = true, features = ["event", "process"] }
 serde_json.workspace = true
-drm-fourcc.workspace = true
-wayland-server.workspace = true
-wayland-protocols = { workspace = true, features = ["server", "staging", "unstable"] }
-wayland-protocols-wlr = { workspace = true, features = ["server"] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
-x11rb.workspace = true
-zbus.workspace = true
 yuna-clock = { path = "../yuna-clock" }
 yuna-colour = { path = "../yuna-colour" }
-# The virtual screens; `src/compositor.rs` alone names it (docs/rules/outputs.md).
-yuna-headless = { path = "../yuna-headless" }
-yuna-ipc = { path = "../yuna-ipc" }
-yuna-layout = { path = "../yuna-layout" }
-yuna-loop = { path = "../yuna-loop" }
-yuna-motion = { path = "../yuna-motion" }
-# What an output promises, and the contract its screens meet.
-yuna-output = { path = "../yuna-output" }
-# The programs Yuna starts, what it reads of a process, and random bytes (ADR-0175).
-yuna-process = { path = "../yuna-process" }
-# The Vulkan renderer, which alone draws (ADR-0233).
-yuna-render = { path = "../yuna-render" }
-# The retained scene, which the renderer draws (ADR-0205).
-yuna-scene = { path = "../yuna-scene" }
-# The seat: how its inputs are read, and what its clients are told.
+yuna-core = { path = "../yuna-core" }
+# `yuna-keymap`'s work.
 yuna-input = { path = "../yuna-input" }
-yuna-seat = { path = "../yuna-seat" }
-yuna-surfaces = { path = "../yuna-surfaces" }
+yuna-mcp = { path = "../yuna-mcp" }
+yuna-motion = { path = "../yuna-motion" }
+# Its signals, and its limit of open files.
+yuna-process = { path = "../yuna-process" }
+yuna-socket = { path = "../yuna-socket" }
 yuna-types = { path = "../yuna-types" }
-yuna-wayland = { path = "../yuna-wayland" }
 
 [dev-dependencies]
+png.workspace = true
 proptest.workspace = true
+# The program's, and what its tests' clients and stub programs need of the system.
+rustix = { workspace = true, features = ["event", "fs", "mm", "net", "pipe", "process", "system", "time"] }
+# The lines that a run logs, read back by the tests and the measuring examples.
+tracing-subscriber.workspace = true
 # XKB, which every toolkit asks of X11 and reads a key's group through.
 x11rb = { workspace = true, features = ["xkb"] }
 wayland-client.workspace = true
@@ -69,12 +44,14 @@ xkbcommon.workspace = true
 # The readers of `/proc`, the DRM statistics and the machine's load that the measuring examples
 # use: the repository reads them one way.
 yuna-bench = { path = "../yuna-bench" }
+# The screens that a test plays.
+yuna-headless = { path = "../yuna-headless" }
+yuna-ipc = { path = "../yuna-ipc" }
+yuna-layout = { path = "../yuna-layout" }
 
 [features]
-# The parity script's canary (ADR-0142's controls), which the script must flag:
-# Yuna's own costs (`src/canary.rs`). Off in every shipped build; `yuna-bench parity run --canary` turns it on
-# in the head it builds.
-parity-canary = []
+# The parity script's canaries, the core's (`crates/yuna-core/src/canary.rs`).
+parity-canary = ["yuna-core/parity-canary"]
 
 [lints]
 workspace = true

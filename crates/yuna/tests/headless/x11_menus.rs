@@ -12,8 +12,8 @@
 use std::time::{Duration, Instant};
 
 use x11rb::protocol::xproto::Window;
-use yuna_core::{CaptureSize, CaptureTarget, Compositor, DrawnX11Menu, OutputMode};
 use yuna_clock::ClockMode;
+use yuna_core::{CaptureSize, CaptureTarget, Compositor, DrawnX11Menu, OutputMode};
 use yuna_ipc::{Caller, Command};
 use yuna_motion::Settings;
 use yuna_types::{Direction, OutputId};

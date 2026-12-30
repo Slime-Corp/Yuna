@@ -19,8 +19,8 @@ use yuna_types::{OutputId, SeatId, WindowId};
 use super::Server;
 use super::tools::{self, OutputsCall, ToolResult, WorkspacesCall};
 use yuna_core::OutputMode;
-use yuna_socket::{self, output_settings};
 use yuna_core::{agent_output_fits, new_output_mode};
+use yuna_socket::output_settings;
 
 impl Server {
     /// An output mode from a call's values, each defaulting to the default output's
@@ -58,7 +58,7 @@ impl Server {
         let found = outputs
             .iter()
             .find(|description| description.id == output && description.seat == seat);
-        ipc::output_answer_json(found)
+        yuna_socket::output_answer_json(found)
     }
 
     pub(super) fn outputs(&mut self, arguments: Map<String, Value>) -> ToolResult {
@@ -82,7 +82,7 @@ impl Server {
         match call {
             OutputsCall::List { .. } => {
                 let outputs = self.compositor.output_descriptions();
-                ToolResult::done(ipc::outputs_json(
+                ToolResult::done(yuna_socket::outputs_json(
                     outputs.iter().filter(|output| output.seat == seat),
                 ))
             }
@@ -104,7 +104,7 @@ impl Server {
                         // `AddOutput` answers with the output it added.
                         let added = match done {
                             Done::OutputAdded(id) => self.output_answer(seat, id),
-                            _ => ipc::output_answer_json(None),
+                            _ => yuna_socket::output_answer_json(None),
                         };
                         ToolResult::done(added)
                     }

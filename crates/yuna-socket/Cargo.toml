@@ -1,0 +1,28 @@
+[package]
+name = "yuna-socket"
+description = "Yuna's IPC socket: what programs ask a running Yuna, in JSON lines"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The socket and its connections (`net`), its path (`fs`), its peers (`process`).
+rustix = { workspace = true, features = ["event", "fs", "net", "process"] }
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+yuna-core = { path = "../yuna-core" }
+yuna-ipc = { path = "../yuna-ipc" }
+# A workspace, as the core describes it.
+yuna-layout = { path = "../yuna-layout" }
+# How its sources answer the core's event loop.
+yuna-loop = { path = "../yuna-loop" }
+# Who is at the other end of a connection.
+yuna-process = { path = "../yuna-process" }
+yuna-types = { path = "../yuna-types" }
+
+[lints]
+workspace = true

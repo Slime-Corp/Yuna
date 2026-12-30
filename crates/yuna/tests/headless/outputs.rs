@@ -4,8 +4,11 @@
 
 use std::time::Duration;
 
-use yuna_core::{CaptureSize, CaptureTarget, Compositor, Config, Error, MAX_OUTPUTS, OutputMode, RETIRED_GLOBAL_LIFETIME};
 use yuna_clock::ClockMode;
+use yuna_core::{
+    CaptureSize, CaptureTarget, Compositor, Config, Error, MAX_OUTPUTS, OutputMode,
+    RETIRED_GLOBAL_LIFETIME,
+};
 use yuna_ipc::Command;
 use yuna_types::{OutputId, PixelRect, WindowId};
 

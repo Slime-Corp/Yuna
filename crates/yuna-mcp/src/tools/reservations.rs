@@ -31,10 +31,10 @@ use super::results::{
     capture_json, changed_json, clipboard_json, command_given, pointer_done_json, region_json,
     reply_envelope, seat_closed_json,
 };
-use yuna_core::MAX_REGIONS;
 use crate::image::MAX_IMAGE_BYTES;
 use crate::protocol::Revision;
 use crate::{MAX_TEXT, MAX_WINDOWS_TOLD};
+use yuna_core::MAX_REGIONS;
 use yuna_core::{CaptureMapping, MAX_OUTPUTS, PointerDescription};
 
 /// The most bytes Yuna holds for its client's calls that wait: the reservations of the calls

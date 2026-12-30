@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use yuna_mcp::{MAX_WINDOWS_TOLD, QUIET, WATCH};
 use yuna_clock::ClockMode;
+use yuna_mcp::{MAX_WINDOWS_TOLD, QUIET, WATCH};
 
 use crate::client::Client;
 use crate::mcp::{Mcp, modern};

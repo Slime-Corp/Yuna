@@ -20,7 +20,9 @@ cargo-fuzz = true
 [dependencies]
 # LLVM's libFuzzer, which `cargo fuzz` drives. It brings `arbitrary` and `jobserver`.
 libfuzzer-sys = "0.4.13"
-yuna = { path = "../crates/yuna" }
+yuna-core = { path = "../crates/yuna-core" }
+yuna-mcp = { path = "../crates/yuna-mcp" }
+yuna-socket = { path = "../crates/yuna-socket" }
 # What the tests' clients name, in Yuna's versions and features: the target `input_whole` drives
 # Yuna with those clients.
 rustix = { version = "1.1.6", features = ["use-libc-auxv", "net"] }

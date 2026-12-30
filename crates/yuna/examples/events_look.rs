@@ -41,9 +41,9 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
-use yuna_mcp::Server;
-use yuna_core::{AGENT_SEAT, Compositor, Config, MAX_WINDOWS_PER_CLIENT, ServedSeat};
 use yuna_clock::ClockMode;
+use yuna_core::{AGENT_SEAT, Compositor, Config, MAX_WINDOWS_PER_CLIENT, ServedSeat};
+use yuna_mcp::Server;
 use yuna_types::Tiling;
 
 /// The window counts measured.

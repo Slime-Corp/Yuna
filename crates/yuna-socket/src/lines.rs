@@ -132,8 +132,8 @@ impl OutputQueue {
         self.len() == 0
     }
 
-    /// Takes the lines that wait, their newlines apart. For tests without a descriptor.
-    #[cfg(test)]
+    /// Takes the lines that wait, their newlines apart: for a test that reads them without a
+    /// descriptor, in this crate or in one that queues its lines here.
     pub fn take_lines(&mut self) -> Vec<Vec<u8>> {
         let waiting = std::mem::take(self);
         waiting.bytes[waiting.written..]

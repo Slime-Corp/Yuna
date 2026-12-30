@@ -30,9 +30,9 @@ use std::process::{Command, Stdio};
 
 use folders::fresh_folder;
 use serde_json::{Value, json};
-use yuna_socket::{Asked, CallRefusal, ErrorReason, EventLog, Kind};
 use yuna_core::{OutputDescription, OutputMode};
 use yuna_ipc::{Departure, Event, ProtocolError, Refusal};
+use yuna_socket::{Asked, CallRefusal, ErrorReason, EventLog, Kind};
 use yuna_types::{OutputId, Rect, SeatId, WindowId, WindowShell, WorkspaceId};
 
 /// The folder of the files the contracts are compared with.

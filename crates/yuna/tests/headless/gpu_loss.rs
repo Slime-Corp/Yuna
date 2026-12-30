@@ -7,8 +7,8 @@
 use std::time::{Duration, Instant};
 
 use rustix::fs::SealFlags;
-use yuna_core::{Compositor, Fault, FrameOutcome, FrameRecord, HeldFrames, PageLimits, Reopened};
 use yuna_clock::ClockMode;
+use yuna_core::{Compositor, Fault, FrameOutcome, FrameRecord, HeldFrames, PageLimits, Reopened};
 use yuna_types::PixelRect;
 
 use crate::capture_client::{FailureReason, Format};

@@ -23,8 +23,8 @@ use yuna_types::{OutputId, WindowId};
 use super::names;
 use super::reader::{AppWalk, MAX_MATCHES, Walk};
 use super::{Match, app_status, clipped, no_rect_reason};
-use yuna_core::OutputDescription;
 use crate::tools::{PointerAction, PointerCall};
+use yuna_core::OutputDescription;
 use yuna_ipc::cut_text;
 
 /// How many elements a refusal names.

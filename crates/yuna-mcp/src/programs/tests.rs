@@ -483,9 +483,7 @@ proptest::proptest! {
 /// `to` gives back every byte once, as lossy UTF-8.
 #[test]
 fn a_logs_reads_stay_within_their_reply_and_read_on_from_to() {
-    use crate::tools::{
-        MAX_LOG_READ, MAX_TEXT_REPLY, log_json, log_text_budget, text_block_cost,
-    };
+    use crate::tools::{MAX_LOG_READ, MAX_TEXT_REPLY, log_json, log_text_budget, text_block_cost};
     let colours = b"\x1b[31m".repeat((1 << 20) / 5 + 1)[..1 << 20].to_vec();
     let invalid: Vec<u8> = (0..1_u32 << 20)
         .map(|n| match n % 7 {
@@ -576,9 +574,7 @@ proptest::proptest! {
 /// of two bytes after each code, so that a character's edge is not every byte's.
 #[test]
 fn a_read_of_the_newest_bytes_keeps_their_end() {
-    use crate::tools::{
-        MAX_LOG_READ, MAX_TEXT_REPLY, log_json, log_text_budget, text_block_cost,
-    };
+    use crate::tools::{MAX_LOG_READ, MAX_TEXT_REPLY, log_json, log_text_budget, text_block_cost};
     let colours = b"\x1b[31m".repeat((1 << 20) / 5 + 1)[..1 << 20].to_vec();
     let wide = "\x1b[31m\u{e9}".repeat((1 << 20) / 7).into_bytes();
     for (name, mut bytes) in [("newest-colours", colours), ("newest-wide", wide)] {

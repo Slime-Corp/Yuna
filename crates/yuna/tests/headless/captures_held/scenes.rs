@@ -38,8 +38,8 @@
 //! filter; X11 menus.
 
 use x11rb::protocol::xproto::Window;
-use yuna_core::{CaptureSize, CaptureTarget, CapturedFrame, Compositor, Config, OutputMode};
 use yuna_clock::ClockMode;
+use yuna_core::{CaptureSize, CaptureTarget, CapturedFrame, Compositor, Config, OutputMode};
 use yuna_types::Rect;
 
 use super::compare::{Class, Image, LogicalRect, Region, whole_pixels};

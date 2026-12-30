@@ -21,13 +21,13 @@ use super::{
     ANSWER_BOUND, CLOSE_BOUND, KEPT_ENDED_SEATS, KILL_BOUND, LIST_BOUND, MAX_CALLS_PER_SEAT,
     MAX_QUEUED_PER_SEAT, MAX_SEATS,
 };
-use yuna_socket::MAX_LINE;
-use yuna_socket::lines::OutputQueue;
 use crate::MAX_REPLY;
 use crate::protocol::{
     self, Call, ClientLog, INVALID_PARAMS, INVALID_REQUEST, Message, Revision, RpcError, Session,
 };
 use crate::tools::{self, ClockCall, RestCall, SeatCall, ToolResult};
+use yuna_socket::MAX_LINE;
+use yuna_socket::lines::OutputQueue;
 
 /// What a call's line takes beside its number and its parameters.
 const CALL_START: &str = "{\"id\":";

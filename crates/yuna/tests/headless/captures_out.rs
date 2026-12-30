@@ -13,8 +13,11 @@ use rustix::event::{EventfdFlags, eventfd};
 use rustix::fs::{SealFlags, fcntl_add_seals};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 
-use yuna_core::{CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, Compositor, Config, MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode};
 use yuna_clock::ClockMode;
+use yuna_core::{
+    CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, Compositor, Config,
+    MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode,
+};
 use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::capture_client::{CaptureClient, FailureReason, Format};
@@ -1193,7 +1196,8 @@ fn open_sessions_cannot_bypass_the_copy_limits() {
     let mut story = Story::new(ClockMode::Manual);
     let name = story.name();
     story.compositor.hold_captures(true);
-    let mut clients: Vec<_> = (0..=yuna_core::MAX_CAPTURE_SESSIONS / MAX_CAPTURE_SESSIONS_PER_CLIENT)
+    let mut clients: Vec<_> = (0..=yuna_core::MAX_CAPTURE_SESSIONS
+        / MAX_CAPTURE_SESSIONS_PER_CLIENT)
         .map(|_| {
             let mut ext = story.ext();
             let session = ext.start_session(&name);

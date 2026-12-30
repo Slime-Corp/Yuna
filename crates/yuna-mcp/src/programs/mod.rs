@@ -68,10 +68,6 @@ use yuna_process::{
 };
 use yuna_types::SeatId;
 
-use yuna_core::Sources;
-use yuna_core::X11Display;
-use yuna_core::rest::{Source, Wake};
-use yuna_core::{ClientProcess, Identity};
 use environment::{add_accessibility_variables, program_environment};
 use folder::{FolderLocks, PROGRAMS_FOLDER, remove_folder};
 use homes::{Homes, add_home_variables, needs_home};
@@ -79,6 +75,10 @@ use inits::{SeatInit, Woken};
 use log::{LogSize, ProgramLog, Throttled, watch_output};
 use pace::{PaceSteps, unpace};
 use processes::reap_children;
+use yuna_core::Sources;
+use yuna_core::X11Display;
+use yuna_core::rest::{Source, Wake};
+use yuna_core::{ClientProcess, Identity};
 
 pub use environment::{
     ACCESSIBILITY_VARIABLES, BUS_VARIABLE, NO_ACCESSIBILITY_VARIABLES, SEAT_VARIABLE, SeatBuses,

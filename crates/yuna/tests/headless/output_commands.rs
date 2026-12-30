@@ -4,10 +4,10 @@
 //! ([ADR-0183](../../../../docs/adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)).
 //! What an output's change does to its clients and windows is `outputs.rs`'s.
 
-use yuna_mcp::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
-use yuna_core::{AGENT_SEAT, Compositor, MAX_OUTPUTS, OWNER_SEAT, OutputDescription, OutputMode};
 use yuna_colour::description::PG32UCDM;
+use yuna_core::{AGENT_SEAT, Compositor, MAX_OUTPUTS, OWNER_SEAT, OutputDescription, OutputMode};
 use yuna_ipc::{Caller, Command, Done, Event, OutputSettings, Refusal};
+use yuna_mcp::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
 use yuna_types::{Direction, OutputId, SeatId, WindowId};
 
 use crate::client::Client;

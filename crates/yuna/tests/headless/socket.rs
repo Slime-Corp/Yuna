@@ -38,8 +38,8 @@ use namespaces::unshare_works;
 
 use rustix::process::Pid;
 use serde_json::{Value, json};
-use yuna_socket::{MAX_CONNECTIONS, MAX_LINE, PROTOCOL};
 use yuna_core::rest::Source;
+use yuna_socket::{MAX_CONNECTIONS, MAX_LINE, PROTOCOL};
 
 use crate::client::Client;
 use crate::traces::dies_with_test::dies_with_test;
@@ -944,8 +944,9 @@ fn an_idle_or_closed_connection_wakes_nothing() {
     let folder = fresh_folder("socket-rest");
     let mut compositor = agents_compositor();
     let seat = AGENT_SEAT;
-    let mut server = yuna_socket::Server::listen(&compositor, seat, &folder, OsStr::new("wayland-1"))
-        .expect("the socket listens");
+    let mut server =
+        yuna_socket::Server::listen(&compositor, seat, &folder, OsStr::new("wayland-1"))
+            .expect("the socket listens");
     assert_eq!(server.path(), folder.join("yuna-1"));
     let mut rounds = |compositor: &mut yuna_core::Compositor, count: usize| {
         let before = compositor.rest_counts();

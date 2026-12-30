@@ -37,7 +37,6 @@ pub mod colour;
 mod command;
 mod compositor;
 mod congestion;
-mod dbus;
 mod dialog;
 mod dmabuf;
 mod events;
@@ -46,11 +45,9 @@ mod flights;
 mod frame_record;
 mod frames;
 mod input;
-pub mod ipc;
 mod keymap_file;
 mod layer_shell;
 mod locks;
-pub mod mcp;
 mod output;
 mod popups;
 mod recovery;
@@ -79,10 +76,6 @@ use std::ffi::OsString;
 use std::fmt;
 
 use tracing::Level;
-
-/// What the fuzz targets call (`fuzz/`): compiled for them alone.
-#[cfg(fuzzing)]
-pub use dbus::fuzzing as dbus_fuzzing;
 
 pub use activation::{MAX_KEPT_TOKENS_OF_CLIENTS_GONE, TOKEN_LIFETIME};
 #[doc(hidden)]

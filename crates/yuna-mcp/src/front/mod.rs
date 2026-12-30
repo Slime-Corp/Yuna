@@ -77,12 +77,12 @@ use yuna_types::SeatId;
 use super::{
     MAX_QUEUED_OUTPUT, MAX_WAIT, Stop, captures, runtime_folder, sweep_folders, write_last,
 };
-use yuna_socket::MAX_LINE;
-use yuna_socket::lines::{LineReader, LineTooLong};
-use yuna_core::tasks::{self, Task, TaskThread};
-use yuna_core::{AGENT_SEAT, Error};
 use model::{Action, Model};
 use yuna::{SeatYuna, SocketRead};
+use yuna_core::tasks::{self, Task, TaskThread};
+use yuna_core::{AGENT_SEAT, Error};
+use yuna_socket::MAX_LINE;
+use yuna_socket::lines::{LineReader, LineTooLong};
 
 /// The most seats live at once on one `yuna mcp`.
 pub const MAX_SEATS: usize = 16;

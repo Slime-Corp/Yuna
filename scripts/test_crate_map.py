@@ -29,16 +29,16 @@ yuna-motion = { level = 1, level-1-edges = ["yuna-layout"] }
 yuna-ipc = { level = 1 }
 yuna-wayland = { level = 2, unsafe-code = true }
 yuna-render = { level = 2, unsafe-code = true }
-yuna-core = { level = 3 }
-yuna = { level = 4, transitional = { until = "M2.19", level = 3 }, unsafe-code = true }
+yuna-core = { level = 3, transitional = { until = "M2.19", level = 3 }, unsafe-code = true }
 yuna-mcp = { level = 4 }
+yuna = { level = 4, level-4-edges = ["yuna-mcp"], unsafe-code = true }
 yuna-wlcs = { level = 4, unsafe-code = true }
 
 [libraries]
 rustix = { from-level = 2 }
 serde = { from-level = 0 }
-zbus = { owner = "yuna" }
-wayland-server = { owner = "yuna-wayland", transitional = "yuna" }
+zbus = { owner = "yuna-mcp" }
+wayland-server = { owner = "yuna-wayland", transitional = "yuna-core" }
 
 [unsafe-code]
 "crates/yuna/src/fatal.rs" = { count = 2 }
@@ -84,7 +84,8 @@ SOURCES = {
     "crates/yuna-layout/src/lib.rs": "#![forbid(unsafe_code)]\n",
     "crates/yuna-motion/src/lib.rs": "#![forbid(unsafe_code)]\n",
     "crates/yuna-ipc/src/lib.rs": "#![forbid(unsafe_code)]\n",
-    "crates/yuna-core/src/lib.rs": "mod fatal;\nmod state;\n",
+    "crates/yuna-core/src/lib.rs": "mod state;\n",
+    "crates/yuna/src/main.rs": "mod fatal;\n",
     "crates/yuna/src/fatal.rs": FATAL,
     "crates/yuna-core/src/state.rs": "use smithay::wayland::compositor::CompositorState;\nuse wayland_server::DisplayHandle;\npub(crate) struct State {\n    pub clock: u64,\n}\n",
     "crates/yuna-core/src/layer_shell/mod.rs": "use yuna_wayland::ObjectId;\nstruct SurfaceState;\n",
@@ -101,17 +102,22 @@ WORKSPACE = {
     "yuna-motion": [("yuna-layout", "normal"), ("yuna-types", "normal")],
     "yuna-ipc": [("yuna-types", "normal"), ("serde", "normal")],
     "yuna-wayland": [("wayland-server", "normal")],
-    "yuna": [
+    "yuna-core": [
         ("yuna-ipc", "normal"),
         ("yuna-motion", "normal"),
         ("yuna-wayland", "normal"),
-        ("zbus", "normal"),
         ("wayland-server", "normal"),
+        ("rustix", "normal"),
+    ],
+    "yuna-mcp": [("yuna-core", "normal"), ("yuna-ipc", "normal"), ("zbus", "normal")],
+    "yuna": [
+        ("yuna-core", "normal"),
+        ("yuna-mcp", "normal"),
         ("rustix", "normal"),
         ("yuna-bench", "dev"),
         ("wayland-client", "dev"),
     ],
-    "yuna-wlcs": [("yuna", "normal"), ("yuna-types", "normal"), ("serde", "normal")],
+    "yuna-wlcs": [("yuna-core", "normal"), ("yuna-types", "normal"), ("serde", "normal")],
     "yuna-bench": [("rustix", "normal"), ("wayland-client", "normal")],
 }
 
@@ -199,7 +205,7 @@ class Crates(CrateMapTest):
 
     def test_a_crate_of_the_map_not_yet_made_is_no_problem(self):
         del self.dependencies["yuna-motion"]
-        self.dependencies["yuna"].remove(("yuna-motion", "normal"))
+        self.dependencies["yuna-core"].remove(("yuna-motion", "normal"))
         del self.sources["crates/yuna-motion/src/lib.rs"]
         self.assertNoProblem()
 
@@ -223,13 +229,25 @@ class Edges(CrateMapTest):
         self.dependencies["yuna-wlcs"].append(("yuna-layout", "normal"))
         self.assertFound("yuna-wlcs (level 4) depends on yuna-layout (level 1)")
 
+    def test_level_4_on_what_another_crates_own_edges_name(self):
+        self.dependencies["yuna-wlcs"].append(("yuna-mcp", "normal"))
+        self.assertFound("yuna-wlcs (level 4) depends on yuna-mcp (level 4)")
+
+    def test_an_edge_of_level_4_that_its_crate_no_longer_uses(self):
+        self.dependencies["yuna"].remove(("yuna-mcp", "normal"))
+        self.dependencies["yuna"].append(("yuna-mcp", "dev"))
+        self.assertFound("[crates] yuna: `level-4-edges` names yuna-mcp, which it does not depend on: remove it")
+
     def test_a_transitional_crate_is_checked_at_its_transitional_level(self):
-        self.dependencies["yuna"].append(("yuna-wlcs", "normal"))
-        self.assertFound("yuna (transitional, level 3 for its edges) depends on yuna-wlcs (level 4)")
+        self.dependencies["yuna-core"].append(("yuna-wlcs", "normal"))
+        self.assertFound("yuna-core (transitional, level 3 for its edges) depends on yuna-wlcs (level 4)")
 
     def test_level_3_on_level_3(self):
-        self.dependencies["yuna-core"] = [("yuna", "normal")]
-        self.assertFound("yuna-core (level 3) depends on yuna (transitional, level 3 for its edges)")
+        self.map = self.map.replace(
+            "[libraries]", 'yuna-other = { level = 3 }\n\n[libraries]'
+        )
+        self.dependencies["yuna-other"] = [("yuna-core", "normal")]
+        self.assertFound("yuna-other (level 3) depends on yuna-core (transitional, level 3 for its edges)")
 
     def test_the_bench_on_a_crate_of_yunas_by_any_kind(self):
         self.dependencies["yuna-bench"].append(("yuna-types", "dev"))
@@ -245,7 +263,7 @@ class Libraries(CrateMapTest):
 
     def test_a_second_owner(self):
         self.dependencies["yuna-wlcs"].append(("zbus", "normal"))
-        self.assertFound("yuna-wlcs depends on zbus, which yuna owns")
+        self.assertFound("yuna-wlcs depends on zbus, which yuna-mcp owns")
 
     def test_below_its_lowest_level(self):
         self.dependencies["yuna-motion"].append(("rustix", "normal"))
@@ -641,6 +659,14 @@ class MapFile(CrateMapTest):
     def test_an_edge_to_no_level_1_crate(self):
         self.map = self.map.replace('level-1-edges = ["yuna-layout"]', 'level-1-edges = ["yuna-render"]')
         self.assertFound("[crates] yuna-motion: `level-1-edges` names yuna-render, which is no other level-1 crate")
+
+    def test_an_edge_of_level_4_to_a_crate_the_map_does_not_hold(self):
+        self.map = self.map.replace('level-4-edges = ["yuna-mcp"]', 'level-4-edges = ["yuna-extra"]')
+        self.assertFound("[crates] yuna: `level-4-edges` names yuna-extra, which is no other crate under [crates]")
+
+    def test_an_edge_of_level_4_on_a_crate_of_another_level(self):
+        self.map = self.map.replace('level-1-edges = ["yuna-layout"]', 'level-4-edges = ["yuna-layout"]')
+        self.assertFound("[crates] yuna-motion: `level-4-edges` belong to a crate of level 4")
 
     def test_a_global_of_no_kind(self):
         self.map = self.map.replace('kind = "fatal-or-signal"', 'kind = "convenient"')

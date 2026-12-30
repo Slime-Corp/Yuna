@@ -13,7 +13,6 @@ use super::{
     MAX_FRAMES_PER_REPLY, MAX_LOG_READ, MAX_RECORDS_PER_REPLY, MAX_WAIT, MAX_WINDOWS_PER_PAGE,
     TEXT_TYPES,
 };
-use yuna_socket::MAX_LINE;
 use crate::accessibility::MAX_NODES;
 use crate::events::Kind;
 use crate::programs::{DEFAULT_BOUND_MB, MIN_BOUND_MB};
@@ -21,6 +20,7 @@ use crate::{MAX_CLOSING_PIDS, MAX_SEATS, QUIET, WATCH};
 use yuna_core::rest::{Cause, Source};
 use yuna_core::{CLIPBOARD_TIMEOUT, KEPT_COMMITS, KEPT_FRAMES, KEPT_INPUTS, MAX_LAYOUT_NAME};
 use yuna_core::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
+use yuna_socket::MAX_LINE;
 
 /// What a seat's id means in a schema: every tool acts on one seat, which `clock` and `rest` may
 /// leave out while one alone is live.

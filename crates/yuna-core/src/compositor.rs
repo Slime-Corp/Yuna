@@ -359,7 +359,7 @@ pub enum Identity {
 impl ClientProcess {
     /// A client whose lineage Yuna does not read, process `pid`, connecting now: no lineage, no
     /// group, [`Identity::Unread`]. For the owner's seat's clients, Xwayland, and tests.
-    pub(crate) fn unread(pid: Option<i32>) -> ClientProcess {
+    pub fn unread(pid: Option<i32>) -> ClientProcess {
         ClientProcess {
             pid,
             lineage: Vec::new(),
@@ -1241,7 +1241,7 @@ impl Compositor {
     /// if the compositor woke since it had counted `wakeups`: one line per round that woke, so
     /// that a test outside the process reads what the program did, and that nothing was done at
     /// rest.
-    pub(crate) fn log_counters_after(&self, wakeups: u64) {
+    pub fn log_counters_after(&self, wakeups: u64) {
         if self.state.counters.wakeups != wakeups {
             let counters = self.state.counters;
             tracing::debug!(
@@ -2002,7 +2002,7 @@ impl Compositor {
     /// frees what closed windows, destroyed popups and surfaces left behind, puts the pointer on what
     /// is now under it, tells drags' sources what their targets answer, then sends the events written to
     /// every client. A client that takes none is watched until it does (`congestion.rs`).
-    pub(crate) fn flush(&mut self) {
+    pub fn flush(&mut self) {
         self.free_departed_clients();
         self.state.tell_selections_replaced_again();
         self.state.run_clipboard_writes(&self.event_loop.handle());

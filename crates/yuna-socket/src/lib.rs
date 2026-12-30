@@ -20,7 +20,7 @@
 //! - `server.rs`: what holds that socket, with its subscribers' log, on the owner's seat. On an
 //!   agent's, the seat's server does (`yuna_mcp`), and runs its tools for the socket's `call`.
 
-pub(crate) mod lines;
+pub mod lines;
 mod log;
 mod server;
 mod shapes;
@@ -34,11 +34,11 @@ pub use shapes::{
     Unreadable, WindowsAsk, call_refused_reply, command_kind, error_reply, ok_reply, read_request,
     refusal_json, refused_reply,
 };
-pub(crate) use shapes::{
+pub use shapes::{
     output_answer_json, output_json, output_settings, outputs_json, protocol_error_json,
     window_json, workspaces_json,
 };
 #[cfg(debug_assertions)]
 pub use socket::PROTOCOL_VARIABLE;
-pub(crate) use socket::{CallAsked, Socket};
+pub use socket::{CallAsked, Socket};
 pub use socket::{MAX_CONNECTIONS, accepts_peer, socket_name_beside};

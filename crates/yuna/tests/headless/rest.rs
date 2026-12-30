@@ -327,11 +327,7 @@ fn a_rest_call_waits_as_the_others_do() {
         );
     }
     let past = mcp.replies();
-    assert_eq!(
-        yuna_mcp::MAX_WAITING_CALLS - past.len(),
-        31,
-        "{past:.300?}"
-    );
+    assert_eq!(yuna_mcp::MAX_WAITING_CALLS - past.len(), 31, "{past:.300?}");
     for reply in &past {
         assert_eq!(reply["result"]["isError"], json!(true), "{reply}");
         let reason = reply["result"]["content"][0]["text"]

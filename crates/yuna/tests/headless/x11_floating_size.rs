@@ -8,8 +8,8 @@
 
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, Window};
-use yuna_core::{Compositor, WindowDescription};
 use yuna_clock::ClockMode;
+use yuna_core::{Compositor, WindowDescription};
 use yuna_ipc::{Caller, Command};
 use yuna_types::{Rect, WindowId};
 

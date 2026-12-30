@@ -20,17 +20,17 @@ use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
 
 use super::arguments::Button;
 use super::bounds::{MAX_REPLY, MAX_TEXT_REPLY, TextBudget, text_block_cost, too_long};
-use yuna_core::PointerDescription;
-use yuna_core::WindowDescription;
-use yuna_core::colour::SurfaceColourDescription;
-use yuna_socket::{CallRefusal, call_refused_reply, protocol_error_json};
 use crate::events::Reading;
 use crate::image::base64;
 use crate::programs::{End, HeldBy, LogRead, Program, ProgramWakes};
 use crate::protocol::{self, Revision};
+use yuna_colour::description::Chromaticities;
+use yuna_core::PointerDescription;
+use yuna_core::WindowDescription;
+use yuna_core::colour::SurfaceColourDescription;
 use yuna_core::rest::{Cause, RestCounts, Source};
 use yuna_core::{CaptureMapping, CapturedFrame, FramePage, InputDevice};
-use yuna_colour::description::Chromaticities;
+use yuna_socket::{CallRefusal, call_refused_reply, protocol_error_json};
 
 /// A tool's result, given once, in `content`
 /// ([ADR-0178](../../../../docs/adr/0178-a-tools-result-given-once-in-content.md)).

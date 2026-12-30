@@ -44,8 +44,9 @@ impl Bench {
         let mut compositor = agents_compositor();
         let seat = AGENT_SEAT;
         compositor.add_output(small_output()).expect("its output");
-        let server = yuna_socket::Server::listen(&compositor, seat, &folder, OsStr::new("wayland-1"))
-            .expect("the socket listens");
+        let server =
+            yuna_socket::Server::listen(&compositor, seat, &folder, OsStr::new("wayland-1"))
+                .expect("the socket listens");
         Bench {
             compositor,
             server,

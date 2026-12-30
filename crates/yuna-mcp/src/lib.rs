@@ -87,6 +87,7 @@ mod captures;
 mod client;
 mod clipboard;
 mod clock;
+mod dbus;
 mod events;
 mod frames;
 mod front;
@@ -115,13 +116,6 @@ use serde_json::{Map, Value, json};
 use yuna_loop::{After, Ready, Received, Sender};
 use yuna_types::SeatId;
 
-use yuna_core::Compositor;
-use yuna_core::OutputMode;
-use yuna_socket::lines::OutputQueue;
-use yuna_socket::{CallAsked, Socket};
-use yuna_core::rest::{Source, Wake};
-use yuna_core::tasks::{Task, TaskThread};
-use yuna_core::{Error, ServedSeat};
 use accessibility::Accessibility;
 use asker::Asker;
 use captures::{CaptureWait, EncodedCapture, RecentCapture};
@@ -136,8 +130,14 @@ use spawn::SpawnWait;
 use tools::ToolResult;
 use waits::{EventWait, RestWait, WindowWait};
 use watching::ActionWait;
+use yuna_core::Compositor;
+use yuna_core::OutputMode;
+use yuna_core::rest::{Source, Wake};
+use yuna_core::tasks::{Task, TaskThread};
+use yuna_core::{Error, ServedSeat};
+use yuna_socket::lines::OutputQueue;
+use yuna_socket::{CallAsked, Socket};
 
-pub use yuna_socket::MAX_LINE;
 pub use accessibility::{
     APP_DEADLINE, MAX_IN_FLIGHT, MAX_NODES, MAX_TEXT, REWALK_AFTER, REWALK_INTERVAL,
 };
@@ -159,9 +159,14 @@ pub use tools::{
     MAX_WAITING_CALLS, MAX_WINDOWS_PER_PAGE,
 };
 pub use watching::{MAX_WINDOWS_TOLD, QUIET, WATCH};
+pub use yuna_socket::MAX_LINE;
 // The bounds on what an agent's seat asks are the dispatch's, whoever asks (ADR-0183); MCP's
 // schemas state them.
 pub use yuna_core::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
+
+/// What the fuzz targets call (`fuzz/`): compiled for them alone.
+#[cfg(fuzzing)]
+pub use dbus::fuzzing as dbus_fuzzing;
 
 /// Every tool's definition, as `tools/list` gives it: its name, its description and the schema of
 /// its arguments. What `yuna msg call` reads its command line against.
@@ -765,7 +770,7 @@ impl Server {
     /// is written once, checked against its reservation ([`tools::reserved_line`]), and queued
     /// now when there is room, else held until the client has read enough
     /// ([`Client::queue_or_hold`]).
-    pub(super) fn answer_waited(&mut self, asker: Asker, reserved: usize, result: ToolResult) {
+    pub(crate) fn answer_waited(&mut self, asker: Asker, reserved: usize, result: ToolResult) {
         match asker {
             Asker::Client { id, revision } => {
                 let line = tools::reserved_line(result, id, revision, reserved);

@@ -23,8 +23,8 @@ use yuna_process::{End, OwnProcess};
 use yuna_types::SeatId;
 
 use super::{END_BOUND, KILL_BOUND};
-use yuna_socket::lines::{LineReader, LineTooLong, OutputQueue};
 use crate::{MAX_REPLY, MAX_WHY};
+use yuna_socket::lines::{LineReader, LineTooLong, OutputQueue};
 
 /// A seat's Yuna, from its start to its end reaped.
 #[derive(Debug)]

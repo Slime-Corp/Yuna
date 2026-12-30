@@ -23,9 +23,12 @@ use x11rb::connection::Connection;
 use x11rb::errors::ConnectError;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
 use x11rb::rust_connection::{DefaultStream, RustConnection};
-use yuna_core::rest::Source;
-use yuna_core::{AGENT_SEAT, Compositor, Config, FIRST_PAUSE, IDLE_SECONDS, MAX_DISPLAYS, OWNER_SEAT, OutputMode, ServedSeat, X11Display, XwaylandConfig};
 use yuna_clock::ClockMode;
+use yuna_core::rest::Source;
+use yuna_core::{
+    AGENT_SEAT, Compositor, Config, FIRST_PAUSE, IDLE_SECONDS, MAX_DISPLAYS, OWNER_SEAT,
+    OutputMode, ServedSeat, X11Display, XwaylandConfig,
+};
 use yuna_types::SeatId;
 
 use crate::x11_client::xauthority::entry_fields;

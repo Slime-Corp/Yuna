@@ -3,8 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use yuna_core::{AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Config, FrameOutcome, FrameRecord, HeldFrames, MAX_OUTPUTS, OutputMode, PageLimits};
 use yuna_clock::ClockMode;
+use yuna_core::{
+    AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Config, FrameOutcome, FrameRecord,
+    HeldFrames, MAX_OUTPUTS, OutputMode, PageLimits,
+};
 use yuna_ipc::{Caller, Command};
 use yuna_types::{OutputId, PixelRect, SeatId};
 

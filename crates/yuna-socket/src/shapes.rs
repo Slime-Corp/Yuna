@@ -620,7 +620,7 @@ pub fn command_kind(command: &Command) -> &'static str {
 
 /// A command's output settings from a request's values: the socket's `add_output` and
 /// `configure_output`, and MCP's `outputs`.
-pub(crate) fn output_settings(
+pub fn output_settings(
     width: Option<u32>,
     height: Option<u32>,
     rate: Option<f64>,
@@ -773,12 +773,12 @@ pub(crate) fn version_json(protocol: u32) -> Value {
 }
 
 /// `outputs`' answer, MCP's `outputs list`'s too: each output described.
-pub(crate) fn outputs_json<'a>(outputs: impl Iterator<Item = &'a OutputDescription>) -> Value {
+pub fn outputs_json<'a>(outputs: impl Iterator<Item = &'a OutputDescription>) -> Value {
     json!({ "outputs": outputs.map(output_json).collect::<Vec<Value>>() })
 }
 
 /// `workspaces`' answer, MCP's `workspaces`' too: each output, with its workspaces.
-pub(crate) fn workspaces_json(outputs: &[(OutputId, Vec<WorkspaceInfo>)]) -> Value {
+pub fn workspaces_json(outputs: &[(OutputId, Vec<WorkspaceInfo>)]) -> Value {
     json!({ "outputs": workspaces_of_outputs(outputs) })
 }
 
@@ -948,7 +948,7 @@ pub(crate) fn event_fields(
 }
 
 /// A protocol error a client was ended for: a `client_left`'s, and MCP's programs'.
-pub(crate) fn protocol_error_json(error: &ProtocolError) -> Value {
+pub fn protocol_error_json(error: &ProtocolError) -> Value {
     json!({
         "interface": error.interface,
         "object": error.object,
@@ -959,7 +959,7 @@ pub(crate) fn protocol_error_json(error: &ProtocolError) -> Value {
 
 /// What `add_output` and `configure_output` answer, MCP's `outputs create` and `configure` too:
 /// the output, described; null when Yuna does not hold it.
-pub(crate) fn output_answer_json(output: Option<&OutputDescription>) -> Value {
+pub fn output_answer_json(output: Option<&OutputDescription>) -> Value {
     json!({ "output": output.map(output_json) })
 }
 
@@ -970,7 +970,7 @@ pub(crate) fn focused_json(window: Option<&WindowDescription>) -> Value {
 
 /// An output: its VRR range in Hz and the name of the monitor whose HDR colours it announces,
 /// each null when it has none.
-pub(crate) fn output_json(output: &OutputDescription) -> Value {
+pub fn output_json(output: &OutputDescription) -> Value {
     let mode = &output.mode;
     json!({
         "id": output.id.0,
@@ -989,7 +989,7 @@ pub(crate) fn output_json(output: &OutputDescription) -> Value {
 }
 
 /// A window: where it is drawn, its place, its states.
-pub(crate) fn window_json(window: &WindowDescription) -> Value {
+pub fn window_json(window: &WindowDescription) -> Value {
     json!({
         "id": window.id.0,
         "seat": window.seat.0,

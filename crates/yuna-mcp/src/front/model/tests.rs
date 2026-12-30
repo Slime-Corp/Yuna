@@ -14,10 +14,10 @@ use super::super::{
     MAX_SEATS,
 };
 use super::{Action, Model, reply_number};
-use yuna_socket::MAX_LINE;
 use crate::MAX_REPLY;
 use crate::protocol::{LEGACY_REVISION, Revision};
 use crate::tools::ToolResult;
+use yuna_socket::MAX_LINE;
 
 /// The captures a test's front lets be in flight at once.
 const MAX_CAPTURES: usize = 2;

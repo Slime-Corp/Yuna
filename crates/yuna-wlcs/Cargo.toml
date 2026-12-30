@@ -13,7 +13,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-yuna = { path = "../yuna" }
+yuna-core = { path = "../yuna-core" }
 yuna-types = { path = "../yuna-types" }
 # The shim's own log lines, and the level it gives `yuna::start_logging`, which writes Yuna's.
 tracing.workspace = true

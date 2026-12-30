@@ -18,8 +18,8 @@ use super::{
     DEFAULT_CLIPBOARD_BYTES, DEFAULT_STILL_WAIT, MAX_CLIPBOARD_BYTES, MAX_WAIT,
     MAX_WINDOWS_PER_PAGE, TEXT_TYPES,
 };
-use yuna_core::Selection;
 use crate::events::Kind;
+use yuna_core::Selection;
 use yuna_core::{CaptureSize, CaptureTarget, LogicalRegion};
 
 /// `seat`'s arguments.

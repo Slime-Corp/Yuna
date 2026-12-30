@@ -53,10 +53,12 @@ use std::process::ExitCode;
 
 use rustix::process::Signal;
 use tracing::Level;
-use yuna_socket;
-use yuna_mcp::{Server, Stop};
-use yuna_core::{AGENT_SEAT, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, ServedSeat, XwaylandConfig};
 use yuna_clock::ClockMode;
+use yuna_core::{
+    AGENT_SEAT, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, ServedSeat,
+    XwaylandConfig,
+};
+use yuna_mcp::{Server, Stop};
 use yuna_motion::Settings;
 use yuna_process::Interruption;
 use yuna_types::SeatId;
@@ -504,7 +506,7 @@ fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
         start_script_server(compositor, &runtime_dir, &socket)
             .map(|server| Serving::AgentSeat(Box::new(server)))
     } else {
-        ipc::Server::listen(&compositor, seat, &runtime_dir, &socket)
+        yuna_socket::Server::listen(&compositor, seat, &runtime_dir, &socket)
             .map(|ipc_socket| Serving::OwnerSeat(Box::new((compositor, ipc_socket))))
     };
     let serving = match started {
@@ -553,7 +555,7 @@ fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
 /// What serves `yuna --headless`'s seat.
 enum Serving {
     /// The owner's seat: the compositor, and its IPC socket's reads and commands.
-    OwnerSeat(Box<(Compositor, ipc::Server)>),
+    OwnerSeat(Box<(Compositor, yuna_socket::Server)>),
     /// An agent's: its tools too, through the socket's `call`.
     AgentSeat(Box<Server>),
 }

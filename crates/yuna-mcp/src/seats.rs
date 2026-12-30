@@ -31,8 +31,8 @@ use super::asker::Asker;
 use super::programs::{END_GRACE, KILL_WAIT, LOOK_AGAIN};
 use super::tools::{self, SeatCall, ToolResult};
 use yuna_core::OutputMode;
-use yuna_socket::Socket;
 use yuna_core::rest::{Source, Wake};
+use yuna_socket::Socket;
 
 /// How far the server's one seat is. Its compositor serves it from its start; its agent makes it
 /// and closes it, once each.

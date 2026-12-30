@@ -16,9 +16,9 @@ use super::protocol::{ClientLog, Session};
 use super::{MAX_QUEUED_OUTPUT, Noted, READ_SIZE, Stop, is_not_pollable};
 use yuna_core::Error;
 use yuna_core::Sources;
+use yuna_core::rest::{Source, Wake};
 use yuna_socket::MAX_LINE;
 use yuna_socket::lines::{LineReader, LineTooLong, OutputQueue};
-use yuna_core::rest::{Source, Wake};
 
 /// MCP's client: its two ends, what it sent and what it has not read.
 pub(super) struct Client {

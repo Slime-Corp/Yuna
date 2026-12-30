@@ -23,11 +23,13 @@ use x11rb::protocol::xproto::{
     PropMode, Window,
 };
 use x11rb::wrapper::ConnectionExt as _;
+use yuna_clock::ClockMode;
 use yuna_core::rest::{RestCounts, Source};
-use yuna_core::{Compositor, MANAGER_SLICE, MANAGER_STALL, MAX_PROPERTIES_PER_CLIENT, STALL_RECHECK};
+use yuna_core::{
+    Compositor, MANAGER_SLICE, MANAGER_STALL, MAX_PROPERTIES_PER_CLIENT, STALL_RECHECK,
+};
 #[cfg(debug_assertions)]
 use yuna_core::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
-use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command};
 
 use crate::client::Client;
