@@ -587,6 +587,8 @@ impl State {
                         offer,
                     });
                 }
+                // An offer on each device, of some kilobytes: written at once, not counted in a burst.
+                self.write_to(seat, *client);
             }
             Event::DragMotion {
                 drag,
@@ -868,8 +870,8 @@ impl State {
     }
 
     /// At the round's end: tells the sources of Wayland drags what their targets answer now. One whose
-    /// client reads nothing is told once it reads again, or at the drop: however long that lasts, one
-    /// answer waits for it.
+    /// client reads nothing is told once it reads again, at the drop or at the end: however long that
+    /// lasts, one answer waits for it.
     pub(crate) fn tell_drag_sources(&self) {
         for glue in self.x11.drags.from_wayland.values() {
             let client = glue.source.client();
@@ -1118,7 +1120,9 @@ impl State {
         if let Some(glue) = self.x11.drags.from_x11.get_mut(&key) {
             glue.offer = offer;
         }
-        self.write_a_burst(seat);
+        if let Some(client) = client_number(target) {
+            self.write_to(seat, ClientId(client));
+        }
     }
 
     /// Whether `target`, which X11 drag `key` enters or moves over, is told so later, for its client
