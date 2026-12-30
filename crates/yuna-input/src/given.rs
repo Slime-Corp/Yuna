@@ -39,6 +39,8 @@ pub enum KeymapRefusal {
     Include = 6,
     /// It was read, and could not be written out for Yuna.
     Unwritten = 7,
+    /// Reading it takes too long: its `yuna-keymap` is ended, and gives no exit status.
+    Late = 8,
 }
 
 impl KeymapRefusal {
@@ -76,6 +78,7 @@ impl fmt::Display for KeymapRefusal {
             KeymapRefusal::Malformed => f.write_str("XKB does not compile it"),
             KeymapRefusal::Include => f.write_str("it includes a file that is none of XKB's"),
             KeymapRefusal::Unwritten => f.write_str("it is not written out whole"),
+            KeymapRefusal::Late => f.write_str("reading it takes too long"),
         }
     }
 }

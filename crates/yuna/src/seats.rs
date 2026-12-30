@@ -95,6 +95,8 @@ pub(crate) struct Serving {
     pub text_fields: crate::text_input::TextFields,
     /// Its clients' virtual keyboards and pointers (`virtual_input/`).
     pub virtual_input: crate::virtual_input::VirtualInput,
+    /// Its clients that stopped reading (`congestion.rs`).
+    pub stuck: StuckClients,
     /// The device whose input is being handled: a virtual device's while its event is, the seat's
     /// own otherwise.
     pub input_device: yuna_seat::Device,
@@ -119,8 +121,6 @@ pub(crate) struct SeatData {
     pub looks_again: bool,
     /// What its rules have for its clients (`seat_events.rs`).
     pub deliveries: Deliveries,
-    /// Its clients that stopped reading (`congestion.rs`).
-    pub stuck: StuckClients,
     /// The clients connected through its socket, or for it through `connect_client_to`, and its
     /// Xwayland's, while they are served: [`MAX_CLIENTS_PER_SEAT`] at most, its Xwayland apart.
     pub clients: Vec<SeatClient>,
@@ -174,7 +174,6 @@ impl SeatData {
             pointer_moved: false,
             looks_again: false,
             deliveries: Deliveries::default(),
-            stuck: StuckClients::default(),
             clients: Vec::new(),
             refusals: Refusals::default(),
             commits: 0,
@@ -467,7 +466,7 @@ impl State {
             && let Some(index) = seat.clients.iter().position(|it| it.id == *client)
         {
             let gone = seat.clients.remove(index);
-            seat.stuck.forget(gone.number);
+            self.serving.stuck.forget(gone.number);
         }
     }
 

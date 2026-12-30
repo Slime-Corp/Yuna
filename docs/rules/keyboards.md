@@ -46,11 +46,13 @@ What a device does goes through one chain, `Input::handle`, which reads its keys
   compiles that alone. Yuna never opens the client's file, and no client waits for another's keymap. Refused: a grammar of ours in
   front of libxkbcommon, which would refuse keymaps that programs send, or follow each of its versions.
 - **It is bounded**: 1 MiB read, 256 KiB written out, one second of processor, 256 MiB of memory, 5 s in all. One that fails, takes too long
-  or writes too much has its keymap refused, as one that XKB does not compile: the keyboard is as before it.
+  or writes too much has its keymap refused, as one that XKB does not compile: the keyboard is as before it. Past the 5 s nothing
+  waits for it, even if a file that never answers holds it in the kernel.
 - **It is read, never mapped**: a file cut while a map of it is read ends its reader.
 - **It includes XKB's own files alone, by plain names**: `wtype` sends such keymaps.
 - **While it is read, all that its client's virtual devices do waits, in order**, so that a click made after a key comes after it. Past 4,096 acts
-  or 16 keymaps waiting, the client is ended: what it did cannot be dropped in silence.
+  or 16 keymaps waiting, the client is ended: what it did cannot be dropped in silence. Its `wl_display.sync` does not wait: it may be answered some
+  milliseconds before its keys reach the window ([debt](../debt.md)).
 - **Nothing watches when no keymap is read**: the process and its time limit are the two sources, gone with it.
 
 ## A virtual device

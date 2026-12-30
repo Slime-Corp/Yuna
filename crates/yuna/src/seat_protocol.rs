@@ -5,6 +5,8 @@
 //! It decides nothing of the seat: `yuna-seat` says who is told what, and [`SeatProtocol::tell`]
 //! writes it on every object of that client.
 
+use std::fs::File;
+use std::os::fd::AsFd;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -23,8 +25,8 @@ use crate::keymap_file::KeymapFile;
 /// is written once for each. Toolkits make one or two. One made past it stays silent.
 pub(crate) const MAX_DEVICES_OF_A_CLIENT: usize = 32;
 
-/// The most keymaps, each a descriptor, sent to a client that does not read: past it the client is
-/// ended, as one whose buffer is full. A person changes a layout a few times; a game that a virtual
+/// The most keymaps, each a descriptor, that wait to be written to a client: past it, one whose
+/// socket takes no more is ended, as one whose buffer is full. A person changes a layout a few times; a game that a virtual
 /// keyboard types into while it is frozen is told one at each change of keyboard.
 pub(crate) const MAX_UNREAD_KEYMAPS: usize = 64;
 
@@ -67,7 +69,8 @@ pub(crate) enum PointerRight {
     Holds,
 }
 
-/// This client reads nothing, and was sent [`MAX_UNREAD_KEYMAPS`]: it is to be ended.
+/// [`MAX_UNREAD_KEYMAPS`] wait for this client: they are to be written before it is told more, or
+/// the client ended if it takes none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TooManyKeymaps(pub ClientId);
 
@@ -77,6 +80,8 @@ pub(crate) struct SeatProtocol {
     capabilities: Capabilities,
     keymap: Rc<KeymapFile>,
     clients: FxHashMap<ClientId, ClientObjects>,
+    /// Whether a client was given a keymap since all were last written.
+    is_keymap_unwritten: bool,
     cursor: Cursor,
 }
 
@@ -96,8 +101,10 @@ struct ClientObjects {
     is_congested: bool,
     /// Whether the keymap changed since the last that it was sent.
     is_owed_keymap: bool,
-    /// The keymaps sent since it stopped reading.
+    /// The keymaps sent since all that it was sent was last written.
     unread_keymaps: usize,
+    /// The file that its keyboards below version 7 read the keymap from, once one needed it.
+    own_keymap: Option<File>,
 }
 
 struct PointerOn {
@@ -131,6 +138,7 @@ impl SeatProtocol {
             capabilities,
             keymap: Rc::new(keymap),
             clients: FxHashMap::default(),
+            is_keymap_unwritten: false,
             cursor: Cursor::Named("default"),
         }
     }
@@ -214,7 +222,9 @@ impl SeatProtocol {
             object: made.id().clone(),
             version: made.version(),
         };
-        keyboard.give(&keymap, out);
+        objects.give(&keyboard, &keymap, out);
+        self.is_keymap_unwritten = true;
+        let objects = self.objects_of(client, scale);
         if keyboard.version >= KEYBOARD_REPEAT_INFO {
             let repeat = KeyboardEvent::RepeatInfo {
                 rate: REPEAT_RATE,
@@ -259,11 +269,32 @@ impl SeatProtocol {
         self.clients.remove(&client);
     }
 
-    /// `client` stopped reading: it is given a keymap only before what is read with it.
-    pub(crate) fn congested(&mut self, client: ClientId) {
+    /// Whether one keymap more may wait for `client`, as each keyboard that it makes brings one.
+    pub(crate) fn may_give_keymap(&self, client: ClientId) -> bool {
+        let objects = self.clients.get(&client);
+        objects.is_none_or(|objects| objects.unread_keymaps < MAX_UNREAD_KEYMAPS)
+    }
+
+    /// All that `client` was sent is written.
+    pub(crate) fn written(&mut self, client: ClientId) {
         if let Some(objects) = self.clients.get_mut(&client) {
-            objects.is_congested = true;
+            objects.unread_keymaps = 0;
         }
+    }
+
+    /// All that every client was sent is written, but for those that do not read.
+    pub(crate) fn all_written(&mut self) {
+        if std::mem::take(&mut self.is_keymap_unwritten) {
+            for objects in self.clients.values_mut().filter(|it| !it.is_congested) {
+                objects.unread_keymaps = 0;
+            }
+        }
+    }
+
+    /// `client` stopped reading, before it made any device of the seat maybe: it is given a keymap
+    /// only before what is read with it.
+    pub(crate) fn congested(&mut self, client: ClientId) {
+        self.clients.entry(client).or_default().is_congested = true;
     }
 
     /// `client` reads again: it is given the keymap that it is owed.
@@ -276,20 +307,23 @@ impl SeatProtocol {
     }
 
     /// Every client's keyboards take `keymap`, which they are given now, or, for a client that reads
-    /// nothing, before the next event of its keyboard.
+    /// nothing or has too many to read, before the next event of its keyboard.
     pub(crate) fn keymap_changed(&mut self, keymap: KeymapFile, out: &mut impl SeatOutbox) {
         self.keymap = Rc::new(keymap);
         for objects in self.clients.values_mut() {
             objects.is_owed_keymap = true;
-            if !objects.is_congested {
+            objects.own_keymap = None;
+            if !objects.is_congested && objects.takes_a_keymap() {
                 objects.give_owed_keymap(&self.keymap, out);
             }
         }
+        self.is_keymap_unwritten = true;
     }
 
     /// Writes an event of the seat on its client's objects. `surface` is the surface that it names,
     /// none for one destroyed since: its client was told nothing of it, and is told nothing on it.
-    /// What is no event of `wl_pointer` nor `wl_keyboard` is the core's.
+    /// What is no event of `wl_pointer` nor `wl_keyboard` is the core's. Refused, nothing is told,
+    /// and it may be told again.
     pub(crate) fn tell(
         &mut self,
         event: &Event,
@@ -489,42 +523,49 @@ impl ClientObjects {
     /// Before an event that its keyboards read with the keymap: they are given the one they are
     /// owed. Refused when it has too many to read.
     fn read_with(&mut self, keymap: &KeymapFile, out: &mut impl SeatOutbox) -> Result<(), ()> {
-        if self.is_owed_keymap && self.is_congested {
-            self.unread_keymaps += self.keyboards.len();
-            if self.unread_keymaps > MAX_UNREAD_KEYMAPS {
-                return Err(());
-            }
+        if self.is_owed_keymap && !self.takes_a_keymap() {
+            return Err(());
         }
         self.give_owed_keymap(keymap, out);
         Ok(())
     }
 
+    /// Whether each of its keyboards may be given one keymap more.
+    fn takes_a_keymap(&self) -> bool {
+        self.unread_keymaps + self.keyboards.len() <= MAX_UNREAD_KEYMAPS
+    }
+
     fn give_owed_keymap(&mut self, keymap: &KeymapFile, out: &mut impl SeatOutbox) {
         if std::mem::take(&mut self.is_owed_keymap) {
-            for keyboard in &self.keyboards {
-                keyboard.give(keymap, out);
+            let keyboards = std::mem::take(&mut self.keyboards);
+            for keyboard in &keyboards {
+                self.give(keyboard, keymap, out);
             }
+            self.keyboards = keyboards;
         }
     }
-}
 
-impl Keyboard {
-    fn give(&self, keymap: &KeymapFile, out: &mut impl SeatOutbox) {
+    /// Gives `keyboard`, one of its own, `keymap`, the seat's.
+    fn give(&mut self, keyboard: &Keyboard, keymap: &KeymapFile, out: &mut impl SeatOutbox) {
+        let file = if keyboard.version >= KEYBOARD_PRIVATE_KEYMAP {
+            keymap.shared()
+        } else {
+            if self.own_keymap.is_none() {
+                self.own_keymap = keymap
+                    .own_copy()
+                    .inspect_err(|error| {
+                        tracing::error!(%error, "a client is not given the keymap: no file for it");
+                    })
+                    .ok();
+            }
+            let Some(own) = &self.own_keymap else {
+                return;
+            };
+            own.as_fd()
+        };
         let size = keymap.size();
-        if self.version >= KEYBOARD_PRIVATE_KEYMAP {
-            let file = keymap.shared();
-            out.keyboard_event(&self.object, KeyboardEvent::Keymap { file, size });
-            return;
-        }
-        match keymap.own_copy() {
-            Ok(copy) => {
-                let file = std::os::fd::AsFd::as_fd(&copy);
-                out.keyboard_event(&self.object, KeyboardEvent::Keymap { file, size });
-            }
-            Err(error) => {
-                tracing::error!(%error, "a client is not given the keymap: no file for it");
-            }
-        }
+        out.keyboard_event(&keyboard.object, KeyboardEvent::Keymap { file, size });
+        self.unread_keymaps += 1;
     }
 }
 

@@ -349,14 +349,19 @@ impl State {
         surface: Option<SurfaceId>,
         out: &mut Display,
     ) {
-        let Some(data) = self.seat_mut(seat) else {
-            return;
+        let mut tell = |state: &mut State| {
+            let Some(data) = state.seat_mut(seat) else {
+                return Ok(());
+            };
+            let named = surface.and_then(|name| data.rules.as_ref()?.surface(name));
+            let named = named.map(|surface| yuna_wayland::ObjectId::from_raw(surface.id()));
+            data.protocol.tell(event, named, out)
         };
-        let named = surface.and_then(|name| data.rules.as_ref()?.surface(name));
-        let named = named.map(|surface| yuna_wayland::ObjectId::from_raw(surface.id()));
-        if let Err(refused) = data.protocol.tell(event, named, out) {
-            tracing::debug!(client = refused.0.0, "a client that reads nothing is ended");
-            self.end_client(refused.0);
+        if let Err(refused) = tell(self)
+            && self.write_keymaps_to(seat, refused.0)
+        {
+            let told = tell(self);
+            debug_assert_eq!(told, Ok(()), "all that waited is written");
         }
     }
 
@@ -607,6 +612,10 @@ impl SeatDispatch for State {
                 protocol.pointer_made(client, scale, object, id.handle(), out)
             }),
             SeatRequest::GetKeyboard { id } => {
+                let may_give = self.with_protocol(|protocol, _| protocol.may_give_keymap(client));
+                if may_give == Some(false) && !self.write_keymaps_to(seat, client) {
+                    return;
+                }
                 let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
                 let (keys, modifiers) = rules
                     .map(|rules| (rules.seat().keys().collect(), rules.seat().modifiers()))

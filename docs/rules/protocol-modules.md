@@ -30,7 +30,8 @@ and the single-owner library rule of
 - **A module checks a request and returns its changes; the core applies them before the request
   returns (owner).** `wl_display.sync` is answered as it is read, so any change put off until
   after the dispatch would arrive after the `done` it must precede. Only what the library forbids
-  running inside dispatch waits.
+  running inside dispatch waits, and what a virtual device does behind
+  [a keymap being read](keyboards.md#a-clients-keymap).
 - **Pre-commit validation runs before surface state is applied (owner).** A protocol violation
   checked on commit posts its protocol error, ends that client alone, and leaves the invalid
   pending state unapplied.

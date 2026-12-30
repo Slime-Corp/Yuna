@@ -51,7 +51,8 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 - **It is owed a state, never a list of events**: the surface, the place in it, what was scrolled there by source, the drag over it.
   It is told before its next button or drop, and once it reads again; an axis's distance and its end in two frames, never one.
   Refused: motions merged into one event, which crossings and drags defeat.
-- **It ends as if it had read everything**: the same presses and drops at the same places. What it scrolled on a surface that it never
+- **It ends as if it had read everything**: the same presses at the same places, and the same drops from the rules (a target that
+  answered nothing to a drag's offer takes none). What it scrolled on a surface that it never
   heard of is lost. Checked by `a_client_that_was_frozen_ends_as_one_that_read_everything`.
 - **A button that it holds for pressed and that is its own no more** makes it told that the pointer left, even back at the same place,
   unless it was told so since the press, or destroyed the surface.
@@ -64,7 +65,9 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
   Refused: looking past it, as WLCS wants, since an unseen shadow would take the clicks meant for the window beside.
 - **The pointer looks again when what is under it changed**: a menu drawn, a window moved, a surface's input region or an output changed.
 - **A client is known to be stuck when its socket takes no more**; what watches it goes once it reads again. Past 1 MiB of other events, or 64
-  keymaps, it is ended.
+  keymaps, those of the keyboards that it makes counted, it is ended.
+- **A drag's source is told only what changes** of its target's answers: a target answers each motion, and would end a source that is
+  frozen. An X11 source, which waits for an answer to each place, has them all.
 
 After a change of the rules, run some 100,000 sequences (`PROPTEST_CASES`) and the fuzz targets `input` and `input_whole` for a few
 minutes: a few hundred let faults pass.

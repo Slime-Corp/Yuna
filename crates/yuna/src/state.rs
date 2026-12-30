@@ -336,6 +336,7 @@ impl State {
                     crate::text_input::TextFields::default()
                 },
                 virtual_input: crate::virtual_input::VirtualInput::default(),
+                stuck: crate::congestion::StuckClients::default(),
                 input_device: crate::input::AGENTS_DEVICE,
                 input_call: None,
             },

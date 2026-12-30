@@ -1014,7 +1014,7 @@ fn a_frozen_game_keeps_its_connection_under_a_fast_mouse() {
     );
 }
 
-/// So does one under a drag, which then is dropped on it.
+/// So does one under a drag. It answered nothing, so that the drop there is refused.
 #[test]
 fn a_frozen_game_keeps_its_connection_under_a_drag() {
     let mut scene = Scene::new();
@@ -1042,6 +1042,91 @@ fn a_frozen_game_keeps_its_connection_under_a_drag() {
             "frame".to_owned()
         ]
     );
+}
+
+/// So does the program that a drag is from, frozen while the one under the drag answers each motion:
+/// it is told what the answer is, not each answer.
+#[test]
+fn a_frozen_program_keeps_its_connection_while_its_drag_is_answered() {
+    let mut scene = Scene::new();
+    let (mut frozen, one) = scene.program();
+    let (mut target, two) = scene.program();
+    scene.move_to(scene.place(one, (0.0, 0.0)));
+    scene.button(BUTTON_LEFT, true);
+    settle(&mut scene.compositor);
+    frozen.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut frozen);
+    let origin = frozen.client.window(0).surface.clone();
+    frozen.start_drag(&origin, serial);
+    frozen.roundtrip(&mut scene.compositor);
+    scene.move_to(scene.place(two, (0.0, 0.0)));
+    target.roundtrip(&mut scene.compositor);
+    let entered = target.take_events().iter().find_map(|event| match event {
+        InputEvent::DragEnter { serial, .. } => Some(*serial),
+        _ => None,
+    });
+    let entered = entered.expect("the drag enters");
+    scene.compositor.watch_events();
+    // Some 24 bytes each, for the 1 MiB that Yuna keeps and what the socket holds.
+    for answer in 0..80_000 {
+        target.accept_drag(entered);
+        if answer % 100 == 0 {
+            target.roundtrip(&mut scene.compositor);
+        }
+    }
+    target.roundtrip(&mut scene.compositor);
+    let left = scene.compositor.take_events();
+    let mut left = left.iter();
+    assert!(
+        !left.any(|event| matches!(event, Event::ClientLeft { .. })),
+        "the frozen program keeps its connection"
+    );
+    scene.lines(&mut frozen);
+}
+
+/// Closing its seat closes the connection of a frozen game too, though it reads nothing of what waits
+/// for it.
+#[test]
+fn a_frozen_game_is_let_go_with_its_seat() {
+    let mut scene = Scene::new();
+    let (mut frozen, window) = scene.program();
+    moves_while_frozen(&mut scene, window);
+    assert!(frozen.client.sync_without_reading());
+    scene.compositor.close_seat(scene.seat).expect("it closes");
+    settle(&mut scene.compositor);
+    assert!(!frozen.client.sync_without_reading());
+}
+
+/// A program that reads nothing and makes keyboards over and over is ended, long before the keymaps
+/// that it is given fill what Yuna may hold.
+#[test]
+fn a_program_that_makes_keyboards_and_reads_nothing_is_ended() {
+    let mut scene = Scene::new();
+    let (mut program, _) = scene.program();
+    let files = || {
+        std::fs::read_dir("/proc/self/fd")
+            .expect("the files")
+            .count()
+    };
+    scene.compositor.watch_events();
+    let before = files();
+    for _ in 0..2_000 {
+        for _ in 0..100 {
+            program.make_keyboard_and_release_it();
+        }
+        program.client.send();
+        scene
+            .compositor
+            .dispatch(Some(Duration::ZERO))
+            .expect("the compositor dispatches");
+        // The other tests open files too.
+        assert!(files() < before + 2_000, "{} files", files() - before);
+        let left = scene.compositor.take_events();
+        if left.iter().any(|it| matches!(it, Event::ClientLeft { .. })) {
+            return;
+        }
+    }
+    panic!("it is never ended");
 }
 
 /// A game frozen under the pointer, the keyboard on another program, while the agent changes the

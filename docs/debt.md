@@ -502,6 +502,10 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   marked inexact, where a peer reaped before the accept whose pid another process took gives
   that process's lineage; and an X11 client keeps the pid XRes gives, which may be stale. Kept:
   ADR-0156 states these limits.
+- A tool that sends a keymap, keys, then a `wl_display.sync` may be answered some milliseconds before the
+  keys reach the window, while a process reads the keymap: a script that looks at the window at once may
+  find nothing typed. wayland-rs answers `sync` itself, as it reads it. Paid at the switch of
+  [M2.25](plan/m2.25-waylands-wire.md), where Yuna's own wire can have a client's requests wait.
 - Yuna keeps no protocol trace of a client: wayland-rs has none, and a fork for it was not
   taken. `WAYLAND_DEBUG=client` is the client's own, in its log, for clients on libwayland or
   wayland-rs, set before the program starts. Kept: the client's own trace is enough; Stage 2a's parity
@@ -512,7 +516,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   clock of Yuna's makes a program's own speed exact; `spawn slow`'s description says so.
 - A frozen program that is sent events is cut off once the 1 MiB Yuna keeps for its connection
   and its socket's buffer are full (`CLIENT_BUFFER_BYTES`): within a few keyboard `type`s of
-  4,096 characters; a pointer's motion never ends it, in a drag neither. Its windows close, and MCP
+  4,096 characters; a pointer's motion never ends it, in a drag neither, its own or
+  another's, unless the drag's target changes its answer some 40,000 times. Its windows close, and MCP
   tells it `closed`, as a client that
   left. Paid at Stage 2a, M2.12f (the seat's rest): its departure is named
   ([ADR-0223](adr/0223-the-seats-rules-a-pure-crate-and-one-input-chain.md)).

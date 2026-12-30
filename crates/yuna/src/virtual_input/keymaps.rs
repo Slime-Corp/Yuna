@@ -87,12 +87,19 @@ struct Reading {
     output: File,
     /// Its end's watch, and its time's: none until the round's end.
     watches: Option<[RegistrationToken; 2]>,
+    /// Whether its time is over: its end's watch then reaps it, whenever it ends.
+    is_late: bool,
 }
 
 impl Drop for Reading {
     fn drop(&mut self) {
-        // Harmless for one that has ended, which its descriptor still names.
-        yuna_process::kill_and_reap(&self.process);
+        if self.is_late {
+            // A file that never answers may hold it in the kernel: nothing waits for that.
+            yuna_process::kill(&self.process);
+        } else {
+            // Harmless for one that has ended, which its descriptor still names.
+            yuna_process::kill_and_reap(&self.process);
+        }
     }
 }
 
@@ -123,6 +130,7 @@ impl Reading {
             process: Arc::new(process.pidfd),
             output,
             watches: None,
+            is_late: false,
         })
     }
 
@@ -218,13 +226,16 @@ impl KeymapReadings {
         Some(waiting)
     }
 
-    /// Ends the process of the reading `number` of `client`, which takes too long: its end is then
-    /// told as any other.
-    fn out_of_time(&self, client: ClientId, number: u64) {
-        let waiting = self.of.get(&client);
-        if let Some(waiting) = waiting.filter(|waiting| waiting.reading.number == number) {
-            yuna_process::kill(&waiting.reading.process);
+    /// The reading `number` of `client`, which takes too long, and what waited for it: none if it is
+    /// over. Its end stays watched, since only then can its process be reaped.
+    fn take_late(&mut self, client: ClientId, number: u64) -> Option<Waiting> {
+        let is_late = |waiting: &Waiting| waiting.reading.number == number;
+        if !self.of.get(&client).is_some_and(is_late) {
+            return None;
         }
+        let mut late = self.of.remove(&client)?;
+        late.reading.is_late = true;
+        Some(late)
     }
 }
 
@@ -273,6 +284,19 @@ impl State {
         self.keymap_given(client, device, keymap);
         self.do_what_waited(client, waiting.steps);
     }
+
+    /// The reading `number` of `client` takes too long: its keymap is refused, its process ended, and
+    /// what waited for it is done, even if that process cannot end yet.
+    fn keymap_is_late(&mut self, client: ClientId, number: u64) {
+        let readings = &mut self.serving.virtual_input.keymaps;
+        let Some(late) = readings.take_late(client, number) else {
+            return;
+        };
+        let device = late.reading.device;
+        drop(late.reading);
+        self.keymap_given(client, device, Err(KeymapRefusal::Late));
+        self.do_what_waited(client, late.steps);
+    }
 }
 
 /// Watches for the end of `reading`, and for the end of its time.
@@ -287,8 +311,10 @@ fn watch(
         handle,
         Wake::of_seat(Source::ClientKeymap, seat),
         Generic::new(reading.process.clone(), Interest::READ, Mode::Level),
-        move |_, _, state| {
+        move |_, process, state| {
             state.keymap_is_read(client, Some(number));
+            // One that was late is over without being reaped; the others are already.
+            yuna_process::reap(process.as_fd());
             Ok(PostAction::Remove)
         },
     )?;
@@ -297,15 +323,7 @@ fn watch(
         Wake::of_seat(Source::ClientKeymapTimeout, seat),
         Timer::from_duration(READING_TAKES_AT_MOST),
         move |_, _, state| {
-            tracing::warn!(
-                client = client.0,
-                "reading a client's keymap takes too long"
-            );
-            state
-                .serving
-                .virtual_input
-                .keymaps
-                .out_of_time(client, number);
+            state.keymap_is_late(client, number);
             TimeoutAction::Drop
         },
     );
@@ -352,7 +370,11 @@ mod tests {
     }
 
     fn ends_within(reading: &Reading, time: Duration) -> bool {
-        let mut ended = [PollFd::new(&reading.process, PollFlags::IN)];
+        has_ended_within(&reading.process, time)
+    }
+
+    fn has_ended_within(process: &OwnedFd, time: Duration) -> bool {
+        let mut ended = [PollFd::new(process, PollFlags::IN)];
         let time = Timespec::try_from(time).expect("a time");
         poll(&mut ended, Some(&time)).expect("polled") == 1
     }
@@ -394,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reader_out_of_time_is_ended_and_gives_no_keymap() {
+    fn a_reader_out_of_time_is_ended_and_waited_for_no_more() {
         let reading = reading_by("late", "while :; do read -r line; done");
         assert!(!ends_within(&reading, Duration::ZERO));
         let mut readings = KeymapReadings::default();
@@ -404,11 +426,18 @@ mod tests {
             is_over: false,
         };
         readings.of.insert(CLIENT, waiting);
-        readings.out_of_time(CLIENT, 2);
-        let reading = &readings.of[&CLIENT].reading;
-        assert!(!ends_within(reading, Duration::ZERO), "another reading");
-        readings.out_of_time(CLIENT, 1);
-        assert_eq!(refusal(reading), KeymapRefusal::Unwritten);
+        assert!(readings.take_late(CLIENT, 2).is_none(), "another reading");
+        let late = readings.take_late(CLIENT, 1).expect("the late one");
+        assert!(!readings.is_waiting(CLIENT));
+        let process = late.reading.process.clone();
+        assert!(!has_ended_within(&process, Duration::ZERO));
+        drop(late);
+        assert!(has_ended_within(&process, Duration::from_secs(20)));
+        assert_eq!(
+            yuna_process::reap(process.as_fd()),
+            Some(End::Killed(rustix::process::Signal::KILL.as_raw())),
+            "left to its end's watch, which reaps it"
+        );
     }
 
     #[test]

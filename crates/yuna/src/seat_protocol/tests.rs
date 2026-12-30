@@ -385,6 +385,51 @@ fn a_client_that_does_not_read_is_owed_the_newest_keymap() {
     assert!(told.take().is_empty());
 }
 
+/// One that stopped reading before it made anything of the seat's too.
+#[test]
+fn a_client_stuck_before_its_first_keyboard_is_owed_the_keymap() {
+    let mut seat = seat_with(true, true);
+    let mut told = Told::default();
+    seat.congested(CLIENT);
+    make_keyboard(&mut seat, 1, 9, &mut told);
+    told.take();
+    seat.keymap_changed(keymap("bb"), &mut told);
+    assert!(told.take().is_empty());
+}
+
+/// The keymaps that wait to be written are bounded, whoever reads: each is a descriptor. Those of the
+/// keyboards that a client makes count, even of one that it destroys at once.
+#[test]
+fn the_keymaps_that_wait_to_be_written_are_bounded() {
+    let mut seat = seat_with(true, true);
+    let mut told = Told::default();
+    for number in 1..=u32::try_from(MAX_UNREAD_KEYMAPS).expect("few") {
+        assert!(seat.may_give_keymap(CLIENT), "{number}");
+        make_keyboard(&mut seat, number, 9, &mut told);
+        seat.keyboard_destroyed(&object(number));
+    }
+    assert!(!seat.may_give_keymap(CLIENT));
+    seat.congested(CLIENT);
+    seat.all_written();
+    assert!(!seat.may_give_keymap(CLIENT), "it reads nothing");
+    seat.drained(CLIENT, &mut told);
+    assert!(seat.may_give_keymap(CLIENT));
+
+    make_keyboard(&mut seat, 1, 9, &mut told);
+    tell(&mut seat, &keyboard_entered(), &mut told).expect("told");
+    told.take();
+    for _ in 0..MAX_UNREAD_KEYMAPS {
+        seat.keymap_changed(keymap("bb"), &mut told);
+    }
+    assert_eq!(told.take().len(), MAX_UNREAD_KEYMAPS - 1);
+    let refused = Err(TooManyKeymaps(CLIENT));
+    assert_eq!(tell(&mut seat, &key(30), &mut told), refused);
+    assert!(told.take().is_empty());
+    seat.written(CLIENT);
+    assert_eq!(tell(&mut seat, &key(30), &mut told), Ok(()));
+    assert_eq!(told.take(), ["1 keymap shared 3", "1 key 30"]);
+}
+
 #[test]
 fn a_client_that_does_not_read_is_sent_a_bounded_number_of_keymaps() {
     let mut seat = seat_with(true, true);
@@ -392,6 +437,7 @@ fn a_client_that_does_not_read_is_sent_a_bounded_number_of_keymaps() {
     make_keyboard(&mut seat, 1, 9, &mut told);
     make_keyboard(&mut seat, 2, 9, &mut told);
     tell(&mut seat, &keyboard_entered(), &mut told).expect("told");
+    seat.written(CLIENT);
     seat.congested(CLIENT);
     let mut change = |seat: &mut SeatProtocol| {
         seat.keymap_changed(keymap("b"), &mut told);

@@ -15,7 +15,7 @@ use crate::rest::{Source, Wake, insert_source};
 use crate::seats::SeatClient;
 use crate::state::State;
 
-/// The clients of a seat that do not read, and what watches them.
+/// The clients of the seat that do not read, and what watches them.
 #[derive(Debug, Default)]
 pub(crate) struct StuckClients {
     clients: Vec<StuckClient>,
@@ -59,7 +59,24 @@ impl State {
         }
         if let Some(data) = &mut self.serving.seat {
             data.clients = clients;
+            data.protocol.all_written();
         }
+    }
+
+    /// Writes `client` the keymaps that wait for it, too many for one more. False when it takes them
+    /// no more: it is ended.
+    pub(crate) fn write_keymaps_to(&mut self, seat: SeatId, client: ClientId) -> bool {
+        self.write_to(seat, client);
+        if self.serving.stuck.has(client.0) {
+            tracing::debug!(client = client.0, "a client that reads nothing is ended");
+            self.end_client(client);
+            return false;
+        }
+        let Some(data) = self.seat_mut(seat) else {
+            return false;
+        };
+        data.protocol.written(client);
+        true
     }
 
     /// Writes `client` what it was sent.
@@ -84,7 +101,7 @@ impl State {
 
     fn flush_client(&mut self, seat: SeatId, client: &SeatClient) {
         let number = client.number;
-        if self.seat(seat).is_none_or(|data| data.stuck.has(number)) {
+        if self.serving.stuck.has(number) {
             return;
         }
         let id = yuna_wayland::ClientId::from_raw(client.id.clone());
@@ -95,15 +112,15 @@ impl State {
             // Nothing could tell when it reads again.
             return;
         }
-        let Some(data) = self.seat_mut(seat) else {
-            return;
-        };
         tracing::debug!(client = number, "a client stops reading");
-        data.stuck.clients.push(StuckClient {
+        self.serving.stuck.clients.push(StuckClient {
             number,
             id,
             watch: None,
         });
+        let Some(data) = self.seat_mut(seat) else {
+            return;
+        };
         data.protocol.congested(ClientId(number));
         if let Some(rules) = &mut data.rules {
             rules.input.seat_mut().congested(ClientId(number));
@@ -113,14 +130,11 @@ impl State {
     /// At the round's end: watches the socket of each client found stuck in it, and no longer those of
     /// clients that left.
     pub(crate) fn watch_stuck_clients(&mut self, handle: &LoopHandle<'static, State>) {
-        let Some(data) = &mut self.serving.seat else {
-            return;
-        };
-        for token in data.stuck.unwatched.drain(..) {
+        for token in self.serving.stuck.unwatched.drain(..) {
             handle.remove(token);
         }
-        let seat = data.id;
-        for client in &mut data.stuck.clients {
+        let seat = self.serving.served.id();
+        for client in &mut self.serving.stuck.clients {
             if client.watch.is_some() {
                 continue;
             }
@@ -146,20 +160,18 @@ impl State {
     /// Client `number` takes some of what waits for it. Once it took it all, it is told where the
     /// pointer and the drag are now.
     fn stuck_client_reads(&mut self, seat: SeatId, number: u64) -> PostAction {
-        let Some(data) = self.seat_mut(seat) else {
+        let stuck = &self.serving.stuck.clients;
+        let Some(index) = stuck.iter().position(|it| it.number == number) else {
             return PostAction::Remove;
         };
-        let Some(index) = data.stuck.clients.iter().position(|it| it.number == number) else {
-            return PostAction::Remove;
-        };
-        let id = data.stuck.clients[index].id.clone();
+        let id = stuck[index].id.clone();
         let mut out = Display::from_wayland(self.display_handle.clone());
         if !out.flush_client(&id) {
             return PostAction::Continue;
         }
         tracing::debug!(client = number, "a client reads again");
+        self.serving.stuck.clients.swap_remove(index);
         if let Some(data) = self.seat_mut(seat) {
-            data.stuck.clients.swap_remove(index);
             // The keymap before the keys that it reads.
             data.protocol.drained(ClientId(number), &mut out);
         }
