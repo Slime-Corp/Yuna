@@ -17,12 +17,12 @@ use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::io::Errno;
 use rustix::process::{Pid, WaitStatus};
-use wayland_server::backend::{ClientId, DisconnectReason};
+use wayland_server::backend::ClientId;
 use wayland_server::{BindError, Display, ListeningSocket};
 use yuna_clock::{Clock, ClockMode};
 use yuna_headless::{PlayedScreens, VirtualScreens};
 use yuna_input::KeyboardLayout;
-use yuna_ipc::{Caller, Command, Done, Event, ProtocolError, Refusal};
+use yuna_ipc::{Caller, Command, Done, Event, Refusal};
 use yuna_layout::{Layout, OpenOptions, WorkspaceInfo};
 use yuna_motion::{Change, Drawn, Settings};
 use yuna_output::Backend;
@@ -1611,6 +1611,12 @@ impl Compositor {
         self.state.check_windows()
     }
 
+    /// How many clients take no more of what they are sent. For tests.
+    #[doc(hidden)]
+    pub fn clients_not_reading(&self) -> usize {
+        self.state.serving.stuck.len()
+    }
+
     /// How many keymaps of clients are being read, each by a process of its own. For tests.
     #[doc(hidden)]
     pub fn keymaps_being_read(&self) -> usize {
@@ -2082,6 +2088,8 @@ impl Compositor {
                 return;
             }
             for departed in departed {
+                // While what tells it is there.
+                let why = self.state.why_it_left(&departed);
                 self.state.forget_client(&departed.client);
                 self.state.rest.client_left(departed.number);
                 // An ended client is not read: the call fails, and frees it on its way out. A
@@ -2091,18 +2099,9 @@ impl Compositor {
                     .backend()
                     .dispatch_single_client(&mut self.state, departed.client);
                 self.state.client_leaves_seat(departed.number);
-                let error = match departed.reason {
-                    DisconnectReason::ProtocolError(error) => Some(ProtocolError::new(
-                        error.object_interface,
-                        error.object_id,
-                        error.code,
-                        error.message,
-                    )),
-                    DisconnectReason::ConnectionClosed => None,
-                };
                 self.state
                     .events
-                    .client_left(seat, departed.number, departed.process.pid, error);
+                    .client_left(seat, departed.number, departed.process.pid, why);
             }
         }
     }

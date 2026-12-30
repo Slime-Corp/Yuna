@@ -115,7 +115,7 @@
 use std::collections::hash_map::Entry;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use yuna_ipc::{Command, Event, MAX_EVENT_TEXT, ProtocolError};
+use yuna_ipc::{Command, Departure, Event, MAX_EVENT_TEXT};
 use yuna_layout::{Layout, Placed, WorkspaceInfo};
 use yuna_types::{OutputId, Rect, SeatId, WindowId, WorkspaceId};
 
@@ -471,20 +471,20 @@ impl EventMarks {
         marks.places.clear();
     }
 
-    /// A client of `seat`, its number `client`, process `pid`, left, ended for `error` or not.
+    /// A client of `seat`, its number `client`, process `pid`, left, for `why`.
     pub(crate) fn client_left(
         &mut self,
         seat: SeatId,
         client: u64,
         pid: Option<i32>,
-        error: Option<ProtocolError>,
+        why: Departure,
     ) {
         if let Some(marks) = &mut self.0 {
             marks.clients.push(Event::ClientLeft {
                 seat,
                 client,
                 pid,
-                error,
+                why,
             });
         }
     }

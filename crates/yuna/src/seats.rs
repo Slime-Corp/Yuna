@@ -31,6 +31,7 @@ use yuna_input::{InputRefusal, KeyboardLayout, SeatKeymap};
 use yuna_types::{ClientId as ClientNumber, SeatId};
 use yuna_wayland::seat::Capabilities;
 
+use crate::clock::Deadline;
 use crate::command::refusal;
 use crate::congestion::StuckClients;
 use crate::frame_record::SeatRecord;
@@ -48,15 +49,15 @@ use crate::{ClientArrival, ClientProcess, Error};
 ///
 /// Past it, a connection on the seat's socket is accepted and closed at once, the socket
 /// listening on and the seat's other clients served; its refusal is told, with those before it,
-/// at most once a second of real time, in a warning and to MCP's agents (`Refusals`). An
+/// at most once a second, in a warning and to MCP's agents (`Refusals`). An
 /// in-process connection ([`Compositor::connect_client_to`](crate::Compositor::connect_client_to))
 /// is an error instead. The seat's own Xwayland is Yuna's: it is neither counted nor refused, so
 /// that the seat's X11 never breaks. A client frees its place once the display has ended it,
 /// before Yuna frees what it held at the round's end.
 pub const MAX_CLIENTS_PER_SEAT: usize = 256;
 
-/// How often a seat's refusals past [`MAX_CLIENTS_PER_SEAT`] are told at most, on real time
-/// whatever the clock: in Yuna's log, and to MCP's agents.
+/// How often a seat's refusals past [`MAX_CLIENTS_PER_SEAT`] are told at most, on Yuna's clock: in
+/// its log, and to MCP's agents.
 const REFUSALS_TOLD_EVERY: Duration = Duration::from_secs(1);
 
 /// The seat a compositor serves, from its start to its end
@@ -194,27 +195,30 @@ pub(crate) struct SeatClient {
 }
 
 /// The connections a seat's socket refused past [`MAX_CLIENTS_PER_SEAT`]: told at the first
-/// refusal, then at the first one [`REFUSALS_TOLD_EVERY`] or more after the last told, with
-/// every refusal since. No timer is armed for them: the refusals after the last told wait for a
-/// refusal a second or more after it, and are never told if none comes, nor if the seat is
-/// removed meanwhile.
+/// refusal; those that follow, together, [`REFUSALS_TOLD_EVERY`] after the last told. The clock is
+/// armed while some wait, and then alone. A seat that closes meanwhile tells none.
 #[derive(Debug, Default)]
 pub(crate) struct Refusals {
     /// Those refused since the last told.
     untold: u64,
-    /// When they were last told, on real time; none before the first.
+    /// When they were last told; none before the first.
     told_at: Option<Duration>,
 }
 
 impl Refusals {
-    /// Counts a refusal at `now`, on real time, and gives how many refusals to tell now, this one
-    /// included; none while the last told is under [`REFUSALS_TOLD_EVERY`] old.
-    fn refused(&mut self, now: Duration) -> Option<u64> {
+    /// Counts a refusal, and gives when those that wait are due.
+    fn refused(&mut self) -> Duration {
         self.untold += 1;
-        if self
+        self.told_at
+            .map_or(Duration::ZERO, |at| at + REFUSALS_TOLD_EVERY)
+    }
+
+    /// How many refusals to tell at `now`, if they are due and there are any.
+    fn due(&mut self, now: Duration) -> Option<u64> {
+        let is_due = self
             .told_at
-            .is_some_and(|at| now.saturating_sub(at) < REFUSALS_TOLD_EVERY)
-        {
+            .is_none_or(|at| now.saturating_sub(at) >= REFUSALS_TOLD_EVERY);
+        if self.untold == 0 || !is_due {
             return None;
         }
         self.told_at = Some(now);
@@ -331,9 +335,8 @@ impl State {
         })
     }
 
-    /// Closes a connection `seat`'s socket took past [`MAX_CLIENTS_PER_SEAT`], and tells it, with
-    /// the refusals before it not yet told, at most once every [`REFUSALS_TOLD_EVERY`] of real
-    /// time ([`Refusals`]): in a warning, and as an event (`events.rs`). The connection is shut
+    /// Closes a connection `seat`'s socket took past [`MAX_CLIENTS_PER_SEAT`], and tells it now or
+    /// with those that follow ([`Refusals`]). The connection is shut
     /// down before it is closed, so that its peer reads its end of file at once, even while a
     /// child that has not yet run its program, an Xwayland starting, holds a copy of the
     /// descriptor.
@@ -341,11 +344,23 @@ impl State {
         // A peer gone already is what shutting down would have made it.
         let _ = stream.shutdown(Shutdown::Both);
         drop(stream);
-        let now = self.clock.real_now();
-        let Some(refused) = self
-            .seat_mut(seat)
-            .and_then(|data| data.refusals.refused(now))
-        else {
+        let Some(due) = self.seat_mut(seat).map(|data| data.refusals.refused()) else {
+            return;
+        };
+        if due > self.clock.now() {
+            self.clock.arm(Deadline::Refusals, due);
+        } else {
+            self.tell_refusals();
+        }
+    }
+
+    /// Tells the connections refused since the last told, if they are due: in a warning, and as an
+    /// event (`events.rs`).
+    pub(crate) fn tell_refusals(&mut self) {
+        let seat = self.serving.served.id();
+        let now = self.clock.now();
+        let data = self.seat_mut(seat);
+        let Some(refused) = data.and_then(|data| data.refusals.due(now)) else {
             return;
         };
         tracing::warn!(
@@ -805,25 +820,19 @@ mod tests {
     }
 
     #[test]
-    fn refusals_are_told_at_the_first_then_once_a_second_with_those_between() {
+    fn refusals_are_told_at_the_first_then_a_second_later_with_those_between() {
         let at = Duration::from_millis;
         let mut refusals = Refusals::default();
-        assert_eq!(
-            refusals.refused(at(5_000)),
-            Some(1),
-            "the first is told at once"
-        );
-        assert_eq!(refusals.refused(at(5_400)), None);
-        assert_eq!(refusals.refused(at(5_999)), None);
-        assert_eq!(
-            refusals.refused(at(6_000)),
-            Some(3),
-            "a second after the last told: those between, and this one"
-        );
-        assert_eq!(refusals.refused(at(6_500)), None);
-        // No timer: the one refused at 6.5 s waits for the next refusal, however late.
-        assert_eq!(refusals.refused(at(60_000)), Some(2));
-        // A clock read earlier than the last told, which real time never gives, tells nothing.
-        assert_eq!(refusals.refused(at(1_000)), None);
+        assert_eq!(refusals.due(at(4_000)), None, "nothing to tell");
+        assert!(refusals.refused() <= at(5_000), "the first is due at once");
+        assert_eq!(refusals.due(at(5_000)), Some(1));
+        assert_eq!(refusals.refused(), at(6_000));
+        assert_eq!(refusals.refused(), at(6_000));
+        assert_eq!(refusals.due(at(5_999)), None);
+        assert_eq!(refusals.due(at(6_000)), Some(2));
+        assert_eq!(refusals.due(at(7_000)), None, "told once");
+        // One long after is told at once.
+        assert!(refusals.refused() < at(60_000));
+        assert_eq!(refusals.due(at(60_000)), Some(1));
     }
 }

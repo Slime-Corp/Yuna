@@ -6,14 +6,19 @@
 //! costs nothing here. A game that freezes for some seconds under a fast mouse so keeps its
 //! connection, and finds the pointer where it is.
 
+use std::os::fd::{AsFd, BorrowedFd};
+
 use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use yuna_ipc::Departure;
 use yuna_types::{ClientId, SeatId};
 use yuna_wayland::{ClientWriter, Display};
 
+use crate::locks::lock;
 use crate::rest::{Source, Wake, insert_source};
 use crate::seats::SeatClient;
-use crate::state::State;
+use crate::state::{Departed, State};
 
 /// The clients of the seat that do not read, and what watches them.
 #[derive(Debug, Default)]
@@ -36,6 +41,11 @@ impl StuckClients {
     /// Whether client `number` does not read what it is sent.
     pub(crate) fn has(&self, number: u64) -> bool {
         self.clients.iter().any(|client| client.number == number)
+    }
+
+    /// How many clients do not read what they are sent.
+    pub(crate) fn len(&self) -> usize {
+        self.clients.len()
     }
 
     /// Client `number` left.
@@ -74,7 +84,7 @@ impl State {
         self.write_to(seat, client);
         if self.serving.stuck.has(client.0) {
             tracing::debug!(client = client.0, "a client that reads nothing is ended");
-            self.end_client(client);
+            self.end_client(client, Departure::NotReading);
             return false;
         }
         let Some(data) = self.seat_mut(seat) else {
@@ -95,13 +105,32 @@ impl State {
         }
     }
 
-    /// Closes the connection of `client`, if it is still served.
-    pub(crate) fn end_client(&mut self, client: ClientId) {
+    /// Closes the connection of `client`, if it is still served, for `why`.
+    pub(crate) fn end_client(&mut self, client: ClientId, why: Departure) {
         let mut clients = self.serving.seat.iter().flat_map(|seat| &seat.clients);
         if let Some(served) = clients.find(|served| served.number == client.0) {
             let id = yuna_wayland::ClientId::from_raw(served.id.clone());
             Display::from_wayland(self.display_handle.clone()).end_client(&id);
+            // Recorded as it ended, as one that closed.
+            let mut departed = lock(&self.departed_clients);
+            if let Some(ended) = departed.iter_mut().find(|it| it.number == client.0) {
+                ended.why = why;
+            }
         }
+    }
+
+    /// Why `departed` ended. The display says no more of one whose events it could keep no longer than
+    /// of one that left: the first did not read, and its program still holds its socket.
+    pub(crate) fn why_it_left(&self, departed: &Departed) -> Departure {
+        let has_not_read = self.serving.stuck.has(departed.number);
+        let socket = self.rest.client_socket(departed.number);
+        if departed.why == Departure::Closed
+            && has_not_read
+            && socket.is_some_and(|socket| !has_hung_up(socket.as_fd()))
+        {
+            return Departure::NotReading;
+        }
+        departed.why.clone()
     }
 
     fn flush_client(&mut self, seat: SeatId, client: &SeatClient) {
@@ -191,4 +220,11 @@ impl State {
         self.x11_drag_catches_up(seat, number);
         PostAction::Remove
     }
+}
+
+/// Whether the program at the other end of `socket` closed it, or ended.
+fn has_hung_up(socket: BorrowedFd<'_>) -> bool {
+    let mut polled = [PollFd::from_borrowed_fd(socket, PollFlags::empty())];
+    let answered = poll(&mut polled, Some(&Timespec::default()));
+    answered.is_ok_and(|_| polled[0].revents().contains(PollFlags::HUP))
 }

@@ -799,8 +799,8 @@ Yuna's socket or bus.
 - **Bounds.** A seat serves `MAX_CLIENTS_PER_SEAT` clients at once, its Xwayland neither counted
   nor refused ([ADR-0147](adr/0147-a-seat-connects-256-clients-at-most.md)). Past it, a
   connection on the seat's socket is accepted and closed at once while the socket listens on; Yuna
-  logs a warning and tells MCP's agents `client_refused`, both at most once a second of real time
-  per seat, with the refusals since the last told. An in-process connection
+  logs a warning and tells MCP's agents `client_refused`, both at most once a second of its clock,
+  with the refusals since the last told: a deadline of the clock tells those that wait. An in-process connection
   (`Compositor::connect_client_to`) gets an error. A place is free once the display has ended
   the client that left. Yuna keeps up to `CLIENT_BUFFER_BYTES`, 1 MiB, of events for a client that
   does not read them, its pointer's and its drag's merged into where they are; the display ends one whose next event passes it

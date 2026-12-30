@@ -207,10 +207,7 @@ read again.
   program may still open 256 connections on each seat it reaches: a bound per process follows
   Stage 2's client identity
   ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)
-  item 15). The refusals past the bound are told an agent at most once a second, without a timer:
-  those after the last told wait for a later refusal, and are not told if none comes, which a test
-  holds (`mcp.rs`). Paid at
-  Stage 2a, M2.12f (the seat's rest), with the departures MCP names.
+  item 15).
 - One commit of a window whose subsurfaces are synchronised in a deep chain costs Smithay a linear
   search of its transaction at each level (`transaction.rs:119`, `tree.rs:267` and `:277`, at
   `7ff0ede4`), about
@@ -514,7 +511,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   and its socket's buffer are full (`CLIENT_BUFFER_BYTES`): within a few keyboard `type`s of
   4,096 characters; a pointer's motion never ends it, in a drag neither, its own or
   another's, unless a program under its drag asks for the data some 45,000 times. Its windows close,
-  and MCP tells it `closed`, as a client that left. Paid at Stage 2a, M2.12f (the seat's rest): its departure is named
+  and MCP tells it `not_reading`. Kept
   ([ADR-0223](adr/0223-the-seats-rules-a-pure-crate-and-one-input-chain.md)).
 - A program forgotten past the 128 remembered once its own process ended, while a process it
   left runs, keeps its tree's place among the 64 that run at once, and no call can name it: its

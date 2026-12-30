@@ -22,6 +22,7 @@ use std::collections::VecDeque;
 
 use rustc_hash::FxHashMap;
 use yuna_input::{GivenKeymap, KeymapRefusal};
+use yuna_ipc::Departure;
 use yuna_seat::{Device, Origin};
 use yuna_types::{ClientId, OutputId, SeatId};
 use yuna_wayland::virtual_input::{
@@ -92,7 +93,7 @@ impl State {
                 client = client.0,
                 "a client is ended: too much waits for its keymap to be read"
             );
-            self.end_client(client);
+            self.end_client(client, Departure::TooMuchWaiting);
         }
     }
 

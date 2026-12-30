@@ -335,16 +335,13 @@ impl Server {
         for event in events {
             let program = match &event {
                 Event::ClientLeft {
-                    seat,
-                    client,
-                    error,
-                    ..
+                    seat, client, why, ..
                 } => {
                     // Dropped for every client, without a log too.
                     let program = self.client_programs.remove(client);
                     if self.event_log.has_seat(*seat)
                         && let (Some(program), Some(error), Some((programs, _))) =
-                            (program, error, &mut self.programs)
+                            (program, why.error(), &mut self.programs)
                     {
                         programs.note_protocol_error(program, error.clone());
                     }

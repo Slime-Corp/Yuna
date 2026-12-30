@@ -244,7 +244,7 @@ pub fn definitions() -> Value {
                 real time whatever the clock, until thaw, freeze, stop or the end of its tree. A \
                 frozen program reads no event: once its \
                 Wayland socket's buffer fills, Yuna closes its connection, and events tells \
-                client_left with reason closed. Logs go when the seat closes. \
+                client_left with reason not_reading. Logs go when the seat closes. \
                 With accessibility, it joins its seat's accessibility bus, which the first such \
                 program starts, and the accessibility tool reads its tree: GTK, Qt, AccessKit \
                 (egui) and the ATK bridge's toolkits turn their accessibility on, and Yuna \
@@ -380,14 +380,15 @@ pub fn definitions() -> Value {
                 moved, null for none); program_exited (program, exit_code or signal, the other \
                 null, both null when its end is unknown); client_left (pid, program, reason, error: a Wayland connection of the \
                 seat ended; reason protocol_error, with error's interface, object, code and \
-                message, or closed, error null: it left, sent what is not Wayland, or could not \
-                take its events; pid as windows gives it; program null for a client of no \
+                message; else error null, and reason closed: it left, or sent what is not \
+                Wayland; not_reading: Yuna ended it, more events waiting for it than it keeps, as \
+                for a program frozen while it is typed to; or too_much_waiting: Yuna ended it, its \
+                virtual devices doing too much while its keymap was read; pid as windows gives it; program null for a client of no \
                 program, or one whose process had exited before Yuna accepted it); \
                 client_refused (bound, refused: the seat's socket closed connections at once, \
                 the seat serving bound clients already, its Xwayland apart; refused counts them \
-                since the seat's last client_refused; told at the first refusal, then at the \
-                first a second or more after the last told: the refusals after the last told \
-                wait for such a refusal, and are not told if none comes); \
+                since the seat's last client_refused; told at the first refusal, and those that \
+                follow together, a second after the last told, on the seat's clock); \
                 output_added and output_changed (output, description: the output as outputs \
                 gives it when the event was recorded, null if it was gone); output_removed \
                 (output); workspace_added and workspace_changed (workspace_id, name, output, \

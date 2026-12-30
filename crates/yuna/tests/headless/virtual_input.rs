@@ -353,8 +353,11 @@ fn a_client_that_makes_devices_without_end_behind_a_keymap_is_ended() {
     compositor.dispatch(None).expect("Yuna reads them");
     settle(&mut compositor);
     let events = compositor.take_events();
-    let mut left = events.iter();
-    assert!(left.any(|event| matches!(event, Event::ClientLeft { .. })));
+    let why = events.iter().find_map(|event| match event {
+        Event::ClientLeft { why, .. } => Some(why),
+        _ => None,
+    });
+    assert_eq!(why, Some(&yuna_ipc::Departure::TooMuchWaiting));
 }
 
 /// A client's devices past [`MAX_VIRTUAL_DEVICES_PER_CLIENT`] do nothing; those before act.

@@ -2302,9 +2302,9 @@ fn a_protocol_error_is_told_with_its_interface_code_and_message() {
 /// A client that stops reading, as a frozen program does, while its seat types to it, fills its
 /// connection's buffers, 1 MiB of them Yuna's (ADR-0136), a few calls of `type` of
 /// [`yuna::MAX_TYPED`] characters: the display closes it, and `events` tells `client_left` with
-/// reason `closed` and no error.
+/// reason `not_reading` and no error. One that quits while it reads nothing is told `closed`.
 #[test]
-fn a_client_that_reads_nothing_while_it_is_typed_to_is_told_closed() {
+fn a_client_that_reads_nothing_while_it_is_typed_to_is_told_so() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
     let name = format!("agent-{seat}");
@@ -2348,14 +2348,53 @@ fn a_client_that_reads_nothing_while_it_is_typed_to_is_told_closed() {
         "the client was closed after {calls} calls of {} keys",
         yuna::MAX_TYPED
     );
-    assert_eq!(left["reason"], json!("closed"), "{left}");
+    assert_eq!(left["reason"], json!("not_reading"), "{left}");
     assert_eq!(left["error"], Value::Null);
+}
+
+/// A program frozen under the keys that quits, or is killed, left by itself, though what it was sent
+/// waited for it.
+#[test]
+fn a_client_that_quits_while_it_reads_nothing_is_told_closed() {
+    let mut mcp = Mcp::new(ClockMode::Manual);
+    let seat = mcp.seat();
+    let name = format!("agent-{seat}");
+    let mut client =
+        crate::input_client::InputClient::connect(mcp.server.compositor(), SeatId(seat), &name);
+    let window = client.client.create_window();
+    client.client.commit(window);
+    client.roundtrip(mcp.server.compositor());
+    client.client.ack(window);
+    client.client.attach(window, 400, 300, RED);
+    client.client.commit(window);
+    client.roundtrip(mcp.server.compositor());
+    crate::run_armed_deadlines(mcp.server.compositor());
+    let start = cursor(&mut mcp, seat);
+    // More than its socket takes, less than Yuna keeps.
+    let text = "a".repeat(yuna::MAX_TYPED);
+    for _ in 0..2 {
+        let typed = mcp.call(
+            "keyboard",
+            json!({"action": "type", "seat": seat, "text": text}),
+        );
+        assert_eq!(typed["isError"], json!(false), "{typed}");
+    }
+    assert!(
+        mcp.server.compositor().clients_not_reading() > 0,
+        "what it was sent waits for it"
+    );
+    drop(client);
+    let told = events(
+        &mut mcp,
+        json!({"seat": seat, "after": start, "kinds": ["client_left"]}),
+    );
+    assert_eq!(told["events"][0]["reason"], json!("closed"), "{told}");
 }
 
 /// A seat that holds its bound of clients refuses the connections its socket takes, and tells
 /// its agent `client_refused`, with the bound and how many it refused since its last such event,
-/// at most once a second: a burst of refusals within a second is told once, by its first; the
-/// first refusal of a burst a second later tells the rest of the first and itself. The socket is
+/// at most once a second: the first refusal of a burst is told at once, the others together a second
+/// later, with nothing more refused; then nothing is armed. The socket is
 /// the compositor's own (`listen_for_seat`), which needs no reaping of children, unlike the one
 /// `seat create` makes in `yuna mcp`. It runs in a process of its own, as the other stories of
 /// 257 clients do (`client_bound.rs`).
@@ -2401,35 +2440,31 @@ fn refused_connections_are_told_once_a_second_at_most() {
         )
     };
 
-    let first_burst = Instant::now();
-    refuse(&mut mcp);
-    // Yuna told the first refusal before this instant: a second after it, the next is told.
-    let first_told = Instant::now();
-    for _ in 0..4 {
+    let advance = |mcp: &mut Mcp, by_ms: u64| {
+        let moved = mcp.call("clock", json!({"action": "advance", "by_ms": by_ms}));
+        assert_eq!(moved["isError"], json!(false), "{moved}");
+    };
+
+    for _ in 0..5 {
         refuse(&mut mcp);
     }
-    assert!(
-        first_burst.elapsed() < Duration::from_secs(1),
-        "the first burst took {:?}: a second passed within it",
-        first_burst.elapsed()
-    );
     let told = refused_told(&mut mcp);
     assert_eq!(kinds(&told), ["client_refused"], "{told}");
     let event = &told["events"][0];
     assert_eq!(event["bound"], json!(MAX_CLIENTS_PER_SEAT), "{event}");
     assert_eq!(event["refused"], json!(1), "{event}");
 
-    std::thread::sleep(Duration::from_secs(1).saturating_sub(first_told.elapsed()));
-    // No timer tells the rest of the first burst: it waits for a later refusal. The debt gives
-    // it to M2.12f.
+    // The manual clock never passes real time.
+    std::thread::sleep(Duration::from_millis(1_100));
+    advance(&mut mcp, 900);
     let told = refused_told(&mut mcp);
     assert_eq!(kinds(&told), ["client_refused"], "{told}");
-    for _ in 0..3 {
-        refuse(&mut mcp);
-    }
+    advance(&mut mcp, 100);
     let told = refused_told(&mut mcp);
     assert_eq!(kinds(&told), ["client_refused", "client_refused"], "{told}");
-    assert_eq!(told["events"][1]["refused"], json!(4 + 1), "{told}");
+    assert_eq!(told["events"][1]["refused"], json!(4), "{told}");
+    let now = mcp.call("clock", json!({"action": "now"}))["json"].clone();
+    assert_eq!(now["next_deadline_ns"], Value::Null, "nothing waits: {now}");
 }
 
 /// A window is read for events only when something events tell of it may have changed: a client

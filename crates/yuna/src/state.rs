@@ -40,6 +40,7 @@ use wayland_server::protocol::wl_output::WlOutput;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_clock::ClockMode;
+use yuna_ipc::{Departure, ProtocolError};
 use yuna_layout::{Layout, OutputInsets};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_output::Backend;
@@ -90,7 +91,7 @@ pub(crate) struct Departed {
     /// Its number in the rest auditor.
     pub number: u64,
     pub process: ClientProcess,
-    pub reason: DisconnectReason,
+    pub why: Departure,
 }
 
 /// Everything the compositor holds, beside its event loop and display.
@@ -494,11 +495,20 @@ impl ClientData for ClientState {
                 "a client left whose images were shown while it still drew in them"
             );
         }
+        let why = match reason {
+            DisconnectReason::ProtocolError(error) => Departure::ProtocolError(ProtocolError::new(
+                error.object_interface,
+                error.object_id,
+                error.code,
+                error.message,
+            )),
+            DisconnectReason::ConnectionClosed => Departure::Closed,
+        };
         let departed = Departed {
             client,
             number: self.rest_number,
             process: self.process.clone(),
-            reason,
+            why,
         };
         self.departed
             .lock()
