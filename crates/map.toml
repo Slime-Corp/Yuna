@@ -211,6 +211,7 @@ files = [
     "crates/yuna/src/scene/copies.rs",
     "crates/yuna/src/scene/read.rs",
     "crates/yuna/src/screencopy.rs",
+    "crates/yuna/src/seat_check.rs", # the comparison with Smithay's seat, until M2.12e: docs/rules/seat.md
     "crates/yuna/src/seats.rs",
     "crates/yuna/src/shell.rs",
     "crates/yuna/src/state.rs",
@@ -252,6 +253,7 @@ files = [
     "crates/yuna/src/scene/mod.rs",
     "crates/yuna/src/scene/read.rs",
     "crates/yuna/src/screencopy.rs",
+    "crates/yuna/src/seat_check.rs", # the comparison with Smithay's seat, until M2.12e: docs/rules/seat.md
     "crates/yuna/src/seats.rs",
     "crates/yuna/src/security_context.rs",
     "crates/yuna/src/selection/drag.rs",
