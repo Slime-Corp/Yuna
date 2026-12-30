@@ -1,9 +1,8 @@
 //! The data of a drag: its source ([`DragSource`]), the offer its target is given
 //! ([`DragOffer`]), and what the target's client answers. `wl_data_device` carries it as it does
 //! the clipboard, so it lives here; who the drag is over, and when it drops, are decided by the
-//! pointer's grab (`input.rs`) and by the drags between X11 and Wayland (`xwayland/drags.rs`),
-//! which call [`State::drag_enters`], [`State::drag_moves`], [`State::drag_leaves`] and
-//! [`State::drag_drops`].
+//! seat's rules and by the drags between X11 and Wayland, which `xwayland/drags.rs` carries out by
+//! [`State::drag_enters`], then by the offer that it gives.
 //!
 //! A target's client gets one `wl_data_offer` per `wl_data_device` it has: they are one offer,
 //! and share what it answered.

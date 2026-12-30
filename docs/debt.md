@@ -517,8 +517,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - A frozen program that is sent events is cut off once the 1 MiB Yuna keeps for its connection
   and its socket's buffer are full (`CLIENT_BUFFER_BYTES`): within a few keyboard `type`s of
   4,096 characters; a pointer's motion never ends it, in a drag neither, its own or
-  another's. Its windows close, and MCP tells it `closed`, as a client that
-  left. Paid at Stage 2a, M2.12f (the seat's rest): its departure is named
+  another's, unless a program under its drag asks for the data some 45,000 times. Its windows close,
+  and MCP tells it `closed`, as a client that left. Paid at Stage 2a, M2.12f (the seat's rest): its departure is named
   ([ADR-0223](adr/0223-the-seats-rules-a-pure-crate-and-one-input-chain.md)).
 - A program forgotten past the 128 remembered once its own process ended, while a process it
   left runs, keeps its tree's place among the 64 that run at once, and no call can name it: its
@@ -1002,8 +1002,6 @@ Yuna's code were not traced, but where one is named.
 - No test holds four paths of the selections: a device of a seat that is gone told `finished`, a
   sandbox committed on a seat just removed, X11's `COMPOUND_TEXT` read as Latin-1, and a Wayland copy
   that crosses an X11 one, a race no test can order yet. To test when one of them is next changed.
-- A Wayland drag released over an X11 window relies on the order in which Smithay's drag grab
-  ends its source and then calls its handler; a story holds it.
 - Between X11 and Wayland, the targets `MULTIPLE`, `SAVE_TARGETS` and `DELETE` are refused: an
   X11 clipboard manager cannot keep a Wayland selection after its source goes, and nothing asks
   several targets at once of Yuna yet. Kept: nothing asks them.
