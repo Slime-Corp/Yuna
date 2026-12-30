@@ -274,6 +274,25 @@ fn each_surface_crossed_is_left_then_entered() {
     );
 }
 
+/// A program destroys the surface of a part of its window under a still pointer, and commits
+/// nothing: the window behind it is entered at once, and nothing names the surface gone.
+#[test]
+fn a_part_destroyed_under_a_still_pointer_leaves_it_to_the_window() {
+    let mut scene = Scene::new();
+    let (mut program, window) = scene.program();
+    program.client.add_subsurface_at(0, (50, 0));
+    program.client.commit(0);
+    scene.lines(&mut program);
+    settle(&mut scene.compositor);
+    scene.move_to(scene.place(window, (45.0, 0.0)));
+    assert_eq!(scene.lines(&mut program), ["enter part 0 at 5,10", "frame"]);
+    program.client.state.subsurfaces[0].surface.destroy();
+    assert_eq!(
+        scene.lines(&mut program),
+        ["enter window 0 at 55,10", "frame"]
+    );
+}
+
 /// While a button is held, the pointer stays on the window pressed, told places outside it, and
 /// the window under it is told nothing; a second button changes nothing. The last release ends it:
 /// the window under the pointer is entered at once, and a click without a motion reaches it.
