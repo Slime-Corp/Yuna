@@ -42,7 +42,7 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
   answer. Refused: removing the output and adding another, which moves every window. Checked by
   `a_mode_the_screen_refuses_changes_nothing` and `outputs_are_configured_whole_or_not_at_all`.
 - **The seat's outputs on the right move with an output's edge**, so that none overlaps it; another seat's never move.
-- **No two frames show at one refresh, and refresh numbers never count back**, through a change of mode or a frame shown late
+- **No two images show at one refresh, and refresh numbers never count back**, through a change of mode or a frame shown late
   either: a client compares them. Checked by `two_frames_never_show_at_one_refresh` and
   `whatever_the_screens_do_each_frame_is_told_once_and_yuna_rests`.
 - **Headless, Yuna draws on the processor unless `--gpu` asks for the card**, and never opens a display device. Refused: the card by
