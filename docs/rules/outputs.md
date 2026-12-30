@@ -27,18 +27,24 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
 - **A frame refused is a frame that failed**, with [its rule](frames-that-fail.md): nobody is told that it showed, and the output
   is drawn whole again within a second, ten times in a row at most. Checked by
   `a_frame_refused_is_drawn_again_a_second_later` and
-  `an_output_whose_plane_is_taken_is_tried_ten_times_then_rests`.
-- **A client is told the refresh its frame did show at**, not the one hoped for; the record of frames follows. Checked by
-  `a_frame_shown_late_is_told_when_it_showed`.
-- **A screen that goes takes its output with it**, the seat's last one too: its windows wait for the next output. A caller, though,
-  cannot remove its seat's last output. Refused: an output kept without a screen, whose clients would draw for nobody.
+  `an_output_whose_plane_is_taken_is_tried_ten_times_then_rests`. So is an image shown again, unchanged, to keep a motion's pace
+  under VRR: `an_image_shown_again_is_a_frame_like_any`.
+- **A client that asks when its frame showed is told the refresh it did show at**, not the one hoped for; the record of frames
+  follows. Nobody asking, the record keeps the refresh promised: to hear of each frame would wake Yuna once more for each. Checked
+  by `a_frame_shown_late_is_told_when_it_showed`.
+- **A capture tells the refresh promised**, and is given as soon as its frame is drawn. Refused: holding each until the screen
+  tells, a refresh or more later for a time that only a late frame changes.
+- **A screen that goes takes its output with it**, the seat's last one too: its windows are told at once that they are hidden, and
+  wait for the next output. A caller, though, cannot remove its seat's last output. Refused: an output kept without a screen, whose clients would draw for nobody.
   Checked by `the_last_output_unplugged_leaves_its_windows_for_the_next`.
 - **A change of mode is applied whole, or not at all.** The screen, the renderer and the layout are asked first; nothing fails
   after them, and a mode refused spends no id. Windows stay where they are, counted at the size they are asked until they
   answer. Refused: removing the output and adding another, which moves every window. Checked by
   `a_mode_the_screen_refuses_changes_nothing` and `outputs_are_configured_whole_or_not_at_all`.
 - **The seat's outputs on the right move with an output's edge**, so that none overlaps it; another seat's never move.
-- **Refresh numbers never count back**, through a change of mode either: a client compares them.
+- **No two frames show at one refresh, and refresh numbers never count back**, through a change of mode or a frame shown late
+  either: a client compares them. Checked by `two_frames_never_show_at_one_refresh` and
+  `whatever_the_screens_do_each_frame_is_told_once_and_yuna_rests`.
 - **Headless, Yuna draws on the processor unless `--gpu` asks for the card**, and never opens a display device. Refused: the card by
   default, which would take frames from the owner's games, and give agents another picture than CI's.
 

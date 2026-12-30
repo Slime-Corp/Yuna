@@ -4,19 +4,22 @@
 
 use std::time::Duration;
 
+use proptest::prelude::*;
 use yuna::{
-    AGENT_SEAT, Compositor, Config, Error, FrameOutcome, FrameRecord, OutputMode, PageLimits,
+    AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Config, Error, FrameOutcome, FrameRecord,
+    HeldFrames, OutputMode, PageLimits,
 };
 use yuna_clock::ClockMode;
 use yuna_headless::{PlayedScreens, Player};
 use yuna_ipc::{Caller, Command, Done, OutputSettings, Refusal};
-use yuna_types::{OutputId, PixelRect, WindowId};
+use yuna_motion::{Change, Motion};
+use yuna_types::{Direction, OutputId, PixelRect, WindowId};
 
-use crate::client::{Client, Feedback, Kind};
-use crate::motion::full_hd;
+use crate::client::{Client, Feedback, Kind, State};
+use crate::motion::{animations, full_hd, open_full_width_columns, operate_on_idle};
 use crate::{
     BLUE, LEAD, OUTPUT, PERIOD, RED, advance_clock_to, advance_to, assert_rests, boundary,
-    of_an_agents_seat,
+    of_an_agents_seat, owner,
 };
 
 const RED_SHOWN: [u8; 4] = [255, 0, 0, 255];
@@ -67,8 +70,13 @@ impl Story {
     /// Commits the window filled with `colour`, asking for presentation feedback, and lets Yuna read
     /// it.
     fn commit(&mut self, colour: u32) {
-        self.client.attach(self.window, 1888, 1048, colour);
         self.client.request_feedback(self.window);
+        self.commit_silently(colour);
+    }
+
+    /// Commits the window filled with `colour`, not asking when it shows.
+    fn commit_silently(&mut self, colour: u32) {
+        self.client.attach(self.window, 1888, 1048, colour);
         self.client.commit(self.window);
         self.client.roundtrip(&mut self.compositor);
     }
@@ -182,6 +190,136 @@ fn a_frame_refused_is_drawn_again_a_second_later() {
     assert_eq!(story.player.shown(OUTPUT).len(), taken + 1);
     assert_eq!(story.shown_on(OUTPUT), BLUE_SHOWN);
     assert_rests(&mut story.compositor);
+}
+
+/// A frame that a screen refuses was drawn all the same: its record says when, and a capture that waited
+/// for it says who refused it.
+#[test]
+fn a_frame_refused_was_drawn() {
+    let mut story = Story::new(ClockMode::Manual);
+    let before = story.last_frame();
+    story.player.refuse(OUTPUT, 1);
+    story.compositor.hold_frames(HeldFrames::InFlight);
+    story.commit(BLUE);
+    let ticket = story
+        .compositor
+        .capture(
+            AGENT_SEAT,
+            CaptureTarget::Output {
+                output: Some(OUTPUT),
+                region: None,
+            },
+            CaptureSize::Physical,
+            None,
+        )
+        .expect("a capture");
+    let drawn = story.compositor.now();
+    story.compositor.hold_frames(HeldFrames::Free);
+    story.settle();
+    let frames = story.frames_since(before);
+    assert_eq!(
+        (frames.len(), frames[0].outcome, frames[0].drawn),
+        (1, FrameOutcome::Failed, Some(drawn))
+    );
+    let failed = story.compositor.take_captures();
+    let (answered, result) = &failed[0];
+    assert_eq!((failed.len(), *answered), (1, ticket));
+    let told = result.as_ref().expect_err("its frame did not show");
+    assert!(told.contains("its screen refused its frame"), "{told}");
+}
+
+/// An output removed while its failed frame waits to be drawn again leaves nothing waiting.
+#[test]
+fn an_output_that_failed_goes_with_its_next_try() {
+    let mut story = Story::new(ClockMode::Manual);
+    story.player.take_plane(OUTPUT, true);
+    story.commit(BLUE);
+    story.settle();
+    assert!(
+        story.compositor.next_deadline().is_some(),
+        "it is tried again"
+    );
+    story.player.unplug(OUTPUT);
+    story.round();
+    // The window left is hidden: called back once, then nothing.
+    story.settle();
+    assert_rests(&mut story.compositor);
+}
+
+/// What a screen does with the unchanged image it is given while a motion runs under VRR.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Unchanged {
+    Refused,
+    Busy,
+    Late,
+}
+
+/// Under VRR, a refresh of a motion that finds nothing to draw gives the screen its image again. What the
+/// screen does with it is told as for any frame: refused, nobody is told that it showed, and the output
+/// is drawn again; busy or late, it showed when the screen says.
+#[test]
+fn an_image_shown_again_is_a_frame_like_any() {
+    for does in [Unchanged::Refused, Unchanged::Busy, Unchanged::Late] {
+        let (screens, player) = PlayedScreens::new();
+        let config = Config {
+            outputs: vec![full_hd().with_vrr(48.0).expect("a range")],
+            clock: ClockMode::Manual,
+            listen: false,
+            animations: animations(),
+            ..crate::checked()
+        };
+        let mut compositor = Compositor::on(Box::new(screens), config).expect("it starts");
+        let mut client = Client::connect(&mut compositor);
+        let start = compositor.now();
+        let windows = open_full_width_columns(&mut compositor, &mut client, &[RED, BLUE, RED]);
+        let mut reference = Motion::new(animations());
+        reference.update(compositor.layout(), compositor.now(), Change::Instant);
+        let scroll = |compositor: &mut Compositor| {
+            let left = compositor.command(owner(), Command::Focus(Direction::Left));
+            left.expect("left");
+        };
+        operate_on_idle(&mut compositor, &mut client, &mut reference, start, scroll);
+        // To the first refresh that draws what shows already.
+        let due = loop {
+            let due = compositor.next_deadline().expect("the motion runs");
+            let next = reference.frame(OUTPUT, due + LEAD).windows;
+            if compositor.counters().frames_drawn > 0 && compositor.drawn(OUTPUT) == next.as_slice()
+            {
+                break due;
+            }
+            advance_to(&mut compositor, &mut client, due);
+        };
+        let told = client.window(windows[1]).feedback.len();
+        client.request_feedback(windows[1]);
+        client.commit(windows[1]);
+        client.roundtrip(&mut compositor);
+        match does {
+            Unchanged::Refused => player.refuse(OUTPUT, 1),
+            Unchanged::Busy => player.be_busy(OUTPUT, 1),
+            Unchanged::Late => player.be_late(OUTPUT, 1),
+        }
+        let drawn = compositor.counters().frames_drawn;
+        advance_to(&mut compositor, &mut client, due);
+        assert_eq!(compositor.counters().frames_drawn, drawn, "nothing to draw");
+        let calm = due + Duration::from_secs(3);
+        advance_to(&mut compositor, &mut client, calm);
+        client.roundtrip(&mut compositor);
+        let told = &client.window(windows[1]).feedback[told..];
+        if does == Unchanged::Refused {
+            assert_eq!(told, [Feedback::Discarded]);
+            assert!(compositor.counters().frames_drawn > drawn, "drawn again");
+        } else {
+            let [Feedback::Presented { seq, time, .. }] = *told else {
+                panic!("{does:?}: {told:?}");
+            };
+            let shown = player.shown(OUTPUT);
+            assert!(
+                shown.iter().any(|(_, at)| (at.seq, at.at) == (seq, time)),
+                "{does:?}: told {seq} at {time:?}, shown {shown:?}"
+            );
+        }
+        assert_rests(&mut compositor);
+    }
 }
 
 /// While something else has its plane, an output is drawn ten times more, a second apart, then rests;
@@ -343,6 +481,19 @@ fn the_last_output_unplugged_leaves_its_windows_for_the_next() {
     assert_eq!(story.compositor.windows()[0].output, None);
     let nowhere = story.compositor.pointer_move(AGENT_SEAT, None, 1.0, 1.0);
     assert!(nowhere.is_err(), "no output to move on");
+    // Nothing waits for an output that may never come.
+    assert!(!story.compositor.arrangement_pending());
+    assert_eq!(story.compositor.pointer(AGENT_SEAT).window, None);
+    assert_eq!(story.compositor.keyboard_window(AGENT_SEAT), None);
+    let told = story.client.window(story.window).configures.last();
+    assert!(
+        told.expect("a configure")
+            .states
+            .contains(&State::Suspended)
+    );
+    let (window, size) = (CaptureTarget::Window(WINDOW), CaptureSize::Physical);
+    let capture = story.compositor.capture(AGENT_SEAT, window, size, None);
+    assert!(matches!(capture, Err(Error::Refused(_))), "{capture:?}");
     assert_rests(&mut story.compositor);
 
     let next = story.compositor.add_output(AGENT_SEAT, full_hd());
@@ -456,6 +607,68 @@ fn an_output_unplugged_while_the_other_changes_mode() {
     assert_rests(&mut story.compositor);
 }
 
+/// A frame shown late takes the refresh that the next one aimed at: each is told one of its own, whether
+/// or not the rate changes between them, or Yuna asked when the first showed.
+#[test]
+fn two_frames_never_show_at_one_refresh() {
+    for (asked, retimed) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut story = Story::new(ClockMode::Manual);
+        let start = story.start;
+        let k = story.at_a_refresh();
+        story.player.be_late(OUTPUT, 1);
+        if asked {
+            story.commit(BLUE);
+        } else {
+            story.commit_silently(BLUE);
+        }
+        let soon = boundary(start, k) + Duration::from_micros(1);
+        advance_to(&mut story.compositor, &mut story.client, soon);
+        story.commit(RED);
+        if retimed {
+            let soon = boundary(start, k + 1) - Duration::from_micros(1);
+            advance_to(&mut story.compositor, &mut story.client, soon);
+            let slower = OutputMode::new(1920, 1080, 144.0, 1.0).expect("a mode");
+            let configured = story.compositor.configure_output(OUTPUT, slower);
+            configured.expect("the monitor has it");
+        }
+        story.settle();
+        let shown = story.player.shown(OUTPUT);
+        let [.., (_, first), (_, second)] = shown[..] else {
+            panic!("two frames: {shown:?}");
+        };
+        let story_is = format!("asked {asked}, retimed {retimed}: {shown:?}");
+        assert!(second.seq > first.seq && second.at > first.at, "{story_is}");
+        let told = story.feedback().last();
+        let Some(&Feedback::Presented { time, seq, .. }) = told else {
+            panic!("{story_is}, told {told:?}");
+        };
+        assert_eq!((seq, time), (second.seq, second.at), "{story_is}");
+        assert_rests(&mut story.compositor);
+    }
+}
+
+/// A busy screen is given its frame again once a refresh, not once a vertical blank, under VRR too.
+#[test]
+fn a_busy_vrr_screen_is_asked_once_a_refresh() {
+    let mut story = Story::new(ClockMode::Manual);
+    let vrr = full_hd().with_vrr(48.0).expect("a range");
+    let configured = story.compositor.configure_output(OUTPUT, vrr);
+    configured.expect("the monitor has it");
+    story.settle();
+    let taken = story.player.shown(OUTPUT).len();
+    story.player.be_busy(OUTPUT, 100);
+    let began = story.compositor.now();
+    story.commit(BLUE);
+    while story.player.shown(OUTPUT).len() == taken {
+        let at = story.compositor.next_deadline().expect("it is asked again");
+        advance_clock_to(&mut story.compositor, at);
+    }
+    let lasted = story.compositor.now() - began;
+    assert!(lasted >= PERIOD * 99, "{lasted:?}");
+    story.settle();
+    assert_rests(&mut story.compositor);
+}
+
 /// The GPU lost while a frame it drew waits for a busy screen: that frame fails with the others, and the
 /// output is drawn again.
 #[test]
@@ -486,4 +699,138 @@ fn a_frame_that_waits_for_its_screen_goes_with_the_gpu() {
     );
     assert_eq!(story.shown_on(OUTPUT), BLUE_SHOWN);
     assert_rests(&mut story.compositor);
+}
+
+/// What happens to an output in a random story.
+#[derive(Debug, Clone)]
+enum Step {
+    Commit {
+        blue: bool,
+    },
+    Busy(u32),
+    Late(u32),
+    Refuse,
+    PlaneTaken(bool),
+    Mode {
+        rate: f64,
+        small: bool,
+        vrr: bool,
+    },
+    /// Unplugged, and another plugged in.
+    Replug,
+    LoseGpu,
+    Wait(Duration),
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    let rates = prop::sample::select(vec![59.94, 60.0, 144.0, 240.0]);
+    prop_oneof![
+        5 => any::<bool>().prop_map(|blue| Step::Commit { blue }),
+        1 => (1..5u32).prop_map(Step::Busy),
+        1 => (1..3u32).prop_map(Step::Late),
+        1 => Just(Step::Refuse),
+        1 => any::<bool>().prop_map(Step::PlaneTaken),
+        2 => (rates, any::<bool>(), any::<bool>())
+            .prop_map(|(rate, small, vrr)| Step::Mode { rate, small, vrr }),
+        1 => Just(Step::Replug),
+        1 => Just(Step::LoseGpu),
+        6 => (0..12_000u64).prop_map(|micros| Step::Wait(Duration::from_micros(micros))),
+    ]
+}
+
+/// Whatever its screens do, and whenever, Yuna tells each commit's fate once, never two of an output at
+/// one refresh nor a later one before; once they are sound again, the last picture shows and all rests.
+fn whatever_the_screens_do(steps: &[Step]) {
+    let mut story = Story::new(ClockMode::Manual);
+    let mut output = OUTPUT;
+    // The first is the story's own.
+    let (mut commits, mut told_before) = (1, 0);
+    let mut blue_last = false;
+    for step in steps {
+        match *step {
+            Step::Commit { blue } => {
+                story.commit(if blue { BLUE } else { RED });
+                commits += 1;
+                blue_last = blue;
+            }
+            Step::Busy(times) => story.player.be_busy(output, times),
+            Step::Late(frames) => story.player.be_late(output, frames),
+            Step::Refuse => story.player.refuse(output, 1),
+            Step::PlaneTaken(taken) => story.player.take_plane(output, taken),
+            Step::Mode { rate, small, vrr } => {
+                let (width, height) = if small { (1280, 720) } else { (1920, 1080) };
+                let mode = OutputMode::new(width, height, rate, 1.0).expect("a mode");
+                let ranged = mode.with_vrr(rate / 5.0).expect("a range");
+                // A lost GPU refuses it.
+                let _ = story
+                    .compositor
+                    .configure_output(output, if vrr { ranged } else { mode });
+            }
+            Step::Replug => {
+                story.player.unplug(output);
+                story.round();
+                assert!(story.compositor.outputs().is_empty());
+                // A lost GPU is back within a second.
+                let back = story.compositor.now() + Duration::from_secs(2);
+                advance_to(&mut story.compositor, &mut story.client, back);
+                told_before = story.client.window(story.window).feedback.len();
+                output = story
+                    .compositor
+                    .add_output(AGENT_SEAT, full_hd())
+                    .expect("another output");
+            }
+            Step::LoseGpu => story.compositor.lose_gpu(),
+            Step::Wait(time) => {
+                let until = story.compositor.now() + time;
+                advance_to(&mut story.compositor, &mut story.client, until);
+            }
+        }
+    }
+    story.player.be_busy(output, 0);
+    story.player.be_late(output, 0);
+    story.player.refuse(output, 0);
+    story.player.take_plane(output, false);
+    // An output that failed ten times waits for its next change.
+    story.commit(if blue_last { BLUE } else { RED });
+    commits += 1;
+    let calm = story.compositor.now() + Duration::from_secs(15);
+    advance_to(&mut story.compositor, &mut story.client, calm);
+    story.settle();
+
+    let told = &story.client.window(story.window).feedback;
+    assert_eq!(told.len(), commits, "each commit is told once: {told:?}");
+    let shown = told[told_before..].iter().filter_map(|told| match told {
+        Feedback::Presented { seq, time, .. } => Some((*seq, *time)),
+        Feedback::Discarded => None,
+    });
+    let shown: Vec<(u64, Duration)> = shown.collect();
+    for pair in shown.windows(2) {
+        assert!(pair[1].0 > pair[0].0 && pair[1].1 > pair[0].1, "{shown:?}");
+    }
+    let colour = if blue_last { BLUE_SHOWN } else { RED_SHOWN };
+    let pixels = story
+        .compositor
+        .read_pixels(output, PixelRect::pixel(600, 300));
+    assert_eq!(pixels.expect("it holds a frame")[..4], colour);
+    assert_rests(&mut story.compositor);
+}
+
+/// Few, since each may lose the GPU several times: `PROPTEST_CASES=<n>` runs more.
+fn cases() -> ProptestConfig {
+    let asked = std::env::var("PROPTEST_CASES").ok();
+    ProptestConfig {
+        cases: asked.and_then(|cases| cases.parse().ok()).unwrap_or(16),
+        ..ProptestConfig::default()
+    }
+}
+
+proptest! {
+    #![proptest_config(cases())]
+
+    #[test]
+    fn whatever_the_screens_do_each_frame_is_told_once_and_yuna_rests(
+        steps in prop::collection::vec(step(), 1..40),
+    ) {
+        whatever_the_screens_do(&steps);
+    }
 }

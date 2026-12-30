@@ -115,8 +115,18 @@ impl State {
 
     /// Output `index`'s frame is shown, or nothing had changed: nothing is to try again for it.
     pub(crate) fn need_not_draw_again(&mut self, index: usize) {
+        let output = &mut self.outputs[index];
+        if let Some(failed) = output.failed_drawings.drew() {
+            tracing::info!(output = output.id.0, failed, "frames are drawn again");
+        }
+        self.try_no_more(index);
+    }
+
+    /// Forgets that output `index`'s last frame failed. A GPU lost waits for the same deadline.
+    pub(crate) fn try_no_more(&mut self, index: usize) {
         let tries = std::mem::take(&mut self.outputs[index].tries);
-        if tries.waits && !self.outputs.iter().any(|output| output.tries.waits) {
+        let others_wait = || self.outputs.iter().any(|output| output.tries.waits);
+        if tries.waits && !others_wait() && !self.renderer.is_lost() {
             self.clock.disarm(Deadline::Again);
         }
     }

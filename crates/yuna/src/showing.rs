@@ -22,7 +22,7 @@ use yuna_output::{News, NotShown, RefreshAt, Show, Timing, later};
 use yuna_types::{FrameId, OutputId};
 
 use crate::clock::Deadline;
-use crate::flights::{Ended, Refreshed};
+use crate::flights::{Ended, NOT_DRAWN, Refreshed};
 use crate::frames::{TakenFeedback, tell_presented};
 use crate::output::OutputState;
 use crate::state::State;
@@ -35,16 +35,28 @@ const BUSY_AT_MOST: Duration = Duration::from_secs(1);
 #[derive(Debug)]
 pub(crate) struct ToShow {
     pub refreshed: Refreshed,
-    /// How many rectangles of the output it drew.
-    pub damaged: usize,
-    pub ended: Ended,
+    /// None for a refresh that found nothing to draw: the image shown before is shown again.
+    pub drawing: Option<Drawing>,
     /// When it could first be shown: once drawn, or when it is given again.
     pub ready: Duration,
     /// When it was first given to its screen.
     pub since: Duration,
 }
 
+/// What drawing a frame took.
+#[derive(Debug)]
+pub(crate) struct Drawing {
+    /// How many rectangles of the output it drew.
+    pub damaged: usize,
+    pub ended: Ended,
+}
+
 impl ToShow {
+    /// When it was drawn; none when it was not.
+    fn drawn_at(&self) -> Option<Duration> {
+        self.drawing.as_ref().map(|drawing| drawing.ended.at)
+    }
+
     /// Its output is gone.
     pub(crate) fn discard(self) {
         if let Some(mut feedback) = self.refreshed.feedback {
@@ -139,43 +151,31 @@ impl State {
 
     /// Output `index`'s frame `to_show` is to be shown at the refresh `promised`.
     fn frame_shown(&mut self, index: usize, to_show: ToShow, promised: RefreshAt) {
-        let ToShow {
-            refreshed,
-            damaged,
-            ended,
-            ..
-        } = to_show;
-        let output = &mut self.outputs[index];
-        let id = output.id;
-        if let Some(failed) = output.failed_drawings.drew() {
-            tracing::info!(output = id.0, failed, "frames are drawn again");
+        let drawn = to_show.drawn_at();
+        let refreshed = to_show.refreshed;
+        if let Some(Drawing { damaged, ended }) = to_show.drawing {
+            let running = &refreshed.running;
+            let micros = |time: Duration| u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+            tracing::debug!(
+                output = self.outputs[index].id.0,
+                elements = refreshed.elements,
+                damaged_rectangles = damaged,
+                took_us = micros(ended.real.saturating_sub(refreshed.began)),
+                on_the_loop_us = micros(refreshed.on_the_loop),
+                gpu_started_at_us = ended.gpu.as_ref().map(|gpu| micros(gpu.start)),
+                gpu_ended_at_us = ended.gpu.as_ref().map(|gpu| micros(gpu.end)),
+                lead_us = micros(running.aimed.at.saturating_sub(running.ran)),
+                at_once = running.at_once,
+                frame = running.frame.0,
+                causes = %refreshed.causes.causes(),
+                boundary = running.aimed.seq,
+                presented = promised.seq,
+                presented_at_us = micros(promised.at),
+                "frame drawn"
+            );
         }
-        let running = &refreshed.running;
-        let micros = |time: Duration| u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
-        tracing::debug!(
-            output = id.0,
-            elements = refreshed.elements,
-            damaged_rectangles = damaged,
-            took_us = micros(ended.real.saturating_sub(refreshed.began)),
-            on_the_loop_us = micros(refreshed.on_the_loop),
-            gpu_started_at_us = ended.gpu.as_ref().map(|gpu| micros(gpu.start)),
-            gpu_ended_at_us = ended.gpu.as_ref().map(|gpu| micros(gpu.end)),
-            lead_us = micros(running.aimed.at.saturating_sub(running.ran)),
-            at_once = running.at_once,
-            frame = running.frame.0,
-            causes = %refreshed.causes.causes(),
-            boundary = running.aimed.seq,
-            presented = promised.seq,
-            presented_at_us = micros(promised.at),
-            "frame drawn"
-        );
         self.need_not_draw_again(index);
-        self.end_refresh(
-            index,
-            refreshed,
-            Some(ended.at),
-            Presented::Promised(promised),
-        );
+        self.end_refresh(index, refreshed, drawn, Presented::Promised(promised));
     }
 
     /// Output `index`'s screen does not show `to_show`, for `why`: its refresh failed. The next frame
@@ -183,17 +183,18 @@ impl State {
     fn frame_refused(&mut self, index: usize, to_show: ToShow, why: &str) {
         self.outputs[index].target.draw_whole();
         self.log_failed_drawing(index, &format_args!("its screen refuses it: {why}"));
-        self.fail_to_show(index, to_show);
+        self.fail_to_show(index, to_show, "its screen refused its frame");
         self.draw_again_later(index);
     }
 
     /// Ends output `index`'s refresh, whose frame `to_show` will not be shown: its causes are the next
     /// one's.
-    fn fail_to_show(&mut self, index: usize, to_show: ToShow) {
+    fn fail_to_show(&mut self, index: usize, to_show: ToShow, why: &str) {
+        let drawn = to_show.drawn_at();
         let refreshed = to_show.refreshed;
         let causes = refreshed.causes.clone();
         self.outputs[index].draw_causes.put_back(causes);
-        self.fail_refresh(index, refreshed);
+        self.fail_refresh(index, refreshed, drawn, why);
     }
 
     /// Output `index`'s frame that waits for its screen went with the GPU that drew it.
@@ -201,26 +202,21 @@ impl State {
         if let Some(to_show) = self.outputs[index].to_show.take() {
             let id = self.outputs[index].id;
             self.clock.disarm(Deadline::ShowAgain(id));
-            self.fail_to_show(index, to_show);
+            self.fail_to_show(index, to_show, NOT_DRAWN);
         }
     }
 
     /// Output `index`'s refresh found nothing to draw while a motion runs under VRR: its screen is
-    /// given the image it shows already, so that it refreshes there. One that does not take it goes on
-    /// by itself.
+    /// given the image it shows already, so that it refreshes there.
     pub(crate) fn show_unchanged(&mut self, index: usize, refreshed: Refreshed) {
         let now = self.clock.now();
-        let output = &mut self.outputs[index];
-        let shown = output.screen.show(Show {
-            frame: refreshed.running.frame,
-            now,
+        let to_show = ToShow {
+            refreshed,
+            drawing: None,
             ready: now,
-            aimed: refreshed.running.aimed,
-            last: output.last_refresh,
-            tell: refreshed.feedback.is_some(),
-        });
-        let presented = shown.map_or(Presented::AsAimed, Presented::Promised);
-        self.end_refresh(index, refreshed, None, presented);
+            since: now,
+        };
+        self.show_frame(index, to_show);
     }
 
     /// Holds `feedback` until output `index` shows `frame`, `presented` saying when it is to.
@@ -315,10 +311,13 @@ impl State {
 }
 
 /// When a screen busy at `now` may take a frame: at the refresh `last`, which the frame it has was
-/// promised, or once that has passed at the next one.
+/// promised, or once that has passed at the next one, a shortest refresh later under VRR.
 fn when_free(timing: &Timing, now: Duration, last: RefreshAt) -> Duration {
     if last.at > now {
         return last.at;
+    }
+    if timing.is_variable() {
+        return now.saturating_add(timing.period());
     }
     let after_now = now.saturating_add(Duration::from_nanos(1));
     timing.reachable(after_now, last, false).at

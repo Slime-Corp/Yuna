@@ -53,7 +53,8 @@ pub trait Screen: fmt::Debug {
     /// the screen refuse the mode after all, it refuses the frames that follow.
     fn set_mode(&mut self, mode: Mode, now: Duration, last: RefreshAt);
 
-    /// Gives it a frame, drawn: the refresh it promises to show it at.
+    /// Gives it a frame, drawn: the refresh it promises to show it at, later than any it showed or promised
+    /// another at, one that came late and that the core did not ask about included.
     fn show(&mut self, frame: Show) -> Result<RefreshAt, NotShown>;
 
     /// When it will have news on the core's clock; none when it has none coming, or calls the core itself
@@ -80,7 +81,8 @@ pub struct Identity {
 /// A frame given to a screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Show {
-    /// The frame. One given again, because the screen was busy or to keep a VRR panel's pace, keeps its id.
+    /// The frame. One given again because the screen was busy keeps its id; the image shown already, given
+    /// again to keep a VRR panel's pace, has the id of the refresh that found nothing to draw.
     pub frame: FrameId,
     /// The time it is given at.
     pub now: Duration,

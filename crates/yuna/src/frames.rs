@@ -100,7 +100,7 @@ use yuna_types::{FrameId, OutputId, Rect, SeatId, WindowId};
 
 use crate::clock::Deadline;
 use crate::command::refusal;
-use crate::flights::Refreshed;
+use crate::flights::{NOT_DRAWN, Refreshed};
 use crate::output::OutputState;
 use crate::popups::for_each_window_surface;
 use crate::rest::{DrawCause, Source, Wake};
@@ -541,11 +541,7 @@ impl State {
         match drawing {
             Ok(Some(given)) => self.frame_given(index, refreshed, given),
             Ok(None) => {
-                self.need_not_draw_again(index);
-                let output = &mut self.outputs[index];
-                if let Some(failed) = output.failed_drawings.drew() {
-                    tracing::info!(output = output.id.0, failed, "frames are drawn again");
-                }
+                let output = &self.outputs[index];
                 // While a motion runs, a VRR panel is shown the same frame again, so that it
                 // refreshes where this refresh is counted and keeps the motion's pace: shown
                 // nothing, it would show the next frame sooner than a shortest refresh after this
@@ -554,6 +550,7 @@ impl State {
                 if output.in_motion && output.screen.timing().is_variable() {
                     self.show_unchanged(index, refreshed);
                 } else {
+                    self.need_not_draw_again(index);
                     self.end_refresh(index, refreshed, None, Presented::AsAimed);
                 }
             }
@@ -567,7 +564,7 @@ impl State {
                 }
                 let waits_for_a_frame = output.flight.is_some() || crowded;
                 self.log_failed_drawing(index, &error);
-                self.fail_refresh(index, refreshed);
+                self.fail_refresh(index, refreshed, None, NOT_DRAWN);
                 if !waits_for_a_frame {
                     self.draw_again_later(index);
                 }
@@ -693,6 +690,14 @@ impl State {
         self.arm_hidden_frames();
         // Windows may have moved to another output, with other colours.
         self.update_preferred_descriptions();
+    }
+
+    /// Arranges at once a seat left without any output, which no refresh would: its windows are told that
+    /// they are hidden, and neither the pointer nor the keyboard stays on one.
+    pub(crate) fn arrange_without_outputs(&mut self) {
+        if self.layout_dirty && self.outputs.is_empty() && self.seat.is_some() {
+            self.arrange();
+        }
     }
 
     /// The refresh where `output`'s motion ended, its last frame sampled at `at`: the windows it

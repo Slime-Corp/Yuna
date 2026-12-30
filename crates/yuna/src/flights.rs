@@ -57,13 +57,16 @@ use crate::render::vulkan::frame_bound;
 use crate::render::watch::FrameWatch;
 use crate::rest::PendingCauses;
 use crate::scene::GivenFrame;
-use crate::showing::{Presented, ToShow};
+use crate::showing::{Drawing, Presented, ToShow};
 use crate::state::State;
 
 /// The most frames the GPU is given and not done with: one an output, and as many of outputs that
 /// went. With as many, refreshes arrange the windows, call their clients back and draw nothing, until
 /// one is done: a GPU that hangs while outputs come and go holds no more images.
 pub(crate) const MOST_FRAMES_OUT: usize = 2 * MAX_OUTPUTS;
+
+/// Why captures fail with a frame whose drawing failed.
+pub(crate) const NOT_DRAWN: &str = "its frame could not be drawn";
 
 /// What a refresh found, kept until it ends.
 #[derive(Debug)]
@@ -381,7 +384,7 @@ impl State {
         };
         output.draw_causes.put_back(refreshed.causes.clone());
         self.log_failed_drawing(index, &overdue_frame(id));
-        self.fail_refresh(index, refreshed);
+        self.fail_refresh(index, refreshed, None, NOT_DRAWN);
         self.arm_refresh_if_wanted(id, self.clock.now());
     }
 
@@ -412,15 +415,26 @@ impl State {
     }
 
     /// Output `index` is about to be given another rate: the refresh its frame in flight aims at,
-    /// which it keeps if it is done by then, is its last of the old one.
+    /// which it keeps if it is done by then, is its last of the old one. If the frame before showed
+    /// there, late, this one aims at the next.
     pub(crate) fn flight_retimed(&mut self, index: usize) {
         let output = &mut self.outputs[index];
-        let in_flight = output.flight.as_ref();
+        let in_flight = output.flight.as_mut();
         let refreshed = in_flight
-            .and_then(|flight| flight.refreshed.as_ref())
-            .or(output.to_show.as_ref().map(|to_show| &to_show.refreshed));
-        if let Some(refreshed) = refreshed {
-            output.last_refresh = later(output.last_refresh, refreshed.running.aimed);
+            .and_then(|flight| flight.refreshed.as_mut())
+            .or(output
+                .to_show
+                .as_mut()
+                .map(|to_show| &mut to_show.refreshed));
+        if let Some(Refreshed { running, .. }) = refreshed {
+            let last = output.last_refresh;
+            if running.aimed.seq <= last.seq {
+                running.aimed = output
+                    .screen
+                    .timing()
+                    .reachable(running.aimed.at, last, false);
+            }
+            output.last_refresh = running.aimed;
         }
     }
 
@@ -484,7 +498,7 @@ impl State {
                 let causes = refreshed.causes.clone();
                 self.outputs[index].draw_causes.put_back(causes);
                 self.log_failed_drawing(index, &crate::scene::not_drawn(id, error));
-                self.fail_refresh(index, refreshed);
+                self.fail_refresh(index, refreshed, None, NOT_DRAWN);
                 self.draw_again_later(index);
             }
         }
@@ -539,9 +553,8 @@ impl State {
         output.drawings.record(ended.at, took);
         let to_show = ToShow {
             refreshed,
-            damaged,
             ready: ended.at,
-            ended,
+            drawing: Some(Drawing { damaged, ended }),
             since: self.clock.now(),
         };
         self.show_frame(index, to_show);
@@ -578,8 +591,15 @@ impl State {
         }
     }
 
-    /// Output `index`'s refresh has no frame to show: its drawing failed.
-    pub(crate) fn fail_refresh(&mut self, index: usize, mut refreshed: Refreshed) {
+    /// Output `index`'s refresh has no frame to show, for `why`, unless the GPU was lost: its drawing
+    /// failed, or its screen refused what was `drawn` then.
+    pub(crate) fn fail_refresh(
+        &mut self,
+        index: usize,
+        mut refreshed: Refreshed,
+        drawn: Option<Duration>,
+        why: &str,
+    ) {
         let output = &mut self.outputs[index];
         let id = output.id;
         output.last_refresh = later(output.last_refresh, refreshed.running.aimed);
@@ -589,10 +609,10 @@ impl State {
         let why = if self.renderer.is_lost() {
             CAPTURE_AGAIN
         } else {
-            "its frame could not be drawn"
+            why
         };
         self.fail_captures(id, why, Failure::ForNow);
-        self.record_frame(index, refreshed, FrameOutcome::Failed, None, None);
+        self.record_frame(index, refreshed, FrameOutcome::Failed, drawn, None);
     }
 
     /// Records output `index`'s frame in its seat's record (`frame_record.rs`), its refresh having

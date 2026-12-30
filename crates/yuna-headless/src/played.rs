@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use yuna_output::{
-    Backend, Identity, Mode, News, NotShown, RefreshAt, Refused, Screen, Show, Timing,
+    Backend, Identity, Mode, News, NotShown, RefreshAt, Refused, Screen, Show, Timing, later,
 };
 use yuna_types::{FrameId, OutputId};
 
@@ -157,6 +157,14 @@ impl Board {
     }
 }
 
+impl PlayedScreen {
+    /// `last`, or the refresh its own last frame shows at if that is later: the core does not know of a
+    /// frame shown late that it did not ask about.
+    fn after_its_own(&self, last: RefreshAt) -> RefreshAt {
+        self.waiting.map_or(last, |own| later(last, own))
+    }
+}
+
 #[derive(Debug)]
 struct PlayedScreen {
     id: OutputId,
@@ -184,7 +192,8 @@ impl Screen for PlayedScreen {
     }
 
     fn set_mode(&mut self, mode: Mode, now: Duration, last: RefreshAt) {
-        self.timing.follow(&self.mode, &mode, now, last);
+        self.timing
+            .follow(&self.mode, &mode, now, self.after_its_own(last));
         self.mode = mode;
     }
 
@@ -208,7 +217,15 @@ impl Screen for PlayedScreen {
         if self.waiting.is_some_and(|waiting| waiting.at > frame.now) {
             return Err(NotShown::Busy);
         }
-        let promised = self.timing.present(frame.ready, frame.aimed, frame.last);
+        let last = self.after_its_own(frame.last);
+        // The refresh aimed at may have shown the frame before, late.
+        let aimed = match self.waiting {
+            Some(before) if frame.aimed.seq <= before.seq => {
+                self.timing.reachable(frame.ready, last, false)
+            }
+            _ => frame.aimed,
+        };
+        let promised = self.timing.present(frame.ready, aimed, last);
         let shown = if part.late > 0 {
             part.late -= 1;
             let missed = promised.at.saturating_add(Duration::from_nanos(1));

@@ -512,9 +512,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
     with their texts among them: the MCP server builds at each round's end, so that they hold
     one round's; a library caller that watches the events and never takes them keeps them
     growing (`Compositor::watch_events`). Kept: the caller's choice.
-  - A seat with no output arranges nothing, since an arrangement runs at an output's refresh: a
-    window's place waits until an output comes, and the last `window_placed` may name an output
-    removed. The comparison before did the same. Kept: `windows` and `output_removed` say it.
+  - Once a seat has no output, the last `window_placed` may name an output removed. The comparison before did the
+    same. Kept: `windows` and `output_removed` say it.
 - An event's title, application id or workspace's name is cut to 512 bytes, at a character's
   boundary, and the reads cut them alike (ADR-0182): a change past the cut is not told. Kept: an
   event holds 1 KiB of text at most (`yuna_ipc::MAX_EVENT_TEXT`), and once read its line, those
@@ -666,10 +665,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   last told shown, or an output that shows another (`events.rs`). Kept: the layout gives no
   lighter read; one comes with the layout's work at M2.13.
 - A subscription's state and pages wait until no arrangement is pending (`ipc/server.rs`): a
-  seat with no output never arranges, so its subscriber gets no state until an output comes, and
-  a client that changes the layout after every refresh holds it back as long. Kept: an agent's
-  seat always has an output, and the wait keeps a page from mixing a window's new workspace with
-  its old place. The scene, which alone draws since M2.9, changes neither reason.
+  client that changes the layout after every refresh holds them back as long. Kept: the wait keeps a page
+  from mixing a window's new workspace with its old place. The scene, which alone draws since M2.9, changes neither reason.
 - An idle connection keeps its place among the socket's 64 for as long as it stays open: a
   program that leaks 64 connections locks every other one out, told `too_many_connections`, until
   it closes them or ends. `yuna msg` has no time limit on a reply: a Yuna that stops answering

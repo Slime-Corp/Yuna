@@ -1100,6 +1100,7 @@ impl Compositor {
         // A frame's end, or a capture's, may have told of a loss.
         self.state.recover_from_a_loss();
         self.state.check_the_gpu_came_back()?;
+        self.state.arrange_without_outputs();
         if std::mem::take(&mut self.state.woke) {
             self.state.counters.wakeups += 1;
         }
@@ -1457,7 +1458,7 @@ impl Compositor {
 
     /// Adds a virtual output of `mode` to `seat`, to the right of every output, and arms its
     /// first frame. Refused for a seat that does not exist, for a side beyond the renderer's
-    /// limit and past [`MAX_OUTPUTS`](crate::MAX_OUTPUTS). Its global is announced at the end of
+    /// limit, for a mode its screen refuses and past [`MAX_OUTPUTS`](crate::MAX_OUTPUTS). Its global is announced at the end of
     /// the next round.
     ///
     /// What `Command::AddOutput` does, for a whole mode, its HDR monitor included, without the
@@ -1478,8 +1479,8 @@ impl Compositor {
 
     /// Gives `output` the mode `mode`, as a monitor set to another one: its size, rate, scale,
     /// VRR range and HDR, applied whole, or refused with nothing changed, for an output that
-    /// does not exist, a side beyond the renderer's limit, and a mode the layout refuses. It
-    /// keeps its top-left corner; its seat's outputs on its right move with its right edge. Its
+    /// does not exist, a side beyond the renderer's limit, and a mode its screen or the layout
+    /// refuses. It keeps its top-left corner; its seat's outputs on its right move with its right edge. Its
     /// clients are told at once, its windows placed again at its next refresh.
     ///
     /// What `Command::ConfigureOutput` does, for a whole mode, without the bounds an agent's seat's

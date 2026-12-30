@@ -842,6 +842,7 @@ impl State {
         self.clock.disarm(Deadline::Refresh(id));
         self.clock.disarm(Deadline::Presentation(id));
         self.clock.disarm(Deadline::ShowAgain(id));
+        self.try_no_more(index);
         self.fail_captures(id, "its output was removed", Failure::OutputGone);
         self.stop_capture_sessions(id);
         if let Some(feed) = &mut self.scene_feed {
