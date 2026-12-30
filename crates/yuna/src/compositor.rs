@@ -64,7 +64,8 @@ pub const CLIENT_BUFFER_BYTES: usize = 1 << 20;
 pub const SOCKET_PAUSE: Duration = Duration::from_millis(100);
 
 /// The most connections that one of its Wayland sockets takes in a round of the loop: the others wait
-/// for the next, so that a program that connects without end delays no other.
+/// for the next, so that a program that connects without end delays no other. A sandbox that ends has
+/// no next: all that wait on its socket are then taken.
 const MOST_ACCEPTED_A_ROUND: usize = 16;
 
 /// How to start a compositor.
@@ -1139,6 +1140,8 @@ impl Compositor {
         let Sandbox { number, sockets } = sandbox;
         let seat = self.state.serving.served.id();
         let handle = self.event_loop.handle();
+        let listener = Rc::new(sockets.listener);
+        let (last_listener, last_noted) = (listener.clone(), self.noted.clone());
         // Asked for nothing, `poll` still tells a hang-up; what may be written there is no news.
         let end = handle
             .watch(
@@ -1146,6 +1149,9 @@ impl Compositor {
                 sockets.close,
                 Ready::HungUp,
                 move |_, state| {
+                    // Those already connected have no other round. More than the seat may hold would be refused.
+                    let most = crate::MAX_CLIENTS_PER_SEAT;
+                    accept_sandboxed(&last_listener, seat, number, state, &last_noted, most);
                     state.sandboxes.ended.push(number);
                     After::Disable
                 },
@@ -1156,9 +1162,11 @@ impl Compositor {
         let token = handle
             .watch(
                 Wake::of_seat(Source::SeatSocket, seat),
-                sockets.listener,
+                listener,
                 Ready::ToRead,
-                move |listener, state| accept_sandboxed(listener, seat, number, state, &noted),
+                move |listener, state| {
+                    accept_sandboxed(listener, seat, number, state, &noted, MOST_ACCEPTED_A_ROUND)
+                },
             )
             .map_err(|e| Error::EventLoop(e.to_string()))?;
         self.sockets.insert(ListeningId::Sandbox(number), token);
@@ -2144,7 +2152,7 @@ fn insert_seat_socket(
 }
 
 /// Accepts the clients waiting on `listener`, sandbox `number`'s of `seat`, as its sandboxed
-/// clients. Out of descriptors, it pauses as a seat's socket does; a socket that fails otherwise,
+/// clients, `most` of them at most. Out of descriptors, it pauses as a seat's socket does; a socket that fails otherwise,
 /// shut down by its engine, will never accept again, and the sandbox ends.
 fn accept_sandboxed(
     listener: &UnixListener,
@@ -2152,8 +2160,9 @@ fn accept_sandboxed(
     number: SandboxNumber,
     state: &mut State,
     noted: &RefCell<Noted>,
+    most: usize,
 ) -> After {
-    for _ in 0..MOST_ACCEPTED_A_ROUND {
+    for _ in 0..most {
         // Each time: the engine shares the socket, and may have made it block.
         let accepted = listener
             .set_nonblocking(true)

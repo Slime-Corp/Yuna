@@ -126,6 +126,13 @@ fn is_refused(address: &SocketAddr) -> bool {
     }
 }
 
+/// Runs `count` rounds of the loop, without a wait.
+fn rounds(compositor: &mut Compositor, count: usize) {
+    for _ in 0..count {
+        compositor.dispatch(Some(Duration::ZERO)).expect("a round");
+    }
+}
+
 fn globals(client: &Client) -> Vec<String> {
     let mut names: Vec<String> = client
         .state
@@ -282,4 +289,44 @@ fn a_sandbox_is_served_in_the_round_of_its_commit() {
     let _program = UnixStream::connect_addr(&socket.address).expect("the sandbox accepts");
     compositor.dispatch(round).expect("the program's round");
     assert_eq!(compositor.client_pids(seat).len(), clients + 1);
+}
+
+/// Programs that connected before their sandbox ended are served, however many: their connection
+/// was made. They come in the round that sees the sandbox end, more than one round takes.
+#[test]
+fn programs_connected_as_their_sandbox_ends_are_served() {
+    const PROGRAMS: usize = 40;
+    let (mut compositor, seat) = agent_seat();
+    let mut engine = Engine::connect(&mut compositor, seat);
+    let (address, alive) = engine.sandbox(&mut compositor);
+    settle(&mut compositor);
+    let before = compositor.client_pids(seat).len();
+    let _programs: Vec<UnixStream> = (0..PROGRAMS)
+        .map(|_| UnixStream::connect_addr(&address).expect("the socket's queue has room"))
+        .collect();
+    drop(alive);
+    rounds(&mut compositor, PROGRAMS);
+    assert_eq!(compositor.client_pids(seat).len(), before + PROGRAMS);
+    assert!(is_refused(&address));
+}
+
+/// The bound of a round holds for a sandbox's socket as for a seat's.
+#[test]
+fn a_burst_of_a_sandboxs_programs_is_taken_over_several_rounds() {
+    const BURST: usize = 40;
+    let (mut compositor, seat) = agent_seat();
+    let mut engine = Engine::connect(&mut compositor, seat);
+    let (address, _alive) = engine.sandbox(&mut compositor);
+    settle(&mut compositor);
+    let before = compositor.client_pids(seat).len();
+    let _programs: Vec<UnixStream> = (0..BURST)
+        .map(|_| UnixStream::connect_addr(&address).expect("the socket's queue has room"))
+        .collect();
+    compositor
+        .dispatch(Some(Duration::from_secs(5)))
+        .expect("a round");
+    let taken = compositor.client_pids(seat).len() - before;
+    assert!((1..BURST / 2).contains(&taken), "{taken} taken in a round");
+    rounds(&mut compositor, BURST);
+    assert_eq!(compositor.client_pids(seat).len(), before + BURST);
 }
