@@ -62,7 +62,7 @@ use yuna_types::OutputId;
 
 use super::copies::Copies;
 use super::tree::OutputTree;
-use crate::output::{OutputMode, VirtualOutput, to_i32};
+use crate::output::{OutputMode, OutputState, to_i32};
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
@@ -132,7 +132,7 @@ impl FrameCheck {
     /// `copies` reads.
     pub(super) fn check(
         &mut self,
-        (state, output): (&State, &VirtualOutput),
+        (state, output): (&State, &OutputState),
         shown: (&[Drawn], &ShownMenus),
         checked: &Checked,
         copies: &mut Copies,
@@ -232,7 +232,7 @@ fn told_anew(last: &HashMap<Id, ToldOpaque>, now: &HashMap<Id, ToldOpaque>) -> b
 /// Checks what the scene drew of what changed on `output` since its last frame, when `last` showed
 /// and `now` does: `list`, or nothing.
 fn check_changes(
-    output: &VirtualOutput,
+    output: &OutputState,
     list: Option<&RenderList>,
     last: &[Showing],
     now: &[Showing],

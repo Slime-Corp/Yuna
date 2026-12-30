@@ -17,7 +17,8 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use yuna::{AGENT_SEAT, ClockMode, Compositor, Error, MAX_CLIENTS_PER_SEAT};
+use yuna::{AGENT_SEAT, Compositor, Error, MAX_CLIENTS_PER_SEAT};
+use yuna_clock::ClockMode;
 use yuna_types::SeatId;
 
 use crate::x11_windows::{Folder, X11Seat, at_1, off};

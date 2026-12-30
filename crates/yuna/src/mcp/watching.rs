@@ -21,13 +21,13 @@ use std::time::Duration;
 
 use calloop::RegistrationToken;
 use serde_json::{Value, json};
+use yuna_clock::ClockMode;
 use yuna_types::{PixelRect, SeatId, WindowId};
 
 use super::Server;
 use super::asker::Asker;
 use super::events::Kind;
 use super::tools::{self, MAX_WAIT, ToolResult};
-use crate::ClockMode;
 use crate::changes::Watch;
 use crate::rest::Source;
 

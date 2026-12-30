@@ -19,9 +19,12 @@ use rustix::io::Errno;
 use rustix::process::{Pid, WaitStatus};
 use wayland_server::backend::{ClientId, DisconnectReason};
 use wayland_server::{BindError, Display, ListeningSocket};
+use yuna_clock::{Clock, ClockMode};
+use yuna_headless::{PlayedScreens, VirtualScreens};
 use yuna_ipc::{Caller, Command, Done, Event, ProtocolError, Refusal};
 use yuna_layout::{Layout, OpenOptions, WorkspaceInfo};
 use yuna_motion::{Change, Drawn, Settings};
+use yuna_output::Backend;
 use yuna_process::{has_exited, lineage_under_yuna};
 use yuna_types::{OutputId, PixelRect, Rect, SeatId, Tiling, WindowId, WindowShell, WorkspaceId};
 
@@ -29,7 +32,7 @@ use crate::Error;
 use crate::canary::ParityCanary;
 use crate::capture::{CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, WatchedFrame};
 use crate::changes::Watch;
-use crate::clock::{Clock, ClockMode};
+use crate::clock::Deadline;
 use crate::colour::SurfaceColourDescription;
 use crate::flights::HeldFrames;
 use crate::frame_record::{FramePage, PageLimits};
@@ -508,6 +511,12 @@ impl Compositor {
     /// `config.listen`. Each output's first frame is armed. With XWayland on, its seat gets an X
     /// display when it has a socket, or a folder for its Xauthority file.
     pub fn new(config: Config) -> Result<Compositor, Error> {
+        Compositor::on(screens(), config)
+    }
+
+    /// As [`Compositor::new`], its outputs shown by the screens of `backend`: a test's.
+    #[doc(hidden)]
+    pub fn on(backend: Box<dyn Backend>, config: Config) -> Result<Compositor, Error> {
         let seat = config.seat.id();
         // The socket first, so that a missing XDG_RUNTIME_DIR is refused before the renderer
         // starts.
@@ -528,12 +537,12 @@ impl Compositor {
         let mut state = State::new(
             display.handle(),
             config.clock,
-            &config.device,
+            (&config.device, backend),
             (config.seat, config.first_id),
             (config.tiling, config.animations),
         )?;
         state.scene_feed = Some(SceneFeed::new(
-            state.max_output_side,
+            state.renderer.longest_side(),
             state.dmabuf_offer.device,
             config.check_scene,
         ));
@@ -542,10 +551,25 @@ impl Compositor {
         {
             data.check = Some(SeatCheck::new(data));
         }
+        let handle = event_loop.handle();
+        let (told, source) = make_ping().map_err(|e| Error::EventLoop(e.to_string()))?;
+        // The source ends, and wakes the loop to say so, once nothing can call it any more; a backend
+        // that never wakes the core lets go of its own at once.
+        let kept = told.clone();
+        insert_source(
+            &handle,
+            Wake::of(Source::Screen),
+            source,
+            move |(), &mut (), state| {
+                let _ = &kept;
+                state.hear_screens();
+            },
+        )
+        .map_err(|e| Error::EventLoop(e.error.to_string()))?;
+        state.outputs.wake_by(Box::new(move || told.ping()));
         for mode in config.outputs {
             state.add_output(seat, mode).map_err(output_error)?;
         }
-        let handle = event_loop.handle();
         // The display is read after each dispatch, outside the event loop's callbacks, so that it
         // can borrow the state.
         let display_fd = display
@@ -1468,12 +1492,12 @@ impl Compositor {
     /// The default output: the mode whose values an output added takes for those
     /// `Command::AddOutput` leaves out, as MCP's `seat create` does for its seat's first output.
     pub(crate) fn default_output(&self) -> OutputMode {
-        self.state.default_output
+        self.state.outputs.default_mode
     }
 
     /// Sets the mode of [`Compositor::default_output`]: `yuna mcp --output`'s.
     pub(crate) fn set_default_output(&mut self, mode: OutputMode) {
-        self.state.default_output = mode;
+        self.state.outputs.default_mode = mode;
     }
 
     /// Every output, in the order they were created.
@@ -1774,7 +1798,7 @@ impl Compositor {
     /// Sets the hook run each time a frame's drawing ends, before Yuna reads the time it ended
     /// at. With the manual clock, a hook that passes time ([`Clock::pass`]) makes drawing
     /// take that long.
-    pub fn set_draw_hook(&mut self, hook: impl FnMut(&mut Clock) + 'static) {
+    pub fn set_draw_hook(&mut self, hook: impl FnMut(&mut Clock<Deadline>) + 'static) {
         self.state.draw_hook = Some(Box::new(hook));
     }
 
@@ -2095,6 +2119,19 @@ impl Compositor {
             }
         }
     }
+}
+
+/// The variable that has a debug build run on the played screens, which take a frame, are busy and tell
+/// as a real one does, in place of the virtual ones: `scripts/check.sh` runs the tests on both.
+const PLAYED_SCREENS: &str = "YUNA_PLAYED_SCREENS";
+
+/// The screens of Yuna's outputs. The one place that knows which they are.
+pub(crate) fn screens() -> Box<dyn Backend> {
+    if cfg!(debug_assertions) && std::env::var_os(PLAYED_SCREENS).is_some() {
+        let (screens, _) = PlayedScreens::new();
+        return Box::new(screens);
+    }
+    Box::new(VirtualScreens)
 }
 
 /// Serves `seat` on `socket`: each client that connects through it is that seat's. Past

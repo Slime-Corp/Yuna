@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use yuna_layout::WorkspaceInfo;
+use yuna_output::RefreshAt;
 use yuna_process::Containment;
 use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
 
@@ -28,7 +29,7 @@ use crate::mcp::image::base64;
 use crate::mcp::programs::{End, HeldBy, LogRead, Program, ProgramWakes};
 use crate::mcp::protocol::{self, Revision};
 use crate::rest::{Cause, RestCounts, Source};
-use crate::{CaptureMapping, CapturedFrame, FramePage, InputDevice, RefreshAt};
+use crate::{CaptureMapping, CapturedFrame, FramePage, InputDevice};
 use yuna_colour::description::Chromaticities;
 
 /// A tool's result, given once, in `content`

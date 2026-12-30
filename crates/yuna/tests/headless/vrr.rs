@@ -7,10 +7,11 @@
 
 use std::time::Duration;
 
-use yuna::{AGENT_SEAT, ClockMode, Compositor, Config, OutputMode};
+use yuna::{AGENT_SEAT, Compositor, Config, OutputMode};
 
 use crate::client::{Client, Feedback};
 use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
+use yuna_clock::ClockMode;
 use yuna_types::OutputId;
 
 /// 1/240 s, the range's shortest refresh, to the nanosecond below.

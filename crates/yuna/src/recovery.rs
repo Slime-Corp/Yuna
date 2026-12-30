@@ -84,6 +84,11 @@ impl Recovery {
             reopened: Reopened::Sound,
         }
     }
+
+    /// The GPU drew a frame: it is sound.
+    pub(crate) fn gpu_drew(&mut self) {
+        self.opened = 0;
+    }
 }
 
 impl State {
@@ -108,12 +113,8 @@ impl State {
         tries.waits || tries.count == MOST_TRIES
     }
 
-    /// Output `index`'s frame did not fail, and was drawn unless nothing had changed: nothing is to
-    /// try again for it.
-    pub(crate) fn need_not_draw_again(&mut self, index: usize, drawn: bool) {
-        if drawn {
-            self.recovery.opened = 0;
-        }
+    /// Output `index`'s frame is shown, or nothing had changed: nothing is to try again for it.
+    pub(crate) fn need_not_draw_again(&mut self, index: usize) {
         let tries = std::mem::take(&mut self.outputs[index].tries);
         if tries.waits && !self.outputs.iter().any(|output| output.tries.waits) {
             self.clock.disarm(Deadline::Again);

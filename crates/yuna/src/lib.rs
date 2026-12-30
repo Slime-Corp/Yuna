@@ -5,7 +5,7 @@
 //!
 //! A [`Compositor`] holds Smithay's protocol state, the layout model ([`yuna_layout`]), the
 //! motion that turns the layout's jumps into frames ([`yuna_motion`]), virtual outputs drawn
-//! offscreen by one Vulkan renderer, and a [`Clock`] that owns the frame loop's deadlines. Frames
+//! offscreen by one Vulkan renderer, and a [clock](yuna_clock::Clock) that owns the frame loop's deadlines. Frames
 //! follow damage: a commit of a shown surface, or a change of the layout, arms its output's next
 //! refresh, drawn ahead of its boundary; while a motion runs, each frame arms the next; at rest
 //! nothing is armed
@@ -64,11 +64,11 @@ mod security_context;
 mod selection;
 mod sent_actions;
 mod shell;
+mod showing;
 mod state;
 mod tasks;
 mod text_input;
 mod virtual_input;
-mod vrr;
 mod waits;
 mod wlr_screencopy;
 mod xwayland;
@@ -88,7 +88,8 @@ pub use capture::axis_taps;
 pub use capture::{
     CaptureMapping, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, LogicalRegion,
 };
-pub use clock::{Clock, ClockMode};
+#[doc(hidden)]
+pub use clock::Deadline;
 pub use compositor::{
     CLIENT_BUFFER_BYTES, ClientArrival, ClientProcess, Compositor, Config, Counters, Identity,
     OutputDescription, SOCKET_PAUSE, WindowDescription,
@@ -107,7 +108,7 @@ pub use input::{
 };
 pub use keymap::{KeyboardLayout, MAX_LAYOUT_NAME};
 pub use layer_shell::{MAX_LAYER_SURFACES, MAX_LAYER_SURFACES_PER_CLIENT};
-pub use output::{InvalidOutput, MAX_OUTPUTS, OutputMode, RETIRED_GLOBAL_LIFETIME, RefreshAt};
+pub use output::{InvalidOutput, MAX_OUTPUTS, OutputMode, RETIRED_GLOBAL_LIFETIME};
 pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
 #[doc(hidden)]
 pub use recovery::Reopened;

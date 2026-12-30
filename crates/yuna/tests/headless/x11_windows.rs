@@ -25,10 +25,11 @@ use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{Atom, ConfigureWindowAux, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
 use yuna::{
-    AGENT_SEAT, BUTTON_LEFT, CaptureSize, CaptureTarget, CapturedFrame, ClockMode, Compositor,
-    Config, MAX_WINDOWS_PER_CLIENT, OutputMode, WindowDescription, X11_PING_TIMEOUT,
-    X11_SYNC_TIMEOUT, X11Display, XwaylandConfig, axis_taps,
+    AGENT_SEAT, BUTTON_LEFT, CaptureSize, CaptureTarget, CapturedFrame, Compositor, Config,
+    MAX_WINDOWS_PER_CLIENT, OutputMode, WindowDescription, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT,
+    X11Display, XwaylandConfig, axis_taps,
 };
+use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command, Event as Told};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_types::{Direction, OutputId, Rect, SeatId, WindowId, WindowShell};

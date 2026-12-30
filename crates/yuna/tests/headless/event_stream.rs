@@ -42,10 +42,8 @@ use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestRunner, contextualize_config};
-use yuna::{
-    AGENT_SEAT, ClockMode, Compositor, Config, OWNER_SEAT, OutputDescription, OutputMode,
-    ServedSeat,
-};
+use yuna::{AGENT_SEAT, Compositor, Config, OWNER_SEAT, OutputDescription, OutputMode, ServedSeat};
+use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command, Event, MAX_EVENT_TEXT};
 use yuna_motion::Settings;
 use yuna_types::{Direction, OutputId, Rect, SeatId, Tiling, WindowId, WindowShell, WorkspaceId};

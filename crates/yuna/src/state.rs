@@ -43,8 +43,10 @@ use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_output::WlOutput;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
+use yuna_clock::ClockMode;
 use yuna_layout::{Layout, OutputInsets};
 use yuna_motion::{Change, Motion, Settings};
+use yuna_output::Backend;
 use yuna_render::Renderer;
 use yuna_surfaces::UpdateNumber;
 use yuna_types::{OutputId, SeatId, Tiling, WindowId};
@@ -55,9 +57,9 @@ use yuna_wayland::layer_shell::{
 
 use crate::capture::{CaptureTicket, PendingCapture, WatchedFrame};
 use crate::captures_out::CapturesOut;
-use crate::clock::{Clock, ClockMode};
+use crate::clock::{Clock, monotonic_now};
 use crate::compositor::Counters;
-use crate::output::{OutputMode, VirtualOutput};
+use crate::output::{OutputState, Outputs};
 use crate::render::Device;
 use crate::rest::DrawCause;
 use crate::screencopy::ScreencopyState;
@@ -101,13 +103,7 @@ pub(crate) struct State {
     pub clock: Clock,
     pub layout: Layout,
     pub renderer: Box<Renderer>,
-    /// The largest side an output may have: the longest the renderer draws.
-    pub max_output_side: u32,
-    pub outputs: Vec<VirtualOutput>,
-    next_output_id: u64,
-    /// The mode `Command::AddOutput` takes each value it leaves out from: `OutputMode::default()`,
-    /// or `yuna mcp --output`'s, which MCP's `seat create` takes too (`command.rs`).
-    pub default_output: OutputMode,
+    pub outputs: Outputs,
     /// The disabled globals of removed outputs, with when each was removed on Yuna's clock:
     /// destroyed later (`output.rs`).
     pub retired_globals: Vec<(Duration, GlobalId)>,
@@ -218,8 +214,6 @@ pub(crate) struct State {
     /// The number of the client whose commit is being handled, while it is: a frame it arms
     /// names it (`rest.rs`).
     pub committing_client: Option<u64>,
-    /// The id the next frame takes (`frame_record.rs`): ids increase and are never reused.
-    pub next_frame_id: u64,
     /// The device whose input is being handled: a virtual device's while its event is, the seat's
     /// own otherwise (`frame_record.rs`).
     pub input_device: crate::frame_record::InputDevice,
@@ -251,12 +245,13 @@ pub(crate) struct State {
 
 impl State {
     /// The state of a compositor that serves `served`, its outputs and windows numbered from
-    /// `first_id`, drawn on `device`, and whose layout's changes move as `animations` says. Refused
+    /// `first_id`, drawn on `device` and shown on the screens of `backend`, and whose layout's
+    /// changes move as `animations` says. Refused
     /// for an agent's seat with the owner's id or below, and for a `first_id` of 0.
     pub(crate) fn new(
         display_handle: DisplayHandle,
         clock_mode: ClockMode,
-        device: &Device,
+        (device, backend): (&Device, Box<dyn Backend>),
         (served, first_id): (ServedSeat, u64),
         (tiling, animations): (Tiling, Settings),
     ) -> Result<State, Error> {
@@ -274,7 +269,6 @@ impl State {
         }
         let dh = &display_handle;
         let renderer = Box::new(crate::render::vulkan::open(device)?);
-        let max_output_side = renderer.longest_side();
         let captures_out = CapturesOut::new(&renderer);
         let options = yuna_layout::Options {
             default_tiling: tiling,
@@ -291,7 +285,7 @@ impl State {
         };
         let mut dmabuf_state = DmabufState::new();
         let dmabuf_offer = crate::dmabuf::create_global(dh, &mut dmabuf_state, &renderer);
-        let clock = Clock::new(clock_mode);
+        let clock = Clock::new(clock_mode, monotonic_now);
         let mut rest = crate::rest::RestAudit::new(clock.now());
         rest.add_seat(seat);
         let mut state = State {
@@ -300,10 +294,7 @@ impl State {
             clock,
             layout,
             renderer,
-            max_output_side,
-            outputs: Vec::new(),
-            next_output_id: first_id,
-            default_output: OutputMode::default(),
+            outputs: Outputs::new(backend, first_id),
             retired_globals: Vec::new(),
             toplevels: HashMap::new(),
             windows: FxHashMap::default(),
@@ -376,7 +367,6 @@ impl State {
             applied_unread: HashSet::new(),
             committed_content: false,
             committing_client: None,
-            next_frame_id: 1,
             input_device: crate::frame_record::InputDevice::Seat,
             input_call: None,
             colour: {
@@ -406,17 +396,6 @@ impl State {
             state.act_as_input_method(seat);
         }
         Ok(state)
-    }
-
-    /// The id the next output added gets: ids increase and are never reused. An output takes it
-    /// ([`State::take_output_id`]) once the layout holds it, so that one refused spends none.
-    pub(crate) fn next_output_id(&self) -> OutputId {
-        OutputId(self.next_output_id)
-    }
-
-    /// Takes [`State::next_output_id`]: an output was made with it.
-    pub(crate) fn take_output_id(&mut self) {
-        self.next_output_id += 1;
     }
 
     pub(crate) fn output_index(&self, id: OutputId) -> Option<usize> {
@@ -819,7 +798,7 @@ impl OutputHandler for State {}
 /// Narrow read-only view of [`State`] passed to [`crate::layer_shell::LayerShell`].
 struct LayerShellCoreView<'a> {
     display_handle: &'a DisplayHandle,
-    outputs: &'a [VirtualOutput],
+    outputs: &'a [OutputState],
     layout: &'a Layout,
     seat: SeatId,
 }

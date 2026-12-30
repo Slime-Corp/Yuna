@@ -14,9 +14,10 @@ use rustix::fs::{SealFlags, fcntl_add_seals};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 
 use yuna::{
-    AGENT_SEAT, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, ClockMode, Compositor,
-    Config, MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode,
+    AGENT_SEAT, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, Compositor, Config,
+    MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode,
 };
+use yuna_clock::ClockMode;
 use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::capture_client::{CaptureClient, FailureReason, Format};

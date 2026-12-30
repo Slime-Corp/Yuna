@@ -2939,7 +2939,7 @@ Checked against the owner's monitor ([ADR-0046](adr/0046-emulated-vrr-amdgpus-ru
 `vrr-trace` twice from a text console on 2026-11-14, Linux 7.3.1, mode 3840 × 2160 at 240.016 Hz,
 VRR on: steady rates from 23.976 to 300 fps while other builds loaded the machine, then probes
 on a quiet machine, frames late and early by 0.5 to 16 ms, gaps and changes of rate. Reduced, they
-are `crates/yuna/tests/fixtures/vrr-trace-pg32ucdm*.txt`. Per frame, the monitor showed 3
+are `crates/yuna-output/tests/fixtures/vrr-trace-pg32ucdm*.txt`. Per frame, the monitor showed 3
 refreshes at 24, 25 and 30 fps, 2 at 48, one from 60, at most 240 Hz above; under BTR, the first
 `n − 1` of a fixed length (13.9 ms at 24 fps), the last variable; after a phase's last frame, 20.83 ms refreshes (12.5 ms
 during the idle seconds that open each run, a state the console left). A flip

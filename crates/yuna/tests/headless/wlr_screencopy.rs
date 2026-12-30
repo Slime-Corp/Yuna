@@ -12,9 +12,10 @@ use std::time::Duration;
 use wayland_client::WEnum;
 
 use yuna::{
-    AGENT_SEAT, ClockMode, Compositor, Config, MAX_CAPTURE_SESSIONS,
-    MAX_CAPTURE_SESSIONS_PER_CLIENT, OWNER_SEAT,
+    AGENT_SEAT, Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT,
+    OWNER_SEAT,
 };
+use yuna_clock::ClockMode;
 use yuna_types::OutputId;
 
 use crate::capture_client::CaptureClient;

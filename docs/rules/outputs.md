@@ -1,0 +1,55 @@
+# What shows an output's frames
+
+Concerns: `crates/yuna-output`, `crates/yuna-headless`, `crates/yuna-clock`, `crates/yuna/src/output.rs`,
+`crates/yuna/src/showing.rs`
+
+An output's *screen* is what shows its frames: a monitor, or something that plays one. A *backend* opens the screens. The
+contract between them and the core is `Backend` and `Screen`, in `yuna-output`, whose documentation states it whole.
+
+- **What agents test is what a monitor will run.** The core knows a screen by that contract alone: it never asks which backend
+  it has, and `crates/yuna/src/compositor.rs` alone names one, where it is chosen. Refused: a path of the headless mode's own,
+  shorter for a frame that cannot fail; the desktop's would then be the one that nobody tests. Checked by
+  `scripts/check.sh`, whose `rules` step finds the name elsewhere.
+- **The contract has the kernel's shape**, read in VKMS, its own virtual screen: one frame waits at a time and a second finds
+  the screen busy, any frame may be refused, and the refresh is told after. Refused: a contract that only the virtual
+  screens need, to be widened at Stage 2b, when the core would already lean on what a monitor does not promise.
+- **The headless tests pass on both backends**, unchanged: the virtual screens, and the played ones, which hold a frame and tell
+  its refresh as a monitor does. A test may say what only one of them does in its own file alone. Checked by the
+  `played-tests` step, and the contract itself by `crates/yuna-headless/tests/contract.rs`.
+- **No shipped program runs on the played screens**: only a debug build reads `YUNA_PLAYED_SCREENS`.
+- **A screen has no timer, thread or clock.** It says when it will have news, and the core's clock asks then; it wakes the loop
+  only for what no one could foresee, a monitor unplugged. So nothing runs at rest, and the manual clock drives any backend.
+  Checked by `an_output_unplugged_wakes_yuna_at_rest` and `an_unplugged_screen_wakes_the_core_and_says_so_once`.
+- **A frame that a busy screen did not take is given again, not drawn again**, at the next refresh. The output draws no other
+  meanwhile, since its image holds that one. After a second it counts as refused, or a screen that never frees itself would
+  hold the output for ever. Checked by `a_frame_a_busy_screen_did_not_take_is_given_again` and
+  `a_screen_busy_for_a_second_has_refused_the_frame`.
+- **A frame refused is a frame that failed**, with [its rule](frames-that-fail.md): nobody is told that it showed, and the output
+  is drawn whole again within a second, ten times in a row at most. Checked by
+  `a_frame_refused_is_drawn_again_a_second_later` and
+  `an_output_whose_plane_is_taken_is_tried_ten_times_then_rests`.
+- **A client is told the refresh its frame did show at**, not the one hoped for; the record of frames follows. Checked by
+  `a_frame_shown_late_is_told_when_it_showed`.
+- **A screen that goes takes its output with it**, the seat's last one too: its windows wait for the next output. A caller, though,
+  cannot remove its seat's last output. Refused: an output kept without a screen, whose clients would draw for nobody.
+  Checked by `the_last_output_unplugged_leaves_its_windows_for_the_next`.
+- **A change of mode is applied whole, or not at all.** The screen, the renderer and the layout are asked first; nothing fails
+  after them, and a mode refused spends no id. Windows stay where they are, counted at the size they are asked until they
+  answer. Refused: removing the output and adding another, which moves every window. Checked by
+  `a_mode_the_screen_refuses_changes_nothing` and `outputs_are_configured_whole_or_not_at_all`.
+- **The seat's outputs on the right move with an output's edge**, so that none overlaps it; another seat's never move.
+- **Refresh numbers never count back**, through a change of mode either: a client compares them.
+- **Headless, Yuna draws on the processor unless `--gpu` asks for the card**, and never opens a display device. Refused: the card by
+  default, which would take frames from the owner's games, and give agents another picture than CI's.
+
+## Not built yet
+
+- **A real screen**, `yuna-kms`: Stage 2b. The contract gains what it needs then: the colours a mode carries, the planes, a
+  descriptor to watch, a monitor plugged in. A mode the kernel refuses after it said yes is then a frame refused.
+- **Drawing and captures outside `State`**: M2.23. **The outputs' Wayland messages in modules of their own**: M2.15. Until then they
+  stay in `crates/yuna/src`, on Smithay's `Output`.
+
+This page was written with M2.22. An output's scale and the grid of its pixels are in
+[ADR-0187](../adr/0187-coordinate-spaces-a-windows-corner-snapped-once-the-scale-in-120ths.md); when a frame is drawn, in
+[ADR-0118](../adr/0118-frames-presentation-times-and-the-clock.md); dmabufs on the processor, in
+[ADR-0123](../adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md).

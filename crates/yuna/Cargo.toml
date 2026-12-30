@@ -32,10 +32,15 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 x11rb.workspace = true
 zbus.workspace = true
+yuna-clock = { path = "../yuna-clock" }
 yuna-colour = { path = "../yuna-colour" }
+# The virtual screens; `src/compositor.rs` alone names it (docs/rules/outputs.md).
+yuna-headless = { path = "../yuna-headless" }
 yuna-ipc = { path = "../yuna-ipc" }
 yuna-layout = { path = "../yuna-layout" }
 yuna-motion = { path = "../yuna-motion" }
+# What an output promises, and the contract its screens meet.
+yuna-output = { path = "../yuna-output" }
 # The programs Yuna starts, what it reads of a process, and random bytes (ADR-0175).
 yuna-process = { path = "../yuna-process" }
 # The Vulkan renderer, which alone draws (ADR-0233).

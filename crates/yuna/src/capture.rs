@@ -24,6 +24,7 @@ use smithay::utils::{Physical, Rectangle};
 use wayland_server::Resource;
 use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_buffer::WlBuffer;
+use yuna_output::RefreshAt;
 use yuna_render::{Readback, RenderError};
 use yuna_types::{FrameId, OutputId, PixelRect, Rect, SeatId, WindowId};
 
@@ -33,7 +34,7 @@ use crate::captures_out::{ClientEnd, bytes_of};
 use crate::changes::Watch;
 use crate::clock::Deadline;
 use crate::fences::FenceId;
-use crate::output::{OutputMode, RefreshAt};
+use crate::output::OutputMode;
 use crate::recovery::CAPTURE_AGAIN;
 use crate::screencopy::ClientFrame;
 use crate::state::State;
@@ -951,8 +952,7 @@ impl State {
         pending.output = Some(output);
         pending.new_content = last == Some(shown.drawn_frames);
         // New to whoever asks: it was not drawn when the last capture was copied.
-        let flight = shown.flight.as_ref();
-        if let Some(frame) = flight.and_then(|flight| flight.frame_to_show())
+        if let Some(frame) = shown.frame_to_show()
             && (pending.new_content || !armed)
         {
             pending.frame = Some(frame);

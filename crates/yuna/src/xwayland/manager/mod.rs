@@ -140,12 +140,12 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::{DefaultStream, RustConnection};
 use x11rb::wrapper::ConnectionExt as _;
+use yuna_clock::ClockMode;
 use yuna_types::SeatId;
 
 use super::bridge::Bridge;
 use super::properties::{Properties, X11Rect};
 use super::xdnd::{self, Xdnd};
-use crate::ClockMode;
 use crate::clock::Clock;
 use crate::tasks::{self, Task, TaskThread};
 #[cfg(debug_assertions)]

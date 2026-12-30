@@ -930,10 +930,13 @@ dependencies = [
  "x11rb",
  "xkbcommon",
  "yuna-bench",
+ "yuna-clock",
  "yuna-colour",
+ "yuna-headless",
  "yuna-ipc",
  "yuna-layout",
  "yuna-motion",
+ "yuna-output",
  "yuna-process",
  "yuna-render",
  "yuna-scene",
@@ -957,8 +960,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "yuna-clock"
+version = "0.1.0"
+
+[[package]]
 name = "yuna-colour"
 version = "0.1.0"
+
+[[package]]
+name = "yuna-headless"
+version = "0.1.0"
+dependencies = [
+ "yuna-output",
+ "yuna-types",
+]
 
 [[package]]
 name = "yuna-ipc"
@@ -983,6 +998,13 @@ dependencies = [
  "proptest",
  "rustc-hash",
  "yuna-layout",
+ "yuna-types",
+]
+
+[[package]]
+name = "yuna-output"
+version = "0.1.0"
+dependencies = [
  "yuna-types",
 ]
 

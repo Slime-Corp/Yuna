@@ -3,10 +3,10 @@
 //! The clock itself is the compositor's; this module reads the call and tells the time.
 
 use serde_json::{Map, Value, json};
+use yuna_clock::ClockMode;
 
 use super::Server;
 use super::tools::{self, ClockCall, ToolResult};
-use crate::ClockMode;
 
 impl Server {
     pub(super) fn clock(&mut self, arguments: Map<String, Value>) -> ToolResult {

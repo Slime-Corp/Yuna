@@ -1,0 +1,15 @@
+[package]
+name = "yuna-headless"
+description = "Outputs that no monitor shows: the virtual ones, and one that plays a real screen for the tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+yuna-output = { path = "../yuna-output" }
+yuna-types = { path = "../yuna-types" }
+
+[lints]
+workspace = true

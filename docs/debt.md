@@ -675,7 +675,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   another user cannot reach the folder, and each connection's user is checked all the same;
   bound under a umask of its own when the socket moves to the keeper (M2.19).
 - No `Refusal` for adding or removing an output on a display, which ADR-0183 promises: every
-  output is virtual today. Paid with the first display backend (Stage 2b).
+  output is virtual today. A screen that refuses a mode has its own, `output_refused_by_screen`. Paid with the first
+  display backend (Stage 2b).
 - ADR-0180's "a command added cannot compile without its wire form" holds as a lint, not the
   compiler: `Command` is `#[non_exhaustive]` outside `yuna-ipc`, so `command_kind`'s exhaustive
   match is clippy's `wildcard_enum_match_arm`, and a new kind's example in `socket.json` is asked

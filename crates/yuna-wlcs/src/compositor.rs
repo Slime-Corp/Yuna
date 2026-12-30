@@ -10,8 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use yuna::{
-    AGENT_SEAT, ClientKey, ClockMode, Compositor, Config, Device, Error, OutputMode, ServedSeat,
-    Waker,
+    AGENT_SEAT, ClientKey, Compositor, Config, Device, Error, OutputMode, ServedSeat, Waker,
 };
 use yuna_types::{OutputId, SeatId};
 
@@ -84,7 +83,6 @@ impl WlcsCompositor {
             seat: ServedSeat::Agent(AGENT_SEAT),
             outputs: vec![mode],
             device: Device::Software,
-            clock: ClockMode::Real,
             listen: false,
             xwayland: None,
             // Each frame WLCS brings about is one more for the scene to be checked on.

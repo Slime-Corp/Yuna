@@ -7,7 +7,8 @@
 use std::time::Duration;
 
 use wayland_protocols::wp::viewporter::client::wp_viewport;
-use yuna::{ClockMode, Compositor, Config, OWNER_SEAT, OutputMode};
+use yuna::{Compositor, Config, OWNER_SEAT, OutputMode};
+use yuna_clock::ClockMode;
 use yuna_ipc::Command;
 use yuna_types::{OutputId, PixelRect, WindowId};
 

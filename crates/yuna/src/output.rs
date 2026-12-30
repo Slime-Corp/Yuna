@@ -1,24 +1,24 @@
-//! Virtual outputs: outputs of any size, rate and scale that no monitor shows, drawn offscreen
-//! ([ADR-0022](../../../docs/adr/0022-the-headless-backend-in-yuna.md)), and when they refresh:
-//! at fixed boundaries ([ADR-0023](../../../docs/adr/0023-frames-presentation-and-the-clock.md)),
-//! or as a VRR panel (`vrr.rs`).
+//! The outputs as the compositor holds them: the mode each is given, its place, its Wayland global,
+//! what it is drawn into, and the screen that shows its frames
+//! ([the rules](../../../docs/rules/outputs.md)). What a screen promises, and when it refreshes, is
+//! `yuna_output`'s; which screens they are is chosen once, as the compositor starts (`compositor.rs`).
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::ops::{Deref, DerefMut};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use smithay::desktop::utils::OutputPresentationFeedback;
-use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
+use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::utils::Transform;
-use smithay::wayland::presentation::Refresh;
 use wayland_server::Resource;
 use wayland_server::backend::GlobalId;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_ipc::Refusal;
 use yuna_layout::{OutputConfig, Placed};
 use yuna_motion::{Change, Drawn};
+use yuna_output::{Aim, Backend, Drawings, InvalidMode, Mode, RefreshAt, Refused, Screen};
 use yuna_types::{EPSILON, FrameId, OutputId, Point, Rect, SeatId, WindowId};
 
 use crate::Error;
@@ -28,30 +28,19 @@ use crate::colour::Record;
 use crate::command::refusal;
 use crate::compositor::OutputDescription;
 use crate::flights::Flight;
-use crate::frames::{Drawings, FailedDrawings};
+use crate::frames::FailedDrawings;
 use crate::render::Target;
+use crate::showing::{HeldFeedback, ToShow};
 use crate::state::State;
-use crate::vrr::Panel;
 use yuna_colour::description::{Monitor, PG32UCDM, sdr_description};
 
-/// The slowest refresh rate accepted, in Hz.
-const MIN_RATE: f64 = 1.0;
-/// The fastest refresh rate accepted, in Hz.
-const MAX_RATE: f64 = 1_000.0;
-/// Picoseconds in a second over millihertz: a refresh period in nanoseconds is this over the
-/// rate in millihertz.
-const NANOS_PER_SECOND_IN_MILLIHERTZ: u128 = 1_000_000_000_000;
-
-/// A virtual output's size, refresh rate and scale, checked by [`OutputMode::new`]; the least
+/// An output's size, refresh rate and scale, checked by [`OutputMode::new`]; the least
 /// rate of its VRR range, if it runs under VRR ([`OutputMode::with_vrr`]); and the monitor
 /// whose HDR colours it announces, if any ([`OutputMode::with_hdr`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OutputMode {
-    width: u32,
-    height: u32,
-    refresh_millihertz: u32,
+    screen: Mode,
     scale: yuna_types::Scale,
-    vrr_min_millihertz: Option<u32>,
     hdr: Option<Monitor>,
 }
 
@@ -67,6 +56,12 @@ impl fmt::Display for InvalidOutput {
 
 impl std::error::Error for InvalidOutput {}
 
+impl From<InvalidMode> for InvalidOutput {
+    fn from(InvalidMode(why): InvalidMode) -> InvalidOutput {
+        InvalidOutput(why)
+    }
+}
+
 impl OutputMode {
     /// A mode of `width` × `height` physical pixels, refreshed `rate` times a second, at
     /// `scale` physical pixels per logical unit, taken at its nearest 120th
@@ -80,29 +75,15 @@ impl OutputMode {
         rate: f64,
         scale: f64,
     ) -> Result<OutputMode, InvalidOutput> {
-        if width == 0 || height == 0 {
-            return Err(InvalidOutput(format!(
-                "an output of {width} × {height} pixels has no area"
-            )));
-        }
-        if !(MIN_RATE..=MAX_RATE).contains(&rate) {
-            return Err(InvalidOutput(format!(
-                "a refresh rate of {rate} Hz is outside {MIN_RATE}–{MAX_RATE} Hz"
-            )));
-        }
+        let screen = Mode::new(width, height, rate)?;
         let Some(taken) = yuna_types::Scale::nearest(scale) else {
             return Err(InvalidOutput(format!(
                 "a scale of {scale} is outside 0.25–8"
             )));
         };
-        // Within 1–1,000 Hz, the rate in millihertz fits a u32 and is at least 1,000.
-        let refresh_millihertz = (rate * 1_000.0).round() as u32;
         Ok(OutputMode {
-            width,
-            height,
-            refresh_millihertz,
+            screen,
             scale: taken,
-            vrr_min_millihertz: None,
             hdr: None,
         })
     }
@@ -112,22 +93,20 @@ impl OutputMode {
     /// Refused unless its rate is at least twice `min_rate`: a narrower range takes a path of
     /// amdgpu's that Yuna does not emulate.
     pub fn with_vrr(self, min_rate: f64) -> Result<OutputMode, InvalidOutput> {
-        let rate = self.rate();
-        if !(MIN_RATE..=rate / 2.0).contains(&min_rate) {
-            return Err(InvalidOutput(format!(
-                "a VRR range of {min_rate} to {rate} Hz is refused: its least rate must be \
-                 at least {MIN_RATE} Hz and at most half its rate"
-            )));
-        }
         Ok(OutputMode {
-            vrr_min_millihertz: Some((min_rate * 1_000.0).round() as u32),
+            screen: self.screen.with_vrr(min_rate)?,
             ..self
         })
     }
 
+    /// What its screen is driven at.
+    pub(crate) fn screen(&self) -> Mode {
+        self.screen
+    }
+
     /// The least rate of its VRR range, in millihertz; none at a fixed rate.
     pub fn vrr_min_millihertz(&self) -> Option<u32> {
-        self.vrr_min_millihertz
+        self.screen.vrr_min_millihertz()
     }
 
     /// The same mode, announcing `monitor`'s HDR colours
@@ -146,27 +125,27 @@ impl OutputMode {
 
     /// Its width in physical pixels.
     pub fn width(&self) -> u32 {
-        self.width
+        self.screen.width()
     }
 
     /// Its height in physical pixels.
     pub fn height(&self) -> u32 {
-        self.height
+        self.screen.height()
     }
 
     /// Its refresh rate in millihertz, as Wayland gives it.
     pub fn refresh_millihertz(&self) -> u32 {
-        self.refresh_millihertz
+        self.screen.refresh_millihertz()
     }
 
     /// Its refresh rate in Hz.
     pub fn rate(&self) -> f64 {
-        hertz(self.refresh_millihertz)
+        self.screen.rate()
     }
 
     /// The least rate of its VRR range, in Hz; none at a fixed rate.
     pub fn vrr_min(&self) -> Option<f64> {
-        self.vrr_min_millihertz.map(hertz)
+        self.screen.vrr_min()
     }
 
     /// Its scale: physical pixels per logical unit, in 120ths.
@@ -176,8 +155,7 @@ impl OutputMode {
 
     /// The time between two refresh boundaries, to the nanosecond below.
     pub fn period(&self) -> Duration {
-        let nanos = NANOS_PER_SECOND_IN_MILLIHERTZ / u128::from(self.refresh_millihertz);
-        Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+        self.screen.period()
     }
 }
 
@@ -242,19 +220,96 @@ impl Default for OutputMode {
     /// 3840 × 2160 at 240 Hz and scale 1.5: an agent's output (ADR-0015, ADR-0022).
     fn default() -> OutputMode {
         OutputMode {
-            width: 3840,
-            height: 2160,
-            refresh_millihertz: 240_000,
+            screen: Mode::new(3840, 2160, 240.0).expect("240 Hz is within the bounds"),
             scale: yuna_types::Scale::from_120ths(180).expect("1.5 is within the bounds"),
-            vrr_min_millihertz: None,
             hdr: None,
         }
     }
 }
 
-/// A virtual output as the compositor holds it.
+/// The outputs, in the order they were created, read as a slice; what opens their screens; and what
+/// numbers them and their frames.
 #[derive(Debug)]
-pub(crate) struct VirtualOutput {
+pub(crate) struct Outputs {
+    list: Vec<OutputState>,
+    backend: Box<dyn Backend>,
+    next_id: u64,
+    next_frame: u64,
+    /// The mode `Command::AddOutput` takes each value it leaves out from: `OutputMode::default()`,
+    /// or `yuna mcp --output`'s, which MCP's `seat create` takes too (`command.rs`).
+    pub default_mode: OutputMode,
+}
+
+impl Outputs {
+    /// None yet, numbered from `first_id`, their screens opened by `backend`.
+    pub(crate) fn new(backend: Box<dyn Backend>, first_id: u64) -> Outputs {
+        Outputs {
+            list: Vec::new(),
+            backend,
+            next_id: first_id,
+            next_frame: 1,
+            default_mode: OutputMode::default(),
+        }
+    }
+
+    /// Gives the backend what wakes the loop for its screens' news.
+    pub(crate) fn wake_by(&mut self, wake: Box<dyn Fn() + Send>) {
+        self.backend.start(wake);
+    }
+
+    /// The id the next output added gets: ids increase and are never reused. An output takes it
+    /// ([`Outputs::take_id`]) once the layout holds it, so that one refused spends none.
+    fn next_id(&self) -> OutputId {
+        OutputId(self.next_id)
+    }
+
+    fn take_id(&mut self) {
+        self.next_id += 1;
+    }
+
+    /// The id of a frame armed anew (`frame_record.rs`): ids increase and are never reused.
+    pub(crate) fn take_frame_id(&mut self) -> FrameId {
+        let id = FrameId(self.next_frame);
+        self.next_frame += 1;
+        id
+    }
+}
+
+impl Deref for Outputs {
+    type Target = [OutputState];
+
+    fn deref(&self) -> &[OutputState] {
+        &self.list
+    }
+}
+
+impl DerefMut for Outputs {
+    fn deref_mut(&mut self) -> &mut [OutputState] {
+        &mut self.list
+    }
+}
+
+impl<'a> IntoIterator for &'a Outputs {
+    type Item = &'a OutputState;
+    type IntoIter = std::slice::Iter<'a, OutputState>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.list.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Outputs {
+    type Item = &'a mut OutputState;
+    type IntoIter = std::slice::IterMut<'a, OutputState>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.list.iter_mut()
+    }
+}
+
+/// An output as the compositor holds it.
+#[derive(Debug)]
+pub(crate) struct OutputState {
     pub id: OutputId,
     /// The seat it belongs to, whose workspaces it shows.
     pub seat: SeatId,
@@ -272,24 +327,15 @@ pub(crate) struct VirtualOutput {
     pub drawn_frames: u64,
     /// The colours it announces (`colour/`), new when its HDR is turned on or off.
     pub colour: Arc<Record>,
-    /// When it refreshes: at fixed boundaries from its creation or the last change of its rate,
-    /// or as a VRR panel.
-    pub timing: Timing,
-    /// The refresh its armed refresh aims at, and when that refresh is due.
-    pub armed_refresh: RefreshAt,
-    pub armed_at: Duration,
-    /// When the frame of its armed refresh is presented if on time, the time its motion is
-    /// sampled at: the boundary it aims at, or for a refresh armed at once, the one its drawing
-    /// reaches if it takes as long as the longest of the last
-    /// [`DRAWING_WINDOW`](crate::frames::DRAWING_WINDOW), or after rest the last one, at most one
-    /// period. While its motion runs, it is later than `sampled_at`
+    /// What shows its frames, and says when it refreshes.
+    pub screen: Box<dyn Screen>,
+    /// When the frame of its armed refresh is drawn, the refresh it is drawn for, and the time its
+    /// motion is sampled at: while its motion runs, later than `sampled_at`
     /// ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
-    pub armed_sample_at: Duration,
+    pub armed: Aim,
     /// The time its last frame sampled its motion at, the frame its buffer holds: that of its
     /// last refresh whose drawing did not fail; zero before its first.
     pub sampled_at: Duration,
-    /// Whether that refresh was armed at once, the output being idle (ADR-0031).
-    pub armed_at_once: bool,
     /// Whether something new waits to be drawn: a commit with a buffer or damage, or a change of
     /// the layout. Under VRR, a refresh with nothing new is paced; one with something is not.
     pub content_pending: bool,
@@ -310,7 +356,7 @@ pub(crate) struct VirtualOutput {
     /// creation, at first.
     pub last_refresh: RefreshAt,
     /// The presentation feedback of frames drawn, held until their refresh.
-    pub held_feedback: Vec<(RefreshAt, OutputPresentationFeedback)>,
+    pub held_feedback: Vec<HeldFeedback>,
     /// Its recent drawings, from which its lead is predicted.
     pub drawings: Drawings,
     /// The windows it shows, bottom to top, as the layout last arranged them: their places.
@@ -335,7 +381,10 @@ pub(crate) struct VirtualOutput {
     pub draw_causes: crate::rest::PendingCauses,
     /// Its frame the GPU draws, if any (`flights.rs`).
     pub flight: Option<Flight>,
-    /// Since when a refresh is asked that waits for a frame to end: armed once it has.
+    /// Its frame drawn that its screen, busy, has not taken yet (`showing.rs`).
+    pub to_show: Option<ToShow>,
+    /// Since when a refresh is asked that waits for a frame to end, or to be taken by the screen:
+    /// armed once it has.
     pub refresh_wanted: Option<Duration>,
     /// The frame of its armed refresh, or of its last refresh while none is armed: the id taken
     /// when that refresh was first armed (`frames.rs`).
@@ -364,7 +413,7 @@ pub(crate) struct Stack<'a> {
     pub covered: bool,
 }
 
-impl VirtualOutput {
+impl OutputState {
     /// How `shown`, the windows of a frame of it, back to front, go among its layer surfaces. A
     /// fullscreen window scrolled off it counts for nothing.
     pub(crate) fn stack<'a>(&self, shown: &'a [Drawn]) -> Stack<'a> {
@@ -420,10 +469,10 @@ impl VirtualOutput {
 }
 
 impl State {
-    /// Creates a virtual output of `seat` to the right of every output, and arms its first
+    /// Creates an output of `seat` to the right of every output, and arms its first
     /// frame. Refused, with nothing created and no id spent, for a seat that does not exist, a
     /// side beyond the longest the renderer draws, past [`MAX_OUTPUTS`], for a buffer
-    /// the renderer cannot make, and for a mode the layout refuses.
+    /// the renderer cannot make, and for a mode its screen or the layout refuses.
     pub(crate) fn add_output(
         &mut self,
         seat: SeatId,
@@ -437,7 +486,13 @@ impl State {
         }
         self.check_renderer_limit(mode)?;
         let target = Target::new(&self.renderer, mode).map_err(renderer_failed)?;
-        let id = self.next_output_id();
+        let id = self.outputs.next_id();
+        let created_at = self.clock.now();
+        let screen = self
+            .outputs
+            .backend
+            .open(id, mode.screen(), created_at)
+            .map_err(refused_by_screen)?;
         let right_edge = self
             .outputs
             .iter()
@@ -456,17 +511,18 @@ impl State {
             .add_output(seat, id, config)
             .map_err(|e| Refusal::OutputRefusedByLayout(Box::new(refusal(e))))?;
         // Taken once the layout holds it: an output refused before spends no id.
-        self.take_output_id();
+        self.outputs.take_id();
         self.events.output_added_or_removed(id);
         let rect = self.layout.output_rect(id).map_err(refusal)?;
+        let identity = screen.identity();
         let output = Output::new(
-            format!("HEADLESS-{}", id.0),
+            identity.name.clone(),
             PhysicalProperties {
                 size: (0, 0).into(),
                 subpixel: Subpixel::Unknown,
-                make: "Yuna".to_owned(),
-                model: "Virtual output".to_owned(),
-                serial_number: id.0.to_string(),
+                make: identity.make.clone(),
+                model: identity.model.clone(),
+                serial_number: identity.serial.clone(),
             },
         );
         let smithay_mode = smithay_mode(&mode);
@@ -482,8 +538,6 @@ impl State {
             mode.hdr()
                 .map_or_else(sdr_description, |monitor| monitor.hdr_description()),
         );
-        let created_at = self.clock.now();
-        let timing = Timing::new(&mode, created_at, 0);
         // Its first frame covers what its seat recorded from its creation on.
         let (inputs_from, commits_from) = self.seat(seat).map_or((1, 1), |data| {
             (data.record.next_input(), data.record.next_commit())
@@ -492,7 +546,7 @@ impl State {
             seq: 0,
             at: created_at,
         };
-        self.outputs.push(VirtualOutput {
+        self.outputs.list.push(OutputState {
             id,
             seat,
             output,
@@ -502,14 +556,17 @@ impl State {
             target,
             drawn_frames: 0,
             flight: None,
+            to_show: None,
             refresh_wanted: None,
             colour,
-            timing,
-            armed_refresh: creation,
-            armed_at: Duration::ZERO,
-            armed_sample_at: Duration::ZERO,
+            screen,
+            armed: Aim {
+                at: Duration::ZERO,
+                at_once: false,
+                refresh: creation,
+                sample_at: Duration::ZERO,
+            },
             sampled_at: Duration::ZERO,
-            armed_at_once: false,
             content_pending: false,
             armed_for_content: false,
             content_misses: 0,
@@ -552,7 +609,7 @@ impl State {
 impl State {
     /// Refuses a mode wider or taller than the longest the renderer draws.
     fn check_renderer_limit(&self, mode: OutputMode) -> Result<(), Refusal> {
-        let limit = self.max_output_side;
+        let limit = self.renderer.longest_side();
         if mode.width() > limit || mode.height() > limit {
             return Err(Refusal::OutputPastRendererLimit {
                 width: mode.width(),
@@ -566,7 +623,7 @@ impl State {
     /// Gives output `id` another mode, as a monitor set to one, applied whole or not at all
     /// ([ADR-0082](../../../docs/adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md),
     /// item 7). Refused, with nothing changed, for an unknown output, a side beyond the
-    /// renderer's limit, a buffer the renderer cannot make, and a mode the layout refuses
+    /// renderer's limit, a buffer the renderer cannot make, and a mode its screen or the layout refuses
     /// ([`Layout::configure_output`](yuna_layout::Layout::configure_output)); a mode equal to
     /// its own changes nothing. Then, at once:
     ///
@@ -602,14 +659,17 @@ impl State {
         self.check_renderer_limit(mode)?;
         let resized = (mode.width(), mode.height()) != (old.width(), old.height());
         let rescaled = mode.scale() != old.scale();
-        let retimed = (mode.refresh_millihertz(), mode.vrr_min_millihertz())
-            != (old.refresh_millihertz(), old.vrr_min_millihertz());
+        let retimed = !mode.screen().has_timing_of(&old.screen());
         // Made before anything changes: a renderer that cannot make it refuses the change.
         let target = if resized {
             Some(Target::new(&self.renderer, mode).map_err(renderer_failed)?)
         } else {
             None
         };
+        self.outputs[index]
+            .screen
+            .test(mode.screen())
+            .map_err(refused_by_screen)?;
         self.layout
             .configure_output(id, mode.width(), mode.height(), mode.scale())
             .map_err(|e| Refusal::OutputRefusedByLayout(Box::new(refusal(e))))?;
@@ -632,19 +692,18 @@ impl State {
             self.flight_rescaled(index);
         }
         if retimed {
+            // The refresh a frame was promised is still presented as promised.
             self.flight_retimed(index);
-            let output = &mut self.outputs[index];
-            // The new timing begins at the change, or at the refresh already promised a frame
-            // if that is later, which is still presented as promised. Its first refresh after
-            // that takes the number the old timing's next would have had, so that refreshes
-            // keep counting through the change.
-            let last = output.last_refresh;
-            let next = output.timing.reachable(now, last, false);
-            output.timing = Timing::new(&mode, now.max(last.at), next.seq.saturating_sub(1));
             // Its refresh armed aimed at a refresh of the old timing; the causes noted for it go
             // with it, the change arming the next.
             self.clock.disarm(Deadline::Refresh(id));
-            output.draw_causes.clear();
+            self.outputs[index].draw_causes.clear();
+        }
+        if mode.screen() != old.screen() {
+            let output = &mut self.outputs[index];
+            output
+                .screen
+                .set_mode(mode.screen(), now, output.last_refresh);
         }
         let output = &mut self.outputs[index];
         if let Some(colour) = colour {
@@ -653,7 +712,7 @@ impl State {
         }
         let (new_mode, old_mode) = (smithay_mode(&mode), smithay_mode(&old));
         if new_mode != old_mode {
-            // A virtual output announces one mode, the one it has, so that changes in a loop
+            // An output announces one mode, the one it has, so that changes in a loop
             // never grow the list every new client is sent.
             output.output.delete_mode(old_mode);
             output.output.set_preferred(new_mode);
@@ -782,15 +841,19 @@ impl State {
         self.layer_shell_output_removed(id);
         self.clock.disarm(Deadline::Refresh(id));
         self.clock.disarm(Deadline::Presentation(id));
+        self.clock.disarm(Deadline::ShowAgain(id));
         self.fail_captures(id, "its output was removed", Failure::OutputGone);
         self.stop_capture_sessions(id);
         if let Some(feed) = &mut self.scene_feed {
             feed.output_removed(id);
         }
-        let removed = self.outputs.remove(index);
+        let removed = self.outputs.list.remove(index);
         let seat = removed.seat;
-        for (_, mut feedback) in removed.held_feedback {
-            feedback.discarded();
+        for held in removed.held_feedback {
+            held.discard();
+        }
+        if let Some(to_show) = removed.to_show {
+            to_show.discard();
         }
         if let Some(flight) = removed.flight {
             self.keep_flight_aside(flight, removed.target);
@@ -806,10 +869,7 @@ impl State {
 
     /// Every output, in the order they were created.
     pub(crate) fn describe_outputs(&self) -> Vec<OutputDescription> {
-        self.outputs
-            .iter()
-            .map(VirtualOutput::description)
-            .collect()
+        self.outputs.iter().map(OutputState::description).collect()
     }
 
     /// Destroys the globals of outputs removed at least [`RETIRED_GLOBAL_LIFETIME`]
@@ -845,7 +905,9 @@ pub const MAX_OUTPUTS: usize = 16;
 /// refused where the output is made, and the renderer's error for a buffer it cannot make.
 pub(crate) fn output_error(refusal: Refusal) -> Error {
     match refusal {
-        Refusal::OutputPastRendererLimit { .. } | Refusal::OutputRefusedByLayout(_) => {
+        Refusal::OutputPastRendererLimit { .. }
+        | Refusal::OutputRefusedByLayout(_)
+        | Refusal::OutputRefusedByScreen(_) => {
             // The refusal's sentence starts with the words the error's text adds before an
             // invalid output's reason (`Error`'s `Display`): the reason is what follows them,
             // and the tests check both texts agree.
@@ -868,193 +930,28 @@ fn renderer_failed(error: Error) -> Refusal {
     }
 }
 
+/// The refusal for a mode its screen does not take.
+fn refused_by_screen(why: Refused) -> Refusal {
+    Refusal::OutputRefusedByScreen(why.0)
+}
+
 /// How long the global of a removed output stays, disabled, before it is destroyed: a client
 /// that asked to bind it before it was told of its removal must not be ended for it, as it
 /// would be for binding a global that no longer exists.
 pub const RETIRED_GLOBAL_LIFETIME: Duration = Duration::from_secs(10);
 
 /// `mode`'s size and rate as `wl_output` tells them.
-fn smithay_mode(mode: &OutputMode) -> Mode {
-    Mode {
+fn smithay_mode(mode: &OutputMode) -> WlMode {
+    WlMode {
         size: (to_i32(mode.width()), to_i32(mode.height())).into(),
         refresh: to_i32(mode.refresh_millihertz()),
     }
-}
-
-/// A rate in Hz, from millihertz.
-fn hertz(millihertz: u32) -> f64 {
-    f64::from(millihertz) / 1_000.0
 }
 
 /// A side or a rate as Smithay takes it, as an `i32`: sides are checked against the renderer's
 /// limit, and rates against 1,000 Hz, far below `i32::MAX`, before they get here.
 pub(crate) fn to_i32(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
-}
-
-/// A refresh of an output: its number, counting from 0 at the output's creation, and when it
-/// starts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RefreshAt {
-    /// Its number.
-    pub seq: u64,
-    /// When it starts, on Yuna's clock.
-    pub at: Duration,
-}
-
-/// When an output refreshes: at boundaries a fixed period apart, or as a VRR panel does
-/// ([ADR-0023](../../../docs/adr/0023-frames-presentation-and-the-clock.md),
-/// [ADR-0046](../../../docs/adr/0046-emulated-vrr-amdgpus-rule-checked-on-the-monitor.md)).
-///
-/// Its boundaries, or its panel, count refreshes from 0 at their start: the output's creation,
-/// or the last change of its rate or VRR range. The output's own numbers go on across a change:
-/// their refresh `k` is the output's refresh `first_seq + k`, so that presentation feedback
-/// never counts back.
-#[derive(Debug)]
-pub(crate) struct Timing {
-    /// The output's refresh that is its boundaries' or its panel's refresh 0.
-    first_seq: u64,
-    cadence: Cadence,
-}
-
-#[derive(Debug)]
-enum Cadence {
-    Fixed(Boundaries),
-    Variable(Panel),
-}
-
-impl Timing {
-    /// The timing of `mode` whose refresh `first_seq` begins at `start`: at a fixed rate,
-    /// boundaries a period apart from then; under VRR, a panel whose refresh in progress began
-    /// then.
-    pub fn new(mode: &OutputMode, start: Duration, first_seq: u64) -> Timing {
-        let rate = mode.refresh_millihertz();
-        let cadence = match mode.vrr_min_millihertz() {
-            Some(min) => Cadence::Variable(Panel::new(min, rate, start)),
-            None => Cadence::Fixed(Boundaries {
-                created_at: start,
-                refresh_millihertz: rate,
-            }),
-        };
-        Timing { first_seq, cadence }
-    }
-
-    /// Whether it runs under VRR.
-    pub fn is_variable(&self) -> bool {
-        matches!(self.cadence, Cadence::Variable(_))
-    }
-
-    /// The output's refresh `seq` as its boundaries or its panel number it. A refresh is never
-    /// asked of before `first_seq`: the output's last refresh is that one at least.
-    fn own(&self, seq: u64) -> u64 {
-        seq.saturating_sub(self.first_seq)
-    }
-
-    /// The first refresh a frame ready at `ready` can show at, after the output's `last`: at a
-    /// fixed rate, the first boundary at or after it; under VRR, the panel's answer. With
-    /// `paced`, for a refresh with nothing new to draw, not before a shortest refresh after
-    /// `last` either: at rest the panel never learns of a refresh that drew nothing, and callbacks
-    /// asked without damage must come once a shortest refresh, never in a loop.
-    pub fn reachable(&self, ready: Duration, last: RefreshAt, paced: bool) -> RefreshAt {
-        match &self.cadence {
-            Cadence::Fixed(boundaries) => {
-                let k = boundaries
-                    .first_at_or_after(ready)
-                    .max(self.own(last.seq) + 1);
-                RefreshAt {
-                    seq: self.first_seq.saturating_add(k),
-                    at: boundaries.at(k),
-                }
-            }
-            Cadence::Variable(panel) => {
-                let ready = if paced {
-                    let after_last = last.at.saturating_add(panel.shortest());
-                    ready.max(after_last.saturating_sub(panel.blank()))
-                } else {
-                    ready
-                };
-                let (seq, at) = panel.first_reachable(ready);
-                RefreshAt {
-                    seq: self.first_seq.saturating_add(seq).max(last.seq + 1),
-                    at,
-                }
-            }
-        }
-    }
-
-    /// Whether a frame drawn at `now` shows at once: the output is idle. Under VRR, a frame
-    /// shows a vertical blank after it is ready at the soonest.
-    pub fn is_idle(&self, now: Duration, last: RefreshAt, paced: bool) -> bool {
-        match &self.cadence {
-            Cadence::Fixed(boundaries) => now >= boundaries.at(self.own(last.seq) + 1),
-            Cadence::Variable(panel) => {
-                self.reachable(now, last, paced).at == now.saturating_add(panel.blank())
-            }
-        }
-    }
-
-    /// Where a frame whose drawing ended at `ready` is presented, never before the refresh it
-    /// aimed at: an earlier one is the frame before's. A VRR panel records it. During a motion
-    /// on a VRR output, a refresh that drew nothing shows its frame again through it too
-    /// ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
-    pub fn present(&mut self, ready: Duration, aimed: RefreshAt, last: RefreshAt) -> RefreshAt {
-        let reached = self.reachable(ready, last, false);
-        let presented = if reached.seq < aimed.seq {
-            aimed
-        } else {
-            reached
-        };
-        let own = self.own(presented.seq);
-        if let Cadence::Variable(panel) = &mut self.cadence {
-            panel.flip(ready, own, presented.at);
-        }
-        presented
-    }
-
-    /// The refresh `wp_presentation` gives: the period, or a VRR panel's shortest refresh.
-    pub fn refresh(&self, period: Duration) -> Refresh {
-        match &self.cadence {
-            Cadence::Fixed(_) => Refresh::Fixed(period),
-            Cadence::Variable(panel) => Refresh::Variable(panel.shortest()),
-        }
-    }
-}
-
-/// An output's refresh boundaries at one rate: boundary 0 is when they were made, and boundary
-/// `k` comes `k` periods later, to the nanosecond below, computed from the rate so that errors
-/// never add up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Boundaries {
-    /// When they were made: the output's creation, or the last change of its rate.
-    pub created_at: Duration,
-    pub refresh_millihertz: u32,
-}
-
-impl Boundaries {
-    /// The time of boundary `k`.
-    pub fn at(&self, k: u64) -> Duration {
-        let nanos =
-            u128::from(k) * NANOS_PER_SECOND_IN_MILLIHERTZ / u128::from(self.refresh_millihertz);
-        self.created_at.saturating_add(Duration::from_nanos(
-            u64::try_from(nanos).unwrap_or(u64::MAX),
-        ))
-    }
-
-    /// The first boundary at `time` or after it.
-    pub fn first_at_or_after(&self, time: Duration) -> u64 {
-        let elapsed = time.saturating_sub(self.created_at).as_nanos();
-        let estimate = (elapsed * u128::from(self.refresh_millihertz))
-            .div_ceil(NANOS_PER_SECOND_IN_MILLIHERTZ);
-        let mut k = u64::try_from(estimate).unwrap_or(u64::MAX);
-        // `at` rounds down: the estimate may be one off either way.
-        while k > 0 && self.at(k - 1) >= time {
-            k -= 1;
-        }
-        while self.at(k) < time {
-            k += 1;
-        }
-        k
-    }
 }
 
 #[cfg(test)]
@@ -1078,6 +975,7 @@ mod tests {
                 limit: 16_384,
             },
             Refusal::OutputRefusedByLayout(Box::new(Refusal::InvalidValue)),
+            Refusal::OutputRefusedByScreen("the monitor has no such mode".to_owned()),
             Refusal::RendererFailed("cannot allocate an output's buffer: none left".to_owned()),
         ];
         for refused in refusals {
@@ -1085,7 +983,9 @@ mod tests {
             assert_eq!(error.to_string(), refused.to_string(), "{refused:?}");
             let invalid = matches!(
                 refused,
-                Refusal::OutputPastRendererLimit { .. } | Refusal::OutputRefusedByLayout(_)
+                Refusal::OutputPastRendererLimit { .. }
+                    | Refusal::OutputRefusedByLayout(_)
+                    | Refusal::OutputRefusedByScreen(_)
             );
             assert_eq!(
                 matches!(error, Error::InvalidOutput(_)),
@@ -1166,61 +1066,5 @@ mod tests {
             OutputMode::default().period(),
             Duration::from_nanos(4_166_666)
         );
-    }
-
-    fn boundaries_at_240_hz() -> Boundaries {
-        Boundaries {
-            created_at: Duration::from_secs(1_000),
-            refresh_millihertz: 240_000,
-        }
-    }
-
-    #[test]
-    fn boundaries_are_the_creation_plus_whole_periods() {
-        let b = boundaries_at_240_hz();
-        assert_eq!(b.at(0), Duration::from_secs(1_000));
-        assert_eq!(
-            b.at(1),
-            Duration::from_secs(1_000) + Duration::from_nanos(4_166_666)
-        );
-        assert_eq!(
-            b.at(3),
-            Duration::from_secs(1_000) + Duration::from_nanos(12_500_000)
-        );
-        // A second of boundaries ends exactly on the second: errors never add up.
-        assert_eq!(b.at(240), Duration::from_secs(1_001));
-        assert_eq!(b.at(240 * 3_600), Duration::from_secs(4_600));
-    }
-
-    #[test]
-    fn the_boundary_at_or_after_a_time() {
-        let b = boundaries_at_240_hz();
-        let start = b.at(0);
-        assert_eq!(b.first_at_or_after(start), 0);
-        assert_eq!(b.first_at_or_after(b.at(1)), 1);
-        assert_eq!(b.first_at_or_after(b.at(1) + Duration::from_nanos(1)), 2);
-        assert_eq!(b.first_at_or_after(b.at(1) - Duration::from_nanos(1)), 1);
-        // Before the output existed, its first boundary is its creation.
-        assert_eq!(b.first_at_or_after(start - Duration::from_secs(1)), 0);
-        for k in [7, 239, 240, 241, 100_000] {
-            assert_eq!(b.first_at_or_after(b.at(k)), k);
-            assert_eq!(b.first_at_or_after(b.at(k) - Duration::from_nanos(1)), k);
-            assert_eq!(
-                b.first_at_or_after(b.at(k) + Duration::from_nanos(1)),
-                k + 1
-            );
-        }
-    }
-
-    #[test]
-    fn boundaries_at_a_rate_that_does_not_divide_a_second() {
-        let b = Boundaries {
-            created_at: Duration::ZERO,
-            refresh_millihertz: 59_940,
-        };
-        for k in [1, 2, 59, 60, 1_000, 1_000_000] {
-            assert_eq!(b.first_at_or_after(b.at(k)), k);
-            assert!(b.at(k) > b.at(k - 1));
-        }
     }
 }
