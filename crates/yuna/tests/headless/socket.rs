@@ -304,8 +304,10 @@ fn msg_command(arguments: &[&str]) -> Command {
 fn printed(output: &Output) -> (Value, String) {
     let reply = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
         panic!(
-            "not JSON: {:?}",
-            String::from_utf8_lossy(&output.stdout).into_owned()
+            "not JSON, {}: {:?}, {:?}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         )
     });
     (reply, String::from_utf8_lossy(&output.stderr).into_owned())
