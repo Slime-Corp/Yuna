@@ -49,7 +49,9 @@ pub struct Aim {
 #[derive(Debug, Default)]
 pub struct Drawings {
     /// When each drawing ended and how long it took from its deadline, oldest first, none
-    /// ended [`DRAWING_WINDOW`] or longer ago: at most one a boundary, so a scan stays short.
+    /// ended [`DRAWING_WINDOW`] or longer ago. One that a later drawing took as long as, or longer, is
+    /// left out, as it can never be the longest again: so the first is the longest, read at each frame
+    /// without a scan of the window.
     recent: VecDeque<(Duration, Duration)>,
     /// How long the last drawing took, however long ago it ended.
     last: Option<Duration>,
@@ -59,6 +61,13 @@ impl Drawings {
     /// Records a drawing that ended at `ended` and took `took` from its deadline.
     pub fn record(&mut self, ended: Duration, took: Duration) {
         self.forget_old(ended);
+        while self
+            .recent
+            .back()
+            .is_some_and(|&(_, earlier)| earlier <= took)
+        {
+            self.recent.pop_back();
+        }
         self.recent.push_back((ended, took));
         self.last = Some(took);
     }
@@ -78,10 +87,8 @@ impl Drawings {
     pub fn longest(&mut self, now: Duration) -> Duration {
         self.forget_old(now);
         self.recent
-            .iter()
-            .map(|&(_, took)| took)
-            .max()
-            .unwrap_or(Duration::ZERO)
+            .front()
+            .map_or(Duration::ZERO, |&(_, took)| took)
     }
 
     /// How long a drawing starting at `now` is expected to take, on an output of refresh period
@@ -176,6 +183,28 @@ mod tests {
             drawings.longest(t + 4 * MS + DRAWING_WINDOW),
             Duration::ZERO
         );
+    }
+
+    /// The longest is that of a scan of every drawing of the window, whatever their order.
+    #[test]
+    fn the_longest_is_that_of_the_whole_window() {
+        let mut drawings = Drawings::default();
+        let mut all: Vec<(Duration, Duration)> = Vec::new();
+        let mut random = 1_u32;
+        let mut now = Duration::from_secs(100);
+        for _ in 0..5_000 {
+            // Numerical Recipes' generator: its high bits are random enough.
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            now += MS * (random >> 26);
+            let took = MS / 4 * (random >> 16 & 0x1f);
+            drawings.record(now, took);
+            all.push((now, took));
+            let seen = now + MS * (random >> 8 & 0x3f);
+            let window = all.iter().filter(|(at, _)| *at + DRAWING_WINDOW > seen);
+            let longest = window.map(|&(_, took)| took).max();
+            assert_eq!(drawings.longest(seen), longest.unwrap_or(Duration::ZERO));
+            now = seen;
+        }
     }
 
     #[test]

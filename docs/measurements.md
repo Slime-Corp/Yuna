@@ -9,6 +9,24 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.22 — What a screen behind a contract costs a frame (2026-12-30)
+
+`nix develop .#parity -c cargo run --release -p yuna-bench -- parity run --base baseline --scenario partial,scaled,many`,
+CI's tier, instructions and not times, on the high tier's desktop, other work beside it. Yuna's own instructions a frame:
+
+| Scenario | The baseline, `910898b` | `main` before M2.22, `1b7de89` | M2.22 at first | M2.22 |
+|---|---:|---:|---:|---:|
+| `partial` | 107,214 | 107,640 | 107,967 | 106,066 |
+| `scaled` | 107,228 | | 107,894 | 106,061 |
+| `many` | 109,514 | | 110,203 | 108,372 |
+
+*At first*, `partial` was measured here against `main`, `scaled` and `many` by CI, on an AMD EPYC 9V74, where the three were
+called worse, for 643 to 657 allowed. The contract costs some 330 a frame: calls between crates that were one function. What gave
+them back, and more, stood beside: the longest of an output's recent drawings was looked for among some 120 at each frame,
+1,950 instructions, and is now the first of a list that keeps only those that can still be the longest.
+
+No frame of a client's makes Yuna's own code allocate, nor does the process allocate more. Not measured: times.
+
 ## M2.25, the trial's second milestone — A message read and written as its type (2026-12-29)
 
 The same program and the same conditions as [below](#m225-the-trials-first-milestone--a-message-on-yunas-own-wire-2026-12-29),
