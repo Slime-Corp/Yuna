@@ -401,11 +401,6 @@ impl DragOffer {
         }
     }
 
-    /// Whether the drag is over the target, or dropped there.
-    pub(crate) fn is_under_drag(&self) -> bool {
-        matches!(self.answers.lock().stage, Stage::Over | Stage::Dropped)
-    }
-
     /// Whether the drag is over the target, which may not be told yet. The source is told what the
     /// target answered once the drag is back there, and that no action is chosen as it goes.
     pub(crate) fn set_over(&self, is_over: bool) {

@@ -918,6 +918,63 @@ fn an_agents_release_waits_for_the_window_under_a_wayland_drag() {
     }
 }
 
+/// It waits too for a window whose program reads nothing as the drag comes over it, so that nothing
+/// is told of it yet: once that program reads and accepts, the drop is its own.
+#[test]
+fn an_agents_release_waits_for_a_window_that_was_frozen_as_the_drag_came() {
+    let (mut compositor, seat) = agent_seat();
+    let mut wl = SelectionClient::connect_to(&mut compositor, seat);
+    wl.take_pointer(&mut compositor);
+    open(&mut compositor, &mut wl.client);
+    let mut frozen = SelectionClient::connect_to(&mut compositor, seat);
+    frozen.take_pointer(&mut compositor);
+    open(&mut compositor, &mut frozen.client);
+    let [from, onto] = [0, 1].map(|index| {
+        let window = windows_of(&compositor, seat)[index];
+        inside(&compositor, window)
+    });
+    // Past what its socket holds.
+    for motion in 0..80_000 {
+        let x = onto.1 + f64::from(motion % 50);
+        compositor
+            .pointer_move(seat, Some(onto.0), x, onto.2)
+            .expect("the pointer moves");
+        compositor.dispatch(Some(Duration::ZERO)).expect("a round");
+    }
+
+    let mut agent = AgentDrag::new(compositor, seat, wl);
+    agent.pointer(1, "press", Some(from), false);
+    agent.settle(Duration::from_millis(50));
+    let origin = agent.wl.client.window(0).surface.clone();
+    let serial = agent.wl.press_serial();
+    let source = agent
+        .wl
+        .start_drag_for(&[TEXT], Some(DndAction::Copy), &origin, serial);
+    agent.wl.client.send();
+    agent.settle(Duration::from_millis(50));
+    agent.pointer(2, "move", Some(onto), false);
+    let sent = Instant::now();
+    agent.send(3, "release", None);
+    while sent.elapsed() < Duration::from_millis(300) {
+        assert!(agent.mcp.replies().is_empty(), "nothing accepted yet");
+        thread::sleep(Duration::from_millis(1));
+    }
+    let (serial, offer) = agent.until("the drag enters", false, |_, _| {
+        frozen.read_events();
+        frozen.state.drags.iter().find_map(|event| match event {
+            DragEvent::Enter { serial, offer } => Some((*serial, (*offer)?)),
+            _ => None,
+        })
+    });
+    frozen.accept(offer, serial, Some(TEXT));
+    frozen.set_actions(offer, DndAction::Copy, DndAction::Copy);
+    frozen.client.send();
+    agent.until("the drop", false, |agent, _| {
+        let told = &agent.wl.source(source).drag;
+        told.contains(&SourceDragEvent::DropPerformed).then_some(())
+    });
+}
+
 /// A program that asks for one drag after another with one press, faster than the program under the
 /// pointer reads: the first goes on, the others are refused, and that program is not cut off
 /// ([ADR-0131](../../../../docs/adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)).

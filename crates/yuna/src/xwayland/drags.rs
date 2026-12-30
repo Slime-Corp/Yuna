@@ -33,7 +33,7 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::compositor::give_role;
 use wayland_server::protocol::wl_data_device_manager::DndAction;
 use wayland_server::protocol::wl_surface::WlSurface;
-use yuna_seat::{DragId, Event};
+use yuna_seat::{DragId, Event, On};
 use yuna_types::{ClientId, SeatId, SurfaceId};
 
 use super::bridge::{MAX_X11_TRANSFERS, WaylandReader};
@@ -377,10 +377,15 @@ impl FromWayland {
         self.entered.iter_mut().find(|it| it.client == client)
     }
 
-    /// The offer of the surface that it is over.
-    fn offer_under_it(&self) -> Option<&DragOffer> {
-        let mut offers = self.entered.iter().filter_map(|it| it.offer.as_ref());
-        offers.find(|offer| offer.is_under_drag())
+    /// Whether what it is over, `on`, may still accept it: its program did not, or reads nothing and is
+    /// not told of it yet.
+    fn awaits_an_answer(&self, on: On) -> bool {
+        let mut entered = self.entered.iter();
+        let entered = entered.find(|it| it.client == on.client && it.surface == on.surface);
+        entered.is_none_or(|it| {
+            let offer = it.offer.as_ref();
+            offer.is_some_and(|offer| offer.offers_something() && !offer.is_accepted())
+        })
     }
 
     /// Whether the drag is over each surface that it entered: `over`, a program's, or none of them.
@@ -664,8 +669,8 @@ impl State {
     /// pointer does not hold `button` on a window, or when no drag can start: from a Wayland client
     /// without a data device.
     pub(crate) fn held_press(&self, seat: SeatId, button: u32) -> Option<HeldPress> {
-        let mut held = self.seat(seat)?.rules.as_ref()?.seat().buttons();
-        if !held.any(|held| held == button) {
+        let rules = self.seat(seat)?.rules.as_ref()?.seat();
+        if !rules.buttons().any(|held| held == button) {
             return None;
         }
         let drags = &self.x11.drags;
@@ -679,8 +684,8 @@ impl State {
         }
         let not_accepted = running
             .filter(|glue| glue.source.is_alive())
-            .and_then(FromWayland::offer_under_it)
-            .is_some_and(|offer| offer.offers_something() && !offer.is_accepted());
+            .zip(rules.drag_over())
+            .is_some_and(|(glue, on)| glue.awaits_an_answer(on));
         Some(if not_accepted {
             HeldPress::Unsettled
         } else {
