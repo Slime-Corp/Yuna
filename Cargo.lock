@@ -965,6 +965,7 @@ version = "0.1.0"
 name = "yuna-input"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "xkbcommon",
  "yuna-seat",
  "yuna-types",

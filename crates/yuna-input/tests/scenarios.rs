@@ -36,6 +36,7 @@ const NONE: Modifiers = Modifiers {
 const SHIFT: u32 = 1;
 const CAPS: u32 = 2;
 const CTRL: u32 = 4;
+const LEVEL_THREE: u32 = 128;
 
 /// A client's virtual device.
 fn virtual_device(number: u64) -> Device {
@@ -340,13 +341,19 @@ fn modifiers_go_with_the_device_that_asked_them_and_the_others_stay() {
     );
 
     // What another asks too, until it goes as well.
-    let mut stage = Stage::new("us");
-    stage.ask(one, depressed(SHIFT));
-    stage.ask(other, depressed(SHIFT));
-    stage.gone(one);
-    assert_eq!(stage.now(), depressed(SHIFT));
-    stage.gone(other);
-    assert_eq!(stage.now(), NONE);
+    let latched = Modifiers {
+        latched: SHIFT,
+        ..NONE
+    };
+    for asked in [depressed(SHIFT), latched, locked(CAPS)] {
+        let mut stage = Stage::new("us");
+        stage.ask(one, asked);
+        stage.ask(other, asked);
+        stage.gone(one);
+        assert_eq!(stage.now(), asked);
+        stage.gone(other);
+        assert_eq!(stage.now(), NONE);
+    }
 
     // What it asked last.
     let mut stage = Stage::new("us");
@@ -392,6 +399,125 @@ fn a_group_that_a_device_locked_goes_with_it() {
     stage.ask(AGENT, group(0));
     stage.gone(virtual_device(1));
     assert_eq!(stage.now(), group(0));
+}
+
+#[test]
+fn a_group_that_another_device_asks_too_stays() {
+    let mut stage = Stage::new("us,fr,de");
+    let (one, other) = (virtual_device(1), virtual_device(2));
+    let group = |group| Modifiers { group, ..NONE };
+    stage.ask(one, group(1));
+    stage.ask(other, group(1));
+    stage.gone(one);
+    assert_eq!(stage.now(), group(1));
+    stage.gone(other);
+    assert_eq!(stage.now(), NONE);
+    // Nor does one that is asked by nobody any more come back.
+    stage.ask(one, group(1));
+    stage.ask(other, group(2));
+    stage.gone(one);
+    assert_eq!(stage.now(), group(2));
+    stage.gone(other);
+    assert_eq!(stage.now(), NONE);
+}
+
+#[test]
+fn a_group_that_a_key_chose_after_a_device_stays_when_it_goes() {
+    let mut stage = Stage::with(&keymap_with("us,ru", "grp:caps_toggle"));
+    let one = virtual_device(1);
+    let second = Modifiers { group: 1, ..NONE };
+    stage.ask(one, second);
+    stage.tap(AGENT, CAPS_LOCK);
+    assert_eq!(stage.now(), NONE);
+    stage.tap(AGENT, CAPS_LOCK);
+    assert_eq!(stage.now(), second);
+    stage.gone(one);
+    assert_eq!(stage.now(), second);
+}
+
+#[test]
+fn a_group_held_by_a_key_ends_with_the_key_whoever_goes_before() {
+    for asked in [depressed(CTRL), Modifiers { group: 1, ..NONE }] {
+        for asks_first in [true, false] {
+            let mut stage = Stage::with(&keymap_with("us,ru", "grp:switch"));
+            let one = virtual_device(1);
+            if asks_first {
+                stage.ask(one, asked);
+            }
+            stage.key(AGENT, RIGHT_ALT, true);
+            if !asks_first {
+                stage.ask(one, asked);
+            }
+            stage.gone(one);
+            stage.key(AGENT, RIGHT_ALT, false);
+            assert_eq!(stage.now(), NONE, "{asked:?}, asked first: {asks_first}");
+        }
+    }
+}
+
+#[test]
+fn what_a_key_held_does_comes_back_once_the_device_that_undid_it_goes() {
+    for (options, key) in [("", LEFT_SHIFT), ("grp:switch", RIGHT_ALT)] {
+        let mut stage = Stage::with(&keymap_with("us,ru", options));
+        let (one, two) = (virtual_device(1), virtual_device(2));
+        stage.key(AGENT, key, true);
+        let held = stage.now();
+        assert_ne!(held, NONE);
+        stage.ask(one, NONE);
+        stage.ask(two, NONE);
+        assert_eq!(stage.now(), NONE);
+        // The last to have asked is there still.
+        stage.gone(one);
+        assert_eq!(stage.now(), NONE);
+        stage.gone(two);
+        assert_eq!(stage.now(), held);
+        stage.key(AGENT, key, false);
+        assert_eq!(stage.now(), NONE);
+    }
+}
+
+#[test]
+fn a_key_holds_what_it_does_in_the_group_where_it_was_pressed() {
+    // The right Alt chooses the third level in `fr`, the second, and is Alt in `us`.
+    let mut stage = Stage::new("us,fr");
+    let one = virtual_device(1);
+    let in_fr = |depressed| Modifiers {
+        depressed,
+        group: 1,
+        ..NONE
+    };
+    stage.ask(AGENT, in_fr(0));
+    stage.ask(one, in_fr(LEVEL_THREE));
+    stage.key(AGENT, RIGHT_ALT, true);
+    stage.gone(one);
+    assert_eq!(stage.now(), in_fr(LEVEL_THREE));
+}
+
+#[test]
+fn a_lock_put_back_by_a_key_stays() {
+    let mut stage = Stage::new("us");
+    let one = virtual_device(1);
+    stage.ask(one, locked(CAPS));
+    stage.tap(AGENT, CAPS_LOCK);
+    assert_eq!(stage.now(), NONE);
+    stage.tap(AGENT, CAPS_LOCK);
+    stage.gone(one);
+    assert_eq!(stage.now(), locked(CAPS));
+}
+
+#[test]
+fn a_caps_lock_held_locks_on_the_next_keymap() {
+    let mut stage = Stage::new("us");
+    let own = virtual_device(1);
+    stage.give(own, Some(&given("fr")));
+    stage.tap(own, CAPS_LOCK);
+    // What was locked is not kept, but the key is held there.
+    stage.give(own, Some(&given("de")));
+    assert_eq!(stage.now(), NONE);
+    stage.key(own, CAPS_LOCK, true);
+    stage.give(own, Some(&given("fr")));
+    stage.key(own, CAPS_LOCK, false);
+    assert_eq!(stage.now(), locked(CAPS));
 }
 
 #[test]
@@ -474,6 +600,28 @@ fn a_clients_keymap_is_refused_when_it_cannot_be_trusted() {
         GivenKeymap::read(&reader, 10),
         Err(KeymapRefusal::Unread(_))
     ));
+}
+
+#[test]
+fn the_keymaps_that_programs_send_are_taken() {
+    // Whole, as most do; and short, as wtype.
+    for layout in ["us", "fr,us,ru,de", "jp", "in", "ch", "cn"] {
+        given(layout);
+    }
+    let short = "xkb_keymap {\n\
+        xkb_keycodes \"(unnamed)\" {\nminimum = 8;\nmaximum = 10;\n<K1> = 9;\n};\n\
+        xkb_types \"(unnamed)\" { include \"complete\" };\n\
+        xkb_compatibility \"(unnamed)\" { include \"complete\" };\n\
+        xkb_symbols \"(unnamed)\" {\nkey <K1> {[eacute]};\n};\n};\n";
+    let by_names = "xkb_keymap {\n\
+        xkb_keycodes { include \"evdev+aliases(qwerty)\" };\n\
+        xkb_types { include \"complete\" };\n\
+        xkb_compat { include \"complete\" };\n\
+        xkb_symbols { include \"pc+us+fr(oss):2+inet(evdev)\" };\n};\n";
+    for text in [short, by_names] {
+        let read = GivenKeymap::read(&file_of(text.as_bytes()), text.len());
+        assert!(read.is_ok(), "{read:?}");
+    }
 }
 
 #[test]

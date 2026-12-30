@@ -12,5 +12,8 @@ xkbcommon.workspace = true
 yuna-seat = { path = "../yuna-seat" }
 yuna-types = { path = "../yuna-types" }
 
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true

@@ -15,10 +15,23 @@ pub(crate) struct Keyboard {
     pub keymap: KeymapId,
     /// The keymap as clients are given it.
     pub text: String,
+    /// What is in effect.
     state: xkb::State,
+    /// What the keys held do by themselves, without what devices asked.
+    by_keys: xkb::State,
 }
 
 impl Keyboard {
+    fn new(id: KeyboardId, keymap: KeymapId, text: String, compiled: &xkb::Keymap) -> Keyboard {
+        Keyboard {
+            id,
+            keymap,
+            text,
+            state: xkb::State::new(compiled),
+            by_keys: xkb::State::new(compiled),
+        }
+    }
+
     /// Whether the keymap names `key`, as Linux numbers it: any other types nothing.
     pub fn names(&self, key: u32) -> bool {
         let key = xkb_key(key);
@@ -30,17 +43,31 @@ impl Keyboard {
         modifiers_of(&self.state)
     }
 
-    /// Presses or releases `key`: the modifiers after it.
-    pub fn press(&mut self, key: u32, pressed: bool) -> Modifiers {
-        let direction = if pressed {
-            xkb::KeyDirection::Down
-        } else {
-            xkb::KeyDirection::Up
+    /// Presses or releases `key`.
+    fn press(&mut self, key: u32, pressed: bool) {
+        let Some(key) = xkb_key(key) else {
+            return;
         };
-        if let Some(key) = xkb_key(key) {
-            self.state.update_key(key, direction);
-        }
-        self.modifiers()
+        let direction = || match pressed {
+            true => xkb::KeyDirection::Down,
+            false => xkb::KeyDirection::Up,
+        };
+        // The key does there what it does here: in the same group, with the same locks.
+        self.by_keys.update_mask(
+            self.by_keys.serialize_mods(xkb::STATE_MODS_DEPRESSED),
+            self.state.serialize_mods(xkb::STATE_MODS_LATCHED),
+            self.state.serialize_mods(xkb::STATE_MODS_LOCKED),
+            self.by_keys.serialize_layout(xkb::STATE_LAYOUT_DEPRESSED),
+            self.state.serialize_layout(xkb::STATE_LAYOUT_LATCHED),
+            self.locked_group(),
+        );
+        self.by_keys.update_key(key, direction());
+        self.state.update_key(key, direction());
+    }
+
+    /// The group locked, whatever a key held puts over it.
+    fn locked_group(&self) -> u32 {
+        self.state.serialize_layout(xkb::STATE_LAYOUT_LOCKED)
     }
 
     /// Puts these modifiers in effect: the modifiers after it, those that the keymap knows.
@@ -50,20 +77,45 @@ impl Keyboard {
         self.modifiers()
     }
 
-    /// What `keys`, held, depress by themselves.
-    fn depressed_by(&self, keys: &[u32]) -> u32 {
-        modifiers_of(&state_with(&self.state.get_keymap(), keys)).depressed
+    /// Leaves these modifiers in effect, and this group locked under what a key held puts over it;
+    /// with `keys_again`, what the keys held do comes back too.
+    fn leave(&mut self, left: Modifiers, keys_again: bool) {
+        let (depressed, over) = match keys_again {
+            true => (modifiers_of(&self.by_keys).depressed, &self.by_keys),
+            false => (0, &self.state),
+        };
+        let group_over = over.serialize_layout(xkb::STATE_LAYOUT_DEPRESSED);
+        self.state.update_mask(
+            left.depressed | depressed,
+            left.latched,
+            left.locked,
+            group_over,
+            self.state.serialize_layout(xkb::STATE_LAYOUT_LATCHED),
+            left.group,
+        );
     }
 }
 
-/// What a virtual device asked to be in effect.
+/// What a virtual device asked to be in effect, less what another ended since.
 #[derive(Debug, Clone, Copy)]
 struct Set {
+    /// The modifiers, and the group that it locked.
     asked: Modifiers,
     /// What was not in effect without it, which goes with it.
     added: Modifiers,
-    /// The group before it.
+    /// The group locked before it.
     group_before: u32,
+}
+
+impl Set {
+    /// What is no longer in effect is no longer asked: who puts it back has it.
+    fn keep(&mut self, now: Modifiers) {
+        for kept in [&mut self.asked, &mut self.added] {
+            kept.depressed &= now.depressed;
+            kept.latched &= now.latched;
+            kept.locked &= now.locked;
+        }
+    }
 }
 
 /// A device with a keymap or modifiers of its own.
@@ -78,6 +130,7 @@ struct Known {
 pub(crate) struct Keyboards {
     /// The seat's own first, always.
     keyboards: Vec<Keyboard>,
+    /// Those that asked modifiers in the order that they did.
     devices: Vec<Known>,
     /// The number of the last keyboard or keymap named.
     last: u64,
@@ -86,12 +139,7 @@ pub(crate) struct Keyboards {
 impl Keyboards {
     pub fn new(own: &xkb::Keymap) -> Keyboards {
         Keyboards {
-            keyboards: vec![Keyboard {
-                id: OWN,
-                keymap: KeymapId(0),
-                text: text_of(own),
-                state: xkb::State::new(own),
-            }],
+            keyboards: vec![Keyboard::new(OWN, KeymapId(0), text_of(own), own)],
             devices: Vec::new(),
             last: 0,
         }
@@ -104,7 +152,7 @@ impl Keyboards {
         found.unwrap_or(&self.keyboards[0])
     }
 
-    pub fn of_mut(&mut self, device: Device) -> &mut Keyboard {
+    fn of_mut(&mut self, device: Device) -> &mut Keyboard {
         let id = self.id_of(device);
         let index = self.keyboards.iter().position(|it| it.id == id);
         &mut self.keyboards[index.unwrap_or(0)]
@@ -136,9 +184,10 @@ impl Keyboards {
         }
         let index = self.keyboards.iter().position(|it| it.id == id);
         let keyboard = &mut self.keyboards[index.unwrap_or(0)];
-        keyboard.keymap = name;
-        keyboard.text = text;
-        keyboard.state = state_with(keymap, keys);
+        *keyboard = Keyboard::new(id, name, text, keymap);
+        for &key in keys {
+            keyboard.press(key, true);
+        }
         (keyboard.id, name, keyboard.modifiers())
     }
 
@@ -148,12 +197,7 @@ impl Keyboards {
         let name = self.name(&text);
         self.last += 1;
         let id = KeyboardId(self.last);
-        self.keyboards.push(Keyboard {
-            id,
-            keymap: name,
-            text,
-            state: xkb::State::new(keymap),
-        });
+        self.keyboards.push(Keyboard::new(id, name, text, keymap));
         self.known(device).keyboard = id;
         (id, name)
     }
@@ -169,39 +213,67 @@ impl Keyboards {
         Some(id)
     }
 
-    /// Puts in effect the modifiers that `device` asks, whatever was: the modifiers after it.
-    pub fn set_modifiers(&mut self, device: Device, asked: Modifiers, keys: &[u32]) -> Modifiers {
-        // What it asked before is not what was there without it.
-        self.take_back(device, keys);
+    /// `device` presses or releases `key`: the modifiers after it. What the key ends or locks is no
+    /// device's asking any more.
+    pub fn press(&mut self, device: Device, key: u32, pressed: bool) -> Modifiers {
         let keyboard = self.of_mut(device);
-        let before = keyboard.modifiers();
+        let id = keyboard.id;
+        let group_before = keyboard.locked_group();
+        keyboard.press(key, pressed);
+        let (now, group) = (keyboard.modifiers(), keyboard.locked_group());
+        for set in self.sets_on(id) {
+            set.keep(now);
+            if group != group_before {
+                (set.asked.group, set.group_before) = (group, group);
+            }
+        }
+        now
+    }
+
+    /// Puts in effect the modifiers that `device` asks, whatever was: the modifiers after it.
+    pub fn set_modifiers(&mut self, device: Device, asked: Modifiers) -> Modifiers {
+        // What it asked before is not what was there without it.
+        self.take_back(device);
+        let keyboard = self.of_mut(device);
+        let id = keyboard.id;
+        let (before, group_before) = (keyboard.modifiers(), keyboard.locked_group());
         let now = keyboard.set(asked);
-        self.known(device).set = Some(Set {
-            asked,
-            added: Modifiers {
-                depressed: now.depressed & !before.depressed,
-                latched: now.latched & !before.latched,
-                locked: now.locked & !before.locked,
-                group: now.group,
-            },
-            group_before: before.group,
+        let group = keyboard.locked_group();
+        for set in self.sets_on(id) {
+            set.keep(now);
+        }
+        // It is the last to have asked.
+        self.devices.retain(|known| known.device != device);
+        self.devices.push(Known {
+            device,
+            keyboard: id,
+            set: Some(Set {
+                asked: Modifiers { group, ..now },
+                added: Modifiers {
+                    depressed: now.depressed & !before.depressed,
+                    latched: now.latched & !before.latched,
+                    locked: now.locked & !before.locked,
+                    group,
+                },
+                group_before,
+            }),
         });
         now
     }
 
-    /// Takes back the modifiers that `device` asked, but for those that `keys`, held on its
-    /// keyboard, or another device ask too: the modifiers after it. None when it asked nothing.
-    pub fn take_back(&mut self, device: Device, keys: &[u32]) -> Option<Modifiers> {
-        let known = self.devices.iter_mut().find(|it| it.device == device)?;
-        let id = known.keyboard;
+    /// Takes back the modifiers that `device` asked, but for those that keys held on its keyboard
+    /// or another device ask too; if it was the last to ask, what keys held do and it had undone
+    /// comes back. The modifiers after it, None when it asked nothing.
+    pub fn take_back(&mut self, device: Device) -> Option<Modifiers> {
+        let index = self.devices.iter().position(|it| it.device == device)?;
+        let id = self.devices[index].keyboard;
         let Set {
+            asked: Modifiers { group, .. },
             mut added,
             group_before,
-            ..
-        } = known.set.take()?;
+        } = self.devices[index].set.take()?;
         // What another asked too is its own from now on.
-        let others = self.devices.iter_mut().filter(|it| it.keyboard == id);
-        for other in others.filter_map(|other| other.set.as_mut()) {
+        for other in self.sets_on(id) {
             for (ours, asked, theirs) in [
                 (
                     &mut added.depressed,
@@ -223,19 +295,36 @@ impl Keyboards {
                 *ours &= !asked;
             }
         }
+        // The group is that of the last who asked: the next after this one finds what this one found.
+        let mut later = self.devices[index..].iter_mut();
+        let next = later.find_map(|it| it.set.as_mut().filter(|_| it.keyboard == id));
+        let is_the_last = next.is_none();
+        if let Some(next) = next
+            && next.group_before == group
+        {
+            next.group_before = group_before;
+        }
         let keyboard = self.of_mut(device);
         let now = keyboard.modifiers();
-        let by_keys = keyboard.depressed_by(keys);
-        Some(keyboard.set(Modifiers {
-            depressed: now.depressed & (!added.depressed | by_keys),
+        let locked_group = keyboard.locked_group();
+        let left = Modifiers {
+            depressed: now.depressed & !added.depressed,
             latched: now.latched & !added.latched,
             locked: now.locked & !added.locked,
-            group: if now.group == added.group {
+            group: if is_the_last && locked_group == group {
                 group_before
             } else {
-                now.group
+                locked_group
             },
-        }))
+        };
+        keyboard.leave(left, is_the_last);
+        Some(keyboard.modifiers())
+    }
+
+    /// What devices asked of a keyboard.
+    fn sets_on(&mut self, id: KeyboardId) -> impl Iterator<Item = &mut Set> {
+        let on_it = self.devices.iter_mut().filter(move |it| it.keyboard == id);
+        on_it.filter_map(|known| known.set.as_mut())
     }
 
     fn known(&mut self, device: Device) -> &mut Known {
@@ -259,15 +348,6 @@ impl Keyboards {
         self.last += 1;
         KeymapId(self.last)
     }
-}
-
-/// A fresh state of `keymap`, `keys` held.
-fn state_with(keymap: &xkb::Keymap, keys: &[u32]) -> xkb::State {
-    let mut state = xkb::State::new(keymap);
-    for key in keys.iter().filter_map(|&key| xkb_key(key)) {
-        state.update_key(key, xkb::KeyDirection::Down);
-    }
-    state
 }
 
 pub(crate) fn modifiers_of(state: &xkb::State) -> Modifiers {

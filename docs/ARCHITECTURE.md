@@ -229,7 +229,7 @@ Yuna still gives its devices to Smithay's seat, and M2.12e wires the crate.
 
 - **Its boundary.** It knows surfaces and clients by `yuna-types`' ids, and a drag, a keymap and a keyboard by a number that the core
   gives. The core calls it for each input and each surface that goes, with a serial and a time; it answers with the list of events
-  to send, and asks the core what is under a place through the trait `Space`.
+  to send, and asks the core what is under a place, and which window a surface is part of, through the trait `Space`.
 - **Its check.** [`seat_check.rs`](../crates/yuna/src/seat_check.rs) has it follow Smithay's seat, input by input, with
   `Config::check_seat`, which the tests turn on: a difference outside its list panics. It goes with Smithay's seat.
 
@@ -1383,7 +1383,8 @@ and each test file's documentation says what the file covers.
   liveness, every queue empty once every token is cleared.
 - **The seat's rules**: `crates/yuna-seat/tests/`: `scenarios.rs`, one test per rule; `properties.rs`, random sequences run twice,
   with programs that stop reading and without, which must end alike. `references/seat/` compares random sequences with Smithay's seat.
-  `crates/yuna-input/tests/`: a story for each rule of the keyboards; its keymaps are tested beside their code.
+  `crates/yuna-input/tests/`: `scenarios.rs`, a story for each rule of the keyboards; `properties.rs`, random devices that press, ask
+  modifiers and go; its keymaps are tested beside their code.
 - **Wayland's messages**: `crates/yuna-wayland/tests/`: `wire/`, one test per behaviour, libwayland's own cases among them;
   `exhausted.rs`, a program of its own, whose limit of open files it changes; `listening.rs`, the socket. `references/wayland/`
   compares random sessions, the generated types and the trace with libwayland's. `crates/yuna-wayland-generator/tests/` reads

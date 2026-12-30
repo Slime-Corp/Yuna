@@ -22,15 +22,21 @@ uses the rest [from M2.12e](#not-built-yet).
   wait for it when another keyboard is used. Refused: a state for each device, with which two keyboards do not work together, and one
   for the seat ([ADR-0224](../adr/0224-keyboards-that-share-a-keymap-share-a-state-compiled-on-the-state-thread.md)).
 - **Two keymaps of the same text are one for the clients**, who are not told it again.
-- **A keyboard that changes its keymap keeps its keys held**, read by the new one, and nothing locked. The seat's own does not change while
-  keys are held on it.
+- **A keyboard that changes its keymap keeps its keys held**, read by the new one as if they were pressed there: a Caps Lock held locks there,
+  one locked before does not stay. The seat's own does not change while keys are held on it.
 - **Keymaps are compiled where the seat is, once (owner)**: a click sent after a change must not pass before it.
+
+## Modifiers that a device asks
+
+- **They replace all that was in effect**, what keys held do and what others asked included: the protocol has it so. The last who asked decides.
+- **A key ends what it changes**: releasing Shift ends a Shift that a device asked, a key that chooses the group ends every group asked. As
+  with Smithay.
 
 ## A device that goes
 
 - **It releases its keys, the last pressed first, its buttons, and the modifiers that it asked**, its group too.
-- **What others hold stays**: what a key held depresses, what another device asked too, a group that another chose since. A mask alone,
-  as Yuna takes back today, undoes theirs.
+- **What others hold stays**: what another device asked too, and the group of the last who asked. Once the last who asked is gone, what the
+  keys held do comes back; a lock that it undid does not. A mask alone, as Yuna takes back today, undoes theirs. Checked by `a_device_that_goes_takes_what_is_its_own_and_nothing_else`.
 - **None of this puts its keyboard in use.** If it had brought it, the seat's own comes back.
 
 ## A client's keymap

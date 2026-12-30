@@ -111,7 +111,9 @@ impl fmt::Debug for GivenKeymap {
 }
 
 fn compiled(text: String) -> Option<GivenKeymap> {
-    let context = xkb::Context::new(xkb::CONTEXT_NO_ENVIRONMENT_NAMES);
+    let mut context = xkb::Context::new(xkb::CONTEXT_NO_ENVIRONMENT_NAMES);
+    // It writes on the standard error a line for each fault of a text, which has as many as it likes.
+    context.set_log_level(xkb::LogLevel::Critical);
     xkb::Keymap::new_from_string(
         &context,
         text,

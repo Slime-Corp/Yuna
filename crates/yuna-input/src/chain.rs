@@ -131,21 +131,20 @@ impl Input {
             }
             Act::Scroll(scroll) => self.seat.scroll(scroll, stamp, out),
             Act::Key { key, pressed } => {
-                let keyboard = self.keyboards.of_mut(device);
                 let input = KeyInput {
                     device,
-                    keyboard: keyboard.id,
+                    keyboard: self.keyboards.of(device).id,
                     key,
                     pressed,
                 };
                 // Asked only when the key changes state: one that two devices hold is pressed once.
-                self.seat
-                    .key(input, || keyboard.press(key, pressed), stamp, out)?;
+                let keyboards = &mut self.keyboards;
+                let press = || keyboards.press(device, key, pressed);
+                self.seat.key(input, press, stamp, out)?;
             }
             Act::Modifiers(asked) => {
                 let id = self.keyboards.of(device).id;
-                let keys = self.seat.keys_on(id);
-                let now = self.keyboards.set_modifiers(device, asked, &keys);
+                let now = self.keyboards.set_modifiers(device, asked);
                 self.seat.set_modifiers(id, now, stamp, out)?;
             }
         }
@@ -223,21 +222,19 @@ impl Input {
         out: &mut Vec<Event>,
     ) {
         for (id, key) in self.seat.keys_of(device).into_iter().rev() {
-            let keyboard = self.keyboards.of_mut(device);
             let input = KeyInput {
                 device,
                 keyboard: id,
                 key,
                 pressed: false,
             };
-            let released = self
-                .seat
-                .key(input, || keyboard.press(key, false), stamp(), out);
+            let keyboards = &mut self.keyboards;
+            let release = || keyboards.press(device, key, false);
+            let released = self.seat.key(input, release, stamp(), out);
             debug_assert_eq!(released, Ok(()), "it held the key");
         }
         let id = self.keyboards.of(device).id;
-        let keys = self.seat.keys_on(id);
-        if let Some(now) = self.keyboards.take_back(device, &keys) {
+        if let Some(now) = self.keyboards.take_back(device) {
             let left = self.seat.let_modifiers_go(id, now, stamp(), out);
             debug_assert_eq!(left, Ok(()), "the seat has every keyboard");
         }
