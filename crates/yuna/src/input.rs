@@ -128,7 +128,7 @@ pub struct PointerDescription {
     pub surface_position: Option<(f64, f64)>,
     /// The cursor the client under it asked for: a `cursor-shape` name, `hidden`, or `surface`
     /// for a cursor it draws itself.
-    pub cursor: String,
+    pub cursor: &'static str,
     /// The buttons held.
     pub buttons: Vec<u32>,
 }
@@ -687,7 +687,7 @@ impl State {
             y: 0.0,
             window: None,
             surface_position: None,
-            cursor: "default".to_owned(),
+            cursor: "default",
             buttons: Vec::new(),
         };
         let Some(data) = self.seat(seat) else {
@@ -715,7 +715,7 @@ impl State {
             y: place.y - output.map_or(0.0, |output| output.rect.y),
             window,
             surface_position: rules.pointer_on().map(|on| (on.at.x, on.at.y)),
-            cursor: cursor.to_owned(),
+            cursor,
             buttons: rules.buttons().collect(),
         }
     }

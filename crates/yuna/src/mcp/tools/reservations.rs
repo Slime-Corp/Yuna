@@ -146,7 +146,7 @@ fn widest_action() -> Value {
         window: Some(WindowId(u64::MAX)),
         surface_position: Some((WIDEST_F64, WIDEST_F64)),
         // `cursor-shape`'s names take 13 letters at most.
-        cursor: "c".repeat(32),
+        cursor: "cccccccccccccccccccccccccccccccc",
         buttons: vec![u32::MAX; 64],
     };
     let element = json!({
