@@ -60,8 +60,9 @@ pub(crate) trait Source<D: Woken> {
     /// The descriptor the loop watches for it, none for a timer.
     fn file(&self) -> Option<BorrowedFd<'_>>;
 
-    /// Runs its callback, once `data` was told that `name` woke the loop; neither when nothing came.
-    fn run(&mut self, name: D::Name, data: &mut D) -> Outcome;
+    /// Runs its callback, once `data` was told that `name` woke the loop; neither when nothing came. `wanted` says
+    /// whether the source may still run, which its own callback changes: for one that runs several times.
+    fn run(&mut self, name: D::Name, data: &mut D, wanted: &dyn Fn() -> bool) -> Outcome;
 }
 
 pub(crate) struct Watched<F, C> {
@@ -73,15 +74,15 @@ impl<D, F, C> Source<D> for Watched<F, C>
 where
     D: Woken,
     F: AsFd,
-    C: FnMut(&mut F, &mut D) -> After,
+    C: FnMut(&F, &mut D) -> After,
 {
     fn file(&self) -> Option<BorrowedFd<'_>> {
         Some(self.file.as_fd())
     }
 
-    fn run(&mut self, name: D::Name, data: &mut D) -> Outcome {
+    fn run(&mut self, name: D::Name, data: &mut D, _: &dyn Fn() -> bool) -> Outcome {
         data.woken_by(name);
-        Outcome::File((self.callback)(&mut self.file, data))
+        Outcome::File((self.callback)(&self.file, data))
     }
 }
 
@@ -98,7 +99,7 @@ where
         None
     }
 
-    fn run(&mut self, name: D::Name, data: &mut D) -> Outcome {
+    fn run(&mut self, name: D::Name, data: &mut D, _: &dyn Fn() -> bool) -> Outcome {
         data.woken_by(name);
         Outcome::Timer((self.callback)(data))
     }
@@ -118,7 +119,7 @@ where
         Some(self.wakes.as_fd())
     }
 
-    fn run(&mut self, name: D::Name, data: &mut D) -> Outcome {
+    fn run(&mut self, name: D::Name, data: &mut D, _: &dyn Fn() -> bool) -> Outcome {
         if self.wakes.take() {
             data.woken_by(name);
             (self.callback)(data);
@@ -141,11 +142,12 @@ where
         Some(self.messages.as_fd())
     }
 
-    fn run(&mut self, name: D::Name, data: &mut D) -> Outcome {
-        // Before the messages are taken: one sent from here on wakes the loop again.
+    fn run(&mut self, name: D::Name, data: &mut D, wanted: &dyn Fn() -> bool) -> Outcome {
+        // Before the messages are taken: one sent from here on wakes the loop again, and is the only kind that the bound
+        // below leaves for the next round.
         self.messages.wakes.take();
         let mut told = false;
-        // One more than it holds: a channel found full is known to be empty after it.
+        // One more than it holds: the end of a channel found full is told with its messages.
         for _ in 0..=self.messages.bound {
             let Some(received) = self.messages.next() else {
                 return Outcome::File(After::Continue);
@@ -158,9 +160,12 @@ where
             if closed {
                 return Outcome::File(After::Remove);
             }
+            if !wanted() {
+                // The wake of what is left was taken above: it is given back, for once the source is enabled.
+                self.messages.wake_again();
+                break;
+            }
         }
-        // Its senders fill it as fast as it empties: the rest is the next round's.
-        self.messages.wake_again();
         Outcome::File(After::Continue)
     }
 }

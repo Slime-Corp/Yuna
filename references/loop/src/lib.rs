@@ -11,7 +11,12 @@
 //! - calloop panics when a callback enables its own source, fails when a source is disabled twice, and runs a timer
 //!   twice that another source disabled then enabled once it was due. Yuna's loop takes all three as they are meant. A
 //!   script does none of them.
+//! - A channel whose callback disables or removes its own source gives calloop's all the same the messages that wait;
+//!   Yuna's gives none, until it is enabled again. In a script, a channel's callback does neither to its own.
 //! - Two timers due at the same time run in any order in calloop: a script's are due at times of their own.
+//!
+//! What a script does not reach, and `yuna-loop`'s own tests do: a wait, since each round only looks at what is ready
+//! and every timer is due from the start; and other threads, since one feeds every source.
 
 use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
@@ -193,7 +198,9 @@ impl<S: Side> World<S> {
                 });
             }
             Act::Remove(which) => {
-                if let Some(id) = self.here(which) {
+                if let Some(id) = self.here(which)
+                    && !self.is_own_channel(id)
+                {
                     self.sources[id].here = false;
                     self.side.remove(self.sources[id].key);
                 }
@@ -201,6 +208,7 @@ impl<S: Side> World<S> {
             Act::Disable(which) => {
                 if let Some(id) = self.here(which)
                     && self.sources[id].enabled
+                    && !self.is_own_channel(id)
                 {
                     self.sources[id].enabled = false;
                     self.side.disable(self.sources[id].key);
@@ -240,6 +248,11 @@ impl<S: Side> World<S> {
                 }
             }
         }
+    }
+
+    /// Whether source `id` is a channel whose callback runs now.
+    fn is_own_channel(&self, id: usize) -> bool {
+        self.running == Some(id) && self.sources[id].kind == Kind::Channel
     }
 
     /// The source of rank `which`, counted round and round, if it is still in the loop.

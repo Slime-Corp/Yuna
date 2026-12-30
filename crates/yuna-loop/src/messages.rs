@@ -160,7 +160,7 @@ impl<T> Messages<T> {
         }
     }
 
-    /// Has the next round look at it again.
+    /// Has the loop look at it again.
     pub(crate) fn wake_again(&self) {
         self.waker.wake();
     }

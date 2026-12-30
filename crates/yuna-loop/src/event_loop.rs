@@ -69,7 +69,7 @@ pub struct EventLoop<D: Woken> {
 }
 
 /// Inserts sources in a loop, and changes those there, from its callbacks too. Its clones reach the same loop.
-/// Once the loop is dropped, it changes nothing any more.
+/// Once the loop is dropped, it takes no source any more, and finds none.
 pub struct LoopHandle<D: Woken> {
     sources: Rc<Sources<D>>,
 }
@@ -86,6 +86,8 @@ struct Table<D: Woken> {
     free: Vec<u32>,
     /// Every timer armed, on real time.
     timers: Clock<SourceKey>,
+    /// Whether the loop was dropped: its handles may outlive it.
+    closed: bool,
 }
 
 struct Slot<D: Woken> {
@@ -124,6 +126,7 @@ impl<D: Woken> EventLoop<D> {
             slots: Vec::new(),
             free: Vec::new(),
             timers: Clock::new(ClockMode::Real, monotonic_now),
+            closed: false,
         };
         Ok(EventLoop {
             sources: Rc::new(Sources {
@@ -150,6 +153,9 @@ impl<D: Woken> EventLoop<D> {
     /// `deadline` is the next time that `data` waits for by itself, on the monotonic clock, and what it is for:
     /// the round ends then, `data` told its name, and it is `data`'s to act on. It is the same time as the
     /// loop's timers', which `data`'s own clock holds rather than the loop ([`Clock::next_due`]).
+    ///
+    /// Fails with the first error of the kernel, once every source ready has run. A callback that panics leaves the loop
+    /// unfit for another round.
     pub fn round(
         &mut self,
         data: &mut D,
@@ -245,6 +251,8 @@ impl<D: Woken> Drop for EventLoop<D> {
     fn drop(&mut self) {
         let slots = {
             let mut table = self.sources.table.borrow_mut();
+            // What is dropped below may insert a source: it is refused.
+            table.closed = true;
             table.free.clear();
             std::mem::take(&mut table.slots)
         };
@@ -256,13 +264,16 @@ impl<D: Woken> LoopHandle<D> {
     /// Watches `file` until it is `ready`, then runs `callback` with it, in each round while it stays so. Fails if
     /// the kernel cannot watch it: a regular file is always ready, and refused as `EPERM`.
     ///
-    /// `callback` bounds what it does in one round: the other sources wait for it.
+    /// `callback` bounds what it does in one round: the other sources wait for it. It cannot watch the same descriptor
+    /// anew: the kernel refuses it (`EEXIST`) until this source has left, once the callback ends.
+    ///
+    /// `file` gives the same descriptor for as long as it is watched.
     pub fn watch<F: AsFd + 'static>(
         &self,
         name: D::Name,
         file: F,
         ready: Ready,
-        callback: impl FnMut(&mut F, &mut D) -> After + 'static,
+        callback: impl FnMut(&F, &mut D) -> After + 'static,
     ) -> io::Result<SourceKey> {
         let source = Box::new(Watched { file, callback });
         self.sources.insert(name, WaitsFor::File(ready), source)
@@ -304,7 +315,8 @@ impl<D: Woken> LoopHandle<D> {
     }
 
     /// Runs `callback` with each of `messages`, then once with [`Received::Closed`], after which it leaves
-    /// the loop.
+    /// the loop. The messages left when `callback` disables its own source wait until it is enabled again; when it
+    /// removes it, they are dropped.
     pub fn on_message<T: 'static>(
         &self,
         name: D::Name,
@@ -363,7 +375,15 @@ impl<D: Woken> Sources<D> {
             armed: false,
             source: Some(source),
         };
-        let key = self.table.borrow_mut().put(entry);
+        let key = {
+            let mut table = self.table.borrow_mut();
+            if table.closed {
+                drop(table);
+                // `entry` is dropped with no borrow held: what it holds may come back here.
+                return Err(io::Error::other("the event loop is gone"));
+            }
+            table.put(entry)
+        };
         if let Err(error) = self.settle(key) {
             self.remove(key);
             return Err(error);
@@ -430,7 +450,11 @@ impl<D: Woken> Sources<D> {
         let Some((name, mut source)) = taken else {
             return Ok(());
         };
-        let outcome = source.run(name, data);
+        let wanted = || {
+            let table = &mut *self.table.borrow_mut();
+            entry_in(&mut table.slots, key).is_some_and(|entry| entry.enabled)
+        };
+        let outcome = source.run(name, data, &wanted);
         let removed = {
             let table = &mut *self.table.borrow_mut();
             match entry_in(&mut table.slots, key) {

@@ -376,8 +376,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 ## The rest auditor
 
 - The rest auditor's command is the start option `--rest-audit` until Hollow's interface,
-  `yuna-ipc`, at Stage 2c, as the owner chose
-  ([ADR-0096](adr/0096-a-rest-auditor-naming-what-wakes-yuna-or-makes-it-draw.md)).
+  `yuna-ipc`, at Stage 2c, as the owner chose ([the rule](rules/event-loop.md#at-rest)).
 - An X11 program is named by its process, through XRes, only while it has a window Yuna knows:
   the X11 manager's events of no window, selections and drags, are its seat's alone, and a
   program whose process XRes cannot tell is named without one. Its draws are its seat's

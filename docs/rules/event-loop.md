@@ -4,7 +4,7 @@ Concerns: `crates/yuna-loop`, `crates/yuna-clock`, `crates/yuna/src/rest.rs`, `c
 
 The *event loop* is where Yuna's main thread sleeps, and what runs once something wakes it. A *source* is one thing that may:
 a descriptor, a timer, a wake or a channel from another thread. A *round* is one wait, and all that is done after it. The *rest
-auditor* counts what woke Yuna and what made it draw.
+auditor* counts what woke Yuna and what made it draw. `(owner)`: the owner decided it, and alone changes it.
 
 ## At rest
 
@@ -15,18 +15,21 @@ auditor* counts what woke Yuna and what made it draw.
   does not rest then reads which part, or which program, wakes it.
 - **A source counts once a round**, however many events it had. Refused: a count of each event, which counts messages, not wakes.
 - **A client is named without help from the Wayland library**: a second descriptor of its socket, in an epoll of the auditor's own, says
-  which clients had something to read. Refused: a fork of wayland-rs for that alone.
+  which clients had something to read. Refused (owner): a fork of wayland-rs for that alone, before Yuna writes its own.
 - **Every frame drawn says why**: arming an output's refresh takes its cause.
-- **What observes is not counted**: the auditor's own timer, nor that of a `rest` call. Refused: a line of the log always on; `--rest-audit` asks
-  for one, a second at most, and none while nothing wakes.
+- **What observes is not counted**: the auditor's own timer, nor that of a `rest` call.
+- **The auditor's log is a start option, `--rest-audit`, until `yuna-ipc` can carry a command (owner)**: a line a second at most, and none
+  while nothing wakes. Refused: a line always on.
 
 ## In a round
 
 - **The sources ready run in the order in which the kernel saw them, then the timers due, the earliest first.** Of two timers due at the
   same time, the one armed first. calloop had this order, but for that last case, and Yuna leans on it. Checked by
-  `the_same_callbacks_run_in_the_same_order`, which plays random scripts on both.
+  `the_same_callbacks_run_in_the_same_order`, which plays random scripts on both; it neither waits nor uses other threads, which
+  `yuna-loop`'s own tests do.
 - **What a callback changes holds at once.** A source that it removed or disabled does not run, even if it was ready. One that it
-  inserted, and a timer that it armed, wait for the next round, or a round might never end.
+  inserted, and a timer that it armed, wait for the next round, or a round might never end. A channel that disables or removes itself gives
+  no other message, where calloop gave all that waited. Checked by `a_channel_that_disables_or_removes_itself_gives_no_other_message`.
 - **One source never delays another past a round.** Each runs once a round. A channel gives as many messages as it holds, and one more, then waits
   for the next. A descriptor's callback bounds what it reads: the kernel puts it behind the others that are ready. Checked by
   `a_source_that_never_empties_delays_no_other_past_a_round`.
