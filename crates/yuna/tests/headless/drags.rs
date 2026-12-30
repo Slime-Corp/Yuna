@@ -967,10 +967,9 @@ fn an_agents_release_waits_for_the_window_under_a_wayland_drag() {
     }
 }
 
-/// It waits too for a window whose program reads nothing as the drag comes over it, so that nothing
-/// is told of it yet: once that program reads and accepts, the drop is its own.
-#[test]
-fn an_agents_release_waits_for_a_window_that_was_frozen_as_the_drag_came() {
+/// An agent that holds a button on its program's window, another program's beside it, which reads
+/// nothing; and the middle of that one.
+fn agent_beside_a_frozen_window() -> (AgentDrag, SelectionClient, Spot) {
     let (mut compositor, seat) = agent_seat();
     let mut wl = SelectionClient::connect_to(&mut compositor, seat);
     wl.take_pointer(&mut compositor);
@@ -994,6 +993,14 @@ fn an_agents_release_waits_for_a_window_that_was_frozen_as_the_drag_came() {
     let mut agent = AgentDrag::new(compositor, seat, wl);
     agent.pointer(1, "press", Some(from), false);
     agent.settle(Duration::from_millis(50));
+    (agent, frozen, onto)
+}
+
+/// It waits too for a window whose program reads nothing as the drag comes over it, so that nothing
+/// is told of it yet: once that program reads and accepts, the drop is its own.
+#[test]
+fn an_agents_release_waits_for_a_window_that_was_frozen_as_the_drag_came() {
+    let (mut agent, mut frozen, onto) = agent_beside_a_frozen_window();
     let origin = agent.wl.client.window(0).surface.clone();
     let serial = agent.wl.press_serial();
     let source = agent
@@ -1022,6 +1029,20 @@ fn an_agents_release_waits_for_a_window_that_was_frozen_as_the_drag_came() {
         let told = &agent.wl.source(source).drag;
         told.contains(&SourceDragEvent::DropPerformed).then_some(())
     });
+}
+
+/// It does not wait for one that is never told of the drag: a drag within its own program.
+#[test]
+fn an_agents_release_waits_for_no_frozen_window_that_the_drag_offers_nothing() {
+    let (mut agent, _frozen, onto) = agent_beside_a_frozen_window();
+    let origin = agent.wl.client.window(0).surface.clone();
+    let serial = agent.wl.press_serial();
+    agent.wl.start_local_drag(&origin, serial);
+    agent.wl.client.send();
+    agent.settle(Duration::from_millis(50));
+    agent.pointer(2, "move", Some(onto), false);
+    let took = agent.pointer(3, "release", None, false);
+    assert!(took < SETTLE_LIMIT, "{took:?}");
 }
 
 /// A program that asks for one drag after another with one press, faster than the program under the

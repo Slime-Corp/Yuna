@@ -377,15 +377,11 @@ impl FromWayland {
         self.entered.iter_mut().find(|it| it.client == client)
     }
 
-    /// Whether what it is over, `on`, may still accept it: its program did not, or reads nothing and is
-    /// not told of it yet.
-    fn awaits_an_answer(&self, on: On) -> bool {
+    /// What it entered of `on`, which it is over: none until its program is told, which waits while that
+    /// one reads nothing.
+    fn entered_on(&self, on: On) -> Option<&Entered> {
         let mut entered = self.entered.iter();
-        let entered = entered.find(|it| it.client == on.client && it.surface == on.surface);
-        entered.is_none_or(|it| {
-            let offer = it.offer.as_ref();
-            offer.is_some_and(|offer| offer.offers_something() && !offer.is_accepted())
-        })
+        entered.find(|it| it.client == on.client && it.surface == on.surface)
     }
 
     /// Whether the drag is over each surface that it entered: `over`, a program's, or none of them.
@@ -685,12 +681,24 @@ impl State {
         let not_accepted = running
             .filter(|glue| glue.source.is_alive())
             .zip(rules.drag_over())
-            .is_some_and(|(glue, on)| glue.awaits_an_answer(on));
+            .is_some_and(|(glue, on)| self.may_still_accept(seat, glue, on));
         Some(if not_accepted {
             HeldPress::Unsettled
         } else {
             drags.sessions.held_press()
         })
+    }
+
+    /// Whether the surface under a Wayland client's drag may accept it later: its program did not yet, or
+    /// is still to be told of it.
+    fn may_still_accept(&self, seat: SeatId, glue: &FromWayland, on: On) -> bool {
+        if let Some(entered) = glue.entered_on(on) {
+            let offer = entered.offer.as_ref();
+            return offer.is_some_and(|offer| offer.offers_something() && !offer.is_accepted());
+        }
+        let target = self.surface_named(seat, on.surface);
+        let has_a_device = |target| drag_devices(self, seat, &target).next().is_some();
+        matches!(glue.source, DragSource::Client(_)) && target.is_some_and(has_a_device)
     }
 
     /// The X11 window `seat`'s pointer holds a button on, if it holds one on an X11 window: the
