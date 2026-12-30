@@ -1004,6 +1004,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "yuna-loop"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "yuna-clock",
+]
+
+[[package]]
 name = "yuna-motion"
 version = "0.1.0"
 dependencies = [

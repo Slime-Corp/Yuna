@@ -1,0 +1,19 @@
+[package]
+name = "yuna-loop"
+description = "Yuna's event loop: descriptors, timers, channels and wakes from other threads, each with its name"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# epoll and eventfd (`event`), timerfd and the monotonic clock (`time`).
+rustix = { workspace = true, features = ["event", "time"] }
+yuna-clock = { path = "../yuna-clock" }
+
+[dev-dependencies]
+rustix = { workspace = true, features = ["pipe", "process", "thread"] }
+
+[lints]
+workspace = true

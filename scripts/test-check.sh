@@ -70,6 +70,8 @@ expect_stopped rules "a fuzz target on another version than Yuna's" "holds what 
     "sed -i '/^name = \"calloop\"/{n;s/.*/version = \"0.0.1\"/}' fuzz/Cargo.lock"
 expect_stopped rules "a reference on another version than Yuna's" "references/wayland/Cargo.lock holds what Cargo.lock does not" \
     "sed -i '/^name = \"rustix\"/{n;s/.*/version = \"0.0.1\"/}' references/wayland/Cargo.lock"
+expect_stopped rules "a second reference on another version than Yuna's" "references/loop/Cargo.lock holds what Cargo.lock does not" \
+    "sed -i '/^name = \"rustix\"/{n;s/.*/version = \"0.0.1\"/}' references/loop/Cargo.lock"
 expect_stopped rules "a test naming Smithay" "name Smithay" \
     "printf 'use smithay::utils::Rectangle;\\n' >> crates/yuna/tests/headless/commands.rs"
 expect_stopped rules "a test naming Smithay through an alias" "name Smithay" \
@@ -181,6 +183,8 @@ expect_stopped other-tests "a protocol offered that docs/protocols.md does not s
     "sed -i 's/^| viewporter | \`wp_viewporter\` | Offered, every client |/| viewporter | — | Not decided |/' docs/protocols.md"
 expect_stopped references "a faulty message answered otherwise than libwayland does" "each_faulty_message_has_libwaylands_answer \\.\\.\\. FAILED" \
     "sed -i 's/^const INVALID_METHOD: u32 = .*;$/const INVALID_METHOD: u32 = 2;/' crates/yuna-wayland/src/wire/server.rs"
+expect_stopped references "a source run after another disabled it, otherwise than by calloop" "the_same_callbacks_run_in_the_same_order \\.\\.\\. FAILED" \
+    "sed -i 's/.filter(|entry| entry.enabled) else/.filter(|_| true) else/' crates/yuna-loop/src/event_loop.rs"
 expect_stopped rustdoc "a broken link in the code's documentation" "Nowhere" \
     "printf '\n/// See [Nowhere].\npub fn documented() {}\n' >> crates/yuna-layout/src/lib.rs"
 expect_stopped dependencies "a crate under a licence GPL-3.0-or-later cannot take" "BUSL" \

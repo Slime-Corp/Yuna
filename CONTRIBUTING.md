@@ -103,7 +103,7 @@ nix develop -c cargo build -p yuna-process  # yuna-init, which `yuna mcp`'s prog
 nix develop -c cargo test --workspace     # the tests alone
 nix develop -c cargo test --locked -p yuna --test headless <name>   # the stories whose name holds <name>
 nix develop -c scripts/check.sh only wlcs   # WLCS's tests expected to pass, the module built first
-nix develop -c scripts/check.sh only references   # Yuna's own Wayland messages beside libwayland's, its seat beside Smithay's
+nix develop -c scripts/check.sh only references   # Yuna's own Wayland messages beside libwayland's, its loop beside calloop
 nix develop -c cargo run -p yuna-wayland-generator   # writes the protocols' code again from their descriptions
 nix develop .#parity -c references/wayland/cost.sh   # what one message costs on each, in instructions
 nix develop .#fuzz -c scripts/fuzz.sh     # the fuzz targets, a minute each, on a nightly toolchain
@@ -254,7 +254,7 @@ input and output, with `--gpu`, one `--output` for each seat's first output, `--
 `--reduced-motion`, which `yuna --headless` takes too: both show each change at once without them
 ([ADR-0109](docs/adr/0109-animations-and-effects-what-moves-reduced-motion-and-games.md)). Both
 take `--rest-audit` too: a line at `info` for each second in which something woke Yuna, naming
-what did ([ADR-0096](docs/adr/0096-a-rest-auditor-naming-what-wakes-yuna-or-makes-it-draw.md)).
+what did ([the rule](docs/rules/event-loop.md)).
 An agent's first call is `seat create`, which starts a Yuna for that seat; every other tool takes the
 seat's handle, which `clock` and `rest` may leave out while one seat alone is live
 ([ADR-0117](docs/adr/0117-an-agents-seat-through-mcp-tools-input-keyboard-text-and-closing.md)). For Claude Code, for example:
@@ -382,7 +382,8 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
 6. `played-tests`, the tests of the headless compositor again, on the played screens
    ([the rule](docs/rules/outputs.md)): `YUNA_PLAYED_SCREENS=1 cargo test -p yuna --test headless <words>` runs some of them so;
 7. `references`, what Yuna writes itself beside the library that judges it, each in a project of its own: `references/wayland`
-   gives Yuna's messages and libwayland the same bytes ([the rule](docs/rules/independence.md));
+   gives Yuna's messages and libwayland the same bytes, `references/loop` gives Yuna's event loop and calloop the same
+   scripts ([the rule](docs/rules/independence.md));
 8. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
    module built here ([ADR-0149](docs/adr/0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md));
 9. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
@@ -418,9 +419,9 @@ changing `check.sh` or a check, and before a release; it takes about as long as 
 building in `target/test-check`.
 
 Every cargo command of the check passes `--locked`: `Cargo.lock` changes only on purpose.
-`fuzz/Cargo.lock` and that of `references/wayland` follow it: once Yuna's dependencies change,
+`fuzz/Cargo.lock` and those of `references/` follow it: once Yuna's dependencies change,
 `cp Cargo.lock fuzz/ && cargo metadata --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null`
-updates the first, and the same with `references/wayland` the other.
+updates the first, and the same with `references/loop` and `references/wayland` the others.
 
 A new crate goes in `crates/` and its `Cargo.toml` holds the two lines `[lints]` and `workspace = true`, so
 that the workspace's lints (the `// SAFETY:` comment, documentation) reach it; the check refuses it
