@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use yuna::{BUTTON_LEFT, Compositor};
-use yuna_types::{SeatId, WindowId};
+use yuna_types::WindowId;
 
 use crate::drags::open;
 use crate::seats::{agent_seat, inside, settle, windows_of};
@@ -628,7 +628,6 @@ fn a_clients_devices_are_bounded() {
 /// the keyboard.
 struct TwoWindows {
     compositor: Compositor,
-    seat: SeatId,
     /// The windows of [`TwoWindows::clients`], in order.
     windows: Vec<WindowId>,
     clients: [SelectionClient; 2],
@@ -640,18 +639,17 @@ const FRONT: usize = 1;
 
 impl TwoWindows {
     fn open() -> TwoWindows {
-        let (mut compositor, seat) = agent_seat();
+        let (mut compositor, _) = agent_seat();
         let clients = [(); 2].map(|()| {
-            let mut client = SelectionClient::connect_to(&mut compositor, seat);
+            let mut client = SelectionClient::connect(&mut compositor);
             client.take_pointer(&mut compositor);
             open(&mut compositor, &mut client.client);
             client
         });
-        let windows = windows_of(&compositor, seat);
-        assert_eq!(compositor.keyboard_window(seat), Some(windows[FRONT]));
+        let windows = windows_of(&compositor);
+        assert_eq!(compositor.keyboard_window(), Some(windows[FRONT]));
         TwoWindows {
             compositor,
-            seat,
             windows,
             clients,
         }
@@ -662,11 +660,11 @@ impl TwoWindows {
     fn click(&mut self, at: usize) -> u32 {
         let (output, x, y) = inside(&self.compositor, self.windows[at]);
         self.compositor
-            .pointer_move(self.seat, Some(output), x, y)
+            .pointer_move(Some(output), x, y)
             .expect("a move");
         for pressed in [true, false] {
             self.compositor
-                .pointer_button(self.seat, BUTTON_LEFT, pressed)
+                .pointer_button(BUTTON_LEFT, pressed)
                 .expect("a button");
         }
         self.roundtrip();
@@ -706,10 +704,7 @@ fn a_client_without_the_focus_copies_in_answer_to_a_click() {
     let click = two.click(BEHIND);
     two.click(FRONT);
     settle(&mut two.compositor);
-    assert_eq!(
-        two.compositor.keyboard_window(two.seat),
-        Some(two.windows[FRONT])
-    );
+    assert_eq!(two.compositor.keyboard_window(), Some(two.windows[FRONT]));
     assert!(!two.copy(BEHIND, click));
     assert_eq!(two.told(FRONT), 1);
     assert!(!two.copy(BEHIND, click));
@@ -726,10 +721,7 @@ fn a_copy_older_than_the_last_is_refused() {
     let held = two.clients[BEHIND].set_clipboard(&[TEXT], old);
     let newer = two.click(FRONT);
     settle(&mut two.compositor);
-    assert_eq!(
-        two.compositor.keyboard_window(two.seat),
-        Some(two.windows[FRONT])
-    );
+    assert_eq!(two.compositor.keyboard_window(), Some(two.windows[FRONT]));
     two.clients[BEHIND].set_clipboard_source(held, NEVER_SENT);
     two.roundtrip();
     assert!(!two.clients[BEHIND].source(held).cancelled);
@@ -755,7 +747,7 @@ fn a_seat_remembers_its_last_actions_alone() {
     // actions, the press the first of them.
     let tap = |two: &mut TwoWindows, count: usize| {
         for _ in 0..count {
-            two.compositor.tap_keys(two.seat, "a").expect("a tap");
+            two.compositor.tap_keys("a").expect("a tap");
         }
         two.roundtrip();
     };
@@ -770,12 +762,12 @@ fn a_seat_remembers_its_last_actions_alone() {
 /// reads that copy, and its own is offered to the client.
 #[test]
 fn data_control_serves_its_seat_beside_virtual_input() {
-    let (mut compositor, seat) = agent_seat();
-    let mut client = SelectionClient::connect_to(&mut compositor, seat);
+    let (mut compositor, _) = agent_seat();
+    let mut client = SelectionClient::connect(&mut compositor);
     client.take_pointer(&mut compositor);
     open(&mut compositor, &mut client.client);
-    let mut manager = SelectionClient::connect_data_control_to(&mut compositor, seat);
-    let mut driver = VirtualDriver::connect(&mut compositor, seat);
+    let mut manager = SelectionClient::connect_data_control(&mut compositor);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let pointer = driver.add_pointer(None);
     driver.move_to(pointer, (100, 100), (1920, 1080));
     driver.button(pointer, BUTTON_LEFT, true);
@@ -816,7 +808,7 @@ fn a_data_control_copy_is_not_undone_by_an_older_click() {
     let click = two.click(BEHIND);
     two.click(FRONT);
     settle(&mut two.compositor);
-    let mut manager = SelectionClient::connect_data_control_to(&mut two.compositor, two.seat);
+    let mut manager = SelectionClient::connect_data_control(&mut two.compositor);
     let own = manager.control_set_clipboard(&[TEXT]);
     manager.roundtrip(&mut two.compositor);
     assert!(two.copy(BEHIND, click));
@@ -853,7 +845,7 @@ fn copies_made_at_once_end_no_other_client() {
     two.click(FRONT);
     settle(&mut two.compositor);
     two.clients[FRONT].add_data_devices(6);
-    let mut manager = SelectionClient::connect_data_control_to(&mut two.compositor, two.seat);
+    let mut manager = SelectionClient::connect_data_control(&mut two.compositor);
     two.roundtrip();
     let (told, managed) = (two.told(FRONT), manager.state.events.len());
     for _ in 0..COPIES {
@@ -970,7 +962,7 @@ fn an_older_answer_does_not_lower_what_the_next_must_answer() {
     let behind = two.click(BEHIND);
     two.click(FRONT);
     settle(&mut two.compositor);
-    let mut manager = SelectionClient::connect_data_control_to(&mut two.compositor, two.seat);
+    let mut manager = SelectionClient::connect_data_control(&mut two.compositor);
     manager.control_set_clipboard(&[TEXT]);
     manager.roundtrip(&mut two.compositor);
     assert!(

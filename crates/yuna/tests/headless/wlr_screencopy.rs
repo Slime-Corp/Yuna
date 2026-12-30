@@ -11,10 +11,7 @@ use std::time::Duration;
 
 use wayland_client::WEnum;
 
-use yuna::{
-    AGENT_SEAT, Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT,
-    OWNER_SEAT,
-};
+use yuna::{Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
 use yuna_clock::ClockMode;
 use yuna_types::OutputId;
 
@@ -46,7 +43,7 @@ fn repaint(compositor: &mut Compositor, client: &mut crate::client::Client, colo
 fn a_client_copies_its_seats_output_into_its_buffer() {
     let (mut compositor, _client) = compositor_with_a_window(RED);
     let background = output_pixel(&mut compositor, 0, 0);
-    let mut capture = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = WlrCaptureClient::connect(&mut compositor);
     for format in [Format::Xrgb8888, Format::Argb8888] {
         let frame = capture.frame("HEADLESS-1", None);
         capture.roundtrip(&mut compositor);
@@ -80,7 +77,7 @@ fn a_client_copies_its_seats_output_into_its_buffer() {
 fn a_region_is_cut_to_its_output() {
     let (mut compositor, _client) = compositor_with_a_window(RED);
     let background = output_pixel(&mut compositor, 639, 359);
-    let mut capture = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = WlrCaptureClient::connect(&mut compositor);
     let inside = capture.frame("HEADLESS-1", Some((100, 50, 20, 10)));
     let cut = capture.frame("HEADLESS-1", Some((630, 350, 50, 50)));
     let off = capture.frame("HEADLESS-1", Some((700, 0, 10, 10)));
@@ -115,7 +112,7 @@ fn a_region_is_cut_to_its_output() {
 #[test]
 fn a_copy_with_damage_waits_for_new_content_and_costs_nothing_at_rest() {
     let (mut compositor, mut client) = compositor_with_a_window(RED);
-    let mut capture = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = WlrCaptureClient::connect(&mut compositor);
     let first = capture.frame("HEADLESS-1", None);
     capture.copy(first, Format::Xrgb8888, WHOLE, true);
     capture.roundtrip(&mut compositor);
@@ -147,7 +144,7 @@ fn a_copy_with_damage_waits_for_new_content_and_costs_nothing_at_rest() {
 #[test]
 fn content_drawn_between_two_copies_is_the_next_copy() {
     let (mut compositor, mut client) = compositor_with_a_window(RED);
-    let mut capture = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = WlrCaptureClient::connect(&mut compositor);
     let first = capture.frame("HEADLESS-1", None);
     capture.copy(first, Format::Xrgb8888, WHOLE, true);
     capture.roundtrip(&mut compositor);
@@ -170,12 +167,10 @@ fn content_drawn_between_two_copies_is_the_next_copy() {
 #[test]
 fn an_agents_client_copies_its_seats_output() {
     let mut compositor = agents_compositor();
-    let output = compositor
-        .add_output(AGENT_SEAT, small_output())
-        .expect("an output");
+    let output = compositor.add_output(small_output()).expect("an output");
     run_armed_deadlines(&mut compositor);
 
-    let mut capture = WlrCaptureClient::connect(&mut compositor, AGENT_SEAT);
+    let mut capture = WlrCaptureClient::connect(&mut compositor);
     let frame = capture.frame(&format!("HEADLESS-{}", output.0), None);
     capture.roundtrip(&mut compositor);
     capture.copy(frame, Format::Xrgb8888, WHOLE, false);
@@ -190,13 +185,13 @@ fn an_agents_client_copies_its_seats_output() {
 #[test]
 fn a_wrong_buffer_and_a_second_copy_are_protocol_errors() {
     let (mut compositor, _client) = compositor_with_a_window(RED);
-    let mut wrong = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut wrong = WlrCaptureClient::connect(&mut compositor);
     let frame = wrong.frame("HEADLESS-1", None);
     wrong.roundtrip(&mut compositor);
     wrong.copy(frame, Format::Xrgb8888, (320, 360), false);
     assert!(wrong.client.try_roundtrip(&mut compositor).is_err());
 
-    let mut twice = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut twice = WlrCaptureClient::connect(&mut compositor);
     let frame = twice.frame("HEADLESS-1", None);
     twice.roundtrip(&mut compositor);
     twice.copy(frame, Format::Xrgb8888, WHOLE, false);
@@ -204,7 +199,7 @@ fn a_wrong_buffer_and_a_second_copy_are_protocol_errors() {
     assert!(twice.client.try_roundtrip(&mut compositor).is_err());
 
     // Yuna serves the others.
-    let mut fine = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut fine = WlrCaptureClient::connect(&mut compositor);
     let frame = fine.frame("HEADLESS-1", None);
     fine.copy(frame, Format::Xrgb8888, WHOLE, false);
     fine.roundtrip(&mut compositor);
@@ -218,7 +213,7 @@ fn a_wrong_buffer_and_a_second_copy_are_protocol_errors() {
 #[test]
 fn frames_waiting_are_bounded_and_a_destroyed_one_leaves_nothing() {
     let (mut compositor, _client) = compositor_with_a_window(RED);
-    let mut capture = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = WlrCaptureClient::connect(&mut compositor);
     let first = capture.frame("HEADLESS-1", None);
     capture.copy(first, Format::Xrgb8888, WHOLE, true);
     capture.roundtrip(&mut compositor);
@@ -260,7 +255,7 @@ fn a_removed_output_fails_its_waiting_frame() {
     })
     .expect("the compositor starts");
     run_armed_deadlines(&mut compositor);
-    let mut capture = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = WlrCaptureClient::connect(&mut compositor);
     let first = capture.frame("HEADLESS-2", None);
     capture.copy(first, Format::Xrgb8888, WHOLE, true);
     capture.roundtrip(&mut compositor);
@@ -283,7 +278,7 @@ fn the_capture_bounds_count_both_protocols_together() {
     let (mut compositor, _client) = compositor_with_a_window(RED);
     let mut wlr_clients = Vec::new();
     for _ in 0..MAX_CAPTURE_SESSIONS / MAX_CAPTURE_SESSIONS_PER_CLIENT {
-        let mut capture = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+        let mut capture = WlrCaptureClient::connect(&mut compositor);
         let first = capture.frame("HEADLESS-1", None);
         capture.copy(first, Format::Xrgb8888, WHOLE, true);
         capture.roundtrip(&mut compositor);
@@ -296,7 +291,7 @@ fn the_capture_bounds_count_both_protocols_together() {
         capture.roundtrip(&mut compositor);
         wlr_clients.push(capture);
     }
-    let mut ext = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut ext = CaptureClient::connect(&mut compositor);
     let session = ext.start_session("HEADLESS-1");
     ext.roundtrip(&mut compositor);
     assert!(
@@ -306,7 +301,7 @@ fn the_capture_bounds_count_both_protocols_together() {
 
     // One client: 3 sessions and 1 wlr frame waiting fill its 4; a second frame fails.
     let (mut compositor, _client) = compositor_with_a_window(RED);
-    let mut ext = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut ext = CaptureClient::connect(&mut compositor);
     for _ in 0..MAX_CAPTURE_SESSIONS_PER_CLIENT - 1 {
         ext.start_session("HEADLESS-1");
     }
@@ -331,7 +326,7 @@ fn the_capture_bounds_count_both_protocols_together() {
 #[test]
 fn a_client_that_leaves_with_a_frame_waiting_leaves_nothing() {
     let (mut compositor, _client) = compositor_with_a_window(RED);
-    let mut capture = WlrCaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = WlrCaptureClient::connect(&mut compositor);
     let first = capture.frame("HEADLESS-1", None);
     capture.copy(first, Format::Xrgb8888, WHOLE, true);
     capture.roundtrip(&mut compositor);

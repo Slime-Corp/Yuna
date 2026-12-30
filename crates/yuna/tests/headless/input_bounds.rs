@@ -58,10 +58,10 @@ fn buttons(events: &[InputEvent]) -> Vec<(u32, bool)> {
 /// A seat with a client's window, focused, and a driver of that seat.
 fn a_window_and_a_driver() -> (Compositor, SeatId, InputClient, VirtualDriver) {
     let (mut compositor, a) = agent_seat();
-    let mut client = InputClient::connect(&mut compositor, a, "agent-2");
+    let mut client = InputClient::connect(&mut compositor, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
-    let driver = VirtualDriver::connect(&mut compositor, a);
+    let driver = VirtualDriver::connect(&mut compositor);
     (compositor, a, client, driver)
 }
 
@@ -85,11 +85,11 @@ fn exchange(
 #[test]
 fn a_virtual_keyboard_holding_many_keys() {
     const HELD: u32 = 1_100;
-    let (mut compositor, a) = agent_seat();
-    let mut first = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut first = InputClient::connect(&mut compositor, "agent-2");
     open(&mut first, &mut compositor);
     settle(&mut compositor);
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let keyboard = driver.add_keyboard("agent-2", "us");
     driver.roundtrip(&mut compositor);
     for key in 1..=HELD {
@@ -105,12 +105,12 @@ fn a_virtual_keyboard_holding_many_keys() {
     first.take_events();
     compositor.watch_events();
     assert_eq!(
-        compositor.client_pids(a).len(),
+        compositor.client_pids().len(),
         2,
         "the window's client and the driver"
     );
 
-    let mut second = InputClient::connect(&mut compositor, a, "agent-2");
+    let mut second = InputClient::connect(&mut compositor, "agent-2");
     let window = second.client.create_window();
     second.client.commit(window);
     second
@@ -133,7 +133,7 @@ fn a_virtual_keyboard_holding_many_keys() {
         .collect();
     assert!(departures.is_empty(), "clients were ended: {departures:?}");
     assert_eq!(
-        compositor.client_pids(a).len(),
+        compositor.client_pids().len(),
         3,
         "both clients and the driver"
     );
@@ -162,7 +162,7 @@ fn a_virtual_keyboard_holding_many_keys() {
         enters.iter().all(|&held| held <= MAX_HELD_KEYS),
         "the enters carried {enters:?} keys"
     );
-    assert_eq!(windows_of(&compositor, a).len(), 2);
+    assert_eq!(windows_of(&compositor).len(), 2);
 }
 
 /// At [`MAX_HELD_KEYS`] keys held, a virtual keyboard's press of another key is dropped: its
@@ -171,7 +171,7 @@ fn a_virtual_keyboard_holding_many_keys() {
 /// MCP's own press of a key past the bound is refused.
 #[test]
 fn a_seat_holds_a_bounded_number_of_keys() {
-    let (mut compositor, a, mut client, mut driver) = a_window_and_a_driver();
+    let (mut compositor, _, mut client, mut driver) = a_window_and_a_driver();
     let keyboard = driver.add_keyboard("agent-2", "us");
     exchange(&mut compositor, &mut driver, &mut client);
 
@@ -196,7 +196,7 @@ fn a_seat_holds_a_bounded_number_of_keys() {
         []
     );
     let refused = compositor
-        .key(a, "F12", true)
+        .key("F12", true)
         .expect_err("MCP's press past the bound is refused");
     assert!(
         refused.to_string().contains(&MAX_HELD_KEYS.to_string()),
@@ -275,7 +275,7 @@ fn a_key_the_keymap_does_not_have_is_dropped() {
 fn a_seat_holds_a_bounded_number_of_buttons() {
     let (mut compositor, a, mut client, mut driver) = a_window_and_a_driver();
     let pointer = driver.add_pointer(None);
-    let window = windows_of(&compositor, a)[0];
+    let window = windows_of(&compositor)[0];
     let rect = compositor
         .windows()
         .into_iter()
@@ -307,7 +307,7 @@ fn a_seat_holds_a_bounded_number_of_buttons() {
             .map(|&button| (button, true))
             .collect::<Vec<_>>()
     );
-    assert_eq!(compositor.pointer(a).buttons, held);
+    assert_eq!(compositor.pointer().buttons, held);
 
     // The audit's related story: a flood of distinct buttons, each dropped.
     let past = FIRST_BUTTON + HELD_BUTTONS;
@@ -316,9 +316,9 @@ fn a_seat_holds_a_bounded_number_of_buttons() {
     }
     let through = buttons(&exchange(&mut compositor, &mut driver, &mut client));
     assert!(through.is_empty(), "{} presses went through", through.len());
-    assert_eq!(compositor.pointer(a).buttons, held);
+    assert_eq!(compositor.pointer().buttons, held);
     let refused = compositor
-        .pointer_button(a, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect_err("MCP's press past the bound is refused");
     assert!(
         refused.to_string().contains(&MAX_HELD_BUTTONS.to_string()),
@@ -331,5 +331,5 @@ fn a_seat_holds_a_bounded_number_of_buttons() {
         buttons(&exchange(&mut compositor, &mut driver, &mut client)),
         [(FIRST_BUTTON, false), (past, true)]
     );
-    assert_eq!(compositor.pointer(a).buttons.len(), MAX_HELD_BUTTONS);
+    assert_eq!(compositor.pointer().buttons.len(), MAX_HELD_BUTTONS);
 }

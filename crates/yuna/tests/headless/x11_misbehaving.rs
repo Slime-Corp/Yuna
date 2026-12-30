@@ -69,19 +69,19 @@ impl Hostile {
         })
         .expect("the compositor starts");
         let seat = AGENT_SEAT;
-        let output = compositor.add_output(seat, mode).expect("an output");
-        let sentinels_output = compositor.add_output(seat, at_1()).expect("the sentinel's");
+        let output = compositor.add_output(mode).expect("an output");
+        let sentinels_output = compositor.add_output(at_1()).expect("the sentinel's");
         compositor
-            .listen_for_seat(seat, folder.0.join("hostile"))
+            .listen_for_seat(folder.0.join("hostile"))
             .expect("the seat listens");
-        let display = compositor.x11_display(seat).expect("the seat's display");
+        let display = compositor.x11_display().expect("the seat's display");
         let focus = |compositor: &mut Compositor, output| {
             compositor
                 .command(Caller::on_seat(seat), Command::FocusOutput(output))
                 .expect("the output takes the focus");
         };
         focus(&mut compositor, sentinels_output);
-        let mut sentinel = Client::connect_to(&mut compositor, seat);
+        let mut sentinel = Client::connect(&mut compositor);
         let sentinel_window = sentinel.open_window(&mut compositor);
         sentinel.ack(sentinel_window);
         let configure = sentinel
@@ -176,7 +176,7 @@ impl Hostile {
     fn end(mut self, clients: Vec<X11Client>) {
         self.others_untouched();
         drop(clients);
-        let (seat, output) = (self.seat, self.output);
+        let (_, output) = (self.seat, self.output);
         // A flood's thousands of windows go one slice of a round at a time: they close as fast
         // as the machine lets Yuna's loop run, which only needs to keep moving.
         run_until("the hostile windows close", 0, || {
@@ -187,7 +187,7 @@ impl Hostile {
         // Xwayland ends itself once its clients are gone; its end wakes Yuna, rightly, and must
         // come before the rest is judged, or it may land inside the half second judged.
         wait(&mut self.compositor, "Xwayland ends", |compositor| {
-            let display = compositor.x11_display(seat).expect("the seat's display");
+            let display = compositor.x11_display().expect("the seat's display");
             display.server.is_none().then_some(())
         });
         assert_rests_real(&mut self.compositor);
@@ -516,7 +516,7 @@ fn made_up_events_of_every_type_leave_the_manager_serving() {
     let (client, target, _) = open_window(&mut hostile.compositor, client, &spec);
     let server = hostile
         .compositor
-        .x11_display(hostile.seat)
+        .x11_display()
         .and_then(|display| display.server);
     let (client, ()) = step(&mut hostile.compositor, client, move |client| {
         let root = client.root;
@@ -585,7 +585,7 @@ fn made_up_events_of_every_type_leave_the_manager_serving() {
     assert_eq!(
         hostile
             .compositor
-            .x11_display(hostile.seat)
+            .x11_display()
             .and_then(|display| display.server),
         server,
         "the seat's Xwayland is the same"

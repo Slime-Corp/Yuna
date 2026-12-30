@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use yuna::mcp::{MAX_WINDOWS_TOLD, QUIET, WATCH};
 use yuna_clock::ClockMode;
-use yuna_types::SeatId;
 
 use crate::client::Client;
 use crate::mcp::{Mcp, modern};
@@ -33,7 +32,7 @@ impl Story {
             json!({"action": "create", "width": 640, "height": 360, "rate": 60, "scale": 1}),
         );
         let seat = created["json"]["seat"].as_u64().expect("a handle");
-        let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+        let mut client = Client::connect(mcp.server.compositor());
         let window = open_marked(&mut client, &mut mcp);
         let mut story = Story {
             mcp,
@@ -215,7 +214,7 @@ fn a_click_tells_what_was_drawn_again() {
 fn a_release_that_waits_for_a_drag_tells_what_it_changed() {
     let mut story = Story::new(ClockMode::Real);
     let seat = story.seat;
-    let _dragger = crate::selection_mcp::focused_client(&mut story.mcp, seat);
+    let _dragger = crate::selection_mcp::focused_client(&mut story.mcp);
     story.settle();
     // The layout scrolled to the second window: the first is at (-88, 16).
     let window = story.window;
@@ -468,7 +467,7 @@ fn a_press_on_a_stale_capture_is_refused() {
     // The program draws (26, 36) to (66, 66) again, in the output's units.
     story.draw((10, 20, 40, 30));
     story.settle();
-    let drawn = story.mcp.server.compositor().pointer(SeatId(story.seat));
+    let drawn = story.mcp.server.compositor().pointer();
     for action in ["click", "press"] {
         let refused = story
             .mcp
@@ -481,7 +480,7 @@ fn a_press_on_a_stale_capture_is_refused() {
             "{reason}"
         );
     }
-    let after = story.mcp.server.compositor().pointer(SeatId(story.seat));
+    let after = story.mcp.server.compositor().pointer();
     assert_eq!(after, drawn, "neither moved nor pressed");
 
     for (action, x, y) in [
@@ -551,7 +550,7 @@ fn a_capture_of_an_output_changed_since_is_stale_everywhere() {
 fn a_capture_waits_until_its_picture_is_still() {
     let mut story = Story::new(ClockMode::Real);
     let seat = story.seat;
-    let mut client = Client::connect_to(story.mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(story.mcp.server.compositor());
     let beside = open_marked(&mut client, &mut story.mcp);
     story.settle();
     let window = story.window;

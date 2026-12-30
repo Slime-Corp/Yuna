@@ -27,9 +27,9 @@ impl super::X11Windows {
 impl State {
     /// What Xwayland `server`'s manager posted of the seat's selections.
     pub(super) fn x11_selection_event(&mut self, server: u64, event: ManagerEvent) {
-        let Some(seat) = self.x11.servers.get(&server).map(|record| record.seat) else {
+        if !self.x11.servers.contains_key(&server) {
             return;
-        };
+        }
         match event {
             ManagerEvent::SelectionTaken {
                 selection,
@@ -42,31 +42,31 @@ impl State {
                 let newer = self
                     .serving
                     .selections
-                    .set_on_wayland(seat, selection)
+                    .set_on_wayland(selection)
                     .is_some_and(|set| set.mime_types.is_some() && set.serial != wayland_serial);
                 if newer {
                     return;
                 }
                 if mime_types.is_empty() {
-                    self.clear_selection_from_x11(seat, selection);
+                    self.clear_selection_from_x11(selection);
                 } else {
                     let offer = X11Offer {
                         server,
                         selection,
                         owner,
                     };
-                    self.hold_x11_selection(seat, selection, mime_types, offer);
+                    self.hold_x11_selection(selection, mime_types, offer);
                 }
             }
             ManagerEvent::SelectionDropped(selection) => {
-                self.drop_x11_selection(seat, selection, server);
+                self.drop_x11_selection(selection, server);
             }
             ManagerEvent::ReadWayland {
                 selection,
                 mime_type,
                 transfer,
             } => {
-                let source = self.read_wayland_selection(seat, selection, mime_type);
+                let source = self.read_wayland_selection(selection, mime_type);
                 self.x11
                     .send(server, Command::WaylandData { transfer, source });
             }
@@ -79,12 +79,12 @@ impl State {
         }
     }
 
-    /// Empties `seat`'s `selection` if Yuna holds it for an X11 owner of Xwayland `server`.
-    fn drop_x11_selection(&mut self, seat: SeatId, selection: Selection, server: u64) {
-        if let Some(SelectionOwner::X11 { offer, .. }) = self.selection_owner(seat, selection)
+    /// Empties the seat's `selection` if Yuna holds it for an X11 owner of Xwayland `server`.
+    fn drop_x11_selection(&mut self, selection: Selection, server: u64) {
+        if let Some(SelectionOwner::X11 { offer, .. }) = self.selection_owner(selection)
             && offer.server == server
         {
-            self.clear_selection_from_x11(seat, selection);
+            self.clear_selection_from_x11(selection);
         }
     }
 
@@ -92,11 +92,11 @@ impl State {
     /// clients or agents set, still there, so that an X11 program started after a copy pastes
     /// it.
     pub(super) fn x11_selections_ready(&mut self, server: u64) {
-        let Some(seat) = self.x11.servers.get(&server).map(|record| record.seat) else {
+        if !self.x11.servers.contains_key(&server) {
             return;
-        };
+        }
         for selection in Selection::BOTH {
-            let Some(set) = self.serving.selections.set_on_wayland(seat, selection) else {
+            let Some(set) = self.serving.selections.set_on_wayland(selection) else {
                 continue;
             };
             let Some(mime_types) = set.mime_types else {
@@ -115,11 +115,11 @@ impl State {
 
     /// Xwayland `server` is ending: the selections Yuna held for its X11 clients empty.
     pub(super) fn x11_selections_gone(&mut self, server: u64) {
-        let Some(seat) = self.x11.servers.get(&server).map(|record| record.seat) else {
+        if !self.x11.servers.contains_key(&server) {
             return;
-        };
+        }
         for selection in Selection::BOTH {
-            self.drop_x11_selection(seat, selection, server);
+            self.drop_x11_selection(selection, server);
         }
     }
 
@@ -169,9 +169,10 @@ impl State {
         );
     }
 
-    /// `seat`'s `selection`, as Wayland's side sets it, changed: each Xwayland of the seat is
+    /// The seat's `selection`, as Wayland's side sets it, changed: each Xwayland of the seat is
     /// told at the round's end, once however often it changed.
-    pub(crate) fn x11_wayland_selection_changed(&mut self, seat: SeatId, selection: Selection) {
+    pub(crate) fn x11_wayland_selection_changed(&mut self, selection: Selection) {
+        let seat = self.seat_id();
         if self.x11.serves(seat) && !self.x11.wayland_changed.contains(&(seat, selection)) {
             self.x11.wayland_changed.push((seat, selection));
         }
@@ -181,7 +182,7 @@ impl State {
     /// round in its commands: what a client or an agent set, or none.
     pub(super) fn x11_selection_commands(&mut self) {
         for (seat, selection) in std::mem::take(&mut self.x11.wayland_changed) {
-            let Some(set) = self.serving.selections.set_on_wayland(seat, selection) else {
+            let Some(set) = self.serving.selections.set_on_wayland(selection) else {
                 continue;
             };
             let servers: Vec<u64> = self

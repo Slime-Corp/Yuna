@@ -69,7 +69,6 @@ fn pixels_until(
     };
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         whole,
         CaptureSize::Physical,
         |frame| good(&Image::crop(&frame.image(), frame.mapping.width, rect)),
@@ -206,7 +205,7 @@ fn clicking_an_x11_menu_reaches_it() {
     let (client, at) = button_press_at(&mut seat.compositor, client, menu);
     assert_eq!(at, (76, 56), "at 1.5");
     // The keyboard stays with the window: X11 menus grab it within Xwayland.
-    assert_eq!(seat.compositor.keyboard_window(seat.seat), Some(window.id));
+    assert_eq!(seat.compositor.keyboard_window(), Some(window.id));
 
     // On the output at 1, the menu of a window there, drawn from (149, 83): a click 50.5 ×
     // 30.5 units into it is 75.75 × 45.75 X11 pixels, on pixel (75, 45).
@@ -232,7 +231,7 @@ fn clicking_an_x11_menu_reaches_it() {
     crate::x11_windows::click_at(&mut seat, at_one, 149.0 + 50.5, 83.0 + 30.5);
     let (_client, at) = button_press_at(&mut seat.compositor, client, menu);
     assert_eq!(at, (75, 45), "at 1");
-    assert_eq!(seat.compositor.keyboard_window(seat.seat), Some(second.id));
+    assert_eq!(seat.compositor.keyboard_window(), Some(second.id));
 }
 
 #[test]

@@ -58,7 +58,7 @@ impl Scene {
         let mut compositor = agents_compositor();
         let seat = AGENT_SEAT;
         let mode = OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode");
-        let output = compositor.add_output(seat, mode).expect("an output");
+        let output = compositor.add_output(mode).expect("an output");
         Scene {
             compositor,
             seat,
@@ -68,7 +68,7 @@ impl Scene {
 
     /// A program with a drawn window, which takes the keyboard; what it was told is read.
     pub(crate) fn program(&mut self) -> (InputClient, WindowId) {
-        let mut program = InputClient::connect(&mut self.compositor, self.seat, SEAT);
+        let mut program = InputClient::connect(&mut self.compositor, SEAT);
         let window = self.window(&mut program);
         (program, window)
     }
@@ -78,13 +78,11 @@ impl Scene {
         open(program, &mut self.compositor);
         settle(&mut self.compositor);
         self.lines(program);
-        *windows_of(&self.compositor, self.seat)
-            .last()
-            .expect("the window")
+        *windows_of(&self.compositor).last().expect("the window")
     }
 
     pub(crate) fn driver(&mut self) -> VirtualDriver {
-        VirtualDriver::connect(&mut self.compositor, self.seat)
+        VirtualDriver::connect(&mut self.compositor)
     }
 
     /// The place `(dx, dy)` past the point 10 units inside `window`'s corner, on the output.
@@ -95,22 +93,20 @@ impl Scene {
 
     pub(crate) fn move_to(&mut self, (x, y): (f64, f64)) -> PointerDescription {
         self.compositor
-            .pointer_move(self.seat, Some(self.output), x, y)
+            .pointer_move(Some(self.output), x, y)
             .expect("a move");
-        self.compositor.pointer(self.seat)
+        self.compositor.pointer()
     }
 
     pub(crate) fn button(&mut self, button: u32, pressed: bool) -> PointerDescription {
         self.compositor
-            .pointer_button(self.seat, button, pressed)
+            .pointer_button(button, pressed)
             .expect("a button");
-        self.compositor.pointer(self.seat)
+        self.compositor.pointer()
     }
 
     pub(crate) fn key(&mut self, code: u32, pressed: bool) {
-        self.compositor
-            .key_code(self.seat, code, pressed)
-            .expect("a key");
+        self.compositor.key_code(code, pressed).expect("a key");
     }
 
     /// What `program` was told since it was last read, once Yuna read its requests.
@@ -428,7 +424,7 @@ fn a_pointer_on_an_output_that_shrinks_stays_on_it() {
         .configure_output(scene.output, smaller)
         .expect("a mode change");
     settle(&mut scene.compositor);
-    let kept = scene.compositor.pointer(scene.seat);
+    let kept = scene.compositor.pointer();
     assert_eq!(kept.output, Some(scene.output));
     assert!(kept.x > 1279.0 && kept.y > 719.0, "{kept:?}");
 
@@ -436,7 +432,7 @@ fn a_pointer_on_an_output_that_shrinks_stays_on_it() {
     let pointer = driver.add_pointer(None);
     driver.move_by(pointer, -1.0, 0.0);
     driver.roundtrip(&mut scene.compositor);
-    let back = scene.compositor.pointer(scene.seat);
+    let back = scene.compositor.pointer();
     assert_eq!(back.output, Some(scene.output));
     assert!(
         back.x > 1278.0 && back.x < 1279.0 && back.y == kept.y,
@@ -483,7 +479,7 @@ fn a_pointer_and_a_keyboard_taken_late_are_told_where_they_are() {
 #[test]
 fn an_older_program_is_told_a_wheels_whole_steps() {
     let mut scene = Scene::new();
-    let mut program = InputClient::connect_at(&mut scene.compositor, scene.seat, SEAT, 7);
+    let mut program = InputClient::connect_at(&mut scene.compositor, SEAT, 7);
     let window = scene.window(&mut program);
     scene.move_to(scene.place(window, (0.0, 0.0)));
     scene.forget(&mut [&mut program]);
@@ -491,7 +487,7 @@ fn an_older_program_is_told_a_wheels_whole_steps() {
     for steps in [0.25, 0.25, 0.75, 2.0, -0.25, -1.0] {
         scene
             .compositor
-            .pointer_scroll(scene.seat, 0.0, steps)
+            .pointer_scroll(0.0, steps)
             .expect("a scroll");
         lines.push(scene.lines(&mut program).join(", "));
     }
@@ -529,7 +525,7 @@ fn a_window_that_goes_keeps_the_button_held_on_it() {
         scene.lines(&mut second),
         ["keyboard on window 0 holding [30]", "modifiers 0"]
     );
-    assert_eq!(scene.compositor.pointer(scene.seat).window, None);
+    assert_eq!(scene.compositor.pointer().window, None);
 
     scene.button(BUTTON_LEFT, false);
     scene.key(KEY_A, false);
@@ -551,7 +547,7 @@ fn a_cursor_is_asked_by_the_program_under_the_pointer_alone() {
     let mut scene = Scene::new();
     let (mut first, one) = scene.program();
     let (mut second, two) = scene.program();
-    let cursor = |scene: &Scene| scene.compositor.pointer(scene.seat).cursor;
+    let cursor = |scene: &Scene| scene.compositor.pointer().cursor;
     scene.move_to(scene.place(one, (0.0, 0.0)));
     first.roundtrip(&mut scene.compositor);
     let old = first.pointer_enter_serial();
@@ -667,7 +663,7 @@ fn a_character_no_key_types_leaves_escape_held() {
     let (mut program, _) = scene.program();
     scene.key(KEY_ESC, true);
     assert_eq!(scene.lines(&mut program), ["press key 1"]);
-    scene.compositor.type_text(scene.seat, "É").expect("typed");
+    scene.compositor.type_text("É").expect("typed");
     assert_eq!(
         scene.lines(&mut program),
         [
@@ -889,7 +885,7 @@ fn an_agents_release_in_a_menu_with_a_grab_waits_for_a_drag() {
         let (x, y) = scene.place(one, (at, 15.0));
         (scene.output, x, y)
     });
-    let reader = SelectionClient::connect_to(&mut scene.compositor, scene.seat);
+    let reader = SelectionClient::connect(&mut scene.compositor);
     let mut agent = AgentDrag::new(scene.compositor, scene.seat, reader);
     agent.send(1, "press", Some(from));
     agent.send(2, "release", Some(to));
@@ -949,10 +945,10 @@ fn a_drag_takes_the_pointer_and_leaves_the_keys() {
 #[test]
 fn a_drags_icon_is_not_drawn() {
     let mut scene = Scene::new();
-    let mut program = SelectionClient::connect_to(&mut scene.compositor, scene.seat);
+    let mut program = SelectionClient::connect(&mut scene.compositor);
     program.take_pointer(&mut scene.compositor);
     crate::drags::open(&mut scene.compositor, &mut program.client);
-    let window = windows_of(&scene.compositor, scene.seat)[0];
+    let window = windows_of(&scene.compositor)[0];
     scene.move_to(scene.place(window, (0.0, 0.0)));
     scene.button(BUTTON_LEFT, true);
     program.roundtrip(&mut scene.compositor);
@@ -1409,12 +1405,12 @@ fn an_older_program_is_given_the_new_keymap_when_the_layout_changes() {
     // Its keyboards map the keymap for themselves alone from version 7.
     for version in [6, 7] {
         let mut scene = Scene::new();
-        let mut program = InputClient::connect_at(&mut scene.compositor, scene.seat, SEAT, version);
+        let mut program = InputClient::connect_at(&mut scene.compositor, SEAT, version);
         scene.window(&mut program);
         assert_ne!(program.keymap_layouts(), ["German"]);
         let mut layout = KeyboardLayout::agents_default();
         layout.layout = "de".to_owned();
-        let set = scene.compositor.set_keyboard_layout(scene.seat, layout);
+        let set = scene.compositor.set_keyboard_layout(layout);
         set.expect("a layout");
         scene.lines(&mut program);
         assert_eq!(program.keymap_layouts(), ["German"], "version {version}");
@@ -1429,7 +1425,7 @@ fn a_frozen_game_is_let_go_with_its_seat() {
     let (mut frozen, window) = scene.program();
     moves_while_frozen(&mut scene, window);
     assert!(frozen.client.sync_without_reading());
-    scene.compositor.close_seat(scene.seat).expect("it closes");
+    scene.compositor.close_seat().expect("it closes");
     settle(&mut scene.compositor);
     assert!(!frozen.client.sync_without_reading());
 }
@@ -1479,7 +1475,7 @@ fn a_program_that_reads_is_given_every_keymap() {
         layout.layout = name.to_owned();
         scene
             .compositor
-            .set_keyboard_layout(scene.seat, layout)
+            .set_keyboard_layout(layout)
             .expect("a layout");
         assert_eq!(scene.lines(&mut program), ["keymap"]);
     }
@@ -1500,7 +1496,7 @@ fn a_frozen_game_is_given_the_last_keymap_alone() {
         layout.layout = name.to_owned();
         scene
             .compositor
-            .set_keyboard_layout(scene.seat, layout)
+            .set_keyboard_layout(layout)
             .expect("a layout");
         scene
             .compositor

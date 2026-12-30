@@ -10,9 +10,9 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use yuna::{BUTTON_LEFT, Compositor, MAX_VIRTUAL_DEVICES_PER_CLIENT, OWNER_SEAT};
-use yuna_ipc::Event;
-use yuna_types::{SeatId, WindowId};
+use yuna::{BUTTON_LEFT, Compositor, MAX_VIRTUAL_DEVICES_PER_CLIENT};
+use yuna_ipc::{Departure, Event};
+use yuna_types::WindowId;
 
 use crate::input_client::{InputClient, InputEvent};
 use crate::manual_compositor;
@@ -28,7 +28,7 @@ const KEY_Q: u32 = 16;
 /// Where a point 10 units inside `window`'s top-left corner is, as a fraction of its seat's
 /// outputs together, which are one output of 1920 × 1080 logical units here: what a driver's
 /// absolute motion sends.
-fn inside(compositor: &Compositor, seat: SeatId, window: WindowId) -> (u32, u32) {
+fn inside(compositor: &Compositor, window: WindowId) -> (u32, u32) {
     let rect = compositor
         .windows()
         .into_iter()
@@ -38,7 +38,7 @@ fn inside(compositor: &Compositor, seat: SeatId, window: WindowId) -> (u32, u32)
     let output = compositor
         .output_descriptions()
         .into_iter()
-        .find(|description| description.seat == seat)
+        .next()
         .expect("the seat's output")
         .rect;
     (
@@ -66,9 +66,9 @@ fn no_input(events: &[InputEvent]) -> bool {
 /// seat's clients are offered both.
 #[test]
 fn the_owners_seat_is_offered_no_virtual_input() {
-    let owner = VirtualDriver::connect(&mut manual_compositor(), OWNER_SEAT);
-    let (mut compositor, a) = agent_seat();
-    let agent = VirtualDriver::connect(&mut compositor, a);
+    let owner = VirtualDriver::connect(&mut manual_compositor());
+    let (mut compositor, _) = agent_seat();
+    let agent = VirtualDriver::connect(&mut compositor);
     for global in [KEYBOARD_MANAGER, POINTER_MANAGER] {
         assert!(
             !owner.state.globals.iter().any(|seen| seen == global),
@@ -86,17 +86,17 @@ fn the_owners_seat_is_offered_no_virtual_input() {
 /// keymap, French here, and Yuna's own keys with the seat's `us` again, in turn.
 #[test]
 fn a_virtual_keyboard_and_pointer_drive_the_window_they_reach_alone() {
-    let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
-    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
+    let mut other = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     open(&mut other, &mut compositor);
     settle(&mut compositor);
-    let [window_a, other_window] = windows_of(&compositor, a)[..] else {
+    let [window_a, other_window] = windows_of(&compositor)[..] else {
         panic!("two windows");
     };
-    assert_eq!(compositor.keyboard_window(a), Some(other_window));
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    assert_eq!(compositor.keyboard_window(), Some(other_window));
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let pointer = driver.add_pointer(None);
     let keyboard = driver.add_keyboard("agent-2", "fr");
     for client in [&mut on_a, &mut other] {
@@ -104,7 +104,7 @@ fn a_virtual_keyboard_and_pointer_drive_the_window_they_reach_alone() {
         client.take_events();
     }
 
-    driver.move_to(pointer, inside(&compositor, a, window_a), EXTENT);
+    driver.move_to(pointer, inside(&compositor, window_a), EXTENT);
     driver.button(pointer, BUTTON_LEFT, true);
     driver.button(pointer, BUTTON_LEFT, false);
     driver.wheel(pointer, 1);
@@ -113,7 +113,7 @@ fn a_virtual_keyboard_and_pointer_drive_the_window_they_reach_alone() {
     driver.key(keyboard, KEY_Q, true);
     driver.key(keyboard, KEY_Q, false);
     driver.roundtrip(&mut compositor);
-    compositor.tap_keys(a, "x").expect("Yuna's own key");
+    compositor.tap_keys("x").expect("Yuna's own key");
     driver.key(keyboard, KEY_Q, true);
     driver.key(keyboard, KEY_Q, false);
     driver.roundtrip(&mut compositor);
@@ -130,7 +130,7 @@ fn a_virtual_keyboard_and_pointer_drive_the_window_they_reach_alone() {
         "{events_a:?}"
     );
     assert_eq!(on_a.state.typed, "axa");
-    assert_eq!(compositor.keyboard_window(a), Some(window_a));
+    assert_eq!(compositor.keyboard_window(), Some(window_a));
     // The keyboard left it at the click: no key, no button, no motion.
     let events: Vec<InputEvent> = other
         .take_events()
@@ -149,20 +149,20 @@ fn a_virtual_keyboard_and_pointer_drive_the_window_they_reach_alone() {
 /// corner.
 #[test]
 fn relative_motion_starts_at_the_first_output_and_stops_at_the_edge() {
-    let (mut compositor, a) = agent_seat();
+    let (mut compositor, _) = agent_seat();
     let output = compositor.outputs()[0];
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let pointer = driver.add_pointer(Some("agent-2"));
     driver.move_by(pointer, 30.0, 40.0);
     driver.roundtrip(&mut compositor);
-    let at = compositor.pointer(a);
+    let at = compositor.pointer();
     assert_eq!((at.output, at.x, at.y), (Some(output), 30.0, 40.0));
 
     driver.move_to(pointer, (26, 26), EXTENT);
     driver.move_by(pointer, 5.0, 7.0);
     driver.move_by(pointer, -10_000.0, 0.0);
     driver.roundtrip(&mut compositor);
-    let at = compositor.pointer(a);
+    let at = compositor.pointer();
     assert_eq!((at.output, at.x, at.y), (Some(output), 0.0, 33.0));
 }
 
@@ -170,15 +170,15 @@ fn relative_motion_starts_at_the_first_output_and_stops_at_the_edge() {
 /// releases, and the seat holds nothing after.
 #[test]
 fn a_driver_that_leaves_releases_what_it_held() {
-    let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
-    let window_a = windows_of(&compositor, a)[0];
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let window_a = windows_of(&compositor)[0];
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let pointer = driver.add_pointer(None);
     let keyboard = driver.add_keyboard("agent-2", "us");
-    driver.move_to(pointer, inside(&compositor, a, window_a), EXTENT);
+    driver.move_to(pointer, inside(&compositor, window_a), EXTENT);
     driver.button(pointer, BUTTON_LEFT, true);
     driver.key(keyboard, KEY_X, true);
     driver.roundtrip(&mut compositor);
@@ -205,7 +205,7 @@ fn a_driver_that_leaves_releases_what_it_held() {
     );
     // Yuna's own press of the same button is no "held already": the seat holds nothing.
     compositor
-        .pointer_button(a, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("the button was released");
 }
 
@@ -213,11 +213,11 @@ fn a_driver_that_leaves_releases_what_it_held() {
 /// was to be read with, is given to no one.
 #[test]
 fn a_driver_that_leaves_while_its_keymap_is_read_releases_what_it_held() {
-    let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let keyboard = driver.add_keyboard("agent-2", "us");
     driver.key(keyboard, KEY_X, true);
     driver.roundtrip(&mut compositor);
@@ -250,11 +250,11 @@ fn a_driver_that_leaves_while_its_keymap_is_read_releases_what_it_held() {
 /// A driver that types with a keymap and leaves at once, as `wtype` does, has typed all the same.
 #[test]
 fn what_a_driver_typed_before_it_left_is_typed_with_its_keymap() {
-    let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let keyboard = driver.add_keyboard("agent-2", "fr");
     driver.key(keyboard, KEY_Q, true);
     driver.key(keyboard, KEY_Q, false);
@@ -273,11 +273,11 @@ fn what_a_driver_typed_before_it_left_is_typed_with_its_keymap() {
 #[test]
 fn keys_behind_a_keymap_that_is_never_read_are_typed_with_the_one_before() {
     use rustix::process::{Pid, Signal, kill_process};
-    let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let keyboard = driver.add_keyboard("agent-2", "us");
     driver.roundtrip(&mut compositor);
 
@@ -341,8 +341,8 @@ fn keymap_readers() -> Vec<String> {
 /// ended, as one that types without end is.
 #[test]
 fn a_client_that_makes_devices_without_end_behind_a_keymap_is_ended() {
-    let (mut compositor, a) = agent_seat();
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let (mut compositor, _) = agent_seat();
+    let mut driver = VirtualDriver::connect(&mut compositor);
     compositor.watch_events();
     driver.add_keyboard("agent-2", "us");
     for _ in 0..5_000 {
@@ -352,24 +352,89 @@ fn a_client_that_makes_devices_without_end_behind_a_keymap_is_ended() {
     driver.client.send();
     compositor.dispatch(None).expect("Yuna reads them");
     settle(&mut compositor);
-    let events = compositor.take_events();
-    let mut left = events.iter();
-    assert!(left.any(|event| matches!(event, Event::ClientLeft { .. })));
+    assert_eq!(departures(&mut compositor), [Departure::TooMuchWaiting]);
+}
+
+/// Why each client that left since the events were last taken did.
+fn departures(compositor: &mut Compositor) -> Vec<Departure> {
+    let events = compositor.take_events().into_iter();
+    let left = events.filter_map(|event| match event {
+        Event::ClientLeft { why, .. } => Some(why),
+        _ => None,
+    });
+    left.collect()
+}
+
+/// A client that breaks the protocol is told as such, though its devices, going with it, pass what
+/// may wait behind the keymap that it gave.
+#[test]
+fn a_client_ended_for_its_error_is_told_so_whatever_waits_behind_its_keymap() {
+    let (mut compositor, _) = agent_seat();
+    let mut driver = VirtualDriver::connect(&mut compositor);
+    compositor.watch_events();
+    let pointers: Vec<usize> = (0..20).map(|_| driver.add_pointer(None)).collect();
+    driver.roundtrip(&mut compositor);
+    driver.add_keyboard("agent-2", "us");
+    // The most that waits is 4,096: these fit, and the ends of the devices do not.
+    for step in 0..4_085 {
+        driver.move_to(pointers[0], (step % 100, 5), EXTENT);
+    }
+    driver.axis_source_numbered(pointers[0], 99);
+    driver.client.send();
+    compositor.dispatch(None).expect("Yuna reads them");
+    settle(&mut compositor);
+    let left = departures(&mut compositor);
+    assert!(
+        matches!(left[..], [Departure::ProtocolError(_)]),
+        "{left:?}"
+    );
+}
+
+/// A program that reads nothing, under two keyboards that type in turn, each of which changes the
+/// keymap, leaves once, for that reason.
+#[test]
+fn a_program_ended_for_the_keymaps_it_does_not_read_leaves_once() {
+    let (mut compositor, _) = agent_seat();
+    let mut frozen = InputClient::connect(&mut compositor, "agent-2");
+    open(&mut frozen, &mut compositor);
+    settle(&mut compositor);
+    let mut driver = VirtualDriver::connect(&mut compositor);
+    let keyboards = ["fr", "de"].map(|layout| driver.add_keyboard("agent-2", layout));
+    driver.roundtrip(&mut compositor);
+    wait_for_keymaps(&mut compositor);
+    frozen.roundtrip(&mut compositor);
+    compositor.watch_events();
+    let many_keys = "a".repeat(1_000);
+    while compositor.clients_not_reading() == 0 {
+        compositor.type_text(&many_keys).expect("typed");
+        compositor.dispatch(Some(Duration::ZERO)).expect("a round");
+    }
+    for _ in 0..100 {
+        for keyboard in keyboards {
+            driver.key(keyboard, KEY_Q, true);
+            driver.key(keyboard, KEY_Q, false);
+        }
+    }
+    driver.client.send();
+    for _ in 0..3 {
+        compositor.dispatch(Some(Duration::ZERO)).expect("a round");
+    }
+    assert_eq!(departures(&mut compositor), [Departure::NotReading]);
 }
 
 /// A client's devices past [`MAX_VIRTUAL_DEVICES_PER_CLIENT`] do nothing; those before act.
 #[test]
 fn devices_past_a_clients_cap_do_nothing() {
-    let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
-    let window_a = windows_of(&compositor, a)[0];
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let window_a = windows_of(&compositor)[0];
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let pointers: Vec<usize> = (0..=MAX_VIRTUAL_DEVICES_PER_CLIENT)
         .map(|_| driver.add_pointer(None))
         .collect();
-    driver.move_to(pointers[0], inside(&compositor, a, window_a), EXTENT);
+    driver.move_to(pointers[0], inside(&compositor, window_a), EXTENT);
     driver.roundtrip(&mut compositor);
     on_a.roundtrip(&mut compositor);
     on_a.take_events();
@@ -395,11 +460,11 @@ fn devices_past_a_clients_cap_do_nothing() {
 /// another keyboard of the same driver types.
 #[test]
 fn a_keymap_told_larger_than_its_file_is_refused() {
-    let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let lying = driver.add_keyboard_claiming("agent-2", "us", Some(1 << 20));
     let huge = driver.add_keyboard_claiming("agent-2", "us", Some(u32::MAX));
     driver.roundtrip(&mut compositor);
@@ -410,7 +475,7 @@ fn a_keymap_told_larger_than_its_file_is_refused() {
     // The protocol ends a client whose keyboard has no keymap and sends a key: the driver's
     // own error, not Yuna's.
     let _ = driver.client.try_roundtrip(&mut compositor);
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let keyboard = driver.add_keyboard("agent-2", "us");
     driver.key(keyboard, KEY_X, true);
     driver.key(keyboard, KEY_X, false);
@@ -429,11 +494,11 @@ const CAPS_LOCK: u32 = 2;
 /// keymap, whatever keymap another keyboard left.
 #[test]
 fn modifiers_go_with_their_keyboard_and_no_keymap_is_the_seats() {
-    let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let keyboard = driver.add_keyboard("agent-2", "us");
     driver.modifiers(keyboard, SHIFT, 0, 0);
     driver.key(keyboard, KEY_X, true);
@@ -445,7 +510,7 @@ fn modifiers_go_with_their_keyboard_and_no_keymap_is_the_seats() {
     driver.roundtrip(&mut compositor);
     driver.destroy_keyboard(keyboard);
     driver.roundtrip(&mut compositor);
-    compositor.tap_keys(a, "x").expect("Yuna's own key");
+    compositor.tap_keys("x").expect("Yuna's own key");
     on_a.roundtrip(&mut compositor);
     assert_eq!(on_a.state.typed, "Xxx");
 
@@ -463,11 +528,11 @@ fn modifiers_go_with_their_keyboard_and_no_keymap_is_the_seats() {
 /// A keyboard that sends a second keymap has its keys read with it from then on.
 #[test]
 fn a_keyboards_new_keymap_reads_its_next_keys() {
-    let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let keyboard = driver.add_keyboard("agent-2", "us");
     driver.key(keyboard, KEY_Q, true);
     driver.key(keyboard, KEY_Q, false);
@@ -483,12 +548,12 @@ fn a_keyboards_new_keymap_reads_its_next_keys() {
 /// past it, where no output is.
 #[test]
 fn an_absolute_motion_at_the_extents_end_stays_on_the_output() {
-    let (mut compositor, a) = agent_seat();
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let (mut compositor, _) = agent_seat();
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let pointer = driver.add_pointer(None);
     driver.move_to(pointer, EXTENT, EXTENT);
     driver.roundtrip(&mut compositor);
-    let at = compositor.pointer(a);
+    let at = compositor.pointer();
     assert!(at.output.is_some(), "{at:?}");
     assert_eq!((at.x, at.y), (1919.0, 1079.0));
 }
@@ -500,10 +565,10 @@ fn an_absolute_motion_at_the_extents_end_stays_on_the_output() {
 fn a_virtual_devices_inputs_are_recorded_as_its_own() {
     use yuna::{InputDevice, InputKind, PageLimits};
     let (mut compositor, a) = agent_seat();
-    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);
     settle(&mut compositor);
-    let window_a = windows_of(&compositor, a)[0];
+    let window_a = windows_of(&compositor)[0];
     let output = compositor
         .output_descriptions()
         .into_iter()
@@ -515,22 +580,22 @@ fn a_virtual_devices_inputs_are_recorded_as_its_own() {
         records: 256,
     };
     let before = compositor
-        .frames(a, output, u64::MAX, limits)
+        .frames(output, u64::MAX, limits)
         .expect("the seat's output")
         .next;
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let pointer = driver.add_pointer(None);
-    driver.move_to(pointer, inside(&compositor, a, window_a), EXTENT);
+    driver.move_to(pointer, inside(&compositor, window_a), EXTENT);
     driver.button(pointer, BUTTON_LEFT, true);
     driver.button(pointer, BUTTON_LEFT, false);
     driver.roundtrip(&mut compositor);
-    compositor.tap_keys(a, "x").expect("Yuna's own key");
+    compositor.tap_keys("x").expect("Yuna's own key");
     // A frame of the output, to cover them.
     compositor.rearrange();
     settle(&mut compositor);
 
     let page = compositor
-        .frames(a, output, before, limits)
+        .frames(output, before, limits)
         .expect("the seat's output");
     let recorded: Vec<(InputKind, bool)> = page
         .inputs

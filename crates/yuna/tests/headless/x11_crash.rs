@@ -45,7 +45,6 @@ fn a_lone_menu_of_a_crashed_xwayland_leaves_the_output() {
     };
     let before = capture_until(
         &mut seat.compositor,
-        seat.seat,
         whole,
         CaptureSize::Physical,
         shows_tooltip,
@@ -57,15 +56,14 @@ fn a_lone_menu_of_a_crashed_xwayland_leaves_the_output() {
 
     let pid = seat
         .compositor
-        .x11_display(seat.seat)
+        .x11_display()
         .and_then(|display| display.server)
         .expect("Xwayland runs");
     kill_process(Pid::from_raw(pid).expect("a pid"), Signal::KILL).expect("Xwayland is killed");
     drop(client);
-    let seat_id = seat.seat;
     wait(&mut seat.compositor, "Xwayland is reaped", |compositor| {
         compositor
-            .x11_display(seat_id)
+            .x11_display()
             .is_some_and(|display| display.server.is_none())
             .then_some(())
     });
@@ -76,7 +74,7 @@ fn a_lone_menu_of_a_crashed_xwayland_leaves_the_output() {
     let told = seat.compositor.drawn_x11_menus(output);
     let ticket = seat
         .compositor
-        .capture(seat.seat, whole, CaptureSize::Physical, None)
+        .capture(whole, CaptureSize::Physical, None)
         .expect("a capture");
     let after = wait(&mut seat.compositor, "a capture", |compositor| {
         compositor
@@ -138,7 +136,6 @@ fn a_lone_menu_of_xwayland_crashed_while_yuna_was_busy_leaves_the_output() {
     };
     let before = capture_until(
         &mut seat.compositor,
-        seat.seat,
         whole,
         CaptureSize::Physical,
         shows_tooltip,
@@ -155,7 +152,7 @@ fn a_lone_menu_of_xwayland_crashed_while_yuna_was_busy_leaves_the_output() {
 
     let pid = seat
         .compositor
-        .x11_display(seat.seat)
+        .x11_display()
         .and_then(|display| display.server)
         .expect("Xwayland runs");
     kill_process(Pid::from_raw(pid).expect("a pid"), Signal::KILL).expect("Xwayland is killed");
@@ -166,10 +163,9 @@ fn a_lone_menu_of_xwayland_crashed_while_yuna_was_busy_leaves_the_output() {
         std::thread::sleep(Duration::from_millis(1));
     }
     drop(client);
-    let seat_id = seat.seat;
     wait(&mut seat.compositor, "Xwayland is reaped", |compositor| {
         compositor
-            .x11_display(seat_id)
+            .x11_display()
             .is_some_and(|display| display.server.is_none())
             .then_some(())
     });
@@ -180,7 +176,7 @@ fn a_lone_menu_of_xwayland_crashed_while_yuna_was_busy_leaves_the_output() {
     let told = seat.compositor.drawn_x11_menus(output);
     let ticket = seat
         .compositor
-        .capture(seat.seat, whole, CaptureSize::Physical, None)
+        .capture(whole, CaptureSize::Physical, None)
         .expect("a capture");
     let after = wait(&mut seat.compositor, "a capture", |compositor| {
         compositor
@@ -205,7 +201,6 @@ fn a_lone_menu_of_xwayland_crashed_while_yuna_was_busy_leaves_the_output() {
 #[test]
 fn a_crash_whose_status_another_reaper_took_still_counts() {
     let mut seat = X11Seat::at_both("crash-reaped-first");
-    let seat_id = seat.seat;
     for round in 0..2 {
         let client = seat.client();
         // Listed once Yuna has handled its manager's events, the first of which says it took
@@ -217,7 +212,7 @@ fn a_crash_whose_status_another_reaper_took_still_counts() {
         );
         let pid = seat
             .compositor
-            .x11_display(seat_id)
+            .x11_display()
             .and_then(|display| display.server)
             .expect("Xwayland runs");
         let pid = Pid::from_raw(pid).expect("a pid");
@@ -231,7 +226,7 @@ fn a_crash_whose_status_another_reaper_took_still_counts() {
         drop(client);
         wait(&mut seat.compositor, "Xwayland's end", |compositor| {
             compositor
-                .x11_display(seat_id)
+                .x11_display()
                 .is_some_and(|display| display.server.is_none())
                 .then_some(())
         });

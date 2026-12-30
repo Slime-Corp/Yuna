@@ -42,7 +42,6 @@ use std::time::Duration;
 use yuna::rest::Source;
 use yuna::{AGENT_SEAT, Compositor, Config, OutputMode, ServedSeat};
 use yuna_clock::ClockMode;
-use yuna_types::SeatId;
 
 /// The client counts measured.
 const COUNTS: [usize; 2] = [10, 100];
@@ -80,10 +79,9 @@ fn measure(count: usize, rounds: usize) -> Result<(), String> {
         ..Config::default()
     })
     .map_err(|e| failed("the compositor", &e))?;
-    let seat = AGENT_SEAT;
     let mut clients = Vec::with_capacity(count);
     for _ in 0..count {
-        clients.push(RawClient::connect(&mut compositor, seat)?);
+        clients.push(RawClient::connect(&mut compositor)?);
     }
     for client in &mut clients {
         client.sync()?;
@@ -202,9 +200,9 @@ struct RawClient {
 }
 
 impl RawClient {
-    fn connect(compositor: &mut Compositor, seat: SeatId) -> Result<RawClient, String> {
+    fn connect(compositor: &mut Compositor) -> Result<RawClient, String> {
         let stream = compositor
-            .connect_client_to(seat)
+            .connect_client()
             .map_err(|e| format!("a client: {e}"))?;
         stream
             .set_nonblocking(true)

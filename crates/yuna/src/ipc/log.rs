@@ -787,7 +787,7 @@ mod tests {
                     seat,
                     client: 1,
                     pid: None,
-                    error: None,
+                    why: yuna_ipc::Departure::Closed,
                 },
                 Kind::ClientLeft,
             ),
@@ -820,7 +820,7 @@ mod tests {
                 seat,
                 client: 9,
                 pid: Some(77),
-                error: Some(yuna_ipc::ProtocolError::new(
+                why: yuna_ipc::Departure::ProtocolError(yuna_ipc::ProtocolError::new(
                     "wl_subcompositor".to_owned(),
                     5,
                     0,
@@ -840,7 +840,7 @@ mod tests {
                 seat,
                 client: 10,
                 pid: None,
-                error: None,
+                why: yuna_ipc::Departure::Closed,
             },
             None,
         );

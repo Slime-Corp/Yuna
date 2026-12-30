@@ -1,5 +1,5 @@
 {
-  "protocol": 2,
+  "protocol": 3,
   "requests": [
     { "kind": "version" },
     { "kind": "outputs" },
@@ -66,7 +66,7 @@
     { "kind": "configure_output", "output": 2 }
   ],
   "replies": {
-    "version": { "ok": { "version": "0.1.0", "protocol": 2 } },
+    "version": { "ok": { "version": "0.1.0", "protocol": 3 } },
     "outputs": {
       "ok": {
         "outputs": [
@@ -307,6 +307,15 @@
         "code": 0,
         "message": "the surface has a role already"
       }
+    },
+    {
+      "seq": 42,
+      "time_ns": 1500000000,
+      "kind": "client_left",
+      "pid": 4343,
+      "program": null,
+      "reason": "not_reading",
+      "error": null
     },
     {
       "seq": 42,

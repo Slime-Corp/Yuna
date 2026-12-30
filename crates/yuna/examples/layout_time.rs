@@ -105,7 +105,6 @@ fn measure(changes: usize) -> Result<(), String> {
         ..Config::default()
     })
     .map_err(|e| e.to_string())?;
-    let seat = AGENT_SEAT;
     let profile = if cfg!(debug_assertions) {
         "debug"
     } else {
@@ -117,7 +116,7 @@ fn measure(changes: usize) -> Result<(), String> {
     for (name, options) in LAYOUTS {
         let started = Instant::now();
         compositor
-            .set_keyboard_layout(seat, layout(name, options))
+            .set_keyboard_layout(layout(name, options))
             .map_err(|e| e.to_string())?;
         println!("first change to {name}: {}", millis(started.elapsed()));
     }
@@ -129,7 +128,7 @@ fn measure(changes: usize) -> Result<(), String> {
         for (index, (name, options)) in LAYOUTS.into_iter().enumerate() {
             let started = Instant::now();
             compositor
-                .set_keyboard_layout(seat, layout(name, options))
+                .set_keyboard_layout(layout(name, options))
                 .map_err(|e| e.to_string())?;
             changed[index].push(started.elapsed());
 
@@ -165,16 +164,12 @@ fn measure(changes: usize) -> Result<(), String> {
         (LIMIT, LIMIT_OPTIONS, limit_line.as_str()),
     ] {
         compositor
-            .set_keyboard_layout(seat, layout(name, options))
+            .set_keyboard_layout(layout(name, options))
             .map_err(|e| e.to_string())?;
-        let plain = time_typing(&mut compositor, seat, line, changes)?;
-        compositor
-            .tap_keys(seat, "Num_Lock")
-            .map_err(|e| e.to_string())?;
-        let num_lock = time_typing(&mut compositor, seat, line, changes)?;
-        compositor
-            .tap_keys(seat, "Num_Lock")
-            .map_err(|e| e.to_string())?;
+        let plain = time_typing(&mut compositor, line, changes)?;
+        compositor.tap_keys("Num_Lock").map_err(|e| e.to_string())?;
+        let num_lock = time_typing(&mut compositor, line, changes)?;
+        compositor.tap_keys("Num_Lock").map_err(|e| e.to_string())?;
         typing.push((name, line.chars().count(), plain, num_lock));
     }
     let load = watch.finish();
@@ -221,19 +216,16 @@ fn measure(changes: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// `calls` calls typing `line` on `seat`, each timed.
+/// `calls` calls typing `line`, each timed.
 fn time_typing(
     compositor: &mut Compositor,
-    seat: yuna_types::SeatId,
     line: &str,
     calls: usize,
 ) -> Result<Vec<Duration>, String> {
     (0..calls)
         .map(|_| {
             let started = Instant::now();
-            compositor
-                .type_text(seat, line)
-                .map_err(|e| e.to_string())?;
+            compositor.type_text(line).map_err(|e| e.to_string())?;
             Ok(started.elapsed())
         })
         .collect()

@@ -161,17 +161,17 @@ impl Server {
         }
         let made = self
             .compositor
-            .add_output(seat, mode)
+            .add_output(mode)
             .and_then(|_| {
                 // Before its socket: no window opens before the seat knows how.
                 self.compositor
-                    .set_seat_opens_floating(seat, floating)
+                    .set_seat_opens_floating(floating)
                     .map_err(|refused| crate::Error::Refused(refused.to_string()))
             })
             .and_then(|()| match &self.programs {
                 Some((programs, _)) => {
                     let path = programs.socket_path(seat);
-                    self.compositor.listen_for_seat(seat, path.clone())?;
+                    self.compositor.listen_for_seat(path.clone())?;
                     let scripts =
                         Socket::listen_at(&self.compositor, seat, programs.yuna_socket_path(seat))?;
                     Ok(Some((path, scripts)))
@@ -189,7 +189,7 @@ impl Server {
             }
             Err(error) => {
                 self.seat_stage = SeatStage::Closed;
-                if let Err(undo) = self.compositor.close_seat(seat) {
+                if let Err(undo) = self.compositor.close_seat() {
                     tracing::error!(%undo, seat = seat.0, "a seat half made is left");
                 }
                 ToolResult::failed(error.to_string())
@@ -243,7 +243,7 @@ impl Server {
     /// (`answer_closings_done`).
     fn close_seat(&mut self, asker: &Asker, seat: SeatId) -> Option<ToolResult> {
         let daemons = self.accessibility.daemons(seat);
-        if let Err(error) = self.compositor.close_seat(seat) {
+        if let Err(error) = self.compositor.close_seat() {
             return Some(ToolResult::failed(error.to_string()));
         }
         self.seat_stage = SeatStage::Closed;

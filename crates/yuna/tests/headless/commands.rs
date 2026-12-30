@@ -171,7 +171,7 @@ fn a_refused_command_arms_no_refresh() {
 fn closing_a_window_with_no_client_is_refused_as_unknown() {
     let mut compositor = manual_compositor();
     compositor
-        .hold_window_id_in_layout(OWNER_SEAT, WindowId(1))
+        .hold_window_id_in_layout(WindowId(1))
         .expect("the id is free");
     run_armed_deadlines(&mut compositor);
     assert_eq!(
@@ -187,7 +187,7 @@ fn closing_a_window_with_no_client_is_refused_as_unknown() {
 #[test]
 fn a_caller_reaches_no_window_and_no_output_but_its_seats() {
     let (mut compositor, agent) = agent_seat();
-    let mut client = Client::connect_to(&mut compositor, agent);
+    let mut client = Client::connect(&mut compositor);
     open_and_commit(&mut compositor, &mut client, RED);
     run_armed_deadlines(&mut compositor);
     let own_window = compositor.windows()[0].id;
@@ -322,7 +322,7 @@ fn a_window_moved_to_another_output_of_the_seat_lands_on_the_workspace_it_shows(
     run_armed_deadlines(&mut compositor);
     let main = compositor.outputs()[0];
     let side = compositor
-        .add_output(OWNER_SEAT, OutputMode::default())
+        .add_output(OutputMode::default())
         .expect("a second output");
     run_armed_deadlines(&mut compositor);
     client.roundtrip(&mut compositor);
@@ -399,7 +399,7 @@ fn a_window_moved_to_another_output_of_the_seat_lands_on_the_workspace_it_shows(
 #[test]
 fn the_commands_of_adr_0183_reach_no_window_and_no_output_but_their_seats() {
     let (mut compositor, agent) = agent_seat();
-    let mut client = Client::connect_to(&mut compositor, agent);
+    let mut client = Client::connect(&mut compositor);
     open_and_commit(&mut compositor, &mut client, RED);
     run_armed_deadlines(&mut compositor);
     client.roundtrip(&mut compositor);
@@ -452,7 +452,7 @@ fn the_commands_of_adr_0183_reach_no_window_and_no_output_but_their_seats() {
 fn a_move_to_an_output_with_no_window_focused_is_refused_and_arms_nothing() {
     let mut compositor = manual_compositor();
     let side = compositor
-        .add_output(OWNER_SEAT, OutputMode::default())
+        .add_output(OutputMode::default())
         .expect("a second output");
     run_armed_deadlines(&mut compositor);
     assert_eq!(compositor.layout().focused(OWNER_SEAT), None);

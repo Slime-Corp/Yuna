@@ -742,7 +742,7 @@ fn yuna_msg_names_a_yuna_older_than_itself() {
 /// `yuna msg windows` says whose protocol is the older when a page cannot be read, as for any
 /// reply: a line that is not JSON, and an `ok` page that lists no windows. It asks `version`
 /// after the page, and exits 2; with `--json`, it prints the page as it came. Yuna here is the
-/// story's own socket, which answers what the story chose: revision 2, newer than `yuna msg`'s.
+/// story's own socket, which answers what the story chose: a revision newer than `yuna msg`'s.
 #[test]
 fn yuna_msg_compares_the_protocols_when_a_page_cannot_be_read() {
     let folder = fresh_folder("socket-unreadable-page");

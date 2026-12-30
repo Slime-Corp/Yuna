@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use yuna_clock::ClockMode;
-use yuna_types::SeatId;
 
 use crate::RED;
 use crate::client::Client;
@@ -56,8 +55,8 @@ fn draw_and_wait(mcp: &mut Mcp, client: &mut Client, window: usize, colour: u32)
 
 /// Opens a window on `seat`, its first buffer mapping it, then draws it once more, each frame
 /// called back, and runs the loop until nothing is armed.
-fn open_drawn_window(mcp: &mut Mcp, seat: u64) -> (Client, usize) {
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+fn open_drawn_window(mcp: &mut Mcp) -> (Client, usize) {
+    let mut client = Client::connect(mcp.server.compositor());
     let window = client.create_window();
     client.commit(window);
     client.roundtrip(mcp.server.compositor());
@@ -148,7 +147,7 @@ fn frames_of(result: &Value, cause: &str) -> u64 {
 fn at_rest_a_second_names_nothing_woken_and_nothing_drawn() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = small_seat(&mut mcp);
-    let (_client, _window) = open_drawn_window(&mut mcp, seat);
+    let (_client, _window) = open_drawn_window(&mut mcp);
 
     let began = Instant::now();
     let rested = mcp.call("rest", json!({"seat": seat, "wait_ms": 1000}));
@@ -193,7 +192,7 @@ fn at_rest_a_second_names_nothing_woken_and_nothing_drawn() {
 fn a_client_that_animates_is_named_with_its_commits_as_the_frames_cause() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = small_seat(&mut mcp);
-    let (mut client, window) = open_drawn_window(&mut mcp, seat);
+    let (mut client, window) = open_drawn_window(&mut mcp);
     send_rest(&mut mcp, 900, json!({"seat": seat, "wait_ms": 2000}));
     // As though the last frame had just been called back: the first draws at once.
     let mut called_back = client.window(window).frames.len() - 1;

@@ -29,7 +29,6 @@ use wayland_protocols::wp::text_input::zv3::client::{
 };
 use xkbcommon::xkb;
 use yuna::Compositor;
-use yuna_types::SeatId;
 
 use crate::client::Client;
 
@@ -197,20 +196,19 @@ pub struct InputState {
 }
 
 impl InputClient {
-    /// Connects a client of `seat`, and takes the pointer and the keyboard of the `wl_seat`
+    /// Connects a client, and takes the pointer and the keyboard of the `wl_seat`
     /// named `seat_name`, its seat's (`agent-<id>`).
-    pub fn connect(compositor: &mut Compositor, seat: SeatId, seat_name: &str) -> InputClient {
-        InputClient::connect_at(compositor, seat, seat_name, NEWEST_SEAT)
+    pub fn connect(compositor: &mut Compositor, seat_name: &str) -> InputClient {
+        InputClient::connect_at(compositor, seat_name, NEWEST_SEAT)
     }
 
     /// As [`InputClient::connect`], for an older program: it binds `wl_seat` at `seat_version`.
     pub fn connect_at(
         compositor: &mut Compositor,
-        seat: SeatId,
         seat_name: &str,
         seat_version: u32,
     ) -> InputClient {
-        let client = Client::connect_to(compositor, seat);
+        let client = Client::connect(compositor);
         InputClient::bind_input(client, compositor, seat_name, seat_version)
     }
 

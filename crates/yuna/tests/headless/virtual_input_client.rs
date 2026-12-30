@@ -22,7 +22,6 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 };
 use xkbcommon::xkb;
 use yuna::Compositor;
-use yuna_types::SeatId;
 
 use crate::client::Client;
 
@@ -52,9 +51,9 @@ pub struct VirtualDriver {
 }
 
 impl VirtualDriver {
-    /// Connects a driver of `seat`, and binds its globals.
-    pub fn connect(compositor: &mut Compositor, seat: SeatId) -> VirtualDriver {
-        VirtualDriver::bind(Client::connect_to(compositor, seat), compositor)
+    /// Connects a driver, and binds its globals.
+    pub fn connect(compositor: &mut Compositor) -> VirtualDriver {
+        VirtualDriver::bind(Client::connect(compositor), compositor)
     }
 
     /// As [`VirtualDriver::connect`], to the Yuna process whose socket is at `path`, a driver of

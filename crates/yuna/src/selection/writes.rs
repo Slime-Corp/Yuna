@@ -33,10 +33,10 @@ pub(super) struct Writes {
     running: HashMap<u64, ClipboardWrite>,
     /// The last write's key: keys increase and are never reused.
     last_key: u64,
-    /// The writes asked during the round, each with its seat, its reader's pipe, non-blocking,
-    /// and the text: started at the round's end, where the loop's handle is.
-    unstarted: Vec<(SeatId, OwnedFd, Arc<[u8]>)>,
-    /// The writes whose pipe may take more, and those whose time is up or whose seat went, by
+    /// The writes asked during the round, each with its reader's pipe, non-blocking, and the text:
+    /// started at the round's end, where the loop's handle is.
+    unstarted: Vec<(OwnedFd, Arc<[u8]>)>,
+    /// The writes whose pipe may take more, and those whose time is up or whose seat closed, by
     /// key: their sources only note them.
     writable: Vec<u64>,
     ended: Vec<u64>,
@@ -45,7 +45,6 @@ pub(super) struct Writes {
 /// Yuna writing an agent's text into one reader's pipe, at the reader's pace.
 #[derive(Debug)]
 struct ClipboardWrite {
-    seat: SeatId,
     /// The reader's pipe, non-blocking.
     pipe: OwnedFd,
     text: Arc<[u8]>,
@@ -86,22 +85,15 @@ fn write_some(pipe: &OwnedFd, text: &[u8], written: &mut usize) -> Written {
     Written::All
 }
 impl Writes {
-    /// Ends the writes of `seat`, removed, at the round's end.
-    pub(super) fn forget_seat(&mut self, seat: SeatId) {
-        self.unstarted.retain(|(of, _, _)| *of != seat);
-        let of_seat = self
-            .running
-            .iter()
-            .filter(|(_, write)| write.seat == seat)
-            .map(|(&key, _)| key);
-        self.ended.extend(of_seat);
+    /// Ends every write at the round's end: the seat closes.
+    pub(super) fn end_all(&mut self) {
+        self.unstarted.clear();
+        self.ended.extend(self.running.keys());
     }
 
-    /// How many writes of `seat` run or are about to start.
-    fn writes_of(&self, seat: SeatId) -> usize {
-        let running = self.running.values().filter(|write| write.seat == seat);
-        let unstarted = self.unstarted.iter().filter(|(of, _, _)| *of == seat);
-        running.count() + unstarted.count()
+    /// How many run or are about to start.
+    fn count(&self) -> usize {
+        self.running.len() + self.unstarted.len()
     }
 
     /// Starts writing `text` into `pipe`, a reader's of an agent's selection of `seat`: as much
@@ -166,7 +158,6 @@ impl Writes {
                 self.running.insert(
                     key,
                     ClipboardWrite {
-                        seat,
                         pipe,
                         text,
                         written,
@@ -199,20 +190,12 @@ impl Writes {
 }
 
 impl State {
-    /// Writes an agent's `text` into `pipe`, a reader's of `seat`, from the round's end;
+    /// Writes an agent's `text` into `pipe`, a reader's of the seat, from the round's end;
     /// refused, the pipe closed, past [`MAX_CLIPBOARD_WRITES`] or when it cannot be made
     /// non-blocking.
-    pub(super) fn write_agent_selection(
-        &mut self,
-        seat: SeatId,
-        pipe: OwnedFd,
-        text: Arc<[u8]>,
-    ) -> bool {
-        if self.serving.selections.writes.writes_of(seat) >= MAX_CLIPBOARD_WRITES {
-            tracing::debug!(
-                seat = seat.0,
-                "a read of an agent's selection is refused: too many writes run"
-            );
+    pub(super) fn write_agent_selection(&mut self, pipe: OwnedFd, text: Arc<[u8]>) -> bool {
+        if self.serving.selections.writes.count() >= MAX_CLIPBOARD_WRITES {
+            tracing::debug!("a read of an agent's selection is refused: too many writes run");
             return false;
         }
         let non_blocking =
@@ -221,11 +204,7 @@ impl State {
             tracing::debug!(%error, "a read of an agent's selection is refused: its pipe");
             return false;
         }
-        self.serving
-            .selections
-            .writes
-            .unstarted
-            .push((seat, pipe, text));
+        self.serving.selections.writes.unstarted.push((pipe, text));
         true
     }
 
@@ -233,6 +212,7 @@ impl State {
     /// for [`CLIPBOARD_TIMEOUT`] or whose seat went, goes on with those whose pipe takes more,
     /// and starts those asked. Each writes until its pipe is full, and never waits.
     pub(crate) fn run_clipboard_writes(&mut self, handle: &LoopHandle<State>) {
+        let seat = self.seat_id();
         let writes = &mut self.serving.selections.writes;
         for key in std::mem::take(&mut writes.ended) {
             if let Some(written) = writes.end_write(key, handle) {
@@ -263,7 +243,7 @@ impl State {
                 }
             }
         }
-        for (seat, pipe, text) in std::mem::take(&mut writes.unstarted) {
+        for (pipe, text) in std::mem::take(&mut writes.unstarted) {
             writes.start_write(seat, pipe, text, handle);
         }
     }

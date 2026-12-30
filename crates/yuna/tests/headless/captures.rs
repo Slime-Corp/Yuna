@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 use yuna::OutputMode;
 use yuna::mcp::{MAX_ENCODERS, RECENT_CAPTURES};
 use yuna_clock::ClockMode;
-use yuna_types::SeatId;
 
 use crate::client::Client;
 use crate::mcp::{Mcp, modern};
@@ -60,7 +59,7 @@ fn seat_with_a_window(colour: u32) -> (Mcp, u64, Client, u64) {
         json!({"action": "create", "width": 960, "height": 540, "scale": 1.5}),
     );
     let seat = created["json"]["seat"].as_u64().expect("a handle");
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = client.create_window();
     // It asks for half of the output, so that the background shows beside it.
     client.set_max_size(window, 296, 0);
@@ -389,7 +388,7 @@ fn refused(mcp: &mut Mcp, arguments: Value) -> String {
 fn a_window_and_an_output_the_seat_has_not_are_unknown() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = mcp.seat();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = client.create_window();
     client.commit(window);
     client.roundtrip(mcp.server.compositor());
@@ -577,7 +576,7 @@ fn an_image_too_large_for_a_model_is_refused() {
         json!({"action": "create", "width": 2048, "height": 2048, "scale": 1}),
     );
     let seat = created["json"]["seat"].as_u64().expect("a handle");
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = client.create_window();
     client.commit(window);
     client.roundtrip(mcp.server.compositor());

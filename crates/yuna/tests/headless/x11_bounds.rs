@@ -82,7 +82,7 @@ fn listed(compositor: &Compositor, title: &str) -> bool {
 /// The process id of the Xwayland serving `seat`'s display; none at rest.
 fn xwayland_of(seat: &X11Seat) -> Option<i32> {
     seat.compositor
-        .x11_display(seat.seat)
+        .x11_display()
         .and_then(|display| display.server)
 }
 
@@ -208,7 +208,7 @@ fn commands_to_a_stalled_manager_are_bounded() {
         return;
     }
     let mut seat = X11Seat::new("stalled-commands", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let (client, ()) = step(&mut seat.compositor, client, |client| client.sync());
@@ -258,7 +258,7 @@ fn commands_to_a_stalled_manager_are_bounded() {
 #[test]
 fn a_stalled_managers_xwayland_ends_and_the_next_program_gets_a_new_one() {
     let mut seat = X11Seat::new("stall-end", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let (client, ()) = step(&mut seat.compositor, client, |client| client.sync());
@@ -301,7 +301,7 @@ fn a_stalled_managers_xwayland_ends_and_the_next_program_gets_a_new_one() {
 /// and Xwayland's process id.
 fn manager_owing_commands(story: &str) -> (X11Seat, SelectionClient, X11Client, i32) {
     let mut seat = X11Seat::new(story, &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let (client, ()) = step(&mut seat.compositor, client, |client| client.sync());
@@ -403,7 +403,7 @@ fn a_manager_owed_past_its_bound_ends_its_xwayland_and_the_next_program_gets_a_n
         return;
     }
     let mut seat = X11Seat::new("owed-bound", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let (client, ()) = step(&mut seat.compositor, client, |client| client.sync());
@@ -580,7 +580,7 @@ fn a_burst_of_x11_requests_waits_for_a_deadline_due_then_goes_whole_in_one_round
         client.sync()?;
         Ok(window)
     });
-    let mut wayland = Client::connect_to(&mut seat.compositor, seat.seat);
+    let mut wayland = Client::connect(&mut seat.compositor);
     seat.show_workspace("two");
     let hidden = wayland.open_window(&mut seat.compositor);
     wayland.ack(hidden);
@@ -1010,14 +1010,11 @@ fn a_panic_of_the_manager_ends_its_xwayland_alone() {
             Command::CloseWindow(Some(doomed.id)),
         )
         .expect("Yuna asks the window to close");
-    let at = seat.seat;
     wait(
         &mut seat.compositor,
         "the panicked manager's Xwayland ends",
         |compositor| {
-            let now = compositor
-                .x11_display(at)
-                .and_then(|display| display.server);
+            let now = compositor.x11_display().and_then(|display| display.server);
             (now != Some(first)).then_some(())
         },
     );
@@ -1029,7 +1026,7 @@ fn a_panic_of_the_manager_ends_its_xwayland_alone() {
     assert_ne!(second, first);
     drop(again);
     wait(&mut seat.compositor, "Xwayland ends, idle", |compositor| {
-        let display = compositor.x11_display(at).expect("the seat's display");
+        let display = compositor.x11_display().expect("the seat's display");
         display.server.is_none().then_some(())
     });
     assert_rests_real(&mut seat.compositor);

@@ -43,7 +43,7 @@ pub(crate) fn run(state: &mut State, caller: Caller, command: Command) -> Result
     let seat = caller.seat;
     // First, so that a caller of a seat Yuna does not hold, or no longer holds, learns that
     // alone, whatever the command names.
-    if state.seat(seat).is_none() {
+    if state.seat().is_none() || seat != state.seat_id() {
         return Err(Refusal::UnknownSeat(seat));
     }
     // Before the reach, so that a name past its bound is refused as such whatever window or
@@ -87,7 +87,7 @@ pub(crate) fn run(state: &mut State, caller: Caller, command: Command) -> Result
             if is_agents(seat) {
                 check_agent_output(state, &mode, None)?;
             }
-            return state.add_output(seat, mode).map(Done::OutputAdded);
+            return state.add_output(mode).map(Done::OutputAdded);
         }
         Command::RemoveOutput(output) => state.remove_output(output)?,
         Command::ConfigureOutput { output, settings } => {

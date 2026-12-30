@@ -21,7 +21,7 @@ use wayland_server::backend::ObjectId;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_input::{Input, SeatKeymap};
 use yuna_seat::{DragRequest, Event, KeyboardTarget, PopupRequest, Seat, Space, Stamp, Target};
-use yuna_types::{ClientId, Point, SeatId, SurfaceId};
+use yuna_types::{ClientId, Point, SurfaceId};
 use yuna_wayland::seat::{
     CURSOR_ROLE, CursorShapeRequest, PointerError, PointerRequest, SeatDispatch, SeatRequest,
 };
@@ -116,7 +116,6 @@ impl Stamps {
 /// The core, as a seat's rules ask it.
 pub(crate) struct CoreSpace<'a> {
     state: &'a State,
-    seat: SeatId,
     surfaces: &'a mut SurfaceNames,
     /// What the seat's drag was last found over, if it was asked.
     drag_pick: Option<DragPick>,
@@ -141,16 +140,16 @@ impl CoreSpace<'_> {
 
 impl Space for CoreSpace<'_> {
     fn under(&mut self, place: Point) -> Option<Target> {
-        let data = self.state.seat(self.seat)?;
+        let data = self.state.seat()?;
         if !data.pointer_moved || self.state.awaits_x11_source() {
             return None;
         }
-        let hit = self.state.hit_test(self.seat, on_layout(place), true)?;
+        let hit = self.state.hit_test(on_layout(place), true)?;
         self.target(&hit.surface, hit.origin)
     }
 
     fn under_drag(&mut self, place: Point) -> Option<Target> {
-        let pick = self.state.drag_pick(self.seat, on_layout(place));
+        let pick = self.state.drag_pick(on_layout(place));
         let target = pick.wayland().filter(|_| self.state.drag_has_data());
         let target = target.and_then(|(surface, origin)| self.target(&surface, origin));
         self.drag_pick = Some(pick);
@@ -200,22 +199,20 @@ pub(crate) struct Deliveries {
 }
 
 impl State {
-    /// Has `seat`'s rules do `call`, and keeps what they answer until [`State::deliver`]. None when
-    /// there is no such seat.
+    /// Has the seat's rules do `call`, and keeps what they answer until [`State::deliver`]. None once
+    /// the seat closed.
     pub(crate) fn run_seat<R>(
         &mut self,
-        seat: SeatId,
         call: impl FnOnce(&mut Input, &mut CoreSpace<'_>, &Stamps, &mut Vec<Event>) -> R,
     ) -> Option<R> {
         let time = self.clock.now();
-        let data = self.seat_mut(seat)?;
+        let data = self.seat_mut()?;
         // Out while they ask the core, which reads the seat's other data. No call is made within one.
         let mut rules = data.rules.take()?;
         let mut events = std::mem::take(&mut data.deliveries.pending);
         let already = events.len();
         let mut space = CoreSpace {
             state: self,
-            seat,
             surfaces: &mut rules.surfaces,
             drag_pick: None,
         };
@@ -230,7 +227,7 @@ impl State {
                 keymaps.push(keymap_file(rules.input.keymap_text(*keymap)));
             }
         }
-        if let Some(data) = self.seat_mut(seat) {
+        if let Some(data) = self.seat_mut() {
             data.rules = Some(rules);
             data.deliveries.pending = events;
             if !keymaps.is_empty() {
@@ -246,18 +243,17 @@ impl State {
     /// [`State::run_seat`], then [`State::deliver`].
     pub(crate) fn with_seat<R>(
         &mut self,
-        seat: SeatId,
         call: impl FnOnce(&mut Input, &mut CoreSpace<'_>, &Stamps, &mut Vec<Event>) -> R,
     ) -> Option<R> {
-        let done = self.run_seat(seat, call)?;
-        self.deliver(seat);
+        let done = self.run_seat(call)?;
+        self.deliver();
         Some(done)
     }
 
-    /// Carries out the events that `seat`'s rules answered since the last time, and those that this
+    /// Carries out the events that the seat's rules answered since the last time, and those that this
     /// makes them answer.
-    pub(crate) fn deliver(&mut self, seat: SeatId) {
-        let Some(data) = self.seat_mut(seat) else {
+    pub(crate) fn deliver(&mut self) {
+        let Some(data) = self.seat_mut() else {
             return;
         };
         if data.deliveries.is_delivering {
@@ -268,31 +264,31 @@ impl State {
         let mut out = Display::from_wayland(self.display_handle.clone());
         loop {
             let over = self
-                .seat_mut(seat)
+                .seat_mut()
                 .and_then(|data| data.deliveries.drag_pick.take());
             if let Some((place, pick)) = over {
-                self.drag_is_over(seat, place, pick);
+                self.drag_is_over(place, pick);
             }
             // Before the keyboard's own events: a text field is left first.
-            if self.keyboard_has_moved(seat) {
-                self.leave_text_fields(seat);
+            if self.keyboard_has_moved() {
+                self.leave_text_fields();
             }
-            if let Some(data) = self.seat_mut(seat) {
+            if let Some(data) = self.seat_mut() {
                 std::mem::swap(&mut data.deliveries.pending, &mut batch);
             }
             if batch.is_empty() {
-                if !self.keyboard_has_moved(seat) {
+                if !self.keyboard_has_moved() {
                     break;
                 }
-                self.follow_keyboard(seat);
+                self.follow_keyboard();
                 continue;
             }
             for event in &batch {
-                self.carry_out(seat, event, &mut out);
+                self.carry_out(event, &mut out);
             }
             batch.clear();
         }
-        if let Some(data) = self.seat_mut(seat) {
+        if let Some(data) = self.seat_mut() {
             data.deliveries.batch = batch;
             data.deliveries.is_delivering = false;
             let on = data
@@ -306,56 +302,55 @@ impl State {
         }
     }
 
-    fn carry_out(&mut self, seat: SeatId, event: &Event, out: &mut Display) {
+    fn carry_out(&mut self, event: &Event, out: &mut Display) {
         match event {
             Event::Keymap(_) => {
-                if let Some(data) = self.seat_mut(seat)
+                if let Some(data) = self.seat_mut()
                     && let Some(Some(keymap)) = data.deliveries.keymaps.pop_front()
                 {
                     data.protocol.keymap_changed(keymap, out);
                 }
             }
-            Event::DismissPopups(popups) => self.dismiss_seats_popups(seat, popups),
+            Event::DismissPopups(popups) => self.dismiss_seats_popups(popups),
             Event::DragEnter { .. }
             | Event::DragMotion { .. }
             | Event::DragLeave { .. }
             | Event::DragDrop { .. }
             | Event::DragEnded { .. } => {
-                self.carry_out_drag(seat, event);
-                self.write_a_burst(seat);
+                self.carry_out_drag(event);
+                self.write_a_burst();
             }
             Event::KeyboardEnter { surface, .. } => {
-                if let Some(surface) = self.surface_named(seat, *surface) {
-                    self.give_selections_to(seat, Some(&surface));
+                if let Some(surface) = self.surface_named(*surface) {
+                    self.give_selections_to(Some(&surface));
                 }
-                self.tell_client_of_seat(seat, event, Some(*surface), out);
+                self.tell_client_of_seat(event, Some(*surface), out);
             }
             Event::PointerEnter { surface, .. }
             | Event::PointerLeave { surface, .. }
             | Event::KeyboardLeave { surface, .. } => {
-                self.tell_client_of_seat(seat, event, Some(*surface), out);
+                self.tell_client_of_seat(event, Some(*surface), out);
             }
             Event::PointerFrame { .. } | Event::Key { .. } => {
-                self.tell_client_of_seat(seat, event, None, out);
-                self.write_a_burst(seat);
+                self.tell_client_of_seat(event, None, out);
+                self.write_a_burst();
             }
             Event::PointerMotion { .. }
             | Event::PointerButton { .. }
             | Event::PointerScroll { .. }
-            | Event::Modifiers { .. } => self.tell_client_of_seat(seat, event, None, out),
+            | Event::Modifiers { .. } => self.tell_client_of_seat(event, None, out),
         }
     }
 
     /// Writes `event` on its client's objects; `surface` is the one that it names, if it names any.
     fn tell_client_of_seat(
         &mut self,
-        seat: SeatId,
         event: &Event,
         surface: Option<SurfaceId>,
         out: &mut Display,
     ) {
         let mut tell = |state: &mut State| {
-            let Some(data) = state.seat_mut(seat) else {
+            let Some(data) = state.seat_mut() else {
                 return Ok(());
             };
             let named = surface.and_then(|name| data.rules.as_ref()?.surface(name));
@@ -363,7 +358,7 @@ impl State {
             data.protocol.tell(event, named, out)
         };
         if let Err(refused) = tell(self)
-            && self.write_keymaps_to(seat, refused.0)
+            && self.write_keymaps_to(refused.0)
         {
             let told = tell(self);
             debug_assert_eq!(told, Ok(()), "all that waited is written");
@@ -372,8 +367,8 @@ impl State {
 
     /// An event that comes in bursts was sent: the clients are written what they were sent, once in
     /// [`EVENTS_BETWEEN_FLUSHES`] of them.
-    pub(crate) fn write_a_burst(&mut self, seat: SeatId) {
-        let Some(data) = self.seat_mut(seat) else {
+    pub(crate) fn write_a_burst(&mut self) {
+        let Some(data) = self.seat_mut() else {
             return;
         };
         data.deliveries.unwritten += 1;
@@ -384,8 +379,8 @@ impl State {
     }
 
     /// Whether the keyboard is elsewhere than where what follows it was told.
-    fn keyboard_has_moved(&self, seat: SeatId) -> bool {
-        self.seat(seat).is_some_and(|data| {
+    fn keyboard_has_moved(&self) -> bool {
+        self.seat().is_some_and(|data| {
             let rules = data.rules.as_ref();
             let on = rules.and_then(|rules| rules.seat().keyboard_on());
             data.deliveries.keyboard_on != on.map(|on| on.surface)
@@ -394,40 +389,40 @@ impl State {
 
     /// Once the keyboard's events are carried out: the text fields of the surface that it is on are
     /// entered, and X11's focus follows. On none, the selections are no one's.
-    fn follow_keyboard(&mut self, seat: SeatId) {
-        let on = self.keyboard_surface(seat);
-        if let Some(data) = self.seat_mut(seat) {
+    fn follow_keyboard(&mut self) {
+        let on = self.keyboard_surface();
+        if let Some(data) = self.seat_mut() {
             let rules = data.rules.as_ref();
             let name = rules.and_then(|rules| rules.seat().keyboard_on());
             data.deliveries.keyboard_on = name.map(|on| on.surface);
         }
         if on.is_none() {
-            self.give_selections_to(seat, None);
+            self.give_selections_to(None);
         }
-        self.focus_x11(seat, on.as_ref());
-        self.enter_text_fields(seat, on);
+        self.focus_x11(on.as_ref());
+        self.enter_text_fields(on);
     }
 
-    pub(crate) fn surface_named(&self, seat: SeatId, name: SurfaceId) -> Option<WlSurface> {
-        self.seat(seat)?.rules.as_ref()?.surface(name).cloned()
+    pub(crate) fn surface_named(&self, name: SurfaceId) -> Option<WlSurface> {
+        self.seat()?.rules.as_ref()?.surface(name).cloned()
     }
 
-    /// The surface that `seat`'s keyboard is on.
-    pub(crate) fn keyboard_surface(&self, seat: SeatId) -> Option<WlSurface> {
-        let on = self.seat(seat)?.rules.as_ref()?.seat().keyboard_on()?;
-        self.surface_named(seat, on.surface)
+    /// The surface that the seat's keyboard is on.
+    pub(crate) fn keyboard_surface(&self) -> Option<WlSurface> {
+        let on = self.seat()?.rules.as_ref()?.seat().keyboard_on()?;
+        self.surface_named(on.surface)
     }
 
-    /// The surface that `seat`'s pointer is on.
-    pub(crate) fn pointer_surface(&self, seat: SeatId) -> Option<WlSurface> {
-        let on = self.seat(seat)?.rules.as_ref()?.seat().pointer_on()?;
-        self.surface_named(seat, on.surface)
+    /// The surface that the seat's pointer is on.
+    pub(crate) fn pointer_surface(&self) -> Option<WlSurface> {
+        let on = self.seat()?.rules.as_ref()?.seat().pointer_on()?;
+        self.surface_named(on.surface)
     }
 
     /// Whether a request of `surface`'s client that names `serial` answers the user
     /// ([`Seat::answers_the_user`]).
-    pub(crate) fn answers_the_user(&self, seat: SeatId, serial: u32, surface: &WlSurface) -> bool {
-        let Some(rules) = self.seat(seat).and_then(|data| data.rules.as_ref()) else {
+    pub(crate) fn answers_the_user(&self, serial: u32, surface: &WlSurface) -> bool {
+        let Some(rules) = self.seat().and_then(|data| data.rules.as_ref()) else {
             return false;
         };
         let name = |surface: &WlSurface| rules.surfaces.names.get(&surface.id()).copied();
@@ -440,17 +435,17 @@ impl State {
         rules.seat().answers_the_user(serial, named, window)
     }
 
-    /// `seat`'s pointer looks again at what is under it, which may have changed.
-    pub(crate) fn look_again(&mut self, seat: SeatId) {
-        self.x11_drag_looks_again(seat);
-        self.with_seat(seat, |input, space, stamps, out| {
+    /// The seat's pointer looks again at what is under it, which may have changed.
+    pub(crate) fn look_again(&mut self) {
+        self.x11_drag_looks_again();
+        self.with_seat(|input, space, stamps, out| {
             input.seat_mut().look_again(stamps.next(), space, out);
         });
     }
 
-    /// Asks that `seat`'s keyboard be on `surface`, or on nothing: `Seat::set_keyboard`.
-    pub(crate) fn set_keyboard(&mut self, seat: SeatId, surface: Option<&WlSurface>) {
-        self.with_seat(seat, |input, space, stamps, out| {
+    /// Asks that the seat's keyboard be on `surface`, or on nothing: `Seat::set_keyboard`.
+    pub(crate) fn set_keyboard(&mut self, surface: Option<&WlSurface>) {
+        self.with_seat(|input, space, stamps, out| {
             let wanted = surface.and_then(|surface| {
                 Some(KeyboardTarget {
                     surface: space.surfaces.of(surface)?,
@@ -462,27 +457,27 @@ impl State {
         });
     }
 
-    /// `surface` is destroyed: `seat`'s rules let it go, and forget its name.
-    pub(crate) fn surface_leaves_seat(&mut self, seat: SeatId, surface: &WlSurface) {
+    /// `surface` is destroyed: the seat's rules let it go, and forget its name.
+    pub(crate) fn surface_leaves_seat(&mut self, surface: &WlSurface) {
         let is_known = self
-            .seat(seat)
+            .seat()
             .and_then(|data| data.rules.as_ref())
             .is_some_and(|rules| rules.surfaces.names.contains_key(&surface.id()));
         if !is_known {
             return;
         }
-        if let Some(data) = self.seat_mut(seat) {
+        if let Some(data) = self.seat_mut() {
             let gone = yuna_wayland::ObjectId::from_raw(surface.id());
             data.protocol.surface_gone(&gone);
         }
-        self.with_seat(seat, |input, space, stamps, out| {
+        self.with_seat(|input, space, stamps, out| {
             space.surfaces.going = Some(surface.id());
             if let Some(name) = space.surfaces.names.get(&surface.id()).copied() {
                 let seat = input.seat_mut();
                 seat.surface_gone(name, stamps.next(), space, out);
             }
         });
-        if let Some(data) = self.seat_mut(seat) {
+        if let Some(data) = self.seat_mut() {
             // Once it is out of its window's tree, what was under it is found.
             data.looks_again |= data.pointer_moved;
             if let Some(rules) = &mut data.rules {
@@ -492,15 +487,14 @@ impl State {
         }
     }
 
-    /// Asks `seat`'s rules to give `popup`, of `parent` in the window of `root`, the grab that its
+    /// Asks the seat's rules to give `popup`, of `parent` in the window of `root`, the grab that its
     /// client asks with `serial`. None when one of them is destroyed.
     pub(crate) fn ask_popup_grab(
         &mut self,
-        seat: SeatId,
         (popup, parent, root): (&WlSurface, &WlSurface, &WlSurface),
         serial: u32,
     ) -> Option<Result<(), yuna_seat::PopupRefusal>> {
-        self.with_seat(seat, |input, space, stamps, out| {
+        self.with_seat(|input, space, stamps, out| {
             let request = PopupRequest {
                 popup: space.surfaces.of(popup)?,
                 parent: space.surfaces.of(parent)?,
@@ -514,30 +508,29 @@ impl State {
     }
 
     /// `popup` is closed or dismissed: its grab goes, with those of the popups on it.
-    pub(crate) fn popup_leaves_seat(&mut self, seat: SeatId, popup: &WlSurface) {
-        let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
+    pub(crate) fn popup_leaves_seat(&mut self, popup: &WlSurface) {
+        let rules = self.seat().and_then(|data| data.rules.as_ref());
         let name = rules.and_then(|rules| {
             let name = rules.surfaces.names.get(&popup.id())?;
             rules.seat().popups().contains(name).then_some(*name)
         });
         if let Some(name) = name {
-            self.with_seat(seat, |input, space, stamps, out| {
+            self.with_seat(|input, space, stamps, out| {
                 let seat = input.seat_mut();
                 seat.popup_closed(name, stamps.next(), space, out);
             });
         }
     }
 
-    /// Has `seat`'s rules start `drag`, which the client of `origin` asks naming `serial`. What they
+    /// Has the seat's rules start `drag`, which the client of `origin` asks naming `serial`. What they
     /// answer waits for [`State::deliver`].
     pub(crate) fn ask_drag(
         &mut self,
-        seat: SeatId,
         drag: yuna_seat::DragId,
         origin: &WlSurface,
         serial: u32,
     ) -> bool {
-        let started = self.run_seat(seat, |input, space, stamps, out| {
+        let started = self.run_seat(|input, space, stamps, out| {
             let client = ClientId(client_number(origin)?);
             let request = DragRequest {
                 drag,
@@ -561,9 +554,9 @@ impl State {
         Some((ClientId(data.rest_number), data.compositor.client_scale()))
     }
 
-    /// What `client` has of `seat`'s pointer, when it asks for a cursor.
-    fn pointer_right(&self, seat: SeatId, client: ClientId) -> PointerRight {
-        let Some(rules) = self.seat(seat).and_then(|data| data.rules.as_ref()) else {
+    /// What `client` has of the seat's pointer, when it asks for a cursor.
+    fn pointer_right(&self, client: ClientId) -> PointerRight {
+        let Some(rules) = self.seat().and_then(|data| data.rules.as_ref()) else {
             return PointerRight::None;
         };
         if self.drag_is_of(client) {
@@ -611,17 +604,16 @@ impl SeatDispatch for State {
         let Some((client, scale)) = self.client_of(object) else {
             return;
         };
-        let seat = self.serving.served.id();
         let made = match request {
             SeatRequest::GetPointer { id } => self.with_protocol(|protocol, out| {
                 protocol.pointer_made(client, scale, object, id.handle(), out)
             }),
             SeatRequest::GetKeyboard { id } => {
                 let may_give = self.with_protocol(|protocol, _| protocol.may_give_keymap(client));
-                if may_give == Some(false) && !self.write_keymaps_to(seat, client) {
+                if may_give == Some(false) && !self.write_keymaps_to(client) {
                     return;
                 }
-                let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
+                let rules = self.seat().and_then(|data| data.rules.as_ref());
                 let (keys, modifiers) = rules
                     .map(|rules| (rules.seat().keys().collect(), rules.seat().modifiers()))
                     .unwrap_or_default();
@@ -647,7 +639,7 @@ impl SeatDispatch for State {
         let Some((client, _)) = self.client_of(object) else {
             return;
         };
-        let right = self.pointer_right(self.serving.served.id(), client);
+        let right = self.pointer_right(client);
         let may = self.with_protocol(|protocol, _| protocol.may_set_cursor(client, serial, right));
         // With an old serial it asks nothing: not even a role for its surface.
         if may != Some(true) {
@@ -677,7 +669,7 @@ impl SeatDispatch for State {
         let Some((client, _)) = self.client_of(object) else {
             return;
         };
-        let right = self.pointer_right(self.serving.served.id(), client);
+        let right = self.pointer_right(client);
         self.with_protocol(|protocol, _| {
             if protocol.may_set_cursor(client, serial, right) {
                 protocol.set_cursor(cursor);

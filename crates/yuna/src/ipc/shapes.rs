@@ -57,7 +57,7 @@ use crate::compositor::{OutputDescription, WindowDescription};
 /// Raised by one in the same commit as any `changed-` or `removed-` changelog fragment of the
 /// socket, never for an `added-` one
 /// ([ADR-0181](../../../../docs/adr/0181-the-ipcs-contract-in-0-x-examples-checked-both-ways-a-protocol-revision.md)).
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// How many windows a page of `windows` lists at most, and by default. A window takes about 450
 /// bytes of JSON, so that a page is about 460 KB. Its three texts are cut at
@@ -909,11 +909,11 @@ pub(crate) fn event_fields(
             "minimised": minimised,
         }),
         Event::Focus { window, .. } => json!({ "window": window.map(|window| window.0) }),
-        Event::ClientLeft { pid, error, .. } => json!({
+        Event::ClientLeft { pid, why, .. } => json!({
             "pid": pid,
             "program": program,
-            "reason": if error.is_some() { "protocol_error" } else { "closed" },
-            "error": error.as_ref().map(protocol_error_json),
+            "reason": why.name(),
+            "error": why.error().map(protocol_error_json),
         }),
         Event::ClientRefused { bound, refused, .. } => {
             json!({ "bound": bound, "refused": refused })

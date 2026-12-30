@@ -12,11 +12,12 @@ use x11rb::protocol::Event;
 use x11rb::protocol::xkb::ConnectionExt as _;
 use x11rb::protocol::xproto::ConnectionExt as _;
 use xkbcommon::xkb::Keysym;
-use yuna::{Compositor, KeyboardLayout, MAX_LAYOUT_NAME, OWNER_SEAT};
+use yuna::{Compositor, KeyboardLayout, MAX_LAYOUT_NAME};
 use yuna_clock::ClockMode;
 use yuna_types::SeatId;
 
 use crate::input_client::{InputClient, InputEvent};
+use crate::manual_compositor;
 use crate::mcp::Mcp;
 use crate::seats::{agent_seat, open, settle};
 use crate::virtual_input_client::VirtualDriver;
@@ -45,7 +46,7 @@ fn layout(layout: &str, variant: &str, options: &str) -> KeyboardLayout {
 /// Agent seat A with a client whose window has its keyboard, its events read.
 fn focused_client() -> (Compositor, SeatId, InputClient) {
     let (mut compositor, a) = agent_seat();
-    let mut client = InputClient::connect(&mut compositor, a, "agent-2");
+    let mut client = InputClient::connect(&mut compositor, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
     client.roundtrip(&mut compositor);
@@ -74,18 +75,13 @@ fn presses(events: &[InputEvent]) -> Vec<u32> {
 }
 
 /// Changes the layout and reads what the client was sent: one keymap, of the new layout.
-fn change_to(
-    compositor: &mut Compositor,
-    seat: SeatId,
-    client: &mut InputClient,
-    new: &KeyboardLayout,
-) {
+fn change_to(compositor: &mut Compositor, client: &mut InputClient, new: &KeyboardLayout) {
     compositor
-        .set_keyboard_layout(seat, new.clone())
+        .set_keyboard_layout(new.clone())
         .expect("the layout changes");
     client.roundtrip(compositor);
     assert_eq!(keymaps(&client.take_events()), 1, "the new keymap, once");
-    assert_eq!(compositor.keyboard_layout(seat).as_ref(), Some(new));
+    assert_eq!(compositor.keyboard_layout().as_ref(), Some(new));
 }
 
 /// French: `type "aq@"` types a and q with the keys that carry them there, us's Q and A, and @
@@ -93,12 +89,12 @@ fn change_to(
 /// which no keymap of `type`'s own replaces.
 #[test]
 fn french_types_a_q_and_at_with_its_own_keys() {
-    let (mut compositor, a, mut client) = focused_client();
+    let (mut compositor, _, mut client) = focused_client();
     assert_eq!(client.keymap_layouts(), ["English (US)"]);
-    change_to(&mut compositor, a, &mut client, &layout("fr", "", ""));
+    change_to(&mut compositor, &mut client, &layout("fr", "", ""));
     assert_eq!(client.keymap_layouts(), ["French"]);
 
-    compositor.type_text(a, "aq@").expect("text typed");
+    compositor.type_text("aq@").expect("text typed");
     client.roundtrip(&mut compositor);
     let events = client.take_events();
     assert_eq!(keymaps(&events), 0, "no keymap swap");
@@ -116,9 +112,9 @@ fn french_types_a_q_and_at_with_its_own_keys() {
 /// German: `type "@€"` holds AltGr for each, on Q's and E's keys.
 #[test]
 fn german_types_at_and_the_euro_through_altgr() {
-    let (mut compositor, a, mut client) = focused_client();
-    change_to(&mut compositor, a, &mut client, &layout("de", "", ""));
-    compositor.type_text(a, "@€").expect("text typed");
+    let (mut compositor, _, mut client) = focused_client();
+    change_to(&mut compositor, &mut client, &layout("de", "", ""));
+    compositor.type_text("@€").expect("text typed");
     client.roundtrip(&mut compositor);
     let events = client.take_events();
     assert_eq!(keymaps(&events), 0, "no keymap swap");
@@ -140,13 +136,13 @@ fn german_types_at_and_the_euro_through_altgr() {
 /// and stays at the end.
 #[test]
 fn a_cyrillic_letter_is_typed_through_its_group() {
-    let (mut compositor, a, mut client) = focused_client();
+    let (mut compositor, _, mut client) = focused_client();
     let both = layout("us,ru", "", "grp:alt_shift_toggle");
-    change_to(&mut compositor, a, &mut client, &both);
+    change_to(&mut compositor, &mut client, &both);
     assert_eq!(client.keymap_layouts(), ["English (US)", "Russian"]);
     client.state.groups.clear();
 
-    compositor.type_text(a, "aфa").expect("text typed");
+    compositor.type_text("aфa").expect("text typed");
     client.roundtrip(&mut compositor);
     let events = client.take_events();
     assert_eq!(keymaps(&events), 0, "no keymap swap");
@@ -173,7 +169,7 @@ fn a_cyrillic_letter_is_typed_through_its_group() {
 
     // Typing that ends in the second group locks the first again.
     client.state.typed.clear();
-    compositor.type_text(a, "ф").expect("text typed");
+    compositor.type_text("ф").expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.typed, "ф");
     assert_eq!(client.state.groups.last(), Some(&0));
@@ -185,7 +181,7 @@ fn a_cyrillic_letter_is_typed_through_its_group() {
 /// and `type` still types us's keys.
 #[test]
 fn a_layout_xkb_does_not_know_is_refused_and_nothing_changes() {
-    let (mut compositor, a, mut client) = focused_client();
+    let (mut compositor, _, mut client) = focused_client();
     let long = "a".repeat(MAX_LAYOUT_NAME + 1);
     let refused = [
         layout("nosuchlayout", "", ""),
@@ -200,11 +196,11 @@ fn a_layout_xkb_does_not_know_is_refused_and_nothing_changes() {
         layout("us,ru", "", "grp:alt_shft_toggle"),
     ];
     for wrong in refused {
-        let result = compositor.set_keyboard_layout(a, wrong.clone());
+        let result = compositor.set_keyboard_layout(wrong.clone());
         assert!(result.is_err(), "{wrong:?}");
     }
     let unknown = compositor
-        .set_keyboard_layout(a, layout("nosuchlayout", "", ""))
+        .set_keyboard_layout(layout("nosuchlayout", "", ""))
         .expect_err("refused")
         .to_string();
     assert!(
@@ -212,27 +208,24 @@ fn a_layout_xkb_does_not_know_is_refused_and_nothing_changes() {
         "{unknown}"
     );
     let misspelt = compositor
-        .set_keyboard_layout(a, layout("us,ru", "", "grp:alt_shft_toggle"))
+        .set_keyboard_layout(layout("us,ru", "", "grp:alt_shft_toggle"))
         .expect_err("refused")
         .to_string();
     assert_eq!(
         misspelt,
         "XKB's evdev rules know no option \"grp:alt_shft_toggle\""
     );
-    assert!(
-        compositor
-            .set_keyboard_layout(OWNER_SEAT, layout("fr", "", ""))
-            .is_err()
-    );
-    assert!(compositor.keyboard_layout(OWNER_SEAT).is_none());
+    let mut owners = manual_compositor();
+    assert!(owners.set_keyboard_layout(layout("fr", "", "")).is_err());
+    assert!(owners.keyboard_layout().is_none());
 
     client.roundtrip(&mut compositor);
     assert_eq!(keymaps(&client.take_events()), 0, "no keymap sent");
     assert_eq!(
-        compositor.keyboard_layout(a),
+        compositor.keyboard_layout(),
         Some(KeyboardLayout::agents_default())
     );
-    compositor.type_text(a, "a").expect("text typed");
+    compositor.type_text("a").expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(presses(&client.take_events()), [KEY_A]);
     assert_eq!(client.state.typed, "a");
@@ -242,13 +235,13 @@ fn a_layout_xkb_does_not_know_is_refused_and_nothing_changes() {
 /// refused, the keymap unchanged; once the keys are released, it is made.
 #[test]
 fn a_change_while_a_key_is_held_is_refused() {
-    let (mut compositor, a, mut client) = focused_client();
+    let (mut compositor, _, mut client) = focused_client();
     let fr = layout("fr", "", "");
-    compositor.key(a, "a", true).expect("a press");
+    compositor.key("a", true).expect("a press");
     client.roundtrip(&mut compositor);
     client.take_events();
     let held = compositor
-        .set_keyboard_layout(a, fr.clone())
+        .set_keyboard_layout(fr.clone())
         .expect_err("refused")
         .to_string();
     assert_eq!(
@@ -258,24 +251,24 @@ fn a_change_while_a_key_is_held_is_refused() {
     client.roundtrip(&mut compositor);
     assert_eq!(keymaps(&client.take_events()), 0, "no keymap sent");
     assert_eq!(client.keymap_layouts(), ["English (US)"]);
-    compositor.key(a, "a", false).expect("a release");
+    compositor.key("a", false).expect("a release");
 
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let keyboard = driver.add_keyboard_without_keymap("agent-2");
     driver.key(keyboard, KEY_Y, true);
     driver.roundtrip(&mut compositor);
-    assert!(compositor.set_keyboard_layout(a, fr.clone()).is_err());
+    assert!(compositor.set_keyboard_layout(fr.clone()).is_err());
     driver.key(keyboard, KEY_Y, false);
     driver.roundtrip(&mut compositor);
     assert_eq!(
-        compositor.keyboard_layout(a),
+        compositor.keyboard_layout(),
         Some(KeyboardLayout::agents_default())
     );
 
     compositor
-        .set_keyboard_layout(a, fr.clone())
+        .set_keyboard_layout(fr.clone())
         .expect("no key held");
-    assert_eq!(compositor.keyboard_layout(a), Some(fr));
+    assert_eq!(compositor.keyboard_layout(), Some(fr));
     client.roundtrip(&mut compositor);
     assert_eq!(client.keymap_layouts(), ["French"]);
 }
@@ -285,9 +278,9 @@ fn a_change_while_a_key_is_held_is_refused() {
 /// with `no_keymap` reads its keys with the German one too.
 #[test]
 fn a_virtual_keyboards_keymap_gives_way_to_the_new_layout() {
-    let (mut compositor, a, mut client) = focused_client();
-    change_to(&mut compositor, a, &mut client, &layout("de", "", ""));
-    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let (mut compositor, _, mut client) = focused_client();
+    change_to(&mut compositor, &mut client, &layout("de", "", ""));
+    let mut driver = VirtualDriver::connect(&mut compositor);
     let us = driver.add_keyboard("agent-2", "us");
     driver.key(us, KEY_Y, true);
     driver.key(us, KEY_Y, false);
@@ -298,7 +291,7 @@ fn a_virtual_keyboards_keymap_gives_way_to_the_new_layout() {
     client.take_events();
 
     // z is on Y's key in German.
-    compositor.type_text(a, "z").expect("text typed");
+    compositor.type_text("z").expect("text typed");
     client.roundtrip(&mut compositor);
     let events = client.take_events();
     assert_eq!(keymaps(&events), 1, "the seat's keymap again");
@@ -317,16 +310,16 @@ fn a_virtual_keyboards_keymap_gives_way_to_the_new_layout() {
 /// Every client of the seat is sent the new keymap, one whose window has no keyboard focus too.
 #[test]
 fn every_client_of_the_seat_gets_the_new_keymap() {
-    let (mut compositor, a, mut focused) = focused_client();
-    let mut unfocused = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _, mut focused) = focused_client();
+    let mut unfocused = InputClient::connect(&mut compositor, "agent-2");
     unfocused.take_events();
     assert_ne!(
-        compositor.keyboard_window(a),
+        compositor.keyboard_window(),
         None,
         "the first client's window has the keyboard"
     );
     compositor
-        .set_keyboard_layout(a, layout("fr", "", ""))
+        .set_keyboard_layout(layout("fr", "", ""))
         .expect("the layout changes");
     for client in [&mut focused, &mut unfocused] {
         client.roundtrip(&mut compositor);
@@ -339,14 +332,14 @@ fn every_client_of_the_seat_gets_the_new_keymap() {
 /// without its Shift; `type` types it with Shift and 9.
 #[test]
 fn a_tap_of_a_parenthesis_types_it() {
-    let (mut compositor, a, mut client) = focused_client();
-    compositor.tap_keys(a, "parenleft").expect("a tap");
-    compositor.key(a, "parenright", true).expect("a press");
-    compositor.key(a, "parenright", false).expect("a release");
+    let (mut compositor, _, mut client) = focused_client();
+    compositor.tap_keys("parenleft").expect("a tap");
+    compositor.key("parenright", true).expect("a press");
+    compositor.key("parenright", false).expect("a release");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.typed, "()");
     client.take_events();
-    compositor.type_text(a, "(").expect("text typed");
+    compositor.type_text("(").expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(presses(&client.take_events()), [KEY_LEFT_SHIFT, 10]);
     assert_eq!(client.state.typed, "()(");
@@ -357,16 +350,16 @@ fn a_tap_of_a_parenthesis_types_it() {
 /// where a is on Q.
 #[test]
 fn a_key_pressed_in_one_group_is_released_in_another() {
-    let (mut compositor, a, mut client) = focused_client();
+    let (mut compositor, _, mut client) = focused_client();
     let both = layout("us,fr", "", "grp:alt_shift_toggle");
-    change_to(&mut compositor, a, &mut client, &both);
-    compositor.key(a, "a", true).expect("a press");
-    compositor.tap_keys(a, "alt+shift").expect("French locked");
+    change_to(&mut compositor, &mut client, &both);
+    compositor.key("a", true).expect("a press");
+    compositor.tap_keys("alt+shift").expect("French locked");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.groups.last(), Some(&1));
     client.take_events();
     compositor
-        .key(a, "a", false)
+        .key("a", false)
         .expect("the key held is released");
     client.roundtrip(&mut compositor);
     let released: Vec<u32> = client
@@ -382,7 +375,7 @@ fn a_key_pressed_in_one_group_is_released_in_another() {
         })
         .collect();
     assert_eq!(released, [KEY_A]);
-    assert!(compositor.key(a, "a", false).is_err(), "nothing held");
+    assert!(compositor.key("a", false).is_err(), "nothing held");
 }
 
 /// Characters no key types, typed through a keymap of their own, between two letters of the
@@ -390,11 +383,11 @@ fn a_key_pressed_in_one_group_is_released_in_another() {
 /// at the end.
 #[test]
 fn injected_characters_between_group_switches_keep_the_group() {
-    let (mut compositor, a, mut client) = focused_client();
+    let (mut compositor, _, mut client) = focused_client();
     let both = layout("us,ru", "", "grp:alt_shift_toggle");
-    change_to(&mut compositor, a, &mut client, &both);
+    change_to(&mut compositor, &mut client, &both);
     client.state.groups.clear();
-    compositor.type_text(a, "ф😀ф").expect("text typed");
+    compositor.type_text("ф😀ф").expect("text typed");
     client.roundtrip(&mut compositor);
     let events = client.take_events();
     assert_eq!(client.state.typed, "ф😀ф");
@@ -416,24 +409,24 @@ fn injected_characters_between_group_switches_keep_the_group() {
 /// types then, comes through a keymap of its own. Each types as written.
 #[test]
 fn caps_lock_on_or_shift_held_still_type_as_written() {
-    let (mut compositor, a, mut client) = focused_client();
-    compositor.tap_keys(a, "Caps_Lock").expect("Caps Lock on");
+    let (mut compositor, _, mut client) = focused_client();
+    compositor.tap_keys("Caps_Lock").expect("Caps Lock on");
     client.roundtrip(&mut compositor);
     client.take_events();
     client.state.typed.clear();
-    compositor.type_text(a, "aA").expect("text typed");
+    compositor.type_text("aA").expect("text typed");
     client.roundtrip(&mut compositor);
     let events = client.take_events();
     assert_eq!(keymaps(&events), 0, "keys alone");
     assert_eq!(presses(&events), [KEY_LEFT_SHIFT, KEY_A, KEY_A]);
     assert_eq!(client.state.typed, "aA");
-    compositor.tap_keys(a, "Caps_Lock").expect("Caps Lock off");
+    compositor.tap_keys("Caps_Lock").expect("Caps Lock off");
 
-    compositor.key(a, "Shift_L", true).expect("Shift held");
+    compositor.key("Shift_L", true).expect("Shift held");
     client.roundtrip(&mut compositor);
     client.take_events();
     client.state.typed.clear();
-    compositor.type_text(a, "Aa").expect("text typed");
+    compositor.type_text("Aa").expect("text typed");
     client.roundtrip(&mut compositor);
     let events = client.take_events();
     assert_eq!(client.state.typed, "Aa");
@@ -443,7 +436,7 @@ fn caps_lock_on_or_shift_held_still_type_as_written() {
         2,
         "a through a keymap of its own, then the seat's"
     );
-    compositor.key(a, "Shift_L", false).expect("Shift released");
+    compositor.key("Shift_L", false).expect("Shift released");
 }
 
 /// The first keysym X11 maps `keycode` to, in the core keyboard mapping.
@@ -482,15 +475,14 @@ fn an_x11_client_reads_the_new_layout() {
         open_drawn(&mut seat.compositor, client, &WindowSpec::named("layout"));
     click_at(&mut seat, output, TILE.x + 100.0, TILE.y + 50.0);
     let (client, _) = button_press_at(&mut seat.compositor, client, window);
-    let seat_id = seat.seat;
     wait(
         &mut seat.compositor,
         "the window has the keyboard",
-        |compositor| (compositor.keyboard_window(seat_id) == Some(described.id)).then_some(()),
+        |compositor| (compositor.keyboard_window() == Some(described.id)).then_some(()),
     );
 
     seat.compositor
-        .set_keyboard_layout(seat.seat, layout("fr", "", ""))
+        .set_keyboard_layout(layout("fr", "", ""))
         .expect("the layout changes");
     let (client, ()) = step(&mut seat.compositor, client, |client| {
         let deadline = std::time::Instant::now() + PATIENCE;
@@ -503,7 +495,7 @@ fn an_x11_client_reads_the_new_layout() {
         Ok(())
     });
 
-    seat.compositor.type_text(seat.seat, "a").expect("typed");
+    seat.compositor.type_text("a").expect("typed");
     let (_client, key) = step(&mut seat.compositor, client, move |client| {
         match client.wait_for(
             "a key press",
@@ -523,7 +515,7 @@ fn an_x11_client_reads_the_new_layout() {
 fn an_x11_window_reads_a_group_locked_by_a_key_x11_has_not() {
     let mut seat = X11Seat::new("layout-group", &[at_1()], ClockMode::Real, off());
     seat.compositor
-        .set_keyboard_layout(seat.seat, layout("us,ru", "", ""))
+        .set_keyboard_layout(layout("us,ru", "", ""))
         .expect("the layout changes");
     let output = seat.outputs[0];
     let client = seat.client();
@@ -537,14 +529,13 @@ fn an_x11_window_reads_a_group_locked_by_a_key_x11_has_not() {
         open_drawn(&mut seat.compositor, client, &WindowSpec::named("group"));
     click_at(&mut seat, output, TILE.x + 100.0, TILE.y + 50.0);
     let (client, _) = button_press_at(&mut seat.compositor, client, window);
-    let seat_id = seat.seat;
     wait(
         &mut seat.compositor,
         "the window has the keyboard",
-        |compositor| (compositor.keyboard_window(seat_id) == Some(described.id)).then_some(()),
+        |compositor| (compositor.keyboard_window() == Some(described.id)).then_some(()),
     );
 
-    seat.compositor.type_text(seat.seat, "aфa").expect("typed");
+    seat.compositor.type_text("aфa").expect("typed");
     let (_client, keys) = step(&mut seat.compositor, client, move |client| {
         let mut keys = Vec::new();
         while keys.len() < 3 {
@@ -575,7 +566,7 @@ fn failure(result: &Value) -> &str {
 fn the_layout_changes_through_mcp() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let a = mcp.seat();
-    let mut client = InputClient::connect(mcp.server.compositor(), SeatId(a), "agent-2");
+    let mut client = InputClient::connect(mcp.server.compositor(), "agent-2");
     let window = client.client.create_window();
     client.client.commit(window);
     client.roundtrip(mcp.server.compositor());
@@ -635,7 +626,7 @@ fn the_layout_changes_through_mcp() {
     client.roundtrip(mcp.server.compositor());
     assert_eq!(client.state.typed, "hi фa", "us,ru still");
     assert_eq!(
-        mcp.server.compositor().keyboard_layout(SeatId(a)),
+        mcp.server.compositor().keyboard_layout(),
         Some(layout("us,ru", "", "grp:alt_shift_toggle"))
     );
 }

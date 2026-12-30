@@ -36,6 +36,8 @@ pub enum Deadline {
     /// The earliest time an X11 program's drag released goes without its source's drop or leave
     /// (`xwayland/drags.rs`).
     Drags,
+    /// When the connections refused since the last told are told (`seats.rs`).
+    Refusals,
     /// On the manual clock, the earliest time limit of a seat's X11 manager, a transfer's or a
     /// drag's, as the manager last told Yuna (`xwayland/manager/`). An advance stops at it, a
     /// wake named, and sends the manager the time it reaches, at its end.

@@ -96,7 +96,7 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_layout::Placed;
 use yuna_motion::{Change, Drawn, Frame};
 use yuna_output::{Ask, RefreshAt, RefreshLength};
-use yuna_types::{FrameId, OutputId, Rect, SeatId, WindowId};
+use yuna_types::{FrameId, OutputId, Rect, WindowId};
 
 use crate::clock::Deadline;
 use crate::command::refusal;
@@ -391,6 +391,7 @@ impl State {
             Deadline::Again => Wake::of(Source::ClockRefresh),
             Deadline::X11Answers => Wake::of(Source::ClockX11Answers),
             Deadline::Drags => Wake::of(Source::ClockDrags),
+            Deadline::Refusals => Wake::of_seat(Source::ClockRefusals, self.seat_id()),
             Deadline::X11Manager(seat) => Wake::of_seat(Source::ClockX11Manager, seat),
         }
     }
@@ -404,6 +405,7 @@ impl State {
             Deadline::HiddenFrames => self.send_hidden_frames(),
             Deadline::X11Answers => self.x11_answers_due(),
             Deadline::Drags => self.drags_due(),
+            Deadline::Refusals => self.tell_refusals(),
             // Yuna's state holds no manager: the advance's end sends it the time it reaches,
             // this limit or past it (`Xwayland::send_commands`).
             Deadline::X11Manager(_) => {}
@@ -715,9 +717,8 @@ impl State {
         self.tell_windows();
         self.arm_hidden_frames();
         self.update_preferred_descriptions();
-        let seat = self.outputs[index].seat;
-        if self.pointer_output(seat) == Some(output) {
-            self.refresh_pointer_focus(seat);
+        if self.pointer_output() == Some(output) {
+            self.refresh_pointer_focus();
         }
     }
 
@@ -877,28 +878,28 @@ impl State {
     /// a keyboard change window: the seat's rules move it between it and its popups, and a click moves
     /// the seat's focus, which the next arrangement follows.
     pub(crate) fn focus_keyboard(&mut self) {
-        let seat = self.serving.served.id();
+        let seat = self.seat_id();
         let focused = self.layout.focused(seat);
         let window = focused.and_then(|window| self.root_of(window));
-        self.give_keyboard_back_to(seat, window);
-        if !self.pointer_in_motion(seat) {
-            self.refresh_pointer_focus(seat);
+        self.give_keyboard_back_to(window);
+        if !self.pointer_in_motion() {
+            self.refresh_pointer_focus();
         }
     }
 
-    /// Gives `seat`'s keyboard to the toplevel surface `window`, as [`State::give_keyboard_to`]
+    /// Gives the seat's keyboard to the toplevel surface `window`, as [`State::give_keyboard_to`]
     /// does, unless a layer surface takes it.
-    pub(crate) fn give_keyboard_back_to(&mut self, seat: SeatId, window: Option<WlSurface>) {
+    pub(crate) fn give_keyboard_back_to(&mut self, window: Option<WlSurface>) {
         let focus = self.layer_shell_keyboard_focus().or(window);
-        self.give_keyboard_to(seat, focus);
+        self.give_keyboard_to(focus);
     }
 
-    /// Asks that `seat`'s keyboard be on the toplevel surface `window`, or on the topmost popup of a
+    /// Asks that the seat's keyboard be on the toplevel surface `window`, or on the topmost popup of a
     /// grab on it. A window whose surface is gone is never given it, whoever asks. Every change of
     /// the window that has the keyboard goes through here.
-    pub(crate) fn give_keyboard_to(&mut self, seat: SeatId, window: Option<WlSurface>) {
+    pub(crate) fn give_keyboard_to(&mut self, window: Option<WlSurface>) {
         let window = window.filter(Resource::is_alive);
-        self.set_keyboard(seat, window.as_ref());
+        self.set_keyboard(window.as_ref());
     }
 
     /// Arms the hidden windows' deadline at the earliest time a hidden window waiting

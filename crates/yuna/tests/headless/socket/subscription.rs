@@ -20,7 +20,6 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, TestRunner};
 use socket_contract::assert_message_held;
 use yuna::{AGENT_SEAT, Compositor, MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT, OutputMode};
-use yuna_types::SeatId;
 
 use super::*;
 use crate::agents_compositor;
@@ -36,7 +35,6 @@ fn small_output() -> OutputMode {
 struct Bench {
     compositor: Compositor,
     server: yuna::ipc::Server,
-    seat: SeatId,
     folder: PathBuf,
 }
 
@@ -45,15 +43,12 @@ impl Bench {
         let folder = fresh_folder(&format!("subscribe-{name}"));
         let mut compositor = agents_compositor();
         let seat = AGENT_SEAT;
-        compositor
-            .add_output(seat, small_output())
-            .expect("its output");
+        compositor.add_output(small_output()).expect("its output");
         let server = yuna::ipc::Server::listen(&compositor, seat, &folder, OsStr::new("wayland-1"))
             .expect("the socket listens");
         Bench {
             compositor,
             server,
-            seat,
             folder,
         }
     }
@@ -184,7 +179,7 @@ impl Bench {
     /// 1 × 1, titled `prefix` and their number from 0, in that order: the client, and each
     /// window's index in it.
     fn open_many(&mut self, count: usize, prefix: &str) -> (Client, Vec<usize>) {
-        let mut client = Client::connect_to(&mut self.compositor, self.seat);
+        let mut client = Client::connect(&mut self.compositor);
         let windows: Vec<usize> = (0..count)
             .map(|made| {
                 let window = client.create_window();
@@ -774,7 +769,7 @@ struct Run {
 impl Run {
     fn new(name: &str) -> Run {
         let mut bench = Bench::new(name);
-        let client = Client::connect_to(&mut bench.compositor, bench.seat);
+        let client = Client::connect(&mut bench.compositor);
         let reader = bench.connect();
         let subscribers = vec![Subscriber::new(&mut bench)];
         Run {
@@ -1086,7 +1081,7 @@ fn random_steps_fold_into_the_reads() {
 #[test]
 fn a_subscriber_that_never_reads_is_told_what_it_missed() {
     let mut bench = Bench::new("never-reads");
-    let mut client = Client::connect_to(&mut bench.compositor, bench.seat);
+    let mut client = Client::connect(&mut bench.compositor);
     let window = bench.open(&mut client, "org.example.Busy", "0");
     bench.settle();
     let mut subscriber = Subscriber::new(&mut bench);
@@ -1412,7 +1407,7 @@ fn a_page_waits_for_the_arrangement_pending() {
 #[test]
 fn a_subscriber_answers_nothing_more_and_its_leaving_stops_the_events() {
     let mut bench = Bench::new("one-way");
-    let mut client = Client::connect_to(&mut bench.compositor, bench.seat);
+    let mut client = Client::connect(&mut bench.compositor);
     let mut talkative = Subscriber::new(&mut bench);
     talkative.wire.send(r#"{"kind":"version"}"#);
     let window = bench.open(&mut client, "org.example.After", "after");
@@ -1476,7 +1471,7 @@ fn a_subscriber_answers_nothing_more_and_its_leaving_stops_the_events() {
 #[test]
 fn a_subscriber_leaving_while_a_copy_of_its_socket_lives_is_closed_at_once() {
     let mut bench = Bench::new("left-with-a-copy");
-    let mut client = Client::connect_to(&mut bench.compositor, bench.seat);
+    let mut client = Client::connect(&mut bench.compositor);
     let window = bench.open(&mut client, "org.example.Copy", "copy");
     let subscriber = Subscriber::new(&mut bench);
     let copy = subscriber.wire.stream.try_clone().expect("a copy");

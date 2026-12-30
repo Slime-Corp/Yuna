@@ -20,10 +20,9 @@ impl Server {
             Ok(call) => call,
             Err(reason) => return ToolResult::failed(reason),
         };
-        let seat = match self.agent_seat(call.seat) {
-            Ok(seat) => seat,
-            Err(failed) => return failed,
-        };
+        if let Err(failed) = self.agent_seat(call.seat) {
+            return failed;
+        }
         let limits = PageLimits {
             frames: MAX_FRAMES_PER_REPLY,
             records: MAX_RECORDS_PER_REPLY,
@@ -31,7 +30,7 @@ impl Server {
         let output = OutputId(call.output);
         // Without a cursor, a cursor past every frame: no past frame, and `next` the newest.
         let after = call.after.unwrap_or(u64::MAX);
-        let page = match self.compositor.frames(seat, output, after, limits) {
+        let page = match self.compositor.frames(output, after, limits) {
             Ok(page) => page,
             Err(error) => return ToolResult::failed(error.to_string()),
         };

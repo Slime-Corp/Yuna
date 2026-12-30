@@ -469,16 +469,13 @@ impl OutputState {
 }
 
 impl State {
-    /// Creates an output of `seat` to the right of every output, and arms its first
-    /// frame. Refused, with nothing created and no id spent, for a seat that does not exist, a
+    /// Creates an output of the seat to the right of every output, and arms its first
+    /// frame. Refused, with nothing created and no id spent, once the seat closed, for a
     /// side beyond the longest the renderer draws, past [`MAX_OUTPUTS`], for a buffer
     /// the renderer cannot make, and for a mode its screen or the layout refuses.
-    pub(crate) fn add_output(
-        &mut self,
-        seat: SeatId,
-        mode: OutputMode,
-    ) -> Result<OutputId, Refusal> {
-        if self.seat(seat).is_none() {
+    pub(crate) fn add_output(&mut self, mode: OutputMode) -> Result<OutputId, Refusal> {
+        let seat = self.seat_id();
+        if self.seat().is_none() {
             return Err(Refusal::UnknownSeat(seat));
         }
         if self.outputs.len() >= MAX_OUTPUTS {
@@ -539,7 +536,7 @@ impl State {
                 .map_or_else(sdr_description, |monitor| monitor.hdr_description()),
         );
         // Its first frame covers what its seat recorded from its creation on.
-        let (inputs_from, commits_from) = self.seat(seat).map_or((1, 1), |data| {
+        let (inputs_from, commits_from) = self.seat().map_or((1, 1), |data| {
             (data.record.next_input(), data.record.next_commit())
         });
         let creation = RefreshAt {

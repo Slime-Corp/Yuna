@@ -31,7 +31,6 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
-use yuna_types::SeatId;
 
 use super::{DragSource, MAX_DEVICES_PER_CLIENT, SelectionOwner};
 use crate::locks::lock;
@@ -71,8 +70,8 @@ struct Offered {
     bytes: usize,
     /// The actions a drag of it offers, `wl_data_source`'s alone.
     actions: DndAction,
-    /// The selection it was last set as, on which seat.
-    set_as: Option<(SeatId, Selection)>,
+    /// The selection it was last set as.
+    set_as: Option<Selection>,
     /// What its drag's target answered last, once it did, and what the source was told of it.
     accepted_type: Answer<Option<String>>,
     action: Answer<DndAction>,
@@ -226,10 +225,10 @@ impl ClientSource {
         }
     }
 
-    /// Notes that it is set as `seat`'s `selection`; false when it was set as one before.
-    fn mark_set(&self, seat: SeatId, selection: Selection) -> bool {
+    /// Notes that it is set as the seat's `selection`; false when it was set as one before.
+    fn mark_set(&self, selection: Selection) -> bool {
         self.data()
-            .is_some_and(|offers| offers.lock().set_as.replace((seat, selection)).is_none())
+            .is_some_and(|offers| offers.lock().set_as.replace(selection).is_none())
     }
 }
 
@@ -315,30 +314,31 @@ where
         .ok()
 }
 
-/// A device's data: its seat, none when its client has [`MAX_DEVICES_PER_CLIENT`] already. The
-/// device is then inert.
-pub(crate) struct DeviceSeat(Option<SeatId>);
+/// A device's data: whether it is inert, its client having [`MAX_DEVICES_PER_CLIENT`] already, or
+/// the seat being closed.
+#[derive(Clone, Copy)]
+pub(crate) struct IsInert(bool);
 
-/// The seat of a new device of `client`, within the client's bound.
-fn seat_of_new_device(state: &mut State, client: &Client) -> DeviceSeat {
-    let seat = state.serving.served.id();
+/// Whether a new device of `client` is inert.
+fn is_new_device_inert(state: &mut State, client: &Client) -> IsInert {
     let devices = state
-        .seat_selections(seat)
+        .seat_selections()
         .map(|selections| selections.devices_of(&client.id()).len());
     match devices {
-        Some(devices) if devices < MAX_DEVICES_PER_CLIENT => DeviceSeat(Some(seat)),
+        Some(devices) if devices < MAX_DEVICES_PER_CLIENT => IsInert(false),
         Some(_) => {
             tracing::debug!("a selection device is inert: its client has too many");
-            DeviceSeat(None)
+            IsInert(true)
         }
-        None => DeviceSeat(None),
+        None => IsInert(true),
     }
 }
 
-/// Keeps `device`, just made by `client` for `seat`, and tells it the selections there now, if
+/// Keeps `device`, just made by `client`, and tells it the selections there now, if
 /// they are its client's to know: the client with the focus, or a data-control client.
-fn add_device(state: &mut State, client: &Client, seat: &DeviceSeat, device: Device) {
-    let Some(selections) = seat.0.and_then(|seat| state.seat_selections(seat)) else {
+fn add_device(state: &mut State, client: &Client, inert: IsInert, device: Device) {
+    let selections = state.seat_selections().filter(|_| !inert.0);
+    let Some(selections) = selections else {
         // A data-control object that is no longer valid says so.
         if let Device::Control(device) = device {
             device.finished();
@@ -361,13 +361,8 @@ fn add_device(state: &mut State, client: &Client, seat: &DeviceSeat, device: Dev
 }
 
 /// Forgets `device` of `client`, destroyed.
-fn remove_device(state: &mut State, client: &ClientId, seat: &DeviceSeat, device: &Device) {
-    let Some(selections) = seat
-        .0
-        .and_then(|seat| state.serving.selections.seats.get_mut(&seat))
-    else {
-        return;
-    };
+fn remove_device(state: &mut State, client: &ClientId, device: &Device) {
+    let selections = &mut state.serving.selections.seat;
     if let Some(devices) = selections.devices.get_mut(client) {
         devices.retain(|known| known != device);
         if devices.is_empty() {
@@ -378,17 +373,17 @@ fn remove_device(state: &mut State, client: &ClientId, seat: &DeviceSeat, device
 
 /// A source of `client` destroyed, by it or with it: a selection it was empties.
 fn source_destroyed(state: &mut State, client: &ClientId, source: &ClientSource) {
-    if let Some((seat, selection)) = selection_of(state, source) {
-        state.set_selection_on_wayland(seat, selection, None, Some(client));
+    if let Some(selection) = selection_of(state, source) {
+        state.set_selection_on_wayland(selection, None, Some(client));
     }
 }
 
-/// The selection `source` is now, on which seat, if it is one.
-fn selection_of(state: &State, source: &ClientSource) -> Option<(SeatId, Selection)> {
-    let (seat, selection) = source.data()?.lock().set_as?;
-    let current = state.selection_owner(seat, selection);
+/// The selection `source` is now, if it is one.
+fn selection_of(state: &State, source: &ClientSource) -> Option<Selection> {
+    let selection = source.data()?.lock().set_as?;
+    let current = state.selection_owner(selection);
     matches!(current, Some(SelectionOwner::Client(current)) if current == source)
-        .then_some((seat, selection))
+        .then_some(selection)
 }
 
 /// Whether `source` is a selection now.
@@ -396,25 +391,20 @@ pub(crate) fn is_selection(state: &State, source: &WlDataSource) -> bool {
     selection_of(state, &ClientSource::Data(source.clone())).is_some()
 }
 
-/// `client` sets `seat`'s `selection` to `source`, or to none, in answer to the action of
+/// `client` sets the seat's `selection` to `source`, or to none, in answer to the action of
 /// `serial`. Refused when it may not ([`State::action_answered`]), and on an inert device: its
 /// source is cancelled, for a program told nothing believes the selection its own and pastes its
 /// old data. The selection's own source, set again, stays.
 fn set_selection(
     state: &mut State,
     client: &Client,
-    seat: &DeviceSeat,
+    inert: IsInert,
     selection: Selection,
     source: Option<ClientSource>,
     serial: u32,
 ) {
-    let allowed = seat.0.and_then(|seat| {
-        Some((
-            seat,
-            state.action_answered(seat, &client.id(), selection, serial)?,
-        ))
-    });
-    let Some((seat, action)) = allowed else {
+    let answered = state.action_answered(&client.id(), selection, serial);
+    let Some(action) = answered.filter(|_| !inert.0) else {
         tracing::debug!("a selection is refused: its client answers no recent action");
         if let Some(source) = source
             && selection_of(state, &source).is_none()
@@ -427,16 +417,15 @@ fn set_selection(
     // which changes nothing; one replaced since was told so, and would have Yuna send others all
     // its types again for a request of a few bytes.
     if let Some(source) = &source
-        && !source.mark_set(seat, selection)
+        && !source.mark_set(selection)
         && selection_of(state, source).is_none()
     {
         tracing::debug!("a selection is refused: its source was replaced before");
         source.cancelled();
         return;
     }
-    state.note_answer(seat, selection, Some(action));
+    state.note_answer(selection, Some(action));
     state.set_selection_on_wayland(
-        seat,
         selection,
         source.map(SelectionOwner::Client),
         Some(&client.id()),
@@ -449,24 +438,23 @@ fn set_selection(
 fn set_controlled_selection(
     state: &mut State,
     client: &Client,
-    seat: &DeviceSeat,
+    inert: IsInert,
     selection: Selection,
     source: Option<ClientSource>,
 ) -> bool {
-    let Some(seat) = seat.0 else {
+    if inert.0 {
         if let Some(source) = source {
             source.cancelled();
         }
         return true;
-    };
+    }
     if let Some(source) = &source
-        && !source.mark_set(seat, selection)
+        && !source.mark_set(selection)
     {
         return false;
     }
-    state.note_answer(seat, selection, None);
+    state.note_answer(selection, None);
     state.set_selection_on_wayland(
-        seat,
         selection,
         source.map(SelectionOwner::Client),
         Some(&client.id()),
@@ -479,7 +467,7 @@ fn set_controlled_selection(
 /// its pipe end.
 fn receive(state: &mut State, offer: &SelectionOffer, mime_type: String, pipe: OwnedFd) {
     if offer.owner.offers(&mime_type) {
-        state.send_selection(state.serving.served.id(), &offer.owner, mime_type, pipe);
+        state.send_selection(&offer.owner, mime_type, pipe);
     } else {
         tracing::debug!("a read of a selection is left: its type was not offered");
     }
@@ -513,9 +501,9 @@ impl Dispatch<WlDataDeviceManager, Manager> for State {
                 data_init.init(id, Offers::default());
             }
             wl_data_device_manager::Request::GetDataDevice { id, .. } => {
-                let seat = seat_of_new_device(state, client);
-                let device = data_init.init(id, DeviceSeat(seat.0));
-                add_device(state, client, &seat, Device::Data(device));
+                let inert = is_new_device_inert(state, client);
+                let device = data_init.init(id, inert);
+                add_device(state, client, inert, Device::Data(device));
             }
             _ => {}
         }
@@ -546,20 +534,20 @@ impl Dispatch<WlDataSource, Offers> for State {
     }
 }
 
-impl Dispatch<WlDataDevice, DeviceSeat> for State {
+impl Dispatch<WlDataDevice, IsInert> for State {
     fn request(
         state: &mut State,
         client: &Client,
         device: &WlDataDevice,
         request: wl_data_device::Request,
-        seat: &DeviceSeat,
+        inert: &IsInert,
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, State>,
     ) {
         match request {
             wl_data_device::Request::SetSelection { source, serial } => {
                 let source = source.map(ClientSource::Data);
-                set_selection(state, client, seat, Selection::Clipboard, source, serial);
+                set_selection(state, client, *inert, Selection::Clipboard, source, serial);
             }
             wl_data_device::Request::StartDrag {
                 source,
@@ -567,18 +555,18 @@ impl Dispatch<WlDataDevice, DeviceSeat> for State {
                 icon,
                 serial,
             } => {
-                let Some(seat) = seat.0 else {
+                if inert.0 {
                     if let Some(source) = source {
                         source.cancelled();
                     }
                     return;
-                };
+                }
                 let source = match source {
                     Some(source) => DragSource::Client(source),
                     None => DragSource::Local(origin.clone()),
                 };
                 if state
-                    .start_drag(seat, source, &origin, icon.as_ref(), serial)
+                    .start_drag(source, &origin, icon.as_ref(), serial)
                     .is_err()
                 {
                     device.post_error(
@@ -591,8 +579,8 @@ impl Dispatch<WlDataDevice, DeviceSeat> for State {
         }
     }
 
-    fn destroyed(state: &mut State, client: ClientId, device: &WlDataDevice, seat: &DeviceSeat) {
-        remove_device(state, &client, seat, &Device::Data(device.clone()));
+    fn destroyed(state: &mut State, client: ClientId, device: &WlDataDevice, _inert: &IsInert) {
+        remove_device(state, &client, &Device::Data(device.clone()));
     }
 }
 
@@ -641,9 +629,9 @@ impl Dispatch<ZwpPrimarySelectionDeviceManagerV1, Manager> for State {
                 data_init.init(id, Offers::default());
             }
             zwp_primary_selection_device_manager_v1::Request::GetDevice { id, .. } => {
-                let seat = seat_of_new_device(state, client);
-                let device = data_init.init(id, DeviceSeat(seat.0));
-                add_device(state, client, &seat, Device::Primary(device));
+                let inert = is_new_device_inert(state, client);
+                let device = data_init.init(id, inert);
+                add_device(state, client, inert, Device::Primary(device));
             }
             _ => {}
         }
@@ -675,19 +663,19 @@ impl Dispatch<ZwpPrimarySelectionSourceV1, Offers> for State {
     }
 }
 
-impl Dispatch<ZwpPrimarySelectionDeviceV1, DeviceSeat> for State {
+impl Dispatch<ZwpPrimarySelectionDeviceV1, IsInert> for State {
     fn request(
         state: &mut State,
         client: &Client,
         _device: &ZwpPrimarySelectionDeviceV1,
         request: zwp_primary_selection_device_v1::Request,
-        seat: &DeviceSeat,
+        inert: &IsInert,
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, State>,
     ) {
         if let zwp_primary_selection_device_v1::Request::SetSelection { source, serial } = request {
             let source = source.map(ClientSource::Primary);
-            set_selection(state, client, seat, Selection::Primary, source, serial);
+            set_selection(state, client, *inert, Selection::Primary, source, serial);
         }
     }
 
@@ -695,9 +683,9 @@ impl Dispatch<ZwpPrimarySelectionDeviceV1, DeviceSeat> for State {
         state: &mut State,
         client: ClientId,
         device: &ZwpPrimarySelectionDeviceV1,
-        seat: &DeviceSeat,
+        _inert: &IsInert,
     ) {
-        remove_device(state, &client, seat, &Device::Primary(device.clone()));
+        remove_device(state, &client, &Device::Primary(device.clone()));
     }
 }
 
@@ -750,9 +738,9 @@ impl Dispatch<ExtDataControlManagerV1, Manager> for State {
                 data_init.init(id, Offers::default());
             }
             ext_data_control_manager_v1::Request::GetDataDevice { id, .. } => {
-                let seat = seat_of_new_device(state, client);
-                let device = data_init.init(id, DeviceSeat(seat.0));
-                add_device(state, client, &seat, Device::Control(device));
+                let inert = is_new_device_inert(state, client);
+                let device = data_init.init(id, inert);
+                add_device(state, client, inert, Device::Control(device));
             }
             _ => {}
         }
@@ -791,13 +779,13 @@ impl Dispatch<ExtDataControlSourceV1, Offers> for State {
     }
 }
 
-impl Dispatch<ExtDataControlDeviceV1, DeviceSeat> for State {
+impl Dispatch<ExtDataControlDeviceV1, IsInert> for State {
     fn request(
         state: &mut State,
         client: &Client,
         device: &ExtDataControlDeviceV1,
         request: ext_data_control_device_v1::Request,
-        seat: &DeviceSeat,
+        inert: &IsInert,
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, State>,
     ) {
@@ -811,7 +799,7 @@ impl Dispatch<ExtDataControlDeviceV1, DeviceSeat> for State {
             _ => return,
         };
         let source = source.map(ClientSource::Control);
-        if !set_controlled_selection(state, client, seat, selection, source) {
+        if !set_controlled_selection(state, client, *inert, selection, source) {
             device.post_error(
                 ext_data_control_device_v1::Error::UsedSource,
                 "a source is set as a selection once only",
@@ -823,9 +811,9 @@ impl Dispatch<ExtDataControlDeviceV1, DeviceSeat> for State {
         state: &mut State,
         client: ClientId,
         device: &ExtDataControlDeviceV1,
-        seat: &DeviceSeat,
+        _inert: &IsInert,
     ) {
-        remove_device(state, &client, seat, &Device::Control(device.clone()));
+        remove_device(state, &client, &Device::Control(device.clone()));
     }
 }
 
@@ -845,15 +833,14 @@ impl Dispatch<ExtDataControlOfferV1, SelectionOffer> for State {
     }
 }
 
-/// The devices of `surface`'s client that carry a drag over it on `seat`.
+/// The devices of `surface`'s client that carry a drag over it.
 pub(crate) fn drag_devices<'a>(
     state: &'a State,
-    seat: SeatId,
     surface: &WlSurface,
 ) -> impl Iterator<Item = &'a WlDataDevice> + use<'a> {
-    let devices = match (state.serving.selections.seats.get(&seat), surface.client()) {
-        (Some(selections), Some(client)) => selections.devices_of(&client.id()),
-        _ => &[],
+    let devices = match surface.client() {
+        Some(client) => state.serving.selections.seat.devices_of(&client.id()),
+        None => &[],
     };
     devices.iter().filter_map(|device| match device {
         Device::Data(device) => Some(device),

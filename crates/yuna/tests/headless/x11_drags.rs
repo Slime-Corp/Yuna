@@ -106,7 +106,7 @@ impl DragSeat {
     }
 
     fn on(mut seat: X11Seat) -> DragSeat {
-        let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+        let mut wl = SelectionClient::connect(&mut seat.compositor);
         wl.take_pointer(&mut seat.compositor);
         DragSeat {
             seat,
@@ -212,28 +212,25 @@ impl DragSeat {
     }
 
     fn move_to(&mut self, (output, x, y): Spot) {
-        let seat = self.seat.seat;
         self.seat
             .compositor
-            .pointer_move(seat, Some(output), x, y)
+            .pointer_move(Some(output), x, y)
             .expect("the pointer moves");
         self.round();
     }
 
     fn press(&mut self) {
-        let seat = self.seat.seat;
         self.seat
             .compositor
-            .pointer_button(seat, BUTTON_LEFT, true)
+            .pointer_button(BUTTON_LEFT, true)
             .expect("pressed");
         self.round();
     }
 
     fn release(&mut self) {
-        let seat = self.seat.seat;
         self.seat
             .compositor
-            .pointer_button(seat, BUTTON_LEFT, false)
+            .pointer_button(BUTTON_LEFT, false)
             .expect("released");
         self.round();
     }
@@ -989,14 +986,13 @@ fn a_wayland_program_frozen_under_an_x11_drag_keeps_its_connection() {
     wayland_accepts(&mut drag, entered, TEXT, DndAction::Copy);
     move_until_accepted(&mut drag, &source, onto);
 
-    let seat = drag.seat.seat;
     let (output, x, y) = drag.point_in(onto, (0.5, 0.5));
     let outside = drag.point_in(from, (0.5, 0.5));
     drag.seat.compositor.watch_events();
     let frozen_at = |drag: &mut DragSeat, (output, x, y): Spot| {
         let compositor = &mut drag.seat.compositor;
         compositor
-            .pointer_move(seat, Some(output), x, y)
+            .pointer_move(Some(output), x, y)
             .expect("the pointer moves");
         compositor.dispatch(Some(Duration::ZERO)).expect("a round");
     };
@@ -1081,7 +1077,7 @@ fn a_burst_of_an_x11_drags_entries_is_written_as_it_comes() {
     for _ in 0..BURST_OF_ENTRIES {
         for (x, y) in [OFF_EVERY_WINDOW, (x, y)] {
             let compositor = &mut drag.seat.compositor;
-            let moved = compositor.pointer_move(drag.seat.seat, Some(output), x, y);
+            let moved = compositor.pointer_move(Some(output), x, y);
             moved.expect("the pointer moves");
         }
     }
@@ -1101,15 +1097,14 @@ fn a_frozen_wayland_program_is_told_of_an_x11_drag_that_is_still_there() {
                 atoms.XdndActionCopy,
             )
         });
-        let seat = drag.seat.seat;
-        let mut frozen = SelectionClient::connect_to(&mut drag.seat.compositor, seat);
+        let mut frozen = SelectionClient::connect(&mut drag.seat.compositor);
         frozen.take_pointer(&mut drag.seat.compositor);
         let onto = open_wayland_window(&mut drag.seat, &mut frozen);
         // Past what its socket holds.
         let (output, x, y) = drag.point_in(onto, (0.5, 0.5));
         for motion in 0..80_000 {
             let compositor = &mut drag.seat.compositor;
-            let moved = compositor.pointer_move(seat, Some(output), x + f64::from(motion % 20), y);
+            let moved = compositor.pointer_move(Some(output), x + f64::from(motion % 20), y);
             moved.expect("the pointer moves");
             compositor.dispatch(Some(Duration::ZERO)).expect("a round");
         }
@@ -1143,8 +1138,7 @@ fn a_wayland_drag_back_from_x11_over_a_frozen_window_is_accepted_there() {
     let spec = TargetSpec::copying(&atoms, atoms.UTF8_STRING);
     let _target = XdndTarget::start(&mut drag.seat.compositor, client, window, spec);
     let from = drag.open_wayland();
-    let seat = drag.seat.seat;
-    let mut frozen = SelectionClient::connect_to(&mut drag.seat.compositor, seat);
+    let mut frozen = SelectionClient::connect(&mut drag.seat.compositor);
     frozen.take_pointer(&mut drag.seat.compositor);
     let onto = open_wayland_window(&mut drag.seat, &mut frozen);
     let source = wayland_drag_starts(&mut drag, from, &[TEXT], DndAction::Copy, b"back");
@@ -1169,7 +1163,7 @@ fn a_wayland_drag_back_from_x11_over_a_frozen_window_is_accepted_there() {
     let (output, x, y) = over_frozen;
     for motion in 0..80_000 {
         let compositor = &mut drag.seat.compositor;
-        let moved = compositor.pointer_move(seat, Some(output), x + f64::from(motion % 20), y);
+        let moved = compositor.pointer_move(Some(output), x + f64::from(motion % 20), y);
         moved.expect("the pointer moves");
         compositor.dispatch(Some(Duration::ZERO)).expect("a round");
     }
@@ -1446,10 +1440,10 @@ fn a_wayland_window_that_never_finishes_an_x11_drop_is_refused_in_time() {
 }
 
 /// An X11 program slow to see its button's release sends its `XdndDrop` once Yuna gave the drag
-/// up, the time limit passed: Yuna answers it nothing, no `XdndFinished`, and the Wayland window
-/// is not dropped on. The debt gives the answer to M2.12f.
+/// up, the time limit passed: it is told at once that its drop is refused, rather than wait for its
+/// own time limit, and the Wayland window is not dropped on.
 #[test]
-fn an_x11_drop_sent_after_yuna_gave_the_drag_up_gets_no_finished() {
+fn an_x11_drop_sent_after_yuna_gave_the_drag_up_is_refused_at_once() {
     let seat = X11Seat::new("dnd-x-late", &[at_1_5()], ClockMode::Manual, off());
     let mut drag = DragSeat::on(seat);
     let (source, from, onto) = open_x11_source_and_wayland_window(&mut drag, |atoms| {
@@ -1486,12 +1480,9 @@ fn an_x11_drop_sent_after_yuna_gave_the_drag_up_gets_no_finished() {
     drag.until("the source drops", |_| {
         source.sent().iter().any(is_drop).then_some(())
     });
-    drag.never("the late drop is answered", QUIET, |drag| {
-        source
-            .got()
-            .iter()
-            .any(|message| matches!(message, Xdnd::Finished { .. }))
-            || drag.drags_since(since).contains(&DragEvent::Drop)
+    assert_eq!(x11_finished(&mut drag, &source), (false, x11rb::NONE));
+    drag.never("the Wayland window is dropped on", QUIET, |drag| {
+        drag.drags_since(since).contains(&DragEvent::Drop)
     });
 }
 
@@ -3037,8 +3028,7 @@ fn a_wayland_source_whose_program_is_gone_mid_drag_leaves_the_x11_window() {
         "the X11 target's XdndEnter",
         |message| matches!(message, Xdnd::Enter { .. }).then_some(()),
     );
-    let seat = drag.seat.seat;
-    let replacement = SelectionClient::connect_to(&mut drag.seat.compositor, seat);
+    let replacement = SelectionClient::connect(&mut drag.seat.compositor);
     drop(std::mem::replace(&mut drag.wl, replacement));
     drag.answers.clear();
     x11_got(
@@ -3277,9 +3267,8 @@ fn a_seat_removed_with_its_managers_limit_armed_leaves_no_limit() {
         (drag.seat.compositor.next_deadline() == Some(limit)).then_some(())
     });
 
-    let seat = drag.seat.seat;
     let compositor = &mut drag.seat.compositor;
-    compositor.close_seat(seat).expect("the seat is removed");
+    compositor.close_seat().expect("the seat is removed");
     let end = Instant::now() + QUIET;
     while Instant::now() < end {
         pump_held(compositor);
@@ -3430,9 +3419,8 @@ fn after_a_wayland_drop_on_an_x11_window_a_click_there_reaches_it() {
     let source = wayland_drag_onto_x11(&mut drag, &target, (from, onto), &[TEXT], b"then a click");
     let events = wayland_source_ends(&mut drag, source);
     assert_completed(&events, DndAction::Copy);
-    let seat = drag.seat.seat;
     assert_eq!(
-        drag.seat.compositor.pointer(seat).window,
+        drag.seat.compositor.pointer().window,
         Some(onto),
         "the pointer is on the X11 window"
     );
@@ -3458,12 +3446,11 @@ fn the_release_that_drops_on_an_x11_window_names_it() {
     let source = wayland_drag_starts(&mut drag, from, &[TEXT], DndAction::Copy, b"named later");
     move_into(&mut drag, onto);
     wayland_source_told(&mut drag, source, DndAction::Copy);
-    let seat = drag.seat.seat;
     let compositor = &mut drag.seat.compositor;
     compositor
-        .pointer_button(seat, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("released");
-    assert_eq!(compositor.pointer(seat).window, Some(onto));
+    assert_eq!(compositor.pointer().window, Some(onto));
     assert_completed(&wayland_source_ends(&mut drag, source), DndAction::Copy);
     drop(target);
 }
@@ -3538,9 +3525,8 @@ fn a_second_wayland_drag_in_one_press_ends_both_and_leaves_x11_alone() {
     drag.never("the X11 window gets an XDND message", QUIET, |_| {
         !target.got().is_empty()
     });
-    let seat = drag.seat.seat;
     assert_eq!(
-        drag.seat.compositor.pointer(seat).window,
+        drag.seat.compositor.pointer().window,
         Some(onto),
         "the pointer is on the X11 window"
     );
@@ -3836,7 +3822,7 @@ fn kill_xwayland(drag: &mut DragSeat) {
     let pid = drag
         .seat
         .compositor
-        .x11_display(drag.seat.seat)
+        .x11_display()
         .and_then(|display| display.server)
         .expect("Xwayland runs");
     kill_process(Pid::from_raw(pid).expect("a process id"), Signal::KILL)
@@ -3883,11 +3869,10 @@ fn xwayland_killed_during_a_wayland_drag_over_x11_cancels_it_at_the_release() {
     move_into(&mut drag, onto);
     wayland_source_told(&mut drag, source, DndAction::Copy);
     kill_xwayland(&mut drag);
-    let seat = drag.seat.seat;
     drag.until("Xwayland is reaped", |drag| {
         drag.seat
             .compositor
-            .x11_display(seat)
+            .x11_display()
             .is_some_and(|display| display.server.is_none())
             .then_some(())
     });
@@ -3898,10 +3883,9 @@ fn xwayland_killed_during_a_wayland_drag_over_x11_cancels_it_at_the_release() {
 /// Removes the seat in the middle of a drag, then runs Yuna's loop a while: its state stays
 /// sound, and no drag of the seat is left waiting on Yuna's clock.
 fn seat_removed_mid_drag(mut drag: DragSeat) {
-    let seat = drag.seat.seat;
     drag.seat
         .compositor
-        .close_seat(seat)
+        .close_seat()
         .expect("the seat is removed");
     let compositor = &mut drag.seat.compositor;
     let end = Instant::now() + QUIET;
@@ -3960,14 +3944,13 @@ fn the_seat_removed_during_an_x11_drag_over_wayland_leaves_yuna_sound() {
 /// Moves the seat's pointer to `spot` and releases its button in the same round of Yuna's loop,
 /// as a hand that lets go as it arrives.
 fn move_and_release_at_once(drag: &mut DragSeat, (output, x, y): Spot) {
-    let seat = drag.seat.seat;
     drag.seat
         .compositor
-        .pointer_move(seat, Some(output), x, y)
+        .pointer_move(Some(output), x, y)
         .expect("the pointer moves");
     drag.seat
         .compositor
-        .pointer_button(seat, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("released");
     drag.round();
 }

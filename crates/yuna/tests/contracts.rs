@@ -32,7 +32,7 @@ use folders::fresh_folder;
 use serde_json::{Value, json};
 use yuna::ipc::{Asked, CallRefusal, ErrorReason, EventLog, Kind};
 use yuna::{OutputDescription, OutputMode};
-use yuna_ipc::{Event, ProtocolError, Refusal};
+use yuna_ipc::{Departure, Event, ProtocolError, Refusal};
 use yuna_types::{OutputId, Rect, SeatId, WindowId, WindowShell, WorkspaceId};
 
 /// The folder of the files the contracts are compared with.
@@ -386,12 +386,18 @@ fn every_message_of_a_subscription_is_held() {
             seat,
             client: 9,
             pid: Some(4242),
-            error: Some(ProtocolError::new(
+            why: Departure::ProtocolError(ProtocolError::new(
                 "wl_subcompositor".to_owned(),
                 5,
                 0,
                 "the surface has a role already".to_owned(),
             )),
+        },
+        Event::ClientLeft {
+            seat,
+            client: 10,
+            pid: Some(4343),
+            why: Departure::NotReading,
         },
         Event::ClientRefused {
             seat,
@@ -437,6 +443,7 @@ fn every_message_of_a_subscription_is_held() {
     let mut log = EventLog::default();
     log.add_seat(seat);
     let mut told = BTreeSet::new();
+    let mut examples = BTreeSet::new();
     for event in &events {
         log.record_compositor_event(
             1_500_000_000,
@@ -450,7 +457,12 @@ fn every_message_of_a_subscription_is_held() {
         let message: Value = serde_json::from_str(logged.json()).expect("a JSON line");
         assert_eq!(message["kind"], json!(kind));
         socket_contract::assert_message_held(&message);
-        assert!(told.insert(kind), "{kind} twice");
+        let reason = message["reason"].as_str().map(str::to_owned);
+        assert!(
+            examples.insert((kind, reason)),
+            "{kind} twice, for one reason"
+        );
+        told.insert(kind);
     }
     // The one event that is not the compositor's: the agent's seat's server logs it.
     log.record(
