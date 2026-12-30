@@ -1014,7 +1014,30 @@ fn a_frozen_game_keeps_its_connection_under_a_fast_mouse() {
     );
 }
 
-/// So does one under a drag. It answered nothing, so that the drop there is refused.
+/// A program that reads keeps its connection when more motions than Yuna keeps for it come before Yuna
+/// reads or writes anything else.
+#[test]
+fn a_burst_of_motions_is_written_as_it_comes() {
+    let mut scene = Scene::new();
+    let (mut program, window) = scene.program();
+    let corner = scene.place(window, (0.0, 0.0));
+    scene.compositor.watch_events();
+    for motion in 1..=FROZEN_MOTIONS {
+        scene.move_to((corner.0 + f64::from(motion % 50), corner.1));
+    }
+    settle(&mut scene.compositor);
+    let left = scene.compositor.take_events();
+    assert!(
+        !left.iter().any(|it| matches!(it, Event::ClientLeft { .. })),
+        "the program keeps its connection"
+    );
+    let at = format!("motion {},10", 10 + FROZEN_MOTIONS % 50);
+    let told = scene.lines(&mut program);
+    let last = told.iter().rfind(|line| line.starts_with("motion"));
+    assert_eq!(last, Some(&at));
+}
+
+/// A game frozen under a drag keeps its connection too. It answered nothing, so that the drop there is refused.
 #[test]
 fn a_frozen_game_keeps_its_connection_under_a_drag() {
     let mut scene = Scene::new();
