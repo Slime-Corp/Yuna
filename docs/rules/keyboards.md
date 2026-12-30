@@ -47,8 +47,8 @@ uses the rest [from M2.12e](#not-built-yet).
 
 - **Smithay has one keyboard, which starts anew at each change of keymap.** `references/seat` gives it one for each keymap in use, so that it
   judges the modifiers and the groups of each; what a device leaves when it goes is foreseen there by the test, then judged.
-- In Yuna itself, `SeatDifference` names three: `KeysOfAKeymap`, `ModifiersOfAKeymap` and `ModifiersOfADeviceGone`. A headless story
-  shows each.
+- In Yuna itself, `SeatDifference` names four: `KeysOfAKeymap`, `ModifiersOfAKeymap`, `LayoutUnderAKeymap` and
+  `ModifiersOfADeviceGone`. A headless story shows each.
 
 ## Not built yet
 

@@ -840,6 +840,15 @@ mod differences {
         (ours, both.theirs.said())
     }
 
+    /// Gives the serial.
+    fn button_of(both: &mut Both, button: u32, pressed: bool) -> u32 {
+        let stamp = both.stamp();
+        let act = Act::Button { button, pressed };
+        both.act(person(), act, stamp, &mut Vec::new());
+        both.theirs.button(button, pressed, stamp);
+        stamp.serial
+    }
+
     fn person() -> Device {
         Both::device(0)
     }
@@ -905,6 +914,26 @@ mod differences {
         let (ours, theirs) = button(&mut both, person(), false);
         assert_eq!(ours, []);
         assert!(matches!(theirs[0], Event::PointerButton { client, .. } if client == ClientId(2)));
+    }
+
+    #[test]
+    fn a_drag_from_a_button_let_go_never_starts() {
+        let mut both = both();
+        go(&mut both, 10.0);
+        let press = button_of(&mut both, 0, true);
+        assert!(both.theirs.is_held_by(press));
+        button_of(&mut both, 1, true);
+        button_of(&mut both, 0, false);
+        let request = DragRequest {
+            drag: DragId(1),
+            client: ClientId(1),
+            serial: press,
+        };
+        let stamp = both.stamp();
+        let seat = both.ours.seat_mut();
+        let started = seat.start_drag(request, stamp, &mut both.desktop, &mut Vec::new());
+        assert!(started.is_err());
+        assert!(both.theirs.is_held_by(press));
     }
 
     #[test]

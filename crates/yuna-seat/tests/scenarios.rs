@@ -748,6 +748,35 @@ fn a_drag_starts_from_the_first_button_held_alone() {
 }
 
 #[test]
+fn a_drag_from_a_second_button_pressed_on_the_menu_of_the_first_never_starts() {
+    let mut stage = Stage::new();
+    stage.focus(A, ONE);
+    stage.go(50.0, 50.0);
+    stage.button_of(PERSON, RIGHT, true);
+    stage.popup(MENU, A, stage.serial).0.expect("granted");
+    stage.go(50.0, 150.0);
+    stage.press();
+    assert_eq!(stage.drag(ONE, stage.serial).0, Err(DragRefusal));
+    assert_eq!(stage.seat.popups(), [MENU]);
+}
+
+#[test]
+fn a_press_that_takes_the_pointer_over_is_the_one_that_a_drag_names() {
+    let mut stage = Stage::new();
+    stage.go(50.0, 50.0);
+    stage.press();
+    let first = stage.serial;
+    assert_eq!(stage.drag(ONE, first).0, Ok(()));
+    let drag = stage.seat.drag().expect("the drag");
+    stage.call(|seat, stamp, space, out| seat.cancel_drag(drag, stamp, space, out));
+    // The first is held still.
+    stage.button_of(PERSON, RIGHT, true);
+    let second = stage.serial;
+    assert_eq!(stage.drag(ONE, first).0, Err(DragRefusal));
+    assert_eq!(stage.drag(ONE, second).0, Ok(()));
+}
+
+#[test]
 fn a_drag_cancelled_gives_the_pointer_back_and_the_next_waits_for_a_motion() {
     let mut stage = Stage::new();
     stage.go(50.0, 50.0);

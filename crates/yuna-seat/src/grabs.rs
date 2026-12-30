@@ -19,7 +19,8 @@ pub struct DragRequest {
     pub serial: u32,
 }
 
-/// Why a drag does not start: no button is held whose press the client was sent with that serial.
+/// Why a drag does not start: another goes on, or the serial is not that of the press that holds the
+/// pointer, sent to this client. A second button's press is none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DragRefusal;
 

@@ -13,7 +13,7 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 - **Nothing assumes that a seat is alone**: `Seat` is a plain value, without a global nor a name. Checked by
   `two_seats_share_nothing`.
 - **What is under the pointer is asked of the core, never given** (`Space`), and only when a rule needs it: a grab may not.
-  Hit tests, the popups' tree and Xwayland stay outside.
+  The popups' tree and Xwayland stay outside.
 
 ## The pointer and its buttons
 
@@ -24,10 +24,10 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
   client is told that the pointer left, and no release.
 - **Once nothing keeps the pointer, it looks again at once** at what is under it: windows may have moved. After an X11
   program's drag, the core answers nothing until its source has dropped or left, or for 5 s: it may still look for its target.
-- **A button held on a surface that goes keeps the pointer no more, and a drag that started there is cancelled.** As with Smithay.
-- **A drag starts from the first button held, still held, by the serial of its press, which its client was sent.** The first of
-  a press enters what is under it at once; the next ones wait for a motion or a change on screen, so that a client that starts one
-  at each `enter` makes no loop.
+- **A button held on a surface that goes keeps the pointer no more, and a drag that started there is cancelled.**
+- **A drag starts from the button that holds the pointer**, by the serial of its press, which its client was sent. The first of
+  a press enters what is under it at once; the next wait for a motion or a change on screen, so that a client that starts one at
+  each `enter` makes no loop.
 
 ## Popups
 
@@ -36,7 +36,7 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
   programs do. Refused: any press remembered, by which an old click on one window opens a menu on another.
 - **The keyboard is on the topmost popup, the pointer on their client's surfaces alone.** A press elsewhere dismisses them all,
   then goes to what is there and holds the pointer as any press. A drag out of a menu leaves it open.
-- **A popup on one that does not grab is its client's error**, as xdg-shell has it.
+- **A popup on one that does not grab is its client's error**, as xdg-shell has it. One that asks for its grab again loses it.
 
 ## The keyboard
 
@@ -54,7 +54,7 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 - **It ends as if it had read everything**: the same presses and drops at the same places. What it scrolled on a surface that it never
   heard of is lost. Checked by `a_client_that_was_frozen_ends_as_one_that_read_everything`.
 - **A button that it holds for pressed and that is its own no more** makes it told that the pointer left, even back at the same place,
-  unless it was told so since the press.
+  unless it was told so since the press, or destroyed the surface.
 
 ## Beside Smithay's seat
 
@@ -65,6 +65,7 @@ The fuzz target stops comparing at the first difference listed: the two seats ar
 
 - **A button is released, or a drag ends**: Yuna looks at once at what is under the pointer, Smithay at the next motion.
 - **A window moves under a held button**: Smithay gives places from where it was.
+- **A drag from a button let go**, while one pressed later is held: Smithay starts it.
 - **A scroll that says nothing**, a place repeated to the window that holds the pointer when others move: Yuna sends neither.
 
 In Yuna itself, named by `SeatDifference`, whose documentation says why: `LooksAtTheRelease`, `ReleaseWithoutItsPress`,
@@ -72,8 +73,8 @@ In Yuna itself, named by `SeatDifference`, whose documentation says why: `LooksA
 `PressThatClosesMenus`, `KeyNotSent`, `MenuOfItsMenusSerial`, `MenuUnderAHeldButton`, and
 [the keyboards'](keyboards.md#beside-smithays-keyboard). A headless story shows each.
 
-After a change of the rules, run some 100,000 sequences (`PROPTEST_CASES`) and the fuzz target `input` for a few minutes: a
-few hundred sequences have let faults pass.
+After a change of the rules, run some 100,000 sequences (`PROPTEST_CASES`) and the fuzz target `input` for a few minutes: a few
+hundred let faults pass.
 
 ## Not built yet
 

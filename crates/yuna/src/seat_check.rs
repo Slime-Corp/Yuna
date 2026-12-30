@@ -65,8 +65,8 @@ pub enum SeatDifference {
     /// closed since or not. The menu keeps the keyboard and closes at a press elsewhere, where
     /// Smithay's lets go of it and leaves it open.
     DragFromAMenu,
-    /// A drag starts from the first button held, still held: Smithay's from one released too, while
-    /// another is held, and from whichever opened the menu that is open.
+    /// A drag starts from the button that holds the pointer, still held: Smithay's from one released
+    /// too, while another is held, and from whichever opened the menu that is open.
     DragOfAnotherButton,
     /// A drag ends as the surface it started from goes, not at the next motion or button; one asked
     /// from a press on a surface gone is refused, not given to be cancelled then.
@@ -93,6 +93,9 @@ pub enum SeatDifference {
     /// Each has its modifiers and its group too, which wait for it: Smithay's start anew with another
     /// keymap, and stay with the same.
     ModifiersOfAKeymap,
+    /// The seat's layout changes while a virtual keyboard's keymap is in use: the clients keep that
+    /// one until a key of the seat's own, where Smithay's one keyboard gives them the layout at once.
+    LayoutUnderAKeymap,
     /// A virtual keyboard that goes takes back what it asked alone, its group too, and what was
     /// locked on the keymap that it brought: Yuna takes all the modifiers it asked, and leaves the
     /// rest.
@@ -207,6 +210,8 @@ pub(crate) struct SeatCheck {
     /// The buttons held whose press Smithay's seat sent, on which surface and to which client, until
     /// a drag takes them or the surface goes.
     pressed_on: Vec<(u32, SurfaceId, ClientId)>,
+    /// The surface that the last drag given started from.
+    dragged_from: Option<SurfaceId>,
     /// Whether Yuna is still to look under the pointer, where `yuna-seat` looked at once: a button
     /// was released, a drag started or ended, a grab ended, or a surface went.
     waits_for_a_look: bool,
@@ -365,6 +370,7 @@ impl SeatCheck {
             holders: Vec::new(),
             keys_pressed: Vec::new(),
             pressed_on: Vec::new(),
+            dragged_from: None,
             waits_for_a_look: false,
             pointer_apart: false,
             popups_apart: false,
@@ -408,13 +414,16 @@ impl SeatCheck {
             }
             Did::Looked => {
                 self.moved(data);
-                self.on(state, data, |input, space, out| {
-                    input.seat_mut().look_again(stamp, space, out)
+                let under = self.on(state, data, |input, space, out| {
+                    input.seat_mut().look_again(stamp, space, out);
+                    space.under_drag(input.seat().place())
                 });
-                // Yuna looks where the pointer is, which a drag has left: nothing is there.
-                let seat = self.input.seat();
-                let lost = seat.drag().is_some() && seat.drag_over().is_none();
-                if lost && self.names.living(self.drag_over.clone()).is_some() {
+                // Yuna looks for what the pointer is on, which is nothing during a drag.
+                let is_dragged = self.input.seat().drag().is_some();
+                if is_dragged
+                    && under.is_none()
+                    && self.names.living(self.drag_over.clone()).is_some()
+                {
                     self.listed.insert(SeatDifference::DragOverWhatWent);
                     self.waits_for_a_look = true;
                 }
@@ -558,6 +567,11 @@ impl SeatCheck {
                     let done = self.input.set_own_keymap(own, stamp, &mut Vec::new());
                     differences.between("the seat's keymap changes", &Ok(()), &done);
                 }
+                if !self.brought.is_empty() && !self.has_smithays_keymap() {
+                    self.listed.insert(SeatDifference::LayoutUnderAKeymap);
+                } else {
+                    self.compare_keymaps(&mut differences);
+                }
                 // Smithay's keyboard starts anew, whichever device used it.
                 let kept = Modifiers {
                     group: 1,
@@ -665,6 +679,12 @@ impl SeatCheck {
         let let_go_by_a_menu = self.waits_for_a_look
             && self.first_press.is_some()
             && self.press_under_a_menu == self.first_press;
+        // Over its own program, a menu that takes the pointer from a button changes nothing.
+        let place = pointer_place(data);
+        let under = state.surface_under(data.id, (place.x, place.y).into());
+        let under = under.and_then(|(surface, _)| surface.client());
+        let program = self.popups_root.as_ref().and_then(Resource::client);
+        let is_off_its_program = under.map(|it| it.id()) != program.map(|it| it.id());
         self.serials_held.retain(|(held, _)| *held != button);
         if pressed {
             self.serials_held.push((button, stamp.serial));
@@ -698,6 +718,7 @@ impl SeatCheck {
         let closes_menus = pressed && had_popups && self.input.seat().popups().is_empty();
         if closes_menus
             && self.menu_took_the_pointer
+            && is_off_its_program
             && on.is_none()
             && self.names.living(pointer_focus(data)).is_some()
         {
@@ -730,6 +751,7 @@ impl SeatCheck {
         } else if !pressed
             && sent.yuna.is_none()
             && let_go_by_a_menu
+            && is_off_its_program
             && on.map(|on| on.client) != sent.smithay
         {
             self.listed.insert(SeatDifference::MenuUnderAHeldButton);
@@ -773,7 +795,7 @@ impl SeatCheck {
         };
         let refused_for = refused_for.filter(|_| given && done.is_err());
         let from_a_menu = has_menus || self.press_under_a_menu == Some(request.serial);
-        if !given && done.is_ok() && from_a_menu {
+        if !given && done.is_ok() && from_a_menu && self.first_press == Some(request.serial) {
             self.listed.insert(SeatDifference::DragFromAMenu);
             *self.input.seat_mut() = before;
         } else if let Some(difference) = refused_for {
@@ -792,6 +814,10 @@ impl SeatCheck {
                 self.pointer_apart = true;
                 self.popups_apart = true;
             }
+            self.dragged_from = named.and_then(|(named, _)| {
+                let mut pressed = self.pressed_on.iter();
+                pressed.find(|(held, ..)| held == named).map(|it| it.1)
+            });
             self.pressed_on.clear();
         } else {
             self.source = source_before;
@@ -975,13 +1001,14 @@ impl SeatCheck {
         self.waits_for_a_look |= !gone.is_empty();
         self.pressed_on
             .retain(|(_, surface, _)| !gone.contains(surface));
-        let dragged = self.input.seat().drag().is_some();
+        let is_its_own = self.dragged_from.is_some_and(|from| gone.contains(&from));
+        let ends = self.input.seat().drag().is_some() && is_its_own;
         for surface in gone {
             self.on(state, data, |input, space, out| {
                 input.seat_mut().surface_gone(surface, stamp, space, out);
             });
         }
-        if dragged && self.input.seat().drag().is_none() {
+        if ends && self.input.seat().drag().is_none() {
             self.listed.insert(SeatDifference::DragEndsWithItsSurface);
             self.pointer_apart = true;
             self.source = None;
