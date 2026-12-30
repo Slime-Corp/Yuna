@@ -173,6 +173,8 @@ pub struct InputState {
     pub preedit: Option<String>,
     /// The last offer a drag entered with.
     drag_offer: Option<wl_data_offer::WlDataOffer>,
+    /// What its drags' sources were told, a line each.
+    pub source_events: Vec<String>,
     pub events: Vec<InputEvent>,
     /// The time of each event of its pointer, its keyboard and a drag that carries one, in order.
     pub times: Vec<u32>,
@@ -517,6 +519,14 @@ impl InputClient {
             wl_data_device_manager::DndAction::Copy,
             wl_data_device_manager::DndAction::Copy,
         );
+    }
+
+    /// Takes nothing of the offer that [`InputClient::accept_drag`] accepts.
+    pub fn refuse_drag(&mut self) {
+        let offer = self.state.drag_offer.as_ref().expect("a drag's offer");
+        offer.accept(0, None);
+        let nothing = wl_data_device_manager::DndAction::empty();
+        offer.set_actions(nothing, nothing);
     }
 }
 
@@ -869,6 +879,18 @@ impl Dispatch<wl_data_source::WlDataSource, usize> for InputState {
             wl_data_source::Event::DndDropPerformed => source.drop_performed = true,
             _ => {}
         }
+        state.source_events.push(match event {
+            wl_data_source::Event::Target { mime_type } => {
+                format!("type {}", mime_type.as_deref().unwrap_or("none"))
+            }
+            wl_data_source::Event::Action {
+                dnd_action: WEnum::Value(action),
+            } => format!("actions {:#x}", action.bits()),
+            wl_data_source::Event::Cancelled => "cancelled".to_owned(),
+            wl_data_source::Event::DndDropPerformed => "dropped".to_owned(),
+            wl_data_source::Event::DndFinished => "finished".to_owned(),
+            _ => return,
+        });
     }
 }
 

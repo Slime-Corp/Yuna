@@ -517,7 +517,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - A frozen program that is sent events is cut off once the 1 MiB Yuna keeps for its connection
   and its socket's buffer are full (`CLIENT_BUFFER_BYTES`): within a few keyboard `type`s of
   4,096 characters; a pointer's motion never ends it, in a drag neither, its own or
-  another's, unless the drag's target changes its answer some 40,000 times. Its windows close, and MCP
+  another's, unless the drag's target means it: one that accepts by turns two types of the longest
+  names, offered or not, fills it in some 260 answers. Its windows close, and MCP
   tells it `closed`, as a client that
   left. Paid at Stage 2a, M2.12f (the seat's rest): its departure is named
   ([ADR-0223](adr/0223-the-seats-rules-a-pure-crate-and-one-input-chain.md)).

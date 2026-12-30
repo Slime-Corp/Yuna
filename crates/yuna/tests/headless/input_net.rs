@@ -1131,6 +1131,123 @@ fn a_frozen_game_keeps_its_connection_under_a_drag() {
     );
 }
 
+/// Three programs, each with a window, the last two frozen or not, and a drag out of the first's.
+struct ThreeWindows {
+    first: InputClient,
+    frozen: InputClient,
+    other: InputClient,
+    /// The windows of `frozen` and `other`.
+    two: WindowId,
+    three: WindowId,
+}
+
+/// Starts a drag that enters the second window, whose program accepts it, then reads nothing more as
+/// the drag moves there.
+fn drag_over_a_frozen_window(scene: &mut Scene) -> ThreeWindows {
+    let (mut first, one) = scene.program();
+    let (mut frozen, two) = scene.program();
+    let (other, three) = scene.program();
+    scene.move_to(scene.place(one, (0.0, 0.0)));
+    scene.button(BUTTON_LEFT, true);
+    first.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut first);
+    let origin = first.client.window(0).surface.clone();
+    first.start_drag(&origin, serial);
+    first.roundtrip(&mut scene.compositor);
+    scene.move_to(scene.place(two, (0.0, 0.0)));
+    accept_drag(scene, &mut frozen);
+    moves_while_frozen(scene, two);
+    ThreeWindows {
+        first,
+        frozen,
+        other,
+        two,
+        three,
+    }
+}
+
+/// `program` accepts the drag that just entered its window.
+fn accept_drag(scene: &mut Scene, program: &mut InputClient) {
+    program.roundtrip(&mut scene.compositor);
+    let events = program.take_events();
+    let entered = events.iter().rev().find_map(|event| match event {
+        InputEvent::DragEnter { serial, .. } => Some(*serial),
+        _ => None,
+    });
+    program.accept_drag(entered.expect("the drag enters"));
+    program.roundtrip(&mut scene.compositor);
+}
+
+/// What the drag's source was told since the last call, but for its own window.
+fn source_told(scene: &mut Scene, first: &mut InputClient) -> Vec<String> {
+    first.roundtrip(&mut scene.compositor);
+    std::mem::take(&mut first.state.source_events)
+}
+
+/// A drag that left a frozen window for another stays there when the frozen program reads again: that
+/// one is told that it left, what it still answers reaches no one, and the drop is the other's.
+#[test]
+fn a_drag_beyond_a_frozen_window_stays_where_it_is() {
+    let mut scene = Scene::new();
+    let mut of = drag_over_a_frozen_window(&mut scene);
+    scene.move_to(scene.place(of.three, (0.0, 0.0)));
+    accept_drag(&mut scene, &mut of.other);
+    source_told(&mut scene, &mut of.first);
+
+    of.frozen.refuse_drag();
+    let told = scene.lines(&mut of.frozen);
+    assert_eq!(told.last().map(String::as_str), Some("drag off"));
+    assert_eq!(source_told(&mut scene, &mut of.first), NOTHING);
+    assert_eq!(scene.lines(&mut of.other), NOTHING);
+    scene.move_to(scene.place(of.three, (5.0, 0.0)));
+    assert_eq!(scene.lines(&mut of.other), ["drag motion"]);
+    scene.button(BUTTON_LEFT, false);
+    assert_eq!(scene.lines(&mut of.other)[..2], ["drop", "drag off"]);
+    assert_eq!(source_told(&mut scene, &mut of.first), ["dropped"]);
+}
+
+/// Dropped on that other window first, it is still told to the frozen one that the drag left.
+#[test]
+fn a_frozen_window_is_told_that_a_drag_dropped_elsewhere_left() {
+    let mut scene = Scene::new();
+    let mut of = drag_over_a_frozen_window(&mut scene);
+    scene.move_to(scene.place(of.three, (0.0, 0.0)));
+    accept_drag(&mut scene, &mut of.other);
+    source_told(&mut scene, &mut of.first);
+    scene.button(BUTTON_LEFT, false);
+    assert_eq!(scene.lines(&mut of.other)[..2], ["drop", "drag off"]);
+    assert_eq!(source_told(&mut scene, &mut of.first), ["dropped"]);
+    let told = scene.lines(&mut of.frozen);
+    let left = told.iter().filter(|line| *line == "drag off").count();
+    assert_eq!((left, told.contains(&"drop".to_owned())), (1, false));
+}
+
+/// Back over the frozen window, the drag is its program's again, by what it had answered, and the
+/// source is told so: the drop is its own, whether it reads by then or not.
+#[test]
+fn a_drag_back_over_a_frozen_window_is_dropped_there() {
+    for reads in [true, false] {
+        let mut scene = Scene::new();
+        let mut of = drag_over_a_frozen_window(&mut scene);
+        scene.move_to(scene.place(of.three, (0.0, 0.0)));
+        assert_eq!(scene.lines(&mut of.other), ["drag over window 0"]);
+        source_told(&mut scene, &mut of.first);
+        scene.move_to(scene.place(of.two, (3.0, 0.0)));
+        assert_eq!(scene.lines(&mut of.other), ["drag off"]);
+        let answers = source_told(&mut scene, &mut of.first);
+        assert_eq!(answers, ["actions 0x1"], "a copy, of the type last told");
+        if reads {
+            let told = scene.lines(&mut of.frozen);
+            assert_eq!(told.last().map(String::as_str), Some("drag motion"));
+        }
+        scene.button(BUTTON_LEFT, false);
+        let told = scene.lines(&mut of.frozen);
+        let dropped = ["drop", "drag off"].map(str::to_owned);
+        assert!(told.windows(2).any(|two| two == dropped), "reads: {reads}");
+        assert_eq!(source_told(&mut scene, &mut of.first), ["dropped"]);
+    }
+}
+
 /// It keeps it too when more motions than Yuna keeps for it come before Yuna does anything else.
 #[test]
 fn a_burst_of_motions_in_a_drag_is_written_as_it_comes() {
