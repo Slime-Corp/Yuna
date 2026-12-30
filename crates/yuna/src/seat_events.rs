@@ -11,7 +11,7 @@
 //! is once the events are carried out, rather than each step of them; but the selection, which a
 //! client is told before its keyboard's `enter`, as `wl_data_device` asks.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 use rustc_hash::FxHashMap;
 use smithay::utils::{Logical, Point as SmithayPoint, SERIAL_COUNTER};
@@ -67,7 +67,7 @@ impl SeatRules {
 struct SurfaceNames {
     last: u64,
     named: FxHashMap<SurfaceId, WlSurface>,
-    names: HashMap<ObjectId, SurfaceId>,
+    names: FxHashMap<ObjectId, SurfaceId>,
     /// One that is being destroyed: its client is still told that it is left, and nothing goes to
     /// it.
     going: Option<ObjectId>,
@@ -233,7 +233,9 @@ impl State {
         if let Some(data) = self.seat_mut(seat) {
             data.rules = Some(rules);
             data.deliveries.pending = events;
-            data.deliveries.keymaps.extend(keymaps);
+            if !keymaps.is_empty() {
+                data.deliveries.keymaps.extend(keymaps);
+            }
             if let Some(pick) = pick {
                 data.deliveries.drag_pick = Some((place, pick));
             }

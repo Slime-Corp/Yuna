@@ -9,7 +9,7 @@
 use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use yuna_types::{ClientId, SeatId};
-use yuna_wayland::Display;
+use yuna_wayland::{ClientWriter, Display};
 
 use crate::rest::{Source, Wake, insert_source};
 use crate::seats::SeatClient;
@@ -49,17 +49,21 @@ impl StuckClients {
 impl State {
     /// Writes every client what it was sent, as far as its socket takes it.
     pub(crate) fn flush_clients(&mut self) {
-        let Some(data) = &mut self.serving.seat else {
+        let Some(data) = &self.serving.seat else {
             return;
         };
-        let seat = data.id;
-        // Out while they are written to, which changes none of them.
-        let clients = std::mem::take(&mut data.clients);
-        for client in &clients {
-            self.flush_client(seat, client);
+        let (seat, stuck) = (data.id, &self.serving.stuck);
+        let mut writer = ClientWriter::new(&self.display_handle);
+        let mut found = Vec::new();
+        for client in &data.clients {
+            if !stuck.has(client.number) && !writer.write(&client.id) {
+                found.push(client.clone());
+            }
+        }
+        for client in &found {
+            self.client_is_stuck(seat, client);
         }
         if let Some(data) = &mut self.serving.seat {
-            data.clients = clients;
             data.protocol.all_written();
         }
     }
@@ -101,14 +105,15 @@ impl State {
     }
 
     fn flush_client(&mut self, seat: SeatId, client: &SeatClient) {
+        let mut writer = ClientWriter::new(&self.display_handle);
+        if !self.serving.stuck.has(client.number) && !writer.write(&client.id) {
+            self.client_is_stuck(seat, client);
+        }
+    }
+
+    /// `client`'s socket takes no more.
+    fn client_is_stuck(&mut self, seat: SeatId, client: &SeatClient) {
         let number = client.number;
-        if self.serving.stuck.has(number) {
-            return;
-        }
-        let id = yuna_wayland::ClientId::from_raw(client.id.clone());
-        if Display::from_wayland(self.display_handle.clone()).flush_client(&id) {
-            return;
-        }
         if self.rest.client_socket(number).is_none() {
             // Nothing could tell when it reads again.
             return;
@@ -116,7 +121,7 @@ impl State {
         tracing::debug!(client = number, "a client stops reading");
         self.serving.stuck.clients.push(StuckClient {
             number,
-            id,
+            id: yuna_wayland::ClientId::from_raw(client.id.clone()),
             watch: None,
         });
         let Some(data) = self.seat_mut(seat) else {
@@ -131,6 +136,9 @@ impl State {
     /// At the round's end: watches the socket of each client found stuck in it, and no longer those of
     /// clients that left.
     pub(crate) fn watch_stuck_clients(&mut self, handle: &LoopHandle<'static, State>) {
+        if self.serving.stuck.clients.is_empty() && self.serving.stuck.unwatched.is_empty() {
+            return;
+        }
         for token in self.serving.stuck.unwatched.drain(..) {
             handle.remove(token);
         }
