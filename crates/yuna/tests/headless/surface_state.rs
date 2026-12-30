@@ -3,7 +3,7 @@
 //! checked against what Smithay makes of it, and its pixels are read.
 
 use wayland_client::protocol::wl_output::Transform as Turn;
-use yuna::Compositor;
+use yuna_core::Compositor;
 use yuna_types::{OutputId, PixelRect};
 
 use crate::client::Client;

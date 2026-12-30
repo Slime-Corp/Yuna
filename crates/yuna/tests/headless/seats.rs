@@ -8,7 +8,7 @@
 //!
 //! The compositor serves an agent's seat, `agent-2`, with an output of 1920 × 1080 at scale 1.
 
-use yuna::{
+use yuna_core::{
     AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, Config, OWNER_SEAT, OutputMode, ServedSeat,
 };
 use yuna_types::{OutputId, SeatId, WindowId};
@@ -338,7 +338,7 @@ fn text_types_through_the_keymaps_the_client_reads() {
     assert!(compositor.key("Return", false).is_err(), "not held");
     assert!(
         compositor
-            .type_text(&"a".repeat(yuna::MAX_TYPED + 1))
+            .type_text(&"a".repeat(yuna_core::MAX_TYPED + 1))
             .is_err()
     );
     // A key the text needs, held, refuses the whole text: nothing typed, no Shift left held.

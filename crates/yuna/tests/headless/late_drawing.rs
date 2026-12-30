@@ -14,8 +14,8 @@ use proptest::prelude::*;
 use rustix::event::{EventfdFlags, eventfd};
 use wayland_client::Proxy;
 use wayland_client::protocol::wl_surface::WlSurface;
-use yuna::rest::Source;
-use yuna::{Compositor, HeldFrames, PageLimits};
+use yuna_core::rest::Source;
+use yuna_core::{Compositor, HeldFrames, PageLimits};
 use yuna_types::WindowId;
 
 use crate::client::{Client, Parent, Placement};
@@ -1219,8 +1219,8 @@ fn held_at(at: usize) -> HeldFrames {
 /// Runs `moves`, some with Yuna's own frames `held` ([`held_at`]); when `late`, fails if an image not
 /// drawn is on the screen after any of them.
 fn end_of(moves: &[Move], late: bool, held: bool) -> Result<End, TestCaseError> {
-    let mode = yuna::OutputMode::new(480, 270, 60.0, 1.0).expect("a mode");
-    let mut compositor = Compositor::new(yuna::Config {
+    let mode = yuna_core::OutputMode::new(480, 270, 60.0, 1.0).expect("a mode");
+    let mut compositor = Compositor::new(yuna_core::Config {
         outputs: vec![mode],
         clock: yuna_clock::ClockMode::Manual,
         listen: false,

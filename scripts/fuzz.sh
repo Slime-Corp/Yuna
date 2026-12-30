@@ -18,7 +18,7 @@ targets="$(cargo fuzz list)"
 : "${targets:?fuzz/ has no target}"
 
 # `input_whole`'s virtual keyboards bring keymaps, which Yuna has `yuna-keymap` read: a debug build
-# looks for it in the folders above its own (crates/yuna/src/own_executables.rs).
+# looks for it in the folders above its own (crates/yuna-process/src/executables.rs).
 cargo build --release --locked --package yuna --bin yuna-keymap --target-dir fuzz/target/yuna
 cp fuzz/target/yuna/release/yuna-keymap fuzz/target/yuna-keymap
 

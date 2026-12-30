@@ -2,7 +2,7 @@
 //! to the others and to the client
 //! ([ADR-0222](../../../docs/adr/0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md)).
 //! What a seat's Yuna does is tested on it alone, without the front (`mcp.rs`), and what the front
-//! decides on its model, without a process (`src/mcp/front/model/tests.rs`).
+//! decides on its model, without a process (`yuna-mcp/src/front/model/tests.rs`).
 
 #![allow(
     clippy::disallowed_methods,
@@ -413,7 +413,7 @@ fn a_panicked_yuna_tells_its_message() {
     let mut front = Front::start_with(
         "panicked",
         &[],
-        &[(yuna::mcp::PANIC_ON_TOOL, "clock"), ("RUST_BACKTRACE", "0")],
+        &[(yuna_mcp::PANIC_ON_TOOL, "clock"), ("RUST_BACKTRACE", "0")],
     );
     let (first, first_pid) = front.seat();
     let (second, _) = front.seat();
@@ -531,7 +531,7 @@ fn a_line_as_long_as_may_be_costs_no_seat() {
                 "arguments": {"action": "set", "seat": seat, "text": text},
             }})
         };
-        let fill = yuna::ipc::MAX_LINE - line("").to_string().len() - shorter;
+        let fill = yuna_socket::MAX_LINE - line("").to_string().len() - shorter;
         front.send_message(&line(&"x".repeat(fill)));
         front.result_of(1);
         front.done("clock", json!({"action": "now", "seat": seat}));

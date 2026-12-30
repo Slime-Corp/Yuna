@@ -9,8 +9,8 @@
 use std::time::{Duration, Instant};
 
 use x11rb::protocol::xproto::Window;
-use yuna::{Compositor, WindowDescription};
 use yuna_clock::ClockMode;
+use yuna_core::{Compositor, WindowDescription};
 use yuna_ipc::{Caller, Command};
 use yuna_types::WindowId;
 

@@ -7,7 +7,7 @@
 //! This crate is level 2 of the crate map
 //! ([ADR-0159](../../../docs/adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md)):
 //! it depends on no crate of Yuna's, and on two outside libraries, rustix for the system calls
-//! and tracing for its warnings. `yuna` is its one caller. It builds a second executable,
+//! and tracing for its warnings. The compositor and the servers around it call it. It builds a second executable,
 //! `yuna-init` (`src/bin/yuna-init.rs`), whose logic is here, in `init.rs` and `guardian.rs`.
 //!
 //! # The parts
@@ -17,7 +17,8 @@
 //!   included: one function between a fork and its exec, which gives a process its descriptors
 //!   and no other, its session, its parent-death signal, and clears its ambient capabilities.
 //!   [`raise_open_files_limit`] raises Yuna's own limit of open files, which each process gets
-//!   back; [`find_program`] finds an executable on a search path (`process.rs`).
+//!   back; [`find_program`] finds an executable on a search path (`process.rs`), [`own_executable`] one of
+//!   Yuna's own (`executables.rs`).
 //! - **A seat's programs** (`seat.rs`): a [`Seat`] starts `yuna-init`, the seat's init, and asks
 //!   it for programs ([`Seat::spawn`]) and signals ([`Seat::signal_program`],
 //!   [`Seat::signal_seat`]); it reads the init's [`Report`]s, and tells which part of the seat a
@@ -168,6 +169,7 @@
 
 mod child;
 mod environment;
+mod executables;
 mod guardian;
 mod init;
 mod process;
@@ -179,6 +181,7 @@ mod tree;
 
 pub use child::{OwnProcess, spawn_own_process};
 pub use environment::{SHARED_PREFIXES, SHARED_VARIABLES, is_kept};
+pub use executables::own_executable;
 pub use init::run_yuna_init;
 pub use process::{
     End, PeerCredentials, REAP_BOUND, find_program, has_exited, kill, kill_and_reap,

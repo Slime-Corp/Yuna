@@ -1,6 +1,6 @@
 # How windows are arranged when nobody asked
 
-Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna-layout/src/scrolling.rs`, `crates/yuna/src/compositor.rs`, `crates/yuna/src/mcp/seats.rs`,
+Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna-layout/src/scrolling.rs`, `crates/yuna-core/src/compositor.rs`, `crates/yuna-mcp/src/seats.rs`,
 `crates/yuna/tests/headless/tiling.rs`, `crates/yuna-bench/src/parity/scenario.rs`, `crates/yuna-motion/examples`
 
 `(owner)`: the owner decided it, and alone changes it.

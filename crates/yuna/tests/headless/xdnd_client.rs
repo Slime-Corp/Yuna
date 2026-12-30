@@ -31,7 +31,7 @@ use x11rb::protocol::xproto::{
     Property, PropertyNotifyEvent, SelectionRequestEvent, Timestamp, Window, WindowClass,
 };
 use x11rb::wrapper::ConnectionExt as _;
-use yuna::Compositor;
+use yuna_core::Compositor;
 
 use crate::x11_client::{X11Client, step};
 use crate::x11_selections::{CHUNK, Pasted, notify, paste_at};

@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use yuna::{BUTTON_LEFT, Compositor};
+use yuna_core::{BUTTON_LEFT, Compositor};
 use yuna_types::WindowId;
 
 use crate::drags::open;

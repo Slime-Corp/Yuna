@@ -1,6 +1,6 @@
 //! `yuna msg call`: one of MCP's tools, called on an agent's seat from a script.
 //!
-//! The command line is read against the tools' own schemas ([`yuna::mcp::tool_definitions`]), so
+//! The command line is read against the tools' own schemas ([`yuna_mcp::tool_definitions`]), so
 //! that a tool or an argument is written once: `ACTION` alone is the argument `action`,
 //! `--max-bytes 10` the argument `max_bytes`, a list is an option given again for each item, and
 //! what follows `--` is `spawn`'s `command`. Whether an argument goes with an action is the
@@ -31,7 +31,7 @@ impl Call {
 
 /// The definition of the tool `name`, or a usage error that names them all.
 fn definition(name: &str) -> Result<Value, String> {
-    let Value::Array(tools) = yuna::mcp::tool_definitions() else {
+    let Value::Array(tools) = yuna_mcp::tool_definitions() else {
         return Err("msg call: this yuna has no tools".to_owned());
     };
     let names: Vec<String> = tools
@@ -236,7 +236,7 @@ pub fn help(tool: Option<&str>) -> Result<String, String> {
 /// Every tool with its actions, a line each.
 pub fn tools_listed() -> String {
     let mut text = String::new();
-    for tool in yuna::mcp::tool_definitions()
+    for tool in yuna_mcp::tool_definitions()
         .as_array()
         .into_iter()
         .flatten()

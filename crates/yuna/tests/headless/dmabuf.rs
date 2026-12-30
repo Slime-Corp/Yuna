@@ -17,7 +17,7 @@ use rustix::fs::{SealFlags, fcntl_add_seals};
 use wayland_client::Proxy;
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::{self, Flags};
-use yuna::{Compositor, HeldFrames};
+use yuna_core::{Compositor, HeldFrames};
 use yuna_ipc::Command;
 use yuna_types::{PixelRect, WindowId};
 

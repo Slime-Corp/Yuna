@@ -21,7 +21,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_manager_v1, zwlr_virtual_pointer_v1,
 };
 use xkbcommon::xkb;
-use yuna::Compositor;
+use yuna_core::Compositor;
 
 use crate::client::Client;
 

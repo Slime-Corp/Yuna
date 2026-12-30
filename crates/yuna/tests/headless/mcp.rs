@@ -10,15 +10,18 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use yuna::mcp::{
-    MAX_CLIPBOARD_BYTES, MAX_LINE, MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_PROMISED,
-    MAX_QUEUED_OUTPUT, MAX_TEXT_REPLY, MAX_WAITING_CALLS, MAX_WINDOWS_PER_PAGE, MAX_WORKSPACE_NAME,
-    MODERN_REVISION, Server, Stop,
-};
-use yuna::{Compositor, Config, HeldFrames, OutputMode};
 use yuna_clock::ClockMode;
 use yuna_colour::description::PG32UCDM;
+use yuna_core::{
+    Compositor, Config, HeldFrames, MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME,
+    OutputMode,
+};
 use yuna_ipc::{Caller, Command};
+use yuna_mcp::{
+    MAX_CLIPBOARD_BYTES, MAX_PROMISED, MAX_QUEUED_OUTPUT, MAX_TEXT_REPLY, MAX_WAITING_CALLS,
+    MAX_WINDOWS_PER_PAGE, MODERN_REVISION, Server, Stop,
+};
+use yuna_socket::{MAX_EVENTS, MAX_LINE};
 use yuna_types::{OutputId, SeatId};
 
 use crate::RED;
@@ -1471,7 +1474,7 @@ fn windows_pages_by_id() {
 /// 128 some 1.2 MB.
 #[test]
 fn a_windows_reply_stops_before_1_mib_and_reads_on() {
-    use yuna::mcp::MAX_TEXT_REPLY;
+    use yuna_mcp::MAX_TEXT_REPLY;
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
     let workspace = "\u{1}".repeat(MAX_WORKSPACE_NAME);
@@ -1674,7 +1677,7 @@ fn costliest_workspace_name(n: usize) -> String {
 /// count.
 #[test]
 fn a_workspaces_reply_stops_before_1_mib_and_its_action_is_applied() {
-    use yuna::mcp::{MAX_REPLY, MAX_TEXT_REPLY};
+    use yuna_mcp::{MAX_REPLY, MAX_TEXT_REPLY};
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
     let listed = mcp.call("workspaces", json!({"action": "list", "seat": seat}));
@@ -2119,10 +2122,10 @@ fn a_cursor_older_than_the_log_is_told_what_it_missed() {
     let newest = cursor(&mut mcp, seat);
     assert_eq!(newest, 4_002);
     let old = events(&mut mcp, json!({"seat": seat, "after": 0}));
-    let kept = yuna::mcp::MAX_EVENTS as u64;
+    let kept = MAX_EVENTS as u64;
     assert_eq!(old["missed"], json!(newest - kept), "{}", old["missed"]);
     let numbers = seqs(&old);
-    assert_eq!(numbers.len(), yuna::mcp::MAX_EVENTS_PER_REPLY);
+    assert_eq!(numbers.len(), yuna_mcp::MAX_EVENTS_PER_REPLY);
     assert_eq!(numbers[0], newest - kept + 1);
     assert_eq!(old["next"], json!(numbers[numbers.len() - 1]));
     let on = events(
@@ -2300,7 +2303,7 @@ fn a_protocol_error_is_told_with_its_interface_code_and_message() {
 
 /// A client that stops reading, as a frozen program does, while its seat types to it, fills its
 /// connection's buffers, 1 MiB of them Yuna's (ADR-0136), a few calls of `type` of
-/// [`yuna::MAX_TYPED`] characters: the display closes it, and `events` tells `client_left` with
+/// [`yuna_core::MAX_TYPED`] characters: the display closes it, and `events` tells `client_left` with
 /// reason `not_reading` and no error. One that quits while it reads nothing is told `closed`.
 #[test]
 fn a_client_that_reads_nothing_while_it_is_typed_to_is_told_so() {
@@ -2324,7 +2327,7 @@ fn a_client_that_reads_nothing_while_it_is_typed_to_is_told_so() {
     client.roundtrip(mcp.server.compositor());
     let start = cursor(&mut mcp, seat);
     // From now on the client reads nothing: each key typed waits in its socket.
-    let text = "a".repeat(yuna::MAX_TYPED);
+    let text = "a".repeat(yuna_core::MAX_TYPED);
     let mut calls = 0;
     let left = loop {
         assert!(calls < 50, "the client was never closed");
@@ -2344,7 +2347,7 @@ fn a_client_that_reads_nothing_while_it_is_typed_to_is_told_so() {
     };
     eprintln!(
         "the client was closed after {calls} calls of {} keys",
-        yuna::MAX_TYPED
+        yuna_core::MAX_TYPED
     );
     assert_eq!(left["reason"], json!("not_reading"), "{left}");
     assert_eq!(left["error"], Value::Null);
@@ -2368,7 +2371,7 @@ fn a_client_that_quits_while_it_reads_nothing_is_told_closed() {
     crate::run_armed_deadlines(mcp.server.compositor());
     let start = cursor(&mut mcp, seat);
     // More than its socket takes, less than Yuna keeps.
-    let text = "a".repeat(yuna::MAX_TYPED);
+    let text = "a".repeat(yuna_core::MAX_TYPED);
     for _ in 0..2 {
         let typed = mcp.call(
             "keyboard",
@@ -2397,7 +2400,7 @@ fn a_client_that_quits_while_it_reads_nothing_is_told_closed() {
 /// 257 clients do (`client_bound.rs`).
 #[test]
 fn refused_connections_are_told_once_a_second_at_most() {
-    use yuna::MAX_CLIENTS_PER_SEAT;
+    use yuna_core::MAX_CLIENTS_PER_SEAT;
 
     if !crate::in_its_own_process(
         "mcp::refused_connections_are_told_once_a_second_at_most",
@@ -2506,7 +2509,7 @@ fn a_wait_whose_cursor_missed_events_is_answered_at_once() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
     let old = cursor(&mut mcp, seat);
-    for _ in 0..(yuna::mcp::MAX_EVENTS / 2 + 1) {
+    for _ in 0..(MAX_EVENTS / 2 + 1) {
         let created = mcp.call(
             "outputs",
             json!({"action": "create", "seat": seat, "width": 64, "height": 64, "rate": 60,
@@ -2681,7 +2684,7 @@ fn a_workspaces_name_past_its_bound_is_refused_wherever_it_is_named() {
 /// made by `seat create` or `outputs create` or given by `outputs configure`, is refused plainly
 /// before anything is made or changed. A side at the bound is taken, and an output configured is
 /// counted with its new mode alone. The pixels' bound itself is checked to the pixel by the
-/// dispatch's tests (`src/command.rs`), which allocate nothing: here, one output of
+/// dispatch's tests (`yuna-core/src/command.rs`), which allocate nothing: here, one output of
 /// 8,192 × 8,192 costs 256 MiB.
 #[test]
 fn an_output_past_its_side_or_the_pixels_of_16_4k_outputs_is_refused() {

@@ -22,8 +22,8 @@ use x11rb::protocol::xproto::{
     SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent, Timestamp, Window,
 };
 use x11rb::wrapper::ConnectionExt as _;
-use yuna::{Compositor, MAX_X11_TRANSFERS, X11_TRANSFER_TIMEOUT};
 use yuna_clock::ClockMode;
+use yuna_core::{Compositor, MAX_X11_TRANSFERS, X11_TRANSFER_TIMEOUT};
 use yuna_ipc::{Caller, Command};
 use yuna_types::{WindowId, WindowShell};
 

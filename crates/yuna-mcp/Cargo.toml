@@ -1,0 +1,38 @@
+[package]
+name = "yuna-mcp"
+description = "Yuna's MCP server: a seat, its programs and its tools, for agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+png.workspace = true
+# The programs' pipes and folders, the D-Bus socket (`net`), and the processes it watches and ends.
+rustix = { workspace = true, features = ["event", "fs", "mm", "net", "pipe", "process", "system", "time"] }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+# D-Bus's wire format, for the seats' accessibility and session buses (`dbus/`).
+zbus.workspace = true
+# The clock's mode, the colours, the workspaces and the refreshes that the core's descriptions name.
+yuna-clock = { path = "../yuna-clock" }
+yuna-colour = { path = "../yuna-colour" }
+yuna-core = { path = "../yuna-core" }
+yuna-ipc = { path = "../yuna-ipc" }
+yuna-layout = { path = "../yuna-layout" }
+# How its sources answer the core's event loop.
+yuna-loop = { path = "../yuna-loop" }
+yuna-output = { path = "../yuna-output" }
+# The programs it starts, contained and ended (ADR-0175).
+yuna-process = { path = "../yuna-process" }
+# The seat's socket for scripts, whose framing, shapes and log of events its tools share.
+yuna-socket = { path = "../yuna-socket" }
+yuna-types = { path = "../yuna-types" }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

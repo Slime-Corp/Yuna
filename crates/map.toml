@@ -15,7 +15,7 @@
 #   "…")]`, whose reason says why (clippy refuses an `expect` without one), and its entry under
 #   [unsafe-code] gives its file and its count of `unsafe` as rustc names them. A global is listed
 #   under [globals."<file>"] by name, with its kind and why.
-# - In `yuna`, the transitional crate, the modules with `unsafe` code, the globals and the files
+# - In `yuna-core`, the transitional crate, the modules with `unsafe` code, the globals and the files
 #   naming Smithay only shrink: an entry is added, or a count raised, only by a page of
 #   docs/rules/ that names it. The script keeps the lists exact, and asks for an entry to be lowered or removed in the
 #   change that removes its code; review, not the script, refuses an entry added without its page.
@@ -28,18 +28,19 @@
 # checked.
 outside = ["yuna-bench", "yuna-wayland-generator"]
 
-# What a crate of level 4 may depend on beside level 3: the types the core's interface names.
+# What every crate of level 4 may depend on beside level 3: the types the core's interface names. One
+# that needs more names it in its own `level-4-edges`.
 level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 57
+state-fields-from-before = 44
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
 # dependencies do not count. Level 0 → nothing of Yuna's; level 1 → level 0, and the level-1
 # crates its `level-1-edges` names; level 2 → levels 0 and 1; level 3 → levels 0 to 2; level 4 →
-# level 3 and the crates of `level-4-edges`. `unsafe-code = true`: its `src/` may hold `unsafe`
+# level 3, the crates of `level-4-edges`, and those its own `level-4-edges` names, each used. `unsafe-code = true`: its `src/` may hold `unsafe`
 # code, each module listed under [unsafe-code]. A pure crate, of level 0 or 1, holds
 # `#![forbid(unsafe_code)]` at its root.
 [crates]
@@ -68,12 +69,19 @@ yuna-input = { level = 2, unsafe-code = true }
 yuna-session = { level = 2, unsafe-code = true }
 yuna-xwm = { level = 2, unsafe-code = true }
 yuna-process = { level = 2, unsafe-code = true }
-yuna-core = { level = 3 }
-# Stage 1's crate, levels 2 to 4 at once until M2.19: its library is the core's interface until
-# yuna-core exists, so its edges and libraries are checked as level 3's. It owns the outside
-# libraries it uses today, and holds `unsafe` code, globals and files naming Smithay, each listed.
-yuna = { level = 4, transitional = { until = "M2.19", level = 3 }, unsafe-code = true }
-yuna-mcp = { level = 4 }
+# The compositor, whose interface level 4 calls. Transitional until M2.19: it still holds the code
+# that Smithay serves, so it owns the outside libraries that code uses, and holds `unsafe` code and
+# files naming Smithay, each listed.
+yuna-core = { level = 3, transitional = { until = "M2.19", level = 3 }, unsafe-code = true }
+# The socket of the scripts and of Hollow: commands, queries and events (docs/rules/core.md). It asks
+# yuna-process who is at the other end, and describes the layout's workspaces.
+yuna-socket = { level = 4, level-4-edges = ["yuna-layout", "yuna-loop", "yuna-process"] }
+# The MCP server, its seats' programs, and their D-Bus. The seat's socket hosts its tools for scripts
+# and shares its lines and its shapes; the rest is what the core's descriptions name.
+yuna-mcp = { level = 4, level-4-edges = ["yuna-clock", "yuna-colour", "yuna-layout", "yuna-loop", "yuna-output", "yuna-process", "yuna-socket"] }
+# The program: its command line, which reads the settings that the core takes in their own types, and
+# its fatal path, its one module of `unsafe` code.
+yuna = { level = 4, level-4-edges = ["yuna-clock", "yuna-colour", "yuna-input", "yuna-mcp", "yuna-motion", "yuna-process", "yuna-socket"], unsafe-code = true }
 # ADR-0151's rule: types and IPC only. Nothing checks it yet: it is checked when the crate is
 # made, when its entry gets a restriction of its own.
 yuna-keeper = { level = 4 }
@@ -86,7 +94,7 @@ yuna-fuzz = { level = 4 }
 
 # The outside libraries the map's crates depend on, by normal dependencies: either the one crate
 # that owns it, or the lowest level that may use it. A library not listed fails the check; a new
-# one goes to its level-2 crate, never into `yuna`. Development dependencies (the tests' clients,
+# one goes to its level-2 crate, never into `yuna-core`. Development dependencies (the tests' clients,
 # proptest) do not count.
 [libraries]
 # The system calls: no pure crate reads a clock or a descriptor.
@@ -99,30 +107,30 @@ png = { from-level = 0 }
 tracing = { from-level = 0 }
 # The pixel formats' four-character codes, plain data: level 0's dma-buf descriptors will name them.
 drm-fourcc = { from-level = 0 }
-# Each library that binds C, the kernel or a wire protocol has one owner: `yuna` today, its
-# level-2 crate later. While a level-2 crate replaces `yuna`'s use step by step, `transitional`
+# Each library that binds C, the kernel or a wire protocol has one owner: `yuna-core` for some today,
+# their level-2 crate later. While a level-2 crate replaces `yuna-core`'s use step by step, `transitional`
 # lets the transitional crate keep depending on the library until its remaining callers leave.
-smithay = { owner = "yuna" }
-wayland-server = { owner = "yuna-wayland", transitional = "yuna" }
-wayland-protocols = { owner = "yuna-wayland", transitional = "yuna" }
+smithay = { owner = "yuna-core" }
+wayland-server = { owner = "yuna-wayland", transitional = "yuna-core" }
+wayland-protocols = { owner = "yuna-wayland", transitional = "yuna-core" }
 wayland-protocols-misc = { owner = "yuna-wayland" }
-wayland-protocols-wlr = { owner = "yuna-wayland", transitional = "yuna" }
-x11rb = { owner = "yuna" }
-zbus = { owner = "yuna" }
+wayland-protocols-wlr = { owner = "yuna-wayland", transitional = "yuna-core" }
+x11rb = { owner = "yuna-core" }
+zbus = { owner = "yuna-mcp" }
 # Vulkan (ADR-0203): no type of its own crosses yuna-render's interface.
 ash = { owner = "yuna-render" }
-# The process's logger, which the program installs.
-tracing-subscriber = { owner = "yuna" }
+# The process's logger, which the core installs for whoever runs it (`start_logging`).
+tracing-subscriber = { owner = "yuna-core" }
 
 # Each module allowed `unsafe` code: its count of `unsafe` as rustc's lint `unsafe_code` names
 # them (blocks, `unsafe fn`, `unsafe extern` blocks, `unsafe impl`, unsafe attributes; one a macro
 # of the crate makes counts where the macro is called). Why is the reason of the module's `expect`.
 [unsafe-code]
-"crates/yuna/src/dmabuf.rs" = { count = 2 }
+"crates/yuna-core/src/dmabuf.rs" = { count = 2 }
 "crates/yuna/src/fatal.rs" = { count = 2 }
-"crates/yuna/src/fences.rs" = { count = 2 }
-"crates/yuna/src/scene/copies.rs" = { count = 1 }
-"crates/yuna/src/screencopy.rs" = { count = 1 }
+"crates/yuna-core/src/drawing/fences.rs" = { count = 2 }
+"crates/yuna-core/src/drawing/scene/copies.rs" = { count = 1 }
+"crates/yuna-core/src/screencopy.rs" = { count = 1 }
 "crates/yuna/tests/command_line.rs" = { count = 1 }
 "crates/yuna/tests/common/dies_with_test.rs" = { count = 1 }
 "crates/yuna-bench/src/sandbox.rs" = { count = 1 }
@@ -157,11 +165,11 @@ tracing-subscriber = { owner = "yuna" }
 [globals."crates/yuna/src/fatal.rs"]
 STATE_THREAD = { kind = "fatal-or-signal", reason = "the panic hook runs on any thread, given no state, and asks whether it runs on the state thread; the one `thread_local!` (clippy.toml)" }
 
-[globals."crates/yuna/src/mcp/programs/homes.rs"]
+[globals."crates/yuna-mcp/src/programs/homes.rs"]
 MADE_DEVICE = { kind = "fatal-or-signal", reason = "the device of the homes' folder this process made, for the fatal path, which has no `Homes` and must remove that folder alone" }
 MADE_INODE = { kind = "fatal-or-signal", reason = "the inode of the homes' folder this process made, for the fatal path, which has no `Homes` and must remove that folder alone" }
 
-[globals."crates/yuna/src/state.rs"]
+[globals."crates/yuna-core/src/state.rs"]
 NO_CLIENT_STATE = { kind = "library", until = "M2.19", reason = "Smithay's `client_compositor_state` returns a reference even for a client Yuna never inserted, which none is" }
 
 [globals."crates/yuna-process/src/process.rs"]
@@ -189,35 +197,35 @@ SETUP = { kind = "fatal-or-signal", reason = "the panic hook that aborts, and Yu
 # Smithay's types (ADR-0151).
 [smithay]
 files = [
-    "crates/yuna/src/activation.rs",
-    "crates/yuna/src/capture.rs",
-    "crates/yuna/src/colour/mod.rs",
-    "crates/yuna/src/colour/protocol.rs",
-    "crates/yuna/src/dialog.rs",
-    "crates/yuna/src/dmabuf.rs",
-    "crates/yuna/src/frames.rs",
-    "crates/yuna/src/input.rs",
-    "crates/yuna/src/output.rs",
-    "crates/yuna/src/popups.rs",
-    "crates/yuna/src/render.rs",
-    "crates/yuna/src/render/x11_surface.rs",
-    "crates/yuna/src/scale.rs",
-    "crates/yuna/src/scene/check/contents.rs",
-    "crates/yuna/src/scene/check/elements.rs",
-    "crates/yuna/src/scene/check/mod.rs",
-    "crates/yuna/src/scene/check/places.rs",
-    "crates/yuna/src/scene/copies.rs",
-    "crates/yuna/src/scene/read.rs",
-    "crates/yuna/src/screencopy.rs",
-    "crates/yuna/src/seat_events.rs",
-    "crates/yuna/src/shell.rs",
-    "crates/yuna/src/state.rs",
-    "crates/yuna/src/waits.rs",
-    "crates/yuna/src/wlr_screencopy.rs",
-    "crates/yuna/src/xwayland/drags.rs",
-    "crates/yuna/src/xwayland/menus.rs",
-    "crates/yuna/src/xwayland/shell.rs",
-    "crates/yuna/src/xwayland/windows.rs",
+    "crates/yuna-core/src/activation.rs",
+    "crates/yuna-core/src/drawing/capture.rs",
+    "crates/yuna-core/src/colour/mod.rs",
+    "crates/yuna-core/src/colour/protocol.rs",
+    "crates/yuna-core/src/dialog.rs",
+    "crates/yuna-core/src/dmabuf.rs",
+    "crates/yuna-core/src/drawing/frames.rs",
+    "crates/yuna-core/src/input.rs",
+    "crates/yuna-core/src/output.rs",
+    "crates/yuna-core/src/popups.rs",
+    "crates/yuna-core/src/drawing/render.rs",
+    "crates/yuna-core/src/drawing/render/x11_surface.rs",
+    "crates/yuna-core/src/scale.rs",
+    "crates/yuna-core/src/drawing/scene/check/contents.rs",
+    "crates/yuna-core/src/drawing/scene/check/elements.rs",
+    "crates/yuna-core/src/drawing/scene/check/mod.rs",
+    "crates/yuna-core/src/drawing/scene/check/places.rs",
+    "crates/yuna-core/src/drawing/scene/copies.rs",
+    "crates/yuna-core/src/drawing/scene/read.rs",
+    "crates/yuna-core/src/screencopy.rs",
+    "crates/yuna-core/src/seat_events.rs",
+    "crates/yuna-core/src/shell.rs",
+    "crates/yuna-core/src/state.rs",
+    "crates/yuna-core/src/waits.rs",
+    "crates/yuna-core/src/wlr_screencopy.rs",
+    "crates/yuna-core/src/xwayland/drags.rs",
+    "crates/yuna-core/src/xwayland/menus.rs",
+    "crates/yuna-core/src/xwayland/shell.rs",
+    "crates/yuna-core/src/xwayland/windows.rs",
 ]
 
 # Every file in the `src/` of a crate of the map outside `yuna-wayland` that names a wayland-rs
@@ -226,65 +234,64 @@ files = [
 # protocol modules move to `yuna-wayland`'s types (M2.21, docs/rules/protocol-modules.md).
 [wayland-rs]
 files = [
-    "crates/yuna/src/activation.rs",
-    "crates/yuna/src/capture.rs",
-    "crates/yuna/src/capture_task.rs",
-    "crates/yuna/src/captures_out.rs",
-    "crates/yuna/src/colour/mod.rs",
-    "crates/yuna/src/colour/protocol.rs",
-    "crates/yuna/src/compositor.rs",
-    "crates/yuna/src/dialog.rs",
-    "crates/yuna/src/dmabuf.rs",
-    "crates/yuna/src/frames.rs",
-    "crates/yuna/src/input.rs",
-    "crates/yuna/src/output.rs",
-    "crates/yuna/src/popups.rs",
-    "crates/yuna/src/render/x11_surface.rs",
-    "crates/yuna/src/scale.rs",
-    "crates/yuna/src/scene/check/contents.rs",
-    "crates/yuna/src/scene/check/elements.rs",
-    "crates/yuna/src/scene/check/mod.rs",
-    "crates/yuna/src/scene/check/places.rs",
-    "crates/yuna/src/scene/copies.rs",
-    "crates/yuna/src/scene/mod.rs",
-    "crates/yuna/src/scene/read.rs",
-    "crates/yuna/src/screencopy.rs",
-    "crates/yuna/src/seat_events.rs",
-    "crates/yuna/src/seats.rs",
-    "crates/yuna/src/security_context.rs",
-    "crates/yuna/src/selection/drag.rs",
-    "crates/yuna/src/selection/mod.rs",
-    "crates/yuna/src/selection/protocol.rs",
-    "crates/yuna/src/shell.rs",
-    "crates/yuna/src/state.rs",
-    "crates/yuna/src/text_input.rs",
-    "crates/yuna/src/waits.rs",
-    "crates/yuna/src/wlr_screencopy.rs",
-    "crates/yuna/src/xwayland/drags.rs",
-    "crates/yuna/src/xwayland/menus.rs",
-    "crates/yuna/src/xwayland/shell.rs",
-    "crates/yuna/src/xwayland/windows.rs",
+    "crates/yuna-core/src/activation.rs",
+    "crates/yuna-core/src/drawing/capture.rs",
+    "crates/yuna-core/src/drawing/capture_task.rs",
+    "crates/yuna-core/src/drawing/captures_out.rs",
+    "crates/yuna-core/src/colour/mod.rs",
+    "crates/yuna-core/src/colour/protocol.rs",
+    "crates/yuna-core/src/compositor.rs",
+    "crates/yuna-core/src/dialog.rs",
+    "crates/yuna-core/src/dmabuf.rs",
+    "crates/yuna-core/src/drawing/frames.rs",
+    "crates/yuna-core/src/input.rs",
+    "crates/yuna-core/src/output.rs",
+    "crates/yuna-core/src/popups.rs",
+    "crates/yuna-core/src/drawing/render/x11_surface.rs",
+    "crates/yuna-core/src/scale.rs",
+    "crates/yuna-core/src/drawing/scene/check/contents.rs",
+    "crates/yuna-core/src/drawing/scene/check/elements.rs",
+    "crates/yuna-core/src/drawing/scene/check/mod.rs",
+    "crates/yuna-core/src/drawing/scene/check/places.rs",
+    "crates/yuna-core/src/drawing/scene/copies.rs",
+    "crates/yuna-core/src/drawing/scene/mod.rs",
+    "crates/yuna-core/src/drawing/scene/read.rs",
+    "crates/yuna-core/src/screencopy.rs",
+    "crates/yuna-core/src/seat_events.rs",
+    "crates/yuna-core/src/seats.rs",
+    "crates/yuna-core/src/security_context.rs",
+    "crates/yuna-core/src/selection/drag.rs",
+    "crates/yuna-core/src/selection/mod.rs",
+    "crates/yuna-core/src/selection/protocol.rs",
+    "crates/yuna-core/src/shell.rs",
+    "crates/yuna-core/src/state.rs",
+    "crates/yuna-core/src/text_input.rs",
+    "crates/yuna-core/src/waits.rs",
+    "crates/yuna-core/src/wlr_screencopy.rs",
+    "crates/yuna-core/src/xwayland/drags.rs",
+    "crates/yuna-core/src/xwayland/menus.rs",
+    "crates/yuna-core/src/xwayland/shell.rs",
+    "crates/yuna-core/src/xwayland/windows.rs",
 ]
 
 # The protocol modules in the shape of docs/rules/protocol-modules.md, a file or a folder each: none
 # may name `State`, Smithay or wayland-rs, whatever the lists above say.
 [protocol-modules]
 paths = [
-    "crates/yuna/src/layer_shell",
-    "crates/yuna/src/seat_protocol.rs",
-    "crates/yuna/src/seat_protocol",
-    "crates/yuna/src/virtual_input/protocol.rs",
+    "crates/yuna-core/src/layer_shell",
+    "crates/yuna-core/src/seat_protocol.rs",
+    "crates/yuna-core/src/seat_protocol",
+    "crates/yuna-core/src/virtual_input/protocol.rs",
 ]
 
-# Every field of `struct State` in `crates/yuna/src/state.rs`: the crate it moves to and the
+# Every field of `struct State` in `crates/yuna-core/src/state.rs`: the crate it moves to and the
 # milestone that takes it out of `State` (M2.21, docs/rules/protocol-modules.md). CI refuses an
 # unlisted field or a stale entry; any newly added entry must state its `reason`.
 [state-fields]
 display_handle = { crate = "yuna-wayland", until = "M2.25" }
-clock = { crate = "yuna-core", until = "M2.23" }
-layout = { crate = "yuna-core", until = "M2.23" }
-renderer = { crate = "yuna-core", until = "M2.23" }
-outputs = { crate = "yuna-core", until = "M2.23" }
+clock = { crate = "yuna-core", until = "M2.19" }
+layout = { crate = "yuna-core", until = "M2.19" }
+outputs = { crate = "yuna-core", until = "M2.19" }
 retired_globals = { crate = "yuna-wayland", until = "M2.25" }
 toplevels = { crate = "yuna-core", until = "M2.13" }
 windows = { crate = "yuna-core", until = "M2.13" }
@@ -292,14 +299,13 @@ window_ids = { crate = "yuna-core", until = "M2.13" }
 hidden_frames = { crate = "yuna-core", until = "M2.13" }
 window_counts = { crate = "yuna-core", until = "M2.13" }
 next_window_id = { crate = "yuna-core", until = "M2.13" }
-layout_dirty = { crate = "yuna-core", until = "M2.23" }
-events = { crate = "yuna-core", until = "M2.23" }
-layout_change = { crate = "yuna-core", until = "M2.23" }
-motion = { crate = "yuna-core", until = "M2.23" }
-buffers_changed = { crate = "yuna-core", until = "M2.23" }
-counters = { crate = "yuna-core", until = "M2.23" }
-draw_hook = { crate = "yuna-core", until = "M2.23" }
-dmabuf_import_hook = { crate = "yuna-core", until = "M2.23" }
+drawing = { crate = "yuna-core", until = "M2.19", reason = "the renderer, what it is fed and the frames it draws, a part of the core apart, in the place of eight fields" }
+captures = { crate = "yuna-core", until = "M2.19", reason = "the captures asked, copied and done, a part of the core apart, in the place of five fields" }
+layout_dirty = { crate = "yuna-core", until = "M2.19" }
+events = { crate = "yuna-core", until = "M2.19" }
+layout_change = { crate = "yuna-core", until = "M2.19" }
+motion = { crate = "yuna-core", until = "M2.19" }
+counters = { crate = "yuna-core", until = "M2.19" }
 sandboxes = { crate = "yuna-wayland", until = "M2.15" }
 departed_clients = { crate = "yuna-wayland", until = "M2.25" }
 client_arrivals = { crate = "yuna-wayland", until = "M2.25" }
@@ -308,7 +314,7 @@ compositor_state = { crate = "yuna-wayland", until = "M2.16" }
 xdg_shell_state = { crate = "yuna-core", until = "M2.13" }
 _xdg_decoration_state = { crate = "yuna-core", until = "M2.13" }
 shm_state = { crate = "yuna-wayland", until = "M2.16" }
-serving = { crate = "yuna-core", until = "M2.23", reason = "the seat with all that follows it, in the place of seven fields, which the core takes whole" }
+serving = { crate = "yuna-core", until = "M2.19", reason = "the seat with all that follows it, in the place of seven fields, which the core holds whole" }
 _output_manager_state = { crate = "yuna-core", until = "M2.15" }
 _presentation_state = { crate = "yuna-core", until = "M2.15" }
 dmabuf_state = { crate = "yuna-wayland", until = "M2.15" }
@@ -319,24 +325,15 @@ popups = { crate = "yuna-core", until = "M2.13" }
 xdg_activation_state = { crate = "yuna-core", until = "M2.15" }
 _xdg_dialog_state = { crate = "yuna-core", until = "M2.13" }
 screencopy = { crate = "yuna-output", until = "M2.15" }
-pending_captures = { crate = "yuna-core", until = "M2.23" }
-captures_out = { crate = "yuna-core", until = "M2.23" }
 wlr_copies = { crate = "yuna-output", until = "M2.15" }
-captured = { crate = "yuna-core", until = "M2.23" }
-watches = { crate = "yuna-core", until = "M2.23" }
-next_capture_ticket = { crate = "yuna-core", until = "M2.23" }
 applied = { crate = "yuna-core", until = "M2.16" }
 applied_in_tree = { crate = "yuna-core", until = "M2.16" }
 applied_unread = { crate = "yuna-core", until = "M2.16" }
 committed_content = { crate = "yuna-core", until = "M2.16" }
 committing_client = { crate = "yuna-core", until = "M2.16" }
-rest = { crate = "yuna-core", until = "M2.23", reason = "it counts commits and frames inside the handlers of `State`, which the core takes whole" }
+rest = { crate = "yuna-core", until = "M2.19", reason = "it counts commits and frames inside the handlers of `State`, which the core holds whole" }
 colour = { crate = "yuna-output", until = "M2.15" }
 xwayland_notes = { crate = "yuna-xwm", until = "M2.17" }
 x11 = { crate = "yuna-xwm", until = "M2.17" }
-scene_feed = { crate = "yuna-core", until = "M2.23" }
-frame_lists = { crate = "yuna-core", until = "M2.23" }
-frames_out = { crate = "yuna-core", until = "M2.23" }
-recovery = { crate = "yuna-core", until = "M2.23" }
 waits = { crate = "yuna-core", until = "M2.16" }
-layer_shell = { crate = "yuna-core", until = "M2.23", reason = "first protocol module in the new shape (M2.21); moves into yuna-core when State is replaced" }
+layer_shell = { crate = "yuna-core", until = "M2.19", reason = "first protocol module in the new shape (M2.21); it leaves with State" }

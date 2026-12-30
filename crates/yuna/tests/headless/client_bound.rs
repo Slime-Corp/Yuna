@@ -17,8 +17,8 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use yuna::{AGENT_SEAT, Compositor, Config, Error, MAX_CLIENTS_PER_SEAT};
 use yuna_clock::ClockMode;
+use yuna_core::{AGENT_SEAT, Compositor, Config, Error, MAX_CLIENTS_PER_SEAT};
 use yuna_ipc::Event;
 use yuna_types::SeatId;
 

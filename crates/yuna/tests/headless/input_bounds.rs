@@ -11,7 +11,7 @@
 //! at scale 1.
 
 use xkbcommon::xkb;
-use yuna::{BUTTON_LEFT, Compositor, MAX_HELD_BUTTONS, MAX_HELD_KEYS};
+use yuna_core::{BUTTON_LEFT, Compositor, MAX_HELD_BUTTONS, MAX_HELD_KEYS};
 use yuna_ipc::Event;
 use yuna_types::SeatId;
 

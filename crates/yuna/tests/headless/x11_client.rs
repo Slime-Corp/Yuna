@@ -24,7 +24,7 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::{DefaultStream, RustConnection};
 use x11rb::wrapper::ConnectionExt as _;
-use yuna::{Compositor, X11Display};
+use yuna_core::{Compositor, X11Display};
 
 /// The cookie of a display's Xauthority file, which `xwayland.rs` reads too.
 #[path = "../common/xauthority.rs"]

@@ -10,7 +10,7 @@ use std::path::Path;
 use wayland_client::protocol::{wl_output, wl_registry};
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
-use yuna::Compositor;
+use yuna_core::Compositor;
 
 use crate::client::Client;
 

@@ -8,8 +8,9 @@ It fails, each problem naming the crate, the file or the entry and what to do, w
 - a crate of the workspace is neither in the map nor outside it;
 - an edge between the workspace's crates breaks the map, by a normal or a build dependency:
   level 0 depends on no crate of Yuna's; level 1 on level 0 and the level-1 crates its
-  `level-1-edges` names; level 2 on levels 0 and 1; level 3 on levels 0 to 2; level 4 on level 3
-  and the crates of `level-4-edges`. A transitional crate is checked at its transitional level.
+  `level-1-edges` names; level 2 on levels 0 and 1; level 3 on levels 0 to 2; level 4 on level 3,
+  the crates of `level-4-edges`, and those its own `level-4-edges` names, each one that it depends
+  on. A transitional crate is checked at its transitional level.
   Development dependencies do not count, but a crate outside the map depends on no crate of
   Yuna's by any kind, and a crate of the map depends on a crate outside the map only as a
   development dependency;
@@ -126,7 +127,7 @@ SMITHAY = re.compile(r"\bsmithay\b")
 # Every crate of wayland-rs, and what `yuna-wayland`'s macros expand to, which names them again.
 WAYLAND_RS = re.compile(r"\b(?:wayland_(?:server|client|backend|protocols\w*)|__wayland_rs)\b")
 WAYLAND_CRATE = "yuna-wayland"
-STATE_FILE = "crates/yuna/src/state.rs"
+STATE_FILE = "crates/yuna-core/src/state.rs"
 STATE_STRUCT = re.compile(r"\bstruct\s+State\s*\{")
 STATE = re.compile(r"\bState\b")
 FIELD_NAME = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?((?:r#)?\w+)\s*:")
@@ -438,6 +439,8 @@ class Crate:
     level: int
     # The level-1 crates a level-1 crate may depend on.
     level_1_edges: tuple
+    # What a level-4 crate may depend on beside level 3 and what every level-4 crate may.
+    level_4_edges: tuple
     # Whether its `src/` may hold `unsafe` code.
     unsafe_code: bool
     # The level its edges and libraries are checked at while it is transitional, else none.
@@ -545,11 +548,14 @@ def read_map(text):
 
 def read_crate(name, value):
     where = f"[crates] {name}"
-    table_at(value, where, required=("level",), optional=("level-1-edges", "unsafe-code", "transitional"))
+    table_at(value, where, required=("level",), optional=("level-1-edges", "level-4-edges", "unsafe-code", "transitional"))
     level = level_at(value["level"], f"{where}: `level`")
-    edges = tuple(texts_at(value.get("level-1-edges", []), f"{where}: `level-1-edges`"))
-    if edges and level != 1:
-        raise Malformed(f"{where}: `level-1-edges` belong to a crate of level 1")
+    edges = {}
+    for of_level in (1, 4):
+        key = f"level-{of_level}-edges"
+        edges[of_level] = tuple(texts_at(value.get(key, []), f"{where}: `{key}`"))
+        if edges[of_level] and level != of_level:
+            raise Malformed(f"{where}: `{key}` belong to a crate of level {of_level}")
     unsafe_code = value.get("unsafe-code", False)
     if not isinstance(unsafe_code, bool):
         raise Malformed(f"{where}: `unsafe-code` is true or false")
@@ -560,7 +566,7 @@ def read_crate(name, value):
         transitional = table_at(value["transitional"], f"{where}: `transitional`", required=("until", "level"))
         text_at(transitional["until"], f"{where}: `transitional.until`")
         transitional_level = level_at(transitional["level"], f"{where}: `transitional.level`")
-    return Crate(name, level, edges, unsafe_code, transitional_level)
+    return Crate(name, level, edges[1], edges[4], unsafe_code, transitional_level)
 
 
 def read_library(name, value):
@@ -620,6 +626,9 @@ def check_references(crate_map):
         for other in crate.level_1_edges:
             if crate_map.crates.get(other) is None or crate_map.crates[other].level != 1 or other == crate.name:
                 raise Malformed(f"[crates] {crate.name}: `level-1-edges` names {other}, which is no other level-1 crate")
+        for other in crate.level_4_edges:
+            if other not in crate_map.crates or other == crate.name:
+                raise Malformed(f"[crates] {crate.name}: `level-4-edges` names {other}, which is no other crate under [crates]")
     for name in crate_map.outside & set(crate_map.crates):
         raise Malformed(f"{name} is both under [crates] and `outside`")
     for name in crate_map.level_4_edges - set(crate_map.crates):
@@ -740,6 +749,7 @@ def check(map_text, metadata, sources, clippy_lines):
     problems = (
         unmapped_crate_problems(crate_map, crates)
         + edge_problems(crate_map, crates)
+        + unused_edge_problems(crate_map, crates)
         + library_problems(crate_map, crates)
         + unsafe_attribute_problems(crate_map, crates, codes)
         + global_problems(crate_map, crates, codes)
@@ -772,6 +782,18 @@ def edge_problems(crate_map, crates):
                 if problem:
                     problems.append(problem)
     return problems
+
+
+def unused_edge_problems(crate_map, crates):
+    """The entries of a level-4 crate's own `level-4-edges` that it does not depend on: the list
+    stays exact, so that it shrinks with the crate's dependencies."""
+    return [
+        f"[crates] {crate.name}: `level-4-edges` names {edge}, which it does not depend on: remove it"
+        for crate in crate_map.crates.values()
+        if crate.name in crates
+        for edge in crate.level_4_edges
+        if not any(name == edge and kind != "dev" for name, kind in crates[crate.name].dependencies)
+    ]
 
 
 def edge_problem(crate_map, name, dependency, kind):
@@ -809,7 +831,7 @@ def allowed_edge(crate_map, crate, other):
     if level == 1:
         return other_level == 0 or (other_level == 1 and other.name in crate.level_1_edges)
     if level == 4:
-        return other_level == 3 or other.name in crate_map.level_4_edges
+        return other_level == 3 or other.name in crate_map.level_4_edges or other.name in crate.level_4_edges
     return other_level < level
 
 
@@ -819,7 +841,8 @@ def edge_rule(crate_map, level):
         "level 1 depends on level 0, and on a level-1 crate only along an edge its `level-1-edges` names",
         "level 2 depends on levels 0 and 1",
         "level 3 depends on levels 0 to 2",
-        f"level 4 depends on level 3 and on {', '.join(sorted(crate_map.level_4_edges)) or 'nothing else'}",
+        f"level 4 depends on level 3 and on {', '.join(sorted(crate_map.level_4_edges)) or 'nothing else'}, "
+        "and on what its own `level-4-edges` names",
     ][level]
 
 
@@ -1045,7 +1068,7 @@ def protocol_module_problems(crate_map, codes):
 
 
 def state_field_problems(crate_map, codes):
-    """Every field of `struct State` in `crates/yuna/src/state.rs` against `[state-fields]`."""
+    """Every field of `struct State` in `crates/yuna-core/src/state.rs` against `[state-fields]`."""
     code = codes.get(STATE_FILE)
     if code is None:
         if crate_map.state_fields:

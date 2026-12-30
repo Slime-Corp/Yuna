@@ -29,11 +29,11 @@ use x11rb::protocol::xproto::{
     UNMAP_NOTIFY_EVENT, UnmapNotifyEvent, Window,
 };
 use x11rb::wrapper::ConnectionExt as _;
-use yuna::{
+use yuna_clock::ClockMode;
+use yuna_core::{
     AGENT_SEAT, Compositor, Config, Counters, MAX_MENUS_PER_CLIENT, MAX_WINDOWS_PER_CLIENT,
     OutputMode, X11Display, XwaylandConfig,
 };
-use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command, MAX_EVENT_TEXT};
 use yuna_types::{OutputId, Rect, SeatId, WindowId};
 
@@ -303,7 +303,7 @@ fn a_title_of_16_mib_is_read_to_its_bound() {
             .find(|window| window.app_id.as_deref() == Some("X11Test") && window.rect.is_some())
     });
     // Read to 64 KiB, the bound of a read; kept to 4 KiB, the bound of a title kept, which
-    // `properties.rs`' tests check; described to 512 bytes, as its events give it (ADR-0182).
+    // `yuna-core/src/xwayland/properties.rs`' tests check; described to 512 bytes, as its events give it (ADR-0182).
     let title = described.title.expect("a title");
     assert_eq!(title.len(), MAX_EVENT_TEXT, "the title is cut at its bound");
     assert!(title.bytes().all(|byte| byte == b'a'));
@@ -970,7 +970,7 @@ fn five_thousand_windows_and_menus_hold_the_caps_and_stall_no_frame() {
     // past 100 on 16 threads (2026-11-19; what such a round handled beside the managers' events
     // was not traced). With the slice ignored a round took 111 ms alone, and the whole flood
     // handled in one round 930 ms under load: no bound tells them apart. The unit tests of
-    // `xwayland/mod.rs` check the slice itself.
+    // `yuna-core/src/xwayland/mod.rs` check the slice itself.
     let frames = hostile.sentinel.window(w).frames[first..].to_vec();
     let longest = frames
         .windows(2)

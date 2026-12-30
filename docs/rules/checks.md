@@ -6,7 +6,7 @@ Concerns: `scripts/check.sh`, `scripts/test-check.sh`, `.github/workflows`, `scr
 `flake.nix`, `crates/yuna-wlcs`, `crates/yuna-bench/parity-baseline.toml`, `crates/yuna-bench/parity-thresholds.toml`,
 `crates/yuna/tests/applications.rs`, `crates/yuna/tests/opium.rs`
 
-`(owner)`: the owner decided it, and alone changes it. What each step does, and every command, is in
+`(owner)`: the owner decided it, and alone changes it. Each step and every command is in
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md#commands). How CI runs them: [its own page](ci.md).
 
 ## One script
@@ -33,10 +33,10 @@ Concerns: `scripts/check.sh`, `scripts/test-check.sh`, `.github/workflows`, `scr
 ## The crate map
 
 - **`crates/map.toml` says which crate may depend on which, and which one owns each outside library (owner).** A crate
-  depends on lower levels only, plus named edges. A new library belongs to its level-2 crate, never `yuna`; while `yuna`
-  migrates off one, `transitional = "yuna"` shares it ([protocol modules](protocol-modules.md)). Unmade crates stay
+  depends on lower levels only, plus named edges, each used. A new library belongs to its level-2 crate, never `yuna-core`; while `yuna-core`
+  migrates off one, `transitional = "yuna-core"` shares it ([protocol modules](protocol-modules.md)). Unmade crates are
   listed.
-- **The lists of `yuna`'s `unsafe` code, globals, Smithay files, non-`yuna-wayland` wayland-rs files, and `State` fields
+- **The lists of `yuna-core`'s `unsafe` code, globals, Smithay files, non-`yuna-wayland` wayland-rs files, and `State` fields
   only shrink (owner)** until Smithay and `State` leave. Adding an entry needs a reason and a rule page; a new field of
   `State` gives its reason in the map ([protocol modules](protocol-modules.md#the-guards-on-state-and-wayland-rs)).
 - **rustc finds the `unsafe` code, never a search of the text (owner)**: each module that holds some says

@@ -5,7 +5,7 @@
 //! tall, at (16, 16); a second at (168, 16). Each of these rectangles lies on whole pixels at the
 //! three scales. Yuna draws no borders: what lies between windows is the gap, the background. The
 //! background is (20, 20, 26) in 8 bits, whole levels that every driver stores alike
-//! (`render.rs`). Each scene checks where its windows are drawn, and its regions
+//! (`yuna-core/src/drawing/render.rs`). Each scene checks where its windows are drawn, and its regions
 //! ([`Scene::regions`], [`Captured::regions`]) give the classes of its pixels (`compare.rs`).
 //!
 //! The pixels are patterns made here: ramps, and checkers with sharp edges.
@@ -28,7 +28,7 @@
 //!   `_GTK_FRAME_EXTENTS`, on an agent's seat with outputs at 1.5 and 1.25. XWayland's scale is
 //!   the larger, 1.5: on the output at 1.5 the window is copied texel for texel; on the one at
 //!   1.25 it is drawn through the area filter (ADR-0068), its offset rounded up and its far edges
-//!   rounded once (`render/x11_surface.rs`). Xwayland, a process of its own, runs on the real
+//!   rounded once (`yuna-core/src/drawing/render/x11_surface.rs`). Xwayland, a process of its own, runs on the real
 //!   clock: the scene captures its output as an agent does, once the window shows what its
 //!   client drew, and checks the window's pixels against the drawing and the background around
 //!   it before the image is compared.
@@ -38,8 +38,8 @@
 //! filter; X11 menus.
 
 use x11rb::protocol::xproto::Window;
-use yuna::{CaptureSize, CaptureTarget, CapturedFrame, Compositor, Config, OutputMode};
 use yuna_clock::ClockMode;
+use yuna_core::{CaptureSize, CaptureTarget, CapturedFrame, Compositor, Config, OutputMode};
 use yuna_types::Rect;
 
 use super::compare::{Class, Image, LogicalRect, Region, whole_pixels};
@@ -391,7 +391,7 @@ const SHADOW: (i32, i32, i32, i32) = (13, 7, 11, 9);
 /// [`MARGIN`], on every buffer pixel not wholly inside the geometry, the pattern on the others.
 ///
 /// The surface is at the column's corner less the geometry's offset rounded
-/// up, then cuts it to the column (`scene/picture.rs`). At 1.25 the offset is 16.25 by
+/// up, then cuts it to the column (`yuna-core/src/drawing/scene/picture.rs`). At 1.25 the offset is 16.25 by
 /// 8.75 pixels, rounded up to 17 by 9, and the surface's corner is at (3, 11): the column starts
 /// at the buffer's first column and row wholly inside the geometry, and shows no margin on its
 /// left and top edges; it ends at the buffer's column 187 and row 194, and shows on its right
@@ -457,7 +457,7 @@ const X11_SCALE: f64 = 1.5;
 /// left, right, top and bottom.
 const FRAME_EXTENTS: [u32; 4] = [13, 11, 7, 9];
 
-/// The background, R, G, B (`render.rs`).
+/// The background, R, G, B (`yuna-core/src/drawing/render.rs`).
 const BACKGROUND: [u8; 3] = [20, 20, 26];
 
 /// An X11 window in the first column of the output at `scale`, 1.5 or 1.25, on a seat whose
@@ -557,7 +557,7 @@ pub fn an_x11_window_with_a_geometry_offset(scale: f64) -> Captured {
 
 /// The X11 rectangle Yuna gives the window in the first column of an output whose logical
 /// rectangle is `output`: the column's corner × [`X11_SCALE`], less the extents' left and top,
-/// and its size × [`X11_SCALE`], plus the extents (`xwayland/windows.rs`).
+/// and its size × [`X11_SCALE`], plus the extents (`yuna-core/src/xwayland/windows.rs`).
 fn x11_rect(output: Rect) -> Geometry {
     let [left, right, top, bottom] = FRAME_EXTENTS;
     let x11 = |logical: f64| (logical * X11_SCALE).round();
@@ -605,7 +605,7 @@ fn framed(width: u32, height: u32) -> X11Image {
 }
 
 /// What the output at `scale` must show of [`an_x11_window_with_a_geometry_offset`]'s window,
-/// worked out from today's rule (`render/x11_surface.rs`).
+/// worked out from today's rule (`yuna-core/src/drawing/render/x11_surface.rs`).
 struct WindowReference {
     /// The column, in the output's pixels: x, y, width, height.
     column: (u32, u32, u32, u32),

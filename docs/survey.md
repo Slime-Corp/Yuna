@@ -718,7 +718,7 @@ in accesskit_unix 0.24.1 and accesskit_atspi_common 0.21.1 (egui 0.37.0's), egui
 
 Run again on 2026-12-14 for M2.18d, the raw extents each toolkit gave (`GetExtents` in window
 coordinates) beside what Yuna knew of each window, at scales 1 and 1.5; they are
-`placement/tests.rs`'s figures (`crates/yuna/src/mcp/accessibility/`). Two readings above were
+`placement/tests.rs`'s figures (`crates/yuna-mcp/src/accessibility/`). Two readings above were
 wrong:
 
 - **Chromium on X11** does not scale itself at XWayland's scale 1.5 (its device scale factor
@@ -1235,7 +1235,7 @@ above where they differ.
 
 - TradingView's desktop program, Java programs (TWS, thinkorswim) and Wine's are X11: they place
   their windows and keep them on top themselves, which Yuna ignores
-  (`crates/yuna/src/xwayland/windows.rs`).
+  (`crates/yuna-core/src/xwayland/windows.rs`).
 - GTK 4.20 and later leaves dead keys and Compose to the compositor's input method when
   `text-input-v3` is offered ([niri's notes](https://github.com/niri-wm/niri/blob/main/docs/wiki/Application-Issues.md),
   [issue #28](https://github.com/HoneySlatt/Yuna/issues/28)).

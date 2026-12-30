@@ -1,6 +1,6 @@
 # Protocol modules and `yuna-wayland`
 
-Concerns: `crates/yuna-wayland`, `crates/yuna/src/layer_shell`, `crates/yuna/src/state.rs`,
+Concerns: `crates/yuna-wayland`, `crates/yuna-core/src/layer_shell`, `crates/yuna-core/src/state.rs`,
 `crates/map.toml`, `scripts/crate-map.py`
 
 `(owner)`: the owner decided it, and alone changes it. This page replaces item 2 of
@@ -9,7 +9,7 @@ the deferred-apply rule of
 [ADR-0159](../adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md),
 and the single-owner library rule of
 [ADR-0151](../adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md) where
-`yuna` migrates off a library step by step.
+`yuna-core` migrates off a library step by step.
 
 ## The shape of a protocol module
 
@@ -49,14 +49,15 @@ and the single-owner library rule of
 - **Every file in the `src/` of the map's other crates that names wayland-rs is listed under
   `[wayland-rs]` in `crates/map.toml` (owner).** The list only shrinks as modules move onto
   `yuna-wayland`. Tests, which are clients too, are not listed.
-- **A library moving into its level-2 crate may name `transitional = "yuna"` under `[libraries]`**
-  until `yuna`'s remaining callers leave. No third crate may depend on it.
+- **A library moving into its level-2 crate may name `transitional = "yuna-core"` under `[libraries]`**
+  until `yuna-core`'s remaining callers leave. No third crate may depend on it.
 
 ## Not built yet
 
 - **Yuna's own Wayland wire**, replacing wayland-rs under `yuna-wayland`: M2.25
   ([plan](../plan/m2.25-waylands-wire.md)).
 - **Moving the remaining protocol modules off Smithay and `State`**: M2.13
-  (xdg-shell and popups), M2.15 (the other protocols), M2.16 (the store), and M2.23 (the core).
+  (xdg-shell and popups), M2.15 (the other protocols), M2.16 (the store), M2.17 (X11), and M2.19, which takes what
+  the core still keeps in `State`.
 
 This page was written with M2.21.

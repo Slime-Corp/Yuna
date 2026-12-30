@@ -8,6 +8,17 @@ use yuna_types::{OutputId, Rect, SeatId, WindowId, WindowShell, WorkspaceId};
 /// past the cut is not told.
 pub const MAX_EVENT_TEXT: usize = 512;
 
+/// `text`'s first [`MAX_EVENT_TEXT`] bytes at most, cut at a character's boundary: a text as an
+/// event and a description give it, and what a text read elsewhere is cut to before it is
+/// compared with one of theirs.
+pub fn cut_text(text: &str) -> &str {
+    let mut end = text.len().min(MAX_EVENT_TEXT);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 /// Something that happened on a seat, as the compositor tells it. Each event names its seat
 /// ([`Event::seat`]): a reader that serves one seat keeps that seat's alone.
 ///
@@ -322,6 +333,24 @@ impl ProtocolError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_text_is_cut_at_a_characters_boundary() {
+        // 900 bytes of a character of 3: 512 falls inside the 171st.
+        let long = "€".repeat(300);
+        assert_eq!(cut_text(&long).len(), 510);
+        assert!(long.starts_with(cut_text(&long)));
+        assert_eq!(cut_text("short"), "short");
+        assert_eq!(cut_text(""), "");
+        let exact = "a".repeat(MAX_EVENT_TEXT + 1);
+        assert_eq!(cut_text(&exact).len(), MAX_EVENT_TEXT);
+        // Characters of 4 bytes: 512 falls on a boundary, or 3 bytes into one.
+        let wide = "\u{1F600}".repeat(200);
+        assert_eq!(cut_text(&wide).len(), 512);
+        let shifted = format!("a{wide}");
+        assert_eq!(cut_text(&shifted).len(), 509);
+        assert!(shifted.starts_with(cut_text(&shifted)));
+    }
 
     /// Every kind names its seat.
     #[test]

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use wayland_client::protocol::{wl_shm, wl_subsurface, wl_surface};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
-use yuna::{Compositor, OWNER_SEAT};
+use yuna_core::{Compositor, OWNER_SEAT};
 use yuna_ipc::Command;
 use yuna_types::WindowId;
 
@@ -772,7 +772,7 @@ fn a_client_that_never_reads_is_dropped() {
     }
     println!("dropped after {syncs} syncs, {} events", 2 * syncs);
     assert!(
-        syncs > yuna::CLIENT_BUFFER_BYTES as u64 / 24 && syncs < 1_000_000,
+        syncs > yuna_core::CLIENT_BUFFER_BYTES as u64 / 24 && syncs < 1_000_000,
         "{syncs} syncs"
     );
     the_others_go_on(&mut compositor, start, &mut sentinel);

@@ -1,4 +1,4 @@
-//! What happens while a capture is copied, off the loop (`src/captures_out.rs`): the output is drawn
+//! What happens while a capture is copied, off the loop (`yuna-core/src/drawing/captures_out.rs`): the output is drawn
 //! again, its size changes, it goes, or whoever asked stops waiting. The copies are held where the
 //! moment matters ([`Compositor::hold_captures`]).
 //!
@@ -13,11 +13,11 @@ use rustix::event::{EventfdFlags, eventfd};
 use rustix::fs::{SealFlags, fcntl_add_seals};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 
-use yuna::{
+use yuna_clock::ClockMode;
+use yuna_core::{
     CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, Compositor, Config,
     MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode,
 };
-use yuna_clock::ClockMode;
 use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::capture_client::{CaptureClient, FailureReason, Format};
@@ -93,7 +93,7 @@ impl Story {
     }
 
     /// Asks an agent's capture of the whole output.
-    pub(crate) fn capture(&mut self) -> Result<CaptureTicket, yuna::Error> {
+    pub(crate) fn capture(&mut self) -> Result<CaptureTicket, yuna_core::Error> {
         let target = CaptureTarget::Output {
             output: Some(self.output),
             region: None,
@@ -456,7 +456,7 @@ fn an_agent_reuses_memory_only_when_it_captures_repeatedly() {
         }
         story
             .compositor
-            .fail_renderer(yuna::Fault::LostAtAllocation);
+            .fail_renderer(yuna_core::Fault::LostAtAllocation);
         if count == 2 {
             story.capture().expect("a capture");
             let frame = story.captured().expect("no allocation for the spare");
@@ -1196,7 +1196,8 @@ fn open_sessions_cannot_bypass_the_copy_limits() {
     let mut story = Story::new(ClockMode::Manual);
     let name = story.name();
     story.compositor.hold_captures(true);
-    let mut clients: Vec<_> = (0..=yuna::MAX_CAPTURE_SESSIONS / MAX_CAPTURE_SESSIONS_PER_CLIENT)
+    let mut clients: Vec<_> = (0..=yuna_core::MAX_CAPTURE_SESSIONS
+        / MAX_CAPTURE_SESSIONS_PER_CLIENT)
         .map(|_| {
             let mut ext = story.ext();
             let session = ext.start_session(&name);
@@ -1214,7 +1215,7 @@ fn open_sessions_cannot_bypass_the_copy_limits() {
         }
         assert_eq!(
             story.compositor.captures_copied(),
-            ((index + 1) * MAX_CAPTURE_SESSIONS_PER_CLIENT).min(yuna::MAX_CAPTURE_SESSIONS)
+            ((index + 1) * MAX_CAPTURE_SESSIONS_PER_CLIENT).min(yuna_core::MAX_CAPTURE_SESSIONS)
         );
     }
     story.compositor.hold_captures(false);

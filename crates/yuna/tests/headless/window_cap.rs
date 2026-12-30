@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use yuna::{HIDDEN_FRAME_INTERVAL, MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT};
+use yuna_core::{HIDDEN_FRAME_INTERVAL, MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT};
 use yuna_types::WindowId;
 
 use crate::client::Client;

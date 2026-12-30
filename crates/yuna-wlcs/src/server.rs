@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use yuna::Waker;
+use yuna_core::Waker;
 
 use crate::compositor::{NotDone, Unsupported, WlcsCompositor};
 
@@ -253,7 +253,7 @@ impl Server {
         let (requests, received) = sync_channel(1);
         let (ready, started) = sync_channel(1);
         let (ended_sender, ended) = sync_channel(0);
-        // A harness's thread, outside the table of tasks (crates/yuna/src/tasks.rs); Linux keeps
+        // A harness's thread, outside the table of tasks (crates/yuna-core/src/tasks.rs); Linux keeps
         // its name's first 15 bytes, `yuna-wlcs-serve`.
         #[expect(
             clippy::disallowed_methods,
@@ -414,7 +414,7 @@ fn serve(
 /// committed since the last frame, which a hook's pointer is then tested against, as a person's
 /// would be once the frame showed: WLCS moves the pointer right after a client's commit and one
 /// roundtrip.
-fn answer(wlcs: &mut WlcsCompositor, request: Request) -> Result<Reply, yuna::Error> {
+fn answer(wlcs: &mut WlcsCompositor, request: Request) -> Result<Reply, yuna_core::Error> {
     wlcs.settle()?;
     let applied = match request {
         Request::ConnectClient => wlcs.connect_client().map(Some),

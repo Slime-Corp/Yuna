@@ -29,16 +29,16 @@ yuna-motion = { level = 1, level-1-edges = ["yuna-layout"] }
 yuna-ipc = { level = 1 }
 yuna-wayland = { level = 2, unsafe-code = true }
 yuna-render = { level = 2, unsafe-code = true }
-yuna-core = { level = 3 }
-yuna = { level = 4, transitional = { until = "M2.19", level = 3 }, unsafe-code = true }
+yuna-core = { level = 3, transitional = { until = "M2.19", level = 3 }, unsafe-code = true }
 yuna-mcp = { level = 4 }
+yuna = { level = 4, level-4-edges = ["yuna-mcp"], unsafe-code = true }
 yuna-wlcs = { level = 4, unsafe-code = true }
 
 [libraries]
 rustix = { from-level = 2 }
 serde = { from-level = 0 }
-zbus = { owner = "yuna" }
-wayland-server = { owner = "yuna-wayland", transitional = "yuna" }
+zbus = { owner = "yuna-mcp" }
+wayland-server = { owner = "yuna-wayland", transitional = "yuna-core" }
 
 [unsafe-code]
 "crates/yuna/src/fatal.rs" = { count = 2 }
@@ -48,13 +48,13 @@ wayland-server = { owner = "yuna-wayland", transitional = "yuna" }
 STATE_THREAD = { kind = "fatal-or-signal", reason = "the panic hook's mark of the state thread" }
 
 [smithay]
-files = ["crates/yuna/src/state.rs"]
+files = ["crates/yuna-core/src/state.rs"]
 
 [wayland-rs]
-files = ["crates/yuna/src/state.rs"]
+files = ["crates/yuna-core/src/state.rs"]
 
 [protocol-modules]
-paths = ["crates/yuna/src/layer_shell"]
+paths = ["crates/yuna-core/src/layer_shell"]
 
 [state-fields]
 clock = { crate = "yuna-core", until = "M2.22" }
@@ -84,10 +84,11 @@ SOURCES = {
     "crates/yuna-layout/src/lib.rs": "#![forbid(unsafe_code)]\n",
     "crates/yuna-motion/src/lib.rs": "#![forbid(unsafe_code)]\n",
     "crates/yuna-ipc/src/lib.rs": "#![forbid(unsafe_code)]\n",
-    "crates/yuna/src/lib.rs": "mod fatal;\nmod state;\n",
+    "crates/yuna-core/src/lib.rs": "mod state;\n",
+    "crates/yuna/src/main.rs": "mod fatal;\n",
     "crates/yuna/src/fatal.rs": FATAL,
-    "crates/yuna/src/state.rs": "use smithay::wayland::compositor::CompositorState;\nuse wayland_server::DisplayHandle;\npub(crate) struct State {\n    pub clock: u64,\n}\n",
-    "crates/yuna/src/layer_shell/mod.rs": "use yuna_wayland::ObjectId;\nstruct SurfaceState;\n",
+    "crates/yuna-core/src/state.rs": "use smithay::wayland::compositor::CompositorState;\nuse wayland_server::DisplayHandle;\npub(crate) struct State {\n    pub clock: u64,\n}\n",
+    "crates/yuna-core/src/layer_shell/mod.rs": "use yuna_wayland::ObjectId;\nstruct SurfaceState;\n",
     "crates/yuna-wayland/src/lib.rs": "use wayland_server::DisplayHandle;\n",
     "crates/yuna/tests/common/dies_with_test.rs": '#![expect(unsafe_code, reason = "a closure")]\n',
     "crates/yuna/tests/headless/main.rs": "static RUNS: AtomicU32 = AtomicU32::new(0);\n",
@@ -101,17 +102,22 @@ WORKSPACE = {
     "yuna-motion": [("yuna-layout", "normal"), ("yuna-types", "normal")],
     "yuna-ipc": [("yuna-types", "normal"), ("serde", "normal")],
     "yuna-wayland": [("wayland-server", "normal")],
-    "yuna": [
+    "yuna-core": [
         ("yuna-ipc", "normal"),
         ("yuna-motion", "normal"),
         ("yuna-wayland", "normal"),
-        ("zbus", "normal"),
         ("wayland-server", "normal"),
+        ("rustix", "normal"),
+    ],
+    "yuna-mcp": [("yuna-core", "normal"), ("yuna-ipc", "normal"), ("zbus", "normal")],
+    "yuna": [
+        ("yuna-core", "normal"),
+        ("yuna-mcp", "normal"),
         ("rustix", "normal"),
         ("yuna-bench", "dev"),
         ("wayland-client", "dev"),
     ],
-    "yuna-wlcs": [("yuna", "normal"), ("yuna-types", "normal"), ("serde", "normal")],
+    "yuna-wlcs": [("yuna-core", "normal"), ("yuna-types", "normal"), ("serde", "normal")],
     "yuna-bench": [("rustix", "normal"), ("wayland-client", "normal")],
 }
 
@@ -199,7 +205,7 @@ class Crates(CrateMapTest):
 
     def test_a_crate_of_the_map_not_yet_made_is_no_problem(self):
         del self.dependencies["yuna-motion"]
-        self.dependencies["yuna"].remove(("yuna-motion", "normal"))
+        self.dependencies["yuna-core"].remove(("yuna-motion", "normal"))
         del self.sources["crates/yuna-motion/src/lib.rs"]
         self.assertNoProblem()
 
@@ -223,13 +229,25 @@ class Edges(CrateMapTest):
         self.dependencies["yuna-wlcs"].append(("yuna-layout", "normal"))
         self.assertFound("yuna-wlcs (level 4) depends on yuna-layout (level 1)")
 
+    def test_level_4_on_what_another_crates_own_edges_name(self):
+        self.dependencies["yuna-wlcs"].append(("yuna-mcp", "normal"))
+        self.assertFound("yuna-wlcs (level 4) depends on yuna-mcp (level 4)")
+
+    def test_an_edge_of_level_4_that_its_crate_no_longer_uses(self):
+        self.dependencies["yuna"].remove(("yuna-mcp", "normal"))
+        self.dependencies["yuna"].append(("yuna-mcp", "dev"))
+        self.assertFound("[crates] yuna: `level-4-edges` names yuna-mcp, which it does not depend on: remove it")
+
     def test_a_transitional_crate_is_checked_at_its_transitional_level(self):
-        self.dependencies["yuna"].append(("yuna-wlcs", "normal"))
-        self.assertFound("yuna (transitional, level 3 for its edges) depends on yuna-wlcs (level 4)")
+        self.dependencies["yuna-core"].append(("yuna-wlcs", "normal"))
+        self.assertFound("yuna-core (transitional, level 3 for its edges) depends on yuna-wlcs (level 4)")
 
     def test_level_3_on_level_3(self):
-        self.dependencies["yuna-core"] = [("yuna", "normal")]
-        self.assertFound("yuna-core (level 3) depends on yuna (transitional, level 3 for its edges)")
+        self.map = self.map.replace(
+            "[libraries]", 'yuna-other = { level = 3 }\n\n[libraries]'
+        )
+        self.dependencies["yuna-other"] = [("yuna-core", "normal")]
+        self.assertFound("yuna-other (level 3) depends on yuna-core (transitional, level 3 for its edges)")
 
     def test_the_bench_on_a_crate_of_yunas_by_any_kind(self):
         self.dependencies["yuna-bench"].append(("yuna-types", "dev"))
@@ -245,7 +263,7 @@ class Libraries(CrateMapTest):
 
     def test_a_second_owner(self):
         self.dependencies["yuna-wlcs"].append(("zbus", "normal"))
-        self.assertFound("yuna-wlcs depends on zbus, which yuna owns")
+        self.assertFound("yuna-wlcs depends on zbus, which yuna-mcp owns")
 
     def test_below_its_lowest_level(self):
         self.dependencies["yuna-motion"].append(("rustix", "normal"))
@@ -266,23 +284,23 @@ class UnsafeCodeAttributes(CrateMapTest):
     """Rule: only an `expect` with its entry, or a pure crate's `forbid`, names `unsafe_code`."""
 
     def test_an_allow(self):
-        self.sources["crates/yuna/src/shell.rs"] = "#[allow(unsafe_code)]\nfn reads() {}\n"
-        self.assertFound("crates/yuna/src/shell.rs:1: `allow` names `unsafe_code`")
+        self.sources["crates/yuna-core/src/shell.rs"] = "#[allow(unsafe_code)]\nfn reads() {}\n"
+        self.assertFound("crates/yuna-core/src/shell.rs:1: `allow` names `unsafe_code`")
 
     def test_a_warn_inside_a_cfg_attr(self):
-        self.sources["crates/yuna/src/shell.rs"] = "\n#![cfg_attr(test, warn(unsafe_code))]\n"
-        self.assertFound("crates/yuna/src/shell.rs:2: `cfg_attr` names `unsafe_code`")
+        self.sources["crates/yuna-core/src/shell.rs"] = "\n#![cfg_attr(test, warn(unsafe_code))]\n"
+        self.assertFound("crates/yuna-core/src/shell.rs:2: `cfg_attr` names `unsafe_code`")
 
     def test_a_forbid_outside_a_pure_crates_root(self):
-        self.sources["crates/yuna/src/shell.rs"] = "#![forbid(unsafe_code)]\n"
-        self.assertFound("crates/yuna/src/shell.rs:1: `forbid` names `unsafe_code`")
+        self.sources["crates/yuna-core/src/shell.rs"] = "#![forbid(unsafe_code)]\n"
+        self.assertFound("crates/yuna-core/src/shell.rs:1: `forbid` names `unsafe_code`")
 
     def test_an_expect_without_its_entry(self):
-        self.sources["crates/yuna/src/shell.rs"] = '#![expect(unsafe_code, reason = "none")]\n'
-        self.assertFound("crates/yuna/src/shell.rs:1 expects `unsafe_code`, but crates/map.toml has no entry")
+        self.sources["crates/yuna-core/src/shell.rs"] = '#![expect(unsafe_code, reason = "none")]\n'
+        self.assertFound("crates/yuna-core/src/shell.rs:1 expects `unsafe_code`, but crates/map.toml has no entry")
 
     def test_the_lint_named_in_a_comment_or_a_string_is_no_attribute(self):
-        self.sources["crates/yuna/src/shell.rs"] = '// #[allow(unsafe_code)]\nconst A: &str = "#[allow(unsafe_code)]";\n'
+        self.sources["crates/yuna-core/src/shell.rs"] = '// #[allow(unsafe_code)]\nconst A: &str = "#[allow(unsafe_code)]";\n'
         self.assertNoProblem()
 
     def test_a_pure_crates_root_without_its_forbid(self):
@@ -313,9 +331,9 @@ class UnsafeCodeCounts(CrateMapTest):
         self.assertFound('the entry [unsafe-code] "crates/yuna/tests/common/dies_with_test.rs" matches nothing')
 
     def test_unsafe_in_a_module_without_its_entry(self):
-        self.sources["crates/yuna/src/shell.rs"] = '#![expect(unsafe_code, reason = "a read")]\n'
-        self.unsafe.append([("crates/yuna/src/shell.rs", 50, 60)])
-        self.assertFound("crates/yuna/src/shell.rs holds 1 `unsafe` without an entry under [unsafe-code]")
+        self.sources["crates/yuna-core/src/shell.rs"] = '#![expect(unsafe_code, reason = "a read")]\n'
+        self.unsafe.append([("crates/yuna-core/src/shell.rs", 50, 60)])
+        self.assertFound("crates/yuna-core/src/shell.rs holds 1 `unsafe` without an entry under [unsafe-code]")
 
     def test_unsafe_in_a_module_without_its_own_expect(self):
         self.sources["crates/yuna/src/fatal.rs"] = FATAL.replace('#![expect(unsafe_code, reason = "`_exit`")]', "")
@@ -339,13 +357,13 @@ class UnsafeCodeCounts(CrateMapTest):
         self.assertFound('[unsafe-code] "crates/yuna-mcp/src/server.rs" is in the `src/` of yuna-mcp, which may not hold')
 
     def test_an_unsafe_a_macro_makes_counts_where_the_macro_is_called(self):
-        self.sources["crates/yuna/src/macros.rs"] = "macro_rules! reads { () => { unsafe { 1 } } }\n"
-        self.unsafe.append([("crates/yuna/src/macros.rs", 30, 44), ("crates/yuna/src/fatal.rs", 400, 408)])
+        self.sources["crates/yuna-core/src/macros.rs"] = "macro_rules! reads { () => { unsafe { 1 } } }\n"
+        self.unsafe.append([("crates/yuna-core/src/macros.rs", 30, 44), ("crates/yuna/src/fatal.rs", 400, 408)])
         self.assertFound("crates/yuna/src/fatal.rs holds 3 `unsafe`, its entry 2")
         counts, problems = crate_map.unsafe_counts(clippy_lines(self.unsafe), Path(ROOT))
         self.assertEqual(problems, [])
         self.assertEqual(counts["crates/yuna/src/fatal.rs"], 3)
-        self.assertNotIn("crates/yuna/src/macros.rs", counts)
+        self.assertNotIn("crates/yuna-core/src/macros.rs", counts)
 
     def test_the_same_span_reported_twice_counts_once(self):
         self.unsafe.append([("crates/yuna/src/fatal.rs", 120, 180)])
@@ -425,12 +443,12 @@ class Globals(CrateMapTest):
         self.assertEqual([(name, mutable) for name, _, mutable in crate_map.statics_in(crate_map.code_only(source))], expected)
 
     def test_an_unlisted_static(self):
-        self.sources["crates/yuna/src/shell.rs"] = "\n\npub(crate) static NEXT: AtomicU64 = AtomicU64::new(1);\n"
-        self.assertFound("crates/yuna/src/shell.rs:3: `static NEXT` is a global crates/map.toml does not list")
+        self.sources["crates/yuna-core/src/shell.rs"] = "\n\npub(crate) static NEXT: AtomicU64 = AtomicU64::new(1);\n"
+        self.assertFound("crates/yuna-core/src/shell.rs:3: `static NEXT` is a global crates/map.toml does not list")
 
     def test_an_unlisted_static_mut_used_through_raw(self):
-        self.sources["crates/yuna/src/shell.rs"] = "static mut HITS: u32 = 0;\nfn hit() { unsafe { (&raw mut HITS).write(1) } }\n"
-        self.assertFound("crates/yuna/src/shell.rs:1: `static mut HITS` is a global")
+        self.sources["crates/yuna-core/src/shell.rs"] = "static mut HITS: u32 = 0;\nfn hit() { unsafe { (&raw mut HITS).write(1) } }\n"
+        self.assertFound("crates/yuna-core/src/shell.rs:1: `static mut HITS` is a global")
 
     def test_a_static_behind_a_newtype_or_an_alias(self):
         source = "struct Count(AtomicU32);\ntype Shared = Mutex<u32>;\nstatic COUNT: Count = Count(AtomicU32::new(0));\nstatic SHARED: Shared = Mutex::new(0);\n"
@@ -443,8 +461,8 @@ class Globals(CrateMapTest):
             "thread_local! { static MARK: Cell<bool> = const { Cell::new(false) }; }\n"
         )
         self.assertStatics(source, [("DONE", False), ("$name", False), ("MADE", False), ("MARK", False)])
-        self.sources["crates/yuna/src/shell.rs"] = source
-        self.assertFound("crates/yuna/src/shell.rs:2: `static MADE` is a global")
+        self.sources["crates/yuna-core/src/shell.rs"] = source
+        self.assertFound("crates/yuna-core/src/shell.rs:2: `static MADE` is a global")
 
     def test_a_static_named_by_a_raw_identifier(self):
         self.assertStatics("static r#type: u8 = 0;\nstatic r#ref: u8 = 0;\n", [("r#type", False), ("r#ref", False)])
@@ -464,14 +482,14 @@ class Globals(CrateMapTest):
         self.assertFound("two statics named STATE_THREAD in crates/yuna/src/fatal.rs (lines 6, 18): rename one")
 
     def test_the_same_name_in_two_files_is_two_globals(self):
-        self.sources["crates/yuna/src/shell.rs"] = "static STATE_THREAD: AtomicBool = AtomicBool::new(false);\n"
+        self.sources["crates/yuna-core/src/shell.rs"] = "static STATE_THREAD: AtomicBool = AtomicBool::new(false);\n"
         problems = self.problems()
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("crates/yuna/src/shell.rs:1: `static STATE_THREAD` is a global crates/map.toml does not list", problems[0])
+        self.assertIn("crates/yuna-core/src/shell.rs:1: `static STATE_THREAD` is a global crates/map.toml does not list", problems[0])
 
     def test_a_static_named_by_a_macros_argument(self):
-        self.sources["crates/yuna/src/shell.rs"] = "macro_rules! counter { ($name:ident) => { static $name: AtomicU32 = AtomicU32::new(0); } }\n"
-        self.assertFound("crates/yuna/src/shell.rs:1: `static $name` is named by a macro's argument")
+        self.sources["crates/yuna-core/src/shell.rs"] = "macro_rules! counter { ($name:ident) => { static $name: AtomicU32 = AtomicU32::new(0); } }\n"
+        self.assertFound("crates/yuna-core/src/shell.rs:1: `static $name` is named by a macro's argument")
         self.assertFound("declare the static by name in the macro's body")
 
     def test_an_entry_named_by_a_macros_argument_is_refused(self):
@@ -494,28 +512,28 @@ class Smithay(CrateMapTest):
     """Rule: the files of the transitional crate's `src/` that name Smithay are listed."""
 
     def test_a_new_file_naming_smithay(self):
-        self.sources["crates/yuna/src/named.rs"] = "//! A module.\nuse smithay::utils::Rectangle;\n"
-        self.assertFound("crates/yuna/src/named.rs:2 names Smithay without its entry under [smithay]")
+        self.sources["crates/yuna-core/src/named.rs"] = "//! A module.\nuse smithay::utils::Rectangle;\n"
+        self.assertFound("crates/yuna-core/src/named.rs:2 names Smithay without its entry under [smithay]")
 
     def test_smithay_in_a_comment_or_a_string_is_not_named(self):
-        self.sources["crates/yuna/src/named.rs"] = '// smithay::utils\nconst A: &str = "smithay::utils";\nlet smithay_output = 1;\n'
+        self.sources["crates/yuna-core/src/named.rs"] = '// smithay::utils\nconst A: &str = "smithay::utils";\nlet smithay_output = 1;\n'
         self.assertNoProblem()
 
     def test_smithay_named_as_a_word_without_a_path(self):
         for source in ("use smithay as sm;\n", "use smithay;\n", "extern crate smithay;\n", "pub use ::smithay::{self};\n"):
             with self.subTest(source=source):
-                self.sources["crates/yuna/src/named.rs"] = "//! A module.\n\n" + source
-                self.assertFound("crates/yuna/src/named.rs:3 names Smithay without its entry under [smithay]")
+                self.sources["crates/yuna-core/src/named.rs"] = "//! A module.\n\n" + source
+                self.assertFound("crates/yuna-core/src/named.rs:3 names Smithay without its entry under [smithay]")
 
     def test_a_word_that_holds_smithay_is_not_smithay(self):
         for source in ("let smithay_output = 1;\n", "use crate::yuna_smithay::Glue;\n", "struct Smithay;\n", "let r#smithays = 2;\n"):
             with self.subTest(source=source):
-                self.sources["crates/yuna/src/named.rs"] = source
+                self.sources["crates/yuna-core/src/named.rs"] = source
                 self.assertNoProblem()
 
     def test_a_listed_file_that_no_longer_names_it(self):
-        self.sources["crates/yuna/src/state.rs"] = "use wayland_server::DisplayHandle;\npub(crate) struct State {\n    pub clock: u64,\n}\n"
-        self.assertFound("crates/yuna/src/state.rs is listed under [smithay] but no longer names Smithay")
+        self.sources["crates/yuna-core/src/state.rs"] = "use wayland_server::DisplayHandle;\npub(crate) struct State {\n    pub clock: u64,\n}\n"
+        self.assertFound("crates/yuna-core/src/state.rs is listed under [smithay] but no longer names Smithay")
 
     def test_other_crates_are_not_scanned(self):
         self.sources["crates/yuna-wlcs/src/lib.rs"] = "use smithay::utils::Rectangle;\n"
@@ -526,13 +544,13 @@ class WaylandRs(CrateMapTest):
     """Rule: every file outside `yuna-wayland` that names wayland-rs is listed under [wayland-rs]."""
 
     def test_a_new_file_naming_wayland_rs(self):
-        self.sources["crates/yuna/src/layer_shell.rs"] = "use wayland_server::Resource;\n"
-        self.assertFound("crates/yuna/src/layer_shell.rs:1 names wayland-rs without its entry under [wayland-rs]")
+        self.sources["crates/yuna-core/src/layer_shell.rs"] = "use wayland_server::Resource;\n"
+        self.assertFound("crates/yuna-core/src/layer_shell.rs:1 names wayland-rs without its entry under [wayland-rs]")
 
     def test_every_crate_of_wayland_rs_and_the_hidden_way_to_it(self):
         for name in ("wayland_protocols_misc::x", "wayland_client::Proxy", "yuna_wayland::__wayland_rs::Dispatch"):
-            self.sources["crates/yuna/src/evade.rs"] = f"use {name};\n"
-            self.assertFound("crates/yuna/src/evade.rs:1 names wayland-rs without its entry under [wayland-rs]")
+            self.sources["crates/yuna-core/src/evade.rs"] = f"use {name};\n"
+            self.assertFound("crates/yuna-core/src/evade.rs:1 names wayland-rs without its entry under [wayland-rs]")
 
     def test_wayland_rs_in_another_mapped_crate_outside_yuna_wayland(self):
         self.sources["crates/yuna-wlcs/src/lib.rs"] = "use wayland_protocols_wlr::layer_shell;\n"
@@ -543,12 +561,12 @@ class WaylandRs(CrateMapTest):
         self.assertNoProblem()
 
     def test_wayland_rs_in_comment_or_string_is_ignored(self):
-        self.sources["crates/yuna/src/layer_shell.rs"] = '// wayland_server::Resource\nconst S: &str = "wayland_protocols";\n'
+        self.sources["crates/yuna-core/src/layer_shell.rs"] = '// wayland_server::Resource\nconst S: &str = "wayland_protocols";\n'
         self.assertNoProblem()
 
     def test_a_listed_file_that_no_longer_names_wayland_rs(self):
-        self.sources["crates/yuna/src/state.rs"] = "use smithay::utils::Point;\npub(crate) struct State {\n    pub clock: u64,\n}\n"
-        self.assertFound("crates/yuna/src/state.rs is listed under [wayland-rs] but no longer names wayland-rs")
+        self.sources["crates/yuna-core/src/state.rs"] = "use smithay::utils::Point;\npub(crate) struct State {\n    pub clock: u64,\n}\n"
+        self.assertFound("crates/yuna-core/src/state.rs is listed under [wayland-rs] but no longer names wayland-rs")
 
 
 class ProtocolModules(CrateMapTest):
@@ -560,12 +578,12 @@ class ProtocolModules(CrateMapTest):
             ("use smithay::utils::Point;", "Smithay"),
             ("use wayland_server::Resource;", "wayland-rs"),
         ):
-            self.sources["crates/yuna/src/layer_shell/place.rs"] = line + "\n"
-            self.assertFound(f"crates/yuna/src/layer_shell/place.rs:1 names {what}: a protocol module names")
+            self.sources["crates/yuna-core/src/layer_shell/place.rs"] = line + "\n"
+            self.assertFound(f"crates/yuna-core/src/layer_shell/place.rs:1 names {what}: a protocol module names")
 
     def test_a_path_that_holds_no_file(self):
-        del self.sources["crates/yuna/src/layer_shell/mod.rs"]
-        self.assertFound("[protocol-modules] names crates/yuna/src/layer_shell, which holds no Rust file")
+        del self.sources["crates/yuna-core/src/layer_shell/mod.rs"]
+        self.assertFound("[protocol-modules] names crates/yuna-core/src/layer_shell, which holds no Rust file")
 
 
 class StateFields(CrateMapTest):
@@ -573,7 +591,7 @@ class StateFields(CrateMapTest):
 
     def test_a_new_field_says_its_reason(self):
         self.map += 'extra = { crate = "yuna-core", until = "M2.23" }\n'
-        self.sources["crates/yuna/src/state.rs"] = self.sources["crates/yuna/src/state.rs"].replace(
+        self.sources["crates/yuna-core/src/state.rs"] = self.sources["crates/yuna-core/src/state.rs"].replace(
             "pub clock: u64,", "pub clock: u64,\n    pub extra: bool,"
         )
         self.assertFound("2 fields under [state-fields] in crates/map.toml lack a `reason`, 1 from before M2.21 alone may")
@@ -583,25 +601,25 @@ class StateFields(CrateMapTest):
         self.assertFound("1 fields under [state-fields] in crates/map.toml lack a `reason`: lower")
 
     def test_the_file_of_state_moved(self):
-        self.sources["crates/yuna/src/state/mod.rs"] = self.sources.pop("crates/yuna/src/state.rs")
-        self.map = self.map.replace("crates/yuna/src/state.rs", "crates/yuna/src/state/mod.rs")
-        self.assertFound("crates/yuna/src/state.rs is gone, yet [state-fields] guards its `State`")
+        self.sources["crates/yuna-core/src/state/mod.rs"] = self.sources.pop("crates/yuna-core/src/state.rs")
+        self.map = self.map.replace("crates/yuna-core/src/state.rs", "crates/yuna-core/src/state/mod.rs")
+        self.assertFound("crates/yuna-core/src/state.rs is gone, yet [state-fields] guards its `State`")
 
     def test_a_second_state_in_its_file(self):
-        self.sources["crates/yuna/src/state.rs"] = "mod decoy { pub struct State { clock: u64 } }\n" + self.sources[
-            "crates/yuna/src/state.rs"
+        self.sources["crates/yuna-core/src/state.rs"] = "mod decoy { pub struct State { clock: u64 } }\n" + self.sources[
+            "crates/yuna-core/src/state.rs"
         ]
-        self.assertFound("crates/yuna/src/state.rs holds two structs named `State`")
+        self.assertFound("crates/yuna-core/src/state.rs holds two structs named `State`")
 
     def test_an_unlisted_field_is_refused(self):
-        self.sources["crates/yuna/src/state.rs"] = (
+        self.sources["crates/yuna-core/src/state.rs"] = (
             "use smithay::utils::Point;\nuse wayland_server::DisplayHandle;\n"
             "pub(crate) struct State {\n    pub clock: u64,\n    pub extra: bool,\n}\n"
         )
-        self.assertFound("crates/yuna/src/state.rs:5: field `extra` of `State` has no entry under [state-fields]")
+        self.assertFound("crates/yuna-core/src/state.rs:5: field `extra` of `State` has no entry under [state-fields]")
 
     def test_a_stale_entry_is_refused(self):
-        self.sources["crates/yuna/src/state.rs"] = (
+        self.sources["crates/yuna-core/src/state.rs"] = (
             "use smithay::utils::Point;\nuse wayland_server::DisplayHandle;\n"
             "pub(crate) struct State {\n}\n"
         )
@@ -612,7 +630,7 @@ class StateFields(CrateMapTest):
             'clock = { crate = "yuna-core", until = "M2.22" }',
             'clock = { crate = "yuna-core", until = "M2.22" }\nmap = { crate = "yuna-core", until = "M2.23", reason = "test" }',
         )
-        self.sources["crates/yuna/src/state.rs"] = (
+        self.sources["crates/yuna-core/src/state.rs"] = (
             "use smithay::utils::Point;\nuse wayland_server::DisplayHandle;\n"
             "pub(crate) struct State {\n"
             "    #[cfg(test)]\n"
@@ -641,6 +659,14 @@ class MapFile(CrateMapTest):
     def test_an_edge_to_no_level_1_crate(self):
         self.map = self.map.replace('level-1-edges = ["yuna-layout"]', 'level-1-edges = ["yuna-render"]')
         self.assertFound("[crates] yuna-motion: `level-1-edges` names yuna-render, which is no other level-1 crate")
+
+    def test_an_edge_of_level_4_to_a_crate_the_map_does_not_hold(self):
+        self.map = self.map.replace('level-4-edges = ["yuna-mcp"]', 'level-4-edges = ["yuna-extra"]')
+        self.assertFound("[crates] yuna: `level-4-edges` names yuna-extra, which is no other crate under [crates]")
+
+    def test_an_edge_of_level_4_on_a_crate_of_another_level(self):
+        self.map = self.map.replace('level-1-edges = ["yuna-layout"]', 'level-4-edges = ["yuna-layout"]')
+        self.assertFound("[crates] yuna-motion: `level-4-edges` belong to a crate of level 4")
 
     def test_a_global_of_no_kind(self):
         self.map = self.map.replace('kind = "fatal-or-signal"', 'kind = "convenient"')

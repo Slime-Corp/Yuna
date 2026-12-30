@@ -7,13 +7,13 @@
 //! first. On any other thread a panic then unwinds that thread alone: an encoder's fails its
 //! capture, an X11 window manager's ends its Xwayland. On the state thread, `yuna mcp` first ends
 //! every process under it and removes its seats' homes and its folder
-//! ([`yuna::mcp::end_after_panic`]), at most `END_GRACE` + `KILL_WAIT`, once it has told the front
+//! ([`yuna_mcp::end_after_panic`]), at most `END_GRACE` + `KILL_WAIT`, once it has told the front
 //! that started it the panic's message, when one did
 //! ([ADR-0222](../../../docs/adr/0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md));
 //! then Yuna exits with
 //! [`PANIC_STATUS`]. `yuna --headless` starts no program and has no such folder: it exits at
 //! once. Both first remove their X displays' files in `/tmp`
-//! ([`yuna::remove_displays_after_panic`]), which no drop removes then. The hook touches neither
+//! ([`yuna_core::remove_displays_after_panic`]), which no drop removes then. The hook touches neither
 //! the compositor nor the server.
 //!
 //! The hook runs before any unwinding, so that a panic a dependency would catch on the state thread
@@ -35,7 +35,7 @@ use std::panic;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use yuna::mcp::MAX_WHY;
+use yuna_mcp::MAX_WHY;
 
 /// The status Yuna exits with after a panic of its state: 101, the status the standard library
 /// gives a panic that leaves `main`, so that a test or a keeper reads a panic as before.
@@ -120,11 +120,11 @@ pub fn install() -> OnPanic {
 /// it has one, then exits with [`PANIC_STATUS`].
 fn stop(programs_folder: Option<&PathBuf>) -> ! {
     // Before the programs end: the X displays' files name this process, alive until the exit.
-    yuna::remove_displays_after_panic();
+    yuna_core::remove_displays_after_panic();
     match programs_folder {
         Some(folder) => {
             report("yuna: its state panicked: its programs end, its folder goes, and it stops\n");
-            yuna::mcp::end_after_panic(folder);
+            yuna_mcp::end_after_panic(folder);
         }
         None => report("yuna: its state panicked: it stops\n"),
     }

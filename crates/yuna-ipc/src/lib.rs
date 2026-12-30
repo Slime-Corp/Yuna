@@ -43,7 +43,7 @@ use std::fmt;
 
 use yuna_types::{Direction, OutputId, SeatId, Tiling, WindowId};
 
-pub use event::{Departure, Event, MAX_EVENT_TEXT, ProtocolError};
+pub use event::{Departure, Event, MAX_EVENT_TEXT, ProtocolError, cut_text};
 
 /// Who asks a command, which decides what it may reach: its seat now; the lock's permission and
 /// Hollow's role when they come.
