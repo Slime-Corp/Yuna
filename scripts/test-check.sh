@@ -44,6 +44,10 @@ expect_stopped() {
     if ! (cd "$scratch" && eval "$breaking"); then
         echo "NOT BROKEN: the command that breaks the clone for $what failed"
         failures+=("$what (not broken)")
+    elif [ -z "$(git -C "$scratch" status --porcelain)" ]; then
+        # A pattern that the code has moved on from.
+        echo "NOT BROKEN: the command that breaks the clone for $what changed nothing"
+        failures+=("$what (not broken)")
     elif (cd "$scratch" && run_check "$step") >"$work/log" 2>&1; then
         echo "NOT STOPPED: $what passes the step $step"
         failures+=("$what ($step)")
@@ -174,7 +178,7 @@ expect_stopped other-tests "the help changed without its contract's file (ADR-00
 expect_stopped other-tests "a protocol offered that docs/protocols.md does not say (ADR-0058)" "docs/protocols.md" \
     "sed -i 's/^| viewporter | \`wp_viewporter\` | Offered, every client |/| viewporter | — | Not decided |/' docs/protocols.md"
 expect_stopped references "a faulty message answered otherwise than libwayland does" "each_faulty_message_has_libwaylands_answer \\.\\.\\. FAILED" \
-    "sed -i 's/^const INVALID_METHOD: u32 = 1;$/const INVALID_METHOD: u32 = 2;/' crates/yuna-wayland/src/wire/server.rs"
+    "sed -i 's/^const INVALID_METHOD: u32 = .*;$/const INVALID_METHOD: u32 = 2;/' crates/yuna-wayland/src/wire/server.rs"
 expect_stopped references "a client told otherwise than by Smithay's seat" "yunas_seat_tells_the_clients_what_smithays_does \\.\\.\\. FAILED" \
     "sed -i 's/if moved || before.at != now.at {/if before.at != now.at {/' crates/yuna-seat/src/owed.rs"
 expect_stopped rustdoc "a broken link in the code's documentation" "Nowhere" \
