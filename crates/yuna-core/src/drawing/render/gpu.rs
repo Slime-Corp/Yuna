@@ -1,5 +1,5 @@
 //! Which GPU `--gpu` draws on
-//! ([ADR-0201](../../../../docs/adr/0201-the-gpu-that-gpu-draws-on-the-one-named-else-the-primary.md)):
+//! ([ADR-0201](../../../../../docs/adr/0201-the-gpu-that-gpu-draws-on-the-one-named-else-the-primary.md)):
 //! the one whose render node was named, else the primary one, the GPU the firmware showed the boot
 //! on, else the first the driver lists. Nothing here opens a device: it
 //! compares paths and reads one sysfs file a node.

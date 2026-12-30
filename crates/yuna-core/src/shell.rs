@@ -53,9 +53,9 @@ use yuna_types::{OutputId, Rect, Size, WindowId, WindowShell};
 use crate::activation::TokenOrigin;
 use crate::command::refusal;
 use crate::compositor::{PageAsk, WindowDescription, WindowFrame, WindowPage};
+use crate::drawing::frames::HiddenWait;
+use crate::drawing::render::x11_surface_size;
 use crate::events::cut_in_place;
-use crate::frames::HiddenWait;
-use crate::render::x11_surface_size;
 use crate::rest::DrawCause;
 use crate::scale::asked_fractional_scale;
 use crate::state::{ClientState, State, client_number};
@@ -100,7 +100,7 @@ pub(crate) struct Toplevel {
     /// The layout refused to open it: it has a buffer, but no output shows it.
     pub refused: bool,
     /// While no output shows it, hidden or refused, and it waits for frame callbacks, where it
-    /// waits among the hidden windows waiting ([`HiddenFrames`](crate::frames::HiddenFrames)).
+    /// waits among the hidden windows waiting ([`HiddenFrames`](crate::drawing::frames::HiddenFrames)).
     pub hidden_wait: Option<HiddenWait>,
     /// From its first buffer, which opened it, to the arrangement that places it: its client's
     /// commit of that buffer, the cause of the frame of the output that first shows it, noted
@@ -771,7 +771,7 @@ impl State {
             tracing::warn!(error = %refusal(error), window = window.0, "closing a window failed");
         }
         tracing::debug!(window = window.0, "window closed");
-        self.buffers_changed = true;
+        self.drawing.contents_changed();
         self.mark_layout_changed(Change::Animated);
     }
 

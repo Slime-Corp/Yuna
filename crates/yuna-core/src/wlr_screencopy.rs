@@ -43,9 +43,9 @@ use wayland_server::protocol::wl_shm::Format;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 use yuna_types::{OutputId, PixelRect, Rect};
 
-use crate::capture::{Destination, physical_area};
-use crate::captures_out::{ClientEnd, LastCopy};
 use crate::dmabuf::ClientDmabuf;
+use crate::drawing::capture::{Destination, physical_area};
+use crate::drawing::captures_out::{ClientEnd, LastCopy};
 use crate::output::to_i32;
 use crate::screencopy::FORMATS;
 use crate::security_context::is_trusted;
@@ -190,7 +190,7 @@ impl WlrFrame {
     pub(crate) fn last_picture(&self, state: &State) -> Option<u64> {
         let last = state.wlr_copies.last(self);
         last.map(|copy| copy.drawn_frames)
-            .max(state.captures_out.copied_for(self))
+            .max(state.captures.copied_for(self))
     }
 
     /// Whether it is the frame `frame`.
@@ -396,7 +396,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for State {
             |waiting| matches!(waiting, Destination::Wlr(waiting, _) if waiting.is(frame)),
         );
         state
-            .captures_out
+            .captures
             .abandon(|copied| matches!(copied, ClientEnd::Wlr(copied) if copied.is(frame)));
     }
 }

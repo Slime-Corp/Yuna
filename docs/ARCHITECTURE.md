@@ -287,13 +287,13 @@ wires the crate behind a switch.
 | [`state.rs`](../crates/yuna-core/src/state.rs) | `State`, and the handlers that are not the shell's: surfaces, shared memory, outputs, presentation time, cursors |
 | [`clock.rs`](../crates/yuna-core/src/clock.rs) | the deadlines that `yuna-clock` holds for the frame loop |
 | [`output.rs`](../crates/yuna-core/src/output.rs) | the outputs: their screen, mode, image and damage; added, changed and removed |
-| [`frames.rs`](../crates/yuna-core/src/frames.rs) | the frame loop |
+| [`frames.rs`](../crates/yuna-core/src/drawing/frames.rs) | the frame loop |
 | [`showing.rs`](../crates/yuna-core/src/showing.rs) | a frame drawn, from its screen to its refresh: promised, refused, or given again to a busy screen; what a screen tells |
 | [`frame_record.rs`](../crates/yuna-core/src/frame_record.rs) | each seat's record of its frames, inputs and commits: three rings, written in place |
 | [`waits.rs`](../crates/yuna-core/src/waits.rs) | the commits that wait for their buffer to be drawn; the number of a surface's commits, for [the boundary](#the-boundary) |
-| [`fences.rs`](../crates/yuna-core/src/fences.rs) | the fences those commits wait for: a dma-buf's, taken from the kernel, all watched as one source |
-| [`render.rs`](../crates/yuna-core/src/render.rs), `render/` | the session's renderer, `yuna-render`, and what each output is drawn into (`render/vulkan.rs`); the GPU chosen (`render/gpu.rs`); where X11 surfaces lie (`render/x11_surface.rs`) |
-| [`scene/`](../crates/yuna-core/src/scene/mod.rs) | feeds `yuna-scene` what each frame shows, then draws its render list ([Drawn through Vulkan](#drawn-through-vulkan)); in the tests, checks it ([The scene, fed and checked](#the-scene-fed-and-checked)) |
+| [`fences.rs`](../crates/yuna-core/src/drawing/fences.rs) | the fences those commits wait for: a dma-buf's, taken from the kernel, all watched as one source |
+| [`render.rs`](../crates/yuna-core/src/drawing/render.rs), `render/` | the session's renderer, `yuna-render`, and what each output is drawn into (`render/vulkan.rs`); the GPU chosen (`render/gpu.rs`); where X11 surfaces lie (`render/x11_surface.rs`) |
+| [`scene/`](../crates/yuna-core/src/drawing/scene/mod.rs) | feeds `yuna-scene` what each frame shows, then draws its render list ([Drawn through Vulkan](#drawn-through-vulkan)); in the tests, checks it ([The scene, fed and checked](#the-scene-fed-and-checked)) |
 | [`scale.rs`](../crates/yuna-core/src/scale.rs) | the scale each surface is told |
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell` and `xdg-decoration` in front of the layout; `Toplevel`, the record both shells' windows share |
@@ -310,16 +310,16 @@ wires the crate behind a switch.
 | [`locks.rs`](../crates/yuna-core/src/locks.rs) | the lock of what Yuna's thread alone holds |
 | [`security_context.rs`](../crates/yuna-core/src/security_context.rs) | `wp-security-context-v1`: sandboxes' sockets, and which clients see the sensitive protocols |
 | [`selection/`](../crates/yuna-core/src/selection/mod.rs) | the clipboard, the primary selection, data control and a drag's data; the selections Yuna holds itself |
-| [`flights.rs`](../crates/yuna-core/src/flights.rs), [`render/watch.rs`](../crates/yuna-core/src/render/watch.rs) | a frame from its drawing to its end, with Vulkan while the GPU draws it; the task that waits for the GPU |
-| [`recovery.rs`](../crates/yuna-core/src/recovery.rs) | what follows a frame that failed: the output drawn again, the GPU opened again if it was lost |
-| [`capture.rs`](../crates/yuna-core/src/capture.rs) | captures: which frame, which pixels, the image's mapping |
-| [`captures_out.rs`](../crates/yuna-core/src/captures_out.rs), [`capture_task.rs`](../crates/yuna-core/src/capture_task.rs) | captures from their frame's end to their answer: the copies given to the GPU; the task that finishes them |
+| [`flights.rs`](../crates/yuna-core/src/drawing/flights.rs), [`render/watch.rs`](../crates/yuna-core/src/drawing/render/watch.rs) | a frame from its drawing to its end, with Vulkan while the GPU draws it; the task that waits for the GPU |
+| [`recovery.rs`](../crates/yuna-core/src/drawing/recovery.rs) | what follows a frame that failed: the output drawn again, the GPU opened again if it was lost |
+| [`capture.rs`](../crates/yuna-core/src/drawing/capture.rs) | captures: which frame, which pixels, the image's mapping |
+| [`captures_out.rs`](../crates/yuna-core/src/drawing/captures_out.rs), [`capture_task.rs`](../crates/yuna-core/src/drawing/capture_task.rs) | captures from their frame's end to their answer: the copies given to the GPU; the task that finishes them |
 | [`screencopy.rs`](../crates/yuna-core/src/screencopy.rs) | `ext-image-copy-capture-v1`, on captures |
 | [`wlr_screencopy.rs`](../crates/yuna-core/src/wlr_screencopy.rs) | `wlr-screencopy-unstable-v1`, on captures |
 | [`colour/`](../crates/yuna-core/src/colour/mod.rs) | `color-management-v1`: what outputs announce and surfaces declare |
 | [`rest.rs`](../crates/yuna-core/src/rest.rs) | the rest auditor, which counts what wakes Yuna, by the name of its source |
 | [`events.rs`](../crates/yuna-core/src/events.rs) | the compositor's events: the marks at each change point, and their build into `yuna_ipc::Event`s |
-| [`changes.rs`](../crates/yuna-core/src/changes.rs) | the watches: which parts of an output each frame drew again, told to those who ask |
+| [`changes.rs`](../crates/yuna-core/src/drawing/changes.rs) | the watches: which parts of an output each frame drew again, told to those who ask |
 | [`canary.rs`](../crates/yuna-core/src/canary.rs) | the parity script's canaries, costs injected only with the `parity-canary` feature, which no shipped build has |
 | [`tasks.rs`](../crates/yuna-core/src/tasks.rs) | the table of tasks and the one spawner of Yuna's threads, with their bounded joins |
 | [`xwayland/`](../crates/yuna-core/src/xwayland/mod.rs) | each seat's X display, its Xwayland and its X11 window manager |
@@ -385,7 +385,7 @@ so that errors never add up. An output under VRR asks its panel instead. Both an
 
 ### A frame
 
-The frame loop ([`frames.rs`](../crates/yuna-core/src/frames.rs),
+The frame loop ([`frames.rs`](../crates/yuna-core/src/drawing/frames.rs),
 [ADR-0118](adr/0118-frames-presentation-times-and-the-clock.md)) draws an output only at a refresh
 something armed, and only if something on it is damaged. Its module documentation gives each
 step; in short:
@@ -440,13 +440,13 @@ step; in short:
 - **How it fails.** A drawing the renderer fails, or a frame that the screen refuses, is logged, once every
   `FAILED_DRAWINGS_LOG_PERIOD` at most; its presentation feedback is discarded, the captures
   waiting on it fail, and the output is drawn again
-  ([`recovery.rs`](../crates/yuna-core/src/recovery.rs)). A client's buffer that fails to draw is left out of the frame by the
+  ([`recovery.rs`](../crates/yuna-core/src/drawing/recovery.rs)). A client's buffer that fails to draw is left out of the frame by the
   renderer, and Yuna logs it.
 
 ### The scene, fed and checked
 
 The scene is fed at each refresh of an output
-([`scene/`](../crates/yuna-core/src/scene/mod.rs),
+([`scene/`](../crates/yuna-core/src/drawing/scene/mod.rs),
 [ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)), and checked
 with `Config::check_scene`, which the tests turn on:
 
@@ -483,10 +483,10 @@ on Mesa's lavapipe, or on a GPU with `--gpu`. At a refresh, `SceneFeed::draw_fra
    ([ADR-0235](adr/0235-on-the-processor-opaque-pixels-shown-as-they-are-are-copied-not-drawn.md));
 4. hands back the frame, *in flight* until the GPU is done with it.
 
-The loop then goes on ([`flights.rs`](../crates/yuna-core/src/flights.rs),
+The loop then goes on ([`flights.rs`](../crates/yuna-core/src/drawing/flights.rs),
 [ADR-0226](adr/0226-a-frame-is-given-to-the-gpu-and-ended-when-it-is-done.md)). The output holds its
 frame in flight, one at most: its list, the dmabufs it reads, which their clients do not get back, and
-what its refresh found. The task `yuna-gpu` ([`render/watch.rs`](../crates/yuna-core/src/render/watch.rs))
+what its refresh found. The task `yuna-gpu` ([`render/watch.rs`](../crates/yuna-core/src/drawing/render/watch.rs))
 waits for it and wakes the loop, which ends it: it learns when the drawing ended, from the GPU, or on
 the processor from that task
 ([ADR-0237](adr/0237-on-the-processor-a-frames-end-is-seen-by-the-task-that-waits-for-it.md)), takes the
@@ -500,7 +500,7 @@ arrange and call back but draw nothing, and the output is drawn again once it is
 failed, the image holds none until the output is drawn again: within a second, or at its next change once ten
 tries in a row failed.
 
-When a call says that the GPU is lost, [`recovery.rs`](../crates/yuna-core/src/recovery.rs) ends all it was
+When a call says that the GPU is lost, [`recovery.rs`](../crates/yuna-core/src/drawing/recovery.rs) ends all it was
 given, frames and captures, before another request is read; it opens the same device again, gives the
 outputs new images and the two tasks the new device to wait for, and has every output drawn whole, from
 the buffers the clients gave last. `Compositor::lose_gpu`, and an agent through `outputs`, lose it on
@@ -708,7 +708,7 @@ one buffer pixel to one physical pixel. A client that draws at an integer buffer
 when drawn ([debt](debt.md)).
 
 Where an X11 window is drawn is worked out by a module of Yuna's own
-([`render/x11_surface.rs`](../crates/yuna-core/src/render/x11_surface.rs),
+([`render/x11_surface.rs`](../crates/yuna-core/src/drawing/render/x11_surface.rs),
 [ADR-0124](adr/0124-x11-windows-across-outputs-of-different-scales.md)). Xwayland draws every
 window of its seat at one scale, *XWayland's scale* S: the largest of the seat's outputs when it
 started, fixed for its life. On an output of scale s, an X11 pixel covers s / S physical pixels:
@@ -997,12 +997,12 @@ before the request returns.
 A capture copies an output's *newest frame*
 ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)): the frame its armed refresh
 draws, if one is armed, else the frame its buffer holds. Nothing is drawn for a capture.
-[`capture.rs`](../crates/yuna-core/src/capture.rs) holds what each shows and when it is taken.
+[`capture.rs`](../crates/yuna-core/src/drawing/capture.rs) holds what each shows and when it is taken.
 
 No frame waits for one. As the frame it shows ends, before the output is drawn again, the loop gives
-the GPU a copy of its image ([`captures_out.rs`](../crates/yuna-core/src/captures_out.rs)): into memory,
+the GPU a copy of its image ([`captures_out.rs`](../crates/yuna-core/src/drawing/captures_out.rs)): into memory,
 or into a client's dmabuf. The task `yuna-copies`
-([`capture_task.rs`](../crates/yuna-core/src/capture_task.rs)) makes that memory. On lavapipe it touches each
+([`capture_task.rs`](../crates/yuna-core/src/drawing/capture_task.rs)) makes that memory. On lavapipe it touches each
 page first so that the queue drawing frames never has to fault the pages in. The task waits for the
 copy, then writes it into the clients' `wl_shm` buffers. The loop takes its answer and tells the client.
 On the manual clock the loop does it all itself, in the call that drew the frame.
@@ -1119,7 +1119,7 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   and its frame's boundary, its 5 MB image reserved. A seat has one capture at a time.
 - **What an action changed** ([`yuna-mcp/src/watching.rs`](../crates/yuna-mcp/src/watching.rs)). An action, a
   capture that waits for a still picture, and each capture kept for `pointer` hold a *watch* on an
-  output or a part of it ([`changes.rs`](../crates/yuna-core/src/changes.rs)): each frame drawn tells the
+  output or a part of it ([`changes.rs`](../crates/yuna-core/src/drawing/changes.rs)): each frame drawn tells the
   watches its damage. A timer looks whether the watch is still, armed again only while something was
   drawn. A press aimed at a capture reads that capture's watch, and is refused where the pixel was
   drawn again.
@@ -1880,7 +1880,7 @@ test.
    [`arrangement.rs`](../crates/yuna-motion/src/arrangement.rs).
 3. [`crates/yuna-core/src/lib.rs`](../crates/yuna-core/src/lib.rs), then
    [`compositor.rs`](../crates/yuna-core/src/compositor.rs) for a round,
-   [`frames.rs`](../crates/yuna-core/src/frames.rs) and [`shell.rs`](../crates/yuna-core/src/shell.rs),
+   [`frames.rs`](../crates/yuna-core/src/drawing/frames.rs) and [`shell.rs`](../crates/yuna-core/src/shell.rs),
    and a story of [`tests/headless/main.rs`](../crates/yuna/tests/headless/main.rs).
 4. For X11: [`xwayland/mod.rs`](../crates/yuna-core/src/xwayland/mod.rs), then
    [`xwayland/windows.rs`](../crates/yuna-core/src/xwayland/windows.rs) and the manager's

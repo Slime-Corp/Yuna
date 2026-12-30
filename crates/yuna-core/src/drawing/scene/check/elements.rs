@@ -31,11 +31,11 @@ use yuna_motion::Drawn;
 use yuna_types::Rect;
 use yuna_wayland::layer_shell::Layer;
 
-use crate::output::OutputState;
-use crate::render::{
+use crate::drawing::render::{
     X11Shown, popup_surface_corner, window_pixels, x11_menu_shown, x11_offset_on,
     x11_surface_corner, x11_window_shown,
 };
+use crate::output::OutputState;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 

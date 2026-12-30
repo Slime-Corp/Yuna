@@ -1,5 +1,5 @@
 //! Where X11 windows' surfaces lie on an output
-//! ([ADR-0068](../../../../docs/adr/0068-x11-windows-drawn-by-yuna-through-an-area-filter.md)): the
+//! ([ADR-0068](../../../../../docs/adr/0068-x11-windows-drawn-by-yuna-through-an-area-filter.md)): the
 //! scene draws them there (`scene/read.rs`), and the pointer hit-tests them there (`input.rs`,
 //! [`x11_surface_origin`]).
 //!
@@ -8,10 +8,10 @@
 //! output of scale s, an X11 pixel covers s / S physical pixels: the renderer copies the buffer
 //! texel for texel at s = S, averages it below, and scales it up above, on an output added since
 //! Xwayland started
-//! ([ADR-0206](../../../../docs/adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)).
+//! ([ADR-0206](../../../../../docs/adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)).
 //!
 //! A surface with a `wp_viewport`, which Xwayland sets while a fullscreen client emulates a mode
-//! ([ADR-0069](../../../../docs/adr/0069-fullscreen-x11-games-gamescope-and-xwaylands-emulated-modes-kept.md)),
+//! ([ADR-0069](../../../../../docs/adr/0069-fullscreen-x11-games-gamescope-and-xwaylands-emulated-modes-kept.md)),
 //! is as large, in X11 pixels, as its viewport's destination, and shows its viewport's source:
 //! its texels then cover the destination × s / S physical pixels, copied where that is one pixel
 //! a texel, as for a game that set the output's own mode.
@@ -387,8 +387,8 @@ mod tests {
     use yuna_types::Tiling;
 
     use super::*;
+    use crate::drawing::render::Device;
     use crate::output::OutputMode;
-    use crate::render::Device;
     use crate::seats::ServedSeat;
     use crate::state::State;
     use yuna_clock::ClockMode;

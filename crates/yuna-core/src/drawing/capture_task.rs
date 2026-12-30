@@ -369,7 +369,7 @@ mod tests {
     use super::*;
 
     fn a_waiter() -> GpuWaiter {
-        crate::render::vulkan::open(&crate::Device::Software)
+        crate::drawing::render::vulkan::open(&crate::Device::Software)
             .expect("a renderer")
             .waiter()
     }

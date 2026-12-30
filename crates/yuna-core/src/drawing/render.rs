@@ -1,5 +1,5 @@
 //! Drawing: the session's one renderer, `yuna-render`, on Vulkan
-//! ([ADR-0106](../../../docs/adr/0106-vulkan-alone-and-uwui-hosted-for-what-yuna-draws.md)), what
+//! ([ADR-0106](../../../../docs/adr/0106-vulkan-alone-and-uwui-hosted-for-what-yuna-draws.md)), what
 //! each output is drawn into, and where each surface lies on an output.
 //!
 //! - `render/vulkan.rs`: opens the renderer, and holds each output's [`Target`];

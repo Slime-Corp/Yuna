@@ -1,7 +1,7 @@
 # What an agent and its scripts can do on a seat
 
 Concerns: `crates/yuna-mcp/src`, `crates/yuna-socket/src/socket.rs`, `crates/yuna/src/msg.rs`, `crates/yuna/src/msg/call.rs`,
-`crates/yuna-core/src/changes.rs`, `crates/yuna-core/src/capture.rs`, `crates/yuna-process`, `crates/yuna/tests/contracts/tools-list.json`
+`crates/yuna-core/src/drawing/changes.rs`, `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-process`, `crates/yuna/tests/contracts/tools-list.json`
 
 `(owner)`: the owner decided it, and alone changes it.
 

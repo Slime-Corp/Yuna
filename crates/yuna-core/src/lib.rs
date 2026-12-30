@@ -28,10 +28,6 @@
 
 mod activation;
 mod canary;
-mod capture;
-mod capture_task;
-mod captures_out;
-mod changes;
 mod clock;
 pub mod colour;
 mod command;
@@ -39,22 +35,17 @@ mod compositor;
 mod congestion;
 mod dialog;
 mod dmabuf;
+mod drawing;
 mod events;
-mod fences;
-mod flights;
 mod frame_record;
-mod frames;
 mod input;
 mod keymap_file;
 mod layer_shell;
 mod locks;
 mod output;
 mod popups;
-mod recovery;
-mod render;
 pub mod rest;
 mod scale;
-mod scene;
 mod screencopy;
 mod seat_events;
 mod seat_protocol;
@@ -79,13 +70,6 @@ use tracing::Level;
 
 pub use activation::{MAX_KEPT_TOKENS_OF_CLIENTS_GONE, TOKEN_LIFETIME};
 #[doc(hidden)]
-pub use capture::axis_taps;
-pub use capture::{
-    CaptureMapping, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, LogicalRegion,
-    WatchedFrame,
-};
-pub use changes::{MAX_REGIONS, Watch};
-#[doc(hidden)]
 pub use clock::Deadline;
 pub use command::{
     MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME, agent_output_fits, new_output_mode,
@@ -96,12 +80,22 @@ pub use compositor::{
 };
 #[doc(hidden)]
 pub use compositor::{ClientKey, Waker};
-pub use flights::HeldFrames;
+#[doc(hidden)]
+pub use drawing::capture::axis_taps;
+pub use drawing::capture::{
+    CaptureMapping, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, LogicalRegion,
+    WatchedFrame,
+};
+pub use drawing::changes::{MAX_REGIONS, Watch};
+pub use drawing::flights::HeldFrames;
+pub use drawing::frames::HIDDEN_FRAME_INTERVAL;
+#[doc(hidden)]
+pub use drawing::recovery::Reopened;
+pub use drawing::render::Device;
 pub use frame_record::{
     CommitRecord, FrameOutcome, FramePage, FrameRecord, InputDevice, InputKind, InputRecord,
     KEPT_COMMITS, KEPT_FRAMES, KEPT_INPUTS, PageLimits,
 };
-pub use frames::HIDDEN_FRAME_INTERVAL;
 pub use input::{
     BUTTON_BACK, BUTTON_FORWARD, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, MAX_HELD_BUTTONS,
     MAX_HELD_KEYS, MAX_SCROLL_STEPS, MAX_TYPED, PointerDescription,
@@ -109,9 +103,6 @@ pub use input::{
 pub use layer_shell::{MAX_LAYER_SURFACES, MAX_LAYER_SURFACES_PER_CLIENT};
 pub use output::{InvalidOutput, MAX_OUTPUTS, OutputMode, RETIRED_GLOBAL_LIFETIME};
 pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
-#[doc(hidden)]
-pub use recovery::Reopened;
-pub use render::Device;
 pub use screencopy::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
 pub use seats::{MAX_CLIENTS_PER_SEAT, ServedSeat};
 pub use security_context::MAX_SANDBOXES_PER_SEAT;

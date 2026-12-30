@@ -22,8 +22,8 @@ use yuna_output::{News, NotShown, RefreshAt, Show, Timing, later};
 use yuna_types::{FrameId, OutputId};
 
 use crate::clock::Deadline;
-use crate::flights::{Ended, NOT_DRAWN, Refreshed};
-use crate::frames::{TakenFeedback, tell_presented};
+use crate::drawing::flights::{Ended, NOT_DRAWN, Refreshed};
+use crate::drawing::frames::{TakenFeedback, tell_presented};
 use crate::output::OutputState;
 use crate::state::State;
 

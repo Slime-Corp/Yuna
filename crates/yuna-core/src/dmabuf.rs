@@ -57,7 +57,8 @@ use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_render::{DmabufPlane, DmabufTarget, Renderer};
 use yuna_types::DeviceId;
 
-use crate::fences::is_unused;
+use crate::drawing::Drawing;
+use crate::drawing::fences::is_unused;
 use crate::state::State;
 
 /// What the `linux-dmabuf` global offers, and how the renderer reads the buffers it takes.
@@ -119,13 +120,13 @@ pub(crate) fn described(dmabuf: &Dmabuf, device: DeviceId) -> yuna_render::Dmabu
     }
 }
 
-/// Has `renderer` import `dmabuf`, new and for `device`, and let it go, or says why it cannot.
-fn try_import(renderer: &Renderer, dmabuf: &Dmabuf, device: DeviceId) -> Result<(), String> {
+/// Has the renderer import `dmabuf`, new and for `device`, and let it go, or says why it cannot.
+fn try_import(drawing: &mut Drawing, dmabuf: &Dmabuf, device: DeviceId) -> Result<(), String> {
     // A flag asks for an image turned upside down or interlaced, which it does not draw.
     if !dmabuf.flags().is_empty() {
         return Err("the renderer draws no turned nor interlaced dmabuf".to_owned());
     }
-    renderer
+    drawing
         .check_dmabuf(&described(dmabuf, device))
         .map_err(|error| error.to_string())
 }
@@ -441,10 +442,7 @@ impl DmabufHandler for State {
             return;
         }
         self.counters.dmabuf_imports += 1;
-        if let Some(hook) = &mut self.dmabuf_import_hook {
-            hook();
-        }
-        match try_import(&self.renderer, &dmabuf, device) {
+        match try_import(&mut self.drawing, &dmabuf, device) {
             // Its client may have sealed a plane's file against writing while Mesa imported it. A seal is never
             // taken off, nor a descriptor's mode changed, and the file never shrinks: whatever
             // its client does, a file that maps now mapped when Mesa mapped it.

@@ -1,5 +1,5 @@
 //! Yuna's scene ([`yuna_scene`]), fed at each refresh of an output what it shows
-//! ([ADR-0205](../../../../docs/adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)).
+//! ([ADR-0205](../../../../../docs/adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)).
 //! Its render list is the frame: [`SceneFeed::draw_frame`] latches it and gives it to the GPU; what
 //! the GPU then reads is held until it is done ([`GivenFrame`], `flights.rs`).
 //!
@@ -33,9 +33,10 @@ use yuna_scene::{
 use yuna_types::{DeviceId, OutputId, PixelRect};
 
 use crate::Error;
-use crate::flights::{no_room_for_a_frame, overdue_frame};
-use crate::frames::FailedDrawings;
-use crate::render::{self, Target};
+use crate::drawing::Drawing;
+use crate::drawing::flights::{no_room_for_a_frame, overdue_frame};
+use crate::drawing::frames::FailedDrawings;
+use crate::drawing::render::{self, Target};
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
@@ -202,7 +203,7 @@ impl SceneFeed {
         if let Ok(latch) = &latch {
             self.check_latched(state, index, shown, latch, whole);
         }
-        let renderer = &mut state.renderer;
+        let renderer = &mut state.drawing.renderer;
         // Before the frame is given to the GPU, which would have it wait for whoever draws in a
         // dmabuf still imported (ADR-0210).
         self.release_textures(renderer);
@@ -390,10 +391,36 @@ impl SceneFeed {
     }
 }
 
+/// What the scene is told of the surfaces and buffers that go.
+impl Drawing {
+    pub(crate) fn surface_destroyed(&mut self, surface: &WlSurface) {
+        self.buffers_changed = true;
+        if let Some(feed) = &mut self.scene_feed {
+            feed.surface_destroyed(surface);
+        }
+    }
+
+    /// A commit left `surface` without a buffer.
+    pub(crate) fn surface_emptied(&mut self, surface: &WlSurface) {
+        if let Some(feed) = &mut self.scene_feed {
+            feed.surface_emptied(surface);
+        }
+    }
+
+    /// `buffer` was destroyed. A dmabuf was imported when its buffer was created (`dmabuf.rs`): its
+    /// texture goes with it, even if nothing draws again.
+    pub(crate) fn buffer_destroyed(&mut self, buffer: &WlBuffer, is_dmabuf: bool) {
+        self.buffers_changed |= is_dmabuf;
+        if let Some(feed) = &mut self.scene_feed {
+            feed.buffer_destroyed(buffer);
+        }
+    }
+}
+
 impl State {
     /// Tells those who watch output `index` what `given`, its new frame, draws again.
     fn note_drawn_again(&mut self, index: usize, given: &GivenFrame) {
-        if self.watches.is_empty() {
+        if self.captures.watches.is_empty() {
             return;
         }
         let output = &self.outputs[index];
@@ -407,7 +434,9 @@ impl State {
             Damage::Whole => &whole,
             Damage::Rects(rects) => rects,
         };
-        self.watches.drew(output.id, rects, self.clock.now());
+        self.captures
+            .watches
+            .drew(output.id, rects, self.clock.now());
     }
 
     /// Draws what changed of output `index`, which shows `shown` and the X11 menus `menus`, by giving
@@ -426,11 +455,11 @@ impl State {
             return Err(no_room_for_a_frame(id));
         }
         // Taken out while it reads the state.
-        let Some(mut feed) = self.scene_feed.take() else {
+        let Some(mut feed) = self.drawing.scene_feed.take() else {
             return Err(no_frame(id, "it is being fed"));
         };
         let drawing = feed.draw_frame(self, index, shown);
-        self.scene_feed = Some(feed);
+        self.drawing.scene_feed = Some(feed);
         if let Ok(Some(given)) = &drawing {
             self.note_drawn_again(index, given);
         }

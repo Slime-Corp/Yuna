@@ -22,17 +22,18 @@ use yuna_render::{Readback, RenderError, Renderer, Submission};
 use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::Error;
-use crate::capture::{
+use crate::dmabuf::ClientDmabuf;
+use crate::drawing::Captures;
+use crate::drawing::capture::{
     Area, Asker, CaptureTicket, CapturedFrame, Destination, Failure, Memory, PendingCapture,
     WatchedFrame,
 };
-use crate::capture_task::{
+use crate::drawing::capture_task::{
     Abandoned, Answer, CaptureTask, CopiedInto, EndedCopy, GivenCopy, Job, SPARES_KEPT, ShmWrite,
 };
-use crate::changes::Watch;
-use crate::dmabuf::ClientDmabuf;
-use crate::recovery::CAPTURE_AGAIN;
-use crate::render::vulkan::frame_bound;
+use crate::drawing::changes::Watch;
+use crate::drawing::recovery::CAPTURE_AGAIN;
+use crate::drawing::render::vulkan::frame_bound;
 use crate::screencopy::ClientFrame;
 use crate::state::State;
 use crate::wlr_screencopy::{WlrBuffer, WlrFrame};
@@ -151,6 +152,24 @@ impl CapturesOut {
     }
 }
 
+impl Captures {
+    /// The clients of the frames that count among what each keeps beside its sessions, waiting or
+    /// copied now: `wlr-screencopy`'s, those abandoned, and those whose session `is_over`.
+    pub(crate) fn clients(
+        &self,
+        is_over: impl Fn(&ClientFrame) -> bool + Copy,
+    ) -> impl Iterator<Item = &ClientId> {
+        let waiting = self.pending.iter();
+        let waiting = waiting.filter_map(move |pending| match &pending.destination {
+            Destination::Client(frame) => is_over(frame).then(|| frame.client()),
+            Destination::Wlr(frame, _) => Some(frame.client()),
+            Destination::Nobody(Asker::Client(client)) => Some(client),
+            Destination::Agent { .. } | Destination::Nobody(Asker::Agent) => None,
+        });
+        waiting.chain(self.out.clients(is_over))
+    }
+}
+
 /// A copy the GPU makes, or whose pixels are being written.
 #[derive(Debug)]
 struct CopyOut {
@@ -238,7 +257,7 @@ fn damage_since(last: Option<&LastCopy>, size: (u32, u32), part: PixelRect) -> V
         Some(last) => {
             let changed = last.changes.rects().into_iter();
             changed
-                .filter_map(|rect| crate::changes::common(rect, part))
+                .filter_map(|rect| crate::drawing::changes::common(rect, part))
                 .map(from_corner)
                 .collect()
         }
@@ -258,29 +277,30 @@ struct SharedCopy {
 impl State {
     /// Has captures finished off the loop, which `answered` wakes, unless the clock is manual.
     pub(crate) fn finish_captures_apart(&mut self, answered: Waker) -> Result<(), Error> {
-        self.captures_out.answered = Some(answered);
+        self.captures.out.answered = Some(answered);
         let task = self
-            .captures_out
-            .task_of(&self.renderer, self.clock.mode())?;
-        self.captures_out.replace_task(task);
+            .captures
+            .out
+            .task_of(&self.drawing.renderer, self.clock.mode())?;
+        self.captures.out.replace_task(task);
         Ok(())
     }
 
     /// A number no other capture has.
     pub(crate) fn number_capture(&mut self) -> u64 {
-        self.captures_out.number()
+        self.captures.out.number()
     }
 
     /// How many copies the GPU makes, or are being written.
     pub(crate) fn copies_out(&self) -> usize {
-        self.captures_out.out.len()
+        self.captures.out.out.len()
     }
 
     /// Whether an agent may ask one more capture: [`MAX_AGENT_COPIES`].
     pub(crate) fn may_copy_for_an_agent(&self) -> bool {
-        let out = self.captures_out.out.iter();
+        let out = self.captures.out.out.iter();
         let copied = out.filter(|out| matches!(out.to, CopiedTo::Agent(_)));
-        let waiting = self.pending_captures.iter().filter(|pending| {
+        let waiting = self.captures.pending.iter().filter(|pending| {
             matches!(
                 pending.destination,
                 Destination::Agent { .. } | Destination::Nobody(Asker::Agent)
@@ -291,11 +311,11 @@ impl State {
 
     /// Has the task do `job`, or the loop itself in its place.
     pub(crate) fn ask_capture_task(&mut self, job: Job) {
-        let job = match (job, &mut self.captures_out.held) {
+        let job = match (job, &mut self.captures.out.held) {
             (Job::Finish(given), Some(held)) => return held.push(given),
             (job, _) => job,
         };
-        match self.captures_out.task.ask(job) {
+        match self.captures.out.task.ask(job) {
             Ok(answer) => {
                 if let Some(answer) = answer {
                     self.capture_answered(answer);
@@ -312,7 +332,7 @@ impl State {
     /// Takes the task's answers.
     pub(crate) fn take_capture_answers(&mut self) {
         loop {
-            match self.captures_out.task.next_answer() {
+            match self.captures.out.task.next_answer() {
                 Ok(Some(answer)) => self.capture_answered(answer),
                 Ok(None) => return,
                 Err(_) => return self.capture_task_ended(),
@@ -324,11 +344,11 @@ impl State {
     /// its work from now on.
     fn capture_task_ended(&mut self) {
         tracing::error!("the captures' task ended: the loop finishes captures itself");
-        while let Ok(Some(answer)) = self.captures_out.task.next_answer() {
+        while let Ok(Some(answer)) = self.captures.out.task.next_answer() {
             self.capture_answered(answer);
         }
-        let bound = frame_bound(&self.renderer);
-        self.captures_out.task = CaptureTask::inline(self.renderer.waiter(), bound);
+        let bound = frame_bound(&self.drawing.renderer);
+        self.captures.out.task = CaptureTask::inline(self.drawing.renderer.waiter(), bound);
         self.fail_copies_out("the task that finishes captures ended");
         self.reconsider_wlr_captures();
         self.ask_memory_again();
@@ -336,7 +356,7 @@ impl State {
 
     /// Fails every copy given to the GPU, which was lost with them.
     pub(crate) fn fail_lost_copies(&mut self, why: &str) {
-        if let Some(held) = &mut self.captures_out.held {
+        if let Some(held) = &mut self.captures.out.held {
             held.clear();
         }
         self.fail_copies_out(why);
@@ -344,7 +364,7 @@ impl State {
 
     /// Fails every copy the GPU was given.
     fn fail_copies_out(&mut self, why: &str) {
-        for copy in std::mem::take(&mut self.captures_out.out) {
+        for copy in std::mem::take(&mut self.captures.out.out) {
             self.fail_copy(copy.to, why);
         }
     }
@@ -352,7 +372,8 @@ impl State {
     /// Asks again the memory of every capture that waits for it.
     fn ask_memory_again(&mut self) {
         let waiting: Vec<(u64, usize)> = self
-            .pending_captures
+            .captures
+            .pending
             .iter()
             .filter(|pending| matches!(pending.memory, Memory::Asked))
             .map(|pending| (pending.capture, self.bytes_to_copy(pending)))
@@ -381,17 +402,18 @@ impl State {
     pub(crate) fn take_back_agent_memory(&mut self, memory: Readback) {
         let now = self.clock.now();
         let keep = self
-            .captures_out
+            .captures
+            .out
             .last_agent_memory
             .is_some_and(|last| now.saturating_sub(last) <= SPARES_KEPT);
-        self.captures_out.last_agent_memory = Some(now);
+        self.captures.out.last_agent_memory = Some(now);
         self.reuse_memory(Some(memory), keep);
     }
 
     /// As [`State::take_back_memory`]; kept a while for the next capture if `keep`.
     fn reuse_memory(&mut self, memory: Option<Readback>, keep: bool) {
         match memory {
-            Some(memory) if self.renderer.made(&memory) => {
+            Some(memory) if self.drawing.renderer.made(&memory) => {
                 self.ask_capture_task(Job::TakeBack { memory, keep });
             }
             // A lost device's, which the last to go closes: here alone (`render/watch.rs`).
@@ -403,9 +425,9 @@ impl State {
     /// Has the copies given to the GPU from now on kept from ending, or ends those kept: a test's.
     pub(crate) fn hold_captures(&mut self, hold: bool) {
         if hold {
-            self.captures_out.held.get_or_insert_default();
+            self.captures.out.held.get_or_insert_default();
         } else {
-            for given in self.captures_out.held.take().unwrap_or_default() {
+            for given in self.captures.out.held.take().unwrap_or_default() {
                 self.ask_capture_task(Job::Finish(given));
             }
         }
@@ -434,7 +456,7 @@ impl State {
             width,
             height,
         };
-        let mut shared = std::mem::take(&mut self.captures_out.shared);
+        let mut shared = std::mem::take(&mut self.captures.out.shared);
         let deferred = self.defer_same_pictures(output.drawn_frames, captures);
         for capture in captures.drain(..) {
             let memory = capture.memory.held();
@@ -455,7 +477,7 @@ impl State {
                             .is_some_and(|pixels| pixels.holds(bytes_of(part)))
                         {
                             let why = "its output grew: capture it again";
-                            self.captured.push((ticket, Err(why.to_owned())));
+                            self.captures.done.push((ticket, Err(why.to_owned())));
                             self.take_back_memory(memory);
                             continue;
                         }
@@ -465,14 +487,17 @@ impl State {
                             window,
                             presented,
                             scale: self.outputs[index].mode.scale().get(),
-                            changes: self.watches.watch(self.outputs[index].id, Some(part)),
+                            changes: self
+                                .captures
+                                .watches
+                                .watch(self.outputs[index].id, Some(part)),
                         };
                         let given = self.give_copy(index, part, memory);
                         let to = CopiedTo::Agent(agent);
                         self.copy_given(index, given, part, (to, Vec::new()), presented);
                     }
                     Err(why) => {
-                        self.captured.push((ticket, Err(why)));
+                        self.captures.done.push((ticket, Err(why)));
                         self.take_back_memory(memory);
                     }
                 },
@@ -501,11 +526,11 @@ impl State {
             let to = (CopiedTo::Clients(copy.clients), copy.writes);
             self.copy_given(index, given, copy.part, to, presented);
         }
-        self.captures_out.shared = shared;
+        self.captures.out.shared = shared;
         if !deferred.is_empty() {
             // Inline completions can reconsider pending requests in the middle of
             // this batch. Only let them see duplicates once every copy was submitted.
-            self.pending_captures.extend(deferred);
+            self.captures.pending.extend(deferred);
             self.reconsider_wlr_captures();
         }
     }
@@ -544,7 +569,7 @@ impl State {
 
     /// Has the GPU copy, for `frame`, output `index`'s last frame into its client's `dmabuf`, imported
     /// for that copy alone: a driver may have each frame given meanwhile wait for whatever uses it
-    /// ([ADR-0210](../../../docs/adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).
+    /// ([ADR-0210](../../../../docs/adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).
     fn copy_into_dmabuf(
         &mut self,
         index: usize,
@@ -552,7 +577,7 @@ impl State {
         dmabuf: &ClientDmabuf,
         presented: RefreshAt,
     ) {
-        let mut into = match dmabuf.copy_target(&self.renderer, self.dmabuf_offer) {
+        let mut into = match dmabuf.copy_target(&self.drawing.renderer, self.dmabuf_offer) {
             Ok(into) => into,
             Err(error) => {
                 let output = self.outputs[index].id.0;
@@ -563,7 +588,7 @@ impl State {
         let part = frame.part();
         let copy = self.client_copy(index, part, ClientEnd::Wlr(frame));
         let target = &mut self.outputs[index].target;
-        let given = target.copy_to_dmabuf(&mut self.renderer, part, &mut into);
+        let given = target.copy_to_dmabuf(&mut self.drawing.renderer, part, &mut into);
         let given = given.map(|submission| (submission, CopiedInto::Dmabuf(into)));
         let to = (CopiedTo::Clients(vec![copy]), Vec::new());
         self.copy_given(index, given, part, to, presented);
@@ -579,7 +604,10 @@ impl State {
         let began = Instant::now();
         let mut pixels = memory.ok_or(RenderError::OutOfMemory)?;
         let output = &mut self.outputs[index];
-        let submission = match output.target.copy(&mut self.renderer, part, &mut pixels) {
+        let submission = match output
+            .target
+            .copy(&mut self.drawing.renderer, part, &mut pixels)
+        {
             Ok(submission) => submission,
             Err(error) => {
                 self.take_back_memory(Some(pixels));
@@ -612,8 +640,8 @@ impl State {
             Ok(given) => given,
             Err(error) => return self.copy_failed(output, to, &error),
         };
-        let copy = self.captures_out.number();
-        self.captures_out.out.push(CopyOut {
+        let copy = self.captures.out.number();
+        self.captures.out.out.push(CopyOut {
             copy,
             output,
             presented_at: presented.at,
@@ -645,14 +673,14 @@ impl State {
             copied: LastCopy {
                 drawn_frames: output.drawn_frames,
                 size,
-                changes: self.watches.watch(output.id, None),
+                changes: self.captures.watches.watch(output.id, None),
             },
         }
     }
 
     /// A copy ended: its agent has its pixels, its clients are told.
     fn copy_ended(&mut self, ended: EndedCopy) {
-        let out = &mut self.captures_out.out;
+        let out = &mut self.captures.out.out;
         let Some(at) = out.iter().position(|out| out.copy == ended.copy) else {
             // Failed already.
             if let Ok((_, pixels)) = ended.ended {
@@ -682,12 +710,13 @@ impl State {
                     pixels,
                 );
                 let changes = agent.changes;
-                self.captured
+                self.captures
+                    .done
                     .push((agent.ticket, Ok(WatchedFrame { frame, changes })));
             }
             (CopiedTo::Agent(agent), None) => {
                 let why = "its pixels were lost".to_owned();
-                self.captured.push((agent.ticket, Err(why)));
+                self.captures.done.push((agent.ticket, Err(why)));
             }
             (CopiedTo::Clients(clients), pixels) => {
                 // One that copied before copies again.
@@ -737,7 +766,7 @@ impl State {
     /// Tells those `to` goes to that it failed, for `why`: each may ask again.
     fn fail_copy(&mut self, to: CopiedTo, why: &str) {
         match to {
-            CopiedTo::Agent(agent) => self.captured.push((agent.ticket, Err(why.to_owned()))),
+            CopiedTo::Agent(agent) => self.captures.done.push((agent.ticket, Err(why.to_owned()))),
             CopiedTo::Clients(clients) => {
                 for client in clients {
                     client.abandoned.abandon();

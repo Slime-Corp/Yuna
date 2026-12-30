@@ -8,7 +8,7 @@ use yuna_types::{
 };
 
 use super::*;
-use crate::scene::picture::ShownGroup;
+use crate::drawing::scene::picture::ShownGroup;
 
 const SHAPE: Shape = Shape {
     width: 300,

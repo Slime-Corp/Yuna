@@ -70,9 +70,9 @@ use super::menus::MenuPlace;
 use super::properties::{FrameExtents, Properties, SizeHints, Wishes, X11Rect};
 use crate::activation::TokenOrigin;
 use crate::command::refusal;
+use crate::drawing::render::{x11_buffer_size, x11_surface_size};
 use crate::input::window_of_surface;
 use crate::output::OutputState;
-use crate::render::{x11_buffer_size, x11_surface_size};
 use crate::shell::{Shell, Told, Toplevel, has_buffer};
 use crate::state::State;
 

@@ -96,7 +96,7 @@ expect_stopped lints "a warning in code only the parity canaries' feature compil
 expect_stopped lints "an unsafe block without its SAFETY comment" "undocumented_unsafe_blocks|SAFETY" \
     "printf '\n/// Unsafe.\n#[expect(unsafe_code, reason = \"a case of test-check.sh\")]\npub fn reads() -> u8 { unsafe { *(&1u8 as *const u8) } }\n' >> crates/yuna-core/src/lib.rs"
 expect_stopped lints "a module expecting unsafe code it does not hold (ADR-0151)" "lint expectation is unfulfilled" \
-    "sed -i '1i #![expect(unsafe_code, reason = \"a case of test-check.sh\")]' crates/yuna-core/src/frames.rs"
+    "sed -i '1i #![expect(unsafe_code, reason = \"a case of test-check.sh\")]' crates/yuna-core/src/drawing/frames.rs"
 expect_stopped lints "an expect of a lint without its reason" "allow_attributes_without_reason|without a reason" \
     "printf '\\n/// Nothing.\\n#[expect(dead_code)]\\nfn unused() {}\\n' >> crates/yuna-core/src/lib.rs"
 expect_stopped lints "a thread_local! under another name (ADR-0151)" "disallowed macro .std::thread_local." \
@@ -118,7 +118,7 @@ expect_stopped map "rustix in a pure crate" "yuna-motion \\(level 1\\) depends o
 expect_stopped map "one more unsafe block in a module listed" "dmabuf.rs holds 3 .unsafe., its entry 2" \
     "printf '\n/// Reads a byte.\npub(crate) fn reads() -> u8 {\n    // SAFETY: the pointer comes from a reference, alive for the read.\n    unsafe { *(&1u8 as *const u8) }\n}\n' >> crates/yuna-core/src/dmabuf.rs"
 expect_stopped map "an unsafe block in a module not listed, with its expect" "frames.rs holds 1 .unsafe. without an entry" \
-    "printf '\n/// Reads a byte.\n#[expect(unsafe_code, reason = \"a case of test-check.sh\")]\npub(crate) fn reads() -> u8 {\n    // SAFETY: the pointer comes from a reference, alive for the read.\n    unsafe { *(&1u8 as *const u8) }\n}\n' >> crates/yuna-core/src/frames.rs"
+    "printf '\n/// Reads a byte.\n#[expect(unsafe_code, reason = \"a case of test-check.sh\")]\npub(crate) fn reads() -> u8 {\n    // SAFETY: the pointer comes from a reference, alive for the read.\n    unsafe { *(&1u8 as *const u8) }\n}\n' >> crates/yuna-core/src/drawing/frames.rs"
 expect_stopped map "an allow of unsafe code" ".allow. names .unsafe_code." \
     "printf '\n/// Nothing.\n#[allow(unsafe_code)]\npub fn nothing() {}\n' >> crates/yuna-core/src/lib.rs"
 expect_stopped map "a static not listed" ".static NEXT_RUN. is a global" \
@@ -147,8 +147,8 @@ expect_stopped map "a pure crate's root without its forbid" "the root of yuna-mo
     "sed -i '/^#!\\[forbid(unsafe_code)\\]$/d' crates/yuna-motion/src/lib.rs"
 expect_stopped map "a module with fewer unsafe than its entry" "dmabuf.rs holds 2 .unsafe., fewer than its entry's 3" \
     "sed -i 's|^\"crates/yuna-core/src/dmabuf.rs\" = { count = 2 }$|\"crates/yuna-core/src/dmabuf.rs\" = { count = 3 }|' crates/map.toml"
-expect_stopped map "an unsafe entry that matches nothing" "\\[unsafe-code\\] .crates/yuna-core/src/frames.rs. matches nothing" \
-    "sed -i 's|^\\[unsafe-code\\]$|&\n\"crates/yuna-core/src/frames.rs\" = { count = 1 }|' crates/map.toml"
+expect_stopped map "an unsafe entry that matches nothing" "\\[unsafe-code\\] .crates/yuna-core/src/drawing/frames.rs. matches nothing" \
+    "sed -i 's|^\\[unsafe-code\\]$|&\n\"crates/yuna-core/src/drawing/frames.rs\" = { count = 1 }|' crates/map.toml"
 expect_stopped map "an unsafe entry in a pure crate" "in the .src/. of yuna-layout, which may not" \
     "sed -i 's|^\\[unsafe-code\\]$|&\n\"crates/yuna-layout/src/area.rs\" = { count = 1 }|' crates/map.toml"
 expect_stopped map "two statics of one name in a file" "two statics named STARTING_OPEN_FILES_LIMIT in crates/yuna-process/src/process.rs" \
@@ -164,11 +164,11 @@ expect_stopped map "a wayland-rs entry for a file that no longer names it" "comm
 expect_stopped map "a field added to State without an entry" "field .extra_field. of .State. has no entry under \\[state-fields\\]" \
     "sed -i 's|^    pub layer_shell: crate::layer_shell::LayerShell,$|&\n    pub extra_field: bool,|' crates/yuna-core/src/state.rs"
 expect_stopped map "a field added to State without its reason" "lack a .reason., [0-9]+ from before M2.21 alone may" \
-    "sed -i 's/^pub(crate) struct State {$/&\n    pub extra_field: bool,/' crates/yuna-core/src/state.rs && printf 'extra_field = { crate = \"yuna-core\", until = \"M2.23\" }\n' >> crates/map.toml"
+    "sed -i 's/^pub(crate) struct State {$/&\n    pub extra_field: bool,/' crates/yuna-core/src/state.rs && printf 'extra_field = { crate = \"yuna-core\", until = \"M2.19\" }\n' >> crates/map.toml"
 expect_stopped map "a protocol module naming State" "layer_shell/place.rs:[0-9]+ names .State.: a protocol module" \
     "printf 'use crate::state::State;\n' >> crates/yuna-core/src/layer_shell/place.rs"
 expect_stopped map "a state-fields entry for a field no longer on State" "field .gone_field. under \\[state-fields\\] .* is no longer on .State." \
-    "printf 'gone_field = { crate = \"yuna-core\", until = \"M2.23\" }\n' >> crates/map.toml"
+    "printf 'gone_field = { crate = \"yuna-core\", until = \"M2.19\" }\n' >> crates/map.toml"
 expect_stopped first-tests "a test of the first half that fails" "motion_broken::fails \\.\\.\\. FAILED" \
     "printf '\n#[cfg(test)]\nmod motion_broken { #[test] fn fails() { panic!(\"broken\") } }\n' >> crates/yuna-core/src/lib.rs"
 expect_stopped other-tests "a test of the other half that fails" "test broken::fails \\.\\.\\. FAILED" \
@@ -206,9 +206,9 @@ expect_stopped indexes "a changelog fragment badly named" "something.md" \
 expect_stopped indexes "a page of rules that names what is gone" "nothing is named .MAX_[A-Z]" \
     "printf -- '- **Gone.** \`MAX_%s\` holds it.\n' HELD_NOWHERE >> docs/rules/agents-tools.md"
 expect_stopped script-tests "SlimeEngine's job leaving out the drawing path" "files the job needs" \
-    "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna-core/src/render.rs\"|' .github/workflows/slimeengine.yml"
+    "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna-core/src/drawing/render.rs\"|' .github/workflows/slimeengine.yml"
 expect_stopped script-tests "Opium's job leaving out the drawing path" "files the job needs" \
-    "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna-core/src/render.rs\"|' .github/workflows/opium.yml"
+    "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna-core/src/drawing/render.rs\"|' .github/workflows/opium.yml"
 
 expect_stopped script-tests "a step that no job of CI runs" "each step runs in one job of CI" \
     "sed -i 's/except first-tests other-tests played-tests wlcs/except first-tests other-tests played-tests wlcs rustdoc/' .github/workflows/ci.yml"

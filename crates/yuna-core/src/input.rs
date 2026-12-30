@@ -53,10 +53,10 @@ pub use yuna_seat::{MAX_HELD_BUTTONS, MAX_HELD_KEYS};
 
 use crate::Error;
 use crate::command::refusal;
+use crate::drawing::render;
 use crate::frame_record::{InputDevice, InputKind};
 use crate::output::OutputState;
 use crate::popups::popup_toplevel;
-use crate::render;
 use crate::seat_events::on_layout;
 use crate::seat_protocol::Cursor;
 use crate::shell::Toplevel;

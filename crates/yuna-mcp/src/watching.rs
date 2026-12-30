@@ -6,7 +6,7 @@
 //! draw, short beside an agent's own turn. The wait lasts `watch_ms` at most, [`WATCH`] unless the
 //! call says otherwise, so that a program that never stops drawing costs that; the answer then says
 //! `still: false`. It costs one timer, armed again only while something was drawn since, and no
-//! work of its own in between: the frames tell their damage to the seat's watches (`yuna-core/src/changes.rs`),
+//! work of its own in between: the frames tell their damage to the seat's watches (`yuna-core/src/drawing/changes.rs`),
 //! the windows' news come from the seat's log.
 //!
 //! What it tells is what changed since the call, whoever changed it: a clock that ticks in a corner

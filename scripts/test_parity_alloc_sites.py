@@ -60,7 +60,7 @@ class Sites(unittest.TestCase):
         self.assertIn("+4.00 outside: _mesa_new_framebuffer (in libgallium-26.3.0.so)", lines[1])
 
     def test_a_source_files_folders_do_not_make_two_sites(self):
-        whole = [MALLOC, "0x2: <yuna_core::state::State>::draw (/build/crates/yuna-core/src/frames.rs:12)"]
+        whole = [MALLOC, "0x2: <yuna_core::state::State>::draw (/build/crates/yuna-core/src/drawing/frames.rs:12)"]
         work = self.work(
             {
                 "base_partial_dhat-120_1": [(yuna(10), 120)],

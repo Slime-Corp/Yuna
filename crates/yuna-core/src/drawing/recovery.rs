@@ -14,16 +14,16 @@
 //! What fails is tried again within a second ([`AGAIN_AFTER`]), [`MOST_TRIES`] times in a row at most, so
 //! that an output neither stays as it was nor keeps a failing GPU busy: an output's drawing then waits
 //! for something to change; a GPU that does not come back ends Yuna, as a crash
-//! ([ADR-0080](../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).
+//! ([ADR-0080](../../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).
 
 use std::time::Duration;
 
 use yuna_render::{Fault, Renderer};
 
 use crate::Error;
-use crate::capture::Failure;
 use crate::clock::Deadline;
-use crate::render::{Device, Target, vulkan};
+use crate::drawing::capture::Failure;
+use crate::drawing::render::{Device, Target, vulkan};
 use crate::rest::DrawCause;
 use crate::state::State;
 
@@ -126,7 +126,7 @@ impl State {
     pub(crate) fn try_no_more(&mut self, index: usize) {
         let tries = std::mem::take(&mut self.outputs[index].tries);
         let others_wait = || self.outputs.iter().any(|output| output.tries.waits);
-        if tries.waits && !others_wait() && !self.renderer.is_lost() {
+        if tries.waits && !others_wait() && !self.drawing.renderer.is_lost() {
             self.clock.disarm(Deadline::Again);
         }
     }
@@ -148,12 +148,12 @@ impl State {
 
     /// Opens the GPU again if it was lost: see the module's documentation.
     pub(crate) fn recover_from_a_loss(&mut self) {
-        if !self.renderer.is_lost() || self.recovery.given_up.is_some() {
+        if !self.drawing.renderer.is_lost() || self.drawing.recovery.given_up.is_some() {
             return;
         }
         self.end_what_was_lost();
         let now = self.clock.now();
-        let recovery = &mut self.recovery;
+        let recovery = &mut self.drawing.recovery;
         if now < recovery.not_before {
             self.clock.arm(Deadline::Again, recovery.not_before);
             return;
@@ -172,14 +172,15 @@ impl State {
             }
             Err(error) => {
                 tracing::error!(%error, "the GPU was lost, and does not open again yet");
-                self.clock.arm(Deadline::Again, self.recovery.not_before);
+                self.clock
+                    .arm(Deadline::Again, self.drawing.recovery.not_before);
             }
         }
     }
 
     /// Why Yuna cannot go on, once it stopped trying to open the GPU again.
     pub(crate) fn check_the_gpu_came_back(&self) -> Result<(), Error> {
-        match &self.recovery.given_up {
+        match &self.drawing.recovery.given_up {
             None => Ok(()),
             Some(why) => Err(Error::Renderer(why.clone())),
         }
@@ -194,12 +195,12 @@ impl State {
 
     /// Opens the renderer again, on the same device, and has every output drawn again.
     fn open_again(&mut self) -> Result<(), Error> {
-        if self.recovery.reopened == Reopened::Refused {
+        if self.drawing.recovery.reopened == Reopened::Refused {
             return Err(Error::Renderer("a test has none open".to_owned()));
         }
-        let renderer = vulkan::open(&self.recovery.device)?;
+        let renderer = vulkan::open(&self.drawing.recovery.device)?;
         // Another one could not read the buffers its clients made for the first.
-        if renderer.device() != self.renderer.device() {
+        if renderer.device() != self.drawing.renderer.device() {
             return Err(Error::Renderer(
                 "another GPU is there in its place".to_owned(),
             ));
@@ -214,17 +215,17 @@ impl State {
     /// Draws through `renderer` from now on, each output into its one of `images`.
     fn draw_through(&mut self, renderer: Renderer, images: Vec<Target>) -> Result<(), Error> {
         // Both made before either takes its place: each waits for its own renderer's work alone.
-        let watch = self.frames_out.watch_of(&renderer)?;
-        let task = self.captures_out.task_of(&renderer, self.clock.mode())?;
-        self.frames_out.replace_watch(watch);
-        self.captures_out.replace_task(task);
+        let watch = self.drawing.frames_out.watch_of(&renderer)?;
+        let task = self.captures.out.task_of(&renderer, self.clock.mode())?;
+        self.drawing.frames_out.replace_watch(watch);
+        self.captures.out.replace_task(task);
         // Those left waited for memory of the lost GPU's, for nobody any more.
-        self.pending_captures.clear();
-        *self.renderer = renderer;
+        self.captures.pending.clear();
+        *self.drawing.renderer = renderer;
         for (output, image) in self.outputs.iter_mut().zip(images) {
             output.target = image;
         }
-        if self.recovery.reopened == Reopened::Lost {
+        if self.drawing.recovery.reopened == Reopened::Lost {
             self.fail_renderer(Fault::DeviceLost);
         }
         for index in 0..self.outputs.len() {
@@ -236,11 +237,11 @@ impl State {
 
     /// Has the renderer fail as `fault` says: a test's, and [`Compositor::lose_gpu`](crate::Compositor)'s.
     pub(crate) fn fail_renderer(&mut self, fault: Fault) {
-        self.renderer.fail(fault);
+        self.drawing.renderer.fail(fault);
     }
 
     /// What the renderers opened again from now on are: a test's.
     pub(crate) fn have_renderers_open(&mut self, reopened: Reopened) {
-        self.recovery.reopened = reopened;
+        self.drawing.recovery.reopened = reopened;
     }
 }

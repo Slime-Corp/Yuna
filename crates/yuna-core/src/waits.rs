@@ -45,7 +45,7 @@ use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_surfaces::UpdateNumber;
 
 use crate::dmabuf::ClientDmabuf;
-use crate::fences::{FenceId, Fences, pending_drawing, pending_use};
+use crate::drawing::fences::{FenceId, Fences, pending_drawing, pending_use};
 use crate::layer_shell::BufferChange;
 use crate::state::{ClientState, State};
 
@@ -247,7 +247,7 @@ impl Waits {
                 Some(unfinished) => unfinished(buffer.id().protocol_id()),
                 None => dmabuf
                     .handles()
-                    .any(|file| crate::fences::is_done(file) == Ok(false)),
+                    .any(|file| crate::drawing::fences::is_done(file) == Ok(false)),
             };
             if !unfinished {
                 continue;

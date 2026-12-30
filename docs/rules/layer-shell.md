@@ -2,8 +2,8 @@
 
 Concerns: `crates/yuna-core/src/layer_shell`, `crates/yuna-wayland/src/layer_shell.rs`,
 `crates/yuna-layout/src/area.rs`, `crates/yuna-core/src/output.rs`, `crates/yuna-core/src/input.rs`,
-`crates/yuna-core/src/frames.rs`, `crates/yuna-core/src/popups.rs`, `crates/yuna-core/src/waits.rs`,
-`crates/yuna-core/src/scene/read.rs`, `crates/yuna/tests/headless/layer_shell.rs`
+`crates/yuna-core/src/drawing/frames.rs`, `crates/yuna-core/src/popups.rs`, `crates/yuna-core/src/waits.rs`,
+`crates/yuna-core/src/drawing/scene/read.rs`, `crates/yuna/tests/headless/layer_shell.rs`
 
 `(owner)`: the owner decided it, and alone changes it.
 

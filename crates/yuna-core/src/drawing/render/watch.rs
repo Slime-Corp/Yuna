@@ -11,7 +11,7 @@ use yuna_loop::Waker;
 use yuna_render::{Frame, GpuWaiter, RenderError};
 
 use crate::Error;
-use crate::flights::MOST_FRAMES_OUT;
+use crate::drawing::flights::MOST_FRAMES_OUT;
 use crate::tasks::{Joined, Task, TaskThread, spawn};
 
 /// How long the task waits for the GPU before it looks whether it is asked to stop: ten looks a
@@ -219,7 +219,8 @@ mod tests {
     use super::*;
 
     fn a_watch() -> FrameWatch {
-        let renderer = crate::render::vulkan::open(&crate::Device::Software).expect("a renderer");
+        let renderer =
+            crate::drawing::render::vulkan::open(&crate::Device::Software).expect("a renderer");
         let (done, _source) = yuna_loop::waker().expect("a ping");
         FrameWatch::start(renderer.waiter(), Duration::from_secs(1), done).expect("a task")
     }

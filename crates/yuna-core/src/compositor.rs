@@ -30,18 +30,19 @@ use yuna_types::{OutputId, PixelRect, Rect, SeatId, Tiling, WindowId, WindowShel
 
 use crate::Error;
 use crate::canary::ParityCanary;
-use crate::capture::{CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, WatchedFrame};
-use crate::changes::Watch;
 use crate::clock::Deadline;
 use crate::colour::SurfaceColourDescription;
-use crate::flights::HeldFrames;
+use crate::drawing::capture::{
+    CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, WatchedFrame,
+};
+use crate::drawing::changes::Watch;
+use crate::drawing::flights::HeldFrames;
+use crate::drawing::render::Device;
+use crate::drawing::render::vulkan::red_first;
 use crate::frame_record::{FramePage, PageLimits};
 use crate::input::PointerDescription;
 use crate::output::{OutputMode, output_error};
-use crate::render::Device;
-use crate::render::vulkan::red_first;
 use crate::rest::{RestCounts, Source, Wake};
-use crate::scene::SceneFeed;
 use crate::seats::ServedSeat;
 use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
@@ -558,11 +559,8 @@ impl Compositor {
             (config.seat, config.first_id),
             (config.tiling, config.animations),
         )?;
-        state.scene_feed = Some(SceneFeed::new(
-            state.renderer.longest_side(),
-            state.dmabuf_offer.device,
-            config.check_scene,
-        ));
+        let device = state.dmabuf_offer.device;
+        state.drawing.feed_scene(device, config.check_scene);
         let handle = event_loop.handle();
         let (told, source) = waker().map_err(|e| Error::EventLoop(e.to_string()))?;
         handle
@@ -669,7 +667,8 @@ impl Compositor {
         if let Some(spin) = canary.drawing_spin() {
             // The hook runs before Yuna reads the time a drawing ended at: the frame's time
             // counts the spin. No shipped build has a canary, so no hook of the tests' is replaced.
-            state.draw_hook = Some(Box::new(move |_| crate::canary::spin_for(spin)));
+            let spinning = move |_: &mut Clock<Deadline>| crate::canary::spin_for(spin);
+            state.drawing.set_draw_hook(Box::new(spinning));
         }
         Ok(Compositor {
             xwayland,
@@ -1783,7 +1782,7 @@ impl Compositor {
     /// at. With the manual clock, a hook that passes time ([`Clock::pass`]) makes drawing
     /// take that long.
     pub fn set_draw_hook(&mut self, hook: impl FnMut(&mut Clock<Deadline>) + 'static) {
-        self.state.draw_hook = Some(Box::new(hook));
+        self.state.drawing.set_draw_hook(Box::new(hook));
     }
 
     /// Has each frame given to the GPU from now on held in flight, or overdue, as `held` says, in place
@@ -1821,12 +1820,12 @@ impl Compositor {
 
     /// The bytes the renderer holds of what its clients show.
     pub fn texture_bytes(&self) -> u64 {
-        self.state.renderer.memory().textures
+        self.state.drawing.memory().textures
     }
 
     /// The bytes of the clients' dmabufs the renderer holds imported.
     pub fn imported_bytes(&self) -> u64 {
-        self.state.renderer.memory().imported
+        self.state.drawing.memory().imported
     }
 
     /// The dmabufs the renderer held imported when `output`'s last frame was given to the GPU, those
@@ -1841,7 +1840,7 @@ impl Compositor {
     /// before the import took it: a test makes there what a client could do while the renderer
     /// imports, such as seal the file against writing.
     pub fn set_dmabuf_import_hook(&mut self, hook: impl FnMut() + 'static) {
-        self.state.dmabuf_import_hook = Some(Box::new(hook));
+        self.state.drawing.set_dmabuf_import_hook(Box::new(hook));
     }
 
     /// Sets what tells the fence of a client's buffer, by the buffer's id in its client's protocol,
@@ -1888,12 +1887,7 @@ impl Compositor {
                 output.0
             )));
         }
-        let output = &mut self.state.outputs[index];
-        let renderer = &mut self.state.renderer;
-        output
-            .target
-            .read_pixels(renderer, output.id, region)
-            .map(red_first)
+        self.state.read_pixels(index, region).map(red_first)
     }
 
     /// Asks a capture of `target` on the agent's seat, at `size`, its image scaled down to `most`
@@ -1947,7 +1941,7 @@ impl Compositor {
 
     /// Watches what is drawn again of `output`, or of `part` of it, from its next frame on.
     pub fn watch_output(&mut self, output: OutputId, part: Option<PixelRect>) -> Watch {
-        self.state.watches.watch(output, part)
+        self.state.captures.watch(output, part)
     }
 
     /// `output`'s physical pixels per logical unit; none for an output there is no more.
@@ -1960,7 +1954,7 @@ impl Compositor {
     /// tests.
     #[doc(hidden)]
     pub fn pending_captures(&self) -> usize {
-        self.state.pending_captures.len()
+        self.state.captures.pending()
     }
 
     /// How many copies of captures the GPU makes, or are being written. For tests.
@@ -2017,7 +2011,7 @@ impl Compositor {
         for output in &self.state.outputs {
             output.output.cleanup();
         }
-        self.state.release_textures();
+        self.state.drawing.release_textures();
         self.state.destroy_retired_globals();
         self.state.screencopy.cleanup();
         self.state.pointer_follows_changes();

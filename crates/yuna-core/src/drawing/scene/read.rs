@@ -42,8 +42,8 @@ use super::copies::{Copies, SharedMemory, ShownDmabuf};
 use super::picture::{
     Bounds, GroupKey, Picture, Place, ShownGroup, ShownSurface, popup_place, whole_of,
 };
+use crate::drawing::render;
 use crate::output::OutputState;
-use crate::render;
 use crate::state::{State, client_number};
 use crate::xwayland::ShownMenus;
 

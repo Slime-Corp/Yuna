@@ -1210,7 +1210,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 
 - The random requests with animations and images drawn late find now and then a frame whose scene draws
   again only what an opaque window hides, where Smithay draws nothing: the check of
-  `crates/yuna-core/src/scene/check` stops, and the test fails
+  `crates/yuna-core/src/drawing/scene/check` stops, and the test fails
   ([#57](https://github.com/Slime-Corp/Yuna/issues/57), with the case). Seen once, on 2026-12-29, and older than
   M2.10; its cause is not looked for. For the owner: its milestone. Until then, a CI job that
   fails on this message, compared with the ticket's, is run again.
@@ -1360,7 +1360,7 @@ and Yuna drawing with it
   shown between the two, is told it may draw in it when that frame ends, though its surface shows it:
   Smithay tells so for each commit. No program known does. Paid at M2.16, which owns the buffers.
 - No test sees two faults of Yuna's own: what a frame of the size or scale before says it holds
-  (`Flight::superseded`), since another check stands beside it (`crates/yuna-core/src/flights.rs`); a dmabuf's
+  (`Flight::superseded`), since another check stands beside it (`crates/yuna-core/src/drawing/flights.rs`); a dmabuf's
   memory allocated without saying which image it is for (`crates/yuna-render`), which lavapipe takes as
   well. Kept: the first is a second guard, and `scripts/compare-devices.py` meets the second on a GPU
   whose driver asks for it.

@@ -1,6 +1,6 @@
 //! Yuna's renderer (`yuna-render`) opened for the session, and what an output is drawn into. What it
 //! draws are the scene's render lists: `scene/mod.rs` feeds the scene, latches it and draws
-//! ([`SceneFeed::draw_frame`](crate::scene::SceneFeed::draw_frame)).
+//! ([`SceneFeed::draw_frame`](crate::drawing::scene::SceneFeed::draw_frame)).
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -15,9 +15,9 @@ use yuna_render::ClientBuffers;
 use yuna_scene::{BufferSize, Content, Entry};
 use yuna_types::{BufferId, BufferRect};
 
+use crate::drawing::scene::copies::Copies;
+use crate::drawing::scene::picture::{Picture, whole_of};
 use crate::output::to_i32;
-use crate::scene::copies::Copies;
-use crate::scene::picture::{Picture, whole_of};
 
 /// The buffers and generations the lists named, and the clients' objects they stand for.
 #[derive(Debug, Default)]

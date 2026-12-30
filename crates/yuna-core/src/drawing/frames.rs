@@ -1,6 +1,6 @@
-//! The frame loop ([ADR-0023](../../../docs/adr/0023-frames-presentation-and-the-clock.md),
-//! [ADR-0031](../../../docs/adr/0031-frames-drawn-ahead-of-their-boundary.md)), and motion in it
-//! ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
+//! The frame loop ([ADR-0023](../../../../docs/adr/0023-frames-presentation-and-the-clock.md),
+//! [ADR-0031](../../../../docs/adr/0031-frames-drawn-ahead-of-their-boundary.md)), and motion in it
+//! ([ADR-0054](../../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
 //!
 //! A commit of a surface shown on an output, or a change of the layout, arms that output's next
 //! refresh; so does a refresh while the output's motion runs; nothing is armed otherwise. The
@@ -8,7 +8,7 @@
 //! begin now: at a fixed rate, the boundary after its last refresh has passed; under VRR, the
 //! panel can start a refresh a vertical blank from now, and, with nothing new to draw, a shortest
 //! refresh after the last one
-//! ([ADR-0051](../../../docs/adr/0051-emulated-vrr-as-the-monitors-traces-showed.md)).
+//! ([ADR-0051](../../../../docs/adr/0051-emulated-vrr-as-the-monitors-traces-showed.md)).
 //! Otherwise it is due at the refresh it can reach minus the output's *lead*, so that its
 //! drawing ends before that refresh: at a fixed rate, the first boundary after its last refresh
 //! whose time minus the lead is not yet past, and, while its motion runs, after the boundary its
@@ -69,7 +69,7 @@
 //! only while such a window waits for one. A window the layout refused to open is treated the
 //! same way, so that its client never waits for ever. A minimised window is hidden too, but gets
 //! no frame callback at all until it comes back: its client asked to disappear
-//! ([ADR-0168](../../../docs/adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)).
+//! ([ADR-0168](../../../../docs/adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)).
 //!
 //! A window's popups go with it: drawn just above it, at its rectangle and alpha, called back,
 //! reported presented or discarded, and entering or leaving outputs with its own surfaces.
@@ -100,7 +100,7 @@ use yuna_types::{FrameId, OutputId, Rect, WindowId};
 
 use crate::clock::Deadline;
 use crate::command::refusal;
-use crate::flights::{NOT_DRAWN, Refreshed};
+use crate::drawing::flights::{NOT_DRAWN, Refreshed};
 use crate::output::OutputState;
 use crate::popups::for_each_window_surface;
 use crate::rest::{DrawCause, Source, Wake};
@@ -309,7 +309,7 @@ impl State {
 
     /// Whether the toplevel of `root` is a minimised window: hidden, it gets no frame callbacks
     /// at all, not even at the hidden windows' rate, until it comes back
-    /// ([ADR-0168](../../../docs/adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)).
+    /// ([ADR-0168](../../../../docs/adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)).
     pub(crate) fn is_minimised(&self, root: &WlSurface) -> bool {
         self.toplevels
             .get(&root.id())
@@ -438,11 +438,11 @@ impl State {
             return;
         };
         // Taken out while the refresh reads the state.
-        let mut lists = std::mem::take(&mut self.frame_lists);
+        let mut lists = std::mem::take(&mut self.drawing.frame_lists);
         self.motion
             .frame_into(output, running.sample_at, &mut lists.drawn);
         self.draw_and_present(index, &mut lists, running);
-        self.frame_lists = lists;
+        self.drawing.frame_lists = lists;
         let Some(index) = self.output_index(output) else {
             return;
         };
@@ -483,7 +483,7 @@ impl State {
         let began = self.clock.real_now();
         let drawing = self.draw_output(index, (shown, &menus));
         let drew = matches!(drawing, Ok(Some(_)));
-        if drew && let Some(hook) = &mut self.draw_hook {
+        if drew && let Some(hook) = &mut self.drawing.draw_hook {
             hook(&mut self.clock);
         }
         let on_the_loop = self.clock.real_now().saturating_sub(began);
@@ -708,7 +708,7 @@ impl State {
     /// told while it moved are told what their places say now, once, and its seat's pointer, if
     /// on it, is put on what is under it now that windows stopped, as hit tests read the output
     /// from then on, at rest
-    /// ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
+    /// ([ADR-0054](../../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
     fn tell_motion_ended(&mut self, output: OutputId, at: Duration) {
         let Some(index) = self.output_index(output) else {
             return;
@@ -1049,7 +1049,7 @@ pub(crate) struct FrameLists {
     shown: Vec<Drawn>,
     /// The windows the output calls back at its refresh, at full rate: those its frame shows,
     /// bottom to top, then those it tells they are visible that the frame does not show yet
-    /// ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
+    /// ([ADR-0054](../../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
     called_back: Vec<WindowId>,
     /// The windows of `shown`, in increasing order.
     on_frame: Vec<WindowId>,

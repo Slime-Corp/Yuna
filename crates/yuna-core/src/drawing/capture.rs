@@ -1,6 +1,6 @@
 //! Captures: what an output, a region of it or a window shows, copied when the frame that shows
-//! it is drawn ([ADR-0034](../../../docs/adr/0034-captures.md),
-//! [ADR-0038](../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)).
+//! it is drawn ([ADR-0034](../../../../docs/adr/0034-captures.md),
+//! [ADR-0038](../../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)).
 //!
 //! A capture asks an output's *newest* frame: the one its armed refresh draws, if a refresh is
 //! armed, since a commit or a change of the layout is on its way to the screen; else the frame
@@ -29,13 +29,13 @@ use yuna_render::{Readback, RenderError};
 use yuna_types::{FrameId, OutputId, PixelRect, Rect, WindowId};
 
 use crate::Error;
-use crate::capture_task::Job;
-use crate::captures_out::{ClientEnd, bytes_of};
-use crate::changes::Watch;
 use crate::clock::Deadline;
-use crate::fences::FenceId;
+use crate::drawing::capture_task::Job;
+use crate::drawing::captures_out::{ClientEnd, bytes_of};
+use crate::drawing::changes::Watch;
+use crate::drawing::fences::FenceId;
+use crate::drawing::recovery::CAPTURE_AGAIN;
 use crate::output::OutputMode;
-use crate::recovery::CAPTURE_AGAIN;
 use crate::screencopy::ClientFrame;
 use crate::state::State;
 use crate::wlr_screencopy::{WlrBuffer, WlrFrame};
@@ -51,7 +51,7 @@ pub enum CaptureTarget {
         region: Option<LogicalRegion>,
     },
     /// What its output shows where a window is, cut to the output
-    /// ([ADR-0038](../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)).
+    /// ([ADR-0038](../../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)).
     Window(WindowId),
 }
 
@@ -652,8 +652,8 @@ impl State {
                 "too many captures are still in progress: ask again".to_owned(),
             ));
         }
-        let ticket = CaptureTicket(self.next_capture_ticket);
-        self.next_capture_ticket += 1;
+        let ticket = CaptureTicket(self.captures.next_ticket);
+        self.captures.next_ticket += 1;
         let destination = Destination::Agent {
             ticket,
             target,
@@ -666,7 +666,7 @@ impl State {
 
     /// The agents' captures copied since the last call, or failed, with why.
     pub(crate) fn take_captures(&mut self) -> Vec<(CaptureTicket, Result<WatchedFrame, String>)> {
-        std::mem::take(&mut self.captured)
+        std::mem::take(&mut self.captures.done)
     }
 
     /// Where on its output `target`, of the agent's seat, is shown now, in its physical pixels:
@@ -720,17 +720,17 @@ impl State {
             Destination::Wlr(frame, _) => frame.buffer == buffer.id(),
             Destination::Agent { .. } | Destination::Nobody(_) => false,
         };
-        if self.pending_captures.iter().any(uses_buffer) {
+        if self.captures.pending.iter().any(uses_buffer) {
             for destination in self.withdraw_captures(uses_buffer) {
                 fail(
-                    &mut self.captured,
+                    &mut self.captures.done,
                     destination,
                     "its buffer was destroyed",
                     Failure::Unwritten,
                 );
             }
         }
-        let abandoned = self.captures_out.abandon(|end| match end {
+        let abandoned = self.captures.out.abandon(|end| match end {
             ClientEnd::Ext(frame) => frame.buffer() == *buffer,
             ClientEnd::Wlr(frame) => frame.buffer == buffer.id(),
         });
@@ -755,13 +755,13 @@ impl State {
     ) -> Vec<Destination> {
         let mut withdrawn = Vec::new();
         let mut memories = Vec::new();
-        for mut pending in std::mem::take(&mut self.pending_captures) {
+        for mut pending in std::mem::take(&mut self.captures.pending) {
             if !are_they(&pending) {
-                self.pending_captures.push(pending);
+                self.captures.pending.push(pending);
             } else if matches!(pending.memory, Memory::Asked) {
                 withdrawn.push(pending.destination.withdraw());
                 pending.output = None;
-                self.pending_captures.push(pending);
+                self.captures.pending.push(pending);
             } else {
                 withdrawn.push(pending.destination);
                 memories.push(pending.memory);
@@ -812,7 +812,7 @@ impl State {
             destination,
         };
         let (capture, bytes) = (pending.capture, self.bytes_to_copy(&pending));
-        self.pending_captures.push(pending);
+        self.captures.pending.push(pending);
         if is_ready {
             self.capture_ready(capture);
         } else if is_asked {
@@ -822,7 +822,7 @@ impl State {
 
     /// `fence` is done: the capture whose client's dmabuf it kept in use is queued, if it was the last.
     pub(crate) fn capture_fence_done(&mut self, fence: FenceId) {
-        let unused = self.pending_captures.iter_mut().find_map(|pending| {
+        let unused = self.captures.pending.iter_mut().find_map(|pending| {
             let Memory::InUse(fences) = &mut pending.memory else {
                 return None;
             };
@@ -868,7 +868,7 @@ impl State {
 
     /// The memory of capture `capture` was made, or could not be: the capture is queued, or fails.
     pub(crate) fn capture_has_memory(&mut self, capture: u64, made: Result<Readback, RenderError>) {
-        let mut waiting = self.pending_captures.iter_mut();
+        let mut waiting = self.captures.pending.iter_mut();
         let Some(pending) = waiting.find(|pending| pending.capture == capture) else {
             return self.take_back_memory(made.ok());
         };
@@ -890,9 +890,9 @@ impl State {
 
     /// Takes the waiting capture `capture` out.
     fn take_capture(&mut self, capture: u64) -> Option<PendingCapture> {
-        let mut waiting = self.pending_captures.iter();
+        let mut waiting = self.captures.pending.iter();
         let at = waiting.position(|pending| pending.capture == capture)?;
-        Some(self.pending_captures.remove(at))
+        Some(self.captures.pending.remove(at))
     }
 
     /// Fails the waiting capture `capture`, for `why`.
@@ -905,7 +905,7 @@ impl State {
     /// Fails `pending`, taken out, for `why`.
     pub(crate) fn fail_pending(&mut self, pending: PendingCapture, why: &str, failure: Failure) {
         self.let_go_memory(pending.memory);
-        fail(&mut self.captured, pending.destination, why, failure);
+        fail(&mut self.captures.done, pending.destination, why, failure);
     }
 
     /// Queues the waiting capture `capture`, which has the memory it needs, for its output's next
@@ -916,16 +916,16 @@ impl State {
     /// An agent's, one at a time, is copied at once instead, unless the output lost its frame to a
     /// drawing that failed: a refresh then draws it again.
     fn capture_ready(&mut self, capture: u64) {
-        let mut waiting = self.pending_captures.iter();
+        let mut waiting = self.captures.pending.iter();
         let Some(at) = waiting.position(|pending| pending.capture == capture) else {
             return;
         };
-        let pending = &self.pending_captures[at];
+        let pending = &self.captures.pending[at];
         let output = match (pending.output, &pending.destination) {
             (Some(output), _) => output,
             // Nobody waits for it any more.
             (None, Destination::Nobody(_)) => {
-                let memory = self.pending_captures.remove(at).memory;
+                let memory = self.captures.pending.remove(at).memory;
                 return self.take_back_memory(memory.held());
             }
             // The arrangement it waits for comes with a refresh ([`State::claim_captures`]), or at the
@@ -947,7 +947,7 @@ impl State {
             Destination::Wlr(frame, _) if frame.with_damage() => frame.last_picture(self),
             _ => pending.last_copied,
         };
-        let pending = &mut self.pending_captures[at];
+        let pending = &mut self.captures.pending[at];
         pending.output = Some(output);
         pending.new_content = last == Some(shown.drawn_frames);
         // New to whoever asks: it was not drawn when the last capture was copied.
@@ -963,7 +963,7 @@ impl State {
         if matches!(pending.destination, Destination::Agent { .. }) && shown.target.holds_a_frame()
         {
             let last = shown.last_refresh;
-            let capture = self.pending_captures.remove(at);
+            let capture = self.captures.pending.remove(at);
             self.copy(index, &mut vec![capture], last);
         } else {
             self.schedule_refresh(output, crate::rest::DrawCause::Capture);
@@ -992,8 +992,8 @@ impl State {
     /// waited for the arrangement takes its window's output now, or fails if the window is hidden.
     pub(crate) fn claim_captures(&mut self, id: OutputId, drew: bool, frame: FrameId) {
         let mut at = 0;
-        while at < self.pending_captures.len() {
-            let pending = &self.pending_captures[at];
+        while at < self.captures.pending.len() {
+            let pending = &self.captures.pending[at];
             if !pending.is_queued() {
                 at += 1;
                 continue;
@@ -1004,7 +1004,7 @@ impl State {
             };
             match output {
                 Ok(output) => {
-                    let pending = &mut self.pending_captures[at];
+                    let pending = &mut self.captures.pending[at];
                     pending.output = Some(output);
                     if output == id && (drew || !pending.new_content) {
                         pending.frame = Some(frame);
@@ -1012,7 +1012,7 @@ impl State {
                     at += 1;
                 }
                 Err(why) => {
-                    let pending = self.pending_captures.remove(at);
+                    let pending = self.captures.pending.remove(at);
                     self.fail_pending(pending, &why, Failure::ForNow);
                 }
             }
@@ -1022,17 +1022,17 @@ impl State {
     /// Copies the captures of output `id`'s frame `frame`, which its image holds, presented at
     /// refresh `presented`.
     pub(crate) fn copy_captures(&mut self, id: OutputId, frame: FrameId, presented: RefreshAt) {
-        if self.pending_captures.is_empty() {
+        if self.captures.pending.is_empty() {
             return;
         }
         let is_due = |pending: &mut PendingCapture| pending.frame == Some(frame);
-        let mut due = std::mem::take(&mut self.captures_out.due);
-        due.extend(self.pending_captures.extract_if(.., is_due));
+        let mut due = std::mem::take(&mut self.captures.out.due);
+        due.extend(self.captures.pending.extract_if(.., is_due));
         if let Some(index) = self.output_index(id) {
             self.copy(index, &mut due, presented);
         }
         due.clear();
-        self.captures_out.due = due;
+        self.captures.out.due = due;
     }
 
     /// A manager waiting behind a copy that failed or was abandoned can still use the
@@ -1051,7 +1051,8 @@ impl State {
         };
         // Their numbers first: one made ready may end others.
         let waiting: Vec<u64> = self
-            .pending_captures
+            .captures
+            .pending
             .iter()
             .filter(may_go)
             .map(|pending| pending.capture)
@@ -1064,7 +1065,7 @@ impl State {
     /// Fails every capture that waits on output `id`, saying `why`.
     pub(crate) fn fail_captures(&mut self, id: OutputId, why: &str, failure: Failure) {
         for destination in self.withdraw_captures(|pending| pending.output == Some(id)) {
-            fail(&mut self.captured, destination, why, failure);
+            fail(&mut self.captures.done, destination, why, failure);
         }
     }
 
@@ -1073,20 +1074,20 @@ impl State {
         let has_none = |pending: &PendingCapture| pending.is_queued() && pending.output.is_none();
         for destination in self.withdraw_captures(has_none) {
             let why = "no output is left to show it";
-            fail(&mut self.captured, destination, why, Failure::ForNow);
+            fail(&mut self.captures.done, destination, why, Failure::ForNow);
         }
     }
 
     /// Fails every capture that waits, saying `why`.
     pub(crate) fn fail_all_captures(&mut self, why: &str, failure: Failure) {
         for destination in self.withdraw_captures(|_| true) {
-            fail(&mut self.captured, destination, why, failure);
+            fail(&mut self.captures.done, destination, why, failure);
         }
     }
 
     /// What an agent's capture of `target` reads on output `index`, as its last frame drew it,
     /// and the window it shows: a window where that frame drew it, moving or not
-    /// ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
+    /// ([ADR-0054](../../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
     pub(crate) fn agent_area(
         &self,
         index: usize,

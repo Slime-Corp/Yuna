@@ -22,14 +22,14 @@ use yuna_output::{Aim, Backend, Drawings, InvalidMode, Mode, RefreshAt, Refused,
 use yuna_types::{EPSILON, FrameId, OutputId, Point, Rect, SeatId, WindowId};
 
 use crate::Error;
-use crate::capture::Failure;
 use crate::clock::Deadline;
 use crate::colour::Record;
 use crate::command::refusal;
 use crate::compositor::OutputDescription;
-use crate::flights::Flight;
-use crate::frames::FailedDrawings;
-use crate::render::Target;
+use crate::drawing::capture::Failure;
+use crate::drawing::flights::Flight;
+use crate::drawing::frames::FailedDrawings;
+use crate::drawing::render::Target;
 use crate::showing::{HeldFeedback, ToShow};
 use crate::state::State;
 use yuna_colour::description::{Monitor, PG32UCDM, sdr_description};
@@ -351,7 +351,7 @@ pub(crate) struct OutputState {
     /// copied, and clients choose the parts.
     pub failed_copies: FailedDrawings,
     /// How it is drawn again after a frame that failed (`recovery.rs`).
-    pub tries: crate::recovery::Tries,
+    pub tries: crate::drawing::recovery::Tries,
     /// The latest refresh a refresh of it aimed at or was presented at; refresh 0, its
     /// creation, at first.
     pub last_refresh: RefreshAt,
@@ -482,7 +482,7 @@ impl State {
             return Err(Refusal::TooManyOutputs(MAX_OUTPUTS));
         }
         self.check_renderer_limit(mode)?;
-        let target = Target::new(&self.renderer, mode).map_err(renderer_failed)?;
+        let target = self.drawing.target(mode).map_err(renderer_failed)?;
         let id = self.outputs.next_id();
         let created_at = self.clock.now();
         let screen = self
@@ -569,7 +569,7 @@ impl State {
             content_misses: 0,
             failed_drawings: FailedDrawings::default(),
             failed_copies: FailedDrawings::default(),
-            tries: crate::recovery::Tries::default(),
+            tries: crate::drawing::recovery::Tries::default(),
             last_refresh: creation,
             held_feedback: Vec::new(),
             drawings: Drawings::default(),
@@ -606,7 +606,7 @@ impl State {
 impl State {
     /// Refuses a mode wider or taller than the longest the renderer draws.
     fn check_renderer_limit(&self, mode: OutputMode) -> Result<(), Refusal> {
-        let limit = self.renderer.longest_side();
+        let limit = self.drawing.longest_side();
         if mode.width() > limit || mode.height() > limit {
             return Err(Refusal::OutputPastRendererLimit {
                 width: mode.width(),
@@ -659,7 +659,7 @@ impl State {
         let retimed = !mode.screen().has_timing_of(&old.screen());
         // Made before anything changes: a renderer that cannot make it refuses the change.
         let target = if resized {
-            Some(Target::new(&self.renderer, mode).map_err(renderer_failed)?)
+            Some(self.drawing.target(mode).map_err(renderer_failed)?)
         } else {
             None
         };
@@ -842,9 +842,7 @@ impl State {
         self.try_no_more(index);
         self.fail_captures(id, "its output was removed", Failure::OutputGone);
         self.stop_capture_sessions(id);
-        if let Some(feed) = &mut self.scene_feed {
-            feed.output_removed(id);
-        }
+        self.drawing.output_removed(id);
         let removed = self.outputs.list.remove(index);
         let seat = removed.seat;
         for held in removed.held_feedback {

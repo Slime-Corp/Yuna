@@ -1,5 +1,5 @@
 //! The fences Yuna waits for: that of a client's drawing in a buffer it committed
-//! ([ADR-0211](../../../docs/adr/0211-a-commit-waits-in-its-queue-until-its-buffer-is-drawn.md)), and
+//! ([ADR-0211](../../../../docs/adr/0211-a-commit-waits-in-its-queue-until-its-buffer-is-drawn.md)), and
 //! those of what still uses a buffer it gave for a frame to be copied into (`capture.rs`).
 //!
 //! A fence is a descriptor that becomes readable once, when the work it stands for is done. All

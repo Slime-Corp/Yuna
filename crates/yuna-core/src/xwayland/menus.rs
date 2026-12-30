@@ -35,8 +35,8 @@ use yuna_types::{OutputId, WindowId};
 
 use super::properties::X11Rect;
 use super::windows::{X11Server, X11Windows, x11_origin};
+use crate::drawing::render;
 use crate::output::OutputState;
-use crate::render;
 use crate::shell::has_buffer;
 use crate::state::State;
 
@@ -636,8 +636,8 @@ impl State {
                     .map(|output| output.id)
                     .collect();
                 if outputs.is_empty() {
-                    crate::frames::discard_presentation_feedback(surface);
-                    if crate::frames::waits_for_frame(surface) {
+                    crate::drawing::frames::discard_presentation_feedback(surface);
+                    if crate::drawing::frames::waits_for_frame(surface) {
                         let last = self
                             .x11
                             .servers

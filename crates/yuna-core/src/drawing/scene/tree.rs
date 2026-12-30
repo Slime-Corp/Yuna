@@ -4,7 +4,7 @@
 //! The picture last fed is the record: the scene is never read back. A batch the scene refuses, a
 //! bug of Yuna's, costs the output its nodes: they are destroyed, and the whole picture is fed
 //! again in one batch
-//! ([ADR-0188](../../../../docs/adr/0188-the-scenes-contract-recycled-lists-two-releases-refusal-and-its-bounds.md)).
+//! ([ADR-0188](../../../../../docs/adr/0188-the-scenes-contract-recycled-lists-two-releases-refusal-and-its-bounds.md)).
 
 use std::collections::HashMap;
 

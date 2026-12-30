@@ -74,7 +74,7 @@ use yuna_process::{End, find_program, kill, kill_and_reap, reap};
 use yuna_types::SeatId;
 
 use crate::clock::Deadline;
-use crate::render::Device;
+use crate::drawing::render::Device;
 use crate::rest::{Source, Wake};
 use crate::state::State;
 use crate::tasks::{Task, TaskThread};

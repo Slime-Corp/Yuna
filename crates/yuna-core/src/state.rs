@@ -44,7 +44,6 @@ use yuna_ipc::{Departure, ProtocolError};
 use yuna_layout::{Layout, OutputInsets};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_output::Backend;
-use yuna_render::Renderer;
 use yuna_surfaces::UpdateNumber;
 use yuna_types::{OutputId, SeatId, Tiling, WindowId};
 use yuna_wayland::layer_shell::{
@@ -52,12 +51,11 @@ use yuna_wayland::layer_shell::{
     SurfaceEvent, SurfaceRequest,
 };
 
-use crate::capture::{CaptureTicket, PendingCapture, WatchedFrame};
-use crate::captures_out::CapturesOut;
 use crate::clock::{Clock, monotonic_now};
 use crate::compositor::Counters;
+use crate::drawing::render::Device;
+use crate::drawing::{Captures, Drawing};
 use crate::output::{OutputState, Outputs};
-use crate::render::Device;
 use crate::rest::DrawCause;
 use crate::screencopy::ScreencopyState;
 use crate::seats::{SeatData, ServedSeat, Serving};
@@ -72,12 +70,6 @@ pub const OWNER_SEAT: SeatId = SeatId(1);
 /// The seat's id in a Yuna that no front numbers: `yuna --headless --agent-seat`'s, and
 /// the first seat's of `yuna mcp`.
 pub const AGENT_SEAT: SeatId = SeatId(2);
-
-/// A hook run when a frame's drawing has ended, before Yuna reads the time it ended at.
-pub(crate) type DrawHook = Box<dyn FnMut(&mut Clock)>;
-
-/// A hook run just before the renderer imports a client's dmabuf, once Yuna's checks took it.
-pub(crate) type DmabufImportHook = Box<dyn FnMut()>;
 
 /// The clients the display ended since the end of the last round, which Yuna frees then
 /// (`Compositor::flush`). Each client's [`ClientState`] holds it and records its own end there.
@@ -99,7 +91,10 @@ pub(crate) struct State {
     pub display_handle: DisplayHandle,
     pub clock: Clock,
     pub layout: Layout,
-    pub renderer: Box<Renderer>,
+    /// The renderer, what it is fed, and the frames it draws (`drawing/`).
+    pub drawing: Drawing,
+    /// The captures asked, copied and done (`drawing/`).
+    pub captures: Captures,
     pub outputs: Outputs,
     /// The disabled globals of removed outputs, with when each was removed on Yuna's clock:
     /// destroyed later (`output.rs`).
@@ -115,7 +110,7 @@ pub(crate) struct State {
     pub window_ids: BTreeSet<WindowId>,
     /// The windows no output shows, hidden or refused, that wait for frame callbacks, by when
     /// they are due (`frames.rs`).
-    pub hidden_frames: crate::frames::HiddenFrames,
+    pub hidden_frames: crate::drawing::frames::HiddenFrames,
     /// How many windows the layout holds of each client, for its cap (`shell.rs`).
     pub window_counts: HashMap<crate::shell::WindowOwner, usize>,
     /// The next window's id: ids increase and are never reused.
@@ -132,13 +127,7 @@ pub(crate) struct State {
     /// The motion of every output's arrangement: what each frame draws, and which windows are
     /// told they are visible (`frames.rs`).
     pub motion: Motion,
-    /// Whether a window closed, a surface or a dmabuf's buffer was destroyed, a commit changed a
-    /// surface's buffer or a frame ended since the last round: the textures of what nothing shows
-    /// any more wait to be freed, and dmabufs to go back to their clients.
-    pub buffers_changed: bool,
     pub counters: Counters,
-    pub draw_hook: Option<DrawHook>,
-    pub dmabuf_import_hook: Option<DmabufImportHook>,
     /// The seat's sandboxes (`security_context.rs`).
     pub sandboxes: Sandboxes,
     pub departed_clients: DepartedClients,
@@ -168,18 +157,8 @@ pub(crate) struct State {
     _xdg_dialog_state: XdgDialogState,
     /// `ext-image-copy-capture-v1` and its sessions (`screencopy.rs`).
     pub screencopy: ScreencopyState,
-    /// The captures waiting for their memory, or their output's refresh (`capture.rs`).
-    pub pending_captures: Vec<PendingCapture>,
-    /// Those the GPU copies (`captures_out.rs`).
-    pub captures_out: CapturesOut,
     /// What each manager of `wlr-screencopy` last copied (`wlr_screencopy.rs`).
     pub wlr_copies: crate::wlr_screencopy::WlrCopies,
-    /// The agents' captures copied or failed, until the compositor's user takes them.
-    pub captured: Vec<(CaptureTicket, Result<WatchedFrame, String>)>,
-    /// Who watches what is drawn again (`changes.rs`).
-    pub watches: crate::changes::Watches,
-    /// The next agent's capture's ticket: tickets increase and are never reused.
-    pub next_capture_ticket: u64,
     /// The surfaces whose state Smithay has applied so far in the transaction it is applying, in its
     /// order; empty between transactions ([`State::transaction_applied`]).
     pub applied: Vec<WlSurface>,
@@ -202,15 +181,6 @@ pub(crate) struct State {
     pub xwayland_notes: Vec<crate::xwayland::Note>,
     /// Every Xwayland's X11 windows, and the commands for their managers (`xwayland/windows.rs`).
     pub x11: crate::xwayland::X11Windows,
-    /// The scene, whose lists the renderer draws; none while it is out, reading the state
-    /// (`scene/mod.rs`).
-    pub scene_feed: Option<crate::scene::SceneFeed>,
-    /// The lists each refresh fills anew (`frames.rs`).
-    pub frame_lists: crate::frames::FrameLists,
-    /// The frames the GPU draws, beside those their outputs hold (`flights.rs`).
-    pub frames_out: crate::flights::FramesOut,
-    /// What was tried since the last frame drawn, of what failed (`recovery.rs`).
-    pub recovery: crate::recovery::Recovery,
     /// The commits that wait for their buffer to be drawn.
     pub waits: crate::waits::Waits,
     /// `wlr-layer-shell-unstable-v1`, Yuna's first protocol module in its new shape (M2.21).
@@ -242,8 +212,7 @@ impl State {
             ));
         }
         let dh = &display_handle;
-        let renderer = Box::new(crate::render::vulkan::open(device)?);
-        let captures_out = CapturesOut::new(&renderer);
+        let renderer = Box::new(crate::drawing::render::vulkan::open(device)?);
         let options = yuna_layout::Options {
             default_tiling: tiling,
             ..yuna_layout::Options::default()
@@ -271,6 +240,8 @@ impl State {
         }
         let mut dmabuf_state = DmabufState::new();
         let dmabuf_offer = crate::dmabuf::create_global(dh, &mut dmabuf_state, &renderer);
+        let drawing = Drawing::new(renderer, device);
+        let captures = Captures::new(&drawing);
         let clock = Clock::new(clock_mode, monotonic_now);
         let mut rest = crate::rest::RestAudit::new(clock.now());
         rest.add_seat(seat);
@@ -279,23 +250,21 @@ impl State {
             rest,
             clock,
             layout,
-            renderer,
+            drawing,
+            captures,
             outputs: Outputs::new(backend, first_id),
             retired_globals: Vec::new(),
             toplevels: HashMap::new(),
             windows: FxHashMap::default(),
             window_ids: BTreeSet::new(),
-            hidden_frames: crate::frames::HiddenFrames::default(),
+            hidden_frames: crate::drawing::frames::HiddenFrames::default(),
             window_counts: HashMap::new(),
             next_window_id: first_id,
             layout_dirty: false,
             events: crate::events::EventMarks::default(),
             layout_change: Change::Animated,
             motion: Motion::new(animations),
-            buffers_changed: false,
             counters: Counters::default(),
-            draw_hook: None,
-            dmabuf_import_hook: None,
             sandboxes: {
                 crate::security_context::manager_global(dh);
                 Sandboxes::default()
@@ -339,12 +308,7 @@ impl State {
                 crate::wlr_screencopy::manager_global(dh);
                 ScreencopyState::new(dh)
             },
-            pending_captures: Vec::new(),
-            captures_out,
             wlr_copies: crate::wlr_screencopy::WlrCopies::default(),
-            captured: Vec::new(),
-            watches: crate::changes::Watches::default(),
-            next_capture_ticket: 1,
             applied: Vec::new(),
             applied_in_tree: Vec::new(),
             applied_unread: HashSet::new(),
@@ -360,10 +324,6 @@ impl State {
                 crate::xwayland::shell_global(dh);
                 crate::xwayland::X11Windows::default()
             },
-            scene_feed: None,
-            frame_lists: crate::frames::FrameLists::default(),
-            frames_out: crate::flights::FramesOut::new(),
-            recovery: crate::recovery::Recovery::new(device.clone()),
             waits: crate::waits::Waits::new().map_err(|e| Error::EventLoop(e.to_string()))?,
             layer_shell: {
                 yuna_wayland::create_layer_shell_global::<State>(
@@ -381,21 +341,6 @@ impl State {
 
     pub(crate) fn output_index(&self, id: OutputId) -> Option<usize> {
         self.outputs.iter().position(|o| o.id == id)
-    }
-
-    /// Frees the renderer's textures of the surfaces and dmabufs that went since the last round,
-    /// without drawing. A frame frees them too, but nothing draws for a hidden window that closes,
-    /// and its textures would stay in memory at rest. Also lets go of each dmabuf a
-    /// commit of this round gives back to its client, before the client is told: a frame of another
-    /// output, or a capture, could else wait for what it draws there (ADR-0210).
-    pub(crate) fn release_textures(&mut self) {
-        if !std::mem::take(&mut self.buffers_changed) {
-            return;
-        }
-        if let Some(feed) = &mut self.scene_feed {
-            feed.release_textures(&mut self.renderer);
-        }
-        self.renderer.collect();
     }
 }
 
@@ -577,16 +522,13 @@ impl CompositorHandler for State {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
-        self.buffers_changed = true;
         self.waits_surface_destroyed(surface);
         if let Some(parent) = get_parent(surface) {
             self.subsurface_gone(surface, &parent);
         }
         // The boundary: each module of Yuna's own drops its record of the surface.
         self.colour.surface_destroyed(&surface.id());
-        if let Some(feed) = &mut self.scene_feed {
-            feed.surface_destroyed(surface);
-        }
+        self.drawing.surface_destroyed(surface);
         // A client may destroy a toplevel's surface before the toplevel: its window closes then.
         if self.toplevels.contains_key(&surface.id()) {
             self.toplevel_gone(surface);
@@ -649,10 +591,8 @@ impl State {
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
                 let assigned = &attributes.current().buffer;
                 content |= assigned.is_some();
-                if matches!(assigned, Some(BufferAssignment::Removed))
-                    && let Some(feed) = &mut self.scene_feed
-                {
-                    feed.surface_emptied(surface);
+                if matches!(assigned, Some(BufferAssignment::Removed)) {
+                    self.drawing.surface_emptied(surface);
                 }
             },
             |_, _, _| true,
@@ -662,7 +602,9 @@ impl State {
         on_commit_buffer_handler::<State>(&top);
         self.committing_client = committer;
         self.committed_content = content;
-        self.buffers_changed |= content;
+        if content {
+            self.drawing.contents_changed();
+        }
         if let Some(number) = committer {
             // A popup's commit is its window's, as its window's trees hold it.
             let toplevel = crate::popups::popup_toplevel(&root).unwrap_or_else(|| root.clone());
@@ -765,14 +707,8 @@ pub(crate) fn tree_root(surface: &WlSurface) -> WlSurface {
 impl BufferHandler for State {
     fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
         self.capture_buffer_destroyed(buffer);
-        // A dmabuf was imported when its buffer was created (`dmabuf.rs`): its texture goes with
-        // it, even if nothing draws again.
-        if get_dmabuf(buffer).is_ok() {
-            self.buffers_changed = true;
-        }
-        if let Some(feed) = &mut self.scene_feed {
-            feed.buffer_destroyed(buffer);
-        }
+        self.drawing
+            .buffer_destroyed(buffer, get_dmabuf(buffer).is_ok());
     }
 }
 
@@ -938,7 +874,7 @@ impl State {
                         let smithay_output = &self.outputs[index].output;
                         with_surfaces_surface_tree(&wl, |s, _| smithay_output.leave(s));
                         // No frame will show what it last committed.
-                        crate::frames::discard_presentation_feedback(&wl);
+                        crate::drawing::frames::discard_presentation_feedback(&wl);
                     }
                 }
                 LayerShellChange::TellScale { surface, output } => {
@@ -1037,7 +973,7 @@ impl State {
             index.is_some_and(|index| self.outputs[index].covered)
         };
         if self.layer_shell.is_hidden(&id, covered) {
-            crate::frames::discard_presentation_feedback(root);
+            crate::drawing::frames::discard_presentation_feedback(root);
         }
     }
 

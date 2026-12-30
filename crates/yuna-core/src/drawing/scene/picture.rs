@@ -124,7 +124,7 @@ const ROUNDING_SLACK: f64 = 1e-6;
 /// stays a whole number of logical units, and rounds to the pixel it rounds to on its own.
 ///
 /// The popup's corner is a whole number of pixels, rounded here from the window's place: the
-/// output's scale is baked into the group's position ([debt](../../../../docs/debt.md)).
+/// output's scale is baked into the group's position ([debt](../../../../../docs/debt.md)).
 pub(super) fn popup_place(corner: (i32, i32), bounds: Bounds, scale: Scale) -> (Place, Point) {
     let scale = scale.get();
     let along = |corner: i32, start: i32, end: i32| {

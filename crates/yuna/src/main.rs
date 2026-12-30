@@ -21,7 +21,7 @@
 //! these lines, by their message and their fields:
 //!
 //! - `window opened` (`yuna-core/src/shell.rs`), when a window maps;
-//! - `frame drawn` (`yuna-core/src/frames.rs`), for each frame: `took_us`, its drawing's time; `lead_us`, how
+//! - `frame drawn` (`yuna-core/src/drawing/frames.rs`), for each frame: `took_us`, its drawing's time; `lead_us`, how
 //!   long before the boundary it aimed at its refresh was due; `at_once`, whether its output was
 //!   idle; `boundary`, the boundary it aimed at; `presented` and `presented_at_us`, the one it
 //!   was presented at;

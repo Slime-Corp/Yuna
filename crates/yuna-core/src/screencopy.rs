@@ -37,9 +37,9 @@ use wayland_server::protocol::wl_shm::Format;
 use yuna_types::{OutputId, PixelRect};
 
 use crate::OutputMode;
-use crate::capture::{Asker, Destination, Failure};
-use crate::capture_task::Abandoned;
-use crate::captures_out::{ClientEnd, LastCopy};
+use crate::drawing::capture::{Destination, Failure};
+use crate::drawing::capture_task::Abandoned;
+use crate::drawing::captures_out::{ClientEnd, LastCopy};
 use crate::output::to_i32;
 use crate::security_context::is_trusted;
 use crate::state::State;
@@ -183,7 +183,7 @@ impl State {
             sessions.any(|(session, output, _)| *output == id && **session == frame.session)
         };
         let copied = self
-            .captures_out
+            .captures
             .abandon(|end| matches!(end, ClientEnd::Ext(frame) if stopped(frame)));
         for frame in copied {
             frame.fail(Failure::OutputGone);
@@ -286,19 +286,10 @@ impl State {
             let mut kept = sessions.iter();
             !kept.any(|(session, _, _)| *session == frame.session)
         };
-        let frames =
-            self.pending_captures
-                .iter()
-                .filter_map(|pending| match &pending.destination {
-                    Destination::Client(frame) => is_over(frame).then(|| frame.client()),
-                    Destination::Wlr(frame, _) => Some(frame.client()),
-                    Destination::Nobody(Asker::Client(client)) => Some(client),
-                    Destination::Agent { .. } | Destination::Nobody(Asker::Agent) => None,
-                });
         let of_sessions = sessions.iter().map(|(session, _, _)| session.client());
         let mut all = 0;
         let mut of_client = 0;
-        let frames = frames.chain(self.captures_out.clients(is_over));
+        let frames = self.captures.clients(is_over);
         for owner in of_sessions
             .map(|owner| owner.map(|owner| owner.id()))
             .chain(frames.map(|owner| Some(owner.clone())))
@@ -390,7 +381,7 @@ impl ImageCopyCaptureHandler for State {
         self.forget_client_captures(
             |waiting| matches!(waiting, Destination::Client(waiting) if waiting.frame == aborted),
         );
-        self.captures_out
+        self.captures
             .abandon(|copied| matches!(copied, ClientEnd::Ext(copied) if copied.frame == aborted));
     }
 

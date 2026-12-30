@@ -14,8 +14,8 @@ use yuna_types::{PixelRect, Transform};
 use super::Checked;
 use super::contents::Contents;
 use super::elements::SurfaceElement;
+use crate::drawing::scene::read::onto_surface;
 use crate::output::{OutputState, to_i32};
-use crate::scene::read::onto_surface;
 
 /// How far apart the same part of a buffer may be, in its pixels: the two paths divide in a
 /// different order.
