@@ -33,7 +33,8 @@ struct StuckClient {
 }
 
 impl StuckClients {
-    fn has(&self, number: u64) -> bool {
+    /// Whether client `number` does not read what it is sent.
+    pub(crate) fn has(&self, number: u64) -> bool {
         self.clients.iter().any(|client| client.number == number)
     }
 
@@ -179,6 +180,7 @@ impl State {
             let seat = input.seat_mut();
             seat.drained(ClientId(number), stamps.next(), out);
         });
+        self.x11_drag_catches_up(seat, number);
         PostAction::Remove
     }
 }

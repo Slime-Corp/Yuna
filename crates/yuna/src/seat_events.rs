@@ -33,9 +33,10 @@ use crate::seat_protocol::{Cursor, PointerRight, SeatProtocol};
 use crate::state::{ClientState, State, client_number};
 use crate::xwayland::DragPick;
 
-/// How many pointer events one client is sent before it is written them, within a round: few
-/// kilobytes, so that a burst of motions never grows its buffer, which wayland-rs never shrinks.
-const POINTER_EVENTS_BETWEEN_FLUSHES: u32 = 64;
+/// How many events of the pointer, the keys and the drags the seat's clients are sent before they are
+/// written them, within a round: few kilobytes, so that a burst never grows a client's buffer, which
+/// wayland-rs never shrinks.
+const EVENTS_BETWEEN_FLUSHES: u32 = 64;
 
 /// A seat's rules, and the names that they know surfaces by.
 pub(crate) struct SeatRules {
@@ -194,8 +195,8 @@ pub(crate) struct Deliveries {
     /// The surface that the keyboard was on after the last delivery, which what follows the keyboard
     /// was told.
     keyboard_on: Option<SurfaceId>,
-    /// The client last told of the pointer, and how many events since it was written them.
-    unwritten: Option<(ClientId, u32)>,
+    /// How many events that come in bursts were sent since the clients were written to for them.
+    unwritten: u32,
 }
 
 impl State {
@@ -317,7 +318,10 @@ impl State {
             | Event::DragMotion { .. }
             | Event::DragLeave { .. }
             | Event::DragDrop { .. }
-            | Event::DragEnded { .. } => self.carry_out_drag(seat, event),
+            | Event::DragEnded { .. } => {
+                self.carry_out_drag(seat, event);
+                self.write_a_burst(seat);
+            }
             Event::KeyboardEnter { surface, .. } => {
                 if let Some(surface) = self.surface_named(seat, *surface) {
                     self.give_selections_to(seat, Some(&surface));
@@ -329,14 +333,13 @@ impl State {
             | Event::KeyboardLeave { surface, .. } => {
                 self.tell_client_of_seat(seat, event, Some(*surface), out);
             }
-            Event::PointerFrame { client } => {
+            Event::PointerFrame { .. } | Event::Key { .. } => {
                 self.tell_client_of_seat(seat, event, None, out);
-                self.write_a_burst(seat, *client);
+                self.write_a_burst(seat);
             }
             Event::PointerMotion { .. }
             | Event::PointerButton { .. }
             | Event::PointerScroll { .. }
-            | Event::Key { .. }
             | Event::Modifiers { .. } => self.tell_client_of_seat(seat, event, None, out),
         }
     }
@@ -365,20 +368,16 @@ impl State {
         }
     }
 
-    /// Writes `client` what it was sent, once it was sent [`POINTER_EVENTS_BETWEEN_FLUSHES`] groups
-    /// of the pointer's events in this round.
-    fn write_a_burst(&mut self, seat: SeatId, client: ClientId) {
+    /// An event that comes in bursts was sent: the clients are written what they were sent, once in
+    /// [`EVENTS_BETWEEN_FLUSHES`] of them.
+    pub(crate) fn write_a_burst(&mut self, seat: SeatId) {
         let Some(data) = self.seat_mut(seat) else {
             return;
         };
-        let sent = match data.deliveries.unwritten {
-            Some((to, sent)) if to == client => sent + 1,
-            _ => 1,
-        };
-        let is_full = sent >= POINTER_EVENTS_BETWEEN_FLUSHES;
-        data.deliveries.unwritten = (!is_full).then_some((client, sent));
-        if is_full {
-            self.write_to(seat, client);
+        data.deliveries.unwritten += 1;
+        if data.deliveries.unwritten >= EVENTS_BETWEEN_FLUSHES {
+            data.deliveries.unwritten = 0;
+            self.flush_clients();
         }
     }
 
@@ -469,10 +468,10 @@ impl State {
             .is_some_and(|rules| rules.surfaces.names.contains_key(&surface.id()));
         if !is_known {
             return;
+        }
         if let Some(data) = self.seat_mut(seat) {
             let gone = yuna_wayland::ObjectId::from_raw(surface.id());
             data.protocol.surface_gone(&gone);
-        }
         }
         self.with_seat(seat, |input, space, stamps, out| {
             space.surfaces.going = Some(surface.id());

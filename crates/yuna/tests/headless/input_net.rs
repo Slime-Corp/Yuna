@@ -8,8 +8,12 @@
 //! One seat of an agent, `agent-2`, with one output of 1920 × 1080 at scale 1. A client's events are read as lines ([`told`]), so that a
 //! story shows the whole conversation, its order and its frames included.
 
+use std::io::ErrorKind::WouldBlock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::Duration;
 
+use wayland_client::backend::{ReadEventsGuard, WaylandError};
 use wayland_client::protocol::wl_surface::WlSurface;
 use yuna::{
     AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, KeyboardLayout, OutputMode,
@@ -296,10 +300,6 @@ fn a_part_destroyed_under_a_still_pointer_leaves_it_to_the_window() {
     );
 }
 
-/// While a button is held, the pointer stays on the window pressed, told places outside it, and
-/// the window under it is told nothing; a second button changes nothing. The last release ends it:
-/// the window under the pointer is entered at once, and a click without a motion reaches it.
-#[test]
 /// A window destroyed under the pointer is not named to a pointer that its program takes after that.
 #[test]
 fn a_pointer_taken_after_its_window_went_is_told_nothing() {
@@ -317,6 +317,10 @@ fn a_pointer_taken_after_its_window_went_is_told_nothing() {
     assert_eq!(scene.lines(&mut program), NOTHING);
 }
 
+/// While a button is held, the pointer stays on the window pressed, told places outside it, and
+/// the window under it is told nothing; a second button changes nothing. The last release ends it:
+/// the window under the pointer is entered at once, and a click without a motion reaches it.
+#[test]
 fn a_button_held_keeps_the_pointer_on_its_window_until_the_last_release() {
     let mut scene = Scene::new();
     let (mut first, one) = scene.program();
@@ -1009,6 +1013,17 @@ fn moves_while_frozen(scene: &mut Scene, window: WindowId) -> (f64, f64) {
     (10.0 + dx, 10.0 + dy)
 }
 
+/// No program's connection ended since the events were first watched.
+#[track_caller]
+fn assert_no_one_left(scene: &mut Scene) {
+    let events = scene.compositor.take_events();
+    let mut left = events.iter();
+    assert!(
+        !left.any(|event| matches!(event, Event::ClientLeft { .. })),
+        "every program keeps its connection"
+    );
+}
+
 /// A game frozen for 10 s under a mouse of 8,000 Hz keeps its connection. Once it reads again, it has
 /// far fewer motions to read than the mouse made, the last where the pointer is, then what comes next.
 #[test]
@@ -1054,6 +1069,38 @@ fn a_burst_of_motions_is_written_as_it_comes() {
     assert_eq!(last, Some(&at));
 }
 
+/// A program that reads keeps its connection too when a virtual keyboard types to it more than Yuna
+/// keeps for it before Yuna does anything else.
+#[test]
+fn a_burst_of_keys_is_written_as_it_comes() {
+    let mut scene = Scene::new();
+    let (mut program, _) = scene.program();
+    scene.compositor.watch_events();
+    let typing = AtomicBool::new(true);
+    let connection = program.client.connection().clone();
+    thread::scope(|threads| {
+        threads.spawn(|| {
+            while typing.load(Ordering::Relaxed) {
+                match connection.prepare_read().map(ReadEventsGuard::read) {
+                    Some(Err(WaylandError::Io(error))) if error.kind() == WouldBlock => {
+                        thread::sleep(Duration::from_micros(100));
+                    }
+                    read => drop(read),
+                }
+            }
+        });
+        for _ in 0..FROZEN_MOTIONS / 2 {
+            scene.key(KEY_A, true);
+            scene.key(KEY_A, false);
+        }
+        typing.store(false, Ordering::Relaxed);
+    });
+    settle(&mut scene.compositor);
+    assert_no_one_left(&mut scene);
+    let told = scene.lines(&mut program);
+    assert_eq!(told.len(), FROZEN_MOTIONS as usize);
+}
+
 /// A game frozen under a drag keeps its connection too. It answered nothing, so that the drop there is refused.
 #[test]
 fn a_frozen_game_keeps_its_connection_under_a_drag() {
@@ -1082,6 +1129,80 @@ fn a_frozen_game_keeps_its_connection_under_a_drag() {
             "frame".to_owned()
         ]
     );
+}
+
+/// It keeps it too when more motions than Yuna keeps for it come before Yuna does anything else.
+#[test]
+fn a_burst_of_motions_in_a_drag_is_written_as_it_comes() {
+    let mut scene = Scene::new();
+    let (mut first, one) = scene.program();
+    let (mut target, two) = scene.program();
+    scene.move_to(scene.place(one, (0.0, 0.0)));
+    scene.button(BUTTON_LEFT, true);
+    first.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut first);
+    let origin = first.client.window(0).surface.clone();
+    first.start_drag(&origin, serial);
+    first.roundtrip(&mut scene.compositor);
+    let corner = scene.place(two, (0.0, 0.0));
+    scene.compositor.watch_events();
+    for motion in 1..=FROZEN_MOTIONS {
+        scene.move_to((corner.0 + f64::from(motion % 50), corner.1));
+    }
+    settle(&mut scene.compositor);
+    assert_no_one_left(&mut scene);
+    let told = scene.lines(&mut target);
+    assert_eq!(told.last().map(String::as_str), Some("drag motion"));
+}
+
+/// Two programs keep theirs when the pointer goes from one to the other and back, over and over,
+/// before Yuna does anything else.
+#[test]
+fn a_burst_of_crossings_is_written_as_it_comes() {
+    let mut scene = Scene::new();
+    let (mut first, one) = scene.program();
+    let (mut second, two) = scene.program();
+    let places = [one, two].map(|window| scene.place(window, (0.0, 0.0)));
+    scene.compositor.watch_events();
+    for crossing in 0..FROZEN_MOTIONS {
+        scene.move_to(places[crossing as usize % 2]);
+    }
+    settle(&mut scene.compositor);
+    assert_no_one_left(&mut scene);
+    let left = scene.lines(&mut first);
+    assert_eq!(
+        left.last_chunk(),
+        Some(&["leave window 0", "frame"].map(str::to_owned))
+    );
+    let entered = scene.lines(&mut second);
+    let last = ["enter window 0 at 10,10", "frame"].map(str::to_owned);
+    assert_eq!(entered.last_chunk(), Some(&last));
+}
+
+/// A program that takes another data device while a drag is over it is told of that drag on the first
+/// alone, which was given the offer: `enter` comes before the rest.
+#[test]
+fn a_data_device_taken_during_a_drag_waits_for_the_next() {
+    let mut scene = Scene::new();
+    let (mut first, one) = scene.program();
+    let (mut target, two) = scene.program();
+    scene.move_to(scene.place(one, (0.0, 0.0)));
+    scene.button(BUTTON_LEFT, true);
+    first.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut first);
+    let origin = first.client.window(0).surface.clone();
+    first.start_drag(&origin, serial);
+    first.roundtrip(&mut scene.compositor);
+    scene.move_to(scene.place(two, (0.0, 0.0)));
+    assert_eq!(scene.lines(&mut target), ["drag over window 0"]);
+    target.take_data_device_again();
+    target.roundtrip(&mut scene.compositor);
+    scene.move_to(scene.place(two, (1.0, 0.0)));
+    assert_eq!(scene.lines(&mut target), ["drag motion"]);
+    scene.move_to(scene.place(one, (0.0, 0.0)));
+    assert_eq!(scene.lines(&mut target), ["drag off"]);
+    scene.move_to(scene.place(two, (0.0, 0.0)));
+    assert_eq!(scene.lines(&mut target), ["drag over window 0"; 2]);
 }
 
 /// So does the program that a drag is from, frozen while the one under the drag answers each motion:
@@ -1167,6 +1288,25 @@ fn a_program_that_makes_keyboards_and_reads_nothing_is_ended() {
         }
     }
     panic!("it is never ended");
+}
+
+/// A program that reads is given every keymap at once, however many there were, though the keyboard is
+/// on another program.
+#[test]
+fn a_program_that_reads_is_given_every_keymap() {
+    let mut scene = Scene::new();
+    let (mut program, _) = scene.program();
+    let (_other, _) = scene.program();
+    scene.forget(&mut [&mut program]);
+    for name in ["fr", "us"].into_iter().cycle().take(100) {
+        let mut layout = KeyboardLayout::agents_default();
+        layout.layout = name.to_owned();
+        scene
+            .compositor
+            .set_keyboard_layout(scene.seat, layout)
+            .expect("a layout");
+        assert_eq!(scene.lines(&mut program), ["keymap"]);
+    }
 }
 
 /// A game frozen under the pointer, the keyboard on another program, while the agent changes the

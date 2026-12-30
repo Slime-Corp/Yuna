@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use wayland_server::backend::ClientId;
+use wayland_server::protocol::wl_data_device::WlDataDevice;
 use wayland_server::protocol::wl_data_device_manager::DndAction;
 use wayland_server::protocol::wl_data_offer::{self, WlDataOffer};
 use wayland_server::protocol::wl_data_source::{self, WlDataSource};
@@ -164,6 +165,8 @@ impl DragSource {
 #[derive(Debug, Clone)]
 pub(crate) struct DragOffer {
     answers: Arc<Answers>,
+    /// The devices that it entered on: one made since is told nothing of it.
+    devices: Vec<WlDataDevice>,
     /// None for a drag within one client, which is told of it and offered nothing.
     offers: Vec<WlDataOffer>,
     /// The actions the target was last told the source offers.
@@ -262,6 +265,16 @@ impl Answers {
 }
 
 impl DragOffer {
+    /// The devices told of the drag over `target`: those that it entered on; none once `target` is
+    /// destroyed.
+    fn devices_over(&self, target: &WlSurface) -> &[WlDataDevice] {
+        if target.is_alive() {
+            &self.devices
+        } else {
+            &[]
+        }
+    }
+
     /// Whether its target is offered anything: not in a drag within one client.
     pub(crate) fn offers_something(&self) -> bool {
         !self.offers.is_empty()
@@ -322,11 +335,13 @@ impl State {
             if !origin.id().same_client_as(&target.id()) {
                 return None;
             }
-            for device in drag_devices(self, seat, target) {
+            let devices: Vec<_> = drag_devices(self, seat, target).cloned().collect();
+            for device in &devices {
                 device.enter(serial, target, x, y, None);
             }
             return Some(DragOffer {
                 answers: Arc::new(Answers::new(source, false)),
+                devices,
                 offers: Vec::new(),
                 told_actions: DndAction::empty(),
             });
@@ -336,7 +351,7 @@ impl State {
             .all(|device| device.version() < wl_data_offer::REQ_SET_ACTIONS_SINCE);
         let answers = Arc::new(Answers::new(source, may_never_answer));
         let told_actions = source.actions();
-        let mut offers = Vec::new();
+        let (mut devices, mut offers) = (Vec::new(), Vec::new());
         for device in drag_devices(self, seat, target) {
             let data = TargetOffer {
                 answers: answers.clone(),
@@ -355,10 +370,12 @@ impl State {
             source.each_mime_type(|mime_type| offer.offer(mime_type.to_owned()));
             tell_source_actions(&offer, told_actions);
             device.enter(serial, target, x, y, Some(&offer));
+            devices.push(device.clone());
             offers.push(offer);
         }
         (!offers.is_empty()).then_some(DragOffer {
             answers,
+            devices,
             offers,
             told_actions,
         })
@@ -369,7 +386,6 @@ impl State {
     /// entered with none is told nothing, here as when the drag leaves it or drops there.
     pub(crate) fn drag_moves(
         &self,
-        seat: SeatId,
         offer: Option<&mut DragOffer>,
         target: &WlSurface,
         (x, y): (f64, f64),
@@ -389,28 +405,29 @@ impl State {
                 }
             }
         }
-        for device in drag_devices(self, seat, target) {
+        for device in offer.devices_over(target) {
             device.motion(time, x, y);
         }
     }
 
     /// The drag leaves `target`, entered with `offer`, or ended there.
-    pub(crate) fn drag_leaves(&self, seat: SeatId, offer: Option<&DragOffer>, target: &WlSurface) {
-        if offer.is_none() {
-            return;
-        }
-        for device in drag_devices(self, seat, target) {
+    pub(crate) fn drag_leaves(&self, offer: Option<&DragOffer>, target: &WlSurface) {
+        for device in offer
+            .into_iter()
+            .flat_map(|offer| offer.devices_over(target))
+        {
             device.leave();
         }
     }
 
     /// The drag is dropped on `target`, entered with `offer`: its client is told, unless it takes
     /// no drop ([`DragOffer::is_accepted`]). One within its own client has no one to refuse it.
-    pub(crate) fn drag_drops(&self, seat: SeatId, offer: Option<&DragOffer>, target: &WlSurface) {
-        if !offer.is_some_and(|offer| offer.offers.is_empty() || offer.is_accepted()) {
-            return;
-        }
-        for device in drag_devices(self, seat, target) {
+    pub(crate) fn drag_drops(&self, offer: Option<&DragOffer>, target: &WlSurface) {
+        let taken = offer.filter(|offer| offer.offers.is_empty() || offer.is_accepted());
+        for device in taken
+            .into_iter()
+            .flat_map(|offer| offer.devices_over(target))
+        {
             device.drop();
         }
     }

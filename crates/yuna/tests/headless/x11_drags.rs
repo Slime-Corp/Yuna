@@ -969,6 +969,76 @@ fn a_wayland_window_that_accepts_while_the_pointer_is_still_gets_the_drop() {
     );
 }
 
+/// A Wayland program frozen under an X11 drag keeps its connection, as a mouse of 8,000 Hz moves over
+/// its window for 10 s, then in and out of it. Once it reads again, it is told where the drag is, and
+/// gets the drop.
+#[test]
+fn a_wayland_program_frozen_under_an_x11_drag_keeps_its_connection() {
+    let (mut drag, source, from, onto) = x11_source_and_wayland_window("dnd-x-frozen", |atoms| {
+        SourceSpec::offering(
+            vec![(atoms.UTF8_STRING, b"after a freeze".to_vec())],
+            atoms.XdndActionCopy,
+        )
+    });
+    let since = drag.wl.state.drags.len();
+    press_on_source(&mut drag, &source, from);
+    move_into(&mut drag, onto);
+    let entered = wayland_entered(&mut drag, since);
+    wayland_accepts(&mut drag, entered, TEXT, DndAction::Copy);
+    move_until_accepted(&mut drag, &source, onto);
+
+    let seat = drag.seat.seat;
+    let (output, x, y) = drag.point_in(onto, (0.5, 0.5));
+    let outside = drag.point_in(from, (0.5, 0.5));
+    drag.seat.compositor.watch_events();
+    let frozen_at = |drag: &mut DragSeat, (output, x, y): Spot| {
+        let compositor = &mut drag.seat.compositor;
+        compositor
+            .pointer_move(seat, Some(output), x, y)
+            .expect("the pointer moves");
+        compositor.dispatch(Some(Duration::ZERO)).expect("a round");
+    };
+    for motion in 1..=80_000 {
+        frozen_at(&mut drag, (output, x + f64::from(motion % 50), y));
+    }
+    for _ in 0..5_000 {
+        frozen_at(&mut drag, outside);
+        frozen_at(&mut drag, (output, x, y));
+    }
+    let events = drag.seat.compositor.take_events();
+    let mut left = events.iter();
+    assert!(
+        !left.any(|event| matches!(event, yuna_ipc::Event::ClientLeft { .. })),
+        "the frozen program keeps its connection"
+    );
+
+    let before = drag.wl.state.drags.len();
+    drag.settle(QUIET);
+    let told = drag.drags_since(before);
+    let motions = told.iter().filter(|it| **it == DragEvent::Motion).count();
+    assert!(motions < 60_000, "{motions} motions");
+    let entered = drag.wl.state.drags[since..]
+        .iter()
+        .rev()
+        .find_map(|event| match *event {
+            DragEvent::Enter { serial, offer } => Some((offer.expect("an offer"), serial)),
+            _ => None,
+        });
+    let entered = entered.expect("the drag is over it");
+    wayland_accepts(&mut drag, entered, TEXT, DndAction::Copy);
+    move_until_accepted(&mut drag, &source, onto);
+    let since = drag.wl.state.drags.len();
+    drag.release();
+    wayland_dropped(&mut drag, since);
+    assert_eq!(wayland_reads(&mut drag, entered.0, TEXT), b"after a freeze");
+    drag.wl.finish(entered.0);
+    drag.wl.client.send();
+    assert_eq!(
+        x11_finished(&mut drag, &source),
+        (true, source.atoms.XdndActionCopy)
+    );
+}
+
 /// The Wayland window reads an X11 drag's data while it is dragged, before any drop, as a
 /// target that looks at it first: the read gets the data whole, at once; the drop then goes
 /// through and completes.

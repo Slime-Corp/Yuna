@@ -64,7 +64,8 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 - **What is under the pointer is what is drawn there**: a window's parts beyond its rectangle, which the drawing cuts, take no input.
   Refused: looking past it, as WLCS wants, since an unseen shadow would take the clicks meant for the window beside.
 - **The pointer looks again when what is under it changed**: a menu drawn, a window moved, a surface's input region or an output changed.
-- **A client is known to be stuck when its socket takes no more**; what watches it goes once it reads again. Past 1 MiB of other events, or 64
+- **A client is known to be stuck when its socket takes no more**; what watches it goes once it reads again. It is written to within a
+  round too, or a burst would end it. An X11 program's drag over it is owed as a Wayland one's. Past 1 MiB of other events, or 64
   keymaps, those of the keyboards that it makes counted, it is ended.
 - **A drag's source is told only what changes** of its target's answers: a target answers each motion, and would end a source that is
   frozen. An X11 source, which waits for an answer to each place, has them all.

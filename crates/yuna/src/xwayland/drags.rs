@@ -323,6 +323,9 @@ struct FromX11 {
     source: Arc<X11DragSource>,
     /// The offer given to the Wayland target entered.
     offer: Option<DragOffer>,
+    /// The Wayland target that the drag is over, while its client reads nothing and is owed where the
+    /// drag is: that it entered, when it was given no offer yet, or that it moved.
+    owed: Option<WlSurface>,
 }
 
 /// What the glue holds for a Wayland client's drag.
@@ -531,7 +534,7 @@ impl State {
                     return;
                 };
                 let millis = time.as_millis() as u32;
-                self.drag_moves(seat, offer.as_mut(), &target, (at.x, at.y), millis);
+                self.drag_moves(offer.as_mut(), &target, (at.x, at.y), millis);
                 if let Some(glue) = self.x11.drags.from_wayland.get_mut(&drag.0) {
                     glue.offer = offer;
                 }
@@ -543,7 +546,7 @@ impl State {
                 let Some(target) = &glue.over else {
                     return;
                 };
-                self.drag_drops(seat, glue.offer.as_ref(), target);
+                self.drag_drops(glue.offer.as_ref(), target);
                 if let Some(offer) = glue.offer.as_ref().filter(|offer| offer.is_accepted()) {
                     offer.mark_dropped();
                     glue.source.dropped();
@@ -552,7 +555,7 @@ impl State {
                     }
                 }
             }
-            Event::DragLeave { drag, .. } => self.wayland_drag_leaves(seat, drag.0),
+            Event::DragLeave { drag, .. } => self.wayland_drag_leaves(drag.0),
             Event::DragEnded { drag, released } => {
                 let drags = &mut self.x11.drags;
                 drags.running.take_if(|running| *running == drag.0);
@@ -571,7 +574,7 @@ impl State {
 
     /// Wayland drag `drag` leaves the surface that it entered, if any: its offer is withdrawn, unless
     /// it was dropped there and taken.
-    fn wayland_drag_leaves(&mut self, seat: SeatId, drag: u64) {
+    fn wayland_drag_leaves(&mut self, drag: u64) {
         let Some(glue) = self.x11.drags.from_wayland.get_mut(&drag) else {
             return;
         };
@@ -579,7 +582,7 @@ impl State {
             return;
         };
         let is_taken = glue.is_taken;
-        self.drag_leaves(seat, offer.as_ref(), &target);
+        self.drag_leaves(offer.as_ref(), &target);
         if let Some(offer) = offer.filter(|_| !is_taken) {
             offer.withdraw();
         }
@@ -737,6 +740,7 @@ impl State {
             FromX11 {
                 source: Arc::new(X11DragSource::new()),
                 offer: None,
+                owed: None,
             },
         );
         effects
@@ -920,8 +924,8 @@ impl State {
             }
             Effect::Enter { key, target } => self.enter_drag_target(seat, key, &target),
             Effect::Motion { key, target } => self.move_over_drag_target(seat, key, &target),
-            Effect::Leave { key, target } => self.leave_drag_target(seat, key, &target),
-            Effect::Drop { key, target } => self.drop_on_drag_target(seat, key, &target),
+            Effect::Leave { key, target } => self.leave_drag_target(key, &target),
+            Effect::Drop { key, target } => self.drop_on_drag_target(key, &target),
             Effect::RepeatMotion => {
                 if let Some(place) = self.pointer_place(seat) {
                     self.move_pointer(seat, place);
@@ -997,7 +1001,7 @@ impl State {
                 if running.take_if(|running| *running == drag).is_some() {
                     self.cancel_drag(seat);
                 }
-                self.wayland_drag_leaves(seat, drag);
+                self.wayland_drag_leaves(drag);
                 self.x11.drags.from_wayland.remove(&drag);
             }
         }
@@ -1018,19 +1022,61 @@ impl State {
             return;
         };
         source.forget_answer();
+        if self.is_drag_owed(key, target) {
+            return;
+        }
         let point = self.drag_point_in_target();
         let serial = SERIAL_COUNTER.next_serial();
         let offer = self.drag_enters(seat, &DragSource::X11(source), target, point, serial.into());
         if let Some(glue) = self.x11.drags.from_x11.get_mut(&key) {
             glue.offer = offer;
         }
+        self.write_a_burst(seat);
+    }
+
+    /// Whether `target`, which X11 drag `key` enters or moves over, is told so later, for its client
+    /// reads nothing: however long that lasts, one state waits for it, not every motion.
+    fn is_drag_owed(&mut self, key: DragKey, target: &WlSurface) -> bool {
+        let stuck = &self.serving.stuck;
+        let is_owed = client_number(target).is_some_and(|number| stuck.has(number));
+        if is_owed && let Some(glue) = self.x11.drags.from_x11.get_mut(&key) {
+            glue.owed = Some(target.clone());
+        }
+        is_owed
+    }
+
+    /// Client `number` reads again: it is told where the X11 drag over it is.
+    pub(crate) fn x11_drag_catches_up(&mut self, seat: SeatId, number: u64) {
+        let is_its = |target: &mut WlSurface| client_number(target) == Some(number);
+        let drags = self.x11.drags.from_x11.iter_mut();
+        let owed = drags.filter_map(|(key, glue)| Some((*key, glue.owed.take_if(is_its)?)));
+        for (key, target) in owed.collect::<Vec<_>>() {
+            self.tell_owed_drag(seat, key, &target);
+        }
+    }
+
+    /// Tells `target` what it is owed of X11 drag `key`.
+    fn tell_owed_drag(&mut self, seat: SeatId, key: DragKey, target: &WlSurface) {
+        let glue = self.x11.drags.from_x11.get(&key);
+        if glue.is_some_and(|glue| glue.offer.is_some()) {
+            self.move_over_drag_target(seat, key, target);
+        } else {
+            self.enter_drag_target(seat, key, target);
+        }
     }
 
     fn move_over_drag_target(&mut self, seat: SeatId, key: DragKey, target: &WlSurface) {
+        if !self.is_drag_owed(key, target) {
+            self.tell_drag_motion(key, target);
+            self.write_a_burst(seat);
+        }
+    }
+
+    fn tell_drag_motion(&mut self, key: DragKey, target: &WlSurface) {
         let mut offer = self.take_drag_offer(key);
         let point = self.drag_point_in_target();
         let time = self.input_time();
-        self.drag_moves(seat, offer.as_mut(), target, point, time.millis());
+        self.drag_moves(offer.as_mut(), target, point, time.millis());
         if let Some(glue) = self.x11.drags.from_x11.get_mut(&key) {
             glue.offer = offer;
         }
@@ -1042,25 +1088,31 @@ impl State {
     }
 
     /// Leaves `target`, its offer withdrawn.
-    fn leave_drag_target(&mut self, seat: SeatId, key: DragKey, target: &WlSurface) {
+    fn leave_drag_target(&mut self, key: DragKey, target: &WlSurface) {
         let offer = self.take_drag_offer(key);
-        self.drag_leaves(seat, offer.as_ref(), target);
+        self.drag_leaves(offer.as_ref(), target);
         if let Some(offer) = offer {
             offer.withdraw();
         }
-        if let Some(glue) = self.x11.drags.from_x11.get(&key) {
+        if let Some(glue) = self.x11.drags.from_x11.get_mut(&key) {
+            glue.owed = None;
             glue.source.forget_answer();
         }
     }
 
     /// Drops on `target`, its offer marked dropped, then leaves it: the target reads, then finishes.
-    fn drop_on_drag_target(&mut self, seat: SeatId, key: DragKey, target: &WlSurface) {
+    fn drop_on_drag_target(&mut self, key: DragKey, target: &WlSurface) {
+        let glue = self.x11.drags.from_x11.get_mut(&key);
+        if glue.is_some_and(|glue| glue.owed.take().is_some()) {
+            // Where it is dropped.
+            self.tell_drag_motion(key, target);
+        }
         let offer = self.take_drag_offer(key);
-        self.drag_drops(seat, offer.as_ref(), target);
+        self.drag_drops(offer.as_ref(), target);
         if let Some(offer) = &offer {
             offer.mark_dropped();
         }
-        self.drag_leaves(seat, offer.as_ref(), target);
+        self.drag_leaves(offer.as_ref(), target);
     }
 
     /// When the first drag released waits on Yuna's clock no more.
