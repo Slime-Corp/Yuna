@@ -2175,7 +2175,7 @@ fn accept_sandboxed(
             Err(error) => error,
         };
         match error.raw_os_error().map(Errno::from_raw_os_error) {
-            Some(Errno::AGAIN) => return After::Continue,
+            Some(Errno::AGAIN) if !is_shut_down(listener) => return After::Continue,
             Some(Errno::INTR | Errno::CONNABORTED) => {}
             Some(Errno::MFILE | Errno::NFILE | Errno::NOBUFS | Errno::NOMEM) => {
                 tracing::warn!(%error, seat = seat.0, "a sandbox's socket pauses");
@@ -2193,6 +2193,16 @@ fn accept_sandboxed(
         }
     }
     After::Continue
+}
+
+/// Whether `listener`, which gave no connection, was shut down and never will. Linux then answers its `accept` as if
+/// none had come yet, and shows it ready for ever: Yuna would turn without a pause.
+fn is_shut_down(listener: &UnixListener) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut asked = [PollFd::new(listener, PollFlags::RDHUP)];
+    // One that cannot be asked is looked at again in the next round, where it is ready still.
+    poll(&mut asked, Some(&Timespec::default())).is_ok()
+        && asked[0].revents().contains(PollFlags::RDHUP)
 }
 
 /// Why a socket in `XDG_RUNTIME_DIR` could not be made, for its user.

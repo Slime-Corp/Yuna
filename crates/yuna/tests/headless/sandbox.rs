@@ -7,7 +7,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wayland_client::protocol::wl_registry;
 use wayland_client::{EventQueue, delegate_noop};
@@ -260,16 +260,23 @@ fn a_sandbox_ends_with_its_seat_or_its_socket() {
     compositor.close_seat(seat).expect("the seat closes");
     assert!(is_refused(&address));
 
-    let (mut compositor, seat) = agent_seat();
-    let mut engine = Engine::connect(&mut compositor, seat);
-    let socket = SandboxSocket::new();
-    engine.context(&socket.listener, &socket.close).commit();
-    engine.client.roundtrip(&mut compositor);
-    rustix::net::shutdown(&socket.listener, rustix::net::Shutdown::Both).expect("a shutdown");
-    engine.client.roundtrip(&mut compositor);
-    engine.client.roundtrip(&mut compositor);
-    settle(&mut compositor);
-    assert_rests(&mut compositor);
+    for how in [rustix::net::Shutdown::Both, rustix::net::Shutdown::Read] {
+        let (mut compositor, seat) = agent_seat();
+        let mut engine = Engine::connect(&mut compositor, seat);
+        let socket = SandboxSocket::new();
+        engine.context(&socket.listener, &socket.close).commit();
+        engine.client.roundtrip(&mut compositor);
+        rustix::net::shutdown(&socket.listener, how).expect("a shutdown");
+        engine.client.roundtrip(&mut compositor);
+        engine.client.roundtrip(&mut compositor);
+        settle(&mut compositor);
+        assert_rests(&mut compositor);
+        // The loop's own rounds, which `assert_rests` does not run: a socket shut down stays ready for ever.
+        rounds(&mut compositor, 4);
+        let (wait, start) = (Duration::from_millis(100), Instant::now());
+        compositor.dispatch(Some(wait)).expect("a round");
+        assert!(start.elapsed() >= wait, "woken after {how:?}");
+    }
 }
 
 /// A sandbox is served from the round that read its `commit` on: at rest no other comes, and its
