@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use yuna::{BUTTON_LEFT, Compositor, MAX_VIRTUAL_DEVICES_PER_CLIENT};
+use yuna_core::{BUTTON_LEFT, Compositor, MAX_VIRTUAL_DEVICES_PER_CLIENT};
 use yuna_ipc::{Departure, Event};
 use yuna_types::WindowId;
 
@@ -563,7 +563,7 @@ fn an_absolute_motion_at_the_extents_end_stays_on_the_output() {
 /// (ADR-0155).
 #[test]
 fn a_virtual_devices_inputs_are_recorded_as_its_own() {
-    use yuna::{InputDevice, InputKind, PageLimits};
+    use yuna_core::{InputDevice, InputKind, PageLimits};
     let (mut compositor, a) = agent_seat();
     let mut on_a = InputClient::connect(&mut compositor, "agent-2");
     open(&mut on_a, &mut compositor);

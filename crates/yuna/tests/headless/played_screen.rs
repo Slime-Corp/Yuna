@@ -5,10 +5,7 @@
 use std::time::Duration;
 
 use proptest::prelude::*;
-use yuna::{
-    AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Config, Error, FrameOutcome, FrameRecord,
-    HeldFrames, OutputMode, PageLimits,
-};
+use yuna_core::{AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Config, Error, FrameOutcome, FrameRecord, HeldFrames, OutputMode, PageLimits};
 use yuna_clock::ClockMode;
 use yuna_headless::{PlayedScreens, Player};
 use yuna_ipc::{Caller, Command, Done, OutputSettings, Refusal};

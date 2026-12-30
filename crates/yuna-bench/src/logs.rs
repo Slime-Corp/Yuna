@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn yunas_log_times_are_read_to_the_microsecond() {
-        let line = "2026-11-18T04:12:58.637080Z DEBUG yuna::frames: frame drawn output=1";
+        let line = "2026-11-18T04:12:58.637080Z DEBUG yuna_core::frames: frame drawn output=1";
         let at = yuna_log_time(line).expect("a time");
         let since = at.duration_since(UNIX_EPOCH).unwrap();
         assert_eq!(since.as_secs(), 1_794_975_178);
@@ -360,10 +360,10 @@ mod tests {
 
     #[test]
     fn yunas_output_and_the_counters_frames_are_read() {
-        let log = "DEBUG yuna::frames: frame drawn output=1 took_us=200\n";
+        let log = "DEBUG yuna_core::frames: frame drawn output=1 took_us=200\n";
         let counter = "session 3840x2160\nframe 100\nframe 200\nframe 300\n";
         assert_eq!(counted_frames(counter, 150, 300), 2);
-        let created = "INFO yuna::output: virtual output created output=1 width=3840 height=2160 \
+        let created = "INFO yuna_core::output: virtual output created output=1 width=3840 height=2160 \
                        millihertz=240000 scale=1.5\n";
         assert_eq!(
             yuna_output(created).as_deref(),

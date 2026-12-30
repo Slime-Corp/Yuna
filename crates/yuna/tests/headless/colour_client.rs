@@ -15,7 +15,7 @@ use wayland_protocols::wp::color_management::v1::client::{
     wp_color_management_surface_v1, wp_color_manager_v1, wp_image_description_creator_icc_v1,
     wp_image_description_creator_params_v1, wp_image_description_info_v1, wp_image_description_v1,
 };
-use yuna::Compositor;
+use yuna_core::Compositor;
 
 use crate::client::Client;
 

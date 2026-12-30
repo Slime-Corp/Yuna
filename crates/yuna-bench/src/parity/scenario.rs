@@ -223,7 +223,7 @@ fn warm_up(scenario: &Scenario, instrument: Instrument) -> u32 {
 const PLACING_PERIODS: u32 = 2;
 
 /// The drawings Yuna keeps to predict an output's lead, one a frame: those of
-/// `DRAWING_WINDOW`, 500 ms (`crates/yuna/src/frames.rs`), 120 periods at 240 Hz, and the one
+/// `DRAWING_WINDOW`, 500 ms (`crates/yuna-core/src/frames.rs`), 120 periods at 240 Hz, and the one
 /// just drawn. Once that many frames are drawn, each frame forgets one as it keeps one.
 const DRAWINGS_KEPT: u32 = 121;
 

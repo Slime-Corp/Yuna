@@ -33,7 +33,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use xkbcommon::xkb;
-use yuna::{AGENT_SEAT, Compositor, Config, KeyboardLayout, ServedSeat};
+use yuna_core::{AGENT_SEAT, Compositor, Config, KeyboardLayout, ServedSeat};
 use yuna_bench::machine::MachineWatch;
 use yuna_bench::sandbox::RENDER_NODE;
 use yuna_clock::ClockMode;

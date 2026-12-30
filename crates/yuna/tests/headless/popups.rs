@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use yuna::{Compositor, MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW, OWNER_SEAT};
+use yuna_core::{Compositor, MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW, OWNER_SEAT};
 use yuna_ipc::Command;
 use yuna_types::{PixelRect, WindowId};
 

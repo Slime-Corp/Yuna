@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use wayland_client::protocol::wl_surface::WlSurface;
-use yuna::BUTTON_LEFT;
+use yuna_core::BUTTON_LEFT;
 
 use super::application_environment::shell_variable;
 use super::dies_with_test::dies_with_test;

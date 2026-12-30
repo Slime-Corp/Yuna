@@ -3,7 +3,7 @@
 
 use wayland_client::protocol::{wl_keyboard, wl_surface};
 use wayland_client::{Connection, Dispatch, QueueHandle};
-use yuna::Compositor;
+use yuna_core::Compositor;
 
 use super::{Client, ClientState};
 

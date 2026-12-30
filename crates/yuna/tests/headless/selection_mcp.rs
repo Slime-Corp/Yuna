@@ -22,14 +22,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
-use yuna::mcp::{
+use yuna_mcp::{
     DEFAULT_CLIPBOARD_BYTES, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_TEXT_BYTES, MAX_PROMISED,
     MAX_TEXT_REPLY, MAX_WAITING_CALLS,
 };
-use yuna::{
-    CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES, MAX_X11_TRANSFERS, X11Display,
-    XwaylandConfig,
-};
+use yuna_core::{CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES, MAX_X11_TRANSFERS, X11Display, XwaylandConfig};
 use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command};
 use yuna_types::SeatId;

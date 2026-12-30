@@ -1,7 +1,7 @@
 # Captures, and what they hide
 
-Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crates/yuna/src/capture_task.rs`,
-`crates/yuna/src/screencopy.rs`, `crates/yuna/src/wlr_screencopy.rs`, `crates/yuna/src/mcp/captures.rs`,
+Concerns: `crates/yuna-core/src/capture.rs`, `crates/yuna-core/src/captures_out.rs`, `crates/yuna-core/src/capture_task.rs`,
+`crates/yuna-core/src/screencopy.rs`, `crates/yuna-core/src/wlr_screencopy.rs`, `crates/yuna-mcp/src/captures.rs`,
 `crates/yuna-scene/src/latch.rs`, `crates/yuna-scene/src/view.rs`
 
 ## When and how

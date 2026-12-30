@@ -97,7 +97,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use client::{Client, Feedback, Kind, Mode, State};
-use yuna::{AGENT_SEAT, Compositor, Config, Counters, Error, OWNER_SEAT, OutputMode, ServedSeat};
+use yuna_core::{AGENT_SEAT, Compositor, Config, Counters, Error, OWNER_SEAT, OutputMode, ServedSeat};
 use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command};
 use yuna_types::{OutputId, PixelRect, Tiling, WindowId};

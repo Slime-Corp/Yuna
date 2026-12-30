@@ -1,6 +1,6 @@
 # What follows a frame that fails, or a GPU that is lost
 
-Concerns: `crates/yuna/src/recovery.rs`, `crates/yuna/src/flights.rs`, `crates/yuna/src/frames.rs`,
+Concerns: `crates/yuna-core/src/recovery.rs`, `crates/yuna-core/src/flights.rs`, `crates/yuna-core/src/frames.rs`,
 `crates/yuna/tests/headless/gpu_loss.rs`, `crates/yuna-render/src/gpu.rs`
 
 A GPU is *lost* when its driver resets it, or when it goes away: what it held is gone, and every call on it fails.

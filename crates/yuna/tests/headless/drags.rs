@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use wayland_client::protocol::wl_data_device_manager::DndAction;
-use yuna::{BUTTON_LEFT, Compositor};
+use yuna_core::{BUTTON_LEFT, Compositor};
 use yuna_types::{OutputId, SeatId, WindowId};
 
 use crate::RED;

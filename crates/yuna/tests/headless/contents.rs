@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use wayland_client::protocol::wl_shm::Format;
-use yuna::{CaptureSize, CaptureTarget, Compositor, Config, HeldFrames, OutputMode};
+use yuna_core::{CaptureSize, CaptureTarget, Compositor, Config, HeldFrames, OutputMode};
 use yuna_clock::ClockMode;
 use yuna_types::{OutputId, PixelRect};
 

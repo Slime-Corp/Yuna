@@ -118,11 +118,11 @@ tracing-subscriber = { owner = "yuna" }
 # them (blocks, `unsafe fn`, `unsafe extern` blocks, `unsafe impl`, unsafe attributes; one a macro
 # of the crate makes counts where the macro is called). Why is the reason of the module's `expect`.
 [unsafe-code]
-"crates/yuna/src/dmabuf.rs" = { count = 2 }
+"crates/yuna-core/src/dmabuf.rs" = { count = 2 }
 "crates/yuna/src/fatal.rs" = { count = 2 }
-"crates/yuna/src/fences.rs" = { count = 2 }
-"crates/yuna/src/scene/copies.rs" = { count = 1 }
-"crates/yuna/src/screencopy.rs" = { count = 1 }
+"crates/yuna-core/src/fences.rs" = { count = 2 }
+"crates/yuna-core/src/scene/copies.rs" = { count = 1 }
+"crates/yuna-core/src/screencopy.rs" = { count = 1 }
 "crates/yuna/tests/command_line.rs" = { count = 1 }
 "crates/yuna/tests/common/dies_with_test.rs" = { count = 1 }
 "crates/yuna-bench/src/sandbox.rs" = { count = 1 }
@@ -157,11 +157,11 @@ tracing-subscriber = { owner = "yuna" }
 [globals."crates/yuna/src/fatal.rs"]
 STATE_THREAD = { kind = "fatal-or-signal", reason = "the panic hook runs on any thread, given no state, and asks whether it runs on the state thread; the one `thread_local!` (clippy.toml)" }
 
-[globals."crates/yuna/src/mcp/programs/homes.rs"]
+[globals."crates/yuna-mcp/src/programs/homes.rs"]
 MADE_DEVICE = { kind = "fatal-or-signal", reason = "the device of the homes' folder this process made, for the fatal path, which has no `Homes` and must remove that folder alone" }
 MADE_INODE = { kind = "fatal-or-signal", reason = "the inode of the homes' folder this process made, for the fatal path, which has no `Homes` and must remove that folder alone" }
 
-[globals."crates/yuna/src/state.rs"]
+[globals."crates/yuna-core/src/state.rs"]
 NO_CLIENT_STATE = { kind = "library", until = "M2.19", reason = "Smithay's `client_compositor_state` returns a reference even for a client Yuna never inserted, which none is" }
 
 [globals."crates/yuna-process/src/process.rs"]
@@ -189,35 +189,35 @@ SETUP = { kind = "fatal-or-signal", reason = "the panic hook that aborts, and Yu
 # Smithay's types (ADR-0151).
 [smithay]
 files = [
-    "crates/yuna/src/activation.rs",
-    "crates/yuna/src/capture.rs",
-    "crates/yuna/src/colour/mod.rs",
-    "crates/yuna/src/colour/protocol.rs",
-    "crates/yuna/src/dialog.rs",
-    "crates/yuna/src/dmabuf.rs",
-    "crates/yuna/src/frames.rs",
-    "crates/yuna/src/input.rs",
-    "crates/yuna/src/output.rs",
-    "crates/yuna/src/popups.rs",
-    "crates/yuna/src/render.rs",
-    "crates/yuna/src/render/x11_surface.rs",
-    "crates/yuna/src/scale.rs",
-    "crates/yuna/src/scene/check/contents.rs",
-    "crates/yuna/src/scene/check/elements.rs",
-    "crates/yuna/src/scene/check/mod.rs",
-    "crates/yuna/src/scene/check/places.rs",
-    "crates/yuna/src/scene/copies.rs",
-    "crates/yuna/src/scene/read.rs",
-    "crates/yuna/src/screencopy.rs",
-    "crates/yuna/src/seat_events.rs",
-    "crates/yuna/src/shell.rs",
-    "crates/yuna/src/state.rs",
-    "crates/yuna/src/waits.rs",
-    "crates/yuna/src/wlr_screencopy.rs",
-    "crates/yuna/src/xwayland/drags.rs",
-    "crates/yuna/src/xwayland/menus.rs",
-    "crates/yuna/src/xwayland/shell.rs",
-    "crates/yuna/src/xwayland/windows.rs",
+    "crates/yuna-core/src/activation.rs",
+    "crates/yuna-core/src/capture.rs",
+    "crates/yuna-core/src/colour/mod.rs",
+    "crates/yuna-core/src/colour/protocol.rs",
+    "crates/yuna-core/src/dialog.rs",
+    "crates/yuna-core/src/dmabuf.rs",
+    "crates/yuna-core/src/frames.rs",
+    "crates/yuna-core/src/input.rs",
+    "crates/yuna-core/src/output.rs",
+    "crates/yuna-core/src/popups.rs",
+    "crates/yuna-core/src/render.rs",
+    "crates/yuna-core/src/render/x11_surface.rs",
+    "crates/yuna-core/src/scale.rs",
+    "crates/yuna-core/src/scene/check/contents.rs",
+    "crates/yuna-core/src/scene/check/elements.rs",
+    "crates/yuna-core/src/scene/check/mod.rs",
+    "crates/yuna-core/src/scene/check/places.rs",
+    "crates/yuna-core/src/scene/copies.rs",
+    "crates/yuna-core/src/scene/read.rs",
+    "crates/yuna-core/src/screencopy.rs",
+    "crates/yuna-core/src/seat_events.rs",
+    "crates/yuna-core/src/shell.rs",
+    "crates/yuna-core/src/state.rs",
+    "crates/yuna-core/src/waits.rs",
+    "crates/yuna-core/src/wlr_screencopy.rs",
+    "crates/yuna-core/src/xwayland/drags.rs",
+    "crates/yuna-core/src/xwayland/menus.rs",
+    "crates/yuna-core/src/xwayland/shell.rs",
+    "crates/yuna-core/src/xwayland/windows.rs",
 ]
 
 # Every file in the `src/` of a crate of the map outside `yuna-wayland` that names a wayland-rs
@@ -226,57 +226,57 @@ files = [
 # protocol modules move to `yuna-wayland`'s types (M2.21, docs/rules/protocol-modules.md).
 [wayland-rs]
 files = [
-    "crates/yuna/src/activation.rs",
-    "crates/yuna/src/capture.rs",
-    "crates/yuna/src/capture_task.rs",
-    "crates/yuna/src/captures_out.rs",
-    "crates/yuna/src/colour/mod.rs",
-    "crates/yuna/src/colour/protocol.rs",
-    "crates/yuna/src/compositor.rs",
-    "crates/yuna/src/dialog.rs",
-    "crates/yuna/src/dmabuf.rs",
-    "crates/yuna/src/frames.rs",
-    "crates/yuna/src/input.rs",
-    "crates/yuna/src/output.rs",
-    "crates/yuna/src/popups.rs",
-    "crates/yuna/src/render/x11_surface.rs",
-    "crates/yuna/src/scale.rs",
-    "crates/yuna/src/scene/check/contents.rs",
-    "crates/yuna/src/scene/check/elements.rs",
-    "crates/yuna/src/scene/check/mod.rs",
-    "crates/yuna/src/scene/check/places.rs",
-    "crates/yuna/src/scene/copies.rs",
-    "crates/yuna/src/scene/mod.rs",
-    "crates/yuna/src/scene/read.rs",
-    "crates/yuna/src/screencopy.rs",
-    "crates/yuna/src/seat_events.rs",
-    "crates/yuna/src/seats.rs",
-    "crates/yuna/src/security_context.rs",
-    "crates/yuna/src/selection/drag.rs",
-    "crates/yuna/src/selection/mod.rs",
-    "crates/yuna/src/selection/protocol.rs",
-    "crates/yuna/src/shell.rs",
-    "crates/yuna/src/state.rs",
-    "crates/yuna/src/text_input.rs",
-    "crates/yuna/src/waits.rs",
-    "crates/yuna/src/wlr_screencopy.rs",
-    "crates/yuna/src/xwayland/drags.rs",
-    "crates/yuna/src/xwayland/menus.rs",
-    "crates/yuna/src/xwayland/shell.rs",
-    "crates/yuna/src/xwayland/windows.rs",
+    "crates/yuna-core/src/activation.rs",
+    "crates/yuna-core/src/capture.rs",
+    "crates/yuna-core/src/capture_task.rs",
+    "crates/yuna-core/src/captures_out.rs",
+    "crates/yuna-core/src/colour/mod.rs",
+    "crates/yuna-core/src/colour/protocol.rs",
+    "crates/yuna-core/src/compositor.rs",
+    "crates/yuna-core/src/dialog.rs",
+    "crates/yuna-core/src/dmabuf.rs",
+    "crates/yuna-core/src/frames.rs",
+    "crates/yuna-core/src/input.rs",
+    "crates/yuna-core/src/output.rs",
+    "crates/yuna-core/src/popups.rs",
+    "crates/yuna-core/src/render/x11_surface.rs",
+    "crates/yuna-core/src/scale.rs",
+    "crates/yuna-core/src/scene/check/contents.rs",
+    "crates/yuna-core/src/scene/check/elements.rs",
+    "crates/yuna-core/src/scene/check/mod.rs",
+    "crates/yuna-core/src/scene/check/places.rs",
+    "crates/yuna-core/src/scene/copies.rs",
+    "crates/yuna-core/src/scene/mod.rs",
+    "crates/yuna-core/src/scene/read.rs",
+    "crates/yuna-core/src/screencopy.rs",
+    "crates/yuna-core/src/seat_events.rs",
+    "crates/yuna-core/src/seats.rs",
+    "crates/yuna-core/src/security_context.rs",
+    "crates/yuna-core/src/selection/drag.rs",
+    "crates/yuna-core/src/selection/mod.rs",
+    "crates/yuna-core/src/selection/protocol.rs",
+    "crates/yuna-core/src/shell.rs",
+    "crates/yuna-core/src/state.rs",
+    "crates/yuna-core/src/text_input.rs",
+    "crates/yuna-core/src/waits.rs",
+    "crates/yuna-core/src/wlr_screencopy.rs",
+    "crates/yuna-core/src/xwayland/drags.rs",
+    "crates/yuna-core/src/xwayland/menus.rs",
+    "crates/yuna-core/src/xwayland/shell.rs",
+    "crates/yuna-core/src/xwayland/windows.rs",
 ]
 
 # The protocol modules in the shape of docs/rules/protocol-modules.md, a file or a folder each: none
 # may name `State`, Smithay or wayland-rs, whatever the lists above say.
 [protocol-modules]
 paths = [
-    "crates/yuna/src/layer_shell",
-    "crates/yuna/src/seat_protocol.rs",
-    "crates/yuna/src/seat_protocol",
-    "crates/yuna/src/virtual_input/protocol.rs",
+    "crates/yuna-core/src/layer_shell",
+    "crates/yuna-core/src/seat_protocol.rs",
+    "crates/yuna-core/src/seat_protocol",
+    "crates/yuna-core/src/virtual_input/protocol.rs",
 ]
 
-# Every field of `struct State` in `crates/yuna/src/state.rs`: the crate it moves to and the
+# Every field of `struct State` in `crates/yuna-core/src/state.rs`: the crate it moves to and the
 # milestone that takes it out of `State` (M2.21, docs/rules/protocol-modules.md). CI refuses an
 # unlisted field or a stale entry; any newly added entry must state its `reason`.
 [state-fields]

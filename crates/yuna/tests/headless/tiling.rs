@@ -3,7 +3,7 @@
 //! ([rules](../../../../docs/rules/layouts.md)).
 
 use serde_json::{Value, json};
-use yuna::{AGENT_SEAT, Compositor, Config, ServedSeat};
+use yuna_core::{AGENT_SEAT, Compositor, Config, ServedSeat};
 use yuna_clock::ClockMode;
 use yuna_types::PixelRect;
 

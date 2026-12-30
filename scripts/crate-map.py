@@ -126,7 +126,7 @@ SMITHAY = re.compile(r"\bsmithay\b")
 # Every crate of wayland-rs, and what `yuna-wayland`'s macros expand to, which names them again.
 WAYLAND_RS = re.compile(r"\b(?:wayland_(?:server|client|backend|protocols\w*)|__wayland_rs)\b")
 WAYLAND_CRATE = "yuna-wayland"
-STATE_FILE = "crates/yuna/src/state.rs"
+STATE_FILE = "crates/yuna-core/src/state.rs"
 STATE_STRUCT = re.compile(r"\bstruct\s+State\s*\{")
 STATE = re.compile(r"\bState\b")
 FIELD_NAME = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?((?:r#)?\w+)\s*:")
@@ -1045,7 +1045,7 @@ def protocol_module_problems(crate_map, codes):
 
 
 def state_field_problems(crate_map, codes):
-    """Every field of `struct State` in `crates/yuna/src/state.rs` against `[state-fields]`."""
+    """Every field of `struct State` in `crates/yuna-core/src/state.rs` against `[state-fields]`."""
     code = codes.get(STATE_FILE)
     if code is None:
         if crate_map.state_fields:

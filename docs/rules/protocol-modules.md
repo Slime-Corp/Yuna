@@ -1,6 +1,6 @@
 # Protocol modules and `yuna-wayland`
 
-Concerns: `crates/yuna-wayland`, `crates/yuna/src/layer_shell`, `crates/yuna/src/state.rs`,
+Concerns: `crates/yuna-wayland`, `crates/yuna-core/src/layer_shell`, `crates/yuna-core/src/state.rs`,
 `crates/map.toml`, `scripts/crate-map.py`
 
 `(owner)`: the owner decided it, and alone changes it. This page replaces item 2 of

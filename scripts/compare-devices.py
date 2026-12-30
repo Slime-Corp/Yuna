@@ -274,7 +274,7 @@ def is_blank(png):
 
 def complaints(log):
     """What Yuna's log says it could not draw: a frame that lacks a buffer is drawn without it."""
-    parts = ("yuna::scene", "yuna::frames", "yuna::dmabuf")
+    parts = ("yuna_core::scene", "yuna_core::frames", "yuna_core::dmabuf")
     return [
         line
         for line in log.splitlines()

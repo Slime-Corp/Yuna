@@ -204,7 +204,7 @@ class CiJobs(unittest.TestCase):
 
     def test_the_played_step_asks_for_the_played_screens(self):
         """By the variable that Yuna reads: under another name, it would run on the virtual ones."""
-        code = (ROOT / "crates/yuna/src/compositor.rs").read_text(encoding="utf-8")
+        code = (ROOT / "crates/yuna-core/src/compositor.rs").read_text(encoding="utf-8")
         name = re.search(r'PLAYED_SCREENS: &str = "([A-Z_]+)";', code).group(1)
         script = (ROOT / "scripts/check.sh").read_text(encoding="utf-8")
         self.assertRegex(script, rf"(?m)^    {name}=1 cargo test -p yuna ")
@@ -226,7 +226,7 @@ class ApplicationJobs(unittest.TestCase):
     def test_a_new_file_runs_each_job(self):
         for workflow in JOBS:
             kind, patterns = push_filter((WORKFLOWS / workflow).read_text(encoding="utf-8"))
-            for name in ["crates/yuna/src/new_module.rs", "crates/new-crate/src/lib.rs", "build.rs"]:
+            for name in ["crates/yuna-core/src/new_module.rs", "crates/new-crate/src/lib.rs", "build.rs"]:
                 with self.subTest(workflow=workflow, name=name):
                     self.assertTrue(runs_on(kind, patterns, name))
 
@@ -234,7 +234,7 @@ class ApplicationJobs(unittest.TestCase):
         self.assertTrue(glob_regex("**.md").fullmatch("docs/adr/0001-what-yuna-is.md"))
         self.assertTrue(glob_regex("docs/**").fullmatch("docs/adr/README.md"))
         self.assertFalse(glob_regex("scripts/*.py").fullmatch("scripts/a/b.py"))
-        self.assertFalse(glob_regex("docs/**").fullmatch("crates/yuna/src/docs.rs"))
+        self.assertFalse(glob_regex("docs/**").fullmatch("crates/yuna-core/src/docs.rs"))
 
 
 if __name__ == "__main__":

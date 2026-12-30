@@ -12,7 +12,7 @@ use super::*;
 
 /// The names of MCP's tools.
 fn tools() -> Vec<String> {
-    let tools = yuna::mcp::tool_definitions();
+    let tools = yuna_mcp::tool_definitions();
     let tools = tools.as_array().expect("a list of tools");
     tools
         .iter()
@@ -161,7 +161,7 @@ fn a_script_that_leaves_drops_its_call() {
         })
     };
     // Each reserves its answer's longest line, some 1 MiB: a little less than may wait at once.
-    let at_once = yuna::mcp::MAX_PROMISED / (1 << 20) - 2;
+    let at_once = yuna_mcp::MAX_PROMISED / (1 << 20) - 2;
     enum Then {
         Nothing,
         AnotherLine,

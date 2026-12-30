@@ -1,7 +1,7 @@
 # What Yuna writes itself, and what proves it
 
-Concerns: `Cargo.toml`, `deny.toml`, `crates/map.toml`, `crates/yuna/Cargo.toml`, `crates/yuna-render/Cargo.toml`, `crates/yuna/src/dbus`,
-`crates/yuna/src/xwayland`, `crates/yuna-input`, `crates/yuna/src/rest.rs`, `references`
+Concerns: `Cargo.toml`, `deny.toml`, `crates/map.toml`, `crates/yuna/Cargo.toml`, `crates/yuna-render/Cargo.toml`, `crates/yuna-mcp/src/dbus`,
+`crates/yuna-core/src/xwayland`, `crates/yuna-input`, `crates/yuna-core/src/rest.rs`, `references`
 
 Which parts of a compositor Yuna writes, which it takes from uwui or keeps for good, and what a part of its own must prove
 before it takes a library's place. The owner's choice of 2026-12-29: independence, with the highest bar, as for
@@ -72,6 +72,6 @@ cost; the stop at twice that cost, where the owner decides. What a compositor ch
 
 - **A part that uwui uses too is born in uwui's repository (owner)**, under MIT OR Apache-2.0, in a crate that depends on
   nothing else there. The first project that needs it writes it; the other takes it by an exact commit.
-- **D-Bus starts from Yuna's client, `crates/yuna/src/dbus` (owner)**, which the owner agreed to publish under that licence.
+- **D-Bus starts from Yuna's client, `crates/yuna-mcp/src/dbus` (owner)**, which the owner agreed to publish under that licence.
   Before the copy, it is compared with the D-Bus libraries, to be sure that nothing comes from them.
 - **Whoever read jay's code for a part does not write that part**: jay is under GPL-3.0-only.

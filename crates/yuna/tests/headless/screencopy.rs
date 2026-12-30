@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use yuna::{Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode};
+use yuna_core::{Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode};
 use yuna_clock::ClockMode;
 use yuna_types::{OutputId, PixelRect};
 

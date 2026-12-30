@@ -20,7 +20,7 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
     ext_image_copy_capture_frame_v1, ext_image_copy_capture_manager_v1,
     ext_image_copy_capture_session_v1,
 };
-use yuna::Compositor;
+use yuna_core::Compositor;
 
 use crate::client::Client;
 

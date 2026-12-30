@@ -54,7 +54,7 @@ png = "0.18.1"
 # Xwayland's outputs; XRes, for the client behind a window; Sync, for `_NET_WM_SYNC_REQUEST`.
 x11rb = { version = "0.14.0", default-features = false, features = ["composite", "xfixes", "randr", "res", "sync"] }
 # The D-Bus wire format of the accessibility bus's messages, zbus's `wire` module alone: without
-# its default features it holds no connection, no runtime and no executor (crates/yuna/src/dbus/).
+# its default features it holds no connection, no runtime and no executor (crates/yuna-mcp/src/dbus/).
 # zvariant, its former home, is unmaintained (RUSTSEC-2026-0370). 6.10.0 at least: before it, a
 # message of 1 MiB could take 3 GiB of memory to read (RUSTSEC-2026-0740).
 zbus = { version = "6.10.0", default-features = false }

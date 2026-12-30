@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use yuna::{AGENT_SEAT, BUTTON_LEFT, Compositor, Config, OutputMode, ServedSeat};
+use yuna_core::{AGENT_SEAT, BUTTON_LEFT, Compositor, Config, OutputMode, ServedSeat};
 use yuna_clock::ClockMode;
 
 use super::mark_client;

@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use yuna::{Compositor, OWNER_SEAT, WindowDescription};
+use yuna_core::{Compositor, OWNER_SEAT, WindowDescription};
 use yuna_ipc::{Caller, Command, Done, Refusal};
 use yuna_types::{SeatId, WindowId};
 
@@ -245,7 +245,7 @@ fn a_minimised_window_asking_fullscreen_is_answered_and_stays_minimised() {
 /// room runs and after it ends, and nothing stays armed.
 #[test]
 fn with_animations_a_minimised_window_is_not_called_back_while_the_others_move() {
-    let mut compositor = Compositor::new(yuna::Config {
+    let mut compositor = Compositor::new(yuna_core::Config {
         clock: yuna_clock::ClockMode::Manual,
         listen: false,
         animations: crate::motion::animations(),

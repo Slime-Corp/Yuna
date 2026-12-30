@@ -13,7 +13,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
-use yuna::{Compositor, MAX_MENUS_PER_CLIENT, MAX_MENUS_PER_XWAYLAND, OutputMode};
+use yuna_core::{Compositor, MAX_MENUS_PER_CLIENT, MAX_MENUS_PER_XWAYLAND, OutputMode};
 use yuna_clock::ClockMode;
 use yuna_types::OutputId;
 

@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};
-use yuna::{CaptureSize, CaptureTarget, FIRST_PAUSE};
+use yuna_core::{CaptureSize, CaptureTarget, FIRST_PAUSE};
 
 use crate::x11_client::{Image, WindowSpec, step};
 use crate::x11_windows::{X11Seat, capture_until, open_drawn, pump, wait};
@@ -40,7 +40,7 @@ fn a_lone_menu_of_a_crashed_xwayland_leaves_the_output() {
         output: Some(output),
         region: None,
     };
-    let shows_tooltip = |frame: &yuna::CapturedFrame| {
+    let shows_tooltip = |frame: &yuna_core::CapturedFrame| {
         Image::crop(&frame.image(), frame.mapping.width, region) == image.pixels.concat()
     };
     let before = capture_until(
@@ -131,7 +131,7 @@ fn a_lone_menu_of_xwayland_crashed_while_yuna_was_busy_leaves_the_output() {
         output: Some(output),
         region: None,
     };
-    let shows_tooltip = |frame: &yuna::CapturedFrame| {
+    let shows_tooltip = |frame: &yuna_core::CapturedFrame| {
         Image::crop(&frame.image(), frame.mapping.width, region) == image.pixels.concat()
     };
     let before = capture_until(

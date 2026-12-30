@@ -42,7 +42,7 @@ use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestRunner, contextualize_config};
-use yuna::{AGENT_SEAT, Compositor, Config, OutputDescription, OutputMode, ServedSeat};
+use yuna_core::{AGENT_SEAT, Compositor, Config, OutputDescription, OutputMode, ServedSeat};
 use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command, Event, MAX_EVENT_TEXT};
 use yuna_motion::Settings;
@@ -1403,7 +1403,7 @@ fn workspaces_of(events: &[Event], window: WindowId) -> Vec<(Option<WorkspaceId>
 }
 
 /// `window` as the compositor describes it.
-fn described(compositor: &Compositor, window: WindowId) -> yuna::WindowDescription {
+fn described(compositor: &Compositor, window: WindowId) -> yuna_core::WindowDescription {
     compositor
         .windows()
         .into_iter()

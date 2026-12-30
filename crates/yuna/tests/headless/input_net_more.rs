@@ -6,9 +6,7 @@ use std::os::unix::fs::FileExt;
 use std::time::Duration;
 
 use wayland_client::protocol::{wl_pointer, wl_seat};
-use yuna::{
-    BUTTON_LEFT, BUTTON_RIGHT, InputKind, KeyboardLayout, MAX_HELD_KEYS, OutputMode, PageLimits,
-};
+use yuna_core::{BUTTON_LEFT, BUTTON_RIGHT, InputKind, KeyboardLayout, MAX_HELD_KEYS, OutputMode, PageLimits};
 use yuna_types::WindowId;
 
 use crate::client::{Parent, Placement};

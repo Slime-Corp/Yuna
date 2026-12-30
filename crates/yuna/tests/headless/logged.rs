@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use tracing::Dispatch;
 use tracing::subscriber::{NoSubscriber, with_default};
-use yuna::Fault;
+use yuna_core::Fault;
 use yuna_clock::ClockMode;
 
 use crate::captures_out::Story;

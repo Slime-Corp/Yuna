@@ -36,7 +36,7 @@ use wayland_protocols::wp::primary_selection::zv1::client::{
     zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1,
     zwp_primary_selection_offer_v1, zwp_primary_selection_source_v1,
 };
-use yuna::Compositor;
+use yuna_core::Compositor;
 
 use crate::client::Client;
 

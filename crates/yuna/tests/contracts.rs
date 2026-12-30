@@ -10,12 +10,12 @@
 //! by the tests
 //! ([ADR-0181](../../../docs/adr/0181-the-ipcs-contract-in-0-x-examples-checked-both-ways-a-protocol-revision.md)).
 //! It is checked both ways: here, each request it holds is read by the current code, so that an
-//! older client is never broken by accident; its kinds are the code's, `yuna::ipc::KINDS`, with a
+//! older client is never broken by accident; its kinds are the code's, `yuna_socket::KINDS`, with a
 //! minimal example of each kind that has optional fields; its refusals and errors are the code's;
 //! and its stream holds a subscription's messages, each event the socket tells shaped as the code
 //! writes it. In the socket's stories (`headless/socket.rs` and `headless/socket/`), each reply
 //! and message they read has the keys and the types of its example. Its revision is the code's
-//! `yuna::ipc::PROTOCOL`, raised with any `changed-` or `removed-` fragment of the socket.
+//! `yuna_socket::PROTOCOL`, raised with any `changed-` or `removed-` fragment of the socket.
 
 #[path = "common/folders.rs"]
 mod folders;
@@ -30,8 +30,8 @@ use std::process::{Command, Stdio};
 
 use folders::fresh_folder;
 use serde_json::{Value, json};
-use yuna::ipc::{Asked, CallRefusal, ErrorReason, EventLog, Kind};
-use yuna::{OutputDescription, OutputMode};
+use yuna_socket::{Asked, CallRefusal, ErrorReason, EventLog, Kind};
+use yuna_core::{OutputDescription, OutputMode};
 use yuna_ipc::{Departure, Event, ProtocolError, Refusal};
 use yuna_types::{OutputId, Rect, SeatId, WindowId, WindowShell, WorkspaceId};
 
@@ -86,7 +86,7 @@ fn the_mcp_tools_are_the_ones_held() {
         "jsonrpc": "2.0", "id": 1, "method": "tools/list",
         "params": {
             "_meta": {
-                "io.modelcontextprotocol/protocolVersion": yuna::mcp::MODERN_REVISION,
+                "io.modelcontextprotocol/protocolVersion": yuna_mcp::MODERN_REVISION,
                 "io.modelcontextprotocol/clientCapabilities": {},
             }
         }
@@ -111,9 +111,9 @@ fn the_mcp_tools_are_the_ones_held() {
 /// The kind the current code reads `request` as; why it reads none, otherwise.
 fn kind_read(request: &Value) -> Result<&'static str, String> {
     let line = request.to_string();
-    match yuna::ipc::read_request(line.as_bytes()) {
+    match yuna_socket::read_request(line.as_bytes()) {
         Ok(Asked::Read(read)) => Ok(read.kind()),
-        Ok(Asked::Command(command)) => Ok(yuna::ipc::command_kind(&command)),
+        Ok(Asked::Command(command)) => Ok(yuna_socket::command_kind(&command)),
         Ok(Asked::Subscribe(_)) => Ok("subscribe"),
         Ok(Asked::Call(_)) => Ok("call"),
         Ok(Asked::Unknown) => Err(format!("{line}: its kind is not read")),
@@ -137,7 +137,7 @@ fn optional_fields(request: &Value) -> BTreeSet<String> {
 }
 
 /// Every request the socket's contract holds is read by the current code as the kind it names,
-/// and its kinds are those the code reads, `yuna::ipc::KINDS`, each once; its revision is the
+/// and its kinds are those the code reads, `yuna_socket::KINDS`, each once; its revision is the
 /// code's. Each kind with optional fields has a minimal example too, its required fields alone,
 /// read as well. An older client's request that stops being read fails here, and so does a kind
 /// of `KINDS` without its example.
@@ -146,7 +146,7 @@ fn the_socket_reads_every_request_held() {
     let contract = socket_contract::contract();
     assert_eq!(
         contract["protocol"],
-        json!(yuna::ipc::PROTOCOL),
+        json!(yuna_socket::PROTOCOL),
         "socket.json's revision is the code's: raise both together"
     );
     let mut kinds = BTreeSet::new();
@@ -161,10 +161,10 @@ fn the_socket_reads_every_request_held() {
             with_optional.insert(kind, (request, optional));
         }
     }
-    let read: BTreeSet<&str> = yuna::ipc::KINDS.into_iter().collect();
+    let read: BTreeSet<&str> = yuna_socket::KINDS.into_iter().collect();
     assert_eq!(
         kinds, read,
-        "socket.json's requests are the kinds the code reads, yuna::ipc::KINDS"
+        "socket.json's requests are the kinds the code reads, yuna_socket::KINDS"
     );
 
     let mut minimal = BTreeSet::new();
@@ -265,8 +265,8 @@ fn every_refusal_is_told_as_held() {
     ];
     let replies = refusals
         .iter()
-        .map(yuna::ipc::refused_reply)
-        .chain(calls.iter().map(yuna::ipc::call_refused_reply));
+        .map(yuna_socket::refused_reply)
+        .chain(calls.iter().map(yuna_socket::call_refused_reply));
     let mut told = BTreeSet::new();
     for reply in replies {
         let reason = reply["refused"]["reason"].clone();
@@ -301,14 +301,14 @@ fn each_request_that_cannot_be_read_is_told_as_held() {
         (r#"{"kind":"focus_window","window":"3"}"#, "invalid_value"),
         (r#"{"kind":"windows","limit":0}"#, "invalid_value"),
     ] {
-        let error = match yuna::ipc::read_request(line.as_bytes()) {
+        let error = match yuna_socket::read_request(line.as_bytes()) {
             Err(error) => error,
-            Ok(Asked::Read(yuna::ipc::Read::Windows(ask))) => {
+            Ok(Asked::Read(yuna_socket::Read::Windows(ask))) => {
                 ask.page_size().expect_err("a limit of 0 is refused")
             }
             Ok(asked) => panic!("{line} was read: {asked:?}"),
         };
-        let reply = yuna::ipc::error_reply(&error);
+        let reply = yuna_socket::error_reply(&error);
         assert_eq!(reply["error"]["reason"], json!(reason), "{line}");
         socket_contract::assert_reply_held("error", &reply);
     }

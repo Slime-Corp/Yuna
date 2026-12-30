@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use yuna::mcp::{MAX_WINDOWS_TOLD, QUIET, WATCH};
+use yuna_mcp::{MAX_WINDOWS_TOLD, QUIET, WATCH};
 use yuna_clock::ClockMode;
 
 use crate::client::Client;
@@ -427,7 +427,7 @@ fn an_action_that_waits_gives_back_what_it_reserved() {
     rounds(&mut story);
     assert_eq!(story.mcp.server.promised(), 0);
 
-    let waits = yuna::mcp::MAX_WAITING_CALLS;
+    let waits = yuna_mcp::MAX_WAITING_CALLS;
     let mut waiting = Vec::new();
     for _ in 0..waits {
         let click = story.click(json!({}));

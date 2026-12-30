@@ -15,10 +15,7 @@ use std::time::Duration;
 
 use wayland_client::backend::{ReadEventsGuard, WaylandError};
 use wayland_client::protocol::wl_surface::WlSurface;
-use yuna::{
-    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, KeyboardLayout, OutputMode,
-    PointerDescription,
-};
+use yuna_core::{AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, KeyboardLayout, OutputMode, PointerDescription};
 use yuna_ipc::Event;
 use yuna_types::{OutputId, PixelRect, SeatId, WindowId};
 

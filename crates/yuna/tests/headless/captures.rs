@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use yuna::OutputMode;
-use yuna::mcp::{MAX_ENCODERS, RECENT_CAPTURES};
+use yuna_core::OutputMode;
+use yuna_mcp::{MAX_ENCODERS, RECENT_CAPTURES};
 use yuna_clock::ClockMode;
 
 use crate::client::Client;

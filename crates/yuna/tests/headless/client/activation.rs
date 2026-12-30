@@ -4,7 +4,7 @@
 use wayland_client::protocol::{wl_seat, wl_surface};
 use wayland_client::{Connection, Dispatch, QueueHandle};
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
-use yuna::Compositor;
+use yuna_core::Compositor;
 
 use super::{Client, ClientState};
 

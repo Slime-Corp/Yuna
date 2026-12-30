@@ -1,6 +1,6 @@
 # What a program is told so that its elements can be read
 
-Concerns: `crates/yuna/src/mcp/accessibility/session.rs`
+Concerns: `crates/yuna-mcp/src/accessibility/session.rs`
 
 `(owner)`: the owner decided it, and alone changes it.
 

@@ -19,7 +19,7 @@ use std::process::ChildStdout;
 use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, TestRunner};
 use socket_contract::assert_message_held;
-use yuna::{AGENT_SEAT, Compositor, MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT, OutputMode};
+use yuna_core::{AGENT_SEAT, Compositor, MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT, OutputMode};
 
 use super::*;
 use crate::agents_compositor;
@@ -34,7 +34,7 @@ fn small_output() -> OutputMode {
 /// round as `Compositor::run_until` serves it.
 struct Bench {
     compositor: Compositor,
-    server: yuna::ipc::Server,
+    server: yuna_socket::Server,
     folder: PathBuf,
 }
 
@@ -44,7 +44,7 @@ impl Bench {
         let mut compositor = agents_compositor();
         let seat = AGENT_SEAT;
         compositor.add_output(small_output()).expect("its output");
-        let server = yuna::ipc::Server::listen(&compositor, seat, &folder, OsStr::new("wayland-1"))
+        let server = yuna_socket::Server::listen(&compositor, seat, &folder, OsStr::new("wayland-1"))
             .expect("the socket listens");
         Bench {
             compositor,
@@ -270,7 +270,7 @@ impl ManyWindows {
                 (title, window["id"].as_u64().expect("an id"))
             })
             .collect();
-        let state_last = windows[yuna::ipc::MAX_WINDOWS_PER_PAGE - 1]["id"]
+        let state_last = windows[yuna_socket::MAX_WINDOWS_PER_PAGE - 1]["id"]
             .as_u64()
             .expect("an id");
         ManyWindows {
@@ -1120,9 +1120,9 @@ fn a_subscriber_that_never_reads_is_told_what_it_missed() {
     let newest = state["seq"].as_u64().expect("its seq");
     assert_eq!(
         count,
-        newest - yuna::ipc::MAX_EVENTS as u64 - last_before,
+        newest - yuna_socket::MAX_EVENTS as u64 - last_before,
         "missed is exact: the log keeps its newest {} events",
-        yuna::ipc::MAX_EVENTS
+        yuna_socket::MAX_EVENTS
     );
     assert!(count > 0);
     assert!(
@@ -1205,11 +1205,11 @@ fn the_state_of_10000_windows_comes_in_pages_each_describing_its_own() {
     assert!(
         pages
             .iter()
-            .all(|&page| page <= yuna::ipc::MAX_WINDOWS_PER_PAGE as u64)
+            .all(|&page| page <= yuna_socket::MAX_WINDOWS_PER_PAGE as u64)
     );
     assert_eq!(
         pages.len(),
-        MAX_WINDOWS.div_ceil(yuna::ipc::MAX_WINDOWS_PER_PAGE)
+        MAX_WINDOWS.div_ceil(yuna_socket::MAX_WINDOWS_PER_PAGE)
     );
     assert_eq!(
         described_by_round, pages,

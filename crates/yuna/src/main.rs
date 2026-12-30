@@ -53,12 +53,9 @@ use std::process::ExitCode;
 
 use rustix::process::Signal;
 use tracing::Level;
-use yuna::ipc;
-use yuna::mcp::{Server, Stop};
-use yuna::{
-    AGENT_SEAT, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, ServedSeat,
-    XwaylandConfig,
-};
+use yuna_socket;
+use yuna_mcp::{Server, Stop};
+use yuna_core::{AGENT_SEAT, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, ServedSeat, XwaylandConfig};
 use yuna_clock::ClockMode;
 use yuna_motion::Settings;
 use yuna_process::Interruption;
@@ -479,7 +476,7 @@ fn usage_error(reason: &str) -> ExitCode {
 
 fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
     let on_panic = fatal::install();
-    yuna::start_logging(Level::INFO);
+    yuna_core::start_logging(Level::INFO);
     raise_open_files_limit();
     // Before the compositor starts, so that a SIGTERM during its start-up is kept in the pipe and
     // stops it as soon as its loop runs, rather than killing it half started.
@@ -578,7 +575,7 @@ fn start_script_server(
     runtime_dir: &Path,
     socket: &OsStr,
 ) -> Result<Server, Error> {
-    yuna::mcp::sweep_folders(&yuna::mcp::runtime_folder()?);
+    yuna_mcp::sweep_folders(&yuna_mcp::runtime_folder()?);
     Server::for_scripts(compositor, adopt_children()?, runtime_dir, socket)
 }
 
@@ -667,11 +664,11 @@ fn standard_streams() -> io::Result<(OwnedFd, OwnedFd)> {
 /// It runs on this thread, the process's first: its seats' Yunas die with the thread that
 /// started them.
 fn run_mcp(arguments: Vec<OsString>) -> ExitCode {
-    yuna::start_logging(Level::INFO);
+    yuna_core::start_logging(Level::INFO);
     let ends = wake_on_stop_signals().and_then(|stop| Ok((stop, standard_streams()?)));
     let run = match ends {
         Ok((stop, (input, output))) => {
-            yuna::mcp::run_front(arguments, input, output, stop).map_err(|e| e.to_string())
+            yuna_mcp::run_front(arguments, input, output, stop).map_err(|e| e.to_string())
         }
         Err(error) => Err(format!("cannot use its signals and streams: {error}")),
     };
@@ -701,7 +698,7 @@ fn exit_code_of(stop: &Stop) -> ExitCode {
 /// the front does. A failure to start, or its state's panic, goes to the front's pipe too.
 fn run_seat_server(headless: Headless, how: &SeatServer, logging: &Logging) -> ExitCode {
     let on_panic = fatal::install();
-    yuna::start_logging(Level::INFO);
+    yuna_core::start_logging(Level::INFO);
     let _logged_with_its_seat = how
         .seat
         .map(|seat| tracing::error_span!("seat", handle = seat.0).entered());
@@ -759,7 +756,7 @@ fn start_seat_server(
     let seat = how.seat.unwrap_or(AGENT_SEAT);
     let config = Config {
         seat: ServedSeat::Agent(seat),
-        first_id: yuna::mcp::first_id(seat),
+        first_id: yuna_mcp::first_id(seat),
         // `seat create` gives its seat its output and its socket.
         outputs: Vec::new(),
         device: headless.device.clone(),
@@ -780,7 +777,7 @@ fn start_seat_server(
         compositor.log_rest_each_second();
     }
     if how.seat.is_none() {
-        yuna::mcp::sweep_folders(&yuna::mcp::runtime_folder()?);
+        yuna_mcp::sweep_folders(&yuna_mcp::runtime_folder()?);
     }
     let mut server = Server::new(compositor, input, output, Some(children))?;
     server.set_seat_output(seat_output);

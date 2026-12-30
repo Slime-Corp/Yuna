@@ -16,13 +16,13 @@
 //! A cap refuses an X11 window outside a commit only when the layout holds [`MAX_WINDOWS`]: one
 //! X11 program never passes its own cap with a window Yuna is told of, since its seat's window
 //! manager tells Yuna of 1,000 windows of one X11 client at most, the cap's own figure
-//! ([`yuna::MAX_PROPERTIES_PER_CLIENT`]).
+//! ([`yuna_core::MAX_PROPERTIES_PER_CLIENT`]).
 
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
-use yuna::{MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT, OutputMode};
+use yuna_core::{MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT, OutputMode};
 use yuna_clock::ClockMode;
 use yuna_types::WindowId;
 

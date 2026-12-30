@@ -41,12 +41,12 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use yuna::ipc::ErrorReason;
+use yuna_socket::ErrorReason;
 
 /// The longest reply read: 32 MiB, three times the largest page of windows Yuna writes, 10 MB.
 const MAX_REPLY: usize = 32 << 20;
 
-/// Every kind of request the socket reads, in [`yuna::ipc::KINDS`]'s order: its fields, those
+/// Every kind of request the socket reads, in [`yuna_socket::KINDS`]'s order: its fields, those
 /// that may be left out in brackets, and what it does. What `yuna msg --help` lists.
 const REQUESTS: [(&str, &str, &str); 29] = [
     ("version", "", "Yuna's version and its protocol's revision"),
@@ -416,7 +416,7 @@ pub fn socket_path(
             "XDG_RUNTIME_DIR is {runtime_dir:?}, not an absolute path: set YUNA_SOCKET"
         ));
     }
-    let name = yuna::ipc::socket_name_beside(&display).ok_or_else(|| {
+    let name = yuna_socket::socket_name_beside(&display).ok_or_else(|| {
         format!(
             "WAYLAND_DISPLAY is {display:?}, not wayland-N, so no yuna-N goes beside it: set \
              YUNA_SOCKET to the path yuna --headless printed"
@@ -1280,7 +1280,7 @@ fn compare_protocols(connection: &mut Connection) -> String {
         Ok((_, Reply::Ok(version))) => version.get("protocol").and_then(Value::as_u64),
         _ => None,
     };
-    protocols_compared(theirs, u64::from(yuna::ipc::PROTOCOL))
+    protocols_compared(theirs, u64::from(yuna_socket::PROTOCOL))
 }
 
 /// How Yuna's protocol revision, `theirs`, stands beside `ours`, yuna msg's.
@@ -1470,7 +1470,7 @@ mod tests {
     #[test]
     fn the_help_lists_every_request_and_every_tool() {
         let kinds: Vec<&str> = REQUESTS.iter().map(|(kind, _, _)| *kind).collect();
-        assert_eq!(kinds, yuna::ipc::KINDS);
+        assert_eq!(kinds, yuna_socket::KINDS);
         for words in [&["--help"][..], &["call", "--help"]] {
             let Ok(Ask {
                 verb: Verb::Help(text),
@@ -1479,7 +1479,7 @@ mod tests {
             else {
                 panic!("{words:?} is not read as help");
             };
-            let tools = yuna::mcp::tool_definitions();
+            let tools = yuna_mcp::tool_definitions();
             for tool in tools.as_array().expect("a list") {
                 let name = tool["name"].as_str().expect("a name");
                 assert!(text.contains(&format!("\n  {name}")), "{name} in {text}");

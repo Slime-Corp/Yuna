@@ -37,7 +37,7 @@ core that most of them describe.
 ```markdown
 # When the compositor draws
 
-Concerns: `crates/yuna/src/frames.rs`, `crates/yuna-scene`
+Concerns: `crates/yuna-core/src/frames.rs`, `crates/yuna-scene`
 
 - **A hidden window gets no frame.** Why, in a sentence. Refused: what someone would try again, and why not. Checked by
   `a_test_of_that_name`.

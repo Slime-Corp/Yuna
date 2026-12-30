@@ -1,6 +1,6 @@
 //! The reasons of a refusal: the model refuses each operation with the reason that says what was
 //! refused. Its sentence is written in `yuna_ipc::Refusal` alone, which the compositor turns each
-//! reason into (`crates/yuna/src/command.rs`), so that Yuna's text lives in one module
+//! reason into (`crates/yuna-core/src/command.rs`), so that Yuna's text lives in one module
 //! ([ADR-0082](../../../../docs/adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)
 //! item 23).
 

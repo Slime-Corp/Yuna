@@ -57,7 +57,7 @@ check_rules() {
     # none else names it.
     if named=$(grep -rnw --include='*.rs' 'yuna_headless' crates/*/src |
         grep -Ev '^crates/(yuna-headless/|yuna/src/compositor\.rs:)'); then
-        echo "crates/yuna/src/compositor.rs alone names the headless backend:"
+        echo "crates/yuna-core/src/compositor.rs alone names the headless backend:"
         echo "$named"
         return 1
     fi

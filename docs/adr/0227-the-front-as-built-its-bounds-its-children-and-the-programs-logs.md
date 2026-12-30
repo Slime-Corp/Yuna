@@ -11,8 +11,8 @@
 [ADR-0222](0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md) decides that `yuna mcp`
 is a small front that starts a Yuna for each seat, and leaves to M2.12a the totals of its bounds and
 how its parts are built. This ADR gives those that a newcomer would question. The figures' home is
-the code: [`mcp/front/mod.rs`](../../crates/yuna/src/mcp/front/mod.rs) and
-[`mcp/programs/log.rs`](../../crates/yuna/src/mcp/programs/log.rs).
+the code: [`mcp/front/mod.rs`](../../crates/yuna-mcp/src/front/mod.rs) and
+[`mcp/programs/log.rs`](../../crates/yuna-mcp/src/programs/log.rs).
 
 What the bounds rest on: one server's programs' logs could take 160 MiB, 128 of 1.25 MiB. A runtime
 folder is a file system in memory, a tenth of the machine's by default under systemd: 800 MiB on a

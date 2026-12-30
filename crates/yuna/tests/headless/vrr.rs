@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use yuna::{Compositor, Config, OutputMode};
+use yuna_core::{Compositor, Config, OutputMode};
 
 use crate::client::{Client, Feedback};
 use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
@@ -488,8 +488,8 @@ fn an_output_switched_to_vrr_and_back_presents_as_its_new_mode_from_each_change(
 /// both times, the commit among its causes and the refresh it was shown at (ADR-0155).
 #[test]
 fn a_refresh_aimed_again_keeps_its_frame_id() {
-    use yuna::rest::Cause;
-    use yuna::{FrameOutcome, PageLimits};
+    use yuna_core::rest::Cause;
+    use yuna_core::{FrameOutcome, PageLimits};
     let limits = PageLimits {
         frames: 64,
         records: 256,

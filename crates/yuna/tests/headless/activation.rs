@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use yuna::{Compositor, MAX_KEPT_TOKENS_OF_CLIENTS_GONE, OWNER_SEAT, TOKEN_LIFETIME};
+use yuna_core::{Compositor, MAX_KEPT_TOKENS_OF_CLIENTS_GONE, OWNER_SEAT, TOKEN_LIFETIME};
 use yuna_ipc::Command;
 use yuna_types::WindowId;
 

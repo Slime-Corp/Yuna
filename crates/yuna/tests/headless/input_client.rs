@@ -28,7 +28,7 @@ use wayland_protocols::wp::text_input::zv3::client::{
     zwp_text_input_manager_v3, zwp_text_input_v3,
 };
 use xkbcommon::xkb;
-use yuna::Compositor;
+use yuna_core::Compositor;
 
 use crate::client::Client;
 
