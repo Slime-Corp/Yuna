@@ -1,9 +1,8 @@
 //! The data of a drag: its source ([`DragSource`]), the offer its target is given
 //! ([`DragOffer`]), and what the target's client answers. `wl_data_device` carries it as it does
 //! the clipboard, so it lives here; who the drag is over, and when it drops, are decided by the
-//! pointer's grab (`input.rs`) and by the drags between X11 and Wayland (`xwayland/drags.rs`),
-//! which call [`State::drag_enters`], [`State::drag_moves`], [`State::drag_leaves`] and
-//! [`State::drag_drops`].
+//! seat's rules and by the drags between X11 and Wayland, which `xwayland/drags.rs` carries out by
+//! [`State::drag_enters`], then by the offer that it gives.
 //!
 //! A target's client gets one `wl_data_offer` per `wl_data_device` it has: they are one offer,
 //! and share what it answered.
@@ -13,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use wayland_server::backend::ClientId;
+use wayland_server::protocol::wl_data_device::WlDataDevice;
 use wayland_server::protocol::wl_data_device_manager::DndAction;
 use wayland_server::protocol::wl_data_offer::{self, WlDataOffer};
 use wayland_server::protocol::wl_data_source::{self, WlDataSource};
@@ -20,9 +20,9 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource};
 use yuna_types::SeatId;
 
-use super::protocol::{drag_devices, offers_of};
+use super::protocol::{Offers, drag_devices, offers_of};
 use crate::locks::lock;
-use crate::state::State;
+use crate::state::{State, client_number};
 use crate::xwayland::X11DragSource;
 
 /// Who a drag is from.
@@ -89,10 +89,15 @@ impl DragSource {
         }
     }
 
-    /// The target accepts `mime_type`, or nothing.
+    /// The target accepts `mime_type`, or nothing. A client is told so, as of the action, by
+    /// [`DragSource::tell_answers`]; an X11 source waits for an answer to each place.
     pub(crate) fn accepted(&self, mime_type: Option<String>) {
         match self {
-            DragSource::Client(source) => source.target(mime_type),
+            DragSource::Client(source) => {
+                if let Some(offers) = offers_of(source) {
+                    offers.is_accepted_as(mime_type);
+                }
+            }
             DragSource::Local(_) => {}
             DragSource::X11(source) => source.accepted(mime_type),
         }
@@ -102,12 +107,38 @@ impl DragSource {
     pub(crate) fn action_chosen(&self, action: DndAction) {
         match self {
             DragSource::Client(source) => {
-                if source.version() >= wl_data_source::EVT_ACTION_SINCE {
-                    source.action(action);
+                if let Some(offers) = offers_of(source) {
+                    offers.will_take(action);
                 }
             }
             DragSource::Local(_) => {}
             DragSource::X11(source) => source.action_chosen(action),
+        }
+    }
+
+    /// Tells a client what its target answers now, if that changed since it was last told: a target
+    /// answers each motion, and may answer by turns.
+    pub(crate) fn tell_answers(&self) {
+        let DragSource::Client(source) = self else {
+            return;
+        };
+        let answers = offers_of(source).map(Offers::take_answers);
+        let (accepted_type, action) = answers.unwrap_or_default();
+        if let Some(mime_type) = accepted_type {
+            source.target(mime_type);
+        }
+        if let Some(action) = action
+            && source.version() >= wl_data_source::EVT_ACTION_SINCE
+        {
+            source.action(action);
+        }
+    }
+
+    /// The number of the client that it is of, for a client's source.
+    pub(crate) fn client(&self) -> Option<u64> {
+        match self {
+            DragSource::Client(source) => client_number(source),
+            DragSource::Local(_) | DragSource::X11(_) => None,
         }
     }
 
@@ -120,8 +151,9 @@ impl DragSource {
         }
     }
 
-    /// It was dropped on a target that takes it.
+    /// It was dropped on a target that takes it, by its last answers.
     pub(crate) fn dropped(&self) {
+        self.tell_answers();
         if let DragSource::Client(source) = self
             && source.version() >= wl_data_source::EVT_DND_DROP_PERFORMED_SINCE
         {
@@ -131,6 +163,7 @@ impl DragSource {
 
     /// No target takes it.
     pub(crate) fn cancelled(&self) {
+        self.tell_answers();
         match self {
             DragSource::Client(source) => source.cancelled(),
             DragSource::Local(_) => {}
@@ -138,8 +171,10 @@ impl DragSource {
         }
     }
 
-    /// Its target has read all it wants.
+    /// Its target has read all it wants, and did what it last answered: it may choose the action after
+    /// the drop.
     pub(crate) fn finished(&self) {
+        self.tell_answers();
         match self {
             DragSource::Client(source) => {
                 if source.version() >= wl_data_source::EVT_DND_FINISHED_SINCE {
@@ -157,6 +192,8 @@ impl DragSource {
 #[derive(Debug, Clone)]
 pub(crate) struct DragOffer {
     answers: Arc<Answers>,
+    /// The devices that it entered on: one made since is told nothing of it.
+    devices: Vec<WlDataDevice>,
     /// None for a drag within one client, which is told of it and offered nothing.
     offers: Vec<WlDataOffer>,
     /// The actions the target was last told the source offers.
@@ -170,12 +207,14 @@ struct Answers {
     state: Mutex<OfferState>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 struct OfferState {
     stage: Stage,
     /// Whether a type offered was accepted last. Until the target answers, true for a client older
     /// than version 3 alone, which may never answer.
     accepted: bool,
+    /// The type that it accepted last, as it named it.
+    accepted_type: Option<String>,
     /// The actions the target last said it takes, and the one it prefers.
     taken: (DndAction, DndAction),
     /// The action chosen, one alone, or none.
@@ -189,6 +228,9 @@ struct OfferState {
 enum Stage {
     /// The drag is over its target.
     Over,
+    /// It is elsewhere, and the target, whose client reads nothing, is not told yet: it may come back
+    /// before it is. What it answers is kept, and the source not told.
+    Away,
     /// It was dropped there: the target reads, then finishes.
     Dropped,
     /// The drag left its target, or was dropped there refused: nothing it answers counts.
@@ -214,6 +256,7 @@ impl Answers {
             state: Mutex::new(OfferState {
                 stage: Stage::Over,
                 accepted,
+                accepted_type: None,
                 taken: (DndAction::empty(), DndAction::empty()),
                 action: DndAction::empty(),
                 objects: 0,
@@ -225,9 +268,32 @@ impl Answers {
         lock(&self.state)
     }
 
-    /// Whether what the target answers still counts: the drag is over it, or dropped there.
+    /// Whether what the target answers still counts: it was not told that the drag left.
     fn counts(&self) -> bool {
-        matches!(self.lock().stage, Stage::Over | Stage::Dropped)
+        matches!(
+            self.lock().stage,
+            Stage::Over | Stage::Away | Stage::Dropped
+        )
+    }
+
+    /// Whether the source is told what the target answers.
+    fn reach_the_source(&self) -> bool {
+        self.lock().stage != Stage::Away
+    }
+
+    /// The target accepts `mime_type`, or nothing.
+    fn accept(&self, mime_type: Option<String>) {
+        let accepted = mime_type
+            .as_deref()
+            .is_some_and(|mime_type| self.source.offers(mime_type));
+        {
+            let mut state = self.lock();
+            state.accepted = accepted;
+            state.accepted_type.clone_from(&mime_type);
+        }
+        if self.reach_the_source() {
+            self.source.accepted(mime_type);
+        }
     }
 
     /// Chooses the drag's action again, once either side changed what it offers or takes, and
@@ -239,7 +305,9 @@ impl Answers {
             let chosen = choose_action(self.source.actions() & actions, preferred);
             (std::mem::replace(&mut state.action, chosen) != chosen).then_some(chosen)
         }?;
-        self.source.action_chosen(chosen);
+        if self.reach_the_source() {
+            self.source.action_chosen(chosen);
+        }
         Some(chosen)
     }
 
@@ -255,6 +323,52 @@ impl Answers {
 }
 
 impl DragOffer {
+    /// The devices told of the drag over `target`: those that it entered on; none once `target` is
+    /// destroyed.
+    fn devices_over(&self, target: &WlSurface) -> &[WlDataDevice] {
+        if target.is_alive() {
+            &self.devices
+        } else {
+            &[]
+        }
+    }
+
+    /// The drag moves over `target`, entered with this, to `point` in it. Its source's actions, if they
+    /// changed, are told first, and the action chosen among them.
+    pub(crate) fn tell_motion(&mut self, target: &WlSurface, (x, y): (f64, f64), time: u32) {
+        let actions = self.answers.source.actions();
+        if actions != self.told_actions {
+            self.told_actions = actions;
+            let chosen = self.answers.choose_again();
+            for offer in &self.offers {
+                tell_source_actions(offer, actions);
+                if let Some(chosen) = chosen {
+                    tell_action(offer, chosen);
+                }
+            }
+        }
+        for device in self.devices_over(target) {
+            device.motion(time, x, y);
+        }
+    }
+
+    /// The drag leaves `target`, entered with this, or ended there.
+    pub(crate) fn tell_leave(&self, target: &WlSurface) {
+        for device in self.devices_over(target) {
+            device.leave();
+        }
+    }
+
+    /// The drag is dropped on `target`, entered with this: its client is told, unless it takes no drop
+    /// ([`DragOffer::is_accepted`]). One within its own client has no one to refuse it.
+    pub(crate) fn tell_drop(&self, target: &WlSurface) {
+        if self.offers.is_empty() || self.is_accepted() {
+            for device in self.devices_over(target) {
+                device.drop();
+            }
+        }
+    }
+
     /// Whether its target is offered anything: not in a drag within one client.
     pub(crate) fn offers_something(&self) -> bool {
         !self.offers.is_empty()
@@ -272,10 +386,39 @@ impl DragOffer {
     }
 
     /// The drag left the target, or is dropped there refused: it reads no more, and the source is
-    /// told that no action is chosen.
+    /// told that no action is chosen, unless the drag was elsewhere already. Nothing once it is taken.
     pub(crate) fn withdraw(&self) {
-        self.answers.lock().stage = Stage::Left;
-        self.answers.source.action_chosen(DndAction::empty());
+        let before = {
+            let mut state = self.answers.lock();
+            if matches!(state.stage, Stage::Dropped | Stage::Finished) {
+                return;
+            }
+            std::mem::replace(&mut state.stage, Stage::Left)
+        };
+        if before != Stage::Away {
+            self.answers.source.action_chosen(DndAction::empty());
+        }
+    }
+
+    /// Whether the drag is over the target, which may not be told yet. The source is told what the
+    /// target answered once the drag is back there, and that no action is chosen as it goes.
+    pub(crate) fn set_over(&self, is_over: bool) {
+        let (accepted_type, action) = {
+            let mut state = self.answers.lock();
+            state.stage = match (state.stage, is_over) {
+                (Stage::Over, false) => Stage::Away,
+                (Stage::Away, true) => Stage::Over,
+                _ => return,
+            };
+            (state.accepted_type.clone(), state.action)
+        };
+        let source = &self.answers.source;
+        if is_over {
+            source.accepted(accepted_type);
+            source.action_chosen(action);
+        } else {
+            source.action_chosen(DndAction::empty());
+        }
     }
 
     /// The drag is dropped on the target, which takes it: it reads, then finishes.
@@ -315,11 +458,13 @@ impl State {
             if !origin.id().same_client_as(&target.id()) {
                 return None;
             }
-            for device in drag_devices(self, seat, target) {
+            let devices: Vec<_> = drag_devices(self, seat, target).cloned().collect();
+            for device in &devices {
                 device.enter(serial, target, x, y, None);
             }
             return Some(DragOffer {
                 answers: Arc::new(Answers::new(source, false)),
+                devices,
                 offers: Vec::new(),
                 told_actions: DndAction::empty(),
             });
@@ -329,7 +474,7 @@ impl State {
             .all(|device| device.version() < wl_data_offer::REQ_SET_ACTIONS_SINCE);
         let answers = Arc::new(Answers::new(source, may_never_answer));
         let told_actions = source.actions();
-        let mut offers = Vec::new();
+        let (mut devices, mut offers) = (Vec::new(), Vec::new());
         for device in drag_devices(self, seat, target) {
             let data = TargetOffer {
                 answers: answers.clone(),
@@ -348,64 +493,15 @@ impl State {
             source.each_mime_type(|mime_type| offer.offer(mime_type.to_owned()));
             tell_source_actions(&offer, told_actions);
             device.enter(serial, target, x, y, Some(&offer));
+            devices.push(device.clone());
             offers.push(offer);
         }
         (!offers.is_empty()).then_some(DragOffer {
             answers,
+            devices,
             offers,
             told_actions,
         })
-    }
-
-    /// The drag moves over `target`, entered with `offer`, to `point` in it. Its source's
-    /// actions, if they changed, are told first, and the action chosen among them. A target
-    /// entered with none is told nothing, here as when the drag leaves it or drops there.
-    pub(crate) fn drag_moves(
-        &self,
-        seat: SeatId,
-        offer: Option<&mut DragOffer>,
-        target: &WlSurface,
-        (x, y): (f64, f64),
-        time: u32,
-    ) {
-        let Some(offer) = offer else {
-            return;
-        };
-        let actions = offer.answers.source.actions();
-        if actions != offer.told_actions {
-            offer.told_actions = actions;
-            let chosen = offer.answers.choose_again();
-            for offer in &offer.offers {
-                tell_source_actions(offer, actions);
-                if let Some(chosen) = chosen {
-                    tell_action(offer, chosen);
-                }
-            }
-        }
-        for device in drag_devices(self, seat, target) {
-            device.motion(time, x, y);
-        }
-    }
-
-    /// The drag leaves `target`, entered with `offer`, or ended there.
-    pub(crate) fn drag_leaves(&self, seat: SeatId, offer: Option<&DragOffer>, target: &WlSurface) {
-        if offer.is_none() {
-            return;
-        }
-        for device in drag_devices(self, seat, target) {
-            device.leave();
-        }
-    }
-
-    /// The drag is dropped on `target`, entered with `offer`: its client is told, unless it takes
-    /// no drop ([`DragOffer::is_accepted`]). One within its own client has no one to refuse it.
-    pub(crate) fn drag_drops(&self, seat: SeatId, offer: Option<&DragOffer>, target: &WlSurface) {
-        if !offer.is_some_and(|offer| offer.offers.is_empty() || offer.is_accepted()) {
-            return;
-        }
-        for device in drag_devices(self, seat, target) {
-            device.drop();
-        }
     }
 }
 
@@ -441,16 +537,18 @@ impl TargetOffer {
     /// chosen, or this object finished already; before the drop, it is left alone, and it may
     /// finish later.
     fn finish(&self) -> bool {
-        let state = *self.answers.lock();
-        if state.action.is_empty() || self.finished.load(Ordering::Relaxed) {
-            return false;
-        }
-        if state.stage == Stage::Over {
-            tracing::debug!("a drag's target finishes before the drop: left");
-            return true;
-        }
-        if !state.accepted {
-            return false;
+        {
+            let state = self.answers.lock();
+            if state.action.is_empty() || self.finished.load(Ordering::Relaxed) {
+                return false;
+            }
+            if matches!(state.stage, Stage::Over | Stage::Away) {
+                tracing::debug!("a drag's target finishes before the drop: left");
+                return true;
+            }
+            if !state.accepted {
+                return false;
+            }
         }
         self.finished.store(true, Ordering::Relaxed);
         if self.answers.end() {
@@ -487,12 +585,7 @@ impl Dispatch<WlDataOffer, TargetOffer> for State {
                 error(Error::InvalidFinish, "a request on an offer finished");
             }
             _ if !answers.counts() => {}
-            Request::Accept { mime_type, .. } => {
-                answers.lock().accepted = mime_type
-                    .as_deref()
-                    .is_some_and(|mime_type| answers.source.offers(mime_type));
-                answers.source.accepted(mime_type);
-            }
+            Request::Accept { mime_type, .. } => answers.accept(mime_type),
             Request::Receive { mime_type, fd } => {
                 if answers.source.is_alive() && answers.source.offers(&mime_type) {
                     answers.source.send(mime_type, fd);

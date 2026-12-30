@@ -173,6 +173,8 @@ pub struct InputState {
     pub preedit: Option<String>,
     /// The last offer a drag entered with.
     drag_offer: Option<wl_data_offer::WlDataOffer>,
+    /// What its drags' sources were told, a line each.
+    pub source_events: Vec<String>,
     pub events: Vec<InputEvent>,
     /// The time of each event of its pointer, its keyboard and a drag that carries one, in order.
     pub times: Vec<u32>,
@@ -336,6 +338,19 @@ impl InputClient {
         let seat = &self.state.seats[0].0;
         seat.get_pointer(&qh, ());
         seat.get_keyboard(&qh, ());
+    }
+
+    /// Takes another data device of its first `wl_seat`; its events are recorded with the first's.
+    pub fn take_data_device_again(&mut self) {
+        let manager = self.state.data_device_manager.as_ref();
+        let manager = manager.expect("wl_data_device_manager");
+        manager.get_data_device(&self.state.seats[0].0, &self.queue.handle(), ());
+    }
+
+    /// Makes a keyboard of its first `wl_seat`, and releases it at once.
+    pub fn make_keyboard_and_release_it(&self) {
+        let seat = &self.state.seats[0].0;
+        seat.get_keyboard(&self.queue.handle(), ()).release();
     }
 
     /// Takes the pointer of the `wl_seat` named `name`, which a seat without one refuses.
@@ -504,6 +519,22 @@ impl InputClient {
             wl_data_device_manager::DndAction::Copy,
             wl_data_device_manager::DndAction::Copy,
         );
+    }
+
+    /// Takes nothing of the offer that [`InputClient::accept_drag`] accepts.
+    pub fn refuse_drag(&mut self) {
+        let offer = self.state.drag_offer.as_ref().expect("a drag's offer");
+        offer.accept(0, None);
+        let nothing = wl_data_device_manager::DndAction::empty();
+        offer.set_actions(nothing, nothing);
+    }
+
+    /// Prefers two actions at once of the offer that [`InputClient::accept_drag`] accepts, a protocol
+    /// error.
+    pub fn prefer_two_actions(&mut self) {
+        let offer = self.state.drag_offer.as_ref().expect("a drag's offer");
+        let two = wl_data_device_manager::DndAction::Copy | wl_data_device_manager::DndAction::Move;
+        offer.set_actions(two, two);
     }
 }
 
@@ -856,6 +887,18 @@ impl Dispatch<wl_data_source::WlDataSource, usize> for InputState {
             wl_data_source::Event::DndDropPerformed => source.drop_performed = true,
             _ => {}
         }
+        state.source_events.push(match event {
+            wl_data_source::Event::Target { mime_type } => {
+                format!("type {}", mime_type.as_deref().unwrap_or("none"))
+            }
+            wl_data_source::Event::Action {
+                dnd_action: WEnum::Value(action),
+            } => format!("actions {:#x}", action.bits()),
+            wl_data_source::Event::Cancelled => "cancelled".to_owned(),
+            wl_data_source::Event::DndDropPerformed => "dropped".to_owned(),
+            wl_data_source::Event::DndFinished => "finished".to_owned(),
+            _ => return,
+        });
     }
 }
 

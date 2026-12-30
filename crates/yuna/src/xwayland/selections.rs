@@ -40,6 +40,7 @@ impl State {
                 // A Wayland client's selection newer than the manager knew of is the latest:
                 // the manager takes X11's selection for it from that owner.
                 let newer = self
+                    .serving
                     .selections
                     .set_on_wayland(seat, selection)
                     .is_some_and(|set| set.mime_types.is_some() && set.serial != wayland_serial);
@@ -95,7 +96,7 @@ impl State {
             return;
         };
         for selection in Selection::BOTH {
-            let Some(set) = self.selections.set_on_wayland(seat, selection) else {
+            let Some(set) = self.serving.selections.set_on_wayland(seat, selection) else {
                 continue;
             };
             let Some(mime_types) = set.mime_types else {
@@ -180,7 +181,7 @@ impl State {
     /// round in its commands: what a client or an agent set, or none.
     pub(super) fn x11_selection_commands(&mut self) {
         for (seat, selection) in std::mem::take(&mut self.x11.wayland_changed) {
-            let Some(set) = self.selections.set_on_wayland(seat, selection) else {
+            let Some(set) = self.serving.selections.set_on_wayland(seat, selection) else {
                 continue;
             };
             let servers: Vec<u64> = self

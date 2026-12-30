@@ -139,8 +139,8 @@ impl Writes {
             Wake::of_seat(Source::SelectionWrite, seat),
             Generic::new(watched, Interest::WRITE, Mode::Level),
             move |_, _, state| {
-                if !state.selections.writes.writable.contains(&key) {
-                    state.selections.writes.writable.push(key);
+                if !state.serving.selections.writes.writable.contains(&key) {
+                    state.serving.selections.writes.writable.push(key);
                 }
                 Ok(PostAction::Continue)
             },
@@ -150,14 +150,14 @@ impl Writes {
             Wake::of_seat(Source::SelectionWriteTimeout, seat),
             Timer::from_duration(CLIPBOARD_TIMEOUT),
             move |_, _, state| {
-                let writes = &state.selections.writes.running;
+                let writes = &state.serving.selections.writes.running;
                 match writes.get(&key).map(|write| write.progress.elapsed()) {
                     // It wrote since: its limit runs from then.
                     Some(idle) if idle < CLIPBOARD_TIMEOUT => {
                         TimeoutAction::ToDuration(CLIPBOARD_TIMEOUT - idle)
                     }
                     Some(_) => {
-                        state.selections.writes.ended.push(key);
+                        state.serving.selections.writes.ended.push(key);
                         TimeoutAction::Drop
                     }
                     None => TimeoutAction::Drop,
@@ -211,7 +211,7 @@ impl State {
         pipe: OwnedFd,
         text: Arc<[u8]>,
     ) -> bool {
-        if self.selections.writes.writes_of(seat) >= MAX_CLIPBOARD_WRITES {
+        if self.serving.selections.writes.writes_of(seat) >= MAX_CLIPBOARD_WRITES {
             tracing::debug!(
                 seat = seat.0,
                 "a read of an agent's selection is refused: too many writes run"
@@ -224,7 +224,11 @@ impl State {
             tracing::debug!(%error, "a read of an agent's selection is refused: its pipe");
             return false;
         }
-        self.selections.writes.unstarted.push((seat, pipe, text));
+        self.serving
+            .selections
+            .writes
+            .unstarted
+            .push((seat, pipe, text));
         true
     }
 
@@ -232,7 +236,7 @@ impl State {
     /// for [`CLIPBOARD_TIMEOUT`] or whose seat went, goes on with those whose pipe takes more,
     /// and starts those asked. Each writes until its pipe is full, and never waits.
     pub(crate) fn run_clipboard_writes(&mut self, handle: &LoopHandle<'static, State>) {
-        let writes = &mut self.selections.writes;
+        let writes = &mut self.serving.selections.writes;
         for key in std::mem::take(&mut writes.ended) {
             if let Some(written) = writes.end_write(key, handle) {
                 tracing::debug!(

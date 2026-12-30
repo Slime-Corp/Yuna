@@ -95,7 +95,7 @@ impl State {
         with_states(window, last_told)
             .or_else(|| {
                 self.layout
-                    .active_output(self.served.id())
+                    .active_output(self.serving.served.id())
                     .and_then(|output| self.preferred_on(output))
             })
             .or_else(|| {

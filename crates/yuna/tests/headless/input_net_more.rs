@@ -1,7 +1,6 @@
-//! The rest of the net under the seat's rewrite (`input_net.rs`, whose scene and helpers these
-//! stories use): behaviours of today's seat that no other story, no trace and no test of WLCS
-//! held, found by changing Smithay's seat and Yuna's input one behaviour at a time and running them
-//! all.
+//! More of what a program is told of the seat (`input_net.rs`, whose scene and helpers these
+//! stories use): behaviours of the seat that no other story, no trace and no test of WLCS held,
+//! found by changing one behaviour at a time and running them all.
 
 use std::os::unix::fs::FileExt;
 use std::time::Duration;
@@ -9,7 +8,7 @@ use std::time::Duration;
 use wayland_client::protocol::{wl_pointer, wl_seat};
 use yuna::{
     BUTTON_LEFT, BUTTON_RIGHT, InputKind, KeyboardLayout, MAX_HELD_KEYS, OWNER_SEAT, OutputMode,
-    PageLimits, SeatDifference,
+    PageLimits,
 };
 use yuna_types::WindowId;
 
@@ -131,24 +130,43 @@ fn a_program_hides_the_cursor_or_draws_its_own() {
     assert_eq!(scene.compositor.pointer(scene.seat).cursor, "surface");
 }
 
-/// A cursor shape the protocol does not know changes nothing, where cursor-shape-v1 has its
-/// program ended with an error. M2.12e.
+/// A window is no cursor: asked with an old serial, nothing happens; with the last, its program is
+/// ended, as `wl_pointer` has it.
 #[test]
-fn an_unknown_cursor_shape_is_ignored() {
+fn a_window_asked_as_a_cursor_is_an_error() {
+    let mut scene = Scene::new();
+    let (mut program, window) = scene.program();
+    scene.move_to(scene.place(window, (0.0, 0.0)));
+    program.roundtrip(&mut scene.compositor);
+    let entered = program.pointer_enter_serial();
+    let surface = program.client.window(0).surface.clone();
+    program.set_cursor(entered.wrapping_sub(1), Some(&surface));
+    program.roundtrip(&mut scene.compositor);
+    assert_eq!(scene.compositor.pointer(scene.seat).cursor, "default");
+    program.set_cursor(entered, Some(&surface));
+    let error = program.client.protocol_error(&mut scene.compositor);
+    assert_eq!((error.interface.as_str(), error.code), ("wl_pointer", 0));
+}
+
+/// A cursor shape that the protocol does not know ends its program, as cursor-shape-v1 has it.
+#[test]
+fn an_unknown_cursor_shape_is_an_error() {
     let mut scene = Scene::new();
     let (mut program, window) = scene.program();
     scene.move_to(scene.place(window, (0.0, 0.0)));
     program.roundtrip(&mut scene.compositor);
     let entered = program.pointer_enter_serial();
     program.set_cursor_shape(entered, Shape::Text);
-    program.set_cursor_shape_numbered(entered, 999);
     program.roundtrip(&mut scene.compositor);
-    assert_eq!(scene.compositor.pointer(scene.seat).cursor, "text");
+    program.set_cursor_shape_numbered(entered, 999);
+    let error = program.client.protocol_error(&mut scene.compositor);
+    assert_eq!(error.interface, "wp_cursor_shape_device_v1");
+    assert_eq!(error.code, 1, "invalid_shape");
 }
 
 /// During a drag, no window has the pointer, and its source's program sets the cursor, whatever
-/// the serial, to show what a drop would do; the program under the drag does not. That cursor
-/// stays after the drop until the program under it asks its own.
+/// the serial, to show what a drop would do; the program under the drag does not. The drop puts the
+/// pointer on that one's window: the cursor is the default until it asks its own.
 #[test]
 fn a_drags_source_sets_the_cursor() {
     let mut scene = Scene::new();
@@ -171,7 +189,7 @@ fn a_drags_source_sets_the_cursor() {
     second.set_cursor_shape(of_second, Shape::Text);
     second.roundtrip(&mut scene.compositor);
     assert_eq!(scene.compositor.pointer(scene.seat).cursor, "no-drop");
-    assert_eq!(scene.button(BUTTON_LEFT, false).cursor, "no-drop");
+    assert_eq!(scene.button(BUTTON_LEFT, false).cursor, "default");
     second.roundtrip(&mut scene.compositor);
     second.set_cursor_shape(second.pointer_enter_serial(), Shape::Text);
     second.roundtrip(&mut scene.compositor);
@@ -225,8 +243,7 @@ fn a_wheel_turned_while_a_button_is_held_scrolls_the_window_pressed() {
 
 /// A floating window that moves while its button is held: its program is told where the pointer
 /// is in it at once, though the pointer did not move, and from its new place at the next motion.
-/// Moved from under the pointer, it is told places from where it was: Smithay's grab follows the
-/// window only while the pointer is over it. M2.12e.
+/// Moved from under the pointer, it is told its place outside it.
 #[test]
 fn a_window_that_moves_under_a_held_button_is_told_its_place_in_it() {
     let mut scene = Scene::new();
@@ -249,14 +266,13 @@ fn a_window_that_moves_under_a_held_button_is_told_its_place_in_it() {
         .place_window(window, 805.0, 555.0)
         .expect("the window is placed");
     settle(&mut scene.compositor);
-    // The pointer is at (-674, -465) of the window now.
-    assert_eq!(scene.lines(&mut program), ["motion 26,35", "frame"]);
+    assert_eq!(scene.lines(&mut program), ["motion -674,-465", "frame"]);
     scene.move_to((132.0, 90.0));
-    assert_eq!(scene.lines(&mut program), ["motion 27,35", "frame"]);
+    assert_eq!(scene.lines(&mut program), ["motion -673,-465", "frame"]);
 }
 
 /// A program dies while its button is held: nothing holds the pointer any more, the window that
-/// takes the place is entered, and is told the release of a press it was not told.
+/// takes the place is entered, and is not told the release of a press that it was not told.
 #[test]
 fn a_program_that_dies_frees_the_pointer_its_button_held() {
     let mut scene = Scene::new();
@@ -284,20 +300,13 @@ fn a_program_that_dies_frees_the_pointer_its_button_held() {
     let two = windows_of(&scene.compositor, scene.seat)[0];
     scene.move_to(scene.place(two, (3.0, 0.0)));
     scene.button(BUTTON_LEFT, false);
-    assert_eq!(
-        scene.lines(&mut second),
-        ["motion 13,10", "frame", "release left", "frame"]
-    );
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::ReleaseWithoutItsPress]
-    );
+    assert_eq!(scene.lines(&mut second), ["motion 13,10", "frame"]);
 }
 
-/// A menu opens while the button that asked it is held, away from its program: the button's release
-/// still reaches the program, which `yuna-seat` told that the pointer left as the menu opened.
+/// A menu opens while the button that asked it is held, away from its program: the program was told that
+/// the pointer left as the menu opened, and is not told the release.
 #[test]
-fn a_button_released_away_after_its_menu_opened_reaches_the_program() {
+fn a_button_released_away_after_its_menu_opened_is_told_to_no_one() {
     let mut scene = Scene::new();
     let (mut program, window) = scene.program();
     scene.move_to(scene.place(window, (10.0, 10.0)));
@@ -308,17 +317,13 @@ fn a_button_released_away_after_its_menu_opened_reaches_the_program() {
     menu(&mut scene, &mut program, (20, 20), Some(serial));
     scene.forget(&mut [&mut program]);
     scene.button(BUTTON_LEFT, false);
-    assert_eq!(scene.lines(&mut program), ["release left", "frame"]);
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::MenuUnderAHeldButton]
-    );
+    assert_eq!(scene.lines(&mut program), NOTHING);
 }
 
-/// The same, and a button is pressed there, the first held or not: the program still has it, and its
-/// menu stays, where `yuna-seat` takes it for a press elsewhere, which closes the menu.
+/// The same, and a button is pressed there, the first held or not: it is a press elsewhere, which closes
+/// the menu.
 #[test]
-fn a_button_pressed_away_after_a_menu_opened_reaches_the_program() {
+fn a_button_pressed_away_after_a_menu_opened_closes_it() {
     for first_is_held in [true, false] {
         let mut scene = Scene::new();
         let (mut program, window) = scene.program();
@@ -333,23 +338,25 @@ fn a_button_pressed_away_after_a_menu_opened_reaches_the_program() {
         }
         scene.forget(&mut [&mut program]);
         scene.button(BUTTON_LEFT, true);
-        assert_eq!(scene.lines(&mut program), ["press left", "frame"]);
-        assert!(!program.client.popup(menu).done);
+        assert_eq!(
+            scene.lines(&mut program),
+            [
+                "keyboard off popup 0",
+                "keyboard on window 0 holding []",
+                "modifiers 0"
+            ]
+        );
+        assert!(program.client.popup(menu).done);
         scene.button(BUTTON_LEFT, false);
         if first_is_held {
             scene.button(BUTTON_RIGHT, false);
         }
-        assert_eq!(
-            scene.compositor.seat_differences(),
-            [SeatDifference::MenuUnderAHeldButton]
-        );
     }
 }
 
-/// A drag from a press under which a menu opened, closed since, never starts: the menu's grab took
-/// the press's place. `yuna-seat` starts it, the button being held still.
+/// A drag starts from a press under which a menu opened, closed since: the button is held still.
 #[test]
-fn a_drag_from_a_press_whose_menu_closed_never_starts() {
+fn a_drag_from_a_press_whose_menu_closed_starts() {
     let mut scene = Scene::new();
     let (mut program, window) = scene.program();
     scene.move_to(scene.place(window, (10.0, 10.0)));
@@ -364,22 +371,13 @@ fn a_drag_from_a_press_whose_menu_closed_never_starts() {
     program.roundtrip(&mut scene.compositor);
     scene.forget(&mut [&mut program]);
     scene.move_to(scene.place(window, (30.0, 30.0)));
-    let told = scene.lines(&mut program);
-    assert!(
-        told.iter().all(|line| !line.starts_with("drag")),
-        "{told:?}"
-    );
+    assert_eq!(scene.lines(&mut program), ["drag motion"]);
     scene.button(BUTTON_LEFT, false);
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::DragFromAMenu]
-    );
 }
 
-/// A drag from the press that opened a menu, open still: the keyboard goes back to the window, where
-/// `yuna-seat` leaves it on the menu.
+/// A drag from the press that opened a menu, open still, leaves it the keyboard.
 #[test]
-fn a_drag_from_the_press_of_an_open_menu_takes_the_keyboard_from_it() {
+fn a_drag_from_the_press_of_an_open_menu_leaves_it_the_keyboard() {
     let mut scene = Scene::new();
     let (mut program, window) = scene.program();
     scene.move_to(scene.place(window, (10.0, 10.0)));
@@ -391,20 +389,15 @@ fn a_drag_from_the_press_of_an_open_menu_takes_the_keyboard_from_it() {
     let origin = program.client.window(0).surface.clone();
     program.start_drag(&origin, serial);
     let told = scene.lines(&mut program);
-    let left = told.iter().any(|line| line == "keyboard off popup 0");
-    assert!(left, "{told:?}");
+    assert_eq!(told, ["leave popup 0", "frame", "drag over popup 0"]);
     assert!(!program.client.popup(menu).done, "the menu stays");
     scene.button(BUTTON_LEFT, false);
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::DragFromAMenu]
-    );
 }
 
-/// A drag from a button released, by the serial of its press, starts while the menu that the press
-/// opened is there, or another button is held: nothing is left to drop it but a later release.
+/// A drag from a button released, by the serial of its press, never starts, be the menu that the press
+/// opened there still or another button held: its source is told that it is cancelled.
 #[test]
-fn a_drag_from_a_button_released_starts() {
+fn a_drag_from_a_button_released_never_starts() {
     for under_a_menu in [true, false] {
         let mut scene = Scene::new();
         let (mut program, window) = scene.program();
@@ -419,30 +412,23 @@ fn a_drag_from_a_button_released_starts() {
         }
         scene.button(BUTTON_LEFT, false);
         let origin = program.client.window(0).surface.clone();
-        program.start_drag(&origin, serial);
+        let source = program.start_drag(&origin, serial);
         scene.forget(&mut [&mut program]);
+        assert!(program.state.sources[source].cancelled);
         scene.move_to(scene.place(window, (12.0, 12.0)));
-        let told = scene.lines(&mut program);
-        let dragged = told.iter().any(|line| line.starts_with("drag"));
-        assert!(dragged, "{told:?}");
-        let button = if under_a_menu {
-            scene.button(BUTTON_LEFT, true);
-            BUTTON_LEFT
-        } else {
-            BUTTON_RIGHT
-        };
-        scene.button(button, false);
-        assert_eq!(
-            scene.compositor.seat_differences(),
-            [SeatDifference::DragOfAnotherButton]
-        );
+        // On the menu, or on the window.
+        let motion = ["motion 22,22", "motion 2,2"][usize::from(under_a_menu)];
+        assert_eq!(scene.lines(&mut program), [motion, "frame"]);
+        if !under_a_menu {
+            scene.button(BUTTON_RIGHT, false);
+        }
     }
 }
 
-/// Two buttons are held, and the second opened a menu: a drag may name it. `yuna-seat` starts one
-/// from the first alone.
+/// Two buttons are held, and the second opened a menu: a drag that names it never starts, for the first
+/// alone holds the pointer.
 #[test]
-fn a_drag_from_a_second_button_starts_under_the_menu_it_opened() {
+fn a_drag_from_a_second_button_never_starts_under_the_menu_it_opened() {
     let mut scene = Scene::new();
     let (mut program, window) = scene.program();
     scene.move_to(scene.place(window, (10.0, 10.0)));
@@ -456,18 +442,12 @@ fn a_drag_from_a_second_button_starts_under_the_menu_it_opened() {
     scene.forget(&mut [&mut program]);
     scene.move_to(scene.place(window, (12.0, 12.0)));
     let told = scene.lines(&mut program);
-    let dragged = told.iter().any(|line| line.starts_with("drag"));
-    assert!(dragged, "{told:?}");
+    assert_eq!(told, ["motion 2,2", "frame"]);
     scene.button(BUTTON_LEFT, false);
     scene.button(BUTTON_RIGHT, false);
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::DragOfAnotherButton]
-    );
 }
 
-/// Pressed on the menu that the first button opened and holds, the second starts no drag: `yuna-seat`
-/// agrees.
+/// Pressed on the menu that the first button opened and holds, the second starts no drag.
 #[test]
 fn a_drag_from_a_second_button_pressed_on_an_open_menu_never_starts() {
     let mut scene = Scene::new();
@@ -491,11 +471,10 @@ fn a_drag_from_a_second_button_pressed_on_an_open_menu_never_starts() {
     assert!(!dragged && !told.is_empty(), "{told:?}");
     scene.button(BUTTON_LEFT, false);
     scene.button(BUTTON_RIGHT, false);
-    assert_eq!(scene.compositor.seat_differences(), []);
 }
 
-/// A drag from a press on a menu without a grab, gone since, is given and cancelled at once: its
-/// button is held still. `yuna-seat` refuses it.
+/// A drag from a press on a menu without a grab, gone since, is refused, though its button is held
+/// still.
 #[test]
 fn a_drag_from_a_press_on_a_menu_gone_is_cancelled() {
     let mut scene = Scene::new();
@@ -513,16 +492,12 @@ fn a_drag_from_a_press_on_a_menu_gone_is_cancelled() {
     program.roundtrip(&mut scene.compositor);
     assert!(program.state.sources[source].cancelled);
     scene.button(BUTTON_LEFT, false);
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::DragEndsWithItsSurface]
-    );
 }
 
-/// A window that a drag is over closes, its surface kept, or moves away: its program is told that
-/// the drag left at the pointer's next motion, where `yuna-seat` tells it at once. M2.12e.
+/// A window that a drag is over closes, its surface kept, or moves away: its program is told at once
+/// that the drag left.
 #[test]
-fn a_drag_over_a_window_that_goes_leaves_it_at_the_next_motion() {
+fn a_drag_over_a_window_that_goes_leaves_it_at_once() {
     for closes in [true, false] {
         let mut scene = Scene::new();
         let (mut source, from) = scene.floating_program();
@@ -552,22 +527,16 @@ fn a_drag_over_a_window_that_goes_leaves_it_at_the_next_motion() {
         target.roundtrip(&mut scene.compositor);
         settle(&mut scene.compositor);
         let told = scene.lines(&mut target);
-        assert!(!told.iter().any(|line| line == "drag off"), "{told:?}");
+        assert!(told.iter().any(|line| line == "drag off"), "{told:?}");
         scene.move_to(NOWHERE);
-        assert_eq!(scene.lines(&mut target), ["drag off"]);
+        assert_eq!(scene.lines(&mut target), NOTHING);
         scene.button(BUTTON_LEFT, false);
-        assert_eq!(
-            scene.compositor.seat_differences(),
-            [SeatDifference::DragOverWhatWent]
-        );
     }
 }
 
-/// The agent and a virtual pointer hold one button: the first to let it go releases it for both,
-/// and the other's release is refused, where a key held by two devices is held until both let it
-/// go. M2.12e.
+/// The agent and a virtual pointer hold one button: it is released once both have let it go, as a key.
 #[test]
-fn a_button_held_twice_is_released_by_the_first() {
+fn a_button_held_twice_is_released_by_the_last() {
     let mut scene = Scene::new();
     let (mut program, window) = scene.program();
     let mut driver = scene.driver();
@@ -581,25 +550,20 @@ fn a_button_held_twice_is_released_by_the_first() {
     assert_eq!(scene.lines(&mut program), NOTHING);
     driver.button(pointer, BUTTON_LEFT, false);
     driver.roundtrip(&mut scene.compositor);
+    assert_eq!(scene.lines(&mut program), NOTHING);
+    assert_eq!(scene.compositor.pointer(scene.seat).buttons, [BUTTON_LEFT]);
+    scene.button(BUTTON_LEFT, false);
     assert_eq!(scene.lines(&mut program), ["release left", "frame"]);
-    assert_eq!(
-        scene.compositor.pointer(scene.seat).buttons,
-        Vec::<u32>::new()
-    );
     scene
         .compositor
         .pointer_button(scene.seat, BUTTON_LEFT, false)
         .expect_err("the agent's button is held no more");
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::ButtonOfTwoDevices]
-    );
 }
 
-/// While a button is held outside its window, Yuna describes the pointer as in that window, at
-/// its place in the window under it, or at none: not the place the program is told. M2.12e.
+/// While a button is held outside its window, Yuna describes the pointer as in that window, at the place
+/// that its program is told.
 #[test]
-fn a_pointer_held_outside_its_window_is_described_in_another() {
+fn a_pointer_held_outside_its_window_is_described_in_it() {
     let mut scene = Scene::new();
     let (mut first, one) = scene.program();
     let (_second, two) = scene.program();
@@ -609,11 +573,11 @@ fn a_pointer_held_outside_its_window_is_described_in_another() {
     scene.forget(&mut [&mut first]);
     let over = scene.move_to(scene.place(two, (0.0, 0.0)));
     assert_eq!(over.window, Some(one));
-    assert_eq!(over.surface_position, Some((10.0, 10.0)));
+    assert_eq!(over.surface_position, Some((426.0, 10.0)));
     assert_eq!(scene.lines(&mut first), ["motion 426,10", "frame"]);
     let nowhere = scene.move_to(NOWHERE);
     assert_eq!(nowhere.window, Some(one));
-    assert_eq!(nowhere.surface_position, None);
+    assert_eq!(nowhere.surface_position, Some((1884.0, 1054.0)));
     assert_eq!(scene.lines(&mut first), ["motion 1884,1054", "frame"]);
 }
 
@@ -730,34 +694,25 @@ fn an_older_programs_part_of_a_step_goes_with_the_pointer() {
     );
 }
 
-/// Two pointers of one older program, as a toolkit and the library that draws its frame take,
-/// share the parts of a step: at each half step the first is told no step, the second a whole
-/// one. Each should be told one step in two halves. M2.12e.
+/// Two pointers of one older program, as a toolkit and the library that draws its frame take, are each
+/// told a whole step at the second of two halves.
 #[test]
-fn two_older_pointers_of_a_program_share_the_parts_of_a_step() {
+fn two_older_pointers_of_a_program_are_each_told_whole_steps() {
     let mut scene = Scene::new();
     let mut program = InputClient::connect_at(&mut scene.compositor, scene.seat, SEAT, 7);
     let window = scene.window(&mut program);
     scene.move_to(scene.place(window, (0.0, 0.0)));
     program.take_pointer_and_keyboard_again();
     scene.forget(&mut [&mut program]);
-    for _ in 0..2 {
+    let half = ["from a wheel", "scroll down 7.5"];
+    let whole = ["from a wheel", "wheel down 1", "scroll down 7.5"];
+    for each in [&half[..], &whole[..]] {
         scene
             .compositor
             .pointer_scroll(scene.seat, 0.0, 0.5)
             .expect("a scroll");
-        assert_eq!(
-            scene.lines(&mut program),
-            [
-                "from a wheel",
-                "scroll down 7.5",
-                "from a wheel",
-                "wheel down 1",
-                "scroll down 7.5",
-                "frame",
-                "frame",
-            ]
-        );
+        let told = [each, each, &["frame", "frame"]].concat();
+        assert_eq!(scene.lines(&mut program), told);
     }
 }
 
@@ -985,11 +940,10 @@ fn a_keyboard_taken_late_is_sent_the_keymap_in_use() {
     assert_eq!(type_q(&mut scene, &mut second), "a");
 }
 
-/// A virtual keyboard without a keymap of its own locks the seat's second group, then goes: the
-/// seat's own keys stay in that group, a `q` typed as a French `a`, where the modifiers it locks go
-/// with it (`virtual_input.rs`). M2.12e.
+/// A virtual keyboard without a keymap of its own locks the seat's second group, a `q` typed as a French
+/// `a`, then goes: the group goes with it.
 #[test]
-fn a_virtual_keyboards_group_outlives_it() {
+fn a_virtual_keyboards_group_goes_with_it() {
     let mut scene = Scene::new();
     let (mut program, _) = scene.program();
     scene.use_layout("us,fr");
@@ -1001,17 +955,13 @@ fn a_virtual_keyboards_group_outlives_it() {
     assert_eq!(scene.type_q(&mut program), "a", "a French Q");
     driver.destroy_keyboard(keyboard);
     driver.roundtrip(&mut scene.compositor);
-    assert_eq!(scene.type_q(&mut program), "a", "once it went");
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::ModifiersOfADeviceGone]
-    );
+    assert_eq!(scene.type_q(&mut program), "q", "once it went");
 }
 
-/// A virtual keyboard locks Caps Lock on the keymap that it brought, then goes: the program is told
-/// nothing, where the lock goes with the keymap (ADR-0224). M2.12e.
+/// A virtual keyboard locks Caps Lock on the keymap that it brought, then goes: the program is given the
+/// seat's keymap back, and the lock is gone.
 #[test]
-fn a_caps_lock_outlives_the_keyboard_that_brought_its_keymap() {
+fn a_caps_lock_goes_with_the_keyboard_that_brought_its_keymap() {
     let mut scene = Scene::new();
     let (mut program, _) = scene.program();
     let mut driver = scene.driver();
@@ -1023,19 +973,13 @@ fn a_caps_lock_outlives_the_keyboard_that_brought_its_keymap() {
     scene.forget(&mut [&mut program]);
     driver.destroy_keyboard(keyboard);
     driver.roundtrip(&mut scene.compositor);
-    assert_eq!(scene.lines(&mut program), NOTHING);
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::ModifiersOfADeviceGone]
-    );
+    assert_eq!(scene.lines(&mut program), ["keymap", "modifiers 0"]);
 }
 
-/// A keymap starts in its first group, whichever was in effect: a virtual keyboard's, and the
-/// seat's at a change of its layout. The seat's own starts there again too once a virtual keyboard
-/// typed with another: the group the agent locked is lost, where a state for each keymap keeps it
-/// (ADR-0224). M2.12e.
+/// A keymap starts in its first group, whichever was in effect: a virtual keyboard's, and the seat's at
+/// a change of its layout. The seat's own keeps its group while a virtual keyboard types with another.
 #[test]
-fn a_keymap_starts_in_its_first_group() {
+fn a_keymap_starts_in_its_first_group_and_keeps_its_own() {
     let mut scene = Scene::new();
     let (mut program, _) = scene.program();
     scene.use_layout("us,fr");
@@ -1048,18 +992,15 @@ fn a_keymap_starts_in_its_first_group() {
     driver.roundtrip(&mut scene.compositor);
     program.roundtrip(&mut scene.compositor);
     assert_eq!(std::mem::take(&mut program.state.typed), "q", "its own");
-    assert_eq!(scene.type_q(&mut program), "q", "the seat's, back");
-
-    scene.tap("alt+shift");
-    assert_eq!(scene.type_q(&mut program), "a");
+    assert_eq!(scene.type_q(&mut program), "a", "the seat's, back");
     scene.use_layout("us,ru");
     assert_eq!(scene.type_q(&mut program), "q", "a new layout's");
 }
 
-/// The seat's layout changes while a virtual keyboard's is in use: the program is given it at once,
-/// where `yuna-seat` waits for a key of the seat's own. M2.12e.
+/// The seat's layout changes while a virtual keyboard's is in use: the program is given it with the next
+/// key of the seat's own.
 #[test]
-fn a_layout_changed_under_a_virtual_keyboards_keymap_is_told_at_once() {
+fn a_layout_changed_under_a_virtual_keyboards_keymap_waits_for_a_key() {
     let mut scene = Scene::new();
     let (mut program, _) = scene.program();
     let mut driver = scene.driver();
@@ -1070,11 +1011,12 @@ fn a_layout_changed_under_a_virtual_keyboards_keymap_is_told_at_once() {
     driver.roundtrip(&mut scene.compositor);
     scene.forget(&mut [&mut program]);
     scene.use_layout("us,ru");
-    let told = scene.lines(&mut program);
-    assert!(told.iter().any(|line| line == "keymap"), "{told:?}");
+    assert_eq!(scene.lines(&mut program), NOTHING);
+    scene.key(KEY_A, true);
+    scene.key(KEY_A, false);
     assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::LayoutUnderAKeymap]
+        scene.lines(&mut program),
+        ["keymap", "modifiers 0", "press key 30", "release key 30"]
     );
 }
 
@@ -1269,8 +1211,8 @@ fn a_tap_or_a_text_refused_presses_nothing() {
     assert_eq!(scene.lines(&mut program), NOTHING);
 }
 
-/// A character no key types is told with no modifier, whatever is held, and the modifiers held are
-/// told again after it: Ctrl held makes no shortcut of it.
+/// A character no key types is told on a keyboard of its own, with no key held nor modifier, and what
+/// is held is told again after it: Ctrl held makes no shortcut of it.
 #[test]
 fn a_character_no_key_types_is_told_without_the_modifiers_held() {
     let mut scene = Scene::new();
@@ -1281,11 +1223,15 @@ fn a_character_no_key_types_is_told_without_the_modifiers_held() {
     assert_eq!(
         scene.lines(&mut program),
         [
+            "keyboard off window 0",
             "keymap",
+            "keyboard on window 0 holding []",
             "modifiers 0",
             "press key 1",
             "release key 1",
+            "keyboard off window 0",
             "keymap",
+            "keyboard on window 0 holding [29]",
             "modifiers 4",
         ]
     );
@@ -1440,15 +1386,11 @@ fn a_press_elsewhere_closes_nested_menus_together() {
         ]
     );
     assert!(first.client.popup(nested).done && first.client.popup(popup).done);
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::PressThatClosesMenus]
-    );
 }
 
 /// A menu that its program closes while it holds a grab gives the pointer back: the window under
 /// it, which it kept the pointer from, is entered at once, though the pointer does not move, and
-/// clicked. The `frame` that should end that `enter` comes only with the next event. M2.12e.
+/// clicked.
 #[test]
 fn a_menu_closed_by_its_program_gives_the_pointer_back() {
     let mut scene = Scene::new();
@@ -1465,11 +1407,14 @@ fn a_menu_closed_by_its_program_gives_the_pointer_back() {
         ]
     );
     settle(&mut scene.compositor);
-    assert_eq!(scene.lines(&mut second), ["enter window 0 at 10,10"]);
+    assert_eq!(
+        scene.lines(&mut second),
+        ["enter window 0 at 10,10", "frame"]
+    );
     scene.button(BUTTON_LEFT, true);
     scene.button(BUTTON_LEFT, false);
     assert_eq!(
-        scene.lines(&mut second)[..4],
+        scene.lines(&mut second),
         ["press left", "frame", "release left", "frame"]
     );
 }
@@ -1518,21 +1463,13 @@ fn a_window_that_opens_closes_a_menu_and_takes_the_keyboard() {
         scene.lines(&mut third),
         ["keymap", "keyboard on window 0 holding []", "modifiers 0"]
     );
-    // The pointer's motion where it is, without its `frame`, as when a menu closes itself.
-    assert_eq!(
-        scene.lines(&mut first),
-        ["motion 10,10", "keyboard off popup 0"]
-    );
+    assert_eq!(scene.lines(&mut first), ["keyboard off popup 0"]);
     assert!(first.client.popup(popup).done);
 }
 
 /// A menu opened by a key takes its grab with that key press's serial, and its submenu, opened as
-/// the pointer rests on its entry, with the menu's: another key was pressed since.
-///
-/// Two faults of today, both from the menu's old grab of the pointer, which lets the keyboard go
-/// by its serial, the new grab's too: the keyboard goes back to the window on its way to the
-/// submenu, and the submenu's own submenu, asked with the same serial, is refused, since no grab
-/// has it any more. M2.12e.
+/// the pointer rests on its entry, with the menu's: another key was pressed since. The keyboard goes
+/// from one to the next, and a third may name the same press.
 #[test]
 fn a_submenu_takes_its_grab_with_its_menus_serial() {
     let mut scene = Scene::new();
@@ -1570,9 +1507,6 @@ fn a_submenu_takes_its_grab_with_its_menus_serial() {
         scene.lines(&mut program),
         [
             "keyboard off popup 0",
-            "keyboard on window 0 holding []",
-            "modifiers 0",
-            "keyboard off window 0",
             "keyboard on popup 1 holding []",
             "modifiers 0",
         ]
@@ -1580,18 +1514,31 @@ fn a_submenu_takes_its_grab_with_its_menus_serial() {
     assert!(!program.client.popup(popup).done && !program.client.popup(nested).done);
 
     let third = ask_submenu(&mut scene, &mut program, nested, serial);
-    assert!(program.client.popup(third).done, "refused");
+    assert!(!program.client.popup(third).done, "given");
     assert!(!program.client.popup(popup).done && !program.client.popup(nested).done);
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::MenuOfItsMenusSerial]
-    );
 }
 
-/// A menu takes a grab over one that asked for none, as a menu opened from a panel that does not
-/// hold the keyboard, where xdg-shell has its program ended with an error. M2.12e.
+/// A menu refused its grab, for one of its parent's is open already, is told once that it is
+/// dismissed, as are those that go with it.
 #[test]
-fn a_menu_takes_a_grab_over_one_without() {
+fn a_menu_refused_its_grab_is_told_once() {
+    let mut scene = Scene::new();
+    let (mut program, window, popup, _other, _) = grabbing_menu(&mut scene);
+    scene.move_to(scene.place(window, (15.0, 15.0)));
+    scene.button(BUTTON_LEFT, true);
+    program.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut program);
+    let nested = submenu(&mut scene, &mut program, popup, serial);
+    let sibling = ask_submenu(&mut scene, &mut program, popup, serial);
+    let told = |program: &InputClient, popup| program.client.popup(popup).times_done;
+    assert_eq!(told(&program, popup), 1);
+    assert_eq!(told(&program, nested), 1);
+    assert_eq!(told(&program, sibling), 1);
+}
+
+/// A menu that asks for a grab over one that asked for none ends its program, as xdg-shell has it.
+#[test]
+fn a_menu_that_grabs_over_one_without_is_an_error() {
     let mut scene = Scene::new();
     let (mut program, window) = scene.program();
     scene.move_to(scene.place(window, (0.0, 0.0)));
@@ -1600,20 +1547,13 @@ fn a_menu_takes_a_grab_over_one_without() {
     let serial = press_serial(&mut program);
     let panel = menu(&mut scene, &mut program, (20, 20), None);
     assert_eq!(scene.lines(&mut program), NOTHING);
-    let nested = submenu(&mut scene, &mut program, panel, serial);
-    assert_eq!(
-        scene.lines(&mut program),
-        [
-            "keyboard off window 0",
-            "keyboard on popup 1 holding []",
-            "modifiers 0",
-        ]
-    );
-    assert!(!program.client.popup(panel).done && !program.client.popup(nested).done);
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::PopupOverOneWithoutGrab]
-    );
+    let placement = Placement::below_right((60, 40), (20, 20, 1, 1));
+    let nested = program.client.create_popup(Parent::Popup(panel), placement);
+    let seat = program.wl_seat(SEAT);
+    program.client.grab_popup_on(nested, &seat, serial);
+    program.client.commit_popup(nested);
+    let error = program.client.protocol_error(&mut scene.compositor);
+    assert_eq!(error.code, 2, "not_the_topmost_popup");
 }
 
 // What an input is told with, and what is kept of it.
@@ -1774,9 +1714,9 @@ fn type_a(scene: &mut Scene, program: &mut InputClient) -> u32 {
 }
 
 /// Held on another program's window, a button is released over the window whose menu a key opened: the
-/// other program is told, where `yuna-seat` had the pointer leave it as the menu opened. M2.12e.
+/// other program, which the pointer left as the menu opened, is not told.
 #[test]
-fn a_button_of_another_window_is_released_over_the_program_of_a_menu() {
+fn a_button_of_another_window_is_not_told_once_a_menu_opened() {
     let mut scene = Scene::new();
     let (mut other, held_on) = scene.program();
     let (mut program, window) = scene.program();
@@ -1792,16 +1732,12 @@ fn a_button_of_another_window_is_released_over_the_program_of_a_menu() {
     assert!(!program.client.popup(menu).done);
     scene.button(BUTTON_LEFT, false);
     let told = scene.lines(&mut other);
-    let released = told.iter().any(|line| line == "release left");
-    assert!(released, "{told:?}");
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::MenuUnderAHeldButton]
-    );
+    let told: Vec<&str> = told.iter().map(String::as_str).collect();
+    assert!(told.ends_with(&["leave window 0", "frame"]), "{told:?}");
 }
 
-/// A menu is drawn under a pointer that a held button had taken outside its window: `yuna-seat` finds
-/// nothing there until Yuna looks again, whether the button is released or another pressed.
+/// A menu is drawn under a pointer that a held button had taken outside its window: it is entered,
+/// whether the button is released or another pressed there, and stays.
 #[test]
 fn a_menu_drawn_under_a_still_pointer_whose_button_is_held() {
     for presses_another in [false, true] {
@@ -1815,16 +1751,17 @@ fn a_menu_drawn_under_a_still_pointer_whose_button_is_held() {
         let menu = menu(&mut scene, &mut program, (390, 290), Some(serial));
         assert!(!program.client.popup(menu).done);
         settle(&mut scene.compositor);
+        let told = scene.lines(&mut program);
+        let entered = told.iter().any(|line| line.starts_with("enter popup 0"));
+        assert!(entered, "{told:?}");
         if presses_another {
             scene.button(BUTTON_LEFT, true);
             scene.button(BUTTON_LEFT, false);
         }
         scene.button(BUTTON_RIGHT, false);
         scene.move_to((541.0, 390.0));
-        assert_eq!(
-            scene.compositor.seat_differences(),
-            [SeatDifference::MenuUnderAHeldButton]
-        );
+        program.roundtrip(&mut scene.compositor);
+        assert!(!program.client.popup(menu).done);
     }
 }
 
@@ -1849,15 +1786,10 @@ fn a_second_drag_of_a_press_ends_with_its_surface() {
     source.roundtrip(&mut scene.compositor);
     settle(&mut scene.compositor);
     scene.button(BUTTON_LEFT, false);
-    assert_eq!(
-        scene.compositor.seat_differences(),
-        [SeatDifference::DragEndsWithItsSurface]
-    );
 }
 
-/// The window of the first button held is destroyed: the next one pressed holds the pointer. A drag from
-/// it, under the menu that a key opened or once it closed, never starts, where `yuna-seat` starts it.
-/// M2.12e.
+/// The window of the first button held is destroyed: the next one pressed holds the pointer, and starts
+/// a drag, under the menu that a key opened or once it closed.
 #[test]
 fn a_drag_from_the_button_pressed_after_the_first_ones_window_went() {
     for closes in [false, true] {
@@ -1888,15 +1820,8 @@ fn a_drag_from_the_button_pressed_after_the_first_ones_window_went() {
         scene.move_to(scene.place(window, (14.0, 10.0)));
         let told = scene.lines(&mut program);
         let dragged = told.iter().any(|line| line.starts_with("drag"));
-        assert!(!dragged, "{told:?}");
+        assert!(dragged, "{told:?}");
         scene.button(BUTTON_RIGHT, false);
         scene.button(BUTTON_LEFT, false);
-        assert_eq!(
-            scene.compositor.seat_differences(),
-            [
-                SeatDifference::ReleaseWithoutItsPress,
-                SeatDifference::DragFromAMenu
-            ]
-        );
     }
 }

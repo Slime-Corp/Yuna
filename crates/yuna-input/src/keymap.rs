@@ -1,4 +1,4 @@
-//! An agent's seat's keymap: the XKB layout it is compiled from, and which keys type each keysym
+//! A seat's own keymap: the XKB layout it is compiled from, and which keys type each keysym
 //! through it ([ADR-0095](../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)).
 //!
 //! An agent's seat starts with the `us` layout, and its agent may change it at any time
@@ -12,7 +12,7 @@
 //! (its layouts), alone or with the keys that pick a level held (Shift, AltGr for level 3, level
 //! 5's key where the keymap has one), and how its keys lock another group: the keymap's own way,
 //! such as `grp:alt_shift_toggle`'s Alt and Shift, else evdev's layout key. Everything is found by
-//! running the keys through xkbcommon's own state, as Smithay's keyboard and every client run
+//! running the keys through xkbcommon's own state, as the seat's keyboard and every client run
 //! them, so that what Yuna plans is what a client reads. Typing a keysym then takes the chord of
 //! the fewest keys among a PC keyboard's keys first ([`Tier`]), never a key X11 does not carry:
 //! in the keyboard's group if it is there, else after the chords that lock the nearest group that
@@ -24,11 +24,13 @@
 //! keys, as Chromium, SDL and Wine do, knows Right Alt.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::CStr;
+use std::ops::RangeInclusive;
 
-use xkbcommon::xkb::{self, Keycode, Keysym};
 use yuna_seat::Modifiers;
 
-use crate::keyboards::modifiers_of;
+use crate::keyboards::{Written, modifiers_of};
+use crate::xkb::{Context, Keycode, Keymap, Keysym, State};
 
 /// The layout every agent's keyboard starts with: the same on every machine and in CI, whatever
 /// the `XKB_DEFAULT_*` variables say (ADR-0037).
@@ -36,9 +38,8 @@ pub const AGENT_KEYBOARD_LAYOUT: &str = "us";
 
 /// The rules and the keyboard model of every agent's seat: Linux's evdev keycodes, a PC keyboard
 /// of 105 keys, the same on every machine and in CI.
-pub const RULES: &str = "evdev";
-/// See [`RULES`].
-pub const MODEL: &str = "pc105";
+const RULES: &str = "evdev";
+const MODEL: &str = "pc105";
 
 /// The longest a layout's field may be, in bytes: room for four layouts, their variants and a
 /// line of options, and a bound on the work one change asks of XKB.
@@ -50,41 +51,41 @@ const MAX_GROUPS: u32 = 4;
 
 /// The keysyms of the keys that pick a level while held.
 const LEVEL_KEYSYMS: [Keysym; 4] = [
-    Keysym::Shift_L,
-    Keysym::Shift_R,
-    Keysym::ISO_Level3_Shift,
-    Keysym::ISO_Level5_Shift,
+    Keysym::SHIFT_L,
+    Keysym::SHIFT_R,
+    Keysym::ISO_LEVEL3_SHIFT,
+    Keysym::ISO_LEVEL5_SHIFT,
 ];
 
 /// The keysyms of every modifier key, which a group's chord may hold: `ctrl+shift`, `super+space`.
 const MODIFIER_KEYSYMS: [Keysym; 14] = [
-    Keysym::Shift_L,
-    Keysym::Shift_R,
-    Keysym::Control_L,
-    Keysym::Control_R,
-    Keysym::Alt_L,
-    Keysym::Alt_R,
-    Keysym::Meta_L,
-    Keysym::Meta_R,
-    Keysym::Super_L,
-    Keysym::Super_R,
-    Keysym::Hyper_L,
-    Keysym::Hyper_R,
-    Keysym::ISO_Level3_Shift,
-    Keysym::ISO_Level5_Shift,
+    Keysym::SHIFT_L,
+    Keysym::SHIFT_R,
+    Keysym::CONTROL_L,
+    Keysym::CONTROL_R,
+    Keysym::ALT_L,
+    Keysym::ALT_R,
+    Keysym::META_L,
+    Keysym::META_R,
+    Keysym::SUPER_L,
+    Keysym::SUPER_R,
+    Keysym::HYPER_L,
+    Keysym::HYPER_R,
+    Keysym::ISO_LEVEL3_SHIFT,
+    Keysym::ISO_LEVEL5_SHIFT,
 ];
 
 /// The keysyms that lock another group, which XKB's group options put on keys.
 const GROUP_KEYSYMS: [Keysym; 9] = [
-    Keysym::ISO_Next_Group,
-    Keysym::ISO_Prev_Group,
-    Keysym::ISO_First_Group,
-    Keysym::ISO_Last_Group,
-    Keysym::ISO_Next_Group_Lock,
-    Keysym::ISO_Prev_Group_Lock,
-    Keysym::ISO_First_Group_Lock,
-    Keysym::ISO_Last_Group_Lock,
-    Keysym::ISO_Group_Lock,
+    Keysym::ISO_NEXT_GROUP,
+    Keysym::ISO_PREV_GROUP,
+    Keysym::ISO_FIRST_GROUP,
+    Keysym::ISO_LAST_GROUP,
+    Keysym::ISO_NEXT_GROUP_LOCK,
+    Keysym::ISO_PREV_GROUP_LOCK,
+    Keysym::ISO_FIRST_GROUP_LOCK,
+    Keysym::ISO_LAST_GROUP_LOCK,
+    Keysym::ISO_GROUP_LOCK,
 ];
 
 /// The most modifier keys held before the key of a chord that locks a group. XKB's group options
@@ -122,6 +123,25 @@ impl KeyboardLayout {
             layout: AGENT_KEYBOARD_LAYOUT.to_owned(),
             variant: String::new(),
             options: String::new(),
+        }
+    }
+
+    /// The machine's: what `variable` gives of `XKB_DEFAULT_LAYOUT`, `XKB_DEFAULT_VARIANT` and
+    /// `XKB_DEFAULT_OPTIONS`, as other compositors read them; `us` where no layout is named.
+    pub fn machines(variable: impl Fn(&str) -> Option<String>) -> KeyboardLayout {
+        let named = variable("XKB_DEFAULT_LAYOUT").filter(|layout| !layout.is_empty());
+        let options = variable("XKB_DEFAULT_OPTIONS").unwrap_or_default();
+        match named {
+            Some(layout) => KeyboardLayout {
+                layout,
+                variant: variable("XKB_DEFAULT_VARIANT").unwrap_or_default(),
+                options,
+            },
+            // A variant is a layout's.
+            None => KeyboardLayout {
+                options,
+                ..KeyboardLayout::agents_default()
+            },
         }
     }
 
@@ -192,7 +212,8 @@ type Typed = HashMap<Keysym, Chord>;
 /// type and switch groups, read once when it is set.
 pub struct SeatKeymap {
     layout: KeyboardLayout,
-    keymap: xkb::Keymap,
+    keymap: Keymap,
+    text: String,
     /// Its keys, by [`Tier`], then by keycode.
     keys: Vec<Keycode>,
     /// For each group, its keys that pick a level while held, one for each set of modifiers they
@@ -218,20 +239,22 @@ impl SeatKeymap {
                 "a keymap holds {MAX_GROUPS} layouts at most"
             )));
         }
-        let context = xkb::Context::new(xkb::CONTEXT_NO_ENVIRONMENT_NAMES);
+        let context =
+            Context::new().ok_or_else(|| LayoutRefusal("XKB does not start".to_owned()))?;
         if let Some(unknown) = unknown_option(&context, &layout.options) {
             return Err(LayoutRefusal(format!(
                 "XKB's {RULES} rules know no option {unknown:?}"
             )));
         }
-        let keymap = xkb::Keymap::new_from_names(
+        let keymap = Keymap::from_names(
             &context,
-            RULES,
-            MODEL,
-            &layout.layout,
-            &layout.variant,
-            Some(layout.options.clone()),
-            xkb::KEYMAP_COMPILE_NO_FLAGS,
+            [
+                RULES,
+                MODEL,
+                &layout.layout,
+                &layout.variant,
+                &layout.options,
+            ],
         )
         .ok_or_else(|| {
             LayoutRefusal(format!(
@@ -239,12 +262,15 @@ impl SeatKeymap {
                 layout.layout, layout.variant, layout.options
             ))
         })?;
+        let text = keymap
+            .text()
+            .ok_or_else(|| LayoutRefusal("XKB does not write its keymap".to_owned()))?;
         let keys = keys_by_tier(&keymap);
         let mut level_keys = Vec::new();
         let mut typed = Vec::new();
         let mut alone = Vec::new();
         let mut switches = Vec::new();
-        for group in 0..keymap.num_layouts() {
+        for group in 0..keymap.groups() {
             let modifiers = modifier_keys(&keymap, &keys, group);
             let levels = level_keys_among(&modifiers);
             let plain = plain(group);
@@ -256,6 +282,7 @@ impl SeatKeymap {
         Ok(SeatKeymap {
             layout,
             keymap,
+            text,
             keys,
             level_keys,
             typed,
@@ -269,14 +296,13 @@ impl SeatKeymap {
         &self.layout
     }
 
-    pub(crate) fn keymap(&self) -> &xkb::Keymap {
-        &self.keymap
+    pub(crate) fn as_written(&self) -> Written<'_> {
+        (&self.keymap, &self.text)
     }
 
-    /// The keymap's text, as clients are sent it: what Smithay's keyboard compiles its own from
-    /// on a change, so that the keymap Yuna types through and the one its clients read are one.
-    pub fn text(&self) -> String {
-        self.keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1)
+    /// The keymap's text, as clients are given it.
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     /// The key that `keysym` names, for a key pressed alone: in `group`, then in each other
@@ -297,12 +323,9 @@ impl SeatKeymap {
     /// Whether `key` types `keysym` at some level of some group: a key held that a release
     /// names.
     pub fn carries(&self, key: Keycode, keysym: Keysym) -> bool {
-        (0..self.keymap.num_layouts_for_key(key)).any(|group| {
-            (0..self.keymap.num_levels_for_key(key, group)).any(|level| {
-                self.keymap
-                    .key_get_syms_by_level(key, group, level)
-                    .contains(&keysym)
-            })
+        (0..self.keymap.groups_of(key)).any(|group| {
+            (0..self.keymap.levels_of(key, group))
+                .any(|level| self.keymap.keysyms_at(key, group, level).contains(&keysym))
         })
     }
 
@@ -314,16 +337,6 @@ impl SeatKeymap {
         }
         let chords = self.path(from.group, group)?;
         (run(&self.keymap, from, &chords).1.group == group).then_some(chords)
-    }
-
-    /// The state a keyboard of this keymap is left in when it is made, or when Smithay switches
-    /// to it, with `held` pressed: a fresh state, every key held pressed again.
-    pub fn state_with(&self, held: &HashSet<Keycode>) -> Modifiers {
-        let mut state = xkb::State::new(&self.keymap);
-        for &key in held {
-            state.update_key(key, xkb::KeyDirection::Down);
-        }
-        modifiers_of(&state)
     }
 
     /// The shortest chain of chords that locks group `to` from group `from`, through the
@@ -386,7 +399,7 @@ impl<'a> KeyPlanner<'a> {
             return Some(chords);
         }
         let keymap = self.keymap;
-        let mut paths: Vec<Vec<Chord>> = (0..keymap.keymap.num_layouts())
+        let mut paths: Vec<Vec<Chord>> = (0..keymap.keymap.groups())
             .filter(|&group| group != self.state.group)
             .filter(|&group| keymap.typed[group as usize].contains_key(&keysym))
             .filter_map(|group| keymap.path(self.state.group, group))
@@ -455,16 +468,19 @@ impl<'a> KeyPlanner<'a> {
 }
 
 /// A state of `keymap` set to `from`, as a client sets its own from `wl_keyboard.modifiers`.
-fn state_at(keymap: &xkb::Keymap, from: Modifiers) -> xkb::State {
-    let mut state = xkb::State::new(keymap);
-    state.update_mask(from.depressed, from.latched, from.locked, 0, 0, from.group);
+fn state_at(keymap: &Keymap, from: Modifiers) -> State {
+    let mut state = State::new(keymap);
+    state.set(
+        [from.depressed, from.latched, from.locked],
+        [0, 0, from.group],
+    );
     state
 }
 
-/// Runs `chords` from `from` through xkbcommon's state, as Smithay's keyboard runs them: the
+/// Runs `chords` from `from` through xkbcommon's state, as the seat's keyboard runs them: the
 /// keysym each chord's last key types, read as its client reads it at the press, and the state
 /// they leave.
-fn run(keymap: &xkb::Keymap, from: Modifiers, chords: &[Chord]) -> (Vec<Keysym>, Modifiers) {
+fn run(keymap: &Keymap, from: Modifiers, chords: &[Chord]) -> (Vec<Keysym>, Modifiers) {
     let mut state = state_at(keymap, from);
     let mut typed = Vec::with_capacity(chords.len());
     for chord in chords {
@@ -472,13 +488,13 @@ fn run(keymap: &xkb::Keymap, from: Modifiers, chords: &[Chord]) -> (Vec<Keysym>,
             continue;
         };
         for &holding in held {
-            state.update_key(holding, xkb::KeyDirection::Down);
+            state.press(holding, true);
         }
-        typed.push(state.key_get_one_sym(key));
-        state.update_key(key, xkb::KeyDirection::Down);
-        state.update_key(key, xkb::KeyDirection::Up);
+        typed.push(state.keysym_of(key));
+        state.press(key, true);
+        state.press(key, false);
         for &holding in held.iter().rev() {
-            state.update_key(holding, xkb::KeyDirection::Up);
+            state.press(holding, false);
         }
     }
     (typed, modifiers_of(&state))
@@ -491,7 +507,10 @@ const LAST_PC_KEY: u32 = 135;
 
 /// XKB's fake keys, which evdev's keycodes give the modifiers that no key of a keyboard carries
 /// (`keycodes/evdev`, "Fake keycodes for virtual keys"): `<LVL3>` is 92, the others above 200.
-const FAKE_KEYS: [&str; 6] = ["LVL3", "LVL5", "ALT", "META", "SUPR", "HYPR"];
+const FAKE_KEYS: [&CStr; 6] = [c"LVL3", c"LVL5", c"ALT", c"META", c"SUPR", c"HYPR"];
+
+/// The keys that X11 numbers: its keycodes are bytes, from 8.
+const X11_KEYS: RangeInclusive<u32> = 8..=255;
 
 /// Which keys a chord takes first, in this order: a PC keyboard's, then the others X11 carries,
 /// such as the keypad's parentheses, `<I187>` and `<I188>`, and XKB's fake keys, then the rest.
@@ -504,47 +523,47 @@ enum Tier {
     Beyond,
 }
 
-fn tier(keymap: &xkb::Keymap, key: Keycode) -> Tier {
+fn tier(keymap: &Keymap, key: Keycode) -> Tier {
     let fake = || {
         keymap
-            .key_get_name(key)
+            .key_name(key)
             .is_some_and(|name| FAKE_KEYS.contains(&name))
     };
     match key.raw() {
         raw if raw <= LAST_PC_KEY && !fake() => Tier::Pc,
-        raw if xkb::keycode_is_legal_x11(raw) => Tier::X11,
+        raw if X11_KEYS.contains(&raw) => Tier::X11,
         _ => Tier::Beyond,
     }
 }
 
 /// Every key of `keymap` that types something in a group, by tier, then by keycode: an evdev
 /// keymap names about 700 keycodes, and leaves two thirds of them empty.
-fn keys_by_tier(keymap: &xkb::Keymap) -> Vec<Keycode> {
-    let mut keys: Vec<Keycode> = (keymap.min_keycode().raw()..=keymap.max_keycode().raw())
-        .map(Keycode::new)
-        .filter(|&key| keymap.num_layouts_for_key(key) > 0)
+fn keys_by_tier(keymap: &Keymap) -> Vec<Keycode> {
+    let mut keys: Vec<Keycode> = keymap
+        .keys()
+        .filter(|&key| keymap.groups_of(key) > 0)
         .collect();
     keys.sort_by_key(|&key| (tier(keymap, key), key.raw()));
     keys
 }
 
 /// `keys`, ordered by tier, cut into one slice for each tier.
-fn tiers_of<'a>(keymap: &xkb::Keymap, keys: &'a [Keycode]) -> impl Iterator<Item = &'a [Keycode]> {
+fn tiers_of<'a>(keymap: &Keymap, keys: &'a [Keycode]) -> impl Iterator<Item = &'a [Keycode]> {
     keys.chunk_by(|&a, &b| tier(keymap, a) == tier(keymap, b))
 }
 
 /// Whether X11 carries `key`, so that a character typed with it reaches an X11 window too.
 fn reaches_x11(key: Keycode) -> bool {
-    xkb::keycode_is_legal_x11(key.raw())
+    X11_KEYS.contains(&key.raw())
 }
 
 /// Which key types each keysym alone in `group`, with no modifier, by tier, then by keycode.
-fn alone_in(keymap: &xkb::Keymap, keys: &[Keycode], group: u32) -> HashMap<Keysym, Keycode> {
+fn alone_in(keymap: &Keymap, keys: &[Keycode], group: u32) -> HashMap<Keysym, Keycode> {
     let state = state_at(keymap, plain(group));
     let mut alone = HashMap::new();
     for &key in keys {
-        let keysym = state.key_get_one_sym(key);
-        if keysym != Keysym::NoSymbol {
+        let keysym = state.keysym_of(key);
+        if keysym != Keysym::NO_SYMBOL {
             alone.entry(keysym).or_insert(key);
         }
     }
@@ -556,7 +575,7 @@ fn alone_in(keymap: &xkb::Keymap, keys: &[Keycode], group: u32) -> HashMap<Keysy
 /// include paths, where XKB reads it; its option sections name each option in the column their
 /// header calls `option`. None when every option is named, and when no rules file is read, or
 /// none of its sections names an option: XKB then has the last word.
-fn unknown_option(context: &xkb::Context, options: &str) -> Option<String> {
+fn unknown_option(context: &Context, options: &str) -> Option<String> {
     let given: Vec<&str> = options
         .split(',')
         .filter(|option| !option.is_empty())
@@ -600,23 +619,19 @@ fn options_of_rules(rules: &str) -> HashSet<&str> {
 /// The modifier keys of `group`: those X11 carries, whose first level is one of
 /// [`MODIFIER_KEYSYMS`], and that depress modifiers while held, each with its keysym and what it
 /// depresses, found by pressing it.
-fn modifier_keys(
-    keymap: &xkb::Keymap,
-    keys: &[Keycode],
-    group: u32,
-) -> Vec<(Keycode, Keysym, u32)> {
+fn modifier_keys(keymap: &Keymap, keys: &[Keycode], group: u32) -> Vec<(Keycode, Keysym, u32)> {
     let plain = plain(group);
     let state = state_at(keymap, plain);
     keys.iter()
         .copied()
         .filter(|&key| reaches_x11(key))
         .filter_map(|key| {
-            let keysym = state.key_get_one_sym(key);
+            let keysym = state.keysym_of(key);
             if !MODIFIER_KEYSYMS.contains(&keysym) {
                 return None;
             }
             let mut pressing = state_at(keymap, plain);
-            pressing.update_key(key, xkb::KeyDirection::Down);
+            pressing.press(key, true);
             let pressed = modifiers_of(&pressing);
             let only_depressed = pressed.depressed != 0
                 && pressed.latched == 0
@@ -649,7 +664,7 @@ fn level_keys_among(modifiers: &[(Keycode, Keysym, u32)]) -> Vec<Keycode> {
 /// lowest keycodes first. A level key that `held` holds already, or whose modifiers
 /// `from` depresses, is left out: it adds nothing.
 fn typed_from(
-    keymap: &xkb::Keymap,
+    keymap: &Keymap,
     keys: &[Keycode],
     level_keys: &[Keycode],
     from: Modifiers,
@@ -661,16 +676,16 @@ fn typed_from(
         .filter(|key| !held.contains(key))
         .filter(|&key| {
             let mut state = state_at(keymap, plain(from.group));
-            state.update_key(key, xkb::KeyDirection::Down);
+            state.press(key, true);
             modifiers_of(&state).depressed & from.depressed == 0
         })
         .collect();
-    let holdings: Vec<(Vec<Keycode>, xkb::State)> = choices(&usable, usable.len())
+    let holdings: Vec<(Vec<Keycode>, State)> = choices(&usable, usable.len())
         .into_iter()
         .map(|holding| {
             let mut state = state_at(keymap, from);
             for &key in &holding {
-                state.update_key(key, xkb::KeyDirection::Down);
+                state.press(key, true);
             }
             (holding, state)
         })
@@ -679,8 +694,8 @@ fn typed_from(
     for tier_keys in tiers_of(keymap, keys) {
         for (holding, state) in &holdings {
             for &key in tier_keys.iter().filter(|key| !holding.contains(key)) {
-                let keysym = state.key_get_one_sym(key);
-                if keysym != Keysym::NoSymbol {
+                let keysym = state.keysym_of(key);
+                if keysym != Keysym::NO_SYMBOL {
                     typed.entry(keysym).or_insert_with(|| {
                         let mut chord = holding.clone();
                         chord.push(key);
@@ -699,7 +714,7 @@ fn typed_from(
 /// first, those of the group options such as `grp:alt_shift_toggle`; evdev's layout key,
 /// `<I592>`, last, which X11 never gets: its clients then read the group from the modifiers alone.
 fn switches_of(
-    keymap: &xkb::Keymap,
+    keymap: &Keymap,
     keys: &[Keycode],
     modifiers: &[(Keycode, Keysym, u32)],
     group: u32,
@@ -708,9 +723,9 @@ fn switches_of(
         .iter()
         .copied()
         .filter(|&key| {
-            (0..keymap.num_levels_for_key(key, group)).any(|level| {
+            (0..keymap.levels_of(key, group)).any(|level| {
                 keymap
-                    .key_get_syms_by_level(key, group, level)
+                    .keysyms_at(key, group, level)
                     .iter()
                     .any(|keysym| GROUP_KEYSYMS.contains(keysym))
             })
@@ -723,12 +738,12 @@ fn switches_of(
     let plain = plain(group);
     // Each choice with its keys held, so that a trigger is run whole only where they reach the
     // level that carries its group keysym.
-    let holdings: Vec<(Vec<Keycode>, xkb::State)> = choices(&modifiers, MAX_SWITCH_MODIFIERS)
+    let holdings: Vec<(Vec<Keycode>, State)> = choices(&modifiers, MAX_SWITCH_MODIFIERS)
         .into_iter()
         .map(|holding| {
             let mut state = state_at(keymap, plain);
             for &key in &holding {
-                state.update_key(key, xkb::KeyDirection::Down);
+                state.press(key, true);
             }
             (holding, state)
         })
@@ -739,7 +754,7 @@ fn switches_of(
             let reached = tier_triggers
                 .iter()
                 .filter(|key| !holding.contains(key))
-                .filter(|&&key| GROUP_KEYSYMS.contains(&state.key_get_one_sym(key)));
+                .filter(|&&key| GROUP_KEYSYMS.contains(&state.keysym_of(key)));
             for &trigger in reached {
                 let mut chord = holding.clone();
                 chord.push(trigger);
@@ -778,6 +793,21 @@ fn choices(keys: &[Keycode], most: usize) -> Vec<Vec<Keycode>> {
 mod tests {
     use super::*;
 
+    fn sym(name: &str) -> Keysym {
+        Keysym::named(name).expect("a keysym")
+    }
+
+    fn key_name(keymap: &Keymap, key: Keycode) -> Option<&str> {
+        keymap.key_name(key)?.to_str().ok()
+    }
+
+    fn key_of(keymap: &Keymap, name: &str) -> Keycode {
+        let found = keymap
+            .keys()
+            .find(|&key| key_name(keymap, key) == Some(name));
+        found.expect("a key of this name")
+    }
+
     fn layout(layout: &str, variant: &str, options: &str) -> KeyboardLayout {
         KeyboardLayout {
             layout: layout.to_owned(),
@@ -798,7 +828,7 @@ mod tests {
     fn names(chord: &[Keycode], keymap: &SeatKeymap) -> Vec<String> {
         chord
             .iter()
-            .map(|&key| keymap.keymap.key_get_name(key).unwrap_or("?").to_owned())
+            .map(|&key| key_name(&keymap.keymap, key).unwrap_or("?").to_owned())
             .collect()
     }
 
@@ -807,7 +837,7 @@ mod tests {
         let mut planner = KeyPlanner::new(keymap, plain(0), &held);
         let mut chords = Vec::new();
         for character in text.chars() {
-            let keysym = xkb::utf32_to_keysym(u32::from(character));
+            let keysym = Keysym::of_char(character);
             chords.extend(planner.chords_for(keysym).expect("typed with keys"));
         }
         let state = planner.state;
@@ -840,8 +870,8 @@ mod tests {
         assert_eq!(chords[0], ["AD01"]);
         assert_eq!(chords[1], ["AC01"]);
         assert_eq!(chords[2], ["RALT", "AE10"], "Right Alt, French's AltGr");
-        let ralt = fr.keymap.key_by_name("RALT").expect("Right Alt");
-        assert_eq!(keysym_of(&fr, 0, &[ralt]), Keysym::ISO_Level3_Shift);
+        let ralt = key_of(&fr.keymap, "RALT");
+        assert_eq!(keysym_of(&fr, 0, &[ralt]), Keysym::ISO_LEVEL3_SHIFT);
     }
 
     /// AltGr is Right Alt where the layout puts level 3 on it; `us`, which has none there, keeps
@@ -851,8 +881,8 @@ mod tests {
         let name = |keymap: &SeatKeymap| {
             let altgr = keymap.level_keys[0]
                 .iter()
-                .find(|&&key| keysym_of(keymap, 0, &[key]) == Keysym::ISO_Level3_Shift)
-                .and_then(|&key| keymap.keymap.key_get_name(key));
+                .find(|&&key| keysym_of(keymap, 0, &[key]) == Keysym::ISO_LEVEL3_SHIFT)
+                .and_then(|&key| key_name(&keymap.keymap, key));
             altgr.map(str::to_owned)
         };
         assert_eq!(name(&compiled("de", "")).as_deref(), Some("RALT"));
@@ -860,8 +890,8 @@ mod tests {
         let us = SeatKeymap::compile(KeyboardLayout::agents_default()).expect("us compiles");
         assert_eq!(name(&us).as_deref(), Some("LVL3"));
         assert_eq!(
-            us.key_named(Keysym::ISO_Level3_Shift, 0)
-                .and_then(|key| us.keymap.key_get_name(key)),
+            us.key_named(Keysym::ISO_LEVEL3_SHIFT, 0)
+                .and_then(|key| key_name(&us.keymap, key)),
             Some("LVL3")
         );
     }
@@ -917,8 +947,8 @@ mod tests {
         let us = SeatKeymap::compile(KeyboardLayout::agents_default()).expect("us compiles");
         let held = HashSet::new();
         let mut planner = KeyPlanner::new(&us, plain(0), &held);
-        assert!(planner.chords_for(Keysym::EuroSign).is_none());
-        let euro = us.key_named(Keysym::EuroSign, 0).expect("a key");
+        assert!(planner.chords_for(sym("EuroSign")).is_none());
+        let euro = us.key_named(sym("EuroSign"), 0).expect("a key");
         assert!(!reaches_x11(euro));
     }
 
@@ -927,15 +957,15 @@ mod tests {
     #[test]
     fn caps_lock_locked_is_typed_through() {
         let us = SeatKeymap::compile(KeyboardLayout::agents_default()).expect("us compiles");
-        let caps = 1 << us.keymap.mod_get_index(xkb::MOD_NAME_CAPS);
+        let caps = 1 << 1;
         let locked = Modifiers {
             locked: caps,
             ..plain(0)
         };
         let held = HashSet::new();
         let mut planner = KeyPlanner::new(&us, locked, &held);
-        let small = planner.chords_for(Keysym::a).expect("a");
-        let capital = planner.chords_for(Keysym::A).expect("A");
+        let small = planner.chords_for(sym("a")).expect("a");
+        let capital = planner.chords_for(sym("A")).expect("A");
         assert_eq!(names(&small[0], &us), ["LFSH", "AC01"]);
         assert_eq!(names(&capital[0], &us), ["AC01"]);
     }
@@ -947,14 +977,16 @@ mod tests {
         let us = SeatKeymap::compile(KeyboardLayout::agents_default()).expect("us compiles");
         let shift = us.level_keys[0][0];
         let held = HashSet::from([shift]);
-        let start = us.state_with(&held);
+        let mut state = State::new(&us.keymap);
+        state.press(shift, true);
+        let start = modifiers_of(&state);
         assert_ne!(start.depressed, 0);
         let mut planner = KeyPlanner::new(&us, start, &held);
         assert_eq!(
-            names(&planner.chords_for(Keysym::A).expect("A")[0], &us),
+            names(&planner.chords_for(sym("A")).expect("A")[0], &us),
             ["AC01"]
         );
-        assert!(planner.chords_for(Keysym::a).is_none());
+        assert!(planner.chords_for(sym("a")).is_none());
     }
 
     #[test]
@@ -1005,17 +1037,17 @@ mod tests {
     #[test]
     fn a_key_is_named_by_its_keysym_in_the_group_in_effect_first() {
         let both = compiled("us,fr", "");
-        let a_in_us = both.key_named(Keysym::a, 0).expect("a");
-        let a_in_fr = both.key_named(Keysym::a, 1).expect("a");
-        assert_eq!(both.keymap.key_get_name(a_in_us), Some("AC01"));
-        assert_eq!(both.keymap.key_get_name(a_in_fr), Some("AD01"));
+        let a_in_us = both.key_named(sym("a"), 0).expect("a");
+        let a_in_fr = both.key_named(sym("a"), 1).expect("a");
+        assert_eq!(key_name(&both.keymap, a_in_us), Some("AC01"));
+        assert_eq!(key_name(&both.keymap, a_in_fr), Some("AD01"));
         // fr types the euro with AltGr and E; a tap of it names us's `<I443>`, which types it
         // alone in either group.
-        let euro_in_fr = both.typed[1].get(&Keysym::EuroSign).expect("fr's euro");
+        let euro_in_fr = both.typed[1].get(&sym("EuroSign")).expect("fr's euro");
         assert_eq!(names(euro_in_fr, &both), ["RALT", "AD03"]);
-        let euro = both.key_named(Keysym::EuroSign, 1).expect("a key");
-        assert_eq!(both.keymap.key_get_name(euro), Some("I443"));
-        assert!(both.key_named(Keysym::Cyrillic_ef, 0).is_none());
+        let euro = both.key_named(sym("EuroSign"), 1).expect("a key");
+        assert_eq!(key_name(&both.keymap, euro), Some("I443"));
+        assert!(both.key_named(sym("Cyrillic_ef"), 0).is_none());
     }
 
     /// A tap of a keysym presses a key that types it alone, in any tier, before the key of a
@@ -1025,20 +1057,20 @@ mod tests {
         let us = SeatKeymap::compile(KeyboardLayout::agents_default()).expect("us compiles");
         let name = |keysym| {
             us.key_named(keysym, 0)
-                .and_then(|key| us.keymap.key_get_name(key))
+                .and_then(|key| key_name(&us.keymap, key))
                 .map(str::to_owned)
         };
-        assert_eq!(name(Keysym::parenleft).as_deref(), Some("I187"));
-        assert_eq!(name(Keysym::parenright).as_deref(), Some("I188"));
+        assert_eq!(name(sym("parenleft")).as_deref(), Some("I187"));
+        assert_eq!(name(sym("parenright")).as_deref(), Some("I188"));
         assert_eq!(
-            name(Keysym::A).as_deref(),
+            name(sym("A")).as_deref(),
             Some("AC01"),
             "a's key, Shift named apart"
         );
-        assert_eq!(name(Keysym::a).as_deref(), Some("AC01"));
+        assert_eq!(name(sym("a")).as_deref(), Some("AC01"));
         let held = HashSet::new();
         let mut planner = KeyPlanner::new(&us, plain(0), &held);
-        let typed = planner.chords_for(Keysym::parenleft).expect("(");
+        let typed = planner.chords_for(sym("parenleft")).expect("(");
         assert_eq!(
             names(&typed[0], &us),
             ["LFSH", "AE09"],
@@ -1162,34 +1194,23 @@ mod tests {
         let fr = compiled("fr", "");
         let text = fr.text();
         assert!(text.contains("xkb_symbols"), "{text:.80}");
-        let context = xkb::Context::new(xkb::CONTEXT_NO_ENVIRONMENT_NAMES);
-        let again = xkb::Keymap::new_from_string(
-            &context,
-            text.clone(),
-            xkb::KEYMAP_FORMAT_TEXT_V1,
-            xkb::KEYMAP_COMPILE_NO_FLAGS,
-        )
-        .expect("the text is a keymap");
-        assert_eq!(again.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1), text);
-        let a = fr.keymap.key_by_name("AD01").expect("a key");
+        let context = Context::new().expect("XKB starts");
+        let again = Keymap::from_text(&context, text.as_bytes()).expect("the text is a keymap");
+        assert_eq!(again.text().as_deref(), Some(text));
+        let a = key_of(&fr.keymap, "AD01");
         let state = state_at(&again, plain(0));
-        assert_eq!(state.key_get_one_sym(a), Keysym::a);
+        assert_eq!(state.keysym_of(a), sym("a"));
     }
 
     /// A key carries a keysym when it types it at any level of any group, and no other.
     #[test]
     fn a_key_carries_every_keysym_it_types_at_some_level_of_some_group() {
         let both = compiled("us,ru", "");
-        let a = both.keymap.key_by_name("AC01").expect("a's key");
-        for keysym in [
-            Keysym::a,
-            Keysym::A,
-            Keysym::Cyrillic_ef,
-            Keysym::Cyrillic_EF,
-        ] {
+        let a = key_of(&both.keymap, "AC01");
+        for keysym in [sym("a"), sym("A"), sym("Cyrillic_ef"), sym("Cyrillic_EF")] {
             assert!(both.carries(a, keysym), "{keysym:?}");
         }
-        for keysym in [Keysym::b, Keysym::Cyrillic_be, Keysym::Shift_L] {
+        for keysym in [sym("b"), sym("Cyrillic_be"), Keysym::SHIFT_L] {
             assert!(!both.carries(a, keysym), "{keysym:?}");
         }
     }
@@ -1198,10 +1219,10 @@ mod tests {
     #[test]
     fn a_key_is_named_in_another_group_when_the_group_in_effect_lacks_the_keysym() {
         let both = compiled("us,ru", "");
-        let key = both.key_named(Keysym::Cyrillic_ef, 0).expect("ru's ef");
-        assert_eq!(both.keymap.key_get_name(key), Some("AC01"));
-        let key = both.key_named(Keysym::a, 1).expect("us's a");
-        assert_eq!(both.keymap.key_get_name(key), Some("AC01"));
+        let key = both.key_named(sym("Cyrillic_ef"), 0).expect("ru's ef");
+        assert_eq!(key_name(&both.keymap, key), Some("AC01"));
+        let key = both.key_named(sym("a"), 1).expect("us's a");
+        assert_eq!(key_name(&both.keymap, key), Some("AC01"));
     }
 
     /// The keys that count are those that type something: evdev's keycodes number about 700, and
@@ -1209,16 +1230,14 @@ mod tests {
     #[test]
     fn only_keys_that_type_something_are_kept() {
         let us = compiled("us", "");
-        let (min, max) = (us.keymap.min_keycode().raw(), us.keymap.max_keycode().raw());
-        let empty =
-            (min..=max).filter(|&raw| us.keymap.num_layouts_for_key(Keycode::new(raw)) == 0);
+        let mut keys = us.keymap.keys();
         assert!(
-            empty.count() > 0,
+            keys.any(|key| us.keymap.groups_of(key) == 0),
             "the keymap has keycodes that type nothing"
         );
         assert!(!us.keys.is_empty());
         for &key in &us.keys {
-            assert!(us.keymap.num_layouts_for_key(key) > 0, "{key:?}");
+            assert!(us.keymap.groups_of(key) > 0, "{key:?}");
         }
     }
 
@@ -1227,7 +1246,7 @@ mod tests {
     #[test]
     fn keys_are_ranked_by_what_reaches_a_pc_keyboard_then_x11_then_nothing() {
         let us = compiled("us", "");
-        let tier_of = |name: &str| tier(&us.keymap, us.keymap.key_by_name(name).expect(name));
+        let tier_of = |name: &str| tier(&us.keymap, key_of(&us.keymap, name));
         assert_eq!(tier_of("AC01"), Tier::Pc);
         assert_eq!(tier_of("LFSH"), Tier::Pc);
         assert_eq!(tier_of("I187"), Tier::X11, "the keypad's parenthesis");
@@ -1274,21 +1293,40 @@ mod tests {
               modifier_map Shift { <HELD>, <LOCK> };\n\
             };\n\
         };\n";
-        let context = xkb::Context::new(xkb::CONTEXT_NO_ENVIRONMENT_NAMES);
-        let keymap = xkb::Keymap::new_from_string(
-            &context,
-            text.to_owned(),
-            xkb::KEYMAP_FORMAT_TEXT_V1,
-            xkb::KEYMAP_COMPILE_NO_FLAGS,
-        )
-        .expect("a small keymap");
+        let context = Context::new().expect("XKB starts");
+        let keymap = Keymap::from_text(&context, text.as_bytes()).expect("a small keymap");
         let keys: Vec<Keycode> = [50, 51, 52].into_iter().map(Keycode::new).collect();
         let found = modifier_keys(&keymap, &keys, 0);
         let names: Vec<&str> = found
             .iter()
-            .map(|&(key, _, _)| keymap.key_get_name(key).unwrap_or("?"))
+            .map(|&(key, _, _)| key_name(&keymap, key).unwrap_or("?"))
             .collect();
         assert_eq!(names, ["HELD"]);
-        assert_eq!(found[0].1, Keysym::Shift_L);
+        assert_eq!(found[0].1, Keysym::SHIFT_L);
+    }
+
+    #[test]
+    fn the_machines_layout_is_what_its_environment_names_and_us_without() {
+        let of = |named: &[(&str, &str)]| {
+            let found = |name: &str| {
+                let found = named.iter().find(|(variable, _)| *variable == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            let KeyboardLayout {
+                layout,
+                variant,
+                options,
+            } = KeyboardLayout::machines(found);
+            [layout, variant, options]
+        };
+        assert_eq!(of(&[]), ["us", "", ""]);
+        let whole = [
+            ("XKB_DEFAULT_LAYOUT", "fr"),
+            ("XKB_DEFAULT_VARIANT", "bepo"),
+            ("XKB_DEFAULT_OPTIONS", "compose:ralt"),
+        ];
+        assert_eq!(of(&whole), ["fr", "bepo", "compose:ralt"]);
+        assert_eq!(of(&whole[1..]), ["us", "", "compose:ralt"]);
+        assert_eq!(of(&[("XKB_DEFAULT_LAYOUT", "")]), ["us", "", ""]);
     }
 }

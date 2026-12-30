@@ -77,6 +77,8 @@ pub struct Popup {
     pub repositioned: Vec<u32>,
     /// Whether it got `popup_done`.
     pub done: bool,
+    /// How many times it got it.
+    pub times_done: u32,
     /// The time each frame callback carried, in milliseconds.
     pub frames: Vec<u32>,
     pub feedback: Vec<Feedback>,
@@ -103,6 +105,7 @@ impl Popup {
             acked: None,
             repositioned: Vec::new(),
             done: false,
+            times_done: 0,
             frames: Vec::new(),
             feedback: Vec::new(),
             fractional_scale: None,
@@ -430,7 +433,10 @@ impl Dispatch<xdg_popup::XdgPopup, PopupIndex> for ClientState {
                     height,
                 };
             }
-            xdg_popup::Event::PopupDone => popup.done = true,
+            xdg_popup::Event::PopupDone => {
+                popup.done = true;
+                popup.times_done += 1;
+            }
             xdg_popup::Event::Repositioned { token } => popup.repositioned.push(token),
             _ => {}
         }

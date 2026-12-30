@@ -1,10 +1,9 @@
 //! Measures what a change of an agent's keyboard layout costs Yuna's state thread, which nothing
 //! else runs on meanwhile: `Compositor::set_keyboard_layout`, from the call to its return. In it,
 //! XKB compiles the keymap from its files, Yuna reads which keys type each keysym and how the
-//! groups switch, Smithay's keyboard compiles the keymap again from its text and writes that text
-//! into a file for the clients. Beside it, the two compiles alone: from the names, as
-//! `xkb_keymap_new_from_names` takes them, and from the keymap's text, as Smithay's
-//! `set_keymap_from_string` takes it.
+//! groups switch, and writes its text into a file for the clients. Beside it, two compiles alone:
+//! from the names, as `xkb_keymap_new_from_names` takes them, and from the keymap's text, as each
+//! client that is told of it does.
 //!
 //! It makes a compositor in its own process, on the manual clock, with one agent's seat and no
 //! client, then changes the seat's layout `--changes` times to each of `fr`, `de`, `us,ru` with
@@ -17,7 +16,7 @@
 //! and the same line with an accented letter and a Cyrillic one on the limit layout, whose groups
 //! the line switches: with no modifier, then with Num Lock on, a state whose keys `type` reads
 //! again at each call (`yuna-input`). With no client, the keys reach no surface; what it times is
-//! Yuna's planning and Smithay's keyboard.
+//! Yuna's planning and its seat's rules.
 //!
 //! Beside it, it reads what the machine's *other* programs used, every second, with the readers
 //! of `yuna_bench::machine`

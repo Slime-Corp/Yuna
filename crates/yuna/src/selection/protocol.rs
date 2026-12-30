@@ -73,6 +73,36 @@ struct Offered {
     actions: DndAction,
     /// The selection it was last set as, on which seat.
     set_as: Option<(SeatId, Selection)>,
+    /// What its drag's target answered last, once it did, and what the source was told of it.
+    accepted_type: Answer<Option<String>>,
+    action: Answer<DndAction>,
+}
+
+/// An answer that changes, and the last that was told: those between are told to no one.
+#[derive(Debug)]
+struct Answer<T> {
+    last: Option<T>,
+    told: Option<T>,
+}
+
+impl<T> Default for Answer<T> {
+    fn default() -> Answer<T> {
+        Answer {
+            last: None,
+            told: None,
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> Answer<T> {
+    /// The last answer, if it is yet to be told: it is told now.
+    fn take_news(&mut self) -> Option<T> {
+        if self.last == self.told {
+            return None;
+        }
+        self.told.clone_from(&self.last);
+        self.told.clone()
+    }
 }
 
 impl Default for Offered {
@@ -82,6 +112,8 @@ impl Default for Offered {
             bytes: 0,
             actions: DndAction::empty(),
             set_as: None,
+            accepted_type: Answer::default(),
+            action: Answer::default(),
         }
     }
 }
@@ -120,6 +152,26 @@ impl Offers {
 
     pub(super) fn actions(&self) -> DndAction {
         self.lock().actions
+    }
+
+    /// Its drag's target accepts `mime_type`, or nothing.
+    pub(super) fn is_accepted_as(&self, mime_type: Option<String>) {
+        self.lock().accepted_type.last = Some(mime_type);
+    }
+
+    /// Its drag will take `action`.
+    pub(super) fn will_take(&self, action: DndAction) {
+        self.lock().action.last = Some(action);
+    }
+
+    /// What its client is yet to be told of its drag's target, and is told now: the type accepted and
+    /// the action.
+    pub(super) fn take_answers(&self) -> (Option<Option<String>>, Option<DndAction>) {
+        let mut offered = self.lock();
+        (
+            offered.accepted_type.take_news(),
+            offered.action.take_news(),
+        )
     }
 }
 
@@ -269,7 +321,7 @@ pub(crate) struct DeviceSeat(Option<SeatId>);
 
 /// The seat of a new device of `client`, within the client's bound.
 fn seat_of_new_device(state: &mut State, client: &Client) -> DeviceSeat {
-    let seat = state.served.id();
+    let seat = state.serving.served.id();
     let devices = state
         .seat_selections(seat)
         .map(|selections| selections.devices_of(&client.id()).len());
@@ -312,7 +364,7 @@ fn add_device(state: &mut State, client: &Client, seat: &DeviceSeat, device: Dev
 fn remove_device(state: &mut State, client: &ClientId, seat: &DeviceSeat, device: &Device) {
     let Some(selections) = seat
         .0
-        .and_then(|seat| state.selections.seats.get_mut(&seat))
+        .and_then(|seat| state.serving.selections.seats.get_mut(&seat))
     else {
         return;
     };
@@ -337,6 +389,11 @@ fn selection_of(state: &State, source: &ClientSource) -> Option<(SeatId, Selecti
     let current = state.selection_owner(seat, selection);
     matches!(current, Some(SelectionOwner::Client(current)) if current == source)
         .then_some((seat, selection))
+}
+
+/// Whether `source` is a selection now.
+pub(crate) fn is_selection(state: &State, source: &WlDataSource) -> bool {
+    selection_of(state, &ClientSource::Data(source.clone())).is_some()
 }
 
 /// `client` sets `seat`'s `selection` to `source`, or to none, in answer to the action of
@@ -422,7 +479,7 @@ fn set_controlled_selection(
 /// its pipe end.
 fn receive(state: &mut State, offer: &SelectionOffer, mime_type: String, pipe: OwnedFd) {
     if offer.owner.offers(&mime_type) {
-        state.send_selection(state.served.id(), &offer.owner, mime_type, pipe);
+        state.send_selection(state.serving.served.id(), &offer.owner, mime_type, pipe);
     } else {
         tracing::debug!("a read of a selection is left: its type was not offered");
     }
@@ -794,7 +851,7 @@ pub(crate) fn drag_devices<'a>(
     seat: SeatId,
     surface: &WlSurface,
 ) -> impl Iterator<Item = &'a WlDataDevice> + use<'a> {
-    let devices = match (state.selections.seats.get(&seat), surface.client()) {
+    let devices = match (state.serving.selections.seats.get(&seat), surface.client()) {
         (Some(selections), Some(client)) => selections.devices_of(&client.id()),
         _ => &[],
     };

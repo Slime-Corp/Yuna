@@ -1,13 +1,16 @@
 //! The keyboards' states: one for the seat's own keymap, which every device without another shares,
 //! and one for each virtual keyboard that brought its keymap.
 
-use xkbcommon::xkb::{self, Keycode};
 use yuna_seat::{Device, KeyboardId, KeymapId, Modifiers};
 
 use crate::given::XKB_OFFSET;
+use crate::xkb::{Group, Keycode, Keymap, Mods, State};
 
 /// The seat's own keyboard.
 pub(crate) const OWN: KeyboardId = KeyboardId(0);
+
+/// A keymap, compiled, and its text as clients are given it.
+pub(crate) type Written<'a> = (&'a Keymap, &'a str);
 
 /// A keymap in use and the state of the devices that share it.
 pub(crate) struct Keyboard {
@@ -15,27 +18,29 @@ pub(crate) struct Keyboard {
     pub keymap: KeymapId,
     /// The keymap as clients are given it.
     pub text: String,
+    compiled: Keymap,
     /// What is in effect.
-    state: xkb::State,
+    state: State,
     /// What the keys held do by themselves, without what devices asked.
-    by_keys: xkb::State,
+    by_keys: State,
 }
 
 impl Keyboard {
-    fn new(id: KeyboardId, keymap: KeymapId, text: String, compiled: &xkb::Keymap) -> Keyboard {
+    fn new(id: KeyboardId, keymap: KeymapId, (compiled, text): Written<'_>) -> Keyboard {
         Keyboard {
             id,
             keymap,
-            text,
-            state: xkb::State::new(compiled),
-            by_keys: xkb::State::new(compiled),
+            text: text.to_owned(),
+            compiled: compiled.clone(),
+            state: State::new(compiled),
+            by_keys: State::new(compiled),
         }
     }
 
     /// Whether the keymap names `key`, as Linux numbers it: any other types nothing.
     pub fn names(&self, key: u32) -> bool {
         let key = xkb_key(key);
-        key.is_some_and(|key| self.state.get_keymap().key_get_name(key).is_some())
+        key.is_some_and(|key| self.compiled.key_name(key).is_some())
     }
 
     /// The modifiers and the group in effect.
@@ -48,32 +53,32 @@ impl Keyboard {
         let Some(key) = xkb_key(key) else {
             return;
         };
-        let direction = || match pressed {
-            true => xkb::KeyDirection::Down,
-            false => xkb::KeyDirection::Up,
-        };
         // The key does there what it does here: in the same group, with the same locks.
-        self.by_keys.update_mask(
-            self.by_keys.serialize_mods(xkb::STATE_MODS_DEPRESSED),
-            self.state.serialize_mods(xkb::STATE_MODS_LATCHED),
-            self.state.serialize_mods(xkb::STATE_MODS_LOCKED),
-            self.by_keys.serialize_layout(xkb::STATE_LAYOUT_DEPRESSED),
-            self.state.serialize_layout(xkb::STATE_LAYOUT_LATCHED),
-            self.locked_group(),
+        self.by_keys.set(
+            [
+                self.by_keys.mods(Mods::Depressed),
+                self.state.mods(Mods::Latched),
+                self.state.mods(Mods::Locked),
+            ],
+            [
+                self.by_keys.group(Group::Depressed),
+                self.state.group(Group::Latched),
+                self.locked_group(),
+            ],
         );
-        self.by_keys.update_key(key, direction());
-        self.state.update_key(key, direction());
+        self.by_keys.press(key, pressed);
+        self.state.press(key, pressed);
     }
 
     /// The group locked, whatever a key held puts over it.
     fn locked_group(&self) -> u32 {
-        self.state.serialize_layout(xkb::STATE_LAYOUT_LOCKED)
+        self.state.group(Group::Locked)
     }
 
     /// Puts these modifiers in effect: the modifiers after it, those that the keymap knows.
     fn set(&mut self, to: Modifiers) -> Modifiers {
         self.state
-            .update_mask(to.depressed, to.latched, to.locked, 0, 0, to.group);
+            .set([to.depressed, to.latched, to.locked], [0, 0, to.group]);
         self.modifiers()
     }
 
@@ -84,14 +89,10 @@ impl Keyboard {
             true => (modifiers_of(&self.by_keys).depressed, &self.by_keys),
             false => (0, &self.state),
         };
-        let group_over = over.serialize_layout(xkb::STATE_LAYOUT_DEPRESSED);
-        self.state.update_mask(
-            left.depressed | depressed,
-            left.latched,
-            left.locked,
-            group_over,
-            self.state.serialize_layout(xkb::STATE_LAYOUT_LATCHED),
-            left.group,
+        let group_over = over.group(Group::Depressed);
+        self.state.set(
+            [left.depressed | depressed, left.latched, left.locked],
+            [group_over, self.state.group(Group::Latched), left.group],
         );
     }
 }
@@ -137,9 +138,9 @@ pub(crate) struct Keyboards {
 }
 
 impl Keyboards {
-    pub fn new(own: &xkb::Keymap) -> Keyboards {
+    pub fn new(own: Written<'_>) -> Keyboards {
         Keyboards {
-            keyboards: vec![Keyboard::new(OWN, KeymapId(0), text_of(own), own)],
+            keyboards: vec![Keyboard::new(OWN, KeymapId(0), own)],
             devices: Vec::new(),
             last: 0,
         }
@@ -173,18 +174,17 @@ impl Keyboards {
     pub fn change(
         &mut self,
         device: Option<Device>,
-        keymap: &xkb::Keymap,
+        keymap: Written<'_>,
         keys: &[u32],
     ) -> (KeyboardId, KeymapId, Modifiers) {
         let id = device.map_or(OWN, |device| self.id_of(device));
-        let text = text_of(keymap);
-        let name = self.name(&text);
+        let name = self.name(keymap.1);
         for known in &mut self.devices {
             known.set = known.set.filter(|_| known.keyboard != id);
         }
         let index = self.keyboards.iter().position(|it| it.id == id);
         let keyboard = &mut self.keyboards[index.unwrap_or(0)];
-        *keyboard = Keyboard::new(id, name, text, keymap);
+        *keyboard = Keyboard::new(id, name, keymap);
         for &key in keys {
             keyboard.press(key, true);
         }
@@ -192,12 +192,11 @@ impl Keyboards {
     }
 
     /// Makes a keyboard for `device` alone, which had the seat's own.
-    pub fn add(&mut self, device: Device, keymap: &xkb::Keymap) -> (KeyboardId, KeymapId) {
-        let text = text_of(keymap);
-        let name = self.name(&text);
+    pub fn add(&mut self, device: Device, keymap: Written<'_>) -> (KeyboardId, KeymapId) {
+        let name = self.name(keymap.1);
         self.last += 1;
         let id = KeyboardId(self.last);
-        self.keyboards.push(Keyboard::new(id, name, text, keymap));
+        self.keyboards.push(Keyboard::new(id, name, keymap));
         self.known(device).keyboard = id;
         (id, name)
     }
@@ -350,17 +349,13 @@ impl Keyboards {
     }
 }
 
-pub(crate) fn modifiers_of(state: &xkb::State) -> Modifiers {
+pub(crate) fn modifiers_of(state: &State) -> Modifiers {
     Modifiers {
-        depressed: state.serialize_mods(xkb::STATE_MODS_DEPRESSED),
-        latched: state.serialize_mods(xkb::STATE_MODS_LATCHED),
-        locked: state.serialize_mods(xkb::STATE_MODS_LOCKED),
-        group: state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE),
+        depressed: state.mods(Mods::Depressed),
+        latched: state.mods(Mods::Latched),
+        locked: state.mods(Mods::Locked),
+        group: state.group(Group::Effective),
     }
-}
-
-fn text_of(keymap: &xkb::Keymap) -> String {
-    keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1)
 }
 
 /// XKB's number of Linux's `key`, for one that has any.

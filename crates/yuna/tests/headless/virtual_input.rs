@@ -7,13 +7,17 @@
 //! The compositor is `seats.rs`'s: an agent's seat, `agent-2`, with an output of 1920 × 1080 at
 //! scale 1.
 
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 use yuna::{BUTTON_LEFT, Compositor, MAX_VIRTUAL_DEVICES_PER_CLIENT, OWNER_SEAT};
+use yuna_ipc::Event;
 use yuna_types::{SeatId, WindowId};
 
 use crate::input_client::{InputClient, InputEvent};
 use crate::manual_compositor;
 use crate::seats::{agent_seat, open, settle, windows_of};
-use crate::virtual_input_client::VirtualDriver;
+use crate::virtual_input_client::{VirtualDriver, wait_for_keymaps};
 
 const KEYBOARD_MANAGER: &str = "zwp_virtual_keyboard_manager_v1";
 const POINTER_MANAGER: &str = "zwlr_virtual_pointer_manager_v1";
@@ -203,6 +207,154 @@ fn a_driver_that_leaves_releases_what_it_held() {
     compositor
         .pointer_button(a, BUTTON_LEFT, true)
         .expect("the button was released");
+}
+
+/// So does one that leaves while a keymap that it gave is read: that keymap, which no key of its
+/// was to be read with, is given to no one.
+#[test]
+fn a_driver_that_leaves_while_its_keymap_is_read_releases_what_it_held() {
+    let (mut compositor, a) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    open(&mut on_a, &mut compositor);
+    settle(&mut compositor);
+    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let keyboard = driver.add_keyboard("agent-2", "us");
+    driver.key(keyboard, KEY_X, true);
+    driver.roundtrip(&mut compositor);
+    on_a.roundtrip(&mut compositor);
+    on_a.take_events();
+
+    driver.change_keymap(keyboard, "de");
+    driver.client.send();
+    drop(driver);
+    compositor
+        .dispatch(None)
+        .expect("Yuna reads the driver leave");
+    let readers = keymap_readers();
+    wait_for_keymaps(&mut compositor);
+    on_a.roundtrip(&mut compositor);
+    let events = on_a.take_events();
+    let released = |event: &InputEvent| matches!(event, InputEvent::Key { pressed: false, .. });
+    assert!(events.iter().any(released), "{events:?}");
+    let given = |event: &&InputEvent| matches!(event, InputEvent::Keymap);
+    assert!(events.iter().filter(given).count() <= 1, "{events:?}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while keymap_readers().iter().any(|it| readers.contains(it)) {
+        assert!(Instant::now() < deadline, "its reader is reaped");
+        compositor
+            .dispatch(Some(Duration::from_millis(10)))
+            .expect("the compositor dispatches");
+    }
+}
+
+/// A driver that types with a keymap and leaves at once, as `wtype` does, has typed all the same.
+#[test]
+fn what_a_driver_typed_before_it_left_is_typed_with_its_keymap() {
+    let (mut compositor, a) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    open(&mut on_a, &mut compositor);
+    settle(&mut compositor);
+    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let keyboard = driver.add_keyboard("agent-2", "fr");
+    driver.key(keyboard, KEY_Q, true);
+    driver.key(keyboard, KEY_Q, false);
+    driver.client.send();
+    drop(driver);
+    compositor
+        .dispatch(None)
+        .expect("Yuna reads the driver leave");
+    wait_for_keymaps(&mut compositor);
+    on_a.roundtrip(&mut compositor);
+    assert_eq!(on_a.state.typed, "a");
+}
+
+/// A process that never ends the reading of a keymap is ended: that keymap is refused, and the keys
+/// behind it are read with the one before.
+#[test]
+fn keys_behind_a_keymap_that_is_never_read_are_typed_with_the_one_before() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let (mut compositor, a) = agent_seat();
+    let mut on_a = InputClient::connect(&mut compositor, a, "agent-2");
+    open(&mut on_a, &mut compositor);
+    settle(&mut compositor);
+    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    let keyboard = driver.add_keyboard("agent-2", "us");
+    driver.roundtrip(&mut compositor);
+
+    // One that ended before it could be stopped is tried again.
+    let is_in = |pid: &str, state: &str| {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status"));
+        status.is_ok_and(|status| status.contains(&format!("State:\t{state}")))
+    };
+    let has_ended = |pid: &str| is_in(pid, "Z") || !Path::new(&format!("/proc/{pid}")).exists();
+    let layouts = [("us", "q"), ("fr", "a")];
+    let stopped = (0..100).find_map(|attempt| {
+        wait_for_keymaps(&mut compositor);
+        let before = keymap_readers();
+        let (_, typed_before) = layouts[attempt % 2];
+        driver.change_keymap(keyboard, layouts[(attempt + 1) % 2].0);
+        driver.client.send();
+        compositor.dispatch(None).expect("Yuna reads the keymap");
+        let reader = keymap_readers()
+            .into_iter()
+            .find(|it| !before.contains(it))?;
+        let pid = Pid::from_raw(reader.parse().ok()?)?;
+        kill_process(pid, Signal::STOP).ok()?;
+        // Given up while it still runs, it would be stopped later, and its keymap refused.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !is_in(&reader, "T") && !has_ended(&reader) {
+            assert!(Instant::now() < deadline, "its reader is stopped, or ends");
+            std::thread::yield_now();
+        }
+        is_in(&reader, "T").then_some((reader, typed_before))
+    });
+    let (stopped, typed_before) = stopped.expect("a reader stopped before its end");
+    on_a.state.typed.clear();
+    driver.key(keyboard, KEY_Q, true);
+    driver.key(keyboard, KEY_Q, false);
+    driver.client.send();
+    wait_for_keymaps(&mut compositor);
+    on_a.roundtrip(&mut compositor);
+    assert_eq!(on_a.state.typed, typed_before);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while keymap_readers().contains(&stopped) {
+        assert!(Instant::now() < deadline, "its reader is reaped");
+        compositor
+            .dispatch(Some(Duration::from_millis(10)))
+            .expect("the compositor dispatches");
+    }
+}
+
+/// The processes that read a keymap for this thread's Yuna, those ended and not reaped too: another
+/// test's Yuna may end before it reaps its own.
+fn keymap_readers() -> Vec<String> {
+    let children = std::fs::read_to_string("/proc/thread-self/children").expect("its children");
+    let is_reader = |pid: &&str| {
+        let name = std::fs::read_to_string(format!("/proc/{pid}/comm"));
+        name.is_ok_and(|name| name.trim_end() == "yuna-keymap")
+    };
+    let children = children.split_whitespace();
+    children.filter(is_reader).map(str::to_owned).collect()
+}
+
+/// A client that makes and destroys devices without end while a keymap that it gave is read is
+/// ended, as one that types without end is.
+#[test]
+fn a_client_that_makes_devices_without_end_behind_a_keymap_is_ended() {
+    let (mut compositor, a) = agent_seat();
+    let mut driver = VirtualDriver::connect(&mut compositor, a);
+    compositor.watch_events();
+    driver.add_keyboard("agent-2", "us");
+    for _ in 0..5_000 {
+        let pointer = driver.add_pointer(None);
+        driver.destroy_pointer(pointer);
+    }
+    driver.client.send();
+    compositor.dispatch(None).expect("Yuna reads them");
+    settle(&mut compositor);
+    let events = compositor.take_events();
+    let mut left = events.iter();
+    assert!(left.any(|event| matches!(event, Event::ClientLeft { .. })));
 }
 
 /// A client's devices past [`MAX_VIRTUAL_DEVICES_PER_CLIENT`] do nothing; those before act.

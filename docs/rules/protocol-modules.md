@@ -30,7 +30,8 @@ and the single-owner library rule of
 - **A module checks a request and returns its changes; the core applies them before the request
   returns (owner).** `wl_display.sync` is answered as it is read, so any change put off until
   after the dispatch would arrive after the `done` it must precede. Only what the library forbids
-  running inside dispatch waits.
+  running inside dispatch waits, and what a virtual device does behind
+  [a keymap being read](keyboards.md#a-clients-keymap).
 - **Pre-commit validation runs before surface state is applied (owner).** A protocol violation
   checked on commit posts its protocol error, ends that client alone, and leaves the invalid
   pending state unapplied.
@@ -47,9 +48,7 @@ and the single-owner library rule of
   entries that have none, all older than M2.21, and only goes down.
 - **Every file in the `src/` of the map's other crates that names wayland-rs is listed under
   `[wayland-rs]` in `crates/map.toml` (owner).** The list only shrinks as modules move onto
-  `yuna-wayland`. Tests, which are clients too, are not listed. One entry came on the owner's go,
-  `crates/yuna/src/seat_check.rs`, under `[smithay]` too: it compares [the seat](seat.md) with
-  Smithay's, and goes with it at M2.12e.
+  `yuna-wayland`. Tests, which are clients too, are not listed.
 - **A library moving into its level-2 crate may name `transitional = "yuna"` under `[libraries]`**
   until `yuna`'s remaining callers leave. No third crate may depend on it.
 
@@ -57,7 +56,7 @@ and the single-owner library rule of
 
 - **Yuna's own Wayland wire**, replacing wayland-rs under `yuna-wayland`: M2.25
   ([plan](../plan/m2.25-waylands-wire.md)).
-- **Moving the remaining protocol modules off Smithay and `State`**: M2.12e (seat), M2.13
+- **Moving the remaining protocol modules off Smithay and `State`**: M2.13
   (xdg-shell and popups), M2.15 (the other protocols), M2.16 (the store), and M2.23 (the core).
 
 This page was written with M2.21.

@@ -14,8 +14,8 @@
 //! `XdndSelection` while the seat's pointer holds a button on a window of that same client of
 //! that Xwayland; otherwise nothing happens: a source released before Yuna learns of its drag has no
 //! proxy to find (`docs/debt.md`). MCP's `release` waits for the drag to settle
-//! ([`SeatDrags::held_press`]). Smithay's implicit grab of the press keeps sending
-//! the pointer to the X11 source, which looks for its target in X11 itself: the manager's proxy,
+//! ([`SeatDrags::held_press`]). The button held keeps
+//! the pointer on the X11 source, which looks for its target in X11 itself: the manager's proxy,
 //! a window over the whole root, is shown while the drag is over a Wayland window or over
 //! nothing, and hidden over an X11 window, so that X11's own drags work as they do without Yuna,
 //! and from the drop or the drag's end on. Once it is shown or hidden, while the button is held,
@@ -40,23 +40,21 @@
 //! is the source's `XdndFinished`. Without `XdndDrop` or `XdndLeave` within [`X11_DROP_TIMEOUT`]
 //! of the release, the drag ends.
 //!
-//! **A Wayland client's drag.** Smithay's drag grab carries it among Wayland windows; over an
-//! X11 window it gets no focus, and the drag speaks XDND through the manager instead, its point
-//! in X11's root pixels. Released over an X11 window, the manager drops if the target's last
+//! **A Wayland client's drag.** The seat's rules carry it among Wayland windows
+//! (`yuna-seat`); over an
+//! X11 window it is over nothing for them, and the drag speaks XDND through the manager instead, its
+//! point in X11's root pixels. Released over an X11 window, the manager drops if the target's last
 //! status accepted, else the source is cancelled; the source is told it was performed only once
-//! the target's `XdndFinished` says so, with an action it offered (`drags.rs`). Once the grab
-//! ends, the seat's pointer goes back on what is under it, at the round's end: Smithay leaves it
-//! on the grab's last focus, none over an X11 window. A drag within one client, which has no
+//! the target's `XdndFinished` says so, with an action it offered (`drags.rs`). A drag within one
+//! client, which has no
 //! data, offers nothing to X11. An X11 target window gone, `XdndSelection` taken by another X11
-//! client, or Xwayland gone, while the button is held, ends the drag's X11 side: the grab goes
+//! client, or Xwayland gone, while the button is held, ends the drag's X11 side: the drag goes
 //! on among Wayland windows, and a release over an X11 window cancels the source. Dropping on
 //! X11, the source is cancelled at once. A source is cancelled once.
 //!
 //! **Two at most.** A seat holds the drag in the pointer's hand and one ending, whose data or
 //! answer still runs: [`MAX_SESSIONS`]. A new one ends any still in the hand, and the oldest
-//! ending one beyond the bound, as refused; but a Wayland drag started while another is in the
-//! hand, in the same grab, leaves the first to Smithay, which ends its grab, the oldest, at once.
-//! An event that names a drag no longer held is left.
+//! ending one beyond the bound, as refused. An event that names a drag no longer held is left.
 
 use std::time::Duration;
 
@@ -68,13 +66,19 @@ pub(crate) const MAX_SESSIONS: usize = 2;
 /// as long as an X11 transfer waits ([`X11_TRANSFER_TIMEOUT`](crate::X11_TRANSFER_TIMEOUT)).
 pub(crate) const X11_DROP_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How many times an X11 program's drag may enter the proxy each time the proxy is shown: a
+/// How many times an X11 program's drag may enter the proxy for each time the proxy is shown: a
 /// toolkit enters it once, when the pointer comes over a Wayland window or over nothing, which
 /// only the pointer's moves repeat. Each enter offers the Wayland window under the pointer the
 /// drag again, up to 64 types of 255 bytes: past the bound, an X11 program that leaves and enters
 /// again without end gets nothing more until the proxy is shown again, so that it cannot flood a
 /// Wayland program with offers until Yuna cuts it off.
 pub(crate) const MAX_X11_ENTERS: u8 = 2;
+
+/// How many of those enters it may keep for later: a program that reads late what the pointer did
+/// enters the proxy for showings that are past, and would have none left where the pointer rests.
+/// On as many devices as a client may have (`MAX_DEVICES_PER_CLIENT`), they are some 800 KiB of offers
+/// in all, less than the 1 MiB that Yuna keeps for it.
+const MAX_X11_ENTERS_KEPT: u8 = 6;
 
 /// What a drop does with the data, as Wayland and XDND both name it; none for a target that
 /// accepts nothing.
@@ -215,9 +219,9 @@ struct FromX11<T> {
     /// The source's `XdndEnter` reached the proxy, and no `XdndLeave` since: its types are
     /// known, and a Wayland target may be entered.
     entered: bool,
-    /// How many times the source entered the proxy since it was last shown, up to
-    /// [`MAX_X11_ENTERS`].
-    enters: u8,
+    /// How many times the source may still enter the proxy: [`MAX_X11_ENTERS`] more each time that it
+    /// is hidden, for its next showing, up to [`MAX_X11_ENTERS_KEPT`].
+    enters_left: u8,
     /// What the drag was last over.
     pick: Pick<T>,
     /// Whether the proxy is shown, as the manager was last told.
@@ -259,7 +263,7 @@ struct FromWayland {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum WaylandStage {
-    /// The pointer holds the button, through Smithay's grab.
+    /// The pointer holds the button.
     Dragging,
     /// Released over an X11 window: the manager's outcome is waited for.
     Dropping,
@@ -355,8 +359,8 @@ impl<T: Clone + PartialEq> FromX11<T> {
     fn show_proxy(&mut self, shown: bool, effects: &mut Vec<Effect<T>>) {
         if shown != self.proxy_shown {
             self.proxy_shown = shown;
-            if shown {
-                self.enters = 0;
+            if !shown {
+                self.enters_left = (self.enters_left + MAX_X11_ENTERS).min(MAX_X11_ENTERS_KEPT);
             }
             effects.push(Effect::ShowProxy {
                 server: self.server,
@@ -431,9 +435,8 @@ impl FromWayland {
     }
 
     /// The drag moved over `pick`: over an X11 window it speaks XDND, if it has data and its
-    /// X11 side has not ended, and Smithay's grab gets no focus; over a Wayland surface, the
-    /// grab gets it. Returns the grab's focus.
-    fn moved<T>(&mut self, pick: Pick<T>, effects: &mut Vec<Effect<T>>) -> Option<T> {
+    /// X11 side has not ended.
+    fn moved<T>(&mut self, pick: Pick<T>, effects: &mut Vec<Effect<T>>) {
         match pick {
             Pick::X11 {
                 server,
@@ -441,10 +444,12 @@ impl FromWayland {
                 point,
             } => {
                 if !self.data || self.x11 == X11Part::Ended {
-                    return None;
+                    return;
                 }
                 // Beyond X11's coordinates, no point can be said: the target keeps the last.
-                let point = point?;
+                let Some(point) = point else {
+                    return;
+                };
                 if self.over.is_none() {
                     // Not accepted until the X11 window says so, whatever a Wayland target
                     // told the source before.
@@ -458,16 +463,8 @@ impl FromWayland {
                     server,
                     over: Some((window, point)),
                 });
-                None
             }
-            Pick::Wayland(target) => {
-                self.leave_x11(effects);
-                Some(target)
-            }
-            Pick::Nothing => {
-                self.leave_x11(effects);
-                None
-            }
+            Pick::Wayland(_) | Pick::Nothing => self.leave_x11(effects),
         }
     }
 
@@ -501,7 +498,7 @@ impl FromWayland {
         }
     }
 
-    /// Its X11 side ends short, while the drag is in the hand: Smithay's grab goes on among
+    /// Its X11 side ends short, while the drag is in the hand: the drag goes on among
     /// Wayland windows, offering X11 nothing more, and its release decides, a cancel over an X11
     /// window.
     fn end_x11<T>(&mut self, effects: &mut Vec<Effect<T>>) {
@@ -537,29 +534,11 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         }
     }
 
-    /// The Wayland client's drag in the hand, if one is the newest there.
-    pub(crate) fn newest_wayland_in_hand(&self) -> Option<u64> {
-        match self.sessions.iter().rev().find(|session| session.in_hand()) {
-            Some(Session::FromWayland(session)) => Some(session.drag),
-            _ => None,
-        }
-    }
-
-    /// Makes room for a new drag: those still in the hand end as refused, but a Wayland drag
-    /// when the new one is a Wayland drag too, which Smithay's new grab ends itself, through its
-    /// own grab's end; then the oldest ending ones, so that one at most is left ending beside
-    /// the new one.
-    fn make_room(&mut self, new_from_wayland: bool, effects: &mut Vec<Effect<T>>) {
-        let ended_by_smithay =
-            |session: &Session<T>| new_from_wayland && matches!(session, Session::FromWayland(_));
-        let mut index = 0;
-        while index < self.sessions.len() {
-            let session = &self.sessions[index];
-            if session.in_hand() && !ended_by_smithay(session) {
-                self.sessions.remove(index).refuse(effects);
-            } else {
-                index += 1;
-            }
+    /// Makes room for a new drag: those still in the hand end as refused, then the oldest ending
+    /// ones, so that one at most is left ending beside the new one.
+    fn make_room(&mut self, effects: &mut Vec<Effect<T>>) {
+        while let Some(held) = self.sessions.iter().position(Session::in_hand) {
+            self.sessions.remove(held).refuse(effects);
         }
         let ending =
             |sessions: &[Session<T>]| sessions.iter().filter(|session| !session.in_hand()).count();
@@ -609,13 +588,13 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
             return None;
         }
         let mut effects = Vec::new();
-        self.make_room(false, &mut effects);
+        self.make_room(&mut effects);
         let mut session = FromX11 {
             server,
             drag,
             stage: X11Stage::Dragging,
             entered: false,
-            enters: 0,
+            enters_left: MAX_X11_ENTERS,
             pick: Pick::Nothing,
             proxy_shown: false,
             proxy_mapped: false,
@@ -627,11 +606,11 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         Some(effects)
     }
 
-    /// A Wayland client of the seat started drag `drag`, through Smithay's grab; `data` when it
+    /// A Wayland client of the seat started drag `drag`, which the seat's rules gave it; `data` when it
     /// has a `wl_data_source`.
     pub(crate) fn wayland_started(&mut self, drag: u64, data: bool) -> Vec<Effect<T>> {
         let mut effects = Vec::new();
-        self.make_room(true, &mut effects);
+        self.make_room(&mut effects);
         self.sessions.push(Session::FromWayland(FromWayland {
             drag,
             data,
@@ -644,10 +623,8 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         effects
     }
 
-    /// The pointer moved over `pick`. Returns the focus Smithay's grab is given, for a Wayland
-    /// client's drag in the hand; none when the drag in the hand is an X11 program's, or no
-    /// drag is.
-    pub(crate) fn moved(&mut self, pick: Pick<T>) -> (Option<Option<T>>, Vec<Effect<T>>) {
+    /// The pointer moved over `pick`.
+    pub(crate) fn moved(&mut self, pick: Pick<T>) -> Vec<Effect<T>> {
         let mut effects = Vec::new();
         let over_x11 = matches!(pick, Pick::X11 { .. });
         let in_hand = self
@@ -655,14 +632,11 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
             .iter_mut()
             .rev()
             .find(|session| session.in_hand());
-        let focus = match in_hand {
-            Some(Session::FromX11(session)) => {
-                session.moved(pick, &mut effects);
-                None
-            }
-            Some(Session::FromWayland(session)) => Some(session.moved(pick, &mut effects)),
-            None => None,
-        };
+        match in_hand {
+            Some(Session::FromX11(session)) => session.moved(pick, &mut effects),
+            Some(Session::FromWayland(session)) => session.moved(pick, &mut effects),
+            None => {}
+        }
         if over_x11 {
             for session in &mut self.sessions {
                 if let Session::FromX11(session) = session
@@ -672,7 +646,15 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
                 }
             }
         }
-        (focus, effects)
+        effects
+    }
+
+    /// Whether an X11 program's drag is in the hand, or released, its source yet to drop or leave: it
+    /// may still look for its target under the pointer.
+    pub(crate) fn awaits_x11_source(&self) -> bool {
+        self.sessions.iter().any(|session| {
+            matches!(session, Session::FromX11(session) if session.stage != X11Stage::Dropped)
+        })
     }
 
     /// Whether the pointer's motion matters to a drag: one is in the hand, or an X11 program's
@@ -691,7 +673,7 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
     /// still look for its target for the pointer's last motion, which may have come in the
     /// release's own round, from a hand or a virtual pointer: the proxy gone, it would find the X11
     /// window under the pointer, hidden or covered by the Wayland window shown there. A Wayland
-    /// client's drag follows Smithay's grab instead.
+    /// client's drag ends by the seat's rules instead ([`SeatDrags::wayland_dropped`]).
     pub(crate) fn released(&mut self, now: Duration) {
         for session in &mut self.sessions {
             if let Session::FromX11(session) = session
@@ -710,10 +692,10 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         if let Some(session) = self.x11_session(server, drag)
             && session.stage == X11Stage::Dragging
         {
-            if session.enters >= MAX_X11_ENTERS {
+            let Some(left) = session.enters_left.checked_sub(1) else {
                 return effects;
-            }
-            session.enters += 1;
+            };
+            session.enters_left = left;
             session.leave_target(&mut effects);
             session.entered = true;
             session.follow_pick(&mut effects);
@@ -920,11 +902,10 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         effects
     }
 
-    /// Smithay's grab of Wayland drag `drag` was released: over an X11 window, the manager drops
-    /// or leaves; elsewhere, the drag ends, and the cancel Smithay asked, `cancel_asked`, is
-    /// carried out: a target that did not accept, or none. A drag no longer in the hand, ended
-    /// already, its source gone, is left.
-    pub(crate) fn grab_dropped(&mut self, drag: u64, cancel_asked: bool) -> Vec<Effect<T>> {
+    /// The user let Wayland drag `drag` go: over an X11 window, the manager drops
+    /// or leaves; elsewhere, the drag ends, its source cancelled unless a Wayland target took it,
+    /// `is_taken`. A drag no longer in the hand is left.
+    pub(crate) fn wayland_dropped(&mut self, drag: u64, is_taken: bool) -> Vec<Effect<T>> {
         let mut effects = Vec::new();
         let Some(session) = self.wayland_in_hand(drag) else {
             return effects;
@@ -938,7 +919,7 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
                 if let X11Part::Speaking { server } = x11 {
                     effects.push(Effect::CancelX11 { drag, server });
                 }
-                if cancel_asked {
+                if !is_taken {
                     session.cancel(&mut effects);
                 }
                 self.end(DragKey::FromWayland(drag), &mut effects);
@@ -947,10 +928,9 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         effects
     }
 
-    /// Smithay's grab of Wayland drag `drag` was cancelled, not released: the drag ends, left on
-    /// X11's side, and the cancel Smithay asked is carried out. A drag no longer in the hand is
-    /// left.
-    pub(crate) fn grab_cancelled(&mut self, drag: u64, cancel_asked: bool) -> Vec<Effect<T>> {
+    /// Wayland drag `drag` ended without a drop: it is left on X11's side, and its source cancelled.
+    /// A drag no longer in the hand is left.
+    pub(crate) fn wayland_cancelled(&mut self, drag: u64) -> Vec<Effect<T>> {
         let mut effects = Vec::new();
         let Some(session) = self.wayland_in_hand(drag) else {
             return effects;
@@ -958,16 +938,9 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         if let X11Part::Speaking { server } = session.x11 {
             effects.push(Effect::CancelX11 { drag, server });
         }
-        if cancel_asked {
-            session.cancel(&mut effects);
-        }
+        session.cancel(&mut effects);
         self.end(DragKey::FromWayland(drag), &mut effects);
         effects
-    }
-
-    /// Whether Wayland drag `drag` is still in the hand: its decisions did not end it.
-    pub(crate) fn holds_wayland(&mut self, drag: u64) -> bool {
-        self.wayland_in_hand(drag).is_some()
     }
 
     /// Wayland drag `drag`, if it is still in the hand.
@@ -995,9 +968,10 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
         }
         effects
     }
+
     /// `server`'s manager ended Wayland drag `drag` on X11's side: performed with an action, as
     /// the target's `XdndFinished` said, or not. Dropping, the source is told. Still in the hand,
-    /// the drag lost `XdndSelection` to another X11 client: Smithay's grab goes on among Wayland
+    /// the drag lost `XdndSelection` to another X11 client: it goes on among Wayland
     /// windows, offering X11 nothing more, and its release decides.
     pub(crate) fn wayland_ended(
         &mut self,
@@ -1166,9 +1140,9 @@ mod tests {
             drag: 1,
             shown,
         };
-        assert_eq!(drags.moved(Pick::Wayland(30)).1, [shown(true)]);
-        assert!(drags.moved(Pick::Nothing).1.is_empty(), "shown already");
-        assert_eq!(drags.moved(over_x11(6)).1, [shown(false)]);
+        assert_eq!(drags.moved(Pick::Wayland(30)), [shown(true)]);
+        assert!(drags.moved(Pick::Nothing).is_empty(), "shown already");
+        assert_eq!(drags.moved(over_x11(6)), [shown(false)]);
     }
 
     /// An X11 program that leaves the proxy and enters it again without end offers the Wayland
@@ -1203,6 +1177,27 @@ mod tests {
         assert_eq!(crossing, 40, "each return over Wayland is offered");
     }
 
+    /// An X11 source that reads late what the pointer did leaves the proxy and enters it for crossings
+    /// that are over: each showing of the proxy lets it in, those past ones too, so that the last of
+    /// its enters is offered where the pointer rests.
+    #[test]
+    fn an_x11_source_that_is_late_is_offered_where_the_pointer_rests() {
+        let mut drags = SeatDrags::default();
+        drags.x11_offered(SERVER, 1, CLIENT, PRESSED, over_x11(5));
+        for _ in 0..5_000 {
+            drags.moved(Pick::Wayland(30));
+            drags.moved(over_x11(5));
+        }
+        drags.moved(Pick::Wayland(30));
+        for _ in 0..4 {
+            drags.x11_entered(SERVER, 1);
+            drags.x11_left(SERVER, 1);
+        }
+        let entered = drags.x11_entered(SERVER, 1);
+        let is_offered = |effect: &Effect<u32>| matches!(effect, Effect::Enter { target: 30, .. });
+        assert!(entered.iter().any(is_offered), "{entered:?}");
+    }
+
     /// The proxy after the release: kept, for a source that entered it and for one that has not
     /// yet, which may still look for its target for the pointer's last motion, made in the
     /// release's own round; until the pointer comes over an X11 window, or the drag ends, at the
@@ -1226,7 +1221,7 @@ mod tests {
         drags.moved(Pick::Nothing);
         drags.released(Duration::ZERO);
         assert!(drags.follows_motion(), "kept for the source");
-        assert_eq!(drags.moved(over_x11(6)).1, std::slice::from_ref(&hidden));
+        assert_eq!(drags.moved(over_x11(6)), std::slice::from_ref(&hidden));
         assert!(!drags.follows_motion());
 
         // Moved over a Wayland window and released in one round, before the source entered.
@@ -1239,8 +1234,8 @@ mod tests {
             drags
         };
         let mut drags = not_entered_yet();
-        assert!(drags.moved(Pick::Wayland(31)).1.is_empty(), "still kept");
-        assert_eq!(drags.moved(over_x11(6)).1, std::slice::from_ref(&hidden));
+        assert!(drags.moved(Pick::Wayland(31)).is_empty(), "still kept");
+        assert_eq!(drags.moved(over_x11(6)), std::slice::from_ref(&hidden));
         // The source's leave ends the drag, and the manager hides the proxy with it.
         assert_eq!(not_entered_yet().x11_left(SERVER, 1), forgotten);
         // So does the time limit.
@@ -1338,8 +1333,7 @@ mod tests {
     fn a_wayland_target_is_entered_only_after_xdnd_enter() {
         let mut drags = SeatDrags::<u32>::default();
         drags.x11_offered(SERVER, 1, CLIENT, PRESSED, over_x11(5));
-        let (focus, effects) = drags.moved(Pick::Wayland(30));
-        assert_eq!(focus, None, "an X11 drag sets no grab's focus");
+        let effects = drags.moved(Pick::Wayland(30));
         assert!(
             !effects
                 .iter()
@@ -1354,7 +1348,7 @@ mod tests {
             }]
         );
         assert_eq!(
-            drags.moved(Pick::Wayland(30)).1,
+            drags.moved(Pick::Wayland(30)),
             [Effect::Motion {
                 key: x11_key(1),
                 target: 30
@@ -1362,7 +1356,7 @@ mod tests {
         );
         // Another surface: left, then entered.
         assert_eq!(
-            drags.moved(Pick::Wayland(31)).1,
+            drags.moved(Pick::Wayland(31)),
             [
                 Effect::Leave {
                     key: x11_key(1),
@@ -1381,7 +1375,7 @@ mod tests {
                 target: 31
             }]
         );
-        assert!(drags.moved(Pick::Wayland(31)).1.is_empty(), "not entered");
+        assert!(drags.moved(Pick::Wayland(31)).is_empty(), "not entered");
         assert!(drags.in_hand(), "a leave before the release keeps the drag");
     }
 
@@ -1407,7 +1401,7 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(
-            drags.moved(Pick::Nothing).1,
+            drags.moved(Pick::Nothing),
             [
                 Effect::Leave {
                     key: x11_key(1),
@@ -1436,7 +1430,7 @@ mod tests {
             drags.follows_motion(),
             "the proxy kept for a motion the source has yet to read"
         );
-        assert!(drags.moved(Pick::Wayland(31)).1.is_empty(), "released");
+        assert!(drags.moved(Pick::Wayland(31)).is_empty(), "released");
         assert_eq!(
             drags.x11_dropped(SERVER, 1, true),
             [
@@ -1604,31 +1598,27 @@ mod tests {
         assert!(drags.proxy_unmapped(SERVER, 1).is_empty(), "released");
     }
 
-    /// R10: a Wayland drag over an X11 window speaks XDND and gives Smithay's grab no focus;
-    /// over a Wayland surface, the grab has it, and X11 is left.
+    /// R10: a Wayland drag over an X11 window speaks XDND; over a Wayland surface, X11 is left.
     #[test]
-    fn a_wayland_drag_over_an_x11_window_speaks_xdnd_without_a_grab_focus() {
+    fn a_wayland_drag_over_an_x11_window_speaks_xdnd() {
         let mut drags = SeatDrags::<u32>::default();
         assert!(drags.wayland_started(4, true).is_empty());
-        assert_eq!(drags.moved(Pick::Wayland(30)), (Some(Some(30)), Vec::new()));
+        assert!(drags.moved(Pick::Wayland(30)).is_empty());
         // L4: not accepted until the X11 window says so, whatever the Wayland target said.
         assert_eq!(
             drags.moved(over_x11(5)),
-            (
-                Some(None),
-                vec![
-                    Effect::Status {
-                        drag: 4,
-                        accepted: false,
-                        action: DragAction::None
-                    },
-                    Effect::Over {
-                        drag: 4,
-                        server: SERVER,
-                        over: Some((5, (10, 20)))
-                    }
-                ]
-            )
+            [
+                Effect::Status {
+                    drag: 4,
+                    accepted: false,
+                    action: DragAction::None
+                },
+                Effect::Over {
+                    drag: 4,
+                    server: SERVER,
+                    over: Some((5, (10, 20)))
+                }
+            ]
         );
         // A point beyond X11's coordinates is not said.
         let far = Pick::X11 {
@@ -1636,7 +1626,7 @@ mod tests {
             window: 5,
             point: None,
         };
-        assert_eq!(drags.moved(far), (Some(None), Vec::new()));
+        assert!(drags.moved(far).is_empty());
         assert_eq!(
             drags.wayland_status(SERVER, 4, true, DragAction::Copy),
             [Effect::Status {
@@ -1646,7 +1636,7 @@ mod tests {
             }]
         );
         assert_eq!(
-            drags.moved(Pick::Wayland(31)).1,
+            drags.moved(Pick::Wayland(31)),
             [
                 Effect::Over {
                     drag: 4,
@@ -1671,12 +1661,12 @@ mod tests {
         drags.moved(over_x11(5));
         drags.wayland_status(SERVER, 4, true, DragAction::Copy);
         assert_eq!(
-            drags.grab_dropped(4, true),
+            drags.wayland_dropped(4, false),
             [Effect::DropOnX11 {
                 drag: 4,
                 server: SERVER
             }],
-            "Smithay's cancel is held"
+            "the seat's own cancel is held"
         );
         assert!(!drags.in_hand());
         assert_eq!(
@@ -1698,7 +1688,7 @@ mod tests {
         let mut drags = SeatDrags::<u32>::default();
         drags.wayland_started(4, true);
         drags.moved(over_x11(5));
-        drags.grab_dropped(4, true);
+        drags.wayland_dropped(4, false);
         let effects = drags.wayland_ended(SERVER, 4, None);
         assert_eq!(
             effects,
@@ -1715,9 +1705,9 @@ mod tests {
 
         let mut local = SeatDrags::<u32>::default();
         local.wayland_started(5, false);
-        assert_eq!(local.moved(over_x11(5)), (Some(None), Vec::new()));
+        assert!(local.moved(over_x11(5)).is_empty());
         assert_eq!(
-            local.grab_dropped(5, true),
+            local.wayland_dropped(5, false),
             [
                 Effect::Cancel { drag: 5 },
                 Effect::Ended(DragKey::FromWayland(5))
@@ -1726,16 +1716,16 @@ mod tests {
         );
     }
 
-    /// A Wayland drag released over a Wayland window ends; Smithay's cancel, for a target that
-    /// did not accept, is carried out, and X11 is left if it was spoken to.
+    /// A Wayland drag released over a Wayland window ends, its source cancelled unless the target took
+    /// it, and X11 is left if it was spoken to.
     #[test]
-    fn a_wayland_drag_released_elsewhere_ends_with_smithays_outcome() {
+    fn a_wayland_drag_released_elsewhere_ends_as_its_target_answered() {
         let mut drags = SeatDrags::<u32>::default();
         drags.wayland_started(4, true);
         drags.moved(over_x11(5));
         drags.moved(Pick::Wayland(30));
         assert_eq!(
-            drags.grab_dropped(4, false),
+            drags.wayland_dropped(4, true),
             [
                 Effect::CancelX11 {
                     drag: 4,
@@ -1747,7 +1737,7 @@ mod tests {
         let mut drags = SeatDrags::<u32>::default();
         drags.wayland_started(4, true);
         assert_eq!(
-            drags.grab_cancelled(4, true),
+            drags.wayland_cancelled(4),
             [
                 Effect::Cancel { drag: 4 },
                 Effect::Ended(DragKey::FromWayland(4))
@@ -1756,8 +1746,8 @@ mod tests {
     }
 
     /// R17 as read: `XdndSelection` taken by another X11 client, or Xwayland gone, while the drag
-    /// is in the hand ends its X11 side alone; the grab's release over the X11 window cancels the
-    /// source, as Smithay asks, once. Gone while it drops, the source is cancelled at once.
+    /// is in the hand ends its X11 side alone; the release over the X11 window cancels the
+    /// source, once. Gone while it drops, the source is cancelled at once.
     #[test]
     fn a_wayland_drags_x11_side_ending_in_the_hand_leaves_the_release_to_cancel() {
         let mut drags = SeatDrags::<u32>::default();
@@ -1772,14 +1762,13 @@ mod tests {
                 action: DragAction::None
             }]
         );
-        assert!(drags.in_hand(), "the grab goes on among Wayland windows");
-        assert_eq!(
-            drags.moved(over_x11(5)),
-            (Some(None), Vec::new()),
+        assert!(drags.in_hand(), "the drag goes on among Wayland windows");
+        assert!(
+            drags.moved(over_x11(5)).is_empty(),
             "X11 is offered nothing more"
         );
         assert_eq!(
-            drags.grab_dropped(4, true),
+            drags.wayland_dropped(4, false),
             [
                 Effect::Cancel { drag: 4 },
                 Effect::Ended(DragKey::FromWayland(4))
@@ -1797,7 +1786,7 @@ mod tests {
                 .any(|effect| matches!(effect, Effect::Cancel { .. }))
         );
         assert_eq!(
-            drags.grab_cancelled(4, true),
+            drags.wayland_cancelled(4),
             [
                 Effect::Cancel { drag: 4 },
                 Effect::Ended(DragKey::FromWayland(4))
@@ -1806,7 +1795,7 @@ mod tests {
         let mut drags = SeatDrags::<u32>::default();
         drags.wayland_started(4, true);
         drags.moved(over_x11(5));
-        drags.grab_dropped(4, true);
+        drags.wayland_dropped(4, false);
         assert_eq!(
             drags.x11_gone(SERVER),
             [
@@ -1832,7 +1821,7 @@ mod tests {
         // The window gone: the manager forgets it and says "not accepted".
         drags.wayland_status(SERVER, 4, false, DragAction::None);
         assert_eq!(
-            drags.grab_dropped(4, true),
+            drags.wayland_dropped(4, false),
             [Effect::DropOnX11 {
                 drag: 4,
                 server: SERVER
@@ -1847,97 +1836,6 @@ mod tests {
         );
     }
 
-    /// M1: a client starts a second drag in the same grab. Smithay ends the first grab, the
-    /// oldest, at once: the first source is cancelled once, by that end alone; the second drag
-    /// goes on, and its release over an X11 window that never accepted cancels it, never
-    /// performed.
-    #[test]
-    fn a_second_drag_in_one_grab_leaves_the_first_to_smithay() {
-        let mut drags = SeatDrags::<u32>::default();
-        assert!(drags.wayland_started(1, true).is_empty());
-        assert!(
-            drags.wayland_started(2, true).is_empty(),
-            "the first, in the hand, is Smithay's to end"
-        );
-        let first = drags.grab_cancelled(1, true);
-        assert_eq!(
-            first,
-            [
-                Effect::Cancel { drag: 1 },
-                Effect::Ended(DragKey::FromWayland(1))
-            ]
-        );
-        assert!(drags.in_hand(), "the second goes on");
-        let (focus, effects) = drags.moved(over_x11(5));
-        assert_eq!(focus, Some(None), "no grab focus over X11");
-        assert!(effects.contains(&Effect::Over {
-            drag: 2,
-            server: SERVER,
-            over: Some((5, (10, 20)))
-        }));
-        assert_eq!(
-            drags.grab_dropped(2, true),
-            [Effect::DropOnX11 {
-                drag: 2,
-                server: SERVER
-            }]
-        );
-        let second = drags.wayland_ended(SERVER, 2, None);
-        assert_eq!(
-            second,
-            [
-                Effect::Cancel { drag: 2 },
-                Effect::Ended(DragKey::FromWayland(2))
-            ]
-        );
-        assert!(drags.is_empty());
-    }
-
-    /// R19 with M1: two Wayland drags in the hand at once, for the instant between Smithay's
-    /// new grab and the end of the old, and one ending: none is refused, the ending one kept.
-    #[test]
-    fn a_second_drag_in_one_grab_refuses_no_ending_drag() {
-        let mut drags = SeatDrags::<u32>::default();
-        drags.wayland_started(1, true);
-        drags.moved(over_x11(5));
-        drags.grab_dropped(1, true);
-        drags.wayland_started(2, true);
-        assert!(drags.wayland_started(3, true).is_empty());
-        assert_eq!(
-            drags
-                .wayland_ended(SERVER, 1, Some(DragAction::Copy))
-                .first(),
-            Some(&Effect::Performed {
-                drag: 1,
-                action: DragAction::Copy
-            }),
-            "the ending one still ends as its manager says"
-        );
-    }
-
-    /// M1 by another way: a drag whose source is gone ends while Smithay's grab of it still
-    /// runs; a second drag then started in the same grab, that grab's end names the first,
-    /// ended, and leaves the second in the hand.
-    #[test]
-    fn the_end_of_an_ended_drags_grab_leaves_the_next_drag() {
-        let mut drags = SeatDrags::<u32>::default();
-        drags.wayland_started(1, true);
-        assert_eq!(
-            drags.wayland_source_gone(1),
-            [Effect::Ended(DragKey::FromWayland(1))]
-        );
-        drags.wayland_started(2, true);
-        assert!(!drags.holds_wayland(1), "the first ended already");
-        assert!(drags.grab_cancelled(1, false).is_empty());
-        assert!(drags.in_hand(), "the second goes on");
-        let (focus, _) = drags.moved(over_x11(5));
-        assert_eq!(
-            focus,
-            Some(None),
-            "its X11 side still speaks: no grab focus over X11"
-        );
-    }
-
     /// R19: a new drag may start while another ends; a third start ends the oldest ending one
     /// as refused.
     #[test]
@@ -1948,7 +1846,7 @@ mod tests {
         // A second, from Wayland, while the first waits for its target's finish.
         assert!(drags.wayland_started(4, true).is_empty());
         drags.moved(over_x11(5));
-        drags.grab_dropped(4, true);
+        drags.wayland_dropped(4, false);
         // A third: the first, the oldest, is refused.
         let effects = drags.x11_offered(SERVER, 2, CLIENT, PRESSED, over_x11(5));
         assert_eq!(
@@ -2053,24 +1951,10 @@ mod tests {
         assert!(drags.is_empty());
         drags.wayland_started(4, true);
         assert!(!drags.is_empty());
-        drags.grab_cancelled(4, true);
+        drags.wayland_cancelled(4);
         assert!(drags.is_empty());
         drags.x11_offered(SERVER, 1, CLIENT, PRESSED, Pick::Nothing);
         assert!(!drags.is_empty());
-    }
-
-    /// A Wayland drag is held while it is in the pointer's hand, and no more once it drops or ends,
-    /// and a drag that never was is not held.
-    #[test]
-    fn a_wayland_drag_is_held_while_it_is_in_the_hand() {
-        let mut drags = SeatDrags::<u32>::default();
-        assert!(!drags.holds_wayland(4));
-        drags.wayland_started(4, true);
-        assert!(drags.holds_wayland(4));
-        assert!(!drags.holds_wayland(5));
-        drags.moved(over_x11(5));
-        drags.grab_dropped(4, true);
-        assert!(!drags.holds_wayland(4), "dropping on X11 is not the hand's");
     }
 
     /// The X11 target's status is told to the source only while the drag is over an X11 window or
@@ -2096,7 +1980,7 @@ mod tests {
                 action: DragAction::Copy
             }]
         );
-        drags.grab_dropped(4, true);
+        drags.wayland_dropped(4, false);
         assert_eq!(
             drags.wayland_status(SERVER, 4, true, DragAction::Move),
             [Effect::Status {
@@ -2148,7 +2032,7 @@ mod tests {
         let mut drags = SeatDrags::<u32>::default();
         drags.wayland_started(4, true);
         drags.moved(over_x11(5));
-        drags.grab_dropped(4, true);
+        drags.wayland_dropped(4, false);
         assert!(drags.x11_gone(SERVER + 1).is_empty());
         assert_eq!(
             drags.x11_gone(SERVER),
@@ -2185,10 +2069,8 @@ mod tests {
             .expect("it starts");
         assert!(effects.contains(&Effect::Cancel { drag: 4 }), "{effects:?}");
         assert!(effects.contains(&Effect::Ended(DragKey::FromWayland(4))));
-        assert!(!drags.holds_wayland(4));
 
-        // An X11 drag in the hand when a Wayland one starts is refused too: only a Wayland drag
-        // in the hand is Smithay's to end.
+        // An X11 drag in the hand when a Wayland one starts is refused too.
         let mut drags = SeatDrags::<u32>::default();
         drags.x11_offered(SERVER, 1, CLIENT, PRESSED, Pick::Nothing);
         let effects = drags.wayland_started(4, true);

@@ -6,10 +6,10 @@ use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
-use xkbcommon::xkb::{self, Keycode, Keysym};
+use xkbcommon::xkb;
 use yuna_input::{
-    Act, GivenKeymap, Input, InputRefusal, KeyboardLayout, KeymapRefusal, MAX_GIVEN_KEYMAP,
-    SeatKeymap,
+    Act, GivenKeymap, Input, InputRefusal, KeyboardLayout, KeymapRefusal, Keysym, MAX_GIVEN_KEYMAP,
+    SeatKeymap, read_keymap,
 };
 use yuna_seat::{Device, Event, KeyboardTarget, Modifiers, Origin, Refusal, Space, Stamp, Target};
 use yuna_types::{ClientId, Point, SurfaceId};
@@ -104,9 +104,10 @@ fn tempfile() -> File {
 }
 
 fn given(layout: &str) -> GivenKeymap {
-    let mut text = keymap(layout).text().into_bytes();
+    let mut text = keymap(layout).text().as_bytes().to_vec();
     text.push(0);
-    GivenKeymap::read(&file_of(&text), text.len()).expect("a keymap")
+    let written = read_keymap(&file_of(&text), text.len()).expect("a keymap");
+    GivenKeymap::written(written).expect("the same")
 }
 
 /// The clock and the serials of the core.
@@ -571,20 +572,21 @@ fn the_seats_keymap_changes_once_no_key_is_held_on_it() {
 
 #[test]
 fn a_clients_keymap_is_refused_when_it_cannot_be_trusted() {
-    let text = keymap("us").text();
-    let read = |bytes: &[u8], size| GivenKeymap::read(&file_of(bytes), size).map(|_| ());
+    let us = keymap("us");
+    let text = us.text();
+    let read = |bytes: &[u8], size| read_keymap(&file_of(bytes), size);
     assert!(read(text.as_bytes(), text.len()).is_ok());
     // What follows its first NUL is no part of it.
     let longer = format!("{text}\0nothing");
     assert!(read(longer.as_bytes(), longer.len()).is_ok());
     assert!(matches!(
         read(text.as_bytes(), text.len() + 1),
-        Err(KeymapRefusal::Unread(_))
+        Err(KeymapRefusal::Unread)
     ));
     for size in [0, MAX_GIVEN_KEYMAP + 1, usize::MAX] {
         assert!(matches!(
             read(text.as_bytes(), size),
-            Err(KeymapRefusal::Size(_))
+            Err(KeymapRefusal::Size)
         ));
     }
     for bytes in [&b"xkb_keymap {\0"[..], b"\0", b"\xff\xfe", b"nothing"] {
@@ -597,8 +599,8 @@ fn a_clients_keymap_is_refused_when_it_cannot_be_trusted() {
     let (reader, _writer) = std::io::pipe().expect("a pipe");
     let reader = File::from(OwnedFd::from(reader));
     assert!(matches!(
-        GivenKeymap::read(&reader, 10),
-        Err(KeymapRefusal::Unread(_))
+        read_keymap(&reader, 10),
+        Err(KeymapRefusal::Unread)
     ));
 }
 
@@ -619,17 +621,14 @@ fn the_keymaps_that_programs_send_are_taken() {
         xkb_compat { include \"complete\" };\n\
         xkb_symbols { include \"pc+us+fr(oss):2+inet(evdev)\" };\n};\n";
     for text in [short, by_names] {
-        let read = GivenKeymap::read(&file_of(text.as_bytes()), text.len());
+        let read = read_keymap(&file_of(text.as_bytes()), text.len());
         assert!(read.is_ok(), "{read:?}");
     }
 }
 
 #[test]
 fn characters_that_no_key_types_have_a_keymap_made_for_them() {
-    let keysyms: Vec<Keysym> = "日本é"
-        .chars()
-        .map(|it| xkb::utf32_to_keysym(u32::from(it)))
-        .collect();
+    let keysyms: Vec<Keysym> = "日本é".chars().map(Keysym::of_char).collect();
     let (made, keys) = GivenKeymap::typing(&keysyms).expect("made");
     let mut stage = Stage::new("us");
     stage.key(AGENT, LEFT_SHIFT, true);
@@ -661,17 +660,18 @@ fn characters_that_no_key_types_have_a_keymap_made_for_them() {
                 key, pressed: true, ..
             } => {
                 let state = state.as_ref().expect("the keymap first");
-                typed.push(state.key_get_one_sym(Keycode::new(key + 8)));
+                typed.push(state.key_get_one_sym(xkb::Keycode::new(key + 8)).raw());
             }
             _ => {}
         }
     }
-    assert_eq!(typed, keysyms);
+    let wanted: Vec<u32> = keysyms.iter().map(|keysym| keysym.raw()).collect();
+    assert_eq!(typed, wanted);
     // The Shift that the agent holds is still there.
     assert!(tells_a_keymap(&stage.gone(typist)));
     assert_eq!(stage.now(), depressed(SHIFT));
 
-    assert!(GivenKeymap::typing(&[Keysym::a; 247]).is_some());
-    assert!(GivenKeymap::typing(&[Keysym::a; 248]).is_none());
-    assert!(GivenKeymap::typing(&[Keysym::NoSymbol]).is_none());
+    assert!(GivenKeymap::typing(&[Keysym::of_char('a'); 247]).is_some());
+    assert!(GivenKeymap::typing(&[Keysym::of_char('a'); 248]).is_none());
+    assert!(GivenKeymap::typing(&[Keysym::NO_SYMBOL]).is_none());
 }

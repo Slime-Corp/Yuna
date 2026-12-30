@@ -26,15 +26,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::AsFd;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
-use yuna_process::{Containment, INIT_EXECUTABLE, Seat, init_beside_current_exe};
+use yuna_process::{Containment, INIT_EXECUTABLE, Seat};
 use yuna_types::SeatId;
 
 use super::memory::SeatGroup;
+use crate::own_executables::own_executable;
 use crate::rest::{Source, Wake, insert_source};
 use crate::state::State;
 
@@ -86,7 +86,7 @@ impl SeatInit {
         wanted: Containment,
         woken: &Woken,
     ) -> Result<SeatInit, String> {
-        let init = init_path().map_err(|error| {
+        let init = own_executable(INIT_EXECUTABLE).map_err(|error| {
             format!(
                 "its seat's init cannot start: {error}. `cargo build -p yuna-process` builds \
                  {INIT_EXECUTABLE} beside Yuna's own executable, as a build of the workspace does"
@@ -166,26 +166,4 @@ impl SeatInit {
         self.stop_reading(handle);
         handle.remove(self.ended);
     }
-}
-
-/// Where `yuna-init` is: beside Yuna's executable, or, in a debug build alone, for a test's
-/// binary that cargo built in `target/<profile>/deps/`, in `target/<profile>/`, where cargo builds
-/// it. A release build looks beside its executable alone, as an installed Yuna's must. The error
-/// names the path beside the executable.
-fn init_path() -> io::Result<PathBuf> {
-    let beside = init_beside_current_exe();
-    #[cfg(debug_assertions)]
-    if beside.is_err() {
-        let executable = std::env::current_exe()?;
-        let built = executable
-            .parent()
-            .filter(|folder| folder.file_name().is_some_and(|name| name == "deps"))
-            .and_then(|deps| deps.parent())
-            .map(|profile| profile.join(INIT_EXECUTABLE))
-            .filter(|path| path.is_file());
-        if let Some(built) = built {
-            return Ok(built);
-        }
-    }
-    beside
 }

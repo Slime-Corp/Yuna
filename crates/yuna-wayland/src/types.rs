@@ -20,6 +20,15 @@ impl ClientId {
         ClientId(ClientIdInner::Wayland(id))
     }
 
+    /// Returns the underlying `wayland-server` client id, or `None` for a synthetic test id.
+    #[doc(hidden)]
+    pub fn raw(&self) -> Option<&wayland_server::backend::ClientId> {
+        match &self.0 {
+            ClientIdInner::Wayland(id) => Some(id),
+            ClientIdInner::Synthetic(_) => None,
+        }
+    }
+
     /// A synthetic client id for unit tests that run without a Wayland display.
     pub fn synthetic(id: u64) -> ClientId {
         ClientId(ClientIdInner::Synthetic(id))

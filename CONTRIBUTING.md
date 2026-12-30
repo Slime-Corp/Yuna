@@ -99,11 +99,11 @@ nix develop -c scripts/check.sh           # every check; what CI runs
 nix develop -c cargo run -- --help        # Yuna's options
 nix develop -c cargo run -- --headless --output 1920x1080@60,1   # Yuna without a screen
 nix develop -c cargo run -- mcp            # an MCP server on standard input and output
-nix develop -c cargo build -p yuna-process  # yuna-init, which `yuna mcp`'s programs need
+nix develop -c cargo build -p yuna-process  # yuna-init, which `yuna mcp`'s programs need; `yuna-keymap` comes with `yuna`
 nix develop -c cargo test --workspace     # the tests alone
 nix develop -c cargo test --locked -p yuna --test headless <name>   # the stories whose name holds <name>
 nix develop -c scripts/check.sh only wlcs   # WLCS's tests expected to pass, the module built first
-nix develop -c scripts/check.sh only references   # Yuna's own Wayland messages beside libwayland's, its seat beside Smithay's, its loop beside calloop
+nix develop -c scripts/check.sh only references   # Yuna's own Wayland messages beside libwayland's, its loop beside calloop
 nix develop -c cargo run -p yuna-wayland-generator   # writes the protocols' code again from their descriptions
 nix develop .#parity -c references/wayland/cost.sh   # what one message costs on each, in instructions
 nix develop .#fuzz -c scripts/fuzz.sh     # the fuzz targets, a minute each, on a nightly toolchain
@@ -382,9 +382,8 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
 6. `played-tests`, the tests of the headless compositor again, on the played screens
    ([the rule](docs/rules/outputs.md)): `YUNA_PLAYED_SCREENS=1 cargo test -p yuna --test headless <words>` runs some of them so;
 7. `references`, what Yuna writes itself beside the library that judges it, each in a project of its own: `references/wayland`
-   gives Yuna's messages and libwayland the same bytes, `references/seat` gives Yuna's seat and Smithay's the same devices,
-   `references/loop` gives Yuna's event loop and calloop the same scripts
-   ([the rule](docs/rules/independence.md));
+   gives Yuna's messages and libwayland the same bytes, `references/loop` gives Yuna's event loop and calloop the same
+   scripts ([the rule](docs/rules/independence.md));
 8. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
    module built here ([ADR-0149](docs/adr/0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md));
 9. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
@@ -410,7 +409,7 @@ It is for the work under way, never enough for a push to `main` ([the rule](docs
 commit, breaks the clone one way at a time (a wrong `rust-version`, code not formatted, a
 warning, one in the canaries' code, an `unsafe` block without its comment, a wrong edge or owner
 in the crate map, `unsafe` or a `static` it does not list, a `thread_local!`, a thread started
-outside `tasks::spawn`, a failing test, a faulty message answered otherwise than by libwayland, a client told otherwise than by Smithay's seat, a
+outside `tasks::spawn`, a failing test, a faulty message answered otherwise than by libwayland, a
 contract or a protocol changed without its file, a broken link, a licence refused, `AGENTS.md` too
 long, an ADR added, a fragment misnamed, SlimeEngine's or Opium's job leaving out the
 drawing path, a step or a parity scenario that no job of CI runs), and expects the step that guards against it to fail, for that reason; then does the same with the fast
@@ -422,7 +421,7 @@ building in `target/test-check`.
 Every cargo command of the check passes `--locked`: `Cargo.lock` changes only on purpose.
 `fuzz/Cargo.lock` and those of `references/` follow it: once Yuna's dependencies change,
 `cp Cargo.lock fuzz/ && cargo metadata --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null`
-updates the first, and the same with `references/loop`, `references/seat` and `references/wayland` the others.
+updates the first, and the same with `references/loop` and `references/wayland` the others.
 
 A new crate goes in `crates/` and its `Cargo.toml` holds the two lines `[lints]` and `workspace = true`, so
 that the workspace's lints (the `// SAFETY:` comment, documentation) reach it; the check refuses it

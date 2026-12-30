@@ -30,7 +30,6 @@ use yuna_motion::Change;
 use yuna_types::WindowId;
 
 use crate::command::refusal;
-use crate::input::window_of_surface;
 use crate::state::State;
 
 /// How long a valid token stays valid after it was asked, on Yuna's clock.
@@ -166,7 +165,7 @@ impl State {
     pub(crate) fn clear_urgency_of_focused(&mut self) {
         let focused = self
             .layout
-            .focused(self.served.id())
+            .focused(self.serving.served.id())
             .and_then(|window| self.windows.get(&window));
         if let Some(toplevel) = focused.and_then(|surface| self.toplevels.get_mut(surface)) {
             toplevel.urgent = false;
@@ -176,7 +175,7 @@ impl State {
     /// Marks `window` urgent, unless it has the seat's focus.
     pub(crate) fn mark_urgent(&mut self, window: WindowId) {
         // A window that has the seat's focus already needs no one's attention.
-        if self.layout.focused(self.served.id()) == Some(window) {
+        if self.layout.focused(self.serving.served.id()) == Some(window) {
             return;
         }
         let toplevel = self
@@ -192,27 +191,11 @@ impl State {
     /// Whether a token was asked as a valid one must be: for a surface that lives, with a serial
     /// the seat sent there (see the module's documentation).
     fn token_asked_validly(&self, data: &XdgActivationTokenData) -> bool {
-        let (Some((serial, _)), Some(surface), Some(seat)) =
-            (&data.serial, &data.surface, &self.seat)
-        else {
+        let (Some((serial, _)), Some(surface)) = (&data.serial, &data.surface) else {
             return false;
         };
-        if !surface.is_alive() {
-            return false;
-        }
-        let keyboard_on_surface = seat.keyboard.current_focus().as_ref() == Some(surface);
-        let key_pressed = seat
-            .last_key_press
-            .as_ref()
-            .is_some_and(|(pressed, _)| pressed == serial);
-        let pressed_on_window = seat
-            .last_button_press
-            .as_ref()
-            .is_some_and(|(pressed, window)| {
-                pressed == serial && window_of_surface(surface).as_ref() == Some(window)
-            });
-        pressed_on_window
-            || (keyboard_on_surface && (seat.keyboard.last_enter() == Some(*serial) || key_pressed))
+        surface.is_alive()
+            && self.answers_the_user(self.serving.served.id(), (*serial).into(), surface)
     }
 
     /// Forgets the oldest tokens of `client`, the client asking a new one, until it has room for

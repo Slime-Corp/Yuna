@@ -1,10 +1,9 @@
 # How an input is read, and with which keymap
 
-Concerns: `crates/yuna-input`, `crates/yuna/src/seat_check.rs`, `references/seat`
+Concerns: `crates/yuna-input`, `crates/yuna/src/input.rs`, `crates/yuna/src/virtual_input`, `crates/yuna/src/bin/yuna-keymap.rs`
 
 What a device does goes through one chain, `Input::handle`, which reads its keys with its keymap, then gives them to
-[the seat's rules](seat.md). `yuna-input` owns libxkbcommon and holds the keyboards' states; Yuna compiles its keymaps with it, and
-uses the rest [from M2.12e](#not-built-yet).
+[the seat's rules](seat.md). `yuna-input` owns libxkbcommon, by the few functions that it declares itself, and holds the keyboards' states.
 
 ## The chain
 
@@ -24,7 +23,9 @@ uses the rest [from M2.12e](#not-built-yet).
 - **Two keymaps of the same text are one for the clients**, who are not told it again.
 - **A keyboard that changes its keymap keeps its keys held**, read by the new one as if they were pressed there: a Caps Lock held locks there,
   one locked before does not stay. The seat's own does not change while keys are held on it.
-- **Keymaps are compiled where the seat is, once (owner)**: a click sent after a change must not pass before it.
+- **The seat's keymap is compiled where the seat is, once (owner)**: a click sent after a change must not pass before it. A client's is
+  [read elsewhere first](#a-clients-keymap).
+- **A character that no key types has a keymap made for it**, a keyboard's of its own: what the agent holds waits for its keyboard to come back.
 
 ## Modifiers that a device asks
 
@@ -36,21 +37,27 @@ uses the rest [from M2.12e](#not-built-yet).
 
 - **It releases its keys, the last pressed first, its buttons, and the modifiers that it asked**, its group too.
 - **What others hold stays**: what another device asked too, and the group of the last who asked. Once the last who asked is gone, what the
-  keys held do comes back; a lock that it undid does not. A mask alone, as Yuna takes back today, undoes theirs. Checked by `a_device_that_goes_takes_what_is_its_own_and_nothing_else`.
+  keys held do comes back; a lock that it undid does not. Checked by `a_device_that_goes_takes_what_is_its_own_and_nothing_else`.
 - **None of this puts its keyboard in use.** If it had brought it, the seat's own comes back.
 
 ## A client's keymap
 
-- **It is read, never mapped, and refused past 1 MiB**: a file cut while a map of it is read would end Yuna.
+- **A process of its own reads it, `yuna-keymap`, which ends at once (owner)**: it compiles the text, and writes it out again for Yuna, which
+  compiles that alone. Yuna never opens the client's file, and no client waits for another's keymap. Refused: a grammar of ours in
+  front of libxkbcommon, which would refuse keymaps that programs send, or follow each of its versions.
+- **It is bounded**: 1 MiB read, 256 KiB written out, one second of processor, 256 MiB of memory, 5 s in all. One that fails, takes too long
+  or writes too much has its keymap refused, as one that XKB does not compile: the keyboard is as before it. Past the 5 s nothing
+  waits for it, even if a file that never answers holds it in the kernel.
+- **It is read, never mapped**: a file cut while a map of it is read ends its reader.
+- **It includes XKB's own files alone, by plain names**: `wtype` sends such keymaps.
+- **While it is read, all that its client's virtual devices do waits, in order**, so that a click made after a key comes after it. Past 4,096 steps,
+  the ends of its devices counted, or 16 keymaps waiting, the client is ended: what it did cannot be dropped in silence. Its `wl_display.sync` does not wait: it may be answered some
+  milliseconds before its keys reach the window ([debt](../debt.md)).
+- **Nothing watches when no keymap is read**: the process and its time limit are the two sources, gone with it.
 
-## Beside Smithay's keyboard
+## A virtual device
 
-- **Smithay has one keyboard, which starts anew at each change of keymap.** `references/seat` gives it one for each keymap in use, so that it
-  judges the modifiers and the groups of each; what a device leaves when it goes is foreseen there by the test, then judged.
-- In Yuna itself, `SeatDifference` names four: `KeysOfAKeymap`, `ModifiersOfAKeymap`, `LayoutUnderAKeymap` and
-  `ModifiersOfADeviceGone`. A headless story shows each.
-
-## Not built yet
-
-- **Yuna's own keys and its clients' go through the chain** at [M2.12e](../plan/m2.12-seats-and-input.md), with the characters that no key
-  types, on a keymap made for them. Until then Smithay's keyboard types them, one state for all.
+- **What a client did before it left is still done**, once its keymap is read: tools type, then exit. With nothing left to do, the reading
+  ends with it, and what its devices hold is let go at once.
+- **A virtual pointer's requests wait for its `frame`**, as `wlr-virtual-pointer` says: motions are merged, 32 acts at most are kept, then done.
+- **A client has 8 virtual devices at most**: those past it do nothing. Each is a keyboard's state, and what it holds.
