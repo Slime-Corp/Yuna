@@ -62,7 +62,7 @@ use crate::showing::{Drawing, Presented, ToShow};
 use crate::state::State;
 
 /// The most frames the GPU is given and not done with: one an output, and as many of outputs that
-/// went. With as many, refreshes arrange the windows, call their clients back and draw nothing, until
+/// went or drawn at the pointer. With as many, refreshes arrange the windows, call their clients back and draw nothing, until
 /// one is done: a GPU that hangs while outputs come and go holds no more images.
 pub(crate) const MOST_FRAMES_OUT: usize = 2 * MAX_OUTPUTS;
 
@@ -161,8 +161,12 @@ pub(crate) struct FramesOut {
     held: HeldFrames,
     /// How long a frame may be drawn, in place of [`frame_bound`]: a test's.
     bound: Option<Duration>,
-    /// Those of outputs that went, each with the image it is drawn into.
+    /// Those of outputs that went, each with the image it is drawn into, and those drawn at the
+    /// pointer that their outputs hold no more.
     aside: Vec<(GivenFrame, Target)>,
+    /// The images drawn at the pointer that no capture asks any more: freed once no copy reads them,
+    /// which the loop would else wait for. As many as copies out at most.
+    let_go: Vec<Target>,
 }
 
 impl FramesOut {
@@ -173,6 +177,7 @@ impl FramesOut {
             held: HeldFrames::Free,
             bound: None,
             aside: Vec::new(),
+            let_go: Vec::new(),
         }
     }
 
@@ -462,11 +467,19 @@ impl State {
         self.frames_out.aside.push((given, old.unwrap_or(target)));
     }
 
-    /// Keeps aside what the GPU may still use of `drawn`, which its output no longer holds.
-    pub(crate) fn keep_drawn_at_pointer_aside(&mut self, drawn: DrawnAtPointer) {
-        if let Some(given) = drawn.given {
-            self.frames_out.aside.push((given, drawn.target));
+    /// Lets `drawn` go, which its output no longer holds, once the GPU uses nothing of it.
+    pub(crate) fn let_go_of_drawn_at_pointer(&mut self, drawn: DrawnAtPointer) {
+        match drawn.given {
+            Some(given) => self.frames_out.aside.push((given, drawn.target)),
+            None => self.frames_out.let_go.push(drawn.target),
         }
+        self.free_images_let_go();
+    }
+
+    /// Frees the images let go that the GPU is done with.
+    pub(crate) fn free_images_let_go(&mut self) {
+        let FramesOut { let_go, .. } = &mut self.frames_out;
+        let_go.retain(|target| !target.canvas.is_unused());
     }
 
     /// Gives back what `given`, done, held: its list to the scene, its dmabufs to their clients.

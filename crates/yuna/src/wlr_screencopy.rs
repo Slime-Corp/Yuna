@@ -202,7 +202,8 @@ impl WlrFrame {
     /// stops counting as soon as it leaves the copies in progress.
     pub(crate) fn last_picture(&self, state: &State) -> Option<Shown> {
         let last = state.wlr_copies.last(self).map(|copy| &copy.shown);
-        state.captures_out.copied_for(self).or(last).cloned()
+        let mut copied = state.captures_out.copied_for(self);
+        copied.next_back().or(last).cloned()
     }
 
     /// Whether it is the frame `frame`.

@@ -191,13 +191,20 @@ impl State {
     /// that calls its client back, but is no cause of what that frame shows. While the output's
     /// last frame is in flight, the refresh is only noted wanted: it is armed when that one ends.
     pub(crate) fn arm_refresh(&mut self, output: OutputId) {
-        self.arm_refresh_from(output, self.clock.now());
+        self.arm_refresh_from(output, self.clock.now(), false);
+    }
+
+    /// Arms `output`'s next refresh, unless it is armed already, for a frame that draws nothing on
+    /// it: as late as it can be, so that what a program commits meanwhile is drawn with it, at the
+    /// refresh where it would have shown. Whatever else arms it has it come as soon as ever.
+    pub(crate) fn arm_late_refresh(&mut self, output: OutputId) {
+        self.arm_refresh_from(output, self.clock.now(), true);
     }
 
     /// Arms `output`'s next refresh as [`State::arm_refresh`] would have at `now`, or just before:
     /// one that waited for a frame is due when it would have been had the loop learned that frame's
     /// end at once, though it learned it later.
-    fn arm_refresh_from(&mut self, output: OutputId, now: Duration) {
+    fn arm_refresh_from(&mut self, output: OutputId, now: Duration, late: bool) {
         let deadline = Deadline::Refresh(output);
         let Some(index) = self.output_index(output) else {
             return;
@@ -212,7 +219,12 @@ impl State {
         // At a fixed rate nothing is paced: a refresh armed stands, as before VRR.
         let variable = output.screen.timing().is_variable();
         let armed = self.clock.is_armed(deadline);
-        if armed && (!variable || paced || output.armed_for_content) {
+        let stands = if output.armed_late {
+            late
+        } else {
+            !variable || paced || output.armed_for_content
+        };
+        if armed && stands {
             return;
         }
         // While its motion runs, a frame is ready no sooner than just after the time its last
@@ -231,15 +243,18 @@ impl State {
                 now,
                 last: output.last_refresh,
                 paced,
+                late,
                 samples_after,
             },
         );
         if armed && output.armed.at <= aim.at {
             // The refresh armed for nothing new comes first already: it draws the new content.
-            output.armed_for_content = true;
+            output.armed_for_content = !paced;
+            output.armed_late = false;
             return;
         }
         output.armed_for_content = !paced;
+        output.armed_late = late;
         output.armed = aim;
         // A refresh armed anew is a new frame; one aimed again keeps its id (ADR-0155).
         if !armed {
@@ -256,7 +271,7 @@ impl State {
         if let Some(index) = self.output_index(output)
             && let Some(wanted) = self.outputs[index].refresh_wanted.take()
         {
-            self.arm_refresh_from(output, wanted.max(ended));
+            self.arm_refresh_from(output, wanted.max(ended), false);
         }
     }
 

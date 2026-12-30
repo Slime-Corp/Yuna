@@ -6,7 +6,8 @@
 //! armed, since a commit or a change of the layout is on its way to the screen; else the frame
 //! its buffer holds, copied at once. A Wayland client's later frames of one session ask a *new*
 //! frame instead: they wait for a refresh that draws something (`screencopy.rs`). Nothing is
-//! drawn for a capture: a capture waiting on an output at rest waits until something changes.
+//! drawn for a capture, but what shows at the pointer for one that asks it (`at_pointer.rs`): a
+//! capture waiting on an output at rest waits until something changes.
 //!
 //! An agent's capture is an image whose pixels map to the output's logical units by its
 //! [`CaptureMapping`]: at the logical size a pixel is a unit, at the physical size a pixel is
@@ -932,7 +933,8 @@ impl State {
     /// nothing new, so that a client asking frames again and again costs one copy a refresh at most.
     /// An agent's, one at a time, is copied at once instead, unless the output lost its frame to a
     /// drawing that failed: a refresh then draws it again. One that asks what shows at the pointer
-    /// waits for a refresh of its own, which draws that for it.
+    /// waits for a refresh, which draws that for it, as late as it can: a program that draws because the
+    /// pointer moved is drawn with it.
     fn capture_ready(&mut self, capture: u64) {
         let mut waiting = self.pending_captures.iter();
         let Some(at) = waiting.position(|pending| pending.capture == capture) else {
@@ -970,7 +972,8 @@ impl State {
             // The frame in flight is new too, and was drawn without what shows at the pointer.
             pending.new_content &= shown.frame_to_show().is_none();
             if !pending.new_content && !armed {
-                self.schedule_refresh(output, crate::rest::DrawCause::Capture);
+                self.note_draw_cause(output, crate::rest::DrawCause::Capture);
+                self.arm_late_refresh(output);
             }
             return;
         }

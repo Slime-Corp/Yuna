@@ -75,7 +75,7 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
 - **A capture lowers its own rate rather than cost a game a frame, and says so**: Stage 4, with a game's frames measured beside
   one.
 - **Consent, asked before a client captures**: with the desktop, through the share picker.
-- **A cursor that a program only names** (an arrow, a hand) shows in no capture: Stage 2b, with the cursor themes.
+- **A cursor that a program only names** (an arrow, a hand) shows in no capture: what shows waits for the owner.
 - **HDR captures**: Stage 5.
 
 This page was written with M2.10, from ADRs

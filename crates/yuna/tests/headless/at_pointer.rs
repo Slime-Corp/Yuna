@@ -14,15 +14,16 @@ use yuna_clock::ClockMode;
 use yuna_types::WindowId;
 
 use crate::BLUE;
-use crate::capture_client::{FailureReason, Format, Options};
+use crate::capture_client::{CaptureClient, FailureReason, Format, Options};
 use crate::captures::{capture_request, image_of, wait_for};
-use crate::captures_out::{Story, WHOLE, copy_into_a_dmabuf};
+use crate::captures_out::{Story, WHOLE, copy_into_a_dmabuf, small_output};
 use crate::client::Client;
 use crate::input_client::{InputClient, Shape};
 use crate::input_net::SEAT;
 use crate::mcp::Mcp;
 use crate::seats::{inside, open, windows_of};
 use crate::selection_client::SelectionClient;
+use crate::wlr_capture_client::WlrCaptureClient;
 
 const GREEN: u32 = 0xFF_00_FF_00;
 const GREEN_RGB: [u8; 3] = [0, 255, 0];
@@ -247,7 +248,7 @@ fn a_pointer_that_moves_answers_a_session_that_asks_cursors() {
     let mut capture = pointed.story.ext();
     let painted = capture.start_session_with(&name, Options::PaintCursors);
     let plain = capture.start_session(&name);
-    let ask = |capture: &mut crate::capture_client::CaptureClient, session| {
+    let ask = |capture: &mut CaptureClient, session| {
         capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1)
     };
     let first = [painted, plain].map(|session| ask(&mut capture, session));
@@ -302,6 +303,129 @@ fn a_pointer_that_moves_answers_a_session_that_asks_cursors() {
     capture.destroy_frame(next[1]);
     capture.roundtrip(&mut pointed.story.compositor);
     pointed.story.assert_over();
+}
+
+/// A program that draws because the pointer moved is drawn at the refresh where it would have been
+/// without the session that asks cursors, and the session's frame has both.
+#[test]
+fn a_session_that_asks_cursors_delays_no_frame() {
+    let presented = |options| {
+        let mut pointed = Pointed::new(ClockMode::Manual);
+        let name = pointed.story.name();
+        let mut capture = pointed.story.ext();
+        let session = capture.start_session_with(&name, options);
+        let ask = |capture: &mut CaptureClient| {
+            capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1)
+        };
+        let first = ask(&mut capture);
+        pointed.story.serve_ext(&mut capture);
+        capture.destroy_frame(first);
+        let next = ask(&mut capture);
+        pointed.story.serve_ext(&mut capture);
+        let compositor = &mut pointed.story.compositor;
+        compositor
+            .advance(Duration::from_millis(1_003))
+            .expect("the clock moves");
+        let began = compositor.now();
+        pointed.move_by((40.0, 0.0));
+        let compositor = &mut pointed.story.compositor;
+        for by in [Duration::ZERO, Duration::ZERO, Duration::from_millis(1)] {
+            compositor.advance(by).expect("the clock moves");
+        }
+        pointed.story.commit(BLUE);
+        pointed.story.serve_ext(&mut capture);
+        let told = capture.frame(next).clone();
+        assert!(told.ready, "{told:?}");
+        assert_eq!(capture.pixel(next, 100, 100)[..3], [255, 0, 0], "blue");
+        told.presented.expect("a time") - began
+    };
+    let plain = presented(Options::empty());
+    assert_eq!(presented(Options::PaintCursors), plain);
+}
+
+/// Only what shows at the pointer is news: neither a cursor's commit that draws nothing, nor one of a
+/// surface that is the cursor no more.
+#[test]
+fn a_commit_that_changes_nothing_at_the_pointer_is_no_news() {
+    let mut pointed = Pointed::new(ClockMode::Manual);
+    let name = pointed.story.name();
+    let mut capture = pointed.story.ext();
+    let session = capture.start_session_with(&name, Options::PaintCursors);
+    let ask =
+        |capture: &mut CaptureClient| capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    let first = ask(&mut capture);
+    pointed.story.serve_ext(&mut capture);
+    capture.destroy_frame(first);
+    let next = ask(&mut capture);
+    pointed.story.serve_ext(&mut capture);
+    let cursor = pointed.cursor.clone();
+    pointed.program.client.request_frame_of(&cursor, 0);
+    pointed.commit_cursor();
+    pointed.story.serve_ext(&mut capture);
+    assert!(!capture.frame(next).ready, "nothing was drawn");
+
+    // Another surface takes its place.
+    let other = pointed.program.client.bare_surface();
+    let serial = pointed.program.pointer_enter_serial();
+    pointed.program.set_cursor(serial, Some(&other));
+    fill(&mut pointed.program.client, &other, 8, BLUE);
+    other.commit();
+    pointed.settle();
+    pointed.story.serve_ext(&mut capture);
+    assert!(capture.frame(next).ready);
+    capture.destroy_frame(next);
+    let last = ask(&mut capture);
+    pointed.story.serve_ext(&mut capture);
+    fill(&mut pointed.program.client, &cursor, 16, GREEN);
+    pointed.commit_cursor();
+    pointed.story.serve_ext(&mut capture);
+    assert!(!capture.frame(last).ready, "it shows no more");
+}
+
+/// A wlr frame given while an earlier one of its region is still copied tells the place of the cursor
+/// in that one too.
+#[test]
+fn damage_counts_the_cursors_of_the_copies_still_out() {
+    let mut pointed = Pointed::new(ClockMode::Manual);
+    let name = pointed.story.name();
+    let mut wlr = pointed.story.wlr();
+    let ask = |wlr: &mut WlrCaptureClient| {
+        let frame = wlr.frame_with_pointer(&name, None);
+        wlr.copy(frame, Format::Xrgb8888, WHOLE, true);
+        frame
+    };
+    let first = ask(&mut wlr);
+    pointed.story.serve_wlr(&mut wlr);
+    assert!(wlr.events(first).ready());
+    pointed.story.compositor.hold_captures(true);
+    pointed.move_by((40.0, 0.0));
+    let second = ask(&mut wlr);
+    pointed.story.serve_wlr(&mut wlr);
+    // Back where the first copy has it.
+    pointed.move_by((0.0, 0.0));
+    let third = ask(&mut wlr);
+    pointed.story.serve_wlr(&mut wlr);
+    pointed.story.compositor.hold_captures(false);
+    pointed.story.serve_wlr(&mut wlr);
+    assert!(wlr.events(second).ready() && wlr.events(third).ready());
+    let (x, y, ..) = pointed.cursor_at((40, 0));
+    let told = &wlr.events(third).damage;
+    let holds = |&(left, top, width, height): &Place| {
+        left <= x && top <= y && x + 16 <= left + width && y + 16 <= top + height
+    };
+    assert!(told.iter().any(holds), "{told:?} without ({x}, {y})");
+}
+
+/// With as many outputs as Yuna has at most, the cursor shows still.
+#[test]
+fn a_cursor_shows_with_every_output_there_can_be() {
+    let mut pointed = Pointed::new(ClockMode::Manual);
+    let compositor = &mut pointed.story.compositor;
+    while compositor.add_output(small_output()).is_ok() {}
+    assert_eq!(compositor.output_descriptions().len(), 16);
+    pointed.settle();
+    let expected = pointed.cursor_at((0, 0));
+    assert_eq!(pointed.more(), Some((expected, GREEN_RGB)));
 }
 
 /// `overlay_cursor` shows it to a wlr frame, whole or of a region, in `wl_shm` or a dmabuf; a frame
@@ -431,7 +555,7 @@ fn a_loss_or_an_output_removed_ends_the_captures_with_the_cursor() {
     pointed.story.serve_ext(&mut capture);
     assert!(capture.frame(given).ready);
     capture.destroy_frame(given);
-    let another = crate::captures_out::small_output();
+    let another = small_output();
     pointed
         .story
         .compositor
@@ -477,6 +601,8 @@ fn an_agent_asks_the_cursor() {
     let mut image = |id: u64, arguments: Value| {
         mcp.send(&capture_request(id, arguments));
         mcp.replies();
+        // The manual clock never passes real time.
+        std::thread::sleep(Duration::from_millis(25));
         let moved = mcp.call("clock", json!({"action": "advance", "by_ms": 20}));
         assert_eq!(moved["isError"], json!(false), "{moved}");
         let reply = wait_for(&mut mcp, id, Duration::from_secs(10));

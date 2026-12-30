@@ -720,7 +720,7 @@ impl State {
             });
             let offset = offset.map(|by| (f64::from(by.x), f64::from(by.y)));
             let root = yuna_wayland::ObjectId::from_raw(root.id());
-            self.pointer_surface_committed(&root, offset);
+            self.pointer_surface_committed(&root, offset, content);
         }
         surfaces.clear();
         self.applied_in_tree = surfaces;

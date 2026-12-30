@@ -122,8 +122,8 @@ impl CapturesOut {
             .map(|copy| &copy.client)
     }
 
-    /// The newest picture of this manager's region still being copied.
-    pub(crate) fn copied_for(&self, request: &WlrFrame) -> Option<&Shown> {
+    /// The pictures of this manager's region still being copied, the newest last.
+    pub(crate) fn copied_for(&self, request: &WlrFrame) -> impl DoubleEndedIterator<Item = &Shown> {
         let copies = self.out.iter().flat_map(|out| match &out.to {
             CopiedTo::Clients(copies) => copies.as_slice(),
             CopiedTo::Agent(_) => &[],
@@ -131,7 +131,7 @@ impl CapturesOut {
         let its = copies.filter(|copy| {
             matches!(&copy.waiting, Some(ClientEnd::Wlr(frame)) if frame.same_region(request))
         });
-        its.map(|copy| &copy.copied.shown).next_back()
+        its.map(|copy| &copy.copied.shown)
     }
 
     /// Abandons the clients' frames that `are_they` names, and gives them: their buffers are
@@ -227,11 +227,13 @@ pub(crate) struct LastCopy {
     changes: Watch,
 }
 
-/// What of `part` of an output of `size` changed from `last` to `shown`, from `part`'s corner; all of
-/// it for a client that copied nothing of the output at that size.
-fn damage_since(
-    last: Option<&LastCopy>,
-    shown: &Shown,
+/// What of `part` of an output of `size` changed from `last`, and from the copies `between` that its
+/// client has not yet, to `shown`, from `part`'s corner; all of it for a client that copied nothing of the
+/// output at that size.
+fn damage_since<'a>(
+    last: Option<&'a LastCopy>,
+    between: impl Iterator<Item = &'a Shown>,
+    shown: &'a Shown,
     size: (u32, u32),
     part: PixelRect,
 ) -> Vec<PixelRect> {
@@ -242,13 +244,16 @@ fn damage_since(
     };
     match last.filter(|last| last.size == size) {
         Some(last) => {
-            // Where what shows at the pointer was, and where it is.
-            let at_pointer = [&last.shown.at_pointer, &shown.at_pointer];
-            let at_pointer = at_pointer
-                .into_iter()
-                .filter(|_| last.shown.at_pointer != shown.at_pointer)
-                .flatten()
-                .map(|shown| shown.rect);
+            // Each place where what shows at the pointer was, and where it is.
+            let mut at_pointer: Vec<_> = std::iter::once(&last.shown)
+                .chain(between)
+                .chain([shown])
+                .map(|shown| &shown.at_pointer)
+                .collect();
+            at_pointer.dedup();
+            let changed_there = at_pointer.len() > 1;
+            let at_pointer = at_pointer.into_iter().flatten().map(|shown| shown.rect);
+            let at_pointer = at_pointer.filter(|_| changed_there);
             let changed = last.changes.rects().into_iter().chain(at_pointer);
             changed
                 .filter_map(|rect| crate::changes::common(rect, part))
@@ -665,9 +670,15 @@ impl State {
             ClientEnd::Wlr(frame) => self.wlr_copies.last(frame),
         };
         let shown = output.shown_in_copy(pointer_of);
+        let wlr = match &end {
+            ClientEnd::Ext(_) => None,
+            ClientEnd::Wlr(frame) => Some(frame),
+        };
+        let between = wlr.into_iter();
+        let between = between.flat_map(|frame| self.captures_out.copied_for(frame));
         ClientCopy {
             client: end.client().clone(),
-            damage: damage_since(last, &shown, size, part),
+            damage: damage_since(last, between, &shown, size, part),
             copied_before: last.is_some(),
             waiting: Some(end),
             abandoned: Arc::default(),
@@ -695,6 +706,7 @@ impl State {
             to,
             ..
         } = out.remove(at);
+        self.free_images_let_go();
         let (writes, pixels) = match ended.ended {
             Ok(ended) => ended,
             Err(error) => return self.copy_failed(output, to, &error),

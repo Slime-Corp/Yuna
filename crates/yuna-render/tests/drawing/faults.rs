@@ -142,3 +142,25 @@ fn a_readback_without_memory_is_refused() {
     assert_eq!(refused.err(), Some(RenderError::OutOfMemory));
     assert_valid();
 }
+
+/// A canvas says whether the GPU still uses it, a copy of it included: dropped then, it is waited for.
+#[test]
+fn a_canvas_is_in_use_until_its_last_copy_is_over() {
+    let (mut renderer, mut stage, _) = covered();
+    let mut canvas = renderer.canvas(SIZE, FORMAT, 1).expect("a canvas");
+    assert!(canvas.is_unused());
+    let list = stage.latch().expect("a list");
+    let mut readback = renderer.waiter().readback(64 * 48 * 4).expect("memory");
+    let (frame, _) = draw(&mut renderer, &mut canvas, &list, &mut stage.buffers);
+    renderer.wait(&frame, PATIENCE).expect("drawn");
+    assert!(canvas.is_unused());
+    renderer.fail(Fault::Hang(true));
+    let copy = renderer
+        .copy(&mut canvas, &frame, WHOLE, None, &mut readback)
+        .expect("a copy");
+    assert_eq!(renderer.is_done(&frame), Ok(true), "its drawing is over");
+    assert!(!canvas.is_unused());
+    renderer.fail(Fault::Hang(false));
+    renderer.waiter().wait(copy, PATIENCE).expect("copied");
+    assert!(canvas.is_unused());
+}

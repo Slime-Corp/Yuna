@@ -166,7 +166,11 @@ read again.
   loop would wait there until another program connects. Linux has no accept that never waits on a
   shared socket. Kept: an engine is no sandboxed program, and already acts as the user.
 - A cursor that a program names (`cursor-shape-v1`: an arrow, a hand) rather than draws is recorded, not
-  drawn: a capture that asks the cursor shows none then. Paid at Stage 2b, with the cursor themes.
+  drawn: a capture that asks the cursor shows none then. Waits for the owner: a plain arrow now, or
+  nothing until the cursor themes of Stage 2b.
+- An X11 program's cursor on an output of a fractional scale is as large as whole logical units, so up to
+  a pixel larger or smaller than XWayland drew it, and filtered (`scene/read.rs`): seen in the captures
+  that ask the cursor alone. Read in the code, not measured. Paid with the cursor themes, at Stage 2b.
 - An X11 drag's icon is a menu, drawn in its output's image, and so in every capture; a Wayland drag's shows
   only in those that ask it. Touch has no drag: Yuna has no touch.
 - A client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
@@ -1240,8 +1244,8 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - The scene draws the old place of a node that went, or left the view, even where opaque entries
   hide it: a hidden popup that closes redraws its box once. Kept: too much is drawn, never too
   little, and to know better the latch would compare the order of what was in front, then and now.
-- A scene has 16 views and Yuna 16 outputs at most: with that many, none is left for a capture of one
-  window. Captures copy their output's image, and take no view, until clients capture windows, at
+- A scene has 17 views, one for what shows at the pointer, and Yuna 16 outputs at most: with that many,
+  none is left for a capture of one window. Captures copy their output's image, and take no view, until clients capture windows, at
   Stage 2b ([the rules](rules/captures.md#not-built-yet)): paid there.
 - Reordering what an output shows sends the fewest moves, but the scene applies each by walking
   its siblings: a client that shuffles thousands of subsurfaces at each commit costs the square of

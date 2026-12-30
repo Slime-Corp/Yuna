@@ -342,6 +342,8 @@ pub(crate) struct OutputState {
     pub content_pending: bool,
     /// Whether the armed refresh was armed for something new, unpaced.
     pub armed_for_content: bool,
+    /// Whether the armed refresh waits as long as it can ([`State::arm_late_refresh`]).
+    pub armed_late: bool,
     /// How many refreshes in a row were armed for something new and drew nothing, its buffers
     /// all outside the output: from two, refreshes are paced again, so that a client that
     /// keeps doing so never loops.
@@ -570,6 +572,7 @@ impl State {
             sampled_at: Duration::ZERO,
             content_pending: false,
             armed_for_content: false,
+            armed_late: false,
             content_misses: 0,
             failed_drawings: FailedDrawings::default(),
             failed_copies: FailedDrawings::default(),
@@ -861,7 +864,7 @@ impl State {
             self.keep_flight_aside(flight, removed.target);
         }
         if let Some(drawn) = removed.at_pointer {
-            self.keep_drawn_at_pointer_aside(drawn);
+            self.let_go_of_drawn_at_pointer(drawn);
         }
         self.display_handle
             .disable_global::<State>(removed.global.clone());

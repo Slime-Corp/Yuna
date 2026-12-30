@@ -31,7 +31,7 @@ const NOT_DRAWN: &str = "the pointer could not be drawn";
 pub(crate) struct AtPointer {
     /// Its surfaces, back to front, each with the output's pixel where its top-left corner lies.
     pub surfaces: Vec<(ObjectId, (i32, i32))>,
-    /// How many times one was committed so far: what they hold.
+    /// How many times one was drawn again so far: what they hold.
     commits: u64,
     /// The output's pixels that hold them.
     pub rect: PixelRect,
@@ -151,18 +151,31 @@ impl State {
         }
     }
 
-    /// A surface shown at the pointer, `surface`, was committed, its content moved by `offset` from
-    /// where it was.
+    /// The tree of `surface`, a cursor or a drag's icon, was committed, its content moved by `offset`
+    /// from where it was, and `drawn` again or not. One that does not show at the pointer changes nothing
+    /// there.
     pub(crate) fn pointer_surface_committed(
         &mut self,
         surface: &ObjectId,
         offset: Option<(f64, f64)>,
+        drawn: bool,
     ) {
+        let is_icon = self
+            .x11
+            .drags
+            .icon()
+            .is_some_and(|(icon, _)| icon == *surface);
         if let Some(offset) = offset {
             self.x11.drags.move_icon(surface, offset);
         }
         if let Some(data) = self.seat_mut() {
-            data.pointer_commits += 1;
+            let is_cursor = matches!(
+                data.protocol.cursor(),
+                Cursor::Surface { surface: cursor, .. } if cursor == surface
+            );
+            if drawn && (is_cursor || is_icon) {
+                data.pointer_commits += 1;
+            }
             if let Some(offset) = offset {
                 data.protocol.move_cursor(surface, offset);
             }
@@ -176,18 +189,13 @@ impl State {
             .pending_captures
             .iter()
             .any(|pending| pending.frame == Some(frame) && pending.destination.with_pointer());
-        let output = &mut self.outputs[index];
-        let is_drawn = |drawn: &DrawnAtPointer| drawn.given.is_none();
-        if !asked {
-            // Kept while captures ask it one after another: let go at the first frame that no one
-            // asks it of.
-            output.at_pointer.take_if(|drawn| is_drawn(drawn));
-            return;
-        }
-        let Some(shown) = self.at_pointer(index) else {
-            self.outputs[index]
-                .at_pointer
-                .take_if(|drawn| is_drawn(drawn));
+        // Kept while captures ask it one after another: let go at the first frame that no one asks it
+        // of.
+        let shown = asked.then(|| self.at_pointer(index)).flatten();
+        let Some(shown) = shown else {
+            if let Some(last) = self.outputs[index].at_pointer.take() {
+                self.let_go_of_drawn_at_pointer(last);
+            }
             return;
         };
         if let Err(error) = self.draw_at_pointer(index, frame, shown) {
@@ -209,7 +217,7 @@ impl State {
             Some(last) if last.given.is_none() && last.target.canvas.size() == size => last.target,
             last => {
                 if let Some(last) = last {
-                    self.keep_drawn_at_pointer_aside(last);
+                    self.let_go_of_drawn_at_pointer(last);
                 }
                 if self.too_many_frames_out() {
                     return Err(crate::flights::overdue_frame(self.outputs[index].id));
