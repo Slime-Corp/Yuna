@@ -278,7 +278,9 @@ impl<D: Woken> LoopHandle<D> {
         self.timer_at(name, monotonic_now().saturating_add(after), callback)
     }
 
-    /// Runs `callback` once `CLOCK_MONOTONIC` reaches `at`: in the next round if it has already.
+    /// Runs `callback` once `CLOCK_MONOTONIC` reaches `at`: in the next round if it has already. For the
+    /// comparison with calloop, whose timers have to be due at the very same time.
+    #[doc(hidden)]
     pub fn timer_at(
         &self,
         name: D::Name,
