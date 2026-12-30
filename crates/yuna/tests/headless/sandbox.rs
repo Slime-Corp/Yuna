@@ -266,13 +266,19 @@ fn a_sandbox_ends_with_its_seat_or_its_socket() {
         let socket = SandboxSocket::new();
         engine.context(&socket.listener, &socket.close).commit();
         engine.client.roundtrip(&mut compositor);
+        let before = compositor.client_pids(seat).len();
+        // Connected before the shutdown, more than a round takes: they are served.
+        let programs: Vec<UnixStream> = (0..40)
+            .map(|_| UnixStream::connect_addr(&socket.address).expect("the queue has room"))
+            .collect();
         rustix::net::shutdown(&socket.listener, how).expect("a shutdown");
         engine.client.roundtrip(&mut compositor);
         engine.client.roundtrip(&mut compositor);
         settle(&mut compositor);
         assert_rests(&mut compositor);
         // The loop's own rounds, which `assert_rests` does not run: a socket shut down stays ready for ever.
-        rounds(&mut compositor, 4);
+        rounds(&mut compositor, 8);
+        assert_eq!(compositor.client_pids(seat).len(), before + programs.len());
         let (wait, start) = (Duration::from_millis(100), Instant::now());
         compositor.dispatch(Some(wait)).expect("a round");
         assert!(start.elapsed() >= wait, "woken after {how:?}");

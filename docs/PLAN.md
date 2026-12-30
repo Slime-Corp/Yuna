@@ -38,8 +38,10 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   That day, whoever leads says here whether each generation since holds that path or a fixed build's, whether agents called its tools on
   most days (the calls named `mcp__yuna__` in their transcripts), whether a signal ended one (`coredumpctl list`, looked at every few
   days: the journal keeps less than a week), and whether one was lost to a panic, waited for ever or kept a processor busy at rest, as
-  agents reported. A fault found is fixed in `main` before other work, and the trial takes the fixed build; the week starts again if the fix
-  touches the loop or the order in which things run. One that would need calloop back goes to the owner, and what builds on the loop stops.
+  agents reported. A fault found is fixed in `main` before other work, and the trial takes the fixed build at the
+  system's next change of Yuna; the week starts again if the fix
+  touches the loop or the order in which things run. A sandbox whose socket is shut
+  down keeps a processor busy in the build of `1cd156a2`: known, fixed at the merge, and no reason to start again. One that would need calloop back goes to the owner, and what builds on the loop stops.
   **Next**: [M2.23, the core](plan/m2.23-the-core.md).
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.

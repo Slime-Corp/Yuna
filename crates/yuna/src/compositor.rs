@@ -2162,6 +2162,7 @@ fn accept_sandboxed(
     noted: &RefCell<Noted>,
     most: usize,
 ) -> After {
+    let mut shut_down = false;
     for _ in 0..most {
         // Each time: the engine shares the socket, and may have made it block.
         let accepted = listener
@@ -2175,7 +2176,13 @@ fn accept_sandboxed(
             Err(error) => error,
         };
         match error.raw_os_error().map(Errno::from_raw_os_error) {
-            Some(Errno::AGAIN) if !is_shut_down(listener) => return After::Continue,
+            Some(Errno::AGAIN) if !shut_down => {
+                if !is_shut_down(listener) {
+                    return After::Continue;
+                }
+                // Once more: a program may have connected just before the shutdown, and none can after it.
+                shut_down = true;
+            }
             Some(Errno::INTR | Errno::CONNABORTED) => {}
             Some(Errno::MFILE | Errno::NFILE | Errno::NOBUFS | Errno::NOMEM) => {
                 tracing::warn!(%error, seat = seat.0, "a sandbox's socket pauses");
