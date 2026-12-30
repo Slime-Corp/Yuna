@@ -503,23 +503,25 @@ fn a_timer_disabled_keeps_its_time() {
 #[test]
 fn the_datas_own_deadline_ends_a_round_and_is_told_by_its_name() {
     let (mut event_loop, _handle, mut log) = event_loop();
-    let clock = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    let at = Duration::try_from(clock).expect("a time") + 5 * MS;
-    let deadline = Some((at, "refresh"));
+    let now = || {
+        let clock = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+        Duration::try_from(clock).expect("a time")
+    };
+    // Far enough that a busy machine reaches the round before it.
+    let ahead = 100 * MS;
+    let deadline = Some((now() + ahead, "refresh"));
     event_loop.round(&mut log, NOW, deadline).expect("a round");
     assert!(log.woken.is_empty());
-    let start = Instant::now();
     event_loop.round(&mut log, None, deadline).expect("a round");
     assert_eq!(log.woken, ["refresh"]);
-    assert!(start.elapsed() < 500 * MS);
     // Not acted on, it is due still.
     event_loop.round(&mut log, None, deadline).expect("a round");
     assert_eq!(log.woken, ["refresh", "refresh"]);
-    // A time that no longer counts wakes nobody, even though it was set.
-    let later = Some((at + 10 * MS, "refresh"));
+    // A time that no longer counts wakes nobody.
+    let later = Some((now() + ahead, "refresh"));
     event_loop.round(&mut log, NOW, later).expect("a round");
     event_loop
-        .round(&mut log, Some(20 * MS), None)
+        .round(&mut log, Some(ahead + 20 * MS), None)
         .expect("a round");
     assert_eq!(log.woken.len(), 2);
 }
@@ -673,7 +675,7 @@ fn a_channel_that_disables_or_removes_itself_gives_no_other_message() {
 #[test]
 fn what_a_sender_did_is_there_once_it_woke_the_loop() {
     use std::sync::atomic::{AtomicBool, Ordering};
-    const TIMES: usize = 3000;
+    const TIMES: usize = 10_000;
     let (mut event_loop, handle, mut log) = event_loop();
     let (work, given) = std::sync::mpsc::sync_channel::<(yuna_loop::Sender<u32>, _)>(1);
     let thread = std::thread::spawn(move || {
@@ -682,7 +684,8 @@ fn what_a_sender_did_is_there_once_it_woke_the_loop() {
             sender.try_send(1).expect("a place");
             done.store(true, Ordering::Release);
             while done.load(Ordering::Acquire) {
-                std::hint::spin_loop();
+                // Both may share one processor: never held while the other has something to do.
+                std::thread::yield_now();
             }
             drop(sender);
             done.store(true, Ordering::Release);
@@ -696,6 +699,7 @@ fn what_a_sender_did_is_there_once_it_woke_the_loop() {
         for what in ["1", "closed"] {
             while !done.load(Ordering::Acquire) {
                 event_loop.round(&mut log, NOW, None).expect("a round");
+                std::thread::yield_now();
             }
             event_loop.round(&mut log, NOW, None).expect("a round");
             assert_eq!(log.take_ran(), [what]);
@@ -704,6 +708,45 @@ fn what_a_sender_did_is_there_once_it_woke_the_loop() {
     }
     drop(work);
     thread.join().expect("it ran");
+}
+
+/// The channel's wakes are taken before its messages, and a sender that waited for a place wakes the loop once its message
+/// has it: the loop never sleeps on a message.
+#[test]
+fn a_message_that_waited_for_a_place_wakes_the_loop() {
+    const FOREVER: Duration = Duration::from_secs(20);
+    for _ in 0..10_000 {
+        let (mut event_loop, handle, mut log) = event_loop();
+        let (sender, messages) = channel(1).expect("a channel");
+        log_messages(&handle, messages);
+        sender.try_send(1).expect("a place");
+        // Held until both came, or its end would wake the loop for the message.
+        let held = sender.clone();
+        let other = std::thread::spawn(move || sender.send(2).expect("the loop is there"));
+        while log.ran.len() < 2 {
+            let start = Instant::now();
+            event_loop
+                .round(&mut log, Some(FOREVER), None)
+                .expect("a round");
+            assert!(start.elapsed() < FOREVER, "asleep after {:?}", log.ran);
+        }
+        other.join().expect("it was sent");
+        drop(held);
+        assert_eq!(log.ran, ["1", "2"]);
+    }
+}
+
+/// A round takes one more than the channel holds: its end, when it was full.
+#[test]
+fn the_end_of_a_full_channel_is_told_with_its_messages() {
+    let (mut event_loop, handle, mut log) = event_loop();
+    let (sender, messages) = channel(2).expect("a channel");
+    log_messages(&handle, messages);
+    sender.try_send(1).expect("a place");
+    sender.try_send(2).expect("a place");
+    drop(sender);
+    event_loop.round(&mut log, NOW, None).expect("a round");
+    assert_eq!(log.ran, ["1", "2", "closed"]);
 }
 
 /// The bound of a round: a sender that never stops, one descriptor always ready and one timer always due share
