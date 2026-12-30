@@ -32,7 +32,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   contract, held by `yuna-clock`, `yuna-output` and `yuna-headless`; the headless tests run on the virtual screens, and again
   on played ones that are busy, late, refuse or go away. The drawing and the captures leave `State` with
   [M2.23](plan/m2.23-the-core.md), as the owner chose.
-- **M2.24, the event loop**: under way since 2026-12-30, beside M2.12e ([its file](plan/m2.24-the-event-loop.md),
+- **M2.24, the event loop**: under way since 2026-12-30 ([its file](plan/m2.24-the-event-loop.md),
   [rules](rules/event-loop.md)). `yuna-loop` is in `main`, compared with calloop in `references/loop`; there, Yuna still runs on
   calloop. Yuna on its own loop is on the branch `m2.24-switch` (#74), checked and reviewed. **Next**: the week of agents' use, from the
   day the owner switches to the trial build, then [the merge](plan/m2.24-the-event-loop.md#the-trial). M2.23 and M2.17 wait for it.
