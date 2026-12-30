@@ -17,16 +17,22 @@
 //!
 //! - **A state for each keymap in use**: the devices without a keymap of their own share the seat's.
 //! - **A device that goes leaves nothing held**: neither keys, buttons nor modifiers.
-//! - **A client's keymap is read, never mapped**, and refused past [`MAX_GIVEN_KEYMAP`] bytes.
+//! - **A client's keymap is read by a process of its own**, `yuna-keymap` ([`run_yuna_keymap`]), which
+//!   refuses one past [`MAX_GIVEN_KEYMAP`] bytes, or [`MAX_WRITTEN_KEYMAP`] once written out. Yuna
+//!   compiles what that process wrote.
 
 mod chain;
 mod given;
 mod keyboards;
 mod keymap;
+mod reader;
+mod xkb;
 
 pub use chain::{Act, Input, InputRefusal};
-pub use given::{GivenKeymap, KeymapRefusal, MAX_GIVEN_KEYMAP};
+pub use given::{GivenKeymap, KeymapRefusal, MAX_GIVEN_KEYMAP, MAX_WRITTEN_KEYMAP};
 pub use keymap::{
     AGENT_KEYBOARD_LAYOUT, Chord, KeyPlanner, KeyboardLayout, LayoutRefusal, MAX_LAYOUT_NAME,
-    MODEL, RULES, SeatKeymap,
+    SeatKeymap,
 };
+pub use reader::{read_keymap, run_yuna_keymap};
+pub use xkb::{Keycode, Keysym};

@@ -97,9 +97,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use client::{Client, Feedback, Kind, Mode, State};
-use yuna::{
-    AGENT_SEAT, CheckSeat, Compositor, Config, Counters, Error, OWNER_SEAT, OutputMode, ServedSeat,
-};
+use yuna::{AGENT_SEAT, Compositor, Config, Counters, Error, OWNER_SEAT, OutputMode, ServedSeat};
 use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command};
 use yuna_types::{OutputId, PixelRect, Tiling, WindowId};
@@ -164,7 +162,6 @@ pub(crate) fn in_its_own_process(story: &str, variables: &[(&str, &str)]) -> boo
 fn checked() -> Config {
     Config {
         check_scene: true,
-        check_seat: CheckSeat::Always,
         tiling: Tiling::Scrolling,
         ..Config::default()
     }

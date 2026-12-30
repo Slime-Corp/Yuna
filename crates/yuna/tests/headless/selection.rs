@@ -355,14 +355,14 @@ fn misbehaving_selection_requests_leave_the_others_running() {
     client.answer(source, b"Yuna");
     assert_eq!(pipe.read_all(), b"Yuna");
 
-    // A drag with no pointer grab: refused, with no event to the device or the source.
+    // A drag with no press behind it: refused, its source told so, with no event to the device.
     let surface = client.client.window(0).surface.clone();
     let dragged = client.start_drag(&[TEXT], &surface, serial);
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.events.len(), 5);
     let dragged = client.source(dragged);
     assert_eq!(dragged.drag_events, 0);
-    assert!(dragged.asked.is_empty() && !dragged.cancelled);
+    assert!(dragged.asked.is_empty() && dragged.cancelled);
 
     // The other client keeps its frame callbacks.
     let window = 0;

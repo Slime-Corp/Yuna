@@ -8,12 +8,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-xkbcommon.workspace = true
+# `process`: the bounds of the process that reads a client's keymap.
+rustix = { workspace = true, features = ["process"] }
 yuna-seat = { path = "../yuna-seat" }
 yuna-types = { path = "../yuna-types" }
 
 [dev-dependencies]
 proptest.workspace = true
+# What a client reads a keymap with: another binding than Yuna's own.
+xkbcommon.workspace = true
 
 [lints]
 workspace = true

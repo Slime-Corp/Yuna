@@ -170,7 +170,7 @@ read again.
   none. An X11 drag's icon is a menu, drawn. Touch has no drag: Yuna has no touch. Since M2.7b
   Yuna's scene lets the core mark cursors and drag icons, so that a capture leaves them out or not
   ([ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md));
-  both are drawn from M2.12f (the seat's rest), once M2.12e has replaced the seat that says which.
+  both are drawn from M2.12f (the seat's rest).
 - A client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
   subsurfaces and a client's windows not yet mapped are unbounded: their protocols refuse only by
   ending the client. The owner kept them so on 2026-11-18, until Stage 2's core and its queue of
@@ -202,7 +202,7 @@ read again.
   descriptors its events carry: up to 1 MiB each, some 256 MiB a seat
   ([ADR-0136](adr/0136-a-client-that-stops-reading-1-mib-and-its-motion-merged.md)). The owner
   accepted it until Stage 2a bounds it
-  ([ADR-0147](adr/0147-a-seat-connects-256-clients-at-most.md)): M2.12e (the seat wired) knows
+  ([ADR-0147](adr/0147-a-seat-connects-256-clients-at-most.md)): Yuna knows
   which clients are congested, and M2.15 (the other protocols) brings per-client budgets. One
   program may still open 256 connections on each seat it reaches: a bound per process follows
   Stage 2's client identity
@@ -210,7 +210,7 @@ read again.
   item 15). The refusals past the bound are told an agent at most once a second, without a timer:
   those after the last told wait for a later refusal, and are not told if none comes, which a test
   holds (`mcp.rs`). Paid at
-  Stage 2a, M2.12e (the seat wired), with the departures MCP names.
+  Stage 2a, M2.12f (the seat's rest), with the departures MCP names.
 - One commit of a window whose subsurfaces are synchronised in a deep chain costs Smithay a linear
   search of its transaction at each level (`transaction.rs:119`, `tree.rs:267` and `:277`, at
   `7ff0ede4`), about
@@ -221,58 +221,15 @@ read again.
 - A Yuna serves one seat, and parts of it still sort by seat what holds one entry
   ([ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)). Each goes with the milestone that rewrites
   its part, all at Stage 2a: the selections', text fields' and X11 drags' maps and the seat
-  parameter of `Compositor`'s methods at M2.12e (the seat wired); the Xwaylands' at M2.17 (the X11
+  parameter of `Compositor`'s methods at M2.12f (the seat's rest); the Xwaylands' at M2.17 (the X11
   manager, a task); the layout's branch per seat, `yuna-motion`'s `Change::InstantFor`, the MCP
   server's maps and the rest auditor's at M2.19 (the switch).
-- A pointer is moved onto what is under it after each arrangement, not when a surface changes
-  its input region or a popup opens under it between arrangements. Taken up with Yuna's own seats
-  and input at Stage 2a, M2.12e (the seat wired).
 - An offer of a selection stays readable after its client loses the focus, where
   `wl_data_device` ends it. Kept: a program that pastes while its window loses the focus pastes
   what it showed, and it reads only what it was offered (`selection/protocol.rs`).
 - On the manual clock, removed outputs' globals wait until the clock is
   stepped 10 s. Kept: only a test that makes and removes many and never steps the clock keeps
   them all, disabled.
-- After `outputs configure` shrinks an output, the pointer keeps its logical place, as after an
-  output's removal: it may sit on no output until it moves
-  ([ADR-0090](adr/0090-an-outputs-mode-and-scale-changed-whole-through-mcp.md)). Taken up with
-  Yuna's own seats and input at Stage 2a, M2.12e (the seat wired).
-- The seat's faults below are Smithay's, or come from how Yuna uses it. The story named holds each,
-  and changes with it: all are in `input_net_more.rs`, the last one in `drags.rs`. Paid at Stage 2a,
-  M2.12e (the seat wired):
-  - while a button is held outside its window, `Compositor::pointer` and MCP give the window
-    pressed, but the place in the window under the pointer, or none
-    (`a_pointer_held_outside_its_window_is_described_in_another`);
-  - a button that two devices hold is released by the first that lets it go, where a key waits for
-    both (`a_button_held_twice_is_released_by_the_first`);
-  - two `wl_pointer`s of one program, bound below version 8, share the parts of a wheel's step: the
-    first is told no step, the second a whole one at each half
-    (`two_older_pointers_of_a_program_share_the_parts_of_a_step`);
-  - a window moved from under a pointer that holds its button is told places from where it was
-    (`a_window_that_moves_under_a_held_button_is_told_its_place_in_it`);
-  - a menu's grab that ends otherwise than by a press gives the pointer back without the `frame`
-    that ends its `enter` or its motion, until the next event
-    (`a_menu_closed_by_its_program_gives_the_pointer_back`). The fuzz target `input_whole` allows for it
-    while a menu is open and one step later, and may still stop on it: the `enter` can come later;
-  - a submenu that takes its grab with its menu's serial has the keyboard pass by the window, and a
-    menu opened on it with that serial is refused
-    (`a_submenu_takes_its_grab_with_its_menus_serial`);
-  - a menu takes a grab over one that asked for none, which xdg-shell makes an error
-    (`a_menu_takes_a_grab_over_one_without`);
-  - a drag starts from a button let go, while another that was pressed after it is held
-    (`a_drag_from_a_button_released_starts`);
-  - what was locked on the keymap that a virtual keyboard brought stays once it is gone
-    (`a_caps_lock_outlives_the_keyboard_that_brought_its_keymap`);
-  - a virtual keyboard without a keymap that locks a group leaves it locked when it goes
-    (`a_virtual_keyboards_group_outlives_it`);
-  - a program that dies while its button is held leaves the next window a release without its press
-    (`a_program_that_dies_frees_the_pointer_its_button_held`);
-  - a cursor shape the protocol does not know is ignored, which cursor-shape-v1 makes an error
-    (`an_unknown_cursor_shape_is_ignored`);
-  - a drag over a window that closes, or moves from under it, leaves it at the next motion
-    (`a_drag_over_a_window_that_goes_leaves_it_at_the_next_motion`);
-  - a drag whose source is destroyed over a Wayland window goes on, and drops what no one can read,
-    where it ends over an X11 window (`a_drag_ends_when_its_source_goes`).
 
 ## Colours
 
@@ -322,8 +279,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - A change of an agent's layout compiles XKB's files and reads the keymap's keys on the state
   thread, which answers no client meanwhile: 2.8 ms in the middle in release, 5.1 ms at most
   for four layouts with 14 group options, and 11.1 ms in a debug build
-  ([measurements](measurements.md#m111--a-keyboard-layouts-change-2026-11-18)). Smithay
-  compiles it a second time, which goes at Stage 2a, M2.12e (the seat wired). The rest is kept, and
+  ([measurements](measurements.md#m111--a-keyboard-layouts-change-2026-11-18)). Kept, and
   measured again at Stage 2b
   ([ADR-0224](adr/0224-keyboards-that-share-a-keymap-share-a-state-compiled-on-the-state-thread.md)).
 - `type` reads the keys again at each call from a state other than the plain one, such as Num
@@ -334,11 +290,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   which locks the next group (`inet(evdev)` in xkeyboard-config 2.49). X11 never gets that key, but
   an X11 program that asked for XKB, as every toolkit does, reads the right group with each letter
   (`an_x11_window_reads_a_group_locked_by_a_key_x11_has_not`); one that did not is told none. Kept.
-- `type` sends what no key types through a keymap of its own, whose keys start from Escape's: with
-  Escape held, or 1 for the second such character, the program is told that key pressed again, then
-  released, while the agent holds it still. The fuzz target `input_whole` found it, and
-  `a_character_no_key_types_presses_a_held_escape_again` holds it. Paid at Stage 2a, M2.12e (the
-  seat wired), where Yuna sends the keymap and its keys itself.
 
 ## Captures
 
@@ -551,6 +502,10 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   marked inexact, where a peer reaped before the accept whose pid another process took gives
   that process's lineage; and an X11 client keeps the pid XRes gives, which may be stale. Kept:
   ADR-0156 states these limits.
+- A tool that sends a keymap, keys, then a `wl_display.sync` may be answered some milliseconds before the
+  keys reach the window, while a process reads the keymap: a script that looks at the window at once may
+  find nothing typed. wayland-rs answers `sync` itself, as it reads it. Paid at the switch of
+  [M2.25](plan/m2.25-waylands-wire.md), where Yuna's own wire can have a client's requests wait.
 - Yuna keeps no protocol trace of a client: wayland-rs has none, and a fork for it was not
   taken. `WAYLAND_DEBUG=client` is the client's own, in its log, for clients on libwayland or
   wayland-rs, set before the program starts. Kept: the client's own trace is enough; Stage 2a's parity
@@ -561,10 +516,10 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   clock of Yuna's makes a program's own speed exact; `spawn slow`'s description says so.
 - A frozen program that is sent events is cut off once the 1 MiB Yuna keeps for its connection
   and its socket's buffer are full (`CLIENT_BUFFER_BYTES`): within a few keyboard `type`s of
-  4,096 characters, and within 5 to 7 s of a pointer moving at 8,000 Hz over it
-  ([measurements](measurements.md)). Its windows close, and MCP tells it `closed`, as a client that
-  left. Paid at Stage 2a, M2.12e (the seat wired): a congested client is owed the seat's state, not
-  its events, so that motion never ends it, and its departure is named
+  4,096 characters; a pointer's motion never ends it, in a drag neither, its own or
+  another's, unless the drag's target changes its answer some 40,000 times. Its windows close, and MCP
+  tells it `closed`, as a client that
+  left. Paid at Stage 2a, M2.12f (the seat's rest): its departure is named
   ([ADR-0223](adr/0223-the-seats-rules-a-pure-crate-and-one-input-chain.md)).
 - A program forgotten past the 128 remembered once its own process ended, while a process it
   left runs, keeps its tree's place among the 64 that run at once, and no call can name it: its
@@ -776,14 +731,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   answering none, and puts on the `PATH` a `sway` and a `swaymsg` that fail, which `--display`
   checks for and never runs. Kept: a later `measure.py` that runs either in `--display` fails the
   test, as it should, and needs the test changed.
-- A virtual keyboard with its own keymap switches its seat's keyboard to it at each of its keys,
-  and Yuna's own keys switch it back: an agent's `keyboard` tool and a virtual keyboard used in
-  turn send a keymap to the focused client at each change, and the group the agent locked is lost
-  (`a_keymap_starts_in_its_first_group`). A seat's keyboard has one state for all its devices: a
-  virtual keyboard's Caps Lock makes Yuna's own keys capitals while it lives, where wlroots keeps a
-  state for each keyboard. Its modifiers are released when it goes. Paid at Stage 2a, M2.12e (the
-  seat wired): a state for each keymap in use
-  ([ADR-0224](adr/0224-keyboards-that-share-a-keymap-share-a-state-compiled-on-the-state-thread.md)).
 - `scripts/test-check.sh` runs by hand, after a change of `check.sh` or before a release, not in
   CI. Kept: it takes about as long as the check twice.
 - Opium's weekly job builds Opium from its Nix package uncached: 29 minutes on GitHub's runner
@@ -852,18 +799,17 @@ paid in the milestone that rewrites its module, which turns its tests to `pass`.
 Yuna's code were not traced, but where one is named.
 
 - **Parts outside the window's rectangle take no pointer**: a subsurface that goes beyond its parent,
-  and what is drawn outside the window geometry, such as a shadow's margin. `State::hit_test`
-  (`crates/yuna/src/input.rs`) looks inside the rectangle alone. These are
+  and what is drawn outside the window geometry, such as a shadow's margin. These are
   `*_dragged_off_surface/6`, `input_hits_parent_after_falling_through_subsurface/6` and eight of
-  `RegionSurfaceInputCombinations`: the ten pass once it looks past it. Paid at M2.12e (the seat
-  wired). `subsurface_extends_parent_input_region` still fails then, by its subsurface's position
-  (below).
+  `RegionSurfaceInputCombinations`. Kept: Yuna cuts a window to its rectangle as it draws it, and what is
+  not seen takes no click ([the seat](rules/seat.md#in-yuna)).
 - **A popup anchored to a rectangle of no size** is refused by Smithay, where xdg-shell allows it
   (`XdgPopupTest.zero_size_anchor_rect_stable`). Paid at M2.13 (xdg-shell and popups).
 - **Popups whose parent moves** (`XdgPopupTest.when_parent_surface_is_moved_*`): the tests move it by
   hand, which Yuna has not. Paid at Stage 2c, with the interactive move.
-- **A cursor's surface may be given another role**
-  (`a_cursor_surface_cannot_be_given_a_different_role`). Paid at M2.12e.
+- **A cursor's surface is given an `xdg_surface`**, and refused only as it asks to be a window
+  (`a_cursor_surface_cannot_be_given_a_different_role`): `get_xdg_surface` checks no role, as below. Paid
+  at M2.13 (xdg-shell and popups).
 - **Subsurfaces.** These are the `*Subsurfaces/Subsurface*Test` tests.
   - A desynchronised subsurface's position is applied at its own commit, not its parent's
     (`subsurface_extends_parent_input_region` among others).
@@ -910,9 +856,6 @@ Yuna's code were not traced, but where one is named.
   wrong size, and a second one after damage, are never answered in the tests' time; a cursor's
   session tells no place and no image. Paid at M2.15 (the other protocols), which takes the
   captures' protocols off Smithay.
-- **wlr-virtual-pointer.** Its events reach the client without the virtual pointer's `frame`
-  (`VirtualPointerV1Test.if_frame_is_not_sent_client_sees_no_events`). Paid at M2.12e (the
-  seat wired).
 
 **The module and its runner.**
 
@@ -1051,24 +994,9 @@ Yuna's code were not traced, but where one is named.
   moved it, some milliseconds on a loaded machine: a press then goes to it, not to the X11 window
   drawn under the pointer. The stories of `x11_drags.rs` wait for the place. Paid at Stage 2a, M2.17
   (the X11 manager, a task).
-- After an X11 drag dropped on a Wayland window, as after any press, motion and release, the
-  pointer's focus stays on the pressed window until the next motion: Smithay's grab of a held
-  button does not look again at its end. A click without a motion then reaches the pressed
-  window, not the one under the pointer. Yuna looks again after a Wayland drag's grab only. MCP's
-  answer to the release that ends a Wayland drop on an X11 window names no window, being made
-  before the round's end. Paid at Stage 2a: the focus at M2.12e (the seat wired), with Yuna's own
-  grabs, MCP's answer at M2.12f (the seat's rest).
 - An X11 source's `XdndDrop` that reaches the manager after Yuna gave the drag up, 5 s after the
   release, gets no `XdndFinished`: the source waits for its own time limit. Paid at Stage 2a,
   M2.12f (the seat's rest), with Yuna's own drags.
-- A drag out of a menu that holds a popup grab, an entry of a bookmarks' menu, is refused: the
-  pointer's grab is the menu's, and keeps the serial it opened with. Taking the pointer from that
-  grab would leave the menu open with nothing to close it. Paid at Stage 2a, M2.12e (the seat
-  wired), where Yuna's own grabs both start from the serials the seat sent.
-- A drag refused is logged, and its source told nothing: a program may wait for its end. The owner
-  chose on 2026-12-25 that it be told `cancelled`, as a refused copy is (ADR-0219); a test holds
-  today's silence (`selection.rs`) and changes with it. Paid at Stage 2a, M2.12e (the seat wired),
-  with Yuna's own grabs.
 - `finish` on an offer of a selection is ignored, where `wl_data_offer` makes it an error; a source's
   `target` may name a type it never offered, as its target said it. No toolkit is known to do
   either. Kept.

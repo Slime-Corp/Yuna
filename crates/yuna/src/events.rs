@@ -969,7 +969,7 @@ impl Marks {
     /// The seat's focus, told where it moved since the last build. A window the layout holds that
     /// Yuna does not show, a test seam's, is no focus to tell.
     fn build_focus(&mut self, state: &State, events: &mut Vec<Event>) {
-        let seat = state.served.id();
+        let seat = state.serving.served.id();
         let now = state
             .layout
             .focused(seat)

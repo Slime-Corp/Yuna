@@ -12,6 +12,9 @@ publish.workspace = true
 rustix = { workspace = true, features = ["net"] }
 # The Wayland server types wrapped here until M2.25 replaces them with Yuna's own wire.
 wayland-server.workspace = true
+# `staging`, `unstable`: cursor-shape, and the tablet's tools that it names.
+wayland-protocols = { workspace = true, features = ["server", "staging", "unstable"] }
+wayland-protocols-misc = { workspace = true, features = ["server"] }
 wayland-protocols-wlr = { workspace = true, features = ["server"] }
 
 [dev-dependencies]

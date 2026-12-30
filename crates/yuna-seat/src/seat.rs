@@ -175,6 +175,22 @@ impl Seat {
         }
     }
 
+    /// Whether a request on `surface`, part of `window`, answers the user: it names the last button
+    /// pressed, if it was on that window, wherever the keyboard is; or, on the surface that has the
+    /// keyboard, the keyboard's `enter` or the last key pressed. An activation asks so.
+    pub fn answers_the_user(
+        &self,
+        serial: u32,
+        surface: SurfaceId,
+        window: Option<SurfaceId>,
+    ) -> bool {
+        let clicked = window.is_some_and(|it| self.last_button_press == Some((serial, it)));
+        let has_keyboard = self.focus.is_some_and(|focus| focus.surface == surface);
+        let last_key = self.actions.last_key_press();
+        let key_pressed = last_key.is_some_and(|key| key.serial == serial);
+        clicked || (has_keyboard && (self.entered_with == Some(serial) || key_pressed))
+    }
+
     /// The action of `serial` that `client` was sent, if it is remembered, and its number: an action
     /// of a greater number came later, though its serial wrapped.
     pub fn action(&self, serial: u32, client: ClientId) -> Option<(u64, &Action)> {

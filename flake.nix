@@ -86,7 +86,7 @@
           pkgs.glslang
         ];
 
-        # Linked by Smithay's keyboard (xkbcommon).
+        # Linked by yuna-input, and by the tests' keyboards (xkbcommon).
         buildInputs = [ pkgs.libxkbcommon ];
 
         # Tells scripts/check.sh that it runs in this shell.
@@ -198,8 +198,9 @@
         rustc = toolchain;
       };
 
-      # Yuna's package (ADR-0058, ADR-0089): `yuna`, and `yuna-init` beside it, the init of its
-      # agents' seats (ADR-0175), which Yuna finds beside its own executable, the wrapped one,
+      # Yuna's package (ADR-0058, ADR-0089): `yuna`, and beside it `yuna-init`, the init of its
+      # agents' seats (ADR-0175), and `yuna-keymap`, which reads a client's keymap
+      # (docs/rules/keyboards.md): Yuna finds them beside its own executable, the wrapped one,
       # built with the pinned toolchain from the workspace's sources; `yuna` is wrapped to draw
       # with the package's own Mesa, through Vulkan's loader, given Mesa's driver for the CPU alone,
       # or all of Mesa's with `--gpu`, and none of the machine's layers, and to find Xwayland, which
@@ -233,6 +234,8 @@
           "yuna"
           "--bin"
           "yuna"
+          "--bin"
+          "yuna-keymap"
           "--package"
           "yuna-process"
           "--bin"

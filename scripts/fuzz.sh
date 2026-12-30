@@ -16,6 +16,12 @@ seconds="${1:-60}"
 # On a line of its own: a failure inside the loop's words would pass for no target.
 targets="$(cargo fuzz list)"
 : "${targets:?fuzz/ has no target}"
+
+# `input_whole`'s virtual keyboards bring keymaps, which Yuna has `yuna-keymap` read: a debug build
+# looks for it in the folders above its own (crates/yuna/src/own_executables.rs).
+cargo build --release --locked --package yuna --bin yuna-keymap --target-dir fuzz/target/yuna
+cp fuzz/target/yuna/release/yuna-keymap fuzz/target/yuna-keymap
+
 for target in $targets; do
     printf '\n==> %s, %s s\n' "$target" "$seconds"
     found="fuzz/target/corpus/$target"

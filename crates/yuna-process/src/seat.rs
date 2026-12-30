@@ -213,32 +213,38 @@ pub struct Seat {
 /// The path of `yuna-init` beside the running executable; an error naming that path when no file
 /// is there.
 pub fn init_beside_current_exe() -> io::Result<PathBuf> {
+    beside_current_exe(INIT_EXECUTABLE)
+}
+
+/// The path of the executable `name`, one of Yuna's own, beside the running one; an error naming
+/// that path when no file is there.
+pub fn beside_current_exe(name: &str) -> io::Result<PathBuf> {
     let executable = std::env::current_exe()?;
     let path = executable
         .parent()
-        .map(|folder| folder.join(INIT_EXECUTABLE))
+        .map(|folder| folder.join(name))
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("{} has no folder", executable.display()),
             )
         })?;
-    check_init(&path)?;
+    check_executable(name, &path)?;
     Ok(path)
 }
 
-/// An error naming `path` when no executable file is there.
-fn check_init(path: &Path) -> io::Result<()> {
+/// An error naming `path` when no file is there for `name`.
+fn check_executable(name: &str, path: &Path) -> io::Result<()> {
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => Ok(()),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("yuna-init at {} is not a file", path.display()),
+            format!("{name} at {} is not a file", path.display()),
         )),
         Err(error) => Err(io::Error::new(
             error.kind(),
             format!(
-                "yuna-init is not at {}: {error}; it is built and installed beside Yuna",
+                "{name} is not at {}: {error}; it is built and installed beside Yuna",
                 path.display()
             ),
         )),
@@ -298,7 +304,7 @@ impl Seat {
     /// a limit reached (ENOSPC, EUSERS) or a fork refused for a moment (EAGAIN, ENOMEM), puts
     /// this seat alone in tree mode, with a warning: the next seat tries the namespaces again.
     pub fn start_with_init(init: &Path, wanted: Containment) -> io::Result<Seat> {
-        check_init(init)?;
+        check_executable(INIT_EXECUTABLE, init)?;
         let known_refusal = match wanted {
             Containment::Namespace => NAMESPACES_REFUSED.get(),
             Containment::Tree => None,

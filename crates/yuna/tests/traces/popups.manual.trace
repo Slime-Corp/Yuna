@@ -158,7 +158,6 @@ xdg_popup#2 = xdg_surface#3.get_popup
   -> grab(wl_seat#1, serial of wl_keyboard#1.leave[1])
   <- configure(11, 11, 200, 100), before xdg_surface#3.configure[1]
   -> destroy()
-  <- popup_done()
   <- delete_id
 xdg_positioner#1 = xdg_wm_base#1.create_positioner
   -> set_size(200, 100)

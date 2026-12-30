@@ -37,22 +37,42 @@
 pub mod layer_shell;
 pub mod listening;
 pub mod protocol;
+pub mod seat;
 mod types;
+pub mod virtual_input;
 mod wayland_rs;
 pub mod wire;
 
 pub use types::{ClientId, NewObject, ObjectHandle, ObjectId, ProtocolError, Serial};
-pub use wayland_rs::{Display, LayerShellGlobal, create_layer_shell_global};
+pub use wayland_rs::{
+    Display, Global, create_cursor_shape_global, create_layer_shell_global, create_seat_global,
+    create_virtual_keyboard_global, create_virtual_pointer_global,
+};
 
 /// What each protocol's `delegate_…!` expands to; not part of the public interface, and no file of
 /// `yuna` may name it (`scripts/crate-map.py`).
 #[doc(hidden)]
 pub mod __wayland_rs {
     pub use crate::wayland_rs::Adaptor;
+    pub use wayland_protocols::wp::cursor_shape::v1::server::{
+        wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
+        wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    };
+    pub use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
+        zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
+        zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+    };
     pub use wayland_protocols_wlr::layer_shell::v1::server::{
         zwlr_layer_shell_v1::ZwlrLayerShellV1, zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
     };
+    pub use wayland_protocols_wlr::virtual_pointer::v1::server::{
+        zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
+        zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
+    };
     pub use wayland_server::backend::ClientId as BackendClientId;
+    pub use wayland_server::protocol::{
+        wl_keyboard::WlKeyboard, wl_pointer::WlPointer, wl_seat::WlSeat, wl_touch::WlTouch,
+    };
     pub use wayland_server::{
         Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
     };

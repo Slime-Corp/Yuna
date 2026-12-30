@@ -623,7 +623,7 @@ impl State {
             ..
         } = refreshed;
         let output = &mut self.outputs[index];
-        if let Some(seat) = &mut self.seat {
+        if let Some(seat) = &mut self.serving.seat {
             output.frames_recorded += 1;
             seat.record.frame(FrameRecord {
                 id: running.frame,

@@ -15,8 +15,6 @@ use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::PopupManager;
 use smithay::desktop::utils::with_surfaces_surface_tree;
-use smithay::input::pointer::CursorImageStatus;
-use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::Output as SmithayOutput;
 use smithay::utils::{ClockSource, Monotonic, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
@@ -25,11 +23,9 @@ use smithay::wayland::compositor::{
     TraversalAction, add_pre_commit_hook, get_parent, get_role, give_role, is_sync_subsurface,
     with_states, with_surface_tree_downward,
 };
-use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufState, get_dmabuf};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
-use smithay::wayland::pointer_constraints::PointerConstraintsHandler;
 use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::dialog::XdgDialogState;
@@ -63,7 +59,7 @@ use crate::output::{OutputState, Outputs};
 use crate::render::Device;
 use crate::rest::DrawCause;
 use crate::screencopy::ScreencopyState;
-use crate::seats::{SeatData, ServedSeat};
+use crate::seats::{SeatData, ServedSeat, Serving};
 use crate::security_context::{SandboxNumber, Sandboxes};
 use crate::selection::Selections;
 use crate::shell::Toplevel;
@@ -165,15 +161,10 @@ pub(crate) struct State {
     pub xdg_shell_state: XdgShellState,
     _xdg_decoration_state: XdgDecorationState,
     pub shm_state: ShmState,
-    pub seat_state: SeatState<State>,
-    /// The seat it serves, closed or not.
-    pub served: ServedSeat,
-    /// That seat and its input, until it closes (`seats.rs`).
-    pub seat: Option<SeatData>,
+    /// The seat it serves, and what follows it.
+    pub serving: Serving,
     _output_manager_state: OutputManagerState,
     _presentation_state: PresentationState,
-    _cursor_shape_state: CursorShapeManagerState,
-    pub selections: Selections,
     pub dmabuf_state: DmabufState,
     /// What the `linux-dmabuf` global offers, and how the renderer reads what it takes.
     pub dmabuf_offer: crate::dmabuf::Offer,
@@ -185,10 +176,6 @@ pub(crate) struct State {
     _xdg_dialog_state: XdgDialogState,
     /// `ext-image-copy-capture-v1` and its sessions (`screencopy.rs`).
     pub screencopy: ScreencopyState,
-    /// The clients' text fields (`text_input.rs`).
-    pub text_fields: crate::text_input::TextFields,
-    /// The virtual keyboard and pointer of agents' seats (`virtual_input.rs`).
-    pub(crate) virtual_input: crate::virtual_input::VirtualInputState,
     /// The captures waiting for their memory, or their output's refresh (`capture.rs`).
     pub pending_captures: Vec<PendingCapture>,
     /// Those the GPU copies (`captures_out.rs`).
@@ -214,11 +201,6 @@ pub(crate) struct State {
     /// The number of the client whose commit is being handled, while it is: a frame it arms
     /// names it (`rest.rs`).
     pub committing_client: Option<u64>,
-    /// The device whose input is being handled: a virtual device's while its event is, the seat's
-    /// own otherwise (`frame_record.rs`).
-    pub input_device: crate::frame_record::InputDevice,
-    /// The MCP call being answered, while it sends input: its inputs name it.
-    pub input_call: Option<u64>,
     /// What woke Yuna and what made it draw (`rest.rs`).
     pub rest: crate::rest::RestAudit,
     /// `color-management-v1`'s identities and feedback objects (`colour/`).
@@ -278,11 +260,23 @@ impl State {
         layout
             .add_seat(seat)
             .map_err(|e| Error::Layout(refusal(e).to_string()))?;
-        let mut seat_state = SeatState::new();
         let data = match served {
-            ServedSeat::Owner => SeatData::owner(&mut seat_state, dh)?,
-            ServedSeat::Agent(id) => SeatData::agent(id, &mut seat_state, dh)?,
+            ServedSeat::Owner => SeatData::owner()?,
+            ServedSeat::Agent(id) => SeatData::agent(id)?,
         };
+        yuna_wayland::create_seat_global::<State>(dh);
+        yuna_wayland::create_cursor_shape_global::<State>(dh);
+        if matches!(served, ServedSeat::Agent(_)) {
+            // Shown to every client but the sandboxed ones.
+            yuna_wayland::create_virtual_keyboard_global::<State>(
+                dh,
+                crate::security_context::is_trusted,
+            );
+            yuna_wayland::create_virtual_pointer_global::<State>(
+                dh,
+                crate::security_context::is_trusted,
+            );
+        }
         let mut dmabuf_state = DmabufState::new();
         let dmabuf_offer = crate::dmabuf::create_global(dh, &mut dmabuf_state, &renderer);
         let clock = Clock::new(clock_mode, monotonic_now);
@@ -333,13 +327,21 @@ impl State {
             ),
             _xdg_decoration_state: XdgDecorationState::new::<State>(dh),
             shm_state: ShmState::new::<State>(dh, Vec::new()),
-            seat_state,
-            served,
-            seat: Some(data),
+            serving: Serving {
+                served,
+                seat: Some(data),
+                selections: Selections::new(dh),
+                text_fields: {
+                    crate::text_input::manager_global(dh);
+                    crate::text_input::TextFields::default()
+                },
+                virtual_input: crate::virtual_input::VirtualInput::default(),
+                stuck: crate::congestion::StuckClients::default(),
+                input_device: crate::input::AGENTS_DEVICE,
+                input_call: None,
+            },
             _output_manager_state: OutputManagerState::new_with_xdg_output::<State>(dh),
             _presentation_state: PresentationState::new::<State>(dh, Monotonic::ID as u32),
-            _cursor_shape_state: CursorShapeManagerState::new::<State>(dh),
-            selections: Selections::new(dh),
             dmabuf_state,
             dmabuf_offer,
             _viewporter_state: ViewporterState::new::<State>(dh),
@@ -351,11 +353,6 @@ impl State {
                 crate::wlr_screencopy::manager_global(dh);
                 ScreencopyState::new(dh)
             },
-            text_fields: {
-                crate::text_input::manager_global(dh);
-                crate::text_input::TextFields::default()
-            },
-            virtual_input: crate::virtual_input::VirtualInputState::new(dh, served),
             pending_captures: Vec::new(),
             captures_out,
             wlr_copies: crate::wlr_screencopy::WlrCopies::default(),
@@ -367,8 +364,6 @@ impl State {
             applied_unread: HashSet::new(),
             committed_content: false,
             committing_client: None,
-            input_device: crate::frame_record::InputDevice::Seat,
-            input_call: None,
             colour: {
                 crate::colour::protocol::manager_global(dh);
                 ColourState::new()
@@ -557,7 +552,7 @@ impl CompositorHandler for State {
             let commits = applied.len() as u64;
             self.counters.commits += commits;
             if let Some(number) = committer {
-                if let Some(seat) = &mut self.seat {
+                if let Some(seat) = &mut self.serving.seat {
                     seat.commits += commits;
                 }
                 self.rest.client_committed(number, commits);
@@ -604,6 +599,7 @@ impl CompositorHandler for State {
         if get_role(surface) == Some(LAYER_SURFACE_ROLE) {
             self.layer_shell_surface_destroyed(surface);
         }
+        self.surface_leaves_seat(self.serving.served.id(), surface);
     }
 }
 
@@ -671,7 +667,7 @@ impl State {
             let toplevel = crate::popups::popup_toplevel(&root).unwrap_or_else(|| root.clone());
             let window = self.toplevels.get(&toplevel.id()).and_then(|t| t.window);
             let now = self.clock.now();
-            if let Some(seat) = &mut self.seat {
+            if let Some(seat) = &mut self.serving.seat {
                 let surface = committed.id().protocol_id();
                 seat.record.commit(now, number, surface, window, content);
             }
@@ -703,7 +699,27 @@ impl State {
         surfaces.clear();
         self.applied_in_tree = surfaces;
         self.committing_client = None;
+        // It may take the pointer elsewhere than before, or be new under it.
+        if let Some(seat) = &mut self.serving.seat {
+            seat.looks_again |= seat.pointer_moved;
+        }
     }
+
+    /// The output that a client's object names.
+    pub(crate) fn output_of_object(&self, output: &yuna_wayland::ObjectId) -> Option<OutputId> {
+        output_of_object(&self.display_handle, &self.outputs, output)
+    }
+}
+
+fn output_of_object(
+    display: &DisplayHandle,
+    outputs: &[OutputState],
+    output: &yuna_wayland::ObjectId,
+) -> Option<OutputId> {
+    let named = WlOutput::from_id(display, output.raw()?.clone()).ok()?;
+    let named = SmithayOutput::from_resource(&named)?;
+    let mut outputs = outputs.iter();
+    Some(outputs.find(|shown| shown.output == named)?.id)
 }
 
 /// The highest surface of the tree of `surface`, itself or above it, whose state applied with that
@@ -765,34 +781,6 @@ impl ShmHandler for State {
     }
 }
 
-impl SeatHandler for State {
-    type KeyboardFocus = WlSurface;
-    type PointerFocus = WlSurface;
-    type TouchFocus = WlSurface;
-
-    fn seat_state(&mut self) -> &mut SeatState<State> {
-        &mut self.seat_state
-    }
-
-    /// The cursor the client under the seat's pointer asked for, through `wl_pointer.set_cursor`
-    /// or `cursor-shape`. Smithay passes on only a request whose serial is the pointer's last
-    /// `enter` to that client, or, while a button or a drag holds the pointer, any of the client
-    /// that holds it.
-    fn cursor_image(&mut self, _seat: &Seat<State>, image: CursorImageStatus) {
-        if let Some(data) = &mut self.seat {
-            data.cursor = image;
-        }
-    }
-}
-
-/// Needed by `cursor-shape`, which also sets a tablet tool's cursor; Yuna has no tablet.
-impl smithay::input::tablet::TabletSeatHandler for State {
-    type ToolFocus = WlSurface;
-}
-
-/// Needed by Smithay's pointer on a `WlSurface`; no pointer constraint is offered yet.
-impl PointerConstraintsHandler for State {}
-
 impl OutputHandler for State {}
 
 /// Narrow read-only view of [`State`] passed to [`crate::layer_shell::LayerShell`].
@@ -850,13 +838,7 @@ impl crate::layer_shell::LayerShellView for LayerShellCoreView<'_> {
     }
 
     fn output_of(&self, output: &yuna_wayland::ObjectId) -> Option<OutputId> {
-        let raw = output.raw()?;
-        let wl = WlOutput::from_id(self.display_handle, raw.clone()).ok()?;
-        let smithay_output = SmithayOutput::from_resource(&wl)?;
-        self.outputs
-            .iter()
-            .find(|o| o.output == smithay_output)
-            .map(|o| o.id)
+        output_of_object(self.display_handle, self.outputs, output)
     }
 
     fn default_output(&self) -> Option<OutputId> {
@@ -887,7 +869,7 @@ impl crate::layer_shell::LayerShellView for LayerShellCoreView<'_> {
 }
 
 impl State {
-    fn wl_surface_of(&self, id: &yuna_wayland::ObjectId) -> Option<WlSurface> {
+    pub(crate) fn wl_surface_of(&self, id: &yuna_wayland::ObjectId) -> Option<WlSurface> {
         live_wl_surface(&self.display_handle, id)
     }
 
@@ -906,7 +888,7 @@ impl State {
                 display_handle: &self.display_handle,
                 outputs: &self.outputs,
                 layout: &self.layout,
-                seat: self.served.id(),
+                seat: self.serving.served.id(),
             };
             f(&mut self.layer_shell, &view)
         };

@@ -187,7 +187,8 @@ pub use process::{
 pub use random::fill_random;
 pub use seat::{
     ANSWER_BOUND, Containment, INIT_EXECUTABLE, MAX_UNREAD_REPORTS, Member, MemoryHold,
-    ProgramStart, Report, START_BOUND, Seat, SeatSignal, Started, init_beside_current_exe,
+    ProgramStart, Report, START_BOUND, Seat, SeatSignal, Started, beside_current_exe,
+    init_beside_current_exe,
 };
 pub use signals::{Interruption, drain, wake_on};
 pub use tree::{Process, living_under, living_under_confirmed, read_process};

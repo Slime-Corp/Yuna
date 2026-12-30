@@ -1,9 +1,9 @@
 # What a seat tells its clients
 
-Concerns: `crates/yuna-seat`, `crates/yuna/src/seat_check.rs`, `references/seat`, `fuzz/targets/input.rs`
+Concerns: `crates/yuna-seat`, `crates/yuna/src/seat_events.rs`, `crates/yuna/src/seat_protocol.rs`, `crates/yuna/src/congestion.rs`, `fuzz/targets/input.rs`
 
 Where a seat's pointer and keyboard are, what they hold, and what each client is told, once an input
-[is read](keyboards.md). `yuna-seat` holds these rules alone, with no Wayland object; Yuna uses them [from M2.12e](#not-built-yet).
+[is read](keyboards.md). `yuna-seat` holds these rules alone, with no Wayland object.
 
 ## Whose input it is
 
@@ -51,32 +51,24 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 - **It is owed a state, never a list of events**: the surface, the place in it, what was scrolled there by source, the drag over it.
   It is told before its next button or drop, and once it reads again; an axis's distance and its end in two frames, never one.
   Refused: motions merged into one event, which crossings and drags defeat.
-- **It ends as if it had read everything**: the same presses and drops at the same places. What it scrolled on a surface that it never
+- **It ends as if it had read everything**: the same presses at the same places, and the same drops from the rules (a target that
+  answered nothing to a drag's offer takes none). What it scrolled on a surface that it never
   heard of is lost. Checked by `a_client_that_was_frozen_ends_as_one_that_read_everything`.
 - **A button that it holds for pressed and that is its own no more** makes it told that the pointer left, even back at the same place,
   unless it was told so since the press, or destroyed the surface.
 
-## Beside Smithay's seat
+## In Yuna
 
-Two comparisons, until M2.12e: `references/seat` gives both the same devices over the same windows, and compares all that clients
-are told; `Config::check_seat` has the rules follow Yuna's own seat in its tests, WLCS and the fuzz target `input_whole`: who holds
-what, not each message. A difference outside these lists fails. Each has its test: the module `differences` for the first.
-The fuzz target stops comparing at the first difference listed: the two seats are no longer alike.
+- **Nothing is under a pointer that never moved**, nor under a drag that offers no type yet, or that is over an X11 window: the X11 side
+  tells that window itself.
+- **What is under the pointer is what is drawn there**: a window's parts beyond its rectangle, which the drawing cuts, take no input.
+  Refused: looking past it, as WLCS wants, since an unseen shadow would take the clicks meant for the window beside.
+- **The pointer looks again when what is under it changed**: a menu drawn, a window moved, a surface's input region or an output changed.
+- **A client is known to be stuck when its socket takes no more**; what watches it goes once it reads again. It is written to within a
+  round too, or a burst would end it. An X11 program's drag over it is owed as a Wayland one's. Past 1 MiB of other events, or 64
+  keymaps, those of the keyboards that it makes counted, it is ended.
+- **A drag's source is told only what changes** of its target's answers: a target answers each motion, and would end a source that is
+  frozen. An X11 source, which waits for an answer to each place, has them all.
 
-- **A button is released, or a drag ends**: Yuna looks at once at what is under the pointer, Smithay at the next motion.
-- **A window moves under a held button**: Smithay gives places from where it was.
-- **A drag from a button let go**, while one pressed later is held: Smithay starts it.
-- **A scroll that says nothing**, a place repeated to the window that holds the pointer when others move: Yuna sends neither.
-
-In Yuna itself, named by `SeatDifference`, whose documentation says why: `LooksAtTheRelease`, `ReleaseWithoutItsPress`,
-`ButtonOfTwoDevices`, `DragFromAMenu`, `DragOfAnotherButton`, `DragEndsWithItsSurface`, `DragOverWhatWent`, `PopupOverOneWithoutGrab`,
-`PressThatClosesMenus`, `KeyNotSent`, `MenuOfItsMenusSerial`, `MenuUnderAHeldButton`, and
-[the keyboards'](keyboards.md#beside-smithays-keyboard). A headless story shows each.
-
-After a change of the rules, run some 100,000 sequences (`PROPTEST_CASES`) and the fuzz target `input` for a few minutes: a few
-hundred let faults pass.
-
-## Not built yet
-
-- **Yuna uses these rules for all of the seat at once**, the drag's grab included, at
-  [M2.12e](../plan/m2.12-seats-and-input.md): two seats that each hold half of it would contradict each other.
+After a change of the rules, run some 100,000 sequences (`PROPTEST_CASES`) and the fuzz targets `input` and `input_whole` for a few
+minutes: a few hundred let faults pass.

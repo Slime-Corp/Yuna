@@ -170,7 +170,7 @@ impl State {
         window
             .and_then(|window| self.layout.window_place(window))
             .and_then(|place| place.output)
-            .or_else(|| self.layout.active_output(self.served.id()))
+            .or_else(|| self.layout.active_output(self.serving.served.id()))
     }
 
     /// The description `surface` is told to prefer; an SDR one when its seat has no output.

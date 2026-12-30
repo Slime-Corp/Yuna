@@ -494,7 +494,11 @@ impl State {
             .and_then(ToplevelSurface::parent)
             .and_then(|parent| self.toplevels.get(&parent.id()))
             .and_then(|parent| parent.window);
-        let floating = self.seat.as_ref().is_some_and(|seat| seat.opens_floating);
+        let floating = self
+            .serving
+            .seat
+            .as_ref()
+            .is_some_and(|seat| seat.opens_floating);
         OpenOptions {
             floating,
             fullscreen: toplevel.wants_fullscreen,
@@ -511,7 +515,7 @@ impl State {
         let options = self.open_options(root);
         let size = self
             .layout
-            .size_on_open(self.served.id(), &options)
+            .size_on_open(self.serving.served.id(), &options)
             .unwrap_or_else(|error| {
                 tracing::warn!(error = %refusal(error), "no size foretold for a new window; letting it choose");
                 Size::default()
@@ -563,7 +567,7 @@ impl State {
         let limits = (options.min_size, options.max_size);
         let owner = self.owner_of(root);
         let window = WindowId(self.next_window_id);
-        let seat = self.served.id();
+        let seat = self.serving.served.id();
         if let Err(error) = self.layout.open_window(seat, window, options) {
             // Its client may commit many times; the first refusal says it.
             if let Some(toplevel) = self.toplevels.get_mut(&root.id())

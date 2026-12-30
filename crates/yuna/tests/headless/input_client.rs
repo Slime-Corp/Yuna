@@ -338,6 +338,19 @@ impl InputClient {
         seat.get_keyboard(&qh, ());
     }
 
+    /// Takes another data device of its first `wl_seat`; its events are recorded with the first's.
+    pub fn take_data_device_again(&mut self) {
+        let manager = self.state.data_device_manager.as_ref();
+        let manager = manager.expect("wl_data_device_manager");
+        manager.get_data_device(&self.state.seats[0].0, &self.queue.handle(), ());
+    }
+
+    /// Makes a keyboard of its first `wl_seat`, and releases it at once.
+    pub fn make_keyboard_and_release_it(&self) {
+        let seat = &self.state.seats[0].0;
+        seat.get_keyboard(&self.queue.handle(), ()).release();
+    }
+
     /// Takes the pointer of the `wl_seat` named `name`, which a seat without one refuses.
     pub fn take_pointer(&self, name: &str) {
         self.wl_seat(name).get_pointer(&self.queue.handle(), ());

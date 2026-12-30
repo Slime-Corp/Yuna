@@ -273,8 +273,11 @@ impl Client {
             // Once the error has come, sending and reading fail: the connection is over, and the
             // error itself says why.
             let _ = self.queue.flush();
+            // A keymap is read by a process of its own, which takes a while.
+            let reads = compositor.keymaps_being_read() > 0;
+            let wait = Duration::from_millis(if reads { 1_000 } else { 0 });
             compositor
-                .dispatch(Some(Duration::ZERO))
+                .dispatch(Some(wait))
                 .expect("the compositor dispatches");
             if let Some(guard) = self.queue.prepare_read() {
                 let _ = guard.read();
