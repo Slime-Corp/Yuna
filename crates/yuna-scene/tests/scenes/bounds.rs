@@ -1,5 +1,5 @@
 //! Each bound of ADR-0188 reached: the one node over it inert and undrawn while the rest of its
-//! batch applies; the reserved nodes of Yuna's that no client takes; 16 views; a view's lists out,
+//! batch applies; the reserved nodes of Yuna's that no client takes; 17 views; a view's lists out,
 //! no more than its frames in flight; 16 buffer ages; 32 rectangles of damage merged by least added area; 8 opaque rectangles
 //! and 64 hidden ones; 8 generations of upload history; 16,384 entries. (The 256 descriptions are
 //! in `interning`.)

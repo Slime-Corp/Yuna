@@ -120,8 +120,6 @@ pub(crate) struct SeatData {
     pub keymap: SeatKeymap,
     /// Whether its pointer has moved since the seat was made: until then it is nowhere.
     pub pointer_moved: bool,
-    /// How many times a surface shown at its pointer, a cursor or a drag's icon, was committed.
-    pub pointer_commits: u64,
     /// Whether what is shown changed since its pointer last looked at what is under it.
     pub looks_again: bool,
     /// What its rules have for its clients (`seat_events.rs`).
@@ -177,7 +175,6 @@ impl SeatData {
             protocol: SeatProtocol::new(name, capabilities, file),
             keymap,
             pointer_moved: false,
-            pointer_commits: 0,
             looks_again: false,
             deliveries: Deliveries::default(),
             clients: Vec::new(),

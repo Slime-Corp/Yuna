@@ -20,7 +20,7 @@ mod picture;
 mod read;
 mod tree;
 
-pub(crate) use read::bounds_of;
+pub(crate) use read::{SurfaceShown, shown_in};
 
 use rustc_hash::FxHashMap;
 use wayland_server::protocol::wl_buffer::WlBuffer;

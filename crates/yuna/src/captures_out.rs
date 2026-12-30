@@ -368,6 +368,7 @@ impl State {
         for copy in std::mem::take(&mut self.captures_out.out) {
             self.fail_copy(copy.to, why);
         }
+        self.free_images_let_go();
     }
 
     /// Asks again the memory of every capture that waits for it.

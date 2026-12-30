@@ -26,9 +26,6 @@ pub struct Ask {
     pub last: RefreshAt,
     /// Whether nothing new is to be drawn: under VRR, it then waits for a shortest refresh.
     pub paced: bool,
-    /// Whether it is drawn as late as it can be though the output is idle, so that what comes
-    /// meanwhile is drawn with it.
-    pub late: bool,
     /// The time its motion is sampled no sooner than: while a motion runs, just after the time the last
     /// frame sampled, so that it never steps back; zero at rest, where a client's frame keeps the soonest
     /// refresh it can reach.
@@ -117,17 +114,16 @@ impl Drawings {
     /// floor and margin keep a deadline safe rather than predict: a frame shown before the refresh it
     /// sampled leaves that refresh nothing new to show.
     ///
-    /// Otherwise, or when it is asked late, its lead before the refresh it can reach.
+    /// Otherwise its lead before the refresh it can reach.
     pub fn aim(&mut self, timing: &Timing, ask: Ask) -> Aim {
         let Ask {
             now,
             last,
             paced,
-            late,
             samples_after,
         } = ask;
         let period = timing.period();
-        if !late && timing.is_idle(now, last, paced) {
+        if timing.is_idle(now, last, paced) {
             let ready = now
                 .saturating_add(self.expected(now, period))
                 .max(samples_after);
@@ -281,7 +277,6 @@ mod tests {
             now,
             last,
             paced: false,
-            late: false,
             samples_after: Duration::ZERO,
         }
     }
@@ -332,28 +327,5 @@ mod tests {
         asked.samples_after = second.at + Duration::from_nanos(1);
         let aim = drawings.aim(&timing, asked);
         assert_eq!(aim.refresh.seq, 3);
-    }
-
-    #[test]
-    fn an_idle_output_asked_late_draws_its_lead_before_the_refresh_it_would_have_reached() {
-        let timing = timing_at_240_hz();
-        let mut drawings = Drawings::default();
-        let last = RefreshAt {
-            at: Duration::ZERO,
-            seq: 0,
-        };
-        let now = 10 * PERIOD_240_HZ + MS;
-        let at_once = drawings.aim(&timing, ask(now, last));
-        let late = drawings.aim(
-            &timing,
-            Ask {
-                late: true,
-                ..ask(now, last)
-            },
-        );
-        assert_eq!((at_once.at, at_once.at_once), (now, true));
-        assert!(!late.at_once);
-        assert_eq!(late.refresh, at_once.refresh);
-        assert_eq!(late.at, late.refresh.at - 3 * MS);
     }
 }

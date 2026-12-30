@@ -95,7 +95,7 @@ use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_layout::Placed;
 use yuna_motion::{Change, Drawn, Frame};
-use yuna_output::{Ask, RefreshAt, RefreshLength};
+use yuna_output::{Aim, Ask, RefreshAt, RefreshLength, later};
 use yuna_types::{FrameId, OutputId, Rect, WindowId};
 
 use crate::clock::Deadline;
@@ -194,9 +194,10 @@ impl State {
         self.arm_refresh_from(output, self.clock.now(), false);
     }
 
-    /// Arms `output`'s next refresh, unless it is armed already, for a frame that draws nothing on
-    /// it: as late as it can be, so that what a program commits meanwhile is drawn with it, at the
-    /// refresh where it would have shown. Whatever else arms it has it come as soon as ever.
+    /// Arms `output`'s next refresh, unless it is armed already, for captures that ask what shows at
+    /// the pointer, with nothing to draw on the output itself: it runs at the refresh it aims at, not
+    /// its lead before, and shows nothing there, so it moves no other's. Whatever else arms one before
+    /// has it as if this one were not, and takes the captures.
     pub(crate) fn arm_late_refresh(&mut self, output: OutputId) {
         self.arm_refresh_from(output, self.clock.now(), true);
     }
@@ -211,7 +212,7 @@ impl State {
         };
         self.look_at_unwatched_frames();
         if self.must_wait_to_draw(index) {
-            self.outputs[index].refresh_wanted.get_or_insert(now);
+            self.outputs[index].want_refresh(now, late);
             return;
         }
         let output = &mut self.outputs[index];
@@ -237,20 +238,29 @@ impl State {
         } else {
             Duration::ZERO
         };
-        let aim = output.drawings.aim(
-            output.screen.timing(),
-            Ask {
+        let timing = output.screen.timing();
+        let aim = if late {
+            // One a refresh at most: after the last one that was late, too.
+            let last = later(output.last_refresh, output.last_late);
+            let refresh = timing.reachable(now, last, true);
+            Aim {
+                at: refresh.at,
+                at_once: false,
+                refresh,
+                sample_at: refresh.at,
+            }
+        } else {
+            let ask = Ask {
                 now,
                 last: output.last_refresh,
                 paced,
-                late,
                 samples_after,
-            },
-        );
-        if armed && output.armed.at <= aim.at {
+            };
+            output.drawings.aim(timing, ask)
+        };
+        if armed && !output.armed_late && output.armed.at <= aim.at {
             // The refresh armed for nothing new comes first already: it draws the new content.
             output.armed_for_content = !paced;
-            output.armed_late = false;
             return;
         }
         output.armed_for_content = !paced;
@@ -271,7 +281,7 @@ impl State {
         if let Some(index) = self.output_index(output)
             && let Some(wanted) = self.outputs[index].refresh_wanted.take()
         {
-            self.arm_refresh_from(output, wanted.max(ended), false);
+            self.arm_refresh_from(output, wanted.since.max(ended), wanted.late);
         }
     }
 
@@ -435,7 +445,8 @@ impl State {
             if self.must_wait_to_draw(index) {
                 // Armed by the arrangement of the refresh before, whose frame was not given yet.
                 let now = self.clock.now();
-                self.outputs[index].refresh_wanted.get_or_insert(now);
+                let output = &mut self.outputs[index];
+                output.want_refresh(now, output.armed_late);
                 return;
             }
             // This is the refresh wanted.
@@ -577,7 +588,7 @@ impl State {
                 // The next one drawn has the causes of both.
                 output.draw_causes.put_back(refreshed.causes.clone());
                 if crowded {
-                    output.refresh_wanted.get_or_insert(now);
+                    output.want_refresh(now, false);
                 }
                 let waits_for_a_frame = output.flight.is_some() || crowded;
                 self.log_failed_drawing(index, &error);
@@ -1103,6 +1114,8 @@ pub(crate) struct Running {
     pub at_once: bool,
     /// Whether it was armed for something new, unpaced.
     for_content: bool,
+    /// Whether it ran for captures alone ([`State::arm_late_refresh`]).
+    pub late: bool,
 }
 
 impl Running {
@@ -1116,6 +1129,7 @@ impl Running {
             sample_at: output.armed.sample_at,
             at_once: output.armed.at_once,
             for_content: std::mem::take(&mut output.armed_for_content),
+            late: std::mem::take(&mut output.armed_late),
         }
     }
 }

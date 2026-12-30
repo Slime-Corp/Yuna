@@ -19,7 +19,7 @@ use yuna_wayland::ObjectId;
 
 use crate::output::OutputState;
 use crate::render::Target;
-use crate::scene::GivenFrame;
+use crate::scene::{GivenFrame, SurfaceShown};
 use crate::seat_protocol::Cursor;
 use crate::state::State;
 
@@ -31,8 +31,8 @@ const NOT_DRAWN: &str = "the pointer could not be drawn";
 pub(crate) struct AtPointer {
     /// Its surfaces, back to front, each with the output's pixel where its top-left corner lies.
     pub surfaces: Vec<(ObjectId, (i32, i32))>,
-    /// How many times one was drawn again so far: what they hold.
-    commits: u64,
+    /// What each surface of their trees shows.
+    shown: Vec<SurfaceShown>,
     /// The output's pixels that hold them.
     pub rect: PixelRect,
 }
@@ -98,13 +98,13 @@ impl State {
             }
             Cursor::Hidden | Cursor::Named(_) => None,
         };
-        let mut surfaces = Vec::new();
+        let (mut surfaces, mut shown) = (Vec::new(), Vec::new());
         // The pixels that hold them all: left, top, right, bottom.
         let mut held: Option<[f64; 4]> = None;
         for (id, from_pointer) in [self.x11.drags.icon(), cursor].into_iter().flatten() {
             let bounds = self
                 .wl_surface_of(&id)
-                .and_then(|surface| crate::scene::bounds_of(&surface));
+                .and_then(|surface| crate::scene::shown_in(&surface, &mut shown));
             let Some([left, top, right, bottom]) = bounds else {
                 continue;
             };
@@ -133,7 +133,7 @@ impl State {
         let [left, top, right, bottom] = held?;
         Some(AtPointer {
             surfaces,
-            commits: seat.pointer_commits,
+            shown,
             rect: PixelRect {
                 x: left as u32,
                 y: top as u32,
@@ -151,34 +151,11 @@ impl State {
         }
     }
 
-    /// The tree of `surface`, a cursor or a drag's icon, was committed, its content moved by `offset`
-    /// from where it was, and `drawn` again or not. One that does not show at the pointer changes nothing
-    /// there.
-    pub(crate) fn pointer_surface_committed(
-        &mut self,
-        surface: &ObjectId,
-        offset: Option<(f64, f64)>,
-        drawn: bool,
-    ) {
-        let is_icon = self
-            .x11
-            .drags
-            .icon()
-            .is_some_and(|(icon, _)| icon == *surface);
-        if let Some(offset) = offset {
-            self.x11.drags.move_icon(surface, offset);
-        }
+    /// The commit of `surface`, a cursor or a drag's icon, moved its content by `offset`.
+    pub(crate) fn pointer_surface_moved(&mut self, surface: &ObjectId, offset: (f64, f64)) {
+        self.x11.drags.move_icon(surface, offset);
         if let Some(data) = self.seat_mut() {
-            let is_cursor = matches!(
-                data.protocol.cursor(),
-                Cursor::Surface { surface: cursor, .. } if cursor == surface
-            );
-            if drawn && (is_cursor || is_icon) {
-                data.pointer_commits += 1;
-            }
-            if let Some(offset) = offset {
-                data.protocol.move_cursor(surface, offset);
-            }
+            data.protocol.move_cursor(surface, offset);
         }
     }
 
@@ -225,7 +202,13 @@ impl State {
                 Target::of_size(&self.renderer, size)?
             }
         };
-        let given = self.draw_over_output(index, &shown, &mut target)?;
+        let given = match self.draw_over_output(index, &shown, &mut target) {
+            Ok(given) => given,
+            Err(error) => {
+                self.let_go_of_image(target);
+                return Err(error);
+            }
+        };
         let drawn = given.frame;
         target.holds(drawn);
         let surfaces: Vec<_> = shown.surfaces.iter().map(|(id, _)| id.clone()).collect();

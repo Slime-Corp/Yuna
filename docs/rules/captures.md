@@ -11,22 +11,25 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
 - **What shows at the pointer, a cursor or a drag's icon, is drawn for the capture that asks it**, into a small image that its
   copy lays over the output's. A moving pointer costs no frame, and is news to such a capture alone. Refused: in the output's image,
   which others need without it.
+- **That capture comes at the refresh itself and counts as no frame**: a program's next shows as soon as
+  without it. Refused: drawing it ahead, as a frame, which put the program's off by a refresh. Checked by
+  `a_session_that_asks_cursors_delays_no_frame`.
 - **No frame waits for a capture.** The GPU copies the image between its frame and the next; a task waits for the copy
-  and writes it out. Refused: reading on the loop, as before, which cost an agent's program 6 % of its frames; a second
-  queue of the GPU, which not every GPU has, kept for when a measure shows a frame lost.
-- **Clients that ask the same part of one output in `wl_shm` share its copy**, one a refresh at most, however often they ask. A dmabuf has its own copy, written there by the GPU.
+  and writes it out. Refused: reading on the loop, which cost an agent's program 6 % of its frames; a second
+  queue, which not every GPU has, kept for when a measure shows a frame lost.
+- **Clients that ask the same part of one output in `wl_shm` share its copy**, one a refresh at most. A dmabuf
+  has its own copy, written there by the GPU.
 - **A client's dmabuf is imported for its copy alone, and given to the GPU once no program uses it.** A driver may have every
-  frame wait for what a program does in any buffer imported, a recorder's encoder for instance
+  frame wait for what a program does in any buffer imported
   ([ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).
-  Refused: importing it when the client asks, maybe long before anything changes. Checked by
-  `a_dmabuf_that_waits_is_not_imported` and `a_dmabuf_still_used_is_copied_into_once_it_is_not`.
+  Refused: importing it when the client asks. Checked by `a_dmabuf_that_waits_is_not_imported` and `a_dmabuf_still_used_is_copied_into_once_it_is_not`.
 - **A waiting capture keeps its memory**, 33 MB at 4K. Agents and clients have separate limits. A copy counts until it
   ends, even after its frame or session is destroyed. Refused: one buffer for all, held by the slowest reader.
 - **Destroying the buffer fails the frame even at rest.** Checked by `a_destroyed_buffer_ends_the_wait_for_damage`.
 - **A refused copy gives its client's buffer back at once.** wlroots kept it for ever. Checked by
   `a_frame_refused_gives_its_buffer_back`.
-- **A dmabuf that the GPU was told to write may be written though its copy then fails.** The failure is told; the client reads
-  the buffer after a `ready` alone.
+- **A dmabuf that the GPU was told to write may be written though its copy then fails.** The client reads the buffer
+  after a `ready` alone.
 
 ## What an agent gets
 
@@ -52,13 +55,13 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
 
 - **A window never captured is one black rectangle**, at full opacity and with square corners, in every capture and in any
   view rooted at it or above it; nothing below it is drawn, so that a change in it damages nothing there. Refused: showing
-  what is behind it, which tells its place and size only through what it hid, and leaves the user no sign that something was hidden.
+  what is behind it, which leaves the user no sign that something was hidden.
 - **In a view of its own, a window is at opacity 1 with square corners**, as its application drew it; what it holds keeps
   its own. Else a shared window would darken while it fades, and have black corners. Checked by `a_view_rooted_at_a_window_leaves_out_its_fade_and_its_corners`.
 - **The lock comes before every filter.** A capture of a locked session shows the lock, or black. Checked by the tests of
   `crates/yuna-scene/tests/scenes/lock.rs`.
 - **The marks are on nodes, set by the core alone**: never captured, a cursor or a drag's icon, shown while locked. Refused: a
-  second root for the lock in each view, which would carry what is the scene's state.
+  second root for the lock in each view, which would carry the scene's state.
 - **The core puts the lock's group and the cursors' directly under an output's root**, no other client's node in the lock's, and
   no drag's icon in the cursors' while the session is locked: all that lies there shows over a lock.
 - **Only a view whose image stays on Yuna's own outputs may show a window never captured**: an output, or a picture in
@@ -70,8 +73,7 @@ Concerns: `crates/yuna/src/capture.rs`, `crates/yuna/src/captures_out.rs`, `crat
   reads the display through the kernel sees them: the setting's documentation will say so
   ([ADR-0216](../adr/0216-a-window-never-captured-is-hidden-from-what-asks-yuna.md)).
 - **A Wayland client's capture of one window**: Stage 2b, with `ext-foreign-toplevel-list-v1`. Whether it shows the window's
-  popups is put to the owner then, and such a view gets its rate and its priority: until then a capture copies its output's
-  image, and has no view.
+  popups is put to the owner then, and such a view gets its rate and its priority: until then a capture has no view.
 - **A capture lowers its own rate rather than cost a game a frame, and says so**: Stage 4, with a game's frames measured beside
   one.
 - **Consent, asked before a client captures**: with the desktop, through the share picker.

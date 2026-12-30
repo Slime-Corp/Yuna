@@ -14,7 +14,7 @@ use std::sync::PoisonError;
 use drm_fourcc::DrmFourcc;
 use smithay::backend::renderer::utils::{
     Buffer as HeldBuffer, CommitCounter, RendererSurfaceState, RendererSurfaceStateUserData,
-    with_renderer_surface_state,
+    SurfaceView, with_renderer_surface_state,
 };
 use smithay::backend::renderer::{buffer_dimensions, buffer_has_alpha};
 use smithay::desktop::{PopupKind, PopupManager};
@@ -750,9 +750,22 @@ fn window_place(rect: Rect, output: &OutputState) -> Place {
     }
 }
 
-/// The box that holds the surfaces of `root`'s tree, from its corner, in logical units: left, top,
-/// right, bottom; none when it shows nothing.
-pub(crate) fn bounds_of(root: &WlSurface) -> Option<[f64; 4]> {
+/// What a surface of a tree shows, and where: two that are equal look the same.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SurfaceShown {
+    surface: ObjectId,
+    /// From the root surface's corner.
+    at: (i32, i32),
+    view: SurfaceView,
+    transform: smithay::utils::Transform,
+    buffer: Option<ObjectId>,
+    /// Its buffer's content: another once it is damaged.
+    content: CommitCounter,
+}
+
+/// Adds to `shown` what the surfaces of `root`'s tree show, and returns the box that holds them, from
+/// its corner, in logical units: left, top, right, bottom; none when it shows nothing.
+pub(crate) fn shown_in(root: &WlSurface, shown: &mut Vec<SurfaceShown>) -> Option<[f64; 4]> {
     let mut bounds = None;
     with_surface_tree_downward(
         root,
@@ -761,16 +774,27 @@ pub(crate) fn bounds_of(root: &WlSurface) -> Option<[f64; 4]> {
             Some(at) => TraversalAction::DoChildren(at),
             None => TraversalAction::SkipChildren,
         },
-        |_, states, at| {
-            let view = states.data_map.get::<RendererSurfaceStateUserData>();
-            let view = view.and_then(|data| {
-                let data = data.lock().unwrap_or_else(PoisonError::into_inner);
-                data.view()
+        |surface, states, at| {
+            let Some(at) = offset_in(states, *at) else {
+                return;
+            };
+            let Some(data) = states.data_map.get::<RendererSurfaceStateUserData>() else {
+                return;
+            };
+            let data = data.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(view) = data.view() else {
+                return;
+            };
+            let held: Bounds = bounds.unwrap_or_default();
+            bounds = Some(held.and(at, (view.dst.w, view.dst.h)));
+            shown.push(SurfaceShown {
+                surface: surface.id(),
+                at,
+                view,
+                transform: data.buffer_transform(),
+                buffer: data.buffer().map(|buffer| buffer.id()),
+                content: data.current_commit(),
             });
-            if let (Some(at), Some(view)) = (offset_in(states, *at), view) {
-                let held: Bounds = bounds.unwrap_or_default();
-                bounds = Some(held.and(at, (view.dst.w, view.dst.h)));
-            }
         },
         |_, _, _| true,
     );

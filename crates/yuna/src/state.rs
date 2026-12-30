@@ -718,9 +718,10 @@ impl State {
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
                 attributes.current().buffer_delta.take()
             });
-            let offset = offset.map(|by| (f64::from(by.x), f64::from(by.y)));
-            let root = yuna_wayland::ObjectId::from_raw(root.id());
-            self.pointer_surface_committed(&root, offset, content);
+            if let Some(by) = offset {
+                let root = yuna_wayland::ObjectId::from_raw(root.id());
+                self.pointer_surface_moved(&root, (f64::from(by.x), f64::from(by.y)));
+            }
         }
         surfaces.clear();
         self.applied_in_tree = surfaces;

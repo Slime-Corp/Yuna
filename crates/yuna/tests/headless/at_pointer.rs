@@ -118,6 +118,15 @@ impl Pointed {
     }
 }
 
+fn rgb(bgrx: [u8; 4]) -> [u8; 3] {
+    [bgrx[2], bgrx[1], bgrx[0]]
+}
+
+fn advance(pointed: &mut Pointed, by: Duration) {
+    let compositor = &mut pointed.story.compositor;
+    compositor.advance(by).expect("the clock moves");
+}
+
 fn capture(story: &mut Story, with_pointer: bool) -> CapturedFrame {
     let target = CaptureTarget::Output {
         output: Some(story.output),
@@ -253,7 +262,6 @@ fn a_pointer_that_moves_answers_a_session_that_asks_cursors() {
     };
     let first = [painted, plain].map(|session| ask(&mut capture, session));
     pointed.story.serve_ext(&mut capture);
-    let rgb = |[blue, green, red, _]: [u8; 4]| [red, green, blue];
     let (x, y, ..) = pointed.cursor_at((0, 0));
     assert!(first.iter().all(|&frame| capture.frame(frame).ready));
     assert_eq!(rgb(capture.pixel(first[0], x, y)), GREEN_RGB);
@@ -305,42 +313,153 @@ fn a_pointer_that_moves_answers_a_session_that_asks_cursors() {
     pointed.story.assert_over();
 }
 
-/// A program that draws because the pointer moved is drawn at the refresh where it would have been
-/// without the session that asks cursors, and the session's frame has both.
+/// A program that draws after the pointer moved, whenever it does, is shown at the next refresh, as
+/// without the session that asks cursors, whose frame has both.
 #[test]
 fn a_session_that_asks_cursors_delays_no_frame() {
-    let presented = |options| {
+    for after in (1..36).map(Duration::from_millis) {
         let mut pointed = Pointed::new(ClockMode::Manual);
         let name = pointed.story.name();
         let mut capture = pointed.story.ext();
-        let session = capture.start_session_with(&name, options);
+        let session = capture.start_session_with(&name, Options::PaintCursors);
         let ask = |capture: &mut CaptureClient| {
             capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1)
         };
         let first = ask(&mut capture);
         pointed.story.serve_ext(&mut capture);
         capture.destroy_frame(first);
-        let next = ask(&mut capture);
+        let mut next = ask(&mut capture);
         pointed.story.serve_ext(&mut capture);
-        let compositor = &mut pointed.story.compositor;
-        compositor
-            .advance(Duration::from_millis(1_003))
-            .expect("the clock moves");
-        let began = compositor.now();
+        advance(&mut pointed, Duration::from_millis(1_003));
         pointed.move_by((40.0, 0.0));
-        let compositor = &mut pointed.story.compositor;
-        for by in [Duration::ZERO, Duration::ZERO, Duration::from_millis(1)] {
-            compositor.advance(by).expect("the clock moves");
+        for by in [Duration::ZERO, Duration::ZERO, after] {
+            advance(&mut pointed, by);
         }
+        capture.roundtrip(&mut pointed.story.compositor);
+        if capture.frame(next).ready {
+            // The cursor alone, before the program drew.
+            capture.destroy_frame(next);
+            next = ask(&mut capture);
+            capture.roundtrip(&mut pointed.story.compositor);
+        }
+        let committed = pointed.story.compositor.now();
         pointed.story.commit(BLUE);
         pointed.story.serve_ext(&mut capture);
         let told = capture.frame(next).clone();
-        assert!(told.ready, "{told:?}");
-        assert_eq!(capture.pixel(next, 100, 100)[..3], [255, 0, 0], "blue");
-        told.presented.expect("a time") - began
+        assert!(told.ready, "{after:?}: {told:?}");
+        assert_eq!(rgb(capture.pixel(next, 100, 100)), BLUE_RGB, "{after:?}");
+        let waited = told.presented.expect("a time") - committed;
+        assert!(waited < Duration::from_millis(17), "{after:?}: {waited:?}");
+    }
+}
+
+/// A recorder that asks frames without a pause has one a refresh at most while the pointer moves.
+#[test]
+fn a_moving_pointer_gives_a_frame_a_refresh() {
+    let mut pointed = Pointed::new(ClockMode::Manual);
+    let name = pointed.story.name();
+    let mut capture = pointed.story.ext();
+    let session = capture.start_session_with(&name, Options::PaintCursors);
+    let mut last = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    let mut times = Vec::new();
+    for step in 0..120 {
+        pointed.move_by((f64::from(step % 50), 0.0));
+        advance(&mut pointed, Duration::from_millis(1));
+        capture.roundtrip(&mut pointed.story.compositor);
+        capture.roundtrip(&mut pointed.story.compositor);
+        if capture.frame(last).ready {
+            times.push(capture.frame(last).presented.expect("a time"));
+            capture.destroy_frame(last);
+            last = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+            capture.roundtrip(&mut pointed.story.compositor);
+        }
+    }
+    // 60 Hz: 7 refreshes in 120 ms.
+    assert!((6..=8).contains(&times.len()), "{times:?}");
+    let period = Duration::from_millis(16);
+    assert!(
+        times.windows(2).all(|two| two[1] - two[0] >= period),
+        "{times:?}"
+    );
+}
+
+/// An agent's capture without the cursor does not wait for the refresh of one that asks it.
+#[test]
+fn a_capture_without_the_cursor_waits_for_no_other() {
+    let mut pointed = Pointed::new(ClockMode::Manual);
+    advance(&mut pointed, Duration::from_millis(1_003));
+    let target = CaptureTarget::Output {
+        output: Some(pointed.story.output),
+        region: None,
     };
-    let plain = presented(Options::empty());
-    assert_eq!(presented(Options::PaintCursors), plain);
+    let compositor = &mut pointed.story.compositor;
+    let with = compositor.capture_with_pointer(target, CaptureSize::Physical, None);
+    with.expect("a capture is taken");
+    let name = pointed.story.name();
+    let mut capture = pointed.story.ext();
+    let session = capture.start_session(&name);
+    let plain = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    let began = pointed.story.compositor.now();
+    for _ in 0..200 {
+        capture.roundtrip(&mut pointed.story.compositor);
+        advance(&mut pointed, Duration::ZERO);
+        if capture.frame(plain).ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(capture.frame(plain).ready);
+    assert_eq!(pointed.story.compositor.now(), began);
+}
+
+/// What a cursor shows is news however it came to: drawn while it was hidden, or another part of its
+/// buffer shown by a commit with none.
+#[test]
+fn a_cursor_that_looks_otherwise_is_news() {
+    let mut pointed = Pointed::new(ClockMode::Manual);
+    let name = pointed.story.name();
+    let mut capture = pointed.story.ext();
+    let session = capture.start_session_with(&name, Options::PaintCursors);
+    let ask =
+        |capture: &mut CaptureClient| capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    let (x, y, ..) = pointed.cursor_at((0, 0));
+    let first = ask(&mut capture);
+    pointed.story.serve_ext(&mut capture);
+    assert_eq!(rgb(capture.pixel(first, x, y)), GREEN_RGB);
+    capture.destroy_frame(first);
+
+    let cursor = pointed.cursor.clone();
+    let serial = pointed.program.pointer_enter_serial();
+    pointed.program.set_cursor(serial, None);
+    // Its left half blue, the other green.
+    let halves: Vec<u32> = (0..32 * 16)
+        .map(|at| if at % 32 < 16 { BLUE } else { GREEN })
+        .collect();
+    pointed
+        .program
+        .client
+        .attach_pixels_to(&cursor, 32, 16, &halves);
+    let viewport = pointed.program.client.viewport_of(&cursor);
+    viewport.set_source(0.0, 0.0, 16.0, 16.0);
+    cursor.commit();
+    pointed
+        .program
+        .set_cursor_held_at(serial, Some(&cursor), HOTSPOT);
+    pointed.settle();
+    let next = ask(&mut capture);
+    pointed.story.serve_ext(&mut capture);
+    assert!(capture.frame(next).ready, "it is blue now");
+    assert_eq!(rgb(capture.pixel(next, x, y)), BLUE_RGB);
+    capture.destroy_frame(next);
+
+    let last = ask(&mut capture);
+    pointed.story.serve_ext(&mut capture);
+    assert!(!capture.frame(last).ready, "nothing changed");
+    viewport.set_source(16.0, 0.0, 16.0, 16.0);
+    pointed.commit_cursor();
+    pointed.story.serve_ext(&mut capture);
+    assert!(capture.frame(last).ready, "it is green again");
+    assert_eq!(rgb(capture.pixel(last, x, y)), GREEN_RGB);
 }
 
 /// Only what shows at the pointer is news: neither a cursor's commit that draws nothing, nor one of a

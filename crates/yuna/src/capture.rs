@@ -933,8 +933,8 @@ impl State {
     /// nothing new, so that a client asking frames again and again costs one copy a refresh at most.
     /// An agent's, one at a time, is copied at once instead, unless the output lost its frame to a
     /// drawing that failed: a refresh then draws it again. One that asks what shows at the pointer
-    /// waits for a refresh, which draws that for it, as late as it can: a program that draws because the
-    /// pointer moved is drawn with it.
+    /// waits for a refresh, which draws that for it, and none comes sooner nor later for it
+    /// ([`State::arm_late_refresh`]).
     fn capture_ready(&mut self, capture: u64) {
         let mut waiting = self.pending_captures.iter();
         let Some(at) = waiting.position(|pending| pending.capture == capture) else {
@@ -963,8 +963,14 @@ impl State {
         let with_pointer = pending.destination.with_pointer();
         let has_it = self.last_shown(pending) == Some(self.shown_on(index, with_pointer));
         let shown = &self.outputs[index];
-        let armed =
-            self.clock.is_armed(Deadline::Refresh(output)) || shown.refresh_wanted.is_some();
+        // One for captures alone counts for those that ask the pointer: it is late for the others.
+        let armed = match shown.refresh_wanted {
+            _ if self.clock.is_armed(Deadline::Refresh(output)) => {
+                with_pointer || !shown.armed_late
+            }
+            Some(wanted) => with_pointer || !wanted.late,
+            None => false,
+        };
         let pending = &mut self.pending_captures[at];
         pending.output = Some(output);
         pending.new_content = has_it;

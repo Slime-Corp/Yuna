@@ -164,8 +164,8 @@ pub(crate) struct FramesOut {
     /// Those of outputs that went, each with the image it is drawn into, and those drawn at the
     /// pointer that their outputs hold no more.
     aside: Vec<(GivenFrame, Target)>,
-    /// The images drawn at the pointer that no capture asks any more: freed once no copy reads them,
-    /// which the loop would else wait for. As many as copies out at most.
+    /// The images that no output holds any more and no frame is drawn into: freed once no copy reads
+    /// them, which the loop would else wait for. As many as copies out at most.
     let_go: Vec<Target>,
 }
 
@@ -215,14 +215,16 @@ impl State {
 
     /// Ends every frame given to the GPU, which was lost with them: each fails.
     pub(crate) fn end_lost_frames(&mut self) {
-        for (given, _image) in std::mem::take(&mut self.frames_out.aside) {
+        for (given, image) in std::mem::take(&mut self.frames_out.aside) {
             self.take_back(given);
+            self.frames_out.let_go.push(image);
         }
         self.end_drawn_at_pointer();
         for index in 0..self.outputs.len() {
             self.end_flight(index);
             self.lose_frame_to_show(index);
         }
+        self.free_images_let_go();
     }
 
     /// Whether output `index` is to refresh only once its last frame has ended: the GPU draws it,
@@ -361,8 +363,10 @@ impl State {
             .extract_if(.., |(given, _)| is_done(given));
         let aside: Vec<_> = aside.collect();
         let mut room = !aside.is_empty();
-        for (given, _image) in aside {
+        for (given, image) in aside {
             self.take_back(given);
+            // A copy given after it may read it still.
+            self.let_go_of_image(image);
         }
         self.end_drawn_at_pointer();
         for index in 0..self.outputs.len() {
@@ -428,8 +432,12 @@ impl State {
     pub(crate) fn flight_resized(&mut self, index: usize, old: Target) {
         if let Some(flight) = &mut self.outputs[index].flight {
             flight.superseded = true;
-            flight.target.get_or_insert(old);
+            if flight.target.is_none() {
+                flight.target = Some(old);
+                return;
+            }
         }
+        self.let_go_of_image(old);
     }
 
     /// Output `index` was given another scale: its frame in flight holds the old one's.
@@ -471,8 +479,13 @@ impl State {
     pub(crate) fn let_go_of_drawn_at_pointer(&mut self, drawn: DrawnAtPointer) {
         match drawn.given {
             Some(given) => self.frames_out.aside.push((given, drawn.target)),
-            None => self.frames_out.let_go.push(drawn.target),
+            None => self.let_go_of_image(drawn.target),
         }
+    }
+
+    /// Lets `image` go, which no frame is drawn into, once no copy reads it.
+    pub(crate) fn let_go_of_image(&mut self, image: Target) {
+        self.frames_out.let_go.push(image);
         self.free_images_let_go();
     }
 
@@ -609,10 +622,14 @@ impl State {
             None => FrameOutcome::Unchanged,
         };
         let feedback = refreshed.feedback.take();
-        let frame = refreshed.running.frame;
+        let (frame, is_late) = (refreshed.running.frame, refreshed.running.late);
         self.record_frame(index, refreshed, outcome, drawn, Some(at));
         let output = &mut self.outputs[index];
-        output.last_refresh = later(output.last_refresh, at);
+        if is_late && drawn.is_none() {
+            output.last_late = later(output.last_late, at);
+        } else {
+            output.last_refresh = later(output.last_refresh, at);
+        }
         let id = output.id;
         self.copy_captures(id, frame, at);
         // Nothing to tell: no deadline, so that a frame nobody asked feedback for wakes nothing.
