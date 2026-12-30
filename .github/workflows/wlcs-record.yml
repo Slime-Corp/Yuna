@@ -34,6 +34,8 @@ jobs:
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      # As CI's `wlcs` job has it: without a dmabuf allocator, `LinuxDmabufTest` fails.
+      - run: sudo chmod 0666 /dev/udmabuf
       - run: nix develop .#wlcs --no-update-lock-file --command cargo build --locked -p yuna-wlcs
       # The count through the environment, never spliced into the script.
       - env:
