@@ -2032,8 +2032,8 @@ impl Compositor {
     /// Ends a round: frees the clients the display ended, goes on with Yuna's writes of agents'
     /// selections (`selection/writes.rs`), ends the drags whose source is gone (`xwayland/drags.rs`),
     /// frees what closed windows, destroyed popups and surfaces left behind, puts the pointer on what
-    /// is now under it, then sends the events written to every client. A client that takes none is
-    /// watched until it does (`congestion.rs`).
+    /// is now under it, tells drags' sources what their targets answer, then sends the events written to
+    /// every client. A client that takes none is watched until it does (`congestion.rs`).
     pub(crate) fn flush(&mut self) {
         self.free_departed_clients();
         self.state.tell_selections_replaced_again();
@@ -2054,6 +2054,7 @@ impl Compositor {
         self.state.screencopy.cleanup();
         self.state
             .pointer_follows_changes(self.state.serving.served.id());
+        self.state.tell_drag_sources();
         self.state.flush_clients();
         let handle = self.event_loop.handle();
         self.state.watch_stuck_clients(&handle);

@@ -854,6 +854,18 @@ impl State {
         }
     }
 
+    /// At the round's end: tells the sources of Wayland drags what their targets answer now. One whose
+    /// client reads nothing is told once it reads again, or at the drop: however long that lasts, one
+    /// answer waits for it.
+    pub(crate) fn tell_drag_sources(&self) {
+        for glue in self.x11.drags.from_wayland.values() {
+            let client = glue.source.client();
+            if !client.is_some_and(|number| self.serving.stuck.has(number)) {
+                glue.source.tell_answers();
+            }
+        }
+    }
+
     /// At the round's end: ends the Wayland drags whose source was destroyed, by its client or with
     /// it, which tells nothing: they are found here.
     pub(crate) fn end_drags_without_source(&mut self) {

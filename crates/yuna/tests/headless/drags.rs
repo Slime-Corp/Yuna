@@ -135,8 +135,11 @@ fn the_source_of_a_drag_is_told_what_its_target_accepts() {
     use SourceDragEvent::{Action, DropPerformed, Finished, Target};
     let (mut drag, mut target) = Drag::start_onto(3);
     let (serial, offer) = drag.enter(&mut target);
+    // Each in a round of its own: of the answers of one round, the source is told the last.
     target.accept(offer, serial, None);
+    target.roundtrip(&mut drag.compositor);
     target.set_actions(offer, DndAction::Copy, DndAction::Copy);
+    target.roundtrip(&mut drag.compositor);
     target.accept(offer, serial, Some(TEXT));
     target.roundtrip(&mut drag.compositor);
     let copy = DndAction::Copy.bits();

@@ -67,8 +67,9 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 - **A client is known to be stuck when its socket takes no more**; what watches it goes once it reads again. It is written to within a
   round too, or a burst would end it. An X11 program's drag over it is owed as a Wayland one's. Past 1 MiB of other events, or 64
   keymaps, those of the keyboards that it makes counted, it is ended.
-- **A drag's source is told only what changes** of its target's answers: a target answers each motion, and would end a source that is
-  frozen. An X11 source, which waits for an answer to each place, has them all.
+- **A drag's source is told what its target answers now, once a round and only if it changed**; a frozen one, once it reads again or at
+  the drop. A target answers each motion, windows that the drag crosses answer by turns, and each answer told would end a frozen
+  source. An X11 source, which waits for an answer to each place, has them all.
 
 After a change of the rules, run some 100,000 sequences (`PROPTEST_CASES`) and the fuzz targets `input` and `input_whole` for a few
 minutes: a few hundred let faults pass.

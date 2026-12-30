@@ -73,9 +73,36 @@ struct Offered {
     actions: DndAction,
     /// The selection it was last set as, on which seat.
     set_as: Option<(SeatId, Selection)>,
-    /// What it was last told of its drag's target, once it was: the type accepted and the action.
-    told_type: Option<Option<String>>,
-    told_action: Option<DndAction>,
+    /// What its drag's target answered last, once it did, and what the source was told of it.
+    accepted_type: Answer<Option<String>>,
+    action: Answer<DndAction>,
+}
+
+/// An answer that changes, and the last that was told: those between are told to no one.
+#[derive(Debug)]
+struct Answer<T> {
+    last: Option<T>,
+    told: Option<T>,
+}
+
+impl<T> Default for Answer<T> {
+    fn default() -> Answer<T> {
+        Answer {
+            last: None,
+            told: None,
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> Answer<T> {
+    /// The last answer, if it is yet to be told: it is told now.
+    fn take_news(&mut self) -> Option<T> {
+        if self.last == self.told {
+            return None;
+        }
+        self.told.clone_from(&self.last);
+        self.told.clone()
+    }
 }
 
 impl Default for Offered {
@@ -85,8 +112,8 @@ impl Default for Offered {
             bytes: 0,
             actions: DndAction::empty(),
             set_as: None,
-            told_type: None,
-            told_action: None,
+            accepted_type: Answer::default(),
+            action: Answer::default(),
         }
     }
 }
@@ -127,20 +154,24 @@ impl Offers {
         self.lock().actions
     }
 
-    /// Its drag's target accepts `mime_type`, or nothing: whether its client is yet to be told. A
-    /// target answers each motion, and a source that is frozen would be sent every answer.
-    pub(super) fn is_new_type(&self, mime_type: Option<&String>) -> bool {
-        let told = &mut self.lock().told_type;
-        let is_new = told.as_ref().map(Option::as_ref) != Some(mime_type);
-        if is_new {
-            *told = Some(mime_type.cloned());
-        }
-        is_new
+    /// Its drag's target accepts `mime_type`, or nothing.
+    pub(super) fn is_accepted_as(&self, mime_type: Option<String>) {
+        self.lock().accepted_type.last = Some(mime_type);
     }
 
-    /// Its drag will take `action`: whether its client is yet to be told.
-    pub(super) fn is_new_action(&self, action: DndAction) -> bool {
-        self.lock().told_action.replace(action) != Some(action)
+    /// Its drag will take `action`.
+    pub(super) fn will_take(&self, action: DndAction) {
+        self.lock().action.last = Some(action);
+    }
+
+    /// What its client is yet to be told of its drag's target, and is told now: the type accepted and
+    /// the action.
+    pub(super) fn take_answers(&self) -> (Option<Option<String>>, Option<DndAction>) {
+        let mut offered = self.lock();
+        (
+            offered.accepted_type.take_news(),
+            offered.action.take_news(),
+        )
     }
 }
 
