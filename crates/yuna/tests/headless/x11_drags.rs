@@ -1047,6 +1047,49 @@ fn a_wayland_program_frozen_under_an_x11_drag_keeps_its_connection() {
     );
 }
 
+/// A Wayland program that is frozen as an X11 drag comes over its window is told of it once it reads
+/// again, the pointer at rest; nothing, if the drag left by then.
+#[test]
+fn a_frozen_wayland_program_is_told_of_an_x11_drag_that_is_still_there() {
+    for leaves in [false, true] {
+        let (mut drag, source, from, _) = x11_source_and_wayland_window("dnd-x-came", |atoms| {
+            SourceSpec::offering(
+                vec![(atoms.UTF8_STRING, b"it came".to_vec())],
+                atoms.XdndActionCopy,
+            )
+        });
+        let seat = drag.seat.seat;
+        let mut frozen = SelectionClient::connect_to(&mut drag.seat.compositor, seat);
+        frozen.take_pointer(&mut drag.seat.compositor);
+        let onto = open_wayland_window(&mut drag.seat, &mut frozen);
+        // Past what its socket holds.
+        let (output, x, y) = drag.point_in(onto, (0.5, 0.5));
+        for motion in 0..80_000 {
+            let compositor = &mut drag.seat.compositor;
+            let moved = compositor.pointer_move(seat, Some(output), x + f64::from(motion % 20), y);
+            moved.expect("the pointer moves");
+            compositor.dispatch(Some(Duration::ZERO)).expect("a round");
+        }
+
+        press_on_source(&mut drag, &source, from);
+        move_into(&mut drag, onto);
+        drag.until("the X11 source looks there", |_| {
+            (positions_sent(&source) > 0 && !source.awaits_status()).then_some(())
+        });
+        if leaves {
+            let back = drag.point_in(from, (0.5, 0.5));
+            drag.move_to(back);
+        }
+        drag.settle(QUIET);
+        for _ in 0..3 {
+            frozen.roundtrip(&mut drag.seat.compositor);
+        }
+        let told = &frozen.state.drags;
+        let came = matches!(told[..], [DragEvent::Enter { .. }]);
+        assert_eq!((came, told.is_empty()), (!leaves, leaves), "{told:?}");
+    }
+}
+
 /// A Wayland drag that goes from a frozen Wayland window that accepted it over an X11 window, then
 /// back, is the frozen one's again: its source is told so last, and the drop names the action.
 #[test]

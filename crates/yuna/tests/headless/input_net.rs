@@ -1387,6 +1387,25 @@ fn a_frozen_program_keeps_its_connection_while_its_drag_crosses_windows() {
     assert_eq!(source_told(&mut scene, &mut of.first), ["dropped"]);
 }
 
+/// A program of a version whose keyboards read a file of their own is given the seat's new keymap when
+/// the layout changes, not again the file of the one before.
+#[test]
+fn an_older_program_is_given_the_new_keymap_when_the_layout_changes() {
+    // Its keyboards map the keymap for themselves alone from version 7.
+    for version in [6, 7] {
+        let mut scene = Scene::new();
+        let mut program = InputClient::connect_at(&mut scene.compositor, scene.seat, SEAT, version);
+        scene.window(&mut program);
+        assert_ne!(program.keymap_layouts(), ["German"]);
+        let mut layout = KeyboardLayout::agents_default();
+        layout.layout = "de".to_owned();
+        let set = scene.compositor.set_keyboard_layout(scene.seat, layout);
+        set.expect("a layout");
+        scene.lines(&mut program);
+        assert_eq!(program.keymap_layouts(), ["German"], "version {version}");
+    }
+}
+
 /// Closing its seat closes the connection of a frozen game too, though it reads nothing of what waits
 /// for it.
 #[test]
