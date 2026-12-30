@@ -59,7 +59,7 @@ use crate::output::{OutputState, Outputs};
 use crate::render::Device;
 use crate::rest::DrawCause;
 use crate::screencopy::ScreencopyState;
-use crate::seats::{SeatData, ServedSeat};
+use crate::seats::{SeatData, ServedSeat, Serving};
 use crate::security_context::{SandboxNumber, Sandboxes};
 use crate::selection::Selections;
 use crate::shell::Toplevel;
@@ -161,13 +161,10 @@ pub(crate) struct State {
     pub xdg_shell_state: XdgShellState,
     _xdg_decoration_state: XdgDecorationState,
     pub shm_state: ShmState,
-    /// The seat it serves, closed or not.
-    pub served: ServedSeat,
-    /// That seat and its input, until it closes (`seats.rs`).
-    pub seat: Option<SeatData>,
+    /// The seat it serves, and what follows it.
+    pub serving: Serving,
     _output_manager_state: OutputManagerState,
     _presentation_state: PresentationState,
-    pub selections: Selections,
     pub dmabuf_state: DmabufState,
     /// What the `linux-dmabuf` global offers, and how the renderer reads what it takes.
     pub dmabuf_offer: crate::dmabuf::Offer,
@@ -179,10 +176,6 @@ pub(crate) struct State {
     _xdg_dialog_state: XdgDialogState,
     /// `ext-image-copy-capture-v1` and its sessions (`screencopy.rs`).
     pub screencopy: ScreencopyState,
-    /// The clients' text fields (`text_input.rs`).
-    pub text_fields: crate::text_input::TextFields,
-    /// The virtual keyboard and pointer of agents' seats (`virtual_input/`).
-    pub(crate) virtual_input: crate::virtual_input::VirtualInput,
     /// The captures waiting for their memory, or their output's refresh (`capture.rs`).
     pub pending_captures: Vec<PendingCapture>,
     /// Those the GPU copies (`captures_out.rs`).
@@ -208,11 +201,6 @@ pub(crate) struct State {
     /// The number of the client whose commit is being handled, while it is: a frame it arms
     /// names it (`rest.rs`).
     pub committing_client: Option<u64>,
-    /// The device whose input is being handled: a virtual device's while its event is, the seat's
-    /// own otherwise.
-    pub input_device: yuna_seat::Device,
-    /// The MCP call being answered, while it sends input: its inputs name it.
-    pub input_call: Option<u64>,
     /// What woke Yuna and what made it draw (`rest.rs`).
     pub rest: crate::rest::RestAudit,
     /// `color-management-v1`'s identities and feedback objects (`colour/`).
@@ -339,11 +327,20 @@ impl State {
             ),
             _xdg_decoration_state: XdgDecorationState::new::<State>(dh),
             shm_state: ShmState::new::<State>(dh, Vec::new()),
-            served,
-            seat: Some(data),
+            serving: Serving {
+                served,
+                seat: Some(data),
+                selections: Selections::new(dh),
+                text_fields: {
+                    crate::text_input::manager_global(dh);
+                    crate::text_input::TextFields::default()
+                },
+                virtual_input: crate::virtual_input::VirtualInput::default(),
+                input_device: crate::input::AGENTS_DEVICE,
+                input_call: None,
+            },
             _output_manager_state: OutputManagerState::new_with_xdg_output::<State>(dh),
             _presentation_state: PresentationState::new::<State>(dh, Monotonic::ID as u32),
-            selections: Selections::new(dh),
             dmabuf_state,
             dmabuf_offer,
             _viewporter_state: ViewporterState::new::<State>(dh),
@@ -355,11 +352,6 @@ impl State {
                 crate::wlr_screencopy::manager_global(dh);
                 ScreencopyState::new(dh)
             },
-            text_fields: {
-                crate::text_input::manager_global(dh);
-                crate::text_input::TextFields::default()
-            },
-            virtual_input: crate::virtual_input::VirtualInput::default(),
             pending_captures: Vec::new(),
             captures_out,
             wlr_copies: crate::wlr_screencopy::WlrCopies::default(),
@@ -371,8 +363,6 @@ impl State {
             applied_unread: HashSet::new(),
             committed_content: false,
             committing_client: None,
-            input_device: crate::input::AGENTS_DEVICE,
-            input_call: None,
             colour: {
                 crate::colour::protocol::manager_global(dh);
                 ColourState::new()
@@ -561,7 +551,7 @@ impl CompositorHandler for State {
             let commits = applied.len() as u64;
             self.counters.commits += commits;
             if let Some(number) = committer {
-                if let Some(seat) = &mut self.seat {
+                if let Some(seat) = &mut self.serving.seat {
                     seat.commits += commits;
                 }
                 self.rest.client_committed(number, commits);
@@ -608,7 +598,7 @@ impl CompositorHandler for State {
         if get_role(surface) == Some(LAYER_SURFACE_ROLE) {
             self.layer_shell_surface_destroyed(surface);
         }
-        self.surface_leaves_seat(self.served.id(), surface);
+        self.surface_leaves_seat(self.serving.served.id(), surface);
     }
 }
 
@@ -676,7 +666,7 @@ impl State {
             let toplevel = crate::popups::popup_toplevel(&root).unwrap_or_else(|| root.clone());
             let window = self.toplevels.get(&toplevel.id()).and_then(|t| t.window);
             let now = self.clock.now();
-            if let Some(seat) = &mut self.seat {
+            if let Some(seat) = &mut self.serving.seat {
                 let surface = committed.id().protocol_id();
                 seat.record.commit(now, number, surface, window, content);
             }
@@ -709,7 +699,7 @@ impl State {
         self.applied_in_tree = surfaces;
         self.committing_client = None;
         // It may take the pointer elsewhere than before, or be new under it.
-        if let Some(seat) = &mut self.seat {
+        if let Some(seat) = &mut self.serving.seat {
             seat.looks_again |= seat.pointer_moved;
         }
     }
@@ -897,7 +887,7 @@ impl State {
                 display_handle: &self.display_handle,
                 outputs: &self.outputs,
                 layout: &self.layout,
-                seat: self.served.id(),
+                seat: self.serving.served.id(),
             };
             f(&mut self.layer_shell, &view)
         };

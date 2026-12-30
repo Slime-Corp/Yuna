@@ -48,7 +48,7 @@ impl StuckClients {
 impl State {
     /// Writes every client what it was sent, as far as its socket takes it.
     pub(crate) fn flush_clients(&mut self) {
-        let Some(data) = &mut self.seat else {
+        let Some(data) = &mut self.serving.seat else {
             return;
         };
         let seat = data.id;
@@ -57,7 +57,7 @@ impl State {
         for client in &clients {
             self.flush_client(seat, client);
         }
-        if let Some(data) = &mut self.seat {
+        if let Some(data) = &mut self.serving.seat {
             data.clients = clients;
         }
     }
@@ -75,7 +75,7 @@ impl State {
 
     /// Closes the connection of `client`, if it is still served.
     pub(crate) fn end_client(&mut self, client: ClientId) {
-        let mut clients = self.seat.iter().flat_map(|seat| &seat.clients);
+        let mut clients = self.serving.seat.iter().flat_map(|seat| &seat.clients);
         if let Some(served) = clients.find(|served| served.number == client.0) {
             let id = yuna_wayland::ClientId::from_raw(served.id.clone());
             Display::from_wayland(self.display_handle.clone()).end_client(&id);
@@ -113,7 +113,7 @@ impl State {
     /// At the round's end: watches the socket of each client found stuck in it, and no longer those of
     /// clients that left.
     pub(crate) fn watch_stuck_clients(&mut self, handle: &LoopHandle<'static, State>) {
-        let Some(data) = &mut self.seat else {
+        let Some(data) = &mut self.serving.seat else {
             return;
         };
         for token in data.stuck.unwatched.drain(..) {

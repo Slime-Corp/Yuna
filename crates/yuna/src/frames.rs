@@ -576,6 +576,7 @@ impl State {
     fn take_recorded(&mut self, index: usize) -> (Range<u64>, Range<u64>) {
         let output = &mut self.outputs[index];
         let (inputs_end, commits_end) = self
+            .serving
             .seat
             .as_ref()
             .map_or((output.inputs_from, output.commits_from), |seat| {
@@ -695,7 +696,7 @@ impl State {
     /// they are hidden, neither the pointer nor the keyboard stays on one, and the captures that waited
     /// for the arrangement fail.
     pub(crate) fn arrange_without_outputs(&mut self) {
-        if self.layout_dirty && self.outputs.is_empty() && self.seat.is_some() {
+        if self.layout_dirty && self.outputs.is_empty() && self.serving.seat.is_some() {
             self.arrange();
             self.fail_captures_without_output();
         }
@@ -876,7 +877,7 @@ impl State {
     /// a keyboard change window: the seat's rules move it between it and its popups, and a click moves
     /// the seat's focus, which the next arrangement follows.
     pub(crate) fn focus_keyboard(&mut self) {
-        let seat = self.served.id();
+        let seat = self.serving.served.id();
         let focused = self.layout.focused(seat);
         let window = focused.and_then(|window| self.root_of(window));
         self.give_keyboard_back_to(seat, window);

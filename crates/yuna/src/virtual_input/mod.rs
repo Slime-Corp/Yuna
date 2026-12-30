@@ -85,9 +85,9 @@ impl VirtualInput {
 impl State {
     /// Does `step` for `client`, or has it wait for the keymap that the client has read.
     fn do_or_wait(&mut self, client: ClientId, step: Step) {
-        if !self.virtual_input.keymaps.is_waiting(client) {
+        if !self.serving.virtual_input.keymaps.is_waiting(client) {
             self.do_what_waited(client, VecDeque::from([step]));
-        } else if !self.virtual_input.keymaps.wait(client, step) {
+        } else if !self.serving.virtual_input.keymaps.wait(client, step) {
             tracing::warn!(
                 client = client.0,
                 "a client is ended: too much waits for its keymap to be read"
@@ -102,7 +102,7 @@ impl State {
         while let Some(step) = steps.pop_front() {
             match step {
                 Step::Asked(device, DeviceAsks::Keymap { file, size }) => {
-                    let keymaps = &mut self.virtual_input.keymaps;
+                    let keymaps = &mut self.serving.virtual_input.keymaps;
                     match keymaps.start(client, device, (file, size), steps) {
                         Ok(()) => return,
                         Err((error, behind)) => {
@@ -114,8 +114,8 @@ impl State {
                 Step::Asked(device, DeviceAsks::SeatsKeymap) => self.give(client, device, None),
                 Step::Asked(device, DeviceAsks::Act(act)) => self.virtual_act(device, act),
                 Step::Gone(device) => {
-                    self.virtual_input.with_keymap.remove(&device);
-                    self.device_gone(self.served.id(), device);
+                    self.serving.virtual_input.with_keymap.remove(&device);
+                    self.device_gone(self.serving.served.id(), device);
                 }
             }
             done += 1;
@@ -140,8 +140,8 @@ impl State {
 
     /// The keys of `client`'s `device` are read with `keymap`, or the seat's own, from now on.
     fn give(&mut self, client: ClientId, device: Device, keymap: Option<&GivenKeymap>) {
-        if self.virtual_input.acts_with_keymap(client, device) {
-            self.with_seat(self.served.id(), |input, _, stamps, out| {
+        if self.serving.virtual_input.acts_with_keymap(client, device) {
+            self.with_seat(self.serving.served.id(), |input, _, stamps, out| {
                 input.give_keymap(device, keymap, || stamps.next(), out);
             });
         }
@@ -150,11 +150,11 @@ impl State {
     /// `device` does `act` on the seat.
     fn virtual_act(&mut self, device: Device, act: VirtualAct) {
         if matches!(act, VirtualAct::Key { .. } | VirtualAct::Modifiers(_)) {
-            match self.virtual_input.with_keymap.get(&device) {
+            match self.serving.virtual_input.with_keymap.get(&device) {
                 Some(true) => {}
                 Some(false) => return,
                 None => {
-                    if let Some(object) = self.virtual_input.devices.keyboard_of(device) {
+                    if let Some(object) = self.serving.virtual_input.devices.keyboard_of(device) {
                         let message = "keys and modifiers need a keymap first";
                         self.post(&VirtualKeyboardError::NoKeymap.on(object.clone(), message));
                     }
@@ -162,8 +162,8 @@ impl State {
                 }
             }
         }
-        let seat = self.served.id();
-        let seats_own = std::mem::replace(&mut self.input_device, device);
+        let seat = self.serving.served.id();
+        let seats_own = std::mem::replace(&mut self.serving.input_device, device);
         let done = match act {
             VirtualAct::MoveBy { dx, dy } => self.virtual_pointer_moves_by(seat, (dx, dy)),
             VirtualAct::MoveTo { x, y, output } => {
@@ -174,7 +174,7 @@ impl State {
             VirtualAct::Key { key, pressed } => self.key_code(seat, key, pressed),
             VirtualAct::Modifiers(modifiers) => self.set_modifiers(seat, modifiers),
         };
-        self.input_device = seats_own;
+        self.serving.input_device = seats_own;
         if let Err(error) = done {
             tracing::debug!(%error, "what a virtual device did is dropped");
         }
@@ -218,10 +218,10 @@ impl State {
 
     /// `seat` closes: its virtual devices let go of what they hold, and do nothing any more.
     pub(crate) fn virtual_devices_gone(&mut self, seat: SeatId) {
-        let gone = std::mem::take(&mut self.virtual_input.devices);
-        self.virtual_input.with_keymap.clear();
+        let gone = std::mem::take(&mut self.serving.virtual_input.devices);
+        self.serving.virtual_input.with_keymap.clear();
         // Those too whose end waited for a keymap.
-        let waited = self.virtual_input.keymaps.end_all();
+        let waited = self.serving.virtual_input.keymaps.end_all();
         for device in gone.devices().chain(waited) {
             self.device_gone(seat, device);
         }
@@ -236,7 +236,7 @@ impl VirtualKeyboardDispatch for State {
     ) {
         let VirtualKeyboardManagerRequest::Create { id } = request;
         if let Some((client, _)) = self.client_of(object) {
-            let devices = &mut self.virtual_input.devices;
+            let devices = &mut self.serving.virtual_input.devices;
             devices.keyboard_made(client, id.handle().id().clone());
         }
     }
@@ -246,6 +246,7 @@ impl VirtualKeyboardDispatch for State {
             return;
         };
         let asked = self
+            .serving
             .virtual_input
             .devices
             .keyboard_request(object.id(), request);
@@ -255,7 +256,11 @@ impl VirtualKeyboardDispatch for State {
     }
 
     fn virtual_keyboard_destroyed(&mut self, object: &ObjectId) {
-        let gone = self.virtual_input.devices.keyboard_destroyed(object);
+        let gone = self
+            .serving
+            .virtual_input
+            .devices
+            .keyboard_destroyed(object);
         self.virtual_device_gone(gone);
     }
 }
@@ -271,8 +276,8 @@ impl VirtualPointerDispatch for State {
             return;
         };
         let output = output.and_then(|output| self.output_of_object(&output));
-        let keyboards = self.virtual_input.keyboards_of(client);
-        let devices = &mut self.virtual_input.devices;
+        let keyboards = self.serving.virtual_input.keyboards_of(client);
+        let devices = &mut self.serving.virtual_input.devices;
         devices.pointer_made(client, id.handle().id().clone(), output, keyboards);
     }
 
@@ -281,6 +286,7 @@ impl VirtualPointerDispatch for State {
             return;
         };
         match self
+            .serving
             .virtual_input
             .devices
             .pointer_request(object.id(), request)
@@ -296,7 +302,7 @@ impl VirtualPointerDispatch for State {
     }
 
     fn virtual_pointer_destroyed(&mut self, object: &ObjectId) {
-        let gone = self.virtual_input.devices.pointer_destroyed(object);
+        let gone = self.serving.virtual_input.devices.pointer_destroyed(object);
         self.virtual_device_gone(gone);
     }
 }

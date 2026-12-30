@@ -232,9 +232,9 @@ impl State {
     /// At the round's end: watches the processes that began to read a keymap in it, and no longer
     /// those that are over.
     pub(crate) fn watch_keymap_readers(&mut self, handle: &LoopHandle<'static, State>) {
-        let seat = self.served.id();
+        let seat = self.serving.served.id();
         let mut unwatchable = Vec::new();
-        let readings = &mut self.virtual_input.keymaps;
+        let readings = &mut self.serving.virtual_input.keymaps;
         for token in readings.unwatched.drain(..) {
             handle.remove(token);
         }
@@ -258,7 +258,7 @@ impl State {
     /// The process that read `client`'s keymap has ended, the reading `number` if one is named: the
     /// keymap is its keyboard's, or refused, and what waited for it is done.
     fn keymap_is_read(&mut self, client: ClientId, number: Option<u64>) {
-        let readings = &mut self.virtual_input.keymaps;
+        let readings = &mut self.serving.virtual_input.keymaps;
         let is_that = |waiting: &Waiting| number.is_none_or(|it| it == waiting.reading.number);
         if !readings.of.get(&client).is_some_and(is_that) {
             return;
@@ -301,7 +301,11 @@ fn watch(
                 client = client.0,
                 "reading a client's keymap takes too long"
             );
-            state.virtual_input.keymaps.out_of_time(client, number);
+            state
+                .serving
+                .virtual_input
+                .keymaps
+                .out_of_time(client, number);
             TimeoutAction::Drop
         },
     );

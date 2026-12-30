@@ -269,7 +269,7 @@ pub(crate) struct DeviceSeat(Option<SeatId>);
 
 /// The seat of a new device of `client`, within the client's bound.
 fn seat_of_new_device(state: &mut State, client: &Client) -> DeviceSeat {
-    let seat = state.served.id();
+    let seat = state.serving.served.id();
     let devices = state
         .seat_selections(seat)
         .map(|selections| selections.devices_of(&client.id()).len());
@@ -312,7 +312,7 @@ fn add_device(state: &mut State, client: &Client, seat: &DeviceSeat, device: Dev
 fn remove_device(state: &mut State, client: &ClientId, seat: &DeviceSeat, device: &Device) {
     let Some(selections) = seat
         .0
-        .and_then(|seat| state.selections.seats.get_mut(&seat))
+        .and_then(|seat| state.serving.selections.seats.get_mut(&seat))
     else {
         return;
     };
@@ -427,7 +427,7 @@ fn set_controlled_selection(
 /// its pipe end.
 fn receive(state: &mut State, offer: &SelectionOffer, mime_type: String, pipe: OwnedFd) {
     if offer.owner.offers(&mime_type) {
-        state.send_selection(state.served.id(), &offer.owner, mime_type, pipe);
+        state.send_selection(state.serving.served.id(), &offer.owner, mime_type, pipe);
     } else {
         tracing::debug!("a read of a selection is left: its type was not offered");
     }
@@ -799,7 +799,7 @@ pub(crate) fn drag_devices<'a>(
     seat: SeatId,
     surface: &WlSurface,
 ) -> impl Iterator<Item = &'a WlDataDevice> + use<'a> {
-    let devices = match (state.selections.seats.get(&seat), surface.client()) {
+    let devices = match (state.serving.selections.seats.get(&seat), surface.client()) {
         (Some(selections), Some(client)) => selections.devices_of(&client.id()),
         _ => &[],
     };

@@ -171,11 +171,11 @@ impl State {
     /// Records an input of `kind` sent to `seat`'s clients now, in its seat's record: from the
     /// device acting, sent by the MCP call being answered, if any (`frame_record.rs`).
     pub(crate) fn record_input(&mut self, seat: SeatId, kind: InputKind) {
-        let device = match self.input_device.origin {
+        let device = match self.serving.input_device.origin {
             Origin::Client(client) => InputDevice::Virtual { client: client.0 },
             Origin::Person | Origin::Agent => InputDevice::Seat,
         };
-        let (now, call) = (self.clock.now(), self.input_call);
+        let (now, call) = (self.clock.now(), self.serving.input_call);
         if let Some(data) = self.seat_mut(seat) {
             data.record.input(now, device, kind, call);
         }
@@ -199,7 +199,7 @@ impl State {
     /// [`State::deliver`]. Recorded as an input of `kind`, unless the rules refuse it.
     fn run_act(&mut self, seat: SeatId, act: Act, kind: InputKind) -> Result<(), Error> {
         self.check_is_agents(seat)?;
-        let device = self.input_device;
+        let device = self.serving.input_device;
         let done = self.run_seat(seat, |input, space, stamps, out| {
             input.handle(device, act, stamps.next(), space, out)
         });
@@ -451,7 +451,7 @@ impl State {
     /// Moves `seat`'s pointer to `location`, in the layout's logical coordinates; to the place where
     /// it is, its clients are told of a motion again.
     pub(crate) fn move_pointer(&mut self, seat: SeatId, location: Point<f64, Logical>) {
-        let device = self.input_device;
+        let device = self.serving.input_device;
         if let Some(data) = self.seat_mut(seat) {
             data.pointer_moved = true;
         }

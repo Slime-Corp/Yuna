@@ -33,7 +33,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 71
+state-fields-from-before = 64
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
@@ -314,11 +314,9 @@ compositor_state = { crate = "yuna-wayland", until = "M2.16" }
 xdg_shell_state = { crate = "yuna-core", until = "M2.13" }
 _xdg_decoration_state = { crate = "yuna-core", until = "M2.13" }
 shm_state = { crate = "yuna-wayland", until = "M2.16" }
-served = { crate = "yuna-core", until = "M2.12e" }
-seat = { crate = "yuna-core", until = "M2.12e" }
+serving = { crate = "yuna-core", until = "M2.23", reason = "the seat with all that follows it, in the place of seven fields, which the core takes whole" }
 _output_manager_state = { crate = "yuna-core", until = "M2.15" }
 _presentation_state = { crate = "yuna-core", until = "M2.15" }
-selections = { crate = "yuna-core", until = "M2.12e" }
 dmabuf_state = { crate = "yuna-wayland", until = "M2.15" }
 dmabuf_offer = { crate = "yuna-wayland", until = "M2.15" }
 _viewporter_state = { crate = "yuna-core", until = "M2.15" }
@@ -327,8 +325,6 @@ popups = { crate = "yuna-core", until = "M2.13" }
 xdg_activation_state = { crate = "yuna-core", until = "M2.15" }
 _xdg_dialog_state = { crate = "yuna-core", until = "M2.13" }
 screencopy = { crate = "yuna-output", until = "M2.15" }
-text_fields = { crate = "yuna-core", until = "M2.12e" }
-virtual_input = { crate = "yuna-core", until = "M2.12e" }
 pending_captures = { crate = "yuna-core", until = "M2.23" }
 captures_out = { crate = "yuna-core", until = "M2.23" }
 wlr_copies = { crate = "yuna-output", until = "M2.15" }
@@ -340,8 +336,6 @@ applied_in_tree = { crate = "yuna-core", until = "M2.16" }
 applied_unread = { crate = "yuna-core", until = "M2.16" }
 committed_content = { crate = "yuna-core", until = "M2.16" }
 committing_client = { crate = "yuna-core", until = "M2.16" }
-input_device = { crate = "yuna-core", until = "M2.12e" }
-input_call = { crate = "yuna-core", until = "M2.12e" }
 rest = { crate = "yuna-core", until = "M2.24" }
 colour = { crate = "yuna-output", until = "M2.15" }
 xwayland_notes = { crate = "yuna-xwm", until = "M2.17" }

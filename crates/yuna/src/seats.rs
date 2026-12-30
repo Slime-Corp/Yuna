@@ -83,6 +83,25 @@ impl ServedSeat {
     }
 }
 
+/// The seat that a Yuna serves, and what its clients and its agent have through it.
+pub(crate) struct Serving {
+    /// The seat, closed or not.
+    pub served: ServedSeat,
+    /// Its rules, its clients and its socket, until it closes.
+    pub seat: Option<SeatData>,
+    /// Its clipboard, its primary selection and its drag (`selection/`).
+    pub selections: crate::selection::Selections,
+    /// Its clients' text fields (`text_input.rs`).
+    pub text_fields: crate::text_input::TextFields,
+    /// Its clients' virtual keyboards and pointers (`virtual_input/`).
+    pub virtual_input: crate::virtual_input::VirtualInput,
+    /// The device whose input is being handled: a virtual device's while its event is, the seat's
+    /// own otherwise.
+    pub input_device: yuna_seat::Device,
+    /// The MCP call being answered, while it sends input: its inputs name it.
+    pub input_call: Option<u64>,
+}
+
 /// The seat and its input.
 pub(crate) struct SeatData {
     pub id: SeatId,
@@ -207,11 +226,11 @@ impl Refusals {
 impl State {
     /// The seat `id`, if it is the one served, until it closes.
     pub(crate) fn seat(&self, id: SeatId) -> Option<&SeatData> {
-        self.seat.as_ref().filter(|seat| seat.id == id)
+        self.serving.seat.as_ref().filter(|seat| seat.id == id)
     }
 
     pub(crate) fn seat_mut(&mut self, id: SeatId) -> Option<&mut SeatData> {
-        self.seat.as_mut().filter(|seat| seat.id == id)
+        self.serving.seat.as_mut().filter(|seat| seat.id == id)
     }
 
     /// Changes agent seat `seat`'s keyboard layout: its keyboard's keymap, which every client of
@@ -444,7 +463,7 @@ impl State {
     /// it.
     pub(crate) fn forget_client(&mut self, client: &ClientId) {
         self.waits.client_left(client);
-        if let Some(seat) = &mut self.seat
+        if let Some(seat) = &mut self.serving.seat
             && let Some(index) = seat.clients.iter().position(|it| it.id == *client)
         {
             let gone = seat.clients.remove(index);
@@ -455,13 +474,13 @@ impl State {
     /// The objects of client `number`, which left, are freed: the seat's rules forget it. Its virtual
     /// devices went with their objects.
     pub(crate) fn client_leaves_seat(&mut self, number: u64) {
-        let seat = self.served.id();
+        let seat = self.serving.served.id();
         let client = ClientNumber(number);
         self.with_seat(seat, |input, space, stamps, out| {
             let seat = input.seat_mut();
             seat.client_gone(client, stamps.next(), space, out);
         });
-        if let Some(seat) = &mut self.seat {
+        if let Some(seat) = &mut self.serving.seat {
             seat.protocol.client_gone(client);
         }
     }
@@ -526,7 +545,7 @@ impl State {
         self.sandboxes.forget_all();
         self.forget_seat_selections(id);
         self.forget_seat_text_fields(id);
-        self.seat = None;
+        self.serving.seat = None;
         tracing::info!(seat = id.0, "the compositor serves no seat any more");
     }
 }

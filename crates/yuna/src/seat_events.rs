@@ -580,7 +580,7 @@ impl State {
         ask: impl FnOnce(&mut SeatProtocol, &mut Display) -> R,
     ) -> Option<R> {
         let mut out = Display::from_wayland(self.display_handle.clone());
-        let data = self.seat.as_mut()?;
+        let data = self.serving.seat.as_mut()?;
         Some(ask(&mut data.protocol, &mut out))
     }
 }
@@ -601,7 +601,7 @@ impl SeatDispatch for State {
         let Some((client, scale)) = self.client_of(object) else {
             return;
         };
-        let seat = self.served.id();
+        let seat = self.serving.served.id();
         let made = match request {
             SeatRequest::GetPointer { id } => self.with_protocol(|protocol, out| {
                 protocol.pointer_made(client, scale, object, id.handle(), out)
@@ -633,7 +633,7 @@ impl SeatDispatch for State {
         let Some((client, _)) = self.client_of(object) else {
             return;
         };
-        let right = self.pointer_right(self.served.id(), client);
+        let right = self.pointer_right(self.serving.served.id(), client);
         let may = self.with_protocol(|protocol, _| protocol.may_set_cursor(client, serial, right));
         // With an old serial it asks nothing: not even a role for its surface.
         if may != Some(true) {
@@ -663,7 +663,7 @@ impl SeatDispatch for State {
         let Some((client, _)) = self.client_of(object) else {
             return;
         };
-        let right = self.pointer_right(self.served.id(), client);
+        let right = self.pointer_right(self.serving.served.id(), client);
         self.with_protocol(|protocol, _| {
             if protocol.may_set_cursor(client, serial, right) {
                 protocol.set_cursor(cursor);

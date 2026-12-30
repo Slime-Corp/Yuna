@@ -158,31 +158,31 @@ impl SeatTextFields {
 impl State {
     /// Makes Yuna the input method of agent seat `seat`, before any client has its keyboard.
     pub(crate) fn act_as_input_method(&mut self, seat: SeatId) {
-        self.text_fields.seats.entry(seat).or_default();
+        self.serving.text_fields.seats.entry(seat).or_default();
     }
 
     /// Forgets the text fields of `seat`, which is being removed.
     pub(crate) fn forget_seat_text_fields(&mut self, seat: SeatId) {
-        self.text_fields.seats.remove(&seat);
+        self.serving.text_fields.seats.remove(&seat);
     }
 
     /// `seat`'s keyboard is about to leave the surface it is on: its text fields are left.
     pub(crate) fn leave_text_fields(&mut self, seat: SeatId) {
-        if let Some(fields) = self.text_fields.seats.get_mut(&seat) {
+        if let Some(fields) = self.serving.text_fields.seats.get_mut(&seat) {
             fields.leave();
         }
     }
 
     /// `seat`'s keyboard is on `surface` now, or on none: its client's text fields are entered.
     pub(crate) fn enter_text_fields(&mut self, seat: SeatId, surface: Option<WlSurface>) {
-        if let Some(fields) = self.text_fields.seats.get_mut(&seat) {
+        if let Some(fields) = self.serving.text_fields.seats.get_mut(&seat) {
             fields.enter(surface);
         }
     }
 
     /// The text field enabled where `seat`'s keyboard is, if any.
     fn enabled_text_field(&self, seat: SeatId) -> Option<&ZwpTextInputV3> {
-        let fields = self.text_fields.seats.get(&seat)?;
+        let fields = self.serving.text_fields.seats.get(&seat)?;
         fields.focus()?;
         fields.enabled.as_ref()
     }
@@ -300,7 +300,8 @@ impl Dispatch<ZwpTextInputManagerV3, Manager> for State {
                 state: Mutex::default(),
             },
         );
-        let Some(fields) = seat.and_then(|seat| state.text_fields.seats.get_mut(&seat)) else {
+        let Some(fields) = seat.and_then(|seat| state.serving.text_fields.seats.get_mut(&seat))
+        else {
             return;
         };
         if let Some(surface) = fields.focus_of(&client) {
@@ -314,8 +315,8 @@ impl State {
     /// The seat a new text field of `client` is kept for, if Yuna is its input method and the
     /// client is within its bound.
     fn seat_of_new_text_field(&self, client: &Client) -> Option<SeatId> {
-        let seat = self.served.id();
-        let fields = self.text_fields.seats.get(&seat)?;
+        let seat = self.serving.served.id();
+        let fields = self.serving.text_fields.seats.get(&seat)?;
         let count = fields.fields.get(&client.id()).map_or(0, Vec::len);
         if count >= MAX_TEXT_FIELDS_PER_CLIENT {
             tracing::debug!("a text field is inert: its client has too many");
@@ -357,7 +358,7 @@ impl Dispatch<ZwpTextInputV3, TextField> for State {
         };
         let fields = data
             .seat
-            .and_then(|seat| state.text_fields.seats.get_mut(&seat));
+            .and_then(|seat| state.serving.text_fields.seats.get_mut(&seat));
         // A field whose client does not have the keyboard was left, or never entered: what it
         // asks does not count.
         if let Some(fields) = fields
@@ -370,7 +371,7 @@ impl Dispatch<ZwpTextInputV3, TextField> for State {
     fn destroyed(state: &mut State, client: ClientId, field: &ZwpTextInputV3, data: &TextField) {
         let fields = data
             .seat
-            .and_then(|seat| state.text_fields.seats.get_mut(&seat));
+            .and_then(|seat| state.serving.text_fields.seats.get_mut(&seat));
         let Some(fields) = fields else {
             return;
         };

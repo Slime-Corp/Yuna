@@ -184,7 +184,7 @@ impl State {
         if let Some(toplevel) = popup_toplevel(popup_surface) {
             self.refresh_output_of(&toplevel);
         }
-        self.popup_leaves_seat(self.served.id(), popup_surface);
+        self.popup_leaves_seat(self.serving.served.id(), popup_surface);
     }
 
     /// An explicit grab asked by a popup: granted, or refused by dismissing the popup. See the
@@ -208,7 +208,7 @@ impl State {
         let parent = popup.get_parent_surface();
         let asked = parent.and_then(|parent| {
             let surfaces = (popup.wl_surface(), &parent, &toplevel);
-            self.ask_popup_grab(self.served.id(), surfaces, serial.into())
+            self.ask_popup_grab(self.serving.served.id(), surfaces, serial.into())
         });
         match asked {
             Some(Ok(())) => {}
@@ -259,7 +259,7 @@ impl State {
             }
         }
         for popup in &popups {
-            self.popup_leaves_seat(self.served.id(), popup.wl_surface());
+            self.popup_leaves_seat(self.serving.served.id(), popup.wl_surface());
         }
     }
 
@@ -324,7 +324,7 @@ impl State {
             popup.send_popup_done();
         }
         self.refresh_output_of(toplevel);
-        self.popup_leaves_seat(self.served.id(), popup.wl_surface());
+        self.popup_leaves_seat(self.serving.served.id(), popup.wl_surface());
     }
 
     /// The toplevel surface whose popup tree holds the popup of `popup_surface`, searched among
@@ -414,7 +414,7 @@ impl State {
                 }
             }
         }
-        if let Some(seat) = &self.seat {
+        if let Some(seat) = &self.serving.seat {
             self.check_grabs_and_keyboard(seat, &is_mapped)?;
         }
         Ok(())

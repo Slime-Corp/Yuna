@@ -280,7 +280,7 @@ impl State {
         };
         held.awaited = None;
         if at != std::mem::replace(&mut held.at, at)
-            && let Some(seat) = &mut self.seat
+            && let Some(seat) = &mut self.serving.seat
         {
             seat.record.shown_later(frame, at);
         }

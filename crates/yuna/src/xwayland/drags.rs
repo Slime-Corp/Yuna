@@ -757,7 +757,7 @@ impl State {
     /// At the round's end: what the Wayland targets of X11 drags answered and asked goes to the
     /// decisions and the managers, and each Wayland drag's latest point to its manager.
     pub(super) fn x11_drag_commands(&mut self) {
-        let seat = self.served.id();
+        let seat = self.serving.served.id();
         let keys: Vec<DragKey> = self.x11.drags.from_x11.keys().copied().collect();
         for key in keys {
             let Some(glue) = self.x11.drags.from_x11.get(&key) else {
@@ -794,7 +794,7 @@ impl State {
     /// At the round's end: ends the Wayland drags whose source was destroyed, by its client or with
     /// it, which tells nothing: they are found here.
     pub(crate) fn end_drags_without_source(&mut self) {
-        let seat = self.served.id();
+        let seat = self.serving.served.id();
         let drags = self.x11.drags.from_wayland.iter();
         let gone: Vec<u64> = drags
             .filter(|(_, glue)| !glue.source.is_alive())
@@ -1075,13 +1075,13 @@ impl State {
     /// The clock reached the first drag's deadline: those overdue end.
     pub(crate) fn drags_due(&mut self) {
         let effects = self.x11.drags.sessions.timed_out(self.clock.now());
-        self.apply_drag_effects(self.served.id(), effects);
+        self.apply_drag_effects(self.serving.served.id(), effects);
     }
 
     /// Xwayland `server` is gone: its drags end.
     pub(super) fn x11_drags_gone(&mut self, server: u64) {
         let effects = self.x11.drags.sessions.x11_gone(server);
-        self.apply_drag_effects(self.served.id(), effects);
+        self.apply_drag_effects(self.serving.served.id(), effects);
     }
 
     /// `seat` closes: its drags end, refused.

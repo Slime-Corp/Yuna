@@ -693,7 +693,7 @@ impl Compositor {
 
     /// The seat it serves, closed or not.
     pub fn seat(&self) -> ServedSeat {
-        self.state.served
+        self.state.serving.served
     }
 
     /// Listens on a Wayland socket at `path` for agent seat `seat`, its clients' way in. The
@@ -1135,7 +1135,7 @@ impl Compositor {
     /// Accepts the clients of `sandbox`, until its other end hangs up.
     fn serve_sandbox(&mut self, sandbox: Sandbox) -> Result<(), Error> {
         let Sandbox { number, sockets } = sandbox;
-        let seat = self.state.served.id();
+        let seat = self.state.serving.served.id();
         let handle = self.event_loop.handle();
         // Asked for nothing, `poll` still tells a hang-up; what may be written there is no news.
         let end = insert_source(
@@ -1178,7 +1178,7 @@ impl Compositor {
     /// and listens again on each whose pause ended, while it is served.
     fn pause_and_resume_sockets(&mut self) -> Result<(), Error> {
         let handle = self.event_loop.handle();
-        let seat = self.state.served.id();
+        let seat = self.state.serving.served.id();
         for socket in std::mem::take(&mut self.state.paused_sockets) {
             insert_source(
                 &handle,
@@ -1383,7 +1383,7 @@ impl Compositor {
     /// Names `call` the MCP call whose inputs the compositor sends from now on, until it is
     /// given none: each input it records says so (`frame_record.rs`).
     pub(crate) fn set_input_call(&mut self, call: Option<u64>) {
-        self.state.input_call = call;
+        self.state.serving.input_call = call;
     }
 
     /// Names and counts the clients that have something to send now, as a wake of the display
@@ -1614,7 +1614,7 @@ impl Compositor {
     /// How many keymaps of clients are being read, each by a process of its own. For tests.
     #[doc(hidden)]
     pub fn keymaps_being_read(&self) -> usize {
-        self.state.virtual_input.keymaps_being_read()
+        self.state.serving.virtual_input.keymaps_being_read()
     }
 
     /// Checks the popups and the keyboard: every popup tracked is in the tree of the mapped
@@ -2052,7 +2052,8 @@ impl Compositor {
         self.state.release_textures();
         self.state.destroy_retired_globals();
         self.state.screencopy.cleanup();
-        self.state.pointer_follows_changes(self.state.served.id());
+        self.state
+            .pointer_follows_changes(self.state.serving.served.id());
         self.state.flush_clients();
         let handle = self.event_loop.handle();
         self.state.watch_stuck_clients(&handle);
@@ -2067,7 +2068,7 @@ impl Compositor {
     /// may end another, whose buffer the departure's events fill: the loop frees it too, and ends,
     /// since each client is ended once.
     fn free_departed_clients(&mut self) {
-        let seat = self.state.served.id();
+        let seat = self.state.serving.served.id();
         loop {
             let departed = std::mem::take(
                 &mut *self

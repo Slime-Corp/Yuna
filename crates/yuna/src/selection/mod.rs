@@ -318,7 +318,7 @@ impl State {
     /// `seat`'s selections, made at the first need; none once the seat is closed.
     fn seat_selections(&mut self, seat: SeatId) -> Option<&mut SeatSelections> {
         self.seat(seat)?;
-        Some(self.selections.seats.entry(seat).or_default())
+        Some(self.serving.selections.seats.entry(seat).or_default())
     }
 
     /// Offers `seat`'s clipboard and primary selection to the client of `focused`, the surface
@@ -358,7 +358,7 @@ impl State {
         let data = self.seat(seat)?;
         let rules = data.rules.as_ref()?.seat();
         let number = data.clients.iter().find(|it| it.id == *client)?.number;
-        let selections = self.selections.seats.get(&seat)?;
+        let selections = self.serving.selections.seats.get(&seat)?;
         let named = rules.action(serial, yuna_types::ClientId(number));
         let named = named.map(|(action, _)| action);
         if selections.has_focus(client) {
@@ -386,7 +386,7 @@ impl State {
         selection: Selection,
         following_focus: bool,
     ) {
-        if let Some(selections) = self.selections.seats.get(&seat) {
+        if let Some(selections) = self.serving.selections.seats.get(&seat) {
             selections.tell(&self.display_handle, client, selection, following_focus);
         }
     }
@@ -491,7 +491,7 @@ impl State {
         if let Some(SelectionOwner::Client(source)) = std::mem::replace(current, owner) {
             source.cancelled();
         }
-        let replaced = &mut self.selections.replaced;
+        let replaced = &mut self.serving.selections.replaced;
         match replaced
             .iter_mut()
             .find(|r| r.seat == seat && r.selection == selection)
@@ -499,7 +499,7 @@ impl State {
             Some(replaced) => {
                 replaced.again = true;
                 replaced.told = by.cloned();
-                if let Some(selections) = self.selections.seats.get(&seat)
+                if let Some(selections) = self.serving.selections.seats.get(&seat)
                     && let Some(by) = by
                 {
                     selections.tell_change(&self.display_handle, by, selection);
@@ -522,7 +522,7 @@ impl State {
     /// A client that sets one after another has the others told twice a round at most: they read
     /// between two rounds, and it fills no buffer of theirs. It knows the last one already.
     pub(crate) fn tell_selections_replaced_again(&mut self) {
-        for replaced in std::mem::take(&mut self.selections.replaced) {
+        for replaced in std::mem::take(&mut self.serving.selections.replaced) {
             if replaced.again {
                 self.tell_selection(replaced.seat, replaced.selection, replaced.told.as_ref());
             }
@@ -532,7 +532,7 @@ impl State {
     /// Tells `seat`'s `selection` to the client with the focus and to the data-control clients,
     /// but to `told`, which knows it.
     fn tell_selection(&self, seat: SeatId, selection: Selection, told: Option<&ClientId>) {
-        let Some(selections) = self.selections.seats.get(&seat) else {
+        let Some(selections) = self.serving.selections.seats.get(&seat) else {
             return;
         };
         for client in selections.devices.keys() {
@@ -548,7 +548,7 @@ impl State {
         seat: SeatId,
         selection: Selection,
     ) -> Option<&SelectionOwner> {
-        self.selections.owner(seat, selection)
+        self.serving.selections.owner(seat, selection)
     }
 
     /// The MIME types `seat`'s `selection` offers, none when it is empty: a client's first
@@ -637,8 +637,8 @@ impl State {
         for selection in Selection::BOTH {
             self.replace_selection(seat, selection, None, None);
         }
-        self.selections.seats.remove(&seat);
-        self.selections.writes.forget_seat(seat);
+        self.serving.selections.seats.remove(&seat);
+        self.serving.selections.writes.forget_seat(seat);
     }
 }
 
