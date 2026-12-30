@@ -7,7 +7,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wayland_client::protocol::wl_registry;
 use wayland_client::{EventQueue, delegate_noop};
@@ -123,6 +123,13 @@ fn is_refused(address: &SocketAddr) -> bool {
             assert_eq!(error.kind(), ErrorKind::ConnectionRefused);
             true
         }
+    }
+}
+
+/// Runs `count` rounds of the loop, without a wait.
+fn rounds(compositor: &mut Compositor, count: usize) {
+    for _ in 0..count {
+        compositor.dispatch(Some(Duration::ZERO)).expect("a round");
     }
 }
 
@@ -253,16 +260,29 @@ fn a_sandbox_ends_with_its_seat_or_its_socket() {
     compositor.close_seat(seat).expect("the seat closes");
     assert!(is_refused(&address));
 
-    let (mut compositor, seat) = agent_seat();
-    let mut engine = Engine::connect(&mut compositor, seat);
-    let socket = SandboxSocket::new();
-    engine.context(&socket.listener, &socket.close).commit();
-    engine.client.roundtrip(&mut compositor);
-    rustix::net::shutdown(&socket.listener, rustix::net::Shutdown::Both).expect("a shutdown");
-    engine.client.roundtrip(&mut compositor);
-    engine.client.roundtrip(&mut compositor);
-    settle(&mut compositor);
-    assert_rests(&mut compositor);
+    for how in [rustix::net::Shutdown::Both, rustix::net::Shutdown::Read] {
+        let (mut compositor, seat) = agent_seat();
+        let mut engine = Engine::connect(&mut compositor, seat);
+        let socket = SandboxSocket::new();
+        engine.context(&socket.listener, &socket.close).commit();
+        engine.client.roundtrip(&mut compositor);
+        let before = compositor.client_pids(seat).len();
+        // Connected before the shutdown, more than a round takes: they are served.
+        let programs: Vec<UnixStream> = (0..40)
+            .map(|_| UnixStream::connect_addr(&socket.address).expect("the queue has room"))
+            .collect();
+        rustix::net::shutdown(&socket.listener, how).expect("a shutdown");
+        engine.client.roundtrip(&mut compositor);
+        engine.client.roundtrip(&mut compositor);
+        settle(&mut compositor);
+        assert_rests(&mut compositor);
+        // The loop's own rounds, which `assert_rests` does not run: a socket shut down stays ready for ever.
+        rounds(&mut compositor, 8);
+        assert_eq!(compositor.client_pids(seat).len(), before + programs.len());
+        let (wait, start) = (Duration::from_millis(100), Instant::now());
+        compositor.dispatch(Some(wait)).expect("a round");
+        assert!(start.elapsed() >= wait, "woken after {how:?}");
+    }
 }
 
 /// A sandbox is served from the round that read its `commit` on: at rest no other comes, and its
@@ -282,4 +302,44 @@ fn a_sandbox_is_served_in_the_round_of_its_commit() {
     let _program = UnixStream::connect_addr(&socket.address).expect("the sandbox accepts");
     compositor.dispatch(round).expect("the program's round");
     assert_eq!(compositor.client_pids(seat).len(), clients + 1);
+}
+
+/// Programs that connected before their sandbox ended are served, however many: their connection
+/// was made. They come in the round that sees the sandbox end, more than one round takes.
+#[test]
+fn programs_connected_as_their_sandbox_ends_are_served() {
+    const PROGRAMS: usize = 40;
+    let (mut compositor, seat) = agent_seat();
+    let mut engine = Engine::connect(&mut compositor, seat);
+    let (address, alive) = engine.sandbox(&mut compositor);
+    settle(&mut compositor);
+    let before = compositor.client_pids(seat).len();
+    let _programs: Vec<UnixStream> = (0..PROGRAMS)
+        .map(|_| UnixStream::connect_addr(&address).expect("the socket's queue has room"))
+        .collect();
+    drop(alive);
+    rounds(&mut compositor, PROGRAMS);
+    assert_eq!(compositor.client_pids(seat).len(), before + PROGRAMS);
+    assert!(is_refused(&address));
+}
+
+/// The bound of a round holds for a sandbox's socket as for a seat's.
+#[test]
+fn a_burst_of_a_sandboxs_programs_is_taken_over_several_rounds() {
+    const BURST: usize = 40;
+    let (mut compositor, seat) = agent_seat();
+    let mut engine = Engine::connect(&mut compositor, seat);
+    let (address, _alive) = engine.sandbox(&mut compositor);
+    settle(&mut compositor);
+    let before = compositor.client_pids(seat).len();
+    let _programs: Vec<UnixStream> = (0..BURST)
+        .map(|_| UnixStream::connect_addr(&address).expect("the socket's queue has room"))
+        .collect();
+    compositor
+        .dispatch(Some(Duration::from_secs(5)))
+        .expect("a round");
+    let taken = compositor.client_pids(seat).len() - before;
+    assert_eq!(taken, 16, "taken in a round");
+    rounds(&mut compositor, BURST);
+    assert_eq!(compositor.client_pids(seat).len(), before + BURST);
 }

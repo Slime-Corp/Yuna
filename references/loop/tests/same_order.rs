@@ -1,11 +1,6 @@
 //! The same script runs the same callbacks, in the same order and the same rounds, on calloop and on Yuna's
 //! loop; and where the two differ on purpose, each does what the crate's documentation says.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "calloop's own insertion is what is compared here: no wake of Yuna's goes uncounted"
-)]
-
 use std::collections::HashSet;
 use std::time::Duration;
 

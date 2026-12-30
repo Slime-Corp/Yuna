@@ -40,8 +40,8 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use calloop::ping::Ping;
 use yuna_clock::ClockMode;
+use yuna_loop::Waker;
 use yuna_output::{RefreshAt, later};
 use yuna_render::{RenderError, Renderer};
 use yuna_types::{FrameId, OutputId};
@@ -156,7 +156,7 @@ pub(crate) struct FramesOut {
     /// What waits for them; none before [`State::watch_frames`].
     watch: Option<FrameWatch>,
     /// Wakes the loop at each frame's end.
-    done: Option<Ping>,
+    done: Option<Waker>,
     held: HeldFrames,
     /// How long a frame may be drawn, in place of [`frame_bound`]: a test's.
     bound: Option<Duration>,
@@ -182,7 +182,7 @@ impl FramesOut {
     /// What waits for the frames of `renderer`; none before [`State::watch_frames`].
     pub(crate) fn watch_of(&self, renderer: &Renderer) -> Result<Option<FrameWatch>, Error> {
         let start =
-            |done: &Ping| FrameWatch::start(renderer.waiter(), self.bound(renderer), done.clone());
+            |done: &Waker| FrameWatch::start(renderer.waiter(), self.bound(renderer), done.clone());
         self.done.as_ref().map(start).transpose()
     }
 
@@ -194,7 +194,7 @@ impl FramesOut {
 
 impl State {
     /// Has frames waited for off the loop, which `done` wakes.
-    pub(crate) fn watch_frames(&mut self, done: Ping) -> Result<(), Error> {
+    pub(crate) fn watch_frames(&mut self, done: Waker) -> Result<(), Error> {
         self.frames_out.done = Some(done);
         self.frames_out.watch = self.frames_out.watch_of(&self.renderer)?;
         Ok(())

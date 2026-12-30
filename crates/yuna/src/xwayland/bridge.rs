@@ -60,7 +60,6 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::mpsc::{Receiver, SyncSender as Teller, sync_channel};
 use std::time::Duration;
 
-use calloop::channel::SyncSender;
 use rustix::buffer::spare_capacity;
 use rustix::event::PollFlags;
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
@@ -74,6 +73,7 @@ use x11rb::protocol::xproto::{
     SelectionRequestEvent, Timestamp, Window, WindowClass,
 };
 use x11rb::wrapper::ConnectionExt as _;
+use yuna_loop::Sender;
 
 use super::latin1::{self, FromUtf8};
 use super::manager::{Atoms, Failure, GoOn, ManagerConnection, ManagerEvent, ManagerTime};
@@ -450,7 +450,7 @@ enum Step<T> {
 /// reads for Wayland, and the transfers each way.
 pub(super) struct Bridge<'a> {
     connection: &'a ManagerConnection,
-    events: &'a SyncSender<ManagerEvent>,
+    events: &'a Sender<ManagerEvent>,
     /// The manager's time, which the transfers' progress is stamped with.
     time: &'a ManagerTime,
     atoms: Atoms,
@@ -495,7 +495,7 @@ fn note_move(moves: &mut Vec<(u64, Duration)>, drag: u64, at: Duration) {
 impl<'a> Bridge<'a> {
     pub(super) fn new(
         connection: &'a ManagerConnection,
-        events: &'a SyncSender<ManagerEvent>,
+        events: &'a Sender<ManagerEvent>,
         time: &'a ManagerTime,
         atoms: Atoms,
         root: Window,

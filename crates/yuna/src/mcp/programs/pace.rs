@@ -21,13 +21,12 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
-use calloop::LoopHandle;
-use calloop::timer::{TimeoutAction, Timer};
 use rustix::process::Signal;
+use yuna_loop::{LoopHandle, Rearm};
 use yuna_types::SeatId;
 
 use super::{Program, Programs};
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::state::State;
 
 /// How long a slowed program's period is: it runs its share of each, and is stopped the rest.
@@ -73,7 +72,7 @@ impl Programs {
     /// as far as it could be, and its pace says so until `thaw` continues them.
     pub fn freeze(
         &mut self,
-        handle: &LoopHandle<'static, State>,
+        handle: &LoopHandle<State>,
         seat: SeatId,
         id: u64,
     ) -> Result<(), String> {
@@ -93,7 +92,7 @@ impl Programs {
     /// SIGCONT. Refused as [`Programs::stop`] is, its pace then unchanged.
     pub fn thaw(
         &mut self,
-        handle: &LoopHandle<'static, State>,
+        handle: &LoopHandle<State>,
         seat: SeatId,
         id: u64,
     ) -> Result<(), String> {
@@ -106,7 +105,7 @@ impl Programs {
     /// that pace comes between: its steps are sent at the round's end.
     pub(super) fn signal_tree_and_unpace(
         &mut self,
-        handle: &LoopHandle<'static, State>,
+        handle: &LoopHandle<State>,
         seat: SeatId,
         id: u64,
         signal: Signal,
@@ -126,7 +125,7 @@ impl Programs {
     /// for a share outside 1 to 99, and as [`Programs::stop`] is.
     pub fn slow(
         &mut self,
-        handle: &LoopHandle<'static, State>,
+        handle: &LoopHandle<State>,
         seat: SeatId,
         id: u64,
         run_percent: u8,
@@ -141,23 +140,23 @@ impl Programs {
         let program = self.program_mut(seat, id)?;
         let pace_wakes = program.pace_wakes.clone();
         let mut running = true;
-        let timer = insert_source(
-            handle,
-            Wake::of_seat(Source::ProgramPace, seat),
-            Timer::from_duration(running_for),
-            move |_, _, _| {
-                pace_wakes.set(pace_wakes.get() + 1);
-                running.toggle();
-                let signal = if running { Signal::CONT } else { Signal::STOP };
-                steps.borrow_mut().push(PaceStep {
-                    seat,
-                    program: id,
-                    signal,
-                });
-                TimeoutAction::ToDuration(if running { running_for } else { stopped_for })
-            },
-        )
-        .map_err(|error| format!("program {id} cannot be paced: {}", error.error))?;
+        let timer = handle
+            .timer(
+                Wake::of_seat(Source::ProgramPace, seat),
+                running_for,
+                move |_| {
+                    pace_wakes.set(pace_wakes.get() + 1);
+                    running.toggle();
+                    let signal = if running { Signal::CONT } else { Signal::STOP };
+                    steps.borrow_mut().push(PaceStep {
+                        seat,
+                        program: id,
+                        signal,
+                    });
+                    Rearm::After(if running { running_for } else { stopped_for })
+                },
+            )
+            .map_err(|error| format!("program {id} cannot be paced: {error}"))?;
         program.pace_timer = Some(timer);
         program.pace.set(Pace::Slow(run_percent));
         Ok(())
@@ -167,7 +166,7 @@ impl Programs {
     /// tree, without waiting for an answer: a step for a program no longer slowed, forgotten, or
     /// whose tree has ended, is passed over. One its init cannot take for a moment is dropped, the
     /// next coming within a period; an init that has ended is read, and forgotten.
-    pub(super) fn send_pace_steps(&mut self, handle: &LoopHandle<'static, State>) {
+    pub(super) fn send_pace_steps(&mut self, handle: &LoopHandle<State>) {
         self.continue_forgotten();
         let steps = std::mem::take(&mut *self.pace_steps.borrow_mut());
         for step in steps {
@@ -205,14 +204,14 @@ impl Programs {
 
     /// Ends the pace of every program, without signalling them: Yuna is about to end them all,
     /// and no timer must stop one again between its SIGTERM and its SIGCONT.
-    pub fn unpace_all(&mut self, handle: &LoopHandle<'static, State>) {
+    pub fn unpace_all(&mut self, handle: &LoopHandle<State>) {
         for program in &mut self.list {
             unpace(handle, program);
         }
     }
 
     /// Ends the pace of `seat`'s programs, without signalling them, as [`Programs::unpace_all`].
-    pub fn unpace_seat(&mut self, handle: &LoopHandle<'static, State>, seat: SeatId) {
+    pub fn unpace_seat(&mut self, handle: &LoopHandle<State>, seat: SeatId) {
         for program in self.list.iter_mut().filter(|program| program.seat == seat) {
             unpace(handle, program);
         }
@@ -232,7 +231,7 @@ fn reached_the_tree(signalled: &Result<(), String>) -> bool {
 
 /// Ends `program`'s pace, without signalling it: its timer goes while it runs, and a step it
 /// noted this round is passed over, the program no longer slowed.
-pub(super) fn unpace(handle: &LoopHandle<'static, State>, program: &mut Program) {
+pub(super) fn unpace(handle: &LoopHandle<State>, program: &mut Program) {
     if let Some(timer) = program.pace_timer.take() {
         handle.remove(timer);
     }

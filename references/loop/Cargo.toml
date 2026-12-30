@@ -4,7 +4,7 @@
 #
 #   nix develop -c scripts/check.sh only references
 #
-# A project of its own, outside Yuna's workspace, as references/seat is, with its own Cargo.lock, which holds Yuna's
+# A project of its own, outside Yuna's workspace, as references/wayland is, with its own Cargo.lock, which holds Yuna's
 # versions of the rest: `scripts/check.sh only rules` says when it no longer does.
 [package]
 name = "yuna-loop-reference"

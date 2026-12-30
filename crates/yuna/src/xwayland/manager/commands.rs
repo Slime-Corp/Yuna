@@ -51,7 +51,7 @@ impl Manager<'_> {
             owed.take()
         };
         if taken.watched {
-            self.taken.ping();
+            self.taken.wake();
         }
         for sent in taken.sent {
             match sent {

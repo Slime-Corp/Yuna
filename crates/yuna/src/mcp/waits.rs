@@ -32,12 +32,12 @@
 //! `spawn.rs`; this module ends them too when their time is up, they are cancelled or their seat
 //! closes.
 
+use std::io;
 use std::time::Duration;
 
-use calloop::RegistrationToken;
-use calloop::timer::{TimeoutAction, Timer};
 use serde_json::{Map, Value, json};
 use yuna_ipc::Event;
+use yuna_loop::{Rearm, SourceKey};
 use yuna_types::{SeatId, WindowId};
 
 use super::Server;
@@ -53,7 +53,7 @@ use super::tools::{
 };
 use super::watching::ActionWait;
 use crate::compositor::{Compositor, PageAsk, WindowDescription, WindowPage};
-use crate::rest::{RestCounts, Source, Wake, insert_source};
+use crate::rest::{RestCounts, Source, Wake};
 
 /// A `windows` call waiting for a window.
 #[derive(Debug)]
@@ -63,7 +63,7 @@ pub(super) struct WindowWait {
     /// The bytes reserved for its answer's line ([`tools::listing_reservation`]).
     reserved: usize,
     call: WindowsCall,
-    timer: RegistrationToken,
+    timer: SourceKey,
 }
 
 /// An `events` call waiting for a first event of `seat` after `after` that `kinds` take.
@@ -76,7 +76,7 @@ pub(super) struct EventWait {
     seat: SeatId,
     after: u64,
     kinds: Option<Vec<Kind>>,
-    timer: RegistrationToken,
+    timer: SourceKey,
 }
 
 /// A `rest` call counting what wakes Yuna until its time is up: what was counted when it came,
@@ -91,7 +91,7 @@ pub(super) struct RestWait {
     wait_ms: u64,
     since: RestCounts,
     programs: Vec<ProgramWakes>,
-    timer: RegistrationToken,
+    timer: SourceKey,
 }
 
 /// A page of `windows`' reply: its windows, and the cursor of the next page while more wait.
@@ -553,18 +553,14 @@ impl Server {
         key: u64,
         after: Duration,
         source: Source,
-    ) -> Result<RegistrationToken, calloop::Error> {
+    ) -> Result<SourceKey, io::Error> {
         let events = self.events.clone();
-        insert_source(
-            &self.compositor.loop_handle(),
-            Wake::of(source),
-            Timer::from_duration(after),
-            move |_, _, _| {
+        self.compositor
+            .loop_handle()
+            .timer(Wake::of(source), after, move |_| {
                 events.borrow_mut().timed_out.push(key);
-                TimeoutAction::Drop
-            },
-        )
-        .map_err(|e| e.error)
+                Rearm::Never
+            })
     }
 
     /// Answers the call `key` whose time is up, if it still waits: no window matched, no event

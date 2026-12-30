@@ -13,10 +13,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use calloop::ping::Ping;
 use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_clock::ClockMode;
+use yuna_loop::Waker;
 use yuna_output::RefreshAt;
 use yuna_render::{Readback, RenderError, Renderer, Submission};
 use yuna_types::{OutputId, PixelRect, WindowId};
@@ -45,7 +45,7 @@ const MAX_AGENT_COPIES: usize = 4;
 pub(crate) struct CapturesOut {
     task: CaptureTask,
     /// Wakes the loop at each of the task's answers; none before [`State::finish_captures_apart`].
-    answered: Option<Ping>,
+    answered: Option<Waker>,
     /// The next capture's or copy's number.
     next: u64,
     out: Vec<CopyOut>,
@@ -257,8 +257,7 @@ struct SharedCopy {
 
 impl State {
     /// Has captures finished off the loop, which `answered` wakes, unless the clock is manual.
-    pub(crate) fn finish_captures_apart(&mut self, answered: Ping) -> Result<(), Error> {
-        // Kept whatever the clock: a ping dropped wakes the loop once.
+    pub(crate) fn finish_captures_apart(&mut self, answered: Waker) -> Result<(), Error> {
         self.captures_out.answered = Some(answered);
         let task = self
             .captures_out

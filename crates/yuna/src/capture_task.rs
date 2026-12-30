@@ -12,8 +12,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use calloop::ping::Ping;
 use wayland_server::protocol::wl_buffer::WlBuffer;
+use yuna_loop::Waker;
 use yuna_render::{DmabufTarget, GpuWaiter, Readback, RenderError, Submission};
 
 use crate::screencopy::copy_into_shm;
@@ -261,7 +261,7 @@ impl CaptureTask {
     pub(crate) fn start(
         waiter: GpuWaiter,
         bound: Duration,
-        answered: Ping,
+        answered: Waker,
     ) -> std::io::Result<CaptureTask> {
         let waiter = Arc::new(waiter);
         let stop = Arc::<AtomicBool>::default();
@@ -320,16 +320,16 @@ impl CaptureTask {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ended;
 
-struct PingedAtTheEnd(Ping);
+struct PingedAtTheEnd(Waker);
 
 impl Drop for PingedAtTheEnd {
     fn drop(&mut self) {
-        self.0.ping();
+        self.0.wake();
     }
 }
 
 /// The task: each job in turn, until its sender goes.
-fn serve(mut worker: Worker, inbox: &Receiver<Job>, answers: Sender<Answer>, answered: &Ping) {
+fn serve(mut worker: Worker, inbox: &Receiver<Job>, answers: Sender<Answer>, answered: &Waker) {
     loop {
         let job = match worker.let_go_unused(Instant::now()) {
             None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -341,7 +341,7 @@ fn serve(mut worker: Worker, inbox: &Receiver<Job>, answers: Sender<Answer>, ans
                 if let Some(answer) = worker.answer(job) {
                     // Read unless Yuna stops.
                     let _ = answers.send(answer);
-                    answered.ping();
+                    answered.wake();
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -440,7 +440,7 @@ mod tests {
 
     #[test]
     fn the_task_answers_and_its_end_is_known() {
-        let (ping, _source) = calloop::ping::make_ping().expect("a ping");
+        let (ping, _source) = yuna_loop::waker().expect("a ping");
         let waiter = a_waiter();
         let mut task = CaptureTask::start(waiter, Duration::from_secs(1), ping).expect("a task");
         let job = Job::MakeMemory {

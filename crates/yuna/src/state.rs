@@ -138,15 +138,6 @@ pub(crate) struct State {
     pub counters: Counters,
     pub draw_hook: Option<DrawHook>,
     pub dmabuf_import_hook: Option<DmabufImportHook>,
-    /// Set by the event loop's sources during a dispatch, read after it.
-    pub clients_readable: bool,
-    pub timer_fired: bool,
-    pub stop_requested: bool,
-    pub woke: bool,
-    /// The sockets that paused on an `accept` error in this round, and those whose pause ended
-    /// (`Compositor::pause_and_resume_sockets`).
-    pub paused_sockets: Vec<ListeningId>,
-    pub resumed_sockets: Vec<ListeningId>,
     /// The seat's sandboxes (`security_context.rs`).
     pub sandboxes: Sandboxes,
     pub departed_clients: DepartedClients,
@@ -304,12 +295,6 @@ impl State {
             counters: Counters::default(),
             draw_hook: None,
             dmabuf_import_hook: None,
-            clients_readable: false,
-            timer_fired: false,
-            stop_requested: false,
-            woke: false,
-            paused_sockets: Vec::new(),
-            resumed_sockets: Vec::new(),
             sandboxes: {
                 crate::security_context::manager_global(dh);
                 Sandboxes::default()

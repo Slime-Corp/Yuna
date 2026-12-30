@@ -14,17 +14,15 @@ use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use calloop::generic::Generic;
-use calloop::timer::{TimeoutAction, Timer};
-use calloop::{Interest, Mode, PostAction, RegistrationToken};
 use serde_json::{Map, Value, json};
+use yuna_loop::{After, Ready, Rearm, SourceKey};
 use yuna_types::SeatId;
 
 use super::Server;
 use super::asker::Asker;
 use super::tools::{self, ClipboardCall, ClipboardData, MAX_CLIPBOARD_TEXT_BYTES, ToolResult};
 use crate::CLIPBOARD_TIMEOUT;
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::selection::SelectionRead;
 use crate::xwayland::{Selection, TransferEnd};
 
@@ -50,9 +48,9 @@ pub(super) struct ClipboardRead {
     /// capacity never passes that byte (`append_within`).
     data: Vec<u8>,
     /// The source that wakes the loop when the pipe may be read, on a copy of it.
-    source: RegistrationToken,
+    source: SourceKey,
     /// The timer that answers it [`CLIPBOARD_TIMEOUT`] after it started.
-    timer: RegistrationToken,
+    timer: SourceKey,
 }
 
 /// How a `clipboard get`'s read ended.
@@ -200,38 +198,38 @@ impl Server {
         key: u64,
         seat: SeatId,
         pipe: &OwnedFd,
-    ) -> Result<(RegistrationToken, RegistrationToken), String> {
+    ) -> Result<(SourceKey, SourceKey), String> {
         let handle = self.compositor.loop_handle();
         let watched = pipe.try_clone().map_err(|error| error.to_string())?;
         let events = self.events.clone();
-        let source = insert_source(
-            &handle,
-            Wake::of_seat(Source::ClipboardRead, seat),
-            Generic::new(watched, Interest::READ, Mode::Level),
-            move |_, _, _| {
-                let readable = &mut events.borrow_mut().clipboards_readable;
-                if !readable.contains(&key) {
-                    readable.push(key);
-                }
-                Ok(PostAction::Continue)
-            },
-        )
-        .map_err(|error| error.error.to_string())?;
+        let source = handle
+            .watch(
+                Wake::of_seat(Source::ClipboardRead, seat),
+                watched,
+                Ready::ToRead,
+                move |_, _| {
+                    let readable = &mut events.borrow_mut().clipboards_readable;
+                    if !readable.contains(&key) {
+                        readable.push(key);
+                    }
+                    After::Continue
+                },
+            )
+            .map_err(|error| error.to_string())?;
         let events = self.events.clone();
-        let timer = insert_source(
-            &handle,
+        let timer = handle.timer(
             Wake::of_seat(Source::ClipboardReadTimeout, seat),
-            Timer::from_duration(CLIPBOARD_TIMEOUT),
-            move |_, _, _| {
+            CLIPBOARD_TIMEOUT,
+            move |_| {
                 events.borrow_mut().timed_out.push(key);
-                TimeoutAction::Drop
+                Rearm::Never
             },
         );
         match timer {
             Ok(timer) => Ok((source, timer)),
             Err(error) => {
                 handle.remove(source);
-                Err(error.error.to_string())
+                Err(error.to_string())
             }
         }
     }

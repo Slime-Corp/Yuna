@@ -93,11 +93,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use calloop::generic::Generic;
-use calloop::timer::{TimeoutAction, Timer};
-use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::process::{Pid, WaitStatus};
 use serde_json::{Value, json};
+use yuna_loop::{After, LoopHandle, Ready, Rearm, SourceKey};
 use yuna_process::{End, kill, reap};
 use yuna_types::{OutputId, Rect, SeatId, WindowId};
 
@@ -110,7 +108,7 @@ use crate::dbus::{
     BUS_INTERFACE, BUS_NAME, BUS_PATH, Body, Connection, Kind, Message, unix_address,
 };
 use crate::events::cut;
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::state::State;
 use aiming::Aiming;
 use bus::{BusFiles, BusKind, START_LIMIT};
@@ -158,7 +156,7 @@ enum Stage {
     /// The daemon runs; its address is awaited on its pipe.
     Starting {
         address: OwnedFd,
-        source: RegistrationToken,
+        source: SourceKey,
         read: Vec<u8>,
     },
     /// Yuna's connection authenticates and asks for its name.
@@ -174,8 +172,8 @@ enum Stage {
 #[derive(Debug)]
 struct Link {
     connection: Connection,
-    readable: RegistrationToken,
-    writable: RegistrationToken,
+    readable: SourceKey,
+    writable: SourceKey,
     writable_on: bool,
 }
 
@@ -254,9 +252,9 @@ struct Daemon {
     address: String,
     pid: Pid,
     pidfd: OwnedFd,
-    pidfd_source: RegistrationToken,
+    pidfd_source: SourceKey,
     /// The timer of its start's limit, until it is ready or the limit comes.
-    start_timer: Option<RegistrationToken>,
+    start_timer: Option<SourceKey>,
     /// How its daemon ended, when `yuna mcp`'s reaping of every child took it first.
     reaped: Option<End>,
     stage: Stage,
@@ -423,7 +421,7 @@ struct TreeCall {
     /// What its last walk saw when it started: the compositor's commits and the registry's
     /// generation. Either moving says a tree may have changed.
     seen: (u64, u64),
-    timer: Option<(RegistrationToken, Instant)>,
+    timer: Option<(SourceKey, Instant)>,
 }
 
 impl TreeCall {
@@ -444,7 +442,7 @@ struct UnderWay {
 
 /// The buses of the seats and the calls in flight.
 pub(super) struct Accessibility {
-    handle: LoopHandle<'static, State>,
+    handle: LoopHandle<State>,
     notes: Rc<RefCell<Notes>>,
     buses: Buses,
     next_bus: u64,
@@ -459,7 +457,7 @@ pub(super) struct Accessibility {
 }
 
 impl Accessibility {
-    pub(super) fn new(handle: LoopHandle<'static, State>) -> Accessibility {
+    pub(super) fn new(handle: LoopHandle<State>) -> Accessibility {
         Accessibility {
             handle,
             notes: Rc::default(),
@@ -610,14 +608,14 @@ impl Accessibility {
         let pidfd_source = self
             .watch(
                 &started.pidfd,
-                Interest::READ,
+                Ready::ToRead,
                 number,
                 Wake::of_seat(Source::AccessibilityDaemon, seat),
             )
             .map_err(fail_start)?;
         let address_source = match self.watch(
             &started.address,
-            Interest::READ,
+            Ready::ToRead,
             number,
             Wake::of_seat(Source::AccessibilityAddress, seat),
         ) {
@@ -629,16 +627,17 @@ impl Accessibility {
         };
         // The limit's own timer says it came, whatever a clock read later would say.
         let notes = self.notes.clone();
-        let start_timer = insert_source(
-            &self.handle,
-            Wake::of_seat(Source::AccessibilityStart, seat),
-            Timer::from_duration(START_LIMIT),
-            move |_, _, _| {
-                notes.borrow_mut().late_starts.push(number);
-                TimeoutAction::Drop
-            },
-        )
-        .ok();
+        let start_timer = self
+            .handle
+            .timer(
+                Wake::of_seat(Source::AccessibilityStart, seat),
+                START_LIMIT,
+                move |_| {
+                    notes.borrow_mut().late_starts.push(number);
+                    Rearm::Never
+                },
+            )
+            .ok();
         tracing::info!(
             seat = seat.0,
             pid = started.pid.as_raw_nonzero().get(),
@@ -693,10 +692,10 @@ impl Accessibility {
     fn watch(
         &self,
         fd: &impl AsFd,
-        interest: Interest,
+        ready: Ready,
         number: u64,
         wake: Wake,
-    ) -> Result<RegistrationToken, String> {
+    ) -> Result<SourceKey, String> {
         #[cfg(test)]
         if let Some(left) = self.watches_before_failure.get() {
             self.watches_before_failure.set(left.checked_sub(1));
@@ -709,16 +708,12 @@ impl Accessibility {
             .try_clone_to_owned()
             .map_err(|error| error.to_string())?;
         let notes = self.notes.clone();
-        insert_source(
-            &self.handle,
-            wake,
-            Generic::new(fd, interest, Mode::Level),
-            move |_, _, _| {
+        self.handle
+            .watch(wake, fd, ready, move |_, _| {
                 notes.borrow_mut().buses.push(number);
-                Ok(PostAction::Continue)
-            },
-        )
-        .map_err(|error| error.error.to_string())
+                After::Continue
+            })
+            .map_err(|error| error.to_string())
     }
 
     /// Starts `action` of `pointer`, once the one element that `call` describes, its name exactly
@@ -1097,17 +1092,17 @@ impl Accessibility {
         };
         let number = daemon.number;
         let wake = Wake::of_seat(Source::AccessibilityBus, seat);
-        let readable = self.watch(&connection.fd(), Interest::READ, number, wake)?;
+        let readable = self.watch(&connection.fd(), Ready::ToRead, number, wake)?;
         // Left alone, the first source would watch its copy of the socket after the daemon is
         // ended: readable for ever, level-triggered, a loop that never rests.
-        let writable = match self.watch(&connection.fd(), Interest::WRITE, number, wake) {
+        let writable = match self.watch(&connection.fd(), Ready::ToWrite, number, wake) {
             Ok(source) => source,
             Err(error) => {
                 self.handle.remove(readable);
                 return Err(error);
             }
         };
-        let _ = self.handle.disable(&writable);
+        let _ = self.handle.disable(writable);
         let Some(daemon) = self.buses.get_mut(seat, kind) else {
             self.handle.remove(readable);
             self.handle.remove(writable);
@@ -1429,9 +1424,9 @@ impl Accessibility {
         let wants = link.connection.wants_write();
         if wants != link.writable_on {
             let changed = if wants {
-                self.handle.enable(&link.writable)
+                self.handle.enable(link.writable)
             } else {
-                self.handle.disable(&link.writable)
+                self.handle.disable(link.writable)
             };
             if changed.is_ok() {
                 link.writable_on = wants;
@@ -1630,17 +1625,17 @@ impl Accessibility {
         let (key, seat) = (call.key, call.seat);
         let timer = next.and_then(|at| {
             let notes = self.notes.clone();
-            insert_source(
-                &self.handle,
-                Wake::of_seat(Source::AccessibilityCall, seat),
-                Timer::from_deadline(at),
-                move |_, _, _| {
-                    notes.borrow_mut().calls.push(key);
-                    TimeoutAction::Drop
-                },
-            )
-            .ok()
-            .map(|token| (token, at))
+            self.handle
+                .timer(
+                    Wake::of_seat(Source::AccessibilityCall, seat),
+                    at.saturating_duration_since(Instant::now()),
+                    move |_| {
+                        notes.borrow_mut().calls.push(key);
+                        Rearm::Never
+                    },
+                )
+                .ok()
+                .map(|token| (token, at))
         });
         self.calls[index].timer = timer;
     }

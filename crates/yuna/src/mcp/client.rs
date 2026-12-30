@@ -9,31 +9,30 @@
 use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
 
-use calloop::generic::Generic;
-use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::fs::OFlags;
+use yuna_loop::{After, LoopHandle, Ready, SourceKey};
 
 use super::protocol::{ClientLog, Session};
 use super::{MAX_QUEUED_OUTPUT, Noted, READ_SIZE, Stop, is_not_pollable};
 use crate::Error;
 use crate::ipc::MAX_LINE;
 use crate::ipc::lines::{LineReader, LineTooLong, OutputQueue};
-use crate::rest::{Source, Wake, insert_source};
+use crate::rest::{Source, Wake};
 use crate::state::State;
 
 /// MCP's client: its two ends, what it sent and what it has not read.
 pub(super) struct Client {
     pub(super) session: Session,
     pub(super) log: ClientLog,
-    handle: LoopHandle<'static, State>,
+    handle: LoopHandle<State>,
     input: OwnedFd,
-    input_source: RegistrationToken,
+    input_source: SourceKey,
     input_paused: bool,
     output: OwnedFd,
     /// The flags of `output` before Yuna made it non-blocking, given back when it stops.
     output_flags: OFlags,
     /// The source that wakes the loop when `output` can take more; none for a file.
-    output_source: Option<RegistrationToken>,
+    output_source: Option<SourceKey>,
     output_watched: bool,
     reader: LineReader,
     /// Lines read and not yet answered, while too many replies wait.
@@ -53,7 +52,7 @@ impl Client {
     /// `handle`'s loop, which note in `noted` what came. It leaves `output` as it was: blocking,
     /// until [`Client::start`].
     pub(super) fn new(
-        handle: LoopHandle<'static, State>,
+        handle: LoopHandle<State>,
         noted: &Noted,
         input: OwnedFd,
         output: OwnedFd,
@@ -62,36 +61,31 @@ impl Client {
             Error::EventLoop(format!("the MCP server's {what}: {error}"))
         };
         let output_flags = rustix::fs::fcntl_getfl(&output).map_err(|e| failed("output", &e))?;
-        let watch = |fd: &OwnedFd, interest: Interest, source: Source, reads: bool| {
+        let watch = |fd: &OwnedFd, ready: Ready, source: Source, reads: bool| {
             let fd = fd.try_clone().map_err(|e| failed("descriptors", &e))?;
             let noted = noted.clone();
-            let inserted = insert_source(
-                &handle,
-                Wake::of(source),
-                Generic::new(fd, interest, Mode::Level),
-                move |_, _, _| {
-                    // Writable only wakes the loop: each round writes what waits.
-                    noted.borrow_mut().input_readable |= reads;
-                    Ok(PostAction::Continue)
-                },
-            );
+            let inserted = handle.watch(Wake::of(source), fd, ready, move |_, _| {
+                // Writable only wakes the loop: each round writes what waits.
+                noted.borrow_mut().input_readable |= reads;
+                After::Continue
+            });
             match inserted {
                 Ok(token) => Ok(Some(token)),
                 // A descriptor that cannot be watched, a regular file or `/dev/null`.
-                Err(error) if is_not_pollable(&error.error) => Ok(None),
-                Err(error) => Err(failed("event loop", &error.error)),
+                Err(error) if is_not_pollable(&error) => Ok(None),
+                Err(error) => Err(failed("event loop", &error)),
             }
         };
         let input_source =
-            watch(&input, Interest::READ, Source::McpInput, true)?.ok_or_else(|| {
+            watch(&input, Ready::ToRead, Source::McpInput, true)?.ok_or_else(|| {
                 Error::EventLoop(
                     "the MCP server reads a pipe or a socket, an MCP client's, not a file"
                         .to_owned(),
                 )
             })?;
         // A file is never watched: a write to it does not wait.
-        let output_source = watch(&output, Interest::WRITE, Source::McpOutput, false)?;
-        if let Some(source) = &output_source {
+        let output_source = watch(&output, Ready::ToWrite, Source::McpOutput, false)?;
+        if let Some(source) = output_source {
             handle
                 .disable(source)
                 .map_err(|e| failed("event loop", &e))?;
@@ -217,7 +211,7 @@ impl Client {
         }
         let watch = !self.queue.is_empty();
         if watch != self.output_watched
-            && let Some(source) = &self.output_source
+            && let Some(source) = self.output_source
         {
             let changed = if watch {
                 self.handle.enable(source)
@@ -237,9 +231,9 @@ impl Client {
             return;
         }
         let changed = if pause {
-            self.handle.disable(&self.input_source)
+            self.handle.disable(self.input_source)
         } else {
-            self.handle.enable(&self.input_source)
+            self.handle.enable(self.input_source)
         };
         if changed.is_ok() {
             self.input_paused = pause;
@@ -249,8 +243,8 @@ impl Client {
 
     /// Reads and writes nothing more through the loop: what is left is [`Client::finish`]'s.
     pub(super) fn leave_loop(&self) {
-        let _ = self.handle.disable(&self.input_source);
-        if let Some(source) = &self.output_source {
+        let _ = self.handle.disable(self.input_source);
+        if let Some(source) = self.output_source {
             let _ = self.handle.disable(source);
         }
     }

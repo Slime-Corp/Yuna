@@ -9,6 +9,25 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.24 — Yuna on its own event loop (2026-12-30)
+
+`nix develop .#parity -c cargo run --release -p yuna-bench -- parity run --base 62a08b3 --head 921530e --scenario idle,partial,many,input`,
+CI's tier, instructions and not times, on the high tier's desktop, other work beside it: `main` on calloop, then the same on
+`yuna-loop`. Yuna's own part of a frame:
+
+| Scenario | Instructions, calloop | `yuna-loop` | Change | Allocations, calloop | `yuna-loop` |
+|---|---:|---:|---:|---:|---:|
+| `idle` | 33,866 | 33,250 | −1.8 % | 82 | 81 |
+| `partial` | 106,682 | 105,414 | −1.2 % | 20 | 19 |
+| `many` | 108,814 | 107,655 | −1.1 % | 20.15 | 19.15 |
+| `input` | 454,953 | 449,413 | −1.2 % | 902 | 894 |
+
+No figure of these scenarios is worse: the wakes and the context switches of a frame are the same, and so is the memory. CI's run of
+every scenario, against the baseline, says the same.
+
+**At rest**, the packaged program, headless and alone, each of its 40 threads counted: no context switch in ten seconds, on either loop.
+Not measured: times.
+
 ## M2.22 — What a screen behind a contract costs a frame (2026-12-30)
 
 `nix develop .#parity -c cargo run --release -p yuna-bench -- parity run --base baseline --scenario partial,scaled,many`,

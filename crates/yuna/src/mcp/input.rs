@@ -19,8 +19,8 @@
 
 use std::time::{Duration, Instant};
 
-use calloop::RegistrationToken;
 use serde_json::{Map, Value, json};
+use yuna_loop::SourceKey;
 use yuna_types::{OutputId, SeatId};
 
 use super::Server;
@@ -77,7 +77,7 @@ pub(super) struct HeldRelease {
     /// When the drag was first seen settled; none while it is not, or while there is none.
     settled: Option<Instant>,
     /// The timer that wakes the loop for it, and when.
-    timer: Option<(RegistrationToken, Instant)>,
+    timer: Option<(SourceKey, Instant)>,
 }
 
 impl Server {
