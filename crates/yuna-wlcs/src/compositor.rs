@@ -10,7 +10,8 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use yuna::{
-    AGENT_SEAT, ClientKey, Compositor, Config, Device, Error, OutputMode, ServedSeat, Waker,
+    AGENT_SEAT, CheckSeat, ClientKey, Compositor, Config, Device, Error, OutputMode, ServedSeat,
+    Waker,
 };
 use yuna_types::{OutputId, SeatId};
 
@@ -87,7 +88,7 @@ impl WlcsCompositor {
             xwayland: None,
             // Each frame WLCS brings about is one more for the scene to be checked on.
             check_scene: true,
-            check_seat: true,
+            check_seat: CheckSeat::Always,
             ..Config::default()
         };
         // Off whatever the default becomes: WLCS checks where a window is right after it placed

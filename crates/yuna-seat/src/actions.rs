@@ -69,11 +69,11 @@ impl Actions {
         Some((self.count - later as u64, action))
     }
 
-    /// The last button pressed, whichever client it went to.
-    pub(crate) fn last_button_press(&self) -> Option<&Action> {
+    /// The last key pressed, whichever client it went to.
+    pub(crate) fn last_key_press(&self) -> Option<&Action> {
         self.latest
             .iter()
             .rev()
-            .find(|action| action.pressed && action.kind == ActionKind::Button)
+            .find(|action| action.pressed && action.kind == ActionKind::Key)
     }
 }

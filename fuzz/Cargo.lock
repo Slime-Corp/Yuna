@@ -894,6 +894,7 @@ dependencies = [
  "yuna-clock",
  "yuna-colour",
  "yuna-headless",
+ "yuna-input",
  "yuna-ipc",
  "yuna-layout",
  "yuna-motion",
@@ -939,6 +940,15 @@ name = "yuna-headless"
 version = "0.1.0"
 dependencies = [
  "yuna-output",
+ "yuna-types",
+]
+
+[[package]]
+name = "yuna-input"
+version = "0.1.0"
+dependencies = [
+ "xkbcommon",
+ "yuna-seat",
  "yuna-types",
 ]
 

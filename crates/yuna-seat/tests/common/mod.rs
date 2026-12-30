@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use yuna_seat::{
     Device, DragId, DragRequest, Event, KeyInput, KeyboardId, KeyboardTarget, KeymapId,
-    MAX_HELD_BUTTONS, MAX_HELD_KEYS, Modifiers, Origin, PopupRefusal, PopupRequest, Scroll,
-    ScrollSource, Seat, Space, Stamp, Target,
+    MAX_HELD_BUTTONS, MAX_HELD_KEYS, Modifiers, Origin, PopupRefusal, PopupRequest, Refusal,
+    Scroll, ScrollSource, Seat, Space, Stamp, Target,
 };
 use yuna_types::{ClientId, Point, SurfaceId};
 
@@ -50,6 +50,11 @@ impl Space for Desktop {
     fn origin(&mut self, surface: SurfaceId) -> Option<Point> {
         let found = self.0.iter().find(|it| it.id == surface)?;
         Some(found.corner)
+    }
+
+    fn window(&mut self, surface: SurfaceId) -> Option<SurfaceId> {
+        let found = self.0.iter().find(|it| it.id == surface)?;
+        Some(found.root.unwrap_or(surface))
     }
 }
 
@@ -193,6 +198,16 @@ impl Client {
     }
 }
 
+/// What a press or a release is to be answered, by a device that `holds` it or not.
+fn answer(holds: bool, pressed: bool, full: bool) -> Result<(), Refusal> {
+    match (holds, pressed) {
+        (true, true) => Err(Refusal::HeldAlready),
+        (false, false) => Err(Refusal::NotHeld),
+        (false, true) if full => Err(Refusal::TooMany),
+        _ => Ok(()),
+    }
+}
+
 fn source(scroll: &Scroll) -> u8 {
     match scroll.source {
         None => 0,
@@ -284,6 +299,9 @@ struct World {
     freezes: bool,
     /// The keyboards, each with its modifiers.
     keyboards: BTreeMap<u64, u32>,
+    /// Who holds which key of which keyboard, and which button, by the steps alone.
+    keys_held: Vec<(u64, Device, u32)>,
+    buttons_held: Vec<(Device, u32)>,
     keymap_told: KeymapId,
     /// The latest serials given: those a client may answer.
     serials: Vec<(ClientId, u32)>,
@@ -313,6 +331,8 @@ impl World {
             congested: BTreeSet::new(),
             freezes,
             keyboards: BTreeMap::from([(OWN.0, 0)]),
+            keys_held: Vec::new(),
+            buttons_held: Vec::new(),
             keymap_told: KeymapId(0),
             serials: Vec::new(),
             last_press: None,
@@ -402,14 +422,7 @@ impl World {
             }
             6..=11 => {
                 let button = u32::from(b % 5 / 3);
-                let _ = self.seat.button(
-                    device,
-                    button,
-                    what % 2 == 0,
-                    stamp,
-                    &mut self.desktop,
-                    &mut out,
-                );
+                self.button(device, button, what % 2 == 0, stamp, &mut out);
             }
             12 => {
                 silent = true;
@@ -463,6 +476,7 @@ impl World {
                     self.keyboards.entry(id).or_insert(0);
                     self.seat.add_keyboard(KeyboardId(id), KeymapId(id));
                 } else if id != OWN.0 && self.keyboards.remove(&id).is_some() {
+                    self.keys_held.retain(|(keyboard, ..)| *keyboard != id);
                     self.seat.remove_keyboard(KeyboardId(id), stamp, &mut out);
                 }
             }
@@ -554,6 +568,28 @@ impl World {
         self.take(&out, silent);
     }
 
+    fn button(
+        &mut self,
+        device: Device,
+        button: u32,
+        pressed: bool,
+        stamp: Stamp,
+        out: &mut Vec<Event>,
+    ) {
+        let holds = self.buttons_held.contains(&(device, button));
+        let full = self.buttons_held.len() >= MAX_HELD_BUTTONS;
+        let done = self
+            .seat
+            .button(device, button, pressed, stamp, &mut self.desktop, out);
+        assert_eq!(done, answer(holds, pressed, full));
+        if done.is_ok() {
+            self.buttons_held.retain(|held| *held != (device, button));
+            if pressed {
+                self.buttons_held.push((device, button));
+            }
+        }
+    }
+
     fn key(&mut self, device: Device, b: u8, pressed: bool, stamp: Stamp, out: &mut Vec<Event>) {
         let id = u64::from(b >> 6) % 3;
         let key = u32::from(b & 7);
@@ -564,6 +600,11 @@ impl World {
             pressed,
         };
         let known = self.keyboards.contains_key(&id);
+        let holds = self.keys_held.contains(&(id, device, key));
+        let expected = match known {
+            true => answer(holds, pressed, self.keys_held.len() >= MAX_HELD_KEYS),
+            false => Err(Refusal::NoKeyboard),
+        };
         let held = self.keyboards.entry(id).or_insert(0);
         let done = self.seat.key(
             input,
@@ -575,8 +616,14 @@ impl World {
             stamp,
             out,
         );
-        if pressed && done.is_ok() {
-            assert_eq!(self.seat.keyboard(), KeyboardId(id), "a press uses it");
+        assert_eq!(done, expected);
+        if done.is_ok() {
+            if pressed {
+                self.keys_held.push((id, device, key));
+                assert_eq!(self.seat.keyboard(), KeyboardId(id), "a press uses it");
+            } else {
+                self.keys_held.retain(|held| *held != (id, device, key));
+            }
         }
         if !known {
             self.keyboards.remove(&id);
@@ -639,10 +686,7 @@ impl World {
     fn device_gone(&mut self, device: Device) {
         for button in self.seat.buttons_of(device) {
             let (stamp, mut out) = (self.stamp(), Vec::new());
-            let released =
-                self.seat
-                    .button(device, button, false, stamp, &mut self.desktop, &mut out);
-            assert_eq!(released, Ok(()));
+            self.button(device, button, false, stamp, &mut out);
             self.take(&out, false);
         }
         for (keyboard, key) in self.seat.keys_of(device) {
@@ -656,7 +700,16 @@ impl World {
             );
             self.take(&out, false);
         }
-        assert!(self.seat.keys_of(device).is_empty() && self.seat.buttons_of(device).is_empty());
+        assert!(
+            self.keys_held
+                .iter()
+                .all(|(_, holder, _)| *holder != device)
+        );
+        assert!(
+            self.buttons_held
+                .iter()
+                .all(|(holder, _)| *holder != device)
+        );
     }
 
     fn drain(&mut self, client: ClientId) {

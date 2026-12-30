@@ -13,8 +13,8 @@ use std::time::Duration;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{DispatchError, Proxy};
 use yuna::{
-    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, Config, KeyboardLayout, OutputMode,
-    ServedSeat,
+    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, CheckSeat, Compositor, Config, KeyboardLayout,
+    OutputMode, ServedSeat,
 };
 use yuna_clock::ClockMode;
 use yuna_types::{OutputId, SeatId, Tiling};
@@ -55,15 +55,16 @@ pub struct Reach {
     drops: u32,
 }
 
-/// Reads `bytes` as steps, and runs them on a Yuna of their own.
+/// Reads `bytes` as steps, and runs them on a Yuna of their own, whose seat is compared with
+/// `yuna-seat`'s rules as `check_seat` says.
 ///
 /// # Panics
 ///
 /// When Yuna panics, when its windows, its popups or its keyboard contradict themselves after a
 /// step, when a program is told what cannot follow what it was told before ([`Told`]), when Yuna
 /// ends one, which breaks no protocol here, and when a button or a key stays held at the end.
-pub fn run(bytes: &[u8]) -> Reach {
-    let mut scene = Scene::new();
+pub fn run(bytes: &[u8], check_seat: CheckSeat) -> Reach {
+    let mut scene = Scene::new(check_seat);
     let (steps, _) = bytes.as_chunks::<STEP>();
     for &[what, a, b] in steps.iter().take(MAX_STEPS) {
         scene.step(what, a, b);
@@ -123,7 +124,7 @@ struct Told {
 }
 
 impl Scene {
-    fn new() -> Scene {
+    fn new(check_seat: CheckSeat) -> Scene {
         let mut compositor = Compositor::new(Config {
             seat: ServedSeat::Agent(AGENT_SEAT),
             outputs: Vec::new(),
@@ -131,7 +132,7 @@ impl Scene {
             listen: false,
             // The seeds aim at windows in columns.
             tiling: Tiling::Scrolling,
-            check_seat: true,
+            check_seat,
             ..Config::default()
         })
         .expect("the compositor starts");
@@ -634,7 +635,10 @@ fn the_input_targets_seeds_break_nothing() {
     let mut reached = Reach::default();
     for file in files {
         println!("{}", file.display());
-        let reach = run(&std::fs::read(file).expect("a seed's bytes"));
+        let reach = run(
+            &std::fs::read(file).expect("a seed's bytes"),
+            CheckSeat::Always,
+        );
         reached.menus_grabbing += reach.menus_grabbing;
         reached.drops += reach.drops;
     }

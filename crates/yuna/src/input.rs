@@ -17,7 +17,7 @@
 //! reaches another's client.
 //!
 //! Keys are pressed by their XKB keycode, a key named by a keysym it types. Text is typed through
-//! the seat's keymap, `us` unless its agent changed it (`keymap.rs`): each character by its key,
+//! the seat's keymap, `us` unless its agent changed it (`yuna-input`): each character by its key,
 //! Shift, AltGr or level 5's key held where its level needs it, in its group, which the keymap's
 //! own switch locks first and locks back at the end. A text with a character the keymap's keys do
 //! not type is committed to the text field enabled where the keyboard is, through `text-input-v3`
@@ -59,14 +59,15 @@ use smithay::wayland::shell::xdg::XDG_POPUP_ROLE;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{DisplayHandle, Resource};
 use xkbcommon::xkb::{self, Keycode, Keysym};
+use yuna_input::{Chord, KeyPlanner};
 use yuna_motion::Change;
+use yuna_seat::Modifiers;
 use yuna_types::{OutputId, SeatId, WindowId};
 use yuna_wayland::layer_shell::Layer;
 
 use crate::Error;
 use crate::command::refusal;
 use crate::frame_record::InputKind;
-use crate::keymap::{Chord, KeyPlanner, KeyboardState};
 use crate::output::OutputState;
 use crate::popups::popup_toplevel;
 use crate::render;
@@ -830,14 +831,14 @@ impl State {
     /// it: its own, or, while a virtual keyboard's keymap is in use, the state the seat's own
     /// keymap starts with when Yuna's key switches back to it. None for a seat with no keymap of
     /// its own.
-    fn typing_start(&self, seat: SeatId) -> Option<KeyboardState> {
+    fn typing_start(&self, seat: SeatId) -> Option<Modifiers> {
         let data = self.seat(seat)?;
         let keymap = data.keymap.as_ref()?;
         if data.keyboard.keymap_file().id() != data.own_keymap.id() {
             return Some(keymap.state_with(&data.keyboard.pressed_keys()));
         }
         let modifiers = data.keyboard.modifier_state().serialized;
-        Some(KeyboardState {
+        Some(Modifiers {
             depressed: modifiers.depressed,
             latched: modifiers.latched,
             locked: modifiers.locked,

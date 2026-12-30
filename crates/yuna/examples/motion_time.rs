@@ -309,7 +309,7 @@ impl Driver {
             },
             xwayland: None,
             check_scene: false,
-            check_seat: false,
+            check_seat: yuna::CheckSeat::Never,
         })
         .map_err(|e| format!("Yuna does not start: {e}"))?;
         let output = compositor

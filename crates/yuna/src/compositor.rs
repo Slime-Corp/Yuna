@@ -21,6 +21,7 @@ use wayland_server::backend::{ClientId, DisconnectReason};
 use wayland_server::{BindError, Display, ListeningSocket};
 use yuna_clock::{Clock, ClockMode};
 use yuna_headless::{PlayedScreens, VirtualScreens};
+use yuna_input::KeyboardLayout;
 use yuna_ipc::{Caller, Command, Done, Event, ProtocolError, Refusal};
 use yuna_layout::{Layout, OpenOptions, WorkspaceInfo};
 use yuna_motion::{Change, Drawn, Settings};
@@ -37,13 +38,12 @@ use crate::colour::SurfaceColourDescription;
 use crate::flights::HeldFrames;
 use crate::frame_record::{FramePage, PageLimits};
 use crate::input::PointerDescription;
-use crate::keymap::KeyboardLayout;
 use crate::output::{OutputMode, output_error};
 use crate::render::Device;
 use crate::render::vulkan::red_first;
 use crate::rest::{RestCounts, Source, Wake, insert_source};
 use crate::scene::SceneFeed;
-use crate::seat_check::{SeatCheck, SeatDifference};
+use crate::seat_check::{CheckSeat, SeatCheck, SeatDifference};
 use crate::seats::ServedSeat;
 use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
@@ -103,9 +103,10 @@ pub struct Config {
     /// ([ADR-0205](../../../docs/adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)).
     pub check_scene: bool,
     /// Whether the seat's rules, `yuna-seat`'s, follow Smithay's seat and are compared with it at
-    /// each input: a difference panics, saying what differs. For tests. Off by default
+    /// each input, and until when: a difference that is not listed panics, saying what differs.
+    /// For tests. Off by default
     /// ([rules](../../../docs/rules/seat.md)).
-    pub check_seat: bool,
+    pub check_seat: CheckSeat,
 }
 
 impl Default for Config {
@@ -126,7 +127,7 @@ impl Default for Config {
             },
             xwayland: None,
             check_scene: false,
-            check_seat: false,
+            check_seat: CheckSeat::Never,
         }
     }
 }
@@ -546,10 +547,10 @@ impl Compositor {
             state.dmabuf_offer.device,
             config.check_scene,
         ));
-        if config.check_seat
+        if config.check_seat != CheckSeat::Never
             && let Some(data) = &mut state.seat
         {
-            data.check = Some(SeatCheck::new(data));
+            data.check = Some(SeatCheck::new(data, config.check_seat));
         }
         let handle = event_loop.handle();
         let (told, source) = make_ping().map_err(|e| Error::EventLoop(e.to_string()))?;

@@ -10,8 +10,8 @@
 //! Yuna's socket, X display or accessibility bus.
 //!
 //! An agent's seat starts with the `us` layout, whatever the machine's settings
-//! ([`AGENT_KEYBOARD_LAYOUT`]), and its agent may change it while the seat holds no key
-//! ([`State::set_keyboard_layout`], `keymap.rs`).
+//! ([`AGENT_KEYBOARD_LAYOUT`](crate::AGENT_KEYBOARD_LAYOUT)), and its agent may change it while the seat holds no key
+//! ([`State::set_keyboard_layout`], `yuna-input`).
 //!
 //! An agent's seat may close, once, before its Yuna stops (`Compositor::close_seat`): the keys
 //! and buttons it holds are released, its focus leaves, and only then are its clients ended; its
@@ -32,20 +32,16 @@ use wayland_server::DisplayHandle;
 use wayland_server::backend::{ClientId, DisconnectReason};
 use wayland_server::protocol::wl_surface::WlSurface;
 use xkbcommon::xkb;
+use yuna_input::{KeyboardLayout, MODEL, RULES, SeatKeymap};
 use yuna_types::SeatId;
 
 use crate::command::refusal;
 use crate::frame_record::SeatRecord;
-use crate::keymap::{KeyboardLayout, SeatKeymap};
 use crate::popups::ActivePopupGrab;
-use crate::seat_check::SeatCheck;
+use crate::seat_check::{Did, SeatCheck};
 use crate::sent_actions::SentActions;
 use crate::state::{Access, ClientState, OWNER_SEAT, State};
 use crate::{ClientArrival, ClientProcess, Error};
-
-/// The layout every agent's keyboard starts with: the same on every machine and in CI, whatever
-/// the `XKB_DEFAULT_*` variables say (ADR-0037).
-pub const AGENT_KEYBOARD_LAYOUT: &str = "us";
 
 /// The most clients one seat connects at once, its Xwayland apart
 /// ([ADR-0147](../../../docs/adr/0147-a-seat-connects-256-clients-at-most.md)): one program
@@ -80,7 +76,7 @@ pub enum ServedSeat {
     #[default]
     Owner,
     /// An agent's, of this id, above the owner's: [`AGENT_SEAT`](crate::AGENT_SEAT) where nothing
-    /// numbers the agents' seats. It has a keyboard of [`AGENT_KEYBOARD_LAYOUT`], a pointer and an
+    /// numbers the agents' seats. It has a keyboard of [`AGENT_KEYBOARD_LAYOUT`](crate::AGENT_KEYBOARD_LAYOUT), a pointer and an
     /// input method, and its clients may make virtual ones.
     Agent(SeatId),
 }
@@ -165,7 +161,7 @@ impl SeatData {
     }
 
     /// An agent's seat: its `wl_seat` global, named `agent-<id>`, a keyboard of
-    /// [`AGENT_KEYBOARD_LAYOUT`], and a pointer. Yuna is its input method
+    /// [`AGENT_KEYBOARD_LAYOUT`](crate::AGENT_KEYBOARD_LAYOUT), and a pointer. Yuna is its input method
     /// ([`State::act_as_input_method`]).
     pub(crate) fn agent(
         id: SeatId,
@@ -178,7 +174,7 @@ impl SeatData {
         // No environment names: the XKB_DEFAULT_* variables never reach an agent's keyboard.
         let keyboard = seat
             .add_keyboard_with_context_flags(
-                keymap.layout().xkb_config(),
+                xkb_config(keymap.layout()),
                 REPEAT_DELAY_MS,
                 REPEAT_RATE,
                 xkb::CONTEXT_NO_ENVIRONMENT_NAMES,
@@ -219,6 +215,17 @@ impl SeatData {
             record: SeatRecord::new(),
             check: None,
         }
+    }
+}
+
+/// What Smithay compiles an agent's keyboard from, for `layout`.
+fn xkb_config(layout: &KeyboardLayout) -> XkbConfig<'_> {
+    XkbConfig {
+        rules: RULES,
+        model: MODEL,
+        layout: &layout.layout,
+        variant: &layout.variant,
+        options: Some(layout.options.clone()),
     }
 }
 
@@ -297,6 +304,7 @@ impl State {
             data.keymap = Some(keymap);
             data.own_keymap = own_keymap;
         }
+        self.check_seat(seat, Did::Layout);
         tracing::info!(
             seat = seat.0,
             layout = %layout.layout,
@@ -815,6 +823,23 @@ mod tests {
         assert_eq!(process.lineage, [helper, shell.pid()], "{process:?}");
         let group = rustix::process::getpgrp().as_raw_nonzero().get();
         assert_eq!(process.group, Some(group), "{process:?}");
+    }
+
+    /// The configuration Smithay compiles an agent's keyboard from names the evdev rules, the pc105
+    /// model and the layout's own fields.
+    #[test]
+    fn the_keyboard_is_made_from_the_layouts_own_names() {
+        let named = KeyboardLayout {
+            layout: "fr,us".to_owned(),
+            variant: "azerty,".to_owned(),
+            options: "grp:alt_shift_toggle".to_owned(),
+        };
+        let config = xkb_config(&named);
+        assert_eq!(config.rules, "evdev");
+        assert_eq!(config.model, "pc105");
+        assert_eq!(config.layout, "fr,us");
+        assert_eq!(config.variant, "azerty,");
+        assert_eq!(config.options.as_deref(), Some("grp:alt_shift_toggle"));
     }
 
     #[test]
