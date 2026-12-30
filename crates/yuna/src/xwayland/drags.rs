@@ -869,11 +869,25 @@ impl State {
         }
     }
 
+    /// `client` left: the Wayland drags forget what they entered of it. The seat's rules tell nothing of
+    /// one that read nothing until its end.
+    pub(crate) fn client_leaves_drags(&mut self, client: ClientId) {
+        for glue in self.x11.drags.from_wayland.values_mut() {
+            for left in glue.entered.extract_if(.., |it| it.client == client) {
+                left.leave();
+            }
+        }
+    }
+
     /// At the round's end: tells the sources of Wayland drags what their targets answer now. One whose
     /// client reads nothing is told once it reads again, at the drop or at the end: however long that
     /// lasts, one answer waits for it.
     pub(crate) fn tell_drag_sources(&self) {
         for glue in self.x11.drags.from_wayland.values() {
+            debug_assert!(
+                glue.entered.iter().all(|it| self.serves(it.client)),
+                "a client that left is forgotten"
+            );
             let client = glue.source.client();
             if !client.is_some_and(|number| self.serving.stuck.has(number)) {
                 glue.source.tell_answers();

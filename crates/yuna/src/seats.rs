@@ -458,6 +458,12 @@ impl State {
             .collect()
     }
 
+    /// Whether `client` is one of the seat's: until the display ended it.
+    pub(crate) fn serves(&self, client: ClientNumber) -> bool {
+        let mut clients = self.serving.seat.iter().flat_map(|seat| &seat.clients);
+        clients.any(|it| it.number == client.0)
+    }
+
     /// Forgets `client` in the seat's list once the display has ended it: nothing more is written to
     /// it.
     pub(crate) fn forget_client(&mut self, client: &ClientId) {
@@ -475,6 +481,7 @@ impl State {
     pub(crate) fn client_leaves_seat(&mut self, number: u64) {
         let seat = self.serving.served.id();
         let client = ClientNumber(number);
+        self.client_leaves_drags(client);
         self.with_seat(seat, |input, space, stamps, out| {
             let seat = input.seat_mut();
             seat.client_gone(client, stamps.next(), space, out);
