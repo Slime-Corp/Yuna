@@ -368,8 +368,9 @@ The timings are measured on an idle machine, one measurement at a time, and go t
 only <step>` runs one, `scripts/check.sh except <step>...` all the others:
 
 1. `rules`, the workspace's own: `rust-version` in `Cargo.toml` equals the toolchain's version,
-   every crate takes the workspace's lints, and no test or example of `yuna` names Smithay
-   ([ADR-0146](docs/adr/0146-the-compositors-interface-yuna-types-and-yuna-ipcs-commands.md));
+   every crate takes the workspace's lints, no test or example of `yuna` names Smithay
+   ([ADR-0146](docs/adr/0146-the-compositors-interface-yuna-types-and-yuna-ipcs-commands.md)), and one file alone names
+   the headless backend ([the rule](docs/rules/outputs.md));
 2. `format`, `cargo fmt --check`;
 3. `lints`, clippy over every target, warnings as errors, twice: the second time with the
    parity script's canaries (`--features yuna/parity-canary,…`), code no other build compiles; then over the fuzz
@@ -378,22 +379,24 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
    ([ADR-0151](docs/adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md));
 5. `first-tests` and `other-tests`, the build and the tests, in two halves for CI to run on two machines: the
    tests whose path holds a word of `FIRST_TESTS`, in the script, then all the others;
-6. `references`, what Yuna writes itself beside the library that judges it, each in a project of its own: `references/wayland`
+6. `played-tests`, the tests of the headless compositor again, on the played screens
+   ([the rule](docs/rules/outputs.md)): `YUNA_PLAYED_SCREENS=1 cargo test -p yuna --test headless <words>` runs some of them so;
+7. `references`, what Yuna writes itself beside the library that judges it, each in a project of its own: `references/wayland`
    gives Yuna's messages and libwayland the same bytes, `references/seat` gives Yuna's seat and Smithay's the same devices
    ([the rule](docs/rules/independence.md));
-7. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
+8. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
    module built here ([ADR-0149](docs/adr/0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md));
-8. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
-9. `dependencies`, `cargo deny`: licences compatible with GPL-3.0-or-later; every RustSec advisory
+9. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
+10. `dependencies`, `cargo deny`: licences compatible with GPL-3.0-or-later; every RustSec advisory
    and every yanked crate, on any dependency, direct or not; the sources of the dependencies. It
    reads the advisory database from the network;
-10. `links`, between the tracked Markdown files, offline, anchors included;
-11. `lengths`, of `AGENTS.md` (120 lines, 1,500 words) and `docs/PLAN.md` (1,500 words), read at every
+11. `links`, between the tracked Markdown files, offline, anchors included;
+12. `lengths`, of `AGENTS.md` (120 lines, 1,500 words) and `docs/PLAN.md` (1,500 words), read at every
     session;
-12. `indexes`: the ADRs those of their index and no more, the changelog's fragments' form, and the
+13. `indexes`: the ADRs those of their index and no more, the changelog's fragments' form, and the
     pages of rules': a page names only files and names that exist (`scripts/rules.py`, which also
     lists the pages that concern the files given to it);
-13. `script-tests`: the tests of those scripts and of the crate map's, and of the workflows: every step
+14. `script-tests`: the tests of those scripts and of the crate map's, and of the workflows: every step
     and every parity scenario is in a job of CI, the tests' two halves leave none out, and the path
     filters of SlimeEngine's and Opium's jobs.
 
@@ -635,7 +638,7 @@ parity baseline does.
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `scripts/check.sh` in the same shell, on
 each push to `main`, each pull request, and every Monday, its steps in four jobs: `tests` runs
-`first-tests` on one machine and `other-tests` on another, `wlcs` the step `wlcs`, then every test of
+`first-tests`, `other-tests` and `played-tests`, a machine each, `wlcs` the step `wlcs`, then every test of
 [WLCS](#wlcs), and `check` every other step; beside them, the `package` job builds Yuna's
 package, and the `parity` job runs [the parity script](#the-parity-script), HEAD against the pinned
 baseline, with the whole history checked out, its scenarios spread over several machines.

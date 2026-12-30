@@ -26,6 +26,7 @@ Concerns: `scripts/check.sh`, `scripts/test-check.sh`, `.github/workflows`, `scr
   One runs the tests whose path holds a word of `FIRST_TESTS`, the other all but those, so that a new test is in one of
   them without a list to edit. The words change only when one half has grown much longer. Refused: a list of tests for
   each half, which a new test would escape.
+- **`played-tests` runs all the headless compositor's tests again, on [the played screens](outputs.md)**.
 - **Every cargo command of the check passes `--locked`**: `Cargo.lock` changes only on purpose, and `fuzz/Cargo.lock`
   follows it.
 
