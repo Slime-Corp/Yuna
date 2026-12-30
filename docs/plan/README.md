@@ -12,7 +12,8 @@ what an ADR says, the file is right, and names the ADR.
 What agents lack comes first, unless a part about to be replaced would have to be built twice.
 
 1. M2.9, M2.12c and M2.20, done on 2026-12-28; M2.10 and M2.21, on 2026-12-29; M2.12d to M2.12f, on 2026-12-30.
-2. `ext-session-lock-v1`, then touch driven by a test: neither has its file yet.
+2. [M2.26, the cursor themes](m2.26-cursor-themes.md), beside M2.23. Then `ext-session-lock-v1`, then touch driven by a test: neither has
+   its file yet.
 3. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
 4. [M2.15, the other protocols](m2.15-the-other-protocols.md).
 5. M2.22, the outputs, and M2.24, the event loop, done on 2026-12-30; then
@@ -39,8 +40,9 @@ opens that code. The sizes are rough estimates in milestones, added to those pla
 | M2.24, done | the event loop, in the place of calloop | 1 |
 | M2.25, after Smithay, which names the library too | Wayland's wire, in the place of wayland-rs | 4 to 6 |
 | M2.12e, done | the binding of libxkbcommon, in the place of the crate `xkbcommon` | under 1 |
+| M2.26 | cursor themes | under 1 |
 | When their file is next opened | the hash of ids, the pixel formats' codes | under 1 |
-| Stage 2b, from its first line | the display's calls, without drm-rs; the session, without libseat; D-Bus's wire, in the place of zbus's; the bindings of libinput and libgbm; a monitor's EDID, cursor themes | 3 to 6 |
+| Stage 2b, from its first line | the display's calls, without drm-rs; the session, without libseat; D-Bus's wire, in the place of zbus's; the bindings of libinput and libgbm; a monitor's EDID | 3 to 6 |
 | Once uwui has them | JSON and the log, before its 1.0; PNG and Vulkan's names, after | 2 to 4 |
 
 That is 12 to 22 milestones, of which some 10 to 18 before the owner first logs in. Refused by the owner: Wayland's wire between
