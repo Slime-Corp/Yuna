@@ -46,7 +46,7 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_input::{Act, Chord, GivenKeymap, InputRefusal, KeyPlanner, Keycode, Keysym, SeatKeymap};
 use yuna_motion::Change;
 use yuna_seat::{AxisScroll, Device, Modifiers, Origin, Refusal, Scroll, ScrollSource};
-use yuna_types::{OutputId, Rect, SeatId, WindowId};
+use yuna_types::{OutputId, Rect, WindowId};
 use yuna_wayland::layer_shell::Layer;
 
 pub use yuna_seat::{MAX_HELD_BUTTONS, MAX_HELD_KEYS};
@@ -168,57 +168,58 @@ impl State {
         InputTime::from_micros(u64::try_from(self.clock.now().as_micros()).unwrap_or(u64::MAX))
     }
 
-    /// Records an input of `kind` sent to `seat`'s clients now, in its seat's record: from the
+    /// Records an input of `kind` sent to the seat's clients now, in its seat's record: from the
     /// device acting, sent by the MCP call being answered, if any (`frame_record.rs`).
-    pub(crate) fn record_input(&mut self, seat: SeatId, kind: InputKind) {
+    pub(crate) fn record_input(&mut self, kind: InputKind) {
         let device = match self.serving.input_device.origin {
             Origin::Client(client) => InputDevice::Virtual { client: client.0 },
             Origin::Person | Origin::Agent => InputDevice::Seat,
         };
         let (now, call) = (self.clock.now(), self.serving.input_call);
-        if let Some(data) = self.seat_mut(seat) {
+        if let Some(data) = self.seat_mut() {
             data.record.input(now, device, kind, call);
         }
     }
 
-    /// Refused for the owner's seat, which takes no input from here, and for a seat that does not
-    /// exist.
-    pub(crate) fn check_is_agents(&self, seat: SeatId) -> Result<(), Error> {
+    /// Refused for the owner's seat, which takes no input from here, and once the seat closed.
+    pub(crate) fn check_is_agents(&self) -> Result<(), Error> {
+        let seat = self.seat_id();
         if seat == OWNER_SEAT {
             return Err(Error::Refused(
                 "input goes to agents' seats alone".to_owned(),
             ));
         }
-        if self.seat(seat).is_none() {
+        if self.seat().is_none() {
             return Err(Error::Refused(format!("no seat {}", seat.0)));
         }
         Ok(())
     }
 
-    /// The device acting does `act` on `seat`: what its rules answer waits for
+    /// The device acting does `act` on the seat: what its rules answer waits for
     /// [`State::deliver`]. Recorded as an input of `kind`, unless the rules refuse it.
-    fn run_act(&mut self, seat: SeatId, act: Act, kind: InputKind) -> Result<(), Error> {
-        self.check_is_agents(seat)?;
+    fn run_act(&mut self, act: Act, kind: InputKind) -> Result<(), Error> {
+        self.check_is_agents()?;
         let device = self.serving.input_device;
-        let done = self.run_seat(seat, |input, space, stamps, out| {
+        let done = self.run_seat(|input, space, stamps, out| {
             input.handle(device, act, stamps.next(), space, out)
         });
         if let Some(Err(refused)) = done {
             return Err(Error::Refused(why_refused(act, refused)));
         }
-        self.record_input(seat, kind);
+        self.record_input(kind);
         Ok(())
     }
 
-    /// The place of `seat`'s pointer, in the layout's logical coordinates; none before it first
+    /// The place of the seat's pointer, in the layout's logical coordinates; none before it first
     /// moves.
-    pub(crate) fn pointer_place(&self, seat: SeatId) -> Option<Point<f64, Logical>> {
-        let data = self.seat(seat).filter(|data| data.pointer_moved)?;
+    pub(crate) fn pointer_place(&self) -> Option<Point<f64, Logical>> {
+        let data = self.seat().filter(|data| data.pointer_moved)?;
         Some(on_layout(data.rules.as_ref()?.seat().place()))
     }
 
-    /// The output of `seat` that holds `location`, in logical coordinates.
-    fn output_at(&self, seat: SeatId, location: Point<f64, Logical>) -> Option<&OutputState> {
+    /// The output of the seat that holds `location`, in logical coordinates.
+    fn output_at(&self, location: Point<f64, Logical>) -> Option<&OutputState> {
+        let seat = self.seat_id();
         self.outputs.iter().find(|output| {
             output.seat == seat
                 && location.x >= output.rect.x
@@ -228,22 +229,22 @@ impl State {
         })
     }
 
-    /// The output `seat`'s pointer is on; none before it first moves.
-    fn output_under_pointer(&self, seat: SeatId) -> Option<&OutputState> {
-        self.output_at(seat, self.pointer_place(seat)?)
+    /// The output the seat's pointer is on; none before it first moves.
+    fn output_under_pointer(&self) -> Option<&OutputState> {
+        self.output_at(self.pointer_place()?)
     }
 
-    /// The id of the output `seat`'s pointer is on; none before it first moves.
-    pub(crate) fn pointer_output(&self, seat: SeatId) -> Option<OutputId> {
-        self.output_under_pointer(seat).map(|output| output.id)
+    /// The id of the output the seat's pointer is on; none before it first moves.
+    pub(crate) fn pointer_output(&self) -> Option<OutputId> {
+        self.output_under_pointer().map(|output| output.id)
     }
 
-    /// Whether windows move now, as hit tests read them, on the output `seat`'s pointer is on:
+    /// Whether windows move now, as hit tests read them, on the output the seat's pointer is on:
     /// its focus then waits for a pointer event or the motion's end, rather than follow every
     /// frame ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
-    pub(crate) fn pointer_in_motion(&self, seat: SeatId) -> bool {
+    pub(crate) fn pointer_in_motion(&self) -> bool {
         let now = self.clock.now();
-        self.output_under_pointer(seat).is_some_and(|output| {
+        self.output_under_pointer().is_some_and(|output| {
             self.motion
                 .end(output.id, output.motion_read_at(now))
                 .is_some()
@@ -251,16 +252,11 @@ impl State {
     }
 
     /// The surface under `location`, in logical coordinates, among the windows that the output of
-    /// `seat` holding it draws now, read at [`OutputState::motion_read_at`], with that surface's
+    /// the seat holding it draws now, read at [`OutputState::motion_read_at`], with that surface's
     /// origin in the same coordinates; X11 menus left out unless
     /// `with_menus`, as a drag's target is picked among the layout's windows alone.
-    pub(crate) fn hit_test(
-        &self,
-        seat: SeatId,
-        location: Point<f64, Logical>,
-        with_menus: bool,
-    ) -> Option<Hit> {
-        let output = self.output_at(seat, location)?;
+    pub(crate) fn hit_test(&self, location: Point<f64, Logical>, with_menus: bool) -> Option<Hit> {
+        let output = self.output_at(location)?;
         let at = output.motion_read_at(self.clock.now());
         let hit = |surface: &WlSurface, origin: Point<f64, Logical>| {
             under_from_surface_tree(surface, location - origin, (0, 0), WindowSurfaceType::ALL)
@@ -422,60 +418,60 @@ impl State {
         Some(corner + at.to_f64() - popup.geometry().loc.to_f64())
     }
 
-    /// Puts `seat`'s pointer on what is under it as drawn now, after windows or outputs changed:
+    /// Puts the seat's pointer on what is under it as drawn now, after windows or outputs changed:
     /// its clients are told only of what changed. One that no output of the seat holds any more
     /// moves to the closest place on them.
-    pub(crate) fn refresh_pointer_focus(&mut self, seat: SeatId) {
-        let Some(place) = self.pointer_place(seat) else {
+    pub(crate) fn refresh_pointer_focus(&mut self) {
+        let Some(place) = self.pointer_place() else {
             return;
         };
-        if let Some(data) = self.seat_mut(seat) {
+        if let Some(data) = self.seat_mut() {
             data.looks_again = false;
         }
-        match self.closest_on_seat(seat, place) {
-            Some(on_seat) if self.output_at(seat, place).is_none() => {
-                self.move_pointer(seat, on_seat);
+        match self.closest_on_seat(place) {
+            Some(on_seat) if self.output_at(place).is_none() => {
+                self.move_pointer(on_seat);
             }
-            _ => self.look_again(seat),
+            _ => self.look_again(),
         }
     }
 
-    /// At the round's end: puts `seat`'s pointer on what is under it, if what is shown changed since
+    /// At the round's end: puts the seat's pointer on what is under it, if what is shown changed since
     /// it last looked, but while windows move there, as [`State::focus_keyboard`] says.
-    pub(crate) fn pointer_follows_changes(&mut self, seat: SeatId) {
-        if self.seat(seat).is_some_and(|data| data.looks_again) && !self.pointer_in_motion(seat) {
-            self.refresh_pointer_focus(seat);
+    pub(crate) fn pointer_follows_changes(&mut self) {
+        if self.seat().is_some_and(|data| data.looks_again) && !self.pointer_in_motion() {
+            self.refresh_pointer_focus();
         }
     }
 
-    /// Moves `seat`'s pointer to `location`, in the layout's logical coordinates; to the place where
+    /// Moves the seat's pointer to `location`, in the layout's logical coordinates; to the place where
     /// it is, its clients are told of a motion again.
-    pub(crate) fn move_pointer(&mut self, seat: SeatId, location: Point<f64, Logical>) {
+    pub(crate) fn move_pointer(&mut self, location: Point<f64, Logical>) {
         let device = self.serving.input_device;
-        if let Some(data) = self.seat_mut(seat) {
+        if let Some(data) = self.seat_mut() {
             data.pointer_moved = true;
         }
-        self.x11_drag_moves(seat, location);
+        self.x11_drag_moves(location);
         let place = yuna_types::Point {
             x: location.x,
             y: location.y,
         };
-        let moved = self.with_seat(seat, |input, space, stamps, out| {
+        let moved = self.with_seat(|input, space, stamps, out| {
             input.handle(device, Act::Move(place), stamps.next(), space, out)
         });
         debug_assert!(!matches!(moved, Some(Err(_))), "no motion is refused");
     }
 
-    /// Moves `seat`'s pointer to (`x`, `y`), logical units from the top-left corner of `output`,
+    /// Moves the seat's pointer to (`x`, `y`), logical units from the top-left corner of `output`,
     /// one of the seat's, or of its first output. Refused for a place off that output.
     pub(crate) fn pointer_move(
         &mut self,
-        seat: SeatId,
         output: Option<OutputId>,
         x: f64,
         y: f64,
     ) -> Result<(), Error> {
-        self.check_is_agents(seat)?;
+        let seat = self.seat_id();
+        self.check_is_agents()?;
         let output = match output {
             Some(output) => output,
             None => *self
@@ -498,35 +494,33 @@ impl State {
                 output.0, rect.w, rect.h
             )));
         }
-        self.record_input(seat, InputKind::Motion);
-        self.move_pointer(seat, Point::from((rect.x + x, rect.y + y)));
+        self.record_input(InputKind::Motion);
+        self.move_pointer(Point::from((rect.x + x, rect.y + y)));
         Ok(())
     }
 
-    /// Moves `seat`'s pointer to `location`, in the layout's logical coordinates. Refused for a
+    /// Moves the seat's pointer to `location`, in the layout's logical coordinates. Refused for a
     /// place on none of the seat's outputs.
-    pub(crate) fn pointer_move_to(
-        &mut self,
-        seat: SeatId,
-        location: Point<f64, Logical>,
-    ) -> Result<(), Error> {
-        self.check_is_agents(seat)?;
-        if self.output_at(seat, location).is_none() {
+    pub(crate) fn pointer_move_to(&mut self, location: Point<f64, Logical>) -> Result<(), Error> {
+        let seat = self.seat_id();
+        self.check_is_agents()?;
+        if self.output_at(location).is_none() {
             return Err(Error::Refused(format!(
                 "({}, {}) is on none of seat {}'s outputs",
                 location.x, location.y, seat.0
             )));
         }
-        self.record_input(seat, InputKind::Motion);
-        self.move_pointer(seat, location);
+        self.record_input(InputKind::Motion);
+        self.move_pointer(location);
         Ok(())
     }
 
-    /// Where `seat`'s pointer is, in the layout's logical coordinates; one that never moved is
+    /// Where the seat's pointer is, in the layout's logical coordinates; one that never moved is
     /// at its seat's first output's top-left corner, where a relative motion starts from.
-    pub(crate) fn pointer_location(&self, seat: SeatId) -> Result<Point<f64, Logical>, Error> {
-        self.check_is_agents(seat)?;
-        if let Some(place) = self.pointer_place(seat) {
+    pub(crate) fn pointer_location(&self) -> Result<Point<f64, Logical>, Error> {
+        let seat = self.seat_id();
+        self.check_is_agents()?;
+        if let Some(place) = self.pointer_place() {
             return Ok(place);
         }
         let first = self
@@ -539,13 +533,13 @@ impl State {
         Ok(Point::from((first.rect.x, first.rect.y)))
     }
 
-    /// The point of `seat`'s outputs closest to `location`, in the layout's logical coordinates,
+    /// The point of the seat's outputs closest to `location`, in the layout's logical coordinates,
     /// as wlroots keeps its cursor on its outputs; none for a seat without an output.
     pub(crate) fn closest_on_seat(
         &self,
-        seat: SeatId,
         location: Point<f64, Logical>,
     ) -> Option<Point<f64, Logical>> {
+        let seat = self.seat_id();
         // Inside an output's last unit, which `output_at` takes as on it.
         const INSIDE: f64 = 1e-3;
         self.outputs
@@ -565,43 +559,39 @@ impl State {
             })
     }
 
-    /// Presses or releases `button` of `seat`'s pointer where it is. A press focuses the window
+    /// Presses or releases `button` of the seat's pointer where it is. A press focuses the window
     /// under it. A press of a button that the device acting holds, a release of one that it does
     /// not, and a press while the seat holds [`MAX_HELD_BUTTONS`] are refused.
-    pub(crate) fn pointer_button(
-        &mut self,
-        seat: SeatId,
-        button: u32,
-        pressed: bool,
-    ) -> Result<(), Error> {
-        self.check_is_agents(seat)?;
-        self.focus_what_is_drawn(seat);
+    pub(crate) fn pointer_button(&mut self, button: u32, pressed: bool) -> Result<(), Error> {
+        self.check_is_agents()?;
+        self.focus_what_is_drawn();
         let act = Act::Button { button, pressed };
-        self.run_act(seat, act, InputKind::Button)?;
+        self.run_act(act, InputKind::Button)?;
         if pressed {
             // Before the client is told of the press: the layer surface or the window clicked takes
             // the keyboard first.
-            self.focus_what_is_pressed(seat);
+            self.focus_what_is_pressed();
         }
-        self.deliver(seat);
+        self.deliver();
         if !pressed {
-            self.after_a_release(seat);
+            self.after_a_release();
         }
         Ok(())
     }
 
-    /// Once `seat`'s pointer let a button go: with none left, an X11 program's drag is released.
-    pub(crate) fn after_a_release(&mut self, seat: SeatId) {
-        let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
+    /// Once the seat's pointer let a button go: with none left, an X11 program's drag is released.
+    pub(crate) fn after_a_release(&mut self) {
+        let rules = self.seat().and_then(|data| data.rules.as_ref());
         if rules.is_some_and(|rules| rules.seat().buttons().next().is_none()) {
-            self.drag_released(seat);
+            self.drag_released();
         }
     }
 
-    /// `seat`'s pointer just pressed a button: the layer surface or the window that it is on is
+    /// The seat's pointer just pressed a button: the layer surface or the window that it is on is
     /// focused.
-    fn focus_what_is_pressed(&mut self, seat: SeatId) {
-        let pressed = self.pointer_surface(seat);
+    fn focus_what_is_pressed(&mut self) {
+        let seat = self.seat_id();
+        let pressed = self.pointer_surface();
         let root = pressed.as_ref().map(tree_root).filter(|root| {
             self.layer_shell
                 .is_layer_surface(&yuna_wayland::ObjectId::from_raw(root.id()))
@@ -627,19 +617,19 @@ impl State {
         }
     }
 
-    /// Before a button or a scroll of `seat`'s pointer, while windows move under it: puts its
+    /// Before a button or a scroll of the seat's pointer, while windows move under it: puts its
     /// focus on what is drawn under it now, so that the event reaches what the screen shows
     /// there. At rest its focus is current already.
-    fn focus_what_is_drawn(&mut self, seat: SeatId) {
-        if self.pointer_in_motion(seat) {
-            self.refresh_pointer_focus(seat);
+    fn focus_what_is_drawn(&mut self) {
+        if self.pointer_in_motion() {
+            self.refresh_pointer_focus();
         }
     }
 
-    /// Scrolls `seat`'s wheel by `dx` and `dy` steps where the pointer is: positive is right and
+    /// Scrolls the seat's wheel by `dx` and `dy` steps where the pointer is: positive is right and
     /// down. Refused past [`MAX_SCROLL_STEPS`] on an axis, and for no step at all.
-    pub(crate) fn pointer_scroll(&mut self, seat: SeatId, dx: f64, dy: f64) -> Result<(), Error> {
-        self.check_is_agents(seat)?;
+    pub(crate) fn pointer_scroll(&mut self, dx: f64, dy: f64) -> Result<(), Error> {
+        self.check_is_agents()?;
         let valid = |steps: f64| steps.is_finite() && steps.abs() <= MAX_SCROLL_STEPS;
         if !valid(dx) || !valid(dy) || (dx == 0.0 && dy == 0.0) {
             return Err(Error::Refused(format!(
@@ -651,21 +641,18 @@ impl State {
             steps_120: (steps * 120.0).round() as i32,
             ..AxisScroll::default()
         };
-        self.scroll(
-            seat,
-            Scroll {
-                source: Some(ScrollSource::Wheel),
-                horizontal: axis(dx),
-                vertical: axis(dy),
-            },
-        )
+        self.scroll(Scroll {
+            source: Some(ScrollSource::Wheel),
+            horizontal: axis(dx),
+            vertical: axis(dy),
+        })
     }
 
-    /// Sends `scroll` to what `seat`'s pointer is on as drawn now.
-    pub(crate) fn scroll(&mut self, seat: SeatId, scroll: Scroll) -> Result<(), Error> {
-        self.focus_what_is_drawn(seat);
-        self.run_act(seat, Act::Scroll(scroll), InputKind::Scroll)?;
-        self.deliver(seat);
+    /// Sends `scroll` to what the seat's pointer is on as drawn now.
+    pub(crate) fn scroll(&mut self, scroll: Scroll) -> Result<(), Error> {
+        self.focus_what_is_drawn();
+        self.run_act(Act::Scroll(scroll), InputKind::Scroll)?;
+        self.deliver();
         Ok(())
     }
 
@@ -674,13 +661,13 @@ impl State {
     pub(crate) fn window_at(&self, output: OutputId, (x, y): (f64, f64)) -> Option<WindowId> {
         let shown = self.outputs.iter().find(|shown| shown.id == output)?;
         let location = Point::from((shown.rect.x + x, shown.rect.y + y));
-        let hit = self.hit_test(shown.seat, location, true)?;
+        let hit = self.hit_test(location, true)?;
         let root = window_of_surface(&hit.surface)?;
         self.toplevels.get(&root.id())?.window
     }
 
-    /// Where `seat`'s pointer is, and what it is on.
-    pub(crate) fn describe_pointer(&self, seat: SeatId) -> PointerDescription {
+    /// Where the seat's pointer is, and what it is on.
+    pub(crate) fn describe_pointer(&self) -> PointerDescription {
         let nowhere = PointerDescription {
             output: None,
             x: 0.0,
@@ -690,16 +677,16 @@ impl State {
             cursor: "default",
             buttons: Vec::new(),
         };
-        let Some(data) = self.seat(seat) else {
+        let Some(data) = self.seat() else {
             return nowhere;
         };
         let Some(rules) = data.rules.as_ref().map(|rules| rules.seat()) else {
             return nowhere;
         };
         let place = rules.place();
-        let output = self.output_under_pointer(seat);
+        let output = self.output_under_pointer();
         let window = self
-            .pointer_surface(seat)
+            .pointer_surface()
             .as_ref()
             .and_then(window_of_surface)
             .and_then(|root| self.toplevels.get(&root.id()))
@@ -720,21 +707,21 @@ impl State {
         }
     }
 
-    /// The window `seat`'s keyboard is on, or the window of the popup it is on.
-    pub(crate) fn keyboard_window(&self, seat: SeatId) -> Option<WindowId> {
-        self.keyboard_surface(seat)
+    /// The window the seat's keyboard is on, or the window of the popup it is on.
+    pub(crate) fn keyboard_window(&self) -> Option<WindowId> {
+        self.keyboard_surface()
             .as_ref()
             .and_then(window_of_surface)
             .and_then(|root| self.toplevels.get(&root.id()))
             .and_then(|toplevel| toplevel.window)
     }
 
-    /// The keycode of the key XKB names `name` ("Return", "a", "F5") on `seat`'s keymap
+    /// The keycode of the key XKB names `name` ("Return", "a", "F5") on the seat's keymap
     /// (`SeatKeymap::key_named`): in the keyboard's group first, a key that types that keysym
     /// alone, else the key of the chord that types it with the fewest keys held. It is pressed
     /// alone: a tap names the modifiers it holds.
-    pub(crate) fn keycode_of(&self, seat: SeatId, name: &str) -> Result<Keycode, Error> {
-        let (keymap, start) = self.typing(seat)?;
+    pub(crate) fn keycode_of(&self, name: &str) -> Result<Keycode, Error> {
+        let (keymap, start) = self.typing()?;
         let keysym = Keysym::named(name)
             .ok_or_else(|| Error::Refused(format!("no key is named {name:?}")))?;
         keymap.key_named(keysym, start.group).ok_or_else(|| {
@@ -747,77 +734,74 @@ impl State {
     /// The key a release of `name` lets go: the held key, lowest first, that types that keysym
     /// in any group, so that a key pressed in one group is released after another is locked;
     /// else the key [`State::keycode_of`] names, which the release then finds not held.
-    pub(crate) fn held_keycode_of(&self, seat: SeatId, name: &str) -> Result<Keycode, Error> {
-        let (keymap, _) = self.typing(seat)?;
+    pub(crate) fn held_keycode_of(&self, name: &str) -> Result<Keycode, Error> {
+        let (keymap, _) = self.typing()?;
         if let Some(keysym) = Keysym::named(name) {
-            let mut held: Vec<Keycode> = self.held_keycodes(seat).into_iter().collect();
+            let mut held: Vec<Keycode> = self.held_keycodes().into_iter().collect();
             held.sort_by_key(|key| key.raw());
             if let Some(key) = held.into_iter().find(|&key| keymap.carries(key, keysym)) {
                 return Ok(key);
             }
         }
-        self.keycode_of(seat, name)
+        self.keycode_of(name)
     }
 
-    /// The keymap of agent seat `seat`'s own, and the state that it is in, whichever keyboard is in
+    /// The keymap of the seat's own, and the state that it is in, whichever keyboard is in
     /// use.
-    fn typing(&self, seat: SeatId) -> Result<(&SeatKeymap, Modifiers), Error> {
-        self.check_is_agents(seat)?;
-        let data = self.seat(seat);
+    fn typing(&self) -> Result<(&SeatKeymap, Modifiers), Error> {
+        let seat = self.seat_id();
+        self.check_is_agents()?;
+        let data = self.seat();
         data.and_then(|data| Some((&data.keymap, data.rules.as_ref()?.input.own_modifiers())))
             .ok_or_else(|| Error::Refused(format!("no agent seat {}", seat.0)))
     }
 
-    /// The keys held on `seat`'s own keymap.
-    fn held_keycodes(&self, seat: SeatId) -> HashSet<Keycode> {
-        let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
+    /// The keys held on the seat's own keymap.
+    fn held_keycodes(&self) -> HashSet<Keycode> {
+        let rules = self.seat().and_then(|data| data.rules.as_ref());
         let keys = rules.map(|rules| rules.input.own_keys());
         let keys = keys.unwrap_or_default().into_iter();
         keys.map(|key| Keycode::new(key + XKB_KEYCODES_FROM))
             .collect()
     }
 
-    /// Presses or releases `key` on `seat`'s keyboard, to the surface it is on, read with the
+    /// Presses or releases `key` on the seat's keyboard, to the surface it is on, read with the
     /// keymap of the device acting. A press of a key that it holds, or a release of one that it does
     /// not, is refused, and a press past [`MAX_HELD_KEYS`] or of a key that the keymap names none
     /// for: such a key types nothing, and would only fill what the seat holds.
-    pub(crate) fn key(&mut self, seat: SeatId, key: Keycode, pressed: bool) -> Result<(), Error> {
-        self.check_is_agents(seat)?;
+    pub(crate) fn key(&mut self, key: Keycode, pressed: bool) -> Result<(), Error> {
+        self.check_is_agents()?;
         let Some(code) = key.raw().checked_sub(XKB_KEYCODES_FROM) else {
             return Err(Error::Refused(no_such_key(key)));
         };
-        self.run_act(seat, Act::Key { key: code, pressed }, InputKind::Key)?;
-        self.deliver(seat);
+        self.run_act(Act::Key { key: code, pressed }, InputKind::Key)?;
+        self.deliver();
         Ok(())
     }
 
     /// Presses or releases the key of Linux's code `code`, as [`State::key`]: XKB numbers it 8
     /// higher.
-    pub(crate) fn key_code(&mut self, seat: SeatId, code: u32, pressed: bool) -> Result<(), Error> {
+    pub(crate) fn key_code(&mut self, code: u32, pressed: bool) -> Result<(), Error> {
         let keycode = code
             .checked_add(XKB_KEYCODES_FROM)
             .ok_or_else(|| Error::Refused(format!("no key has the code {code}")))?;
-        self.key(seat, Keycode::new(keycode), pressed)
+        self.key(Keycode::new(keycode), pressed)
     }
 
     /// Puts `modifiers` in effect on the keyboard of the device acting, read with its keymap.
-    pub(crate) fn set_modifiers(
-        &mut self,
-        seat: SeatId,
-        modifiers: Modifiers,
-    ) -> Result<(), Error> {
-        self.run_act(seat, Act::Modifiers(modifiers), InputKind::Modifiers)?;
-        self.deliver(seat);
+    pub(crate) fn set_modifiers(&mut self, modifiers: Modifiers) -> Result<(), Error> {
+        self.run_act(Act::Modifiers(modifiers), InputKind::Modifiers)?;
+        self.deliver();
         Ok(())
     }
 
-    /// Taps `combination` on `seat`'s keyboard: keys joined by `+`, the last one pressed while
+    /// Taps `combination` on the seat's keyboard: keys joined by `+`, the last one pressed while
     /// the others are held ("ctrl+shift+t", "Return"). Besides XKB's names, `ctrl`, `shift`,
     /// `alt`, `super` and `altgr` name the left modifiers. Each key is pressed in order, then
     /// released in the reverse order. Refused, with nothing pressed, for a name no key has, a
     /// key named twice, or a key held already; a key that fails to press or release leaves no
     /// key of the tap held ([`tap_in_order`]).
-    pub(crate) fn tap_keys(&mut self, seat: SeatId, combination: &str) -> Result<(), Error> {
+    pub(crate) fn tap_keys(&mut self, combination: &str) -> Result<(), Error> {
         let mut keys = Vec::new();
         for name in combination.split('+') {
             let name = match name.to_ascii_lowercase().as_str() {
@@ -828,22 +812,22 @@ impl State {
                 "altgr" => "ISO_Level3_Shift",
                 _ => name,
             };
-            let key = self.keycode_of(seat, name)?;
+            let key = self.keycode_of(name)?;
             if keys.contains(&key) {
                 return Err(Error::Refused(format!("{combination:?} names a key twice")));
             }
             keys.push(key);
         }
-        let held = self.held_keycodes(seat);
+        let held = self.held_keycodes();
         if keys.iter().any(|key| held.contains(key)) {
             return Err(Error::Refused(format!(
                 "a key of {combination:?} is held already"
             )));
         }
-        tap_in_order(&keys, |key, pressed| self.key(seat, key, pressed))
+        tap_in_order(&keys, |key, pressed| self.key(key, pressed))
     }
 
-    /// Types `text` on `seat`'s keyboard, to the surface it is on: each character by its keys in
+    /// Types `text` on the seat's keyboard, to the surface it is on: each character by its keys in
     /// the seat's keymap, the keys that pick its level or lock its group first, the group the
     /// keyboard had locked again at the end. A text one of whose characters has no key is
     /// committed whole to the text field enabled there, its control characters apart; with none,
@@ -852,15 +836,15 @@ impl State {
     /// [`MAX_TYPED`] characters, for a character that is no keysym, and when a key the text
     /// needs is held. A key that fails midway stops the typing; the group it started in is
     /// locked again, if the keymap leads back there, before the error is returned.
-    pub(crate) fn type_text(&mut self, seat: SeatId, text: &str) -> Result<(), Error> {
-        self.check_is_agents(seat)?;
+    pub(crate) fn type_text(&mut self, text: &str) -> Result<(), Error> {
+        self.check_is_agents()?;
         if text.chars().count() > MAX_TYPED {
             return Err(Error::Refused(format!(
                 "a call types {MAX_TYPED} characters at most"
             )));
         }
-        let held = self.held_keycodes(seat);
-        let (steps, start_group) = self.typing_steps(seat, text, &held)?;
+        let held = self.held_keycodes();
+        let (steps, start_group) = self.typing_steps(text, &held)?;
         // Checked before anything is pressed, so that a refusal types nothing and leaves no key
         // held.
         let needs_held = steps.iter().any(|step| match step {
@@ -872,8 +856,8 @@ impl State {
                 "a key the text needs is held: release it first".to_owned(),
             ));
         }
-        if !text.is_empty() && self.text_field_enabled(seat) {
-            self.compose_text(seat, "")?;
+        if !text.is_empty() && self.text_field_enabled() {
+            self.compose_text("")?;
         }
         // The characters typed by their keys since the last flush; a run committed or injected
         // flushes after each of its pieces.
@@ -893,27 +877,26 @@ impl State {
                 keyed = 0;
             }
             let done = match step {
-                Typed::Keys(chord) => {
-                    tap_in_order(&chord, |key, pressed| self.key(seat, key, pressed))
-                }
-                Typed::Committed(text) => self.commit_text(seat, &text),
+                Typed::Keys(chord) => tap_in_order(&chord, |key, pressed| self.key(key, pressed)),
+                Typed::Committed(text) => self.commit_text(&text),
                 Typed::Injected(keysyms) => {
-                    self.inject_keysyms(seat, &keysyms);
+                    self.inject_keysyms(&keysyms);
                     Ok(())
                 }
             };
             if let Err(error) = done {
-                self.lock_group_again(seat, start_group);
+                self.lock_group_again(start_group);
                 return Err(error);
             }
         }
         Ok(())
     }
 
-    /// Types `keysyms` on a keyboard whose keymap has a key for each, to the surface `seat`'s
+    /// Types `keysyms` on a keyboard whose keymap has a key for each, to the surface the seat's
     /// keyboard is on.
-    fn inject_keysyms(&mut self, seat: SeatId, keysyms: &[Keysym]) {
-        self.record_input(seat, InputKind::Text);
+    fn inject_keysyms(&mut self, keysyms: &[Keysym]) {
+        let seat = self.seat_id();
+        self.record_input(InputKind::Text);
         for chunk in keysyms.chunks(INJECTED_BETWEEN_FLUSHES) {
             let Some((keymap, keys)) = GivenKeymap::typing(chunk) else {
                 tracing::warn!(
@@ -922,7 +905,7 @@ impl State {
                 );
                 continue;
             };
-            self.with_seat(seat, |input, space, stamps, out| {
+            self.with_seat(|input, space, stamps, out| {
                 input.give_keymap(TYPING_DEVICE, Some(&keymap), || stamps.next(), out);
                 for key in keys {
                     for pressed in [true, false] {
@@ -935,18 +918,19 @@ impl State {
                 }
             });
             // Apart: the keymap is there for the clients until the events above are carried out.
-            self.with_seat(seat, |input, _, stamps, out| {
+            self.with_seat(|input, _, stamps, out| {
                 input.give_keymap(TYPING_DEVICE, None, || stamps.next(), out);
             });
             self.flush_clients();
         }
     }
 
-    /// After a key failed midway through typing, locks `group` again on `seat`'s keyboard, from
+    /// After a key failed midway through typing, locks `group` again on the seat's keyboard, from
     /// the state it is in now, if the keymap leads there; a key that fails here leaves it as it
     /// is, logged.
-    fn lock_group_again(&mut self, seat: SeatId, group: u32) {
-        let typing = self.typing(seat).ok();
+    fn lock_group_again(&mut self, group: u32) {
+        let seat = self.seat_id();
+        let typing = self.typing().ok();
         let back = typing.and_then(|(keymap, now)| keymap.chords_to_group(now, group));
         let Some(chords) = back else {
             tracing::warn!(
@@ -957,25 +941,25 @@ impl State {
             return;
         };
         for chord in chords {
-            if let Err(error) = tap_in_order(&chord, |key, pressed| self.key(seat, key, pressed)) {
+            if let Err(error) = tap_in_order(&chord, |key, pressed| self.key(key, pressed)) {
                 tracing::warn!(%error, seat = seat.0, group, "typing failed, its group stays");
                 return;
             }
         }
     }
 
-    /// What typing `text` on `seat` does, step by step, from the keyboard's state with `held`
+    /// What typing `text` on the seat does, step by step, from the keyboard's state with `held`
     /// pressed, its committed or injected characters grouped, and the group typing starts in.
     /// When the keymap's switches lead back to that group from nowhere typing ends, typing ends
     /// in another, logged.
     fn typing_steps(
         &self,
-        seat: SeatId,
         text: &str,
         held: &HashSet<Keycode>,
     ) -> Result<(Vec<Typed>, u32), Error> {
-        let text_field = self.text_field_enabled(seat);
-        let (keymap, start) = self.typing(seat)?;
+        let seat = self.seat_id();
+        let text_field = self.text_field_enabled();
+        let (keymap, start) = self.typing()?;
         // Whole, or not at all: Qt takes a commit at once and the keys sent before it later, so that
         // a text sent in both ways would arrive in another order.
         let mut probe = KeyPlanner::new(keymap, start, held);
@@ -1021,23 +1005,23 @@ impl State {
         Ok((steps, start_group))
     }
 
-    /// Releases every key and button that `seat`'s agent holds, as when it lets go: before its seat
+    /// Releases every key and button that the seat's agent holds, as when it lets go: before its seat
     /// closes.
-    pub(crate) fn release_held_input(&mut self, seat: SeatId) {
+    pub(crate) fn release_held_input(&mut self) {
         for device in [TYPING_DEVICE, AGENTS_DEVICE] {
-            self.device_gone(seat, device);
+            self.device_gone(device);
         }
     }
 
-    /// `device` is gone: what it held on `seat` is released.
-    pub(crate) fn device_gone(&mut self, seat: SeatId, device: Device) {
-        let released = self.with_seat(seat, |input, space, stamps, out| {
+    /// `device` is gone: what it held on the seat is released.
+    pub(crate) fn device_gone(&mut self, device: Device) {
+        let released = self.with_seat(|input, space, stamps, out| {
             let held_a_button = !input.seat().buttons_of(device).is_empty();
             input.device_gone(device, || stamps.next(), space, out);
             held_a_button
         });
         if released == Some(true) {
-            self.after_a_release(seat);
+            self.after_a_release();
         }
     }
 }

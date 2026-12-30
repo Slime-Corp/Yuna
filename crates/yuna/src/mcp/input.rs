@@ -209,15 +209,15 @@ impl Server {
                 PointerAction::Get | PointerAction::Move | PointerAction::Release => Ok(()),
                 PointerAction::Press => {
                     server.last_moves.remove(&seat);
-                    server.compositor.pointer_button(seat, code, true)
+                    server.compositor.pointer_button(code, true)
                 }
                 PointerAction::Click => {
-                    server.compositor.pointer_button(seat, code, true)?;
-                    server.compositor.pointer_button(seat, code, false)
+                    server.compositor.pointer_button(code, true)?;
+                    server.compositor.pointer_button(code, false)
                 }
                 PointerAction::Scroll => {
                     let (dx, dy) = (call.dx.unwrap_or(0.0), call.dy.unwrap_or(0.0));
-                    server.compositor.pointer_scroll(seat, dx, dy)
+                    server.compositor.pointer_scroll(dx, dy)
                 }
             }
         });
@@ -238,7 +238,7 @@ impl Server {
                 settled: None,
                 timer: None,
             };
-            if moved.is_some() && self.compositor.held_press(seat, button).is_some() {
+            if moved.is_some() && self.compositor.held_press(button).is_some() {
                 self.held_release = Some(held);
                 self.finish_release_when_settled();
                 return None;
@@ -257,7 +257,7 @@ impl Server {
             return;
         };
         let now = Instant::now();
-        let press = self.compositor.held_press(held.action.seat, held.button);
+        let press = self.compositor.held_press(held.button);
         held.settled = match press {
             Some(HeldPress::Settled) => held.settled.or(Some(now)),
             _ => None,
@@ -314,7 +314,7 @@ impl Server {
             ..
         } = held;
         self.compositor.set_input_call(Some(action.number));
-        let result = self.compositor.pointer_button(action.seat, button, false);
+        let result = self.compositor.pointer_button(button, false);
         self.compositor.set_input_call(None);
         let answer = self.pointer_done(&asker, action, result);
         (asker, answer)
@@ -353,7 +353,7 @@ impl Server {
         x: f64,
         y: f64,
     ) -> Result<(), Error> {
-        self.compositor.pointer_move(seat, output, x, y)?;
+        self.compositor.pointer_move(output, x, y)?;
         self.last_moves.insert(seat, Instant::now());
         Ok(())
     }
@@ -443,11 +443,11 @@ impl Server {
         };
         let (number, result) = self.numbered(|server| match call {
             KeyboardCall::Get { .. } => Ok(()),
-            KeyboardCall::Press { key, .. } => server.compositor.key(seat, &key, true),
-            KeyboardCall::Release { key, .. } => server.compositor.key(seat, &key, false),
-            KeyboardCall::Tap { keys, .. } => server.compositor.tap_keys(seat, &keys),
-            KeyboardCall::Type { text, .. } => server.compositor.type_text(seat, &text),
-            KeyboardCall::Preedit { text, .. } => server.compositor.compose_text(seat, &text),
+            KeyboardCall::Press { key, .. } => server.compositor.key(&key, true),
+            KeyboardCall::Release { key, .. } => server.compositor.key(&key, false),
+            KeyboardCall::Tap { keys, .. } => server.compositor.tap_keys(&keys),
+            KeyboardCall::Type { text, .. } => server.compositor.type_text(&text),
+            KeyboardCall::Preedit { text, .. } => server.compositor.compose_text(&text),
             KeyboardCall::Layout {
                 layout,
                 variant,
@@ -459,7 +459,7 @@ impl Server {
                     variant: variant.unwrap_or_default(),
                     options: options.unwrap_or_default(),
                 };
-                server.compositor.set_keyboard_layout(seat, layout)
+                server.compositor.set_keyboard_layout(layout)
             }
         });
         if let Err(error) = result {
@@ -474,8 +474,8 @@ impl Server {
             };
             return self.answer_action(asker, action);
         }
-        let mut told = self.acted_json(seat, &Acted::Keyboard, number);
-        if let Some(layout) = self.compositor.keyboard_layout(seat) {
+        let mut told = self.acted_json(&Acted::Keyboard, number);
+        if let Some(layout) = self.compositor.keyboard_layout() {
             told["layout"] = json!(layout.layout);
             told["variant"] = json!(layout.variant);
             told["options"] = json!(layout.options);

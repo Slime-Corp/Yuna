@@ -6,7 +6,7 @@
 //! are never entered, and it takes no text. Text holding a NUL, and a key name holding one, are
 //! refused.
 
-use yuna::{BUTTON_LEFT, MAX_TEXT_BYTES, OWNER_SEAT};
+use yuna::{BUTTON_LEFT, MAX_TEXT_BYTES};
 
 use crate::client::{Parent, Placement};
 use crate::input_client::{InputClient, InputEvent, TextEvent};
@@ -25,7 +25,7 @@ fn keymaps(events: &[InputEvent]) -> usize {
 /// A client of seat A, its window open and focused, its text field entered.
 fn focused_field() -> (yuna::Compositor, yuna_types::SeatId, InputClient) {
     let (mut compositor, a) = agent_seat();
-    let mut client = InputClient::connect(&mut compositor, a, "agent-2");
+    let mut client = InputClient::connect(&mut compositor, "agent-2");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
     client.roundtrip(&mut compositor);
@@ -42,15 +42,15 @@ fn focused_field() -> (yuna::Compositor, yuna_types::SeatId, InputClient) {
 /// keys. No keymap changes. Disabled, such characters go through an injected keymap again.
 #[test]
 fn an_enabled_field_takes_a_text_outside_us_committed_whole() {
-    let (mut compositor, a, mut client) = focused_field();
-    assert!(!compositor.text_field_enabled(a), "not enabled yet");
+    let (mut compositor, _, mut client) = focused_field();
+    assert!(!compositor.text_field_enabled(), "not enabled yet");
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
-    assert!(compositor.text_field_enabled(a));
+    assert!(compositor.text_field_enabled());
     client.take_events();
     client.state.text_events.clear();
 
-    compositor.type_text(a, "Grüße, 日本!").expect("text typed");
+    compositor.type_text("Grüße, 日本!").expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.received, "Grüße, 日本!");
     assert_eq!(client.state.typed, "", "no key");
@@ -66,21 +66,21 @@ fn an_enabled_field_takes_a_text_outside_us_committed_whole() {
     );
     client.state.text_events.clear();
     client.state.keysyms.clear();
-    compositor.type_text(a, "Zoé\n").expect("text typed");
+    compositor.type_text("Zoé\n").expect("text typed");
     client.roundtrip(&mut compositor);
     let commit = TextEvent::Commit(Some("Zoé".to_owned()));
     assert!(client.state.text_events.contains(&commit));
     assert_eq!(client.state.keysyms, [xkbcommon::xkb::Keysym::Return]);
     client.state.typed.clear();
-    compositor.type_text(a, "plain").expect("text typed");
+    compositor.type_text("plain").expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.typed, "plain", "by its keys");
 
     client.enable_text_field(false);
     client.roundtrip(&mut compositor);
-    assert!(!compositor.text_field_enabled(a));
+    assert!(!compositor.text_field_enabled());
     client.state.received.clear();
-    compositor.type_text(a, "ç").expect("text typed");
+    compositor.type_text("ç").expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.received, "ç");
     assert_eq!(
@@ -95,15 +95,12 @@ fn an_enabled_field_takes_a_text_outside_us_committed_whole() {
 /// [`MAX_TEXT_BYTES`]. A long run is committed in pieces that each fit a message.
 #[test]
 fn text_composed_shows_until_text_is_committed_and_long_text_goes_in_pieces() {
-    let (mut compositor, a, mut client) = focused_field();
-    assert!(
-        compositor.compose_text(a, "にほ").is_err(),
-        "no field enabled"
-    );
+    let (mut compositor, _, mut client) = focused_field();
+    assert!(compositor.compose_text("にほ").is_err(), "no field enabled");
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
 
-    compositor.compose_text(a, "にほ").expect("text composed");
+    compositor.compose_text("にほ").expect("text composed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.preedit.as_deref(), Some("にほ"));
     assert!(client.state.text_events.contains(&TextEvent::Preedit {
@@ -111,18 +108,18 @@ fn text_composed_shows_until_text_is_committed_and_long_text_goes_in_pieces() {
         begin: 6,
         end: 6,
     }));
-    compositor.type_text(a, "日本").expect("text typed");
+    compositor.type_text("日本").expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.preedit, None, "the commit replaced it");
     assert_eq!(client.state.received, "日本");
 
-    compositor.compose_text(a, "x").expect("text composed");
-    compositor.compose_text(a, "").expect("cleared");
+    compositor.compose_text("x").expect("text composed");
+    compositor.compose_text("").expect("cleared");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.preedit, None);
     assert!(
         compositor
-            .compose_text(a, &"é".repeat(MAX_TEXT_BYTES / 2 + 1))
+            .compose_text(&"é".repeat(MAX_TEXT_BYTES / 2 + 1))
             .is_err()
     );
 
@@ -130,7 +127,7 @@ fn text_composed_shows_until_text_is_committed_and_long_text_goes_in_pieces() {
     client.state.received.clear();
     client.state.text_events.clear();
     let long = "é".repeat(2_100);
-    compositor.type_text(a, &long).expect("text typed");
+    compositor.type_text(&long).expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.received, long);
     let pieces: Vec<usize> = client
@@ -149,16 +146,16 @@ fn text_composed_shows_until_text_is_committed_and_long_text_goes_in_pieces() {
 /// enabled there; entered again when its window takes it back, to be enabled again.
 #[test]
 fn the_field_is_left_with_the_keyboard_and_entered_again_with_it() {
-    let (mut compositor, a, mut client) = focused_field();
+    let (mut compositor, _, mut client) = focused_field();
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
-    let first = windows_of(&compositor, a)[0];
+    let first = windows_of(&compositor)[0];
 
-    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
+    let mut other = InputClient::connect(&mut compositor, "agent-2");
     open(&mut other, &mut compositor);
     settle(&mut compositor);
-    let second = windows_of(&compositor, a)[1];
-    click(&mut compositor, a, second, BUTTON_LEFT);
+    let second = windows_of(&compositor)[1];
+    click(&mut compositor, second, BUTTON_LEFT);
     settle(&mut compositor);
     client.roundtrip(&mut compositor);
     other.roundtrip(&mut compositor);
@@ -171,11 +168,11 @@ fn the_field_is_left_with_the_keyboard_and_entered_again_with_it() {
         [TextEvent::Enter(_)]
     ));
     assert!(
-        !compositor.text_field_enabled(a),
+        !compositor.text_field_enabled(),
         "the other field is not enabled"
     );
 
-    click(&mut compositor, a, first, BUTTON_LEFT);
+    click(&mut compositor, first, BUTTON_LEFT);
     settle(&mut compositor);
     client.roundtrip(&mut compositor);
     assert!(matches!(
@@ -184,17 +181,17 @@ fn the_field_is_left_with_the_keyboard_and_entered_again_with_it() {
     ));
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
-    assert!(compositor.text_field_enabled(a));
+    assert!(compositor.text_field_enabled());
 }
 
 /// Text reaches the field of the window that has the keyboard alone: a client without it, its
 /// field enabled all the same, is never entered and gets nothing.
 #[test]
 fn no_text_reaches_the_field_of_a_client_without_the_keyboard() {
-    let (mut compositor, a) = agent_seat();
-    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
+    let (mut compositor, _) = agent_seat();
+    let mut other = InputClient::connect(&mut compositor, "agent-2");
     open(&mut other, &mut compositor);
-    let mut own = InputClient::connect(&mut compositor, a, "agent-2");
+    let mut own = InputClient::connect(&mut compositor, "agent-2");
     open(&mut own, &mut compositor);
     settle(&mut compositor);
     for client in [&mut own, &mut other] {
@@ -203,8 +200,8 @@ fn no_text_reaches_the_field_of_a_client_without_the_keyboard() {
         client.roundtrip(&mut compositor);
     }
 
-    compositor.type_text(a, "日本").expect("text typed");
-    compositor.compose_text(a, "にほ").expect("text composed");
+    compositor.type_text("日本").expect("text typed");
+    compositor.compose_text("にほ").expect("text composed");
     for client in [&mut own, &mut other] {
         client.roundtrip(&mut compositor);
     }
@@ -221,7 +218,7 @@ fn no_text_reaches_the_field_of_a_client_without_the_keyboard() {
 #[test]
 fn a_field_of_the_owners_seat_is_never_entered() {
     let mut compositor = manual_compositor();
-    let mut client = InputClient::connect(&mut compositor, OWNER_SEAT, "seat0");
+    let mut client = InputClient::connect(&mut compositor, "seat0");
     open(&mut client, &mut compositor);
     settle(&mut compositor);
     client.roundtrip(&mut compositor);
@@ -229,20 +226,20 @@ fn a_field_of_the_owners_seat_is_never_entered() {
     client.roundtrip(&mut compositor);
     settle(&mut compositor);
     client.roundtrip(&mut compositor);
-    assert!(compositor.keyboard_window(OWNER_SEAT).is_some());
+    assert!(compositor.keyboard_window().is_some());
     assert!(client.state.text_events.is_empty());
-    assert!(!compositor.text_field_enabled(OWNER_SEAT));
+    assert!(!compositor.text_field_enabled());
 }
 
 /// Text that holds a NUL character, which no Wayland string can carry, is refused, whether
 /// composed or typed, and Yuna goes on.
 #[test]
 fn text_holding_a_nul_is_refused() {
-    let (mut compositor, a, mut client) = focused_field();
+    let (mut compositor, _, mut client) = focused_field();
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
-    assert!(compositor.compose_text(a, "a\0b").is_err());
-    assert!(compositor.type_text(a, "日\0本").is_err());
+    assert!(compositor.compose_text("a\0b").is_err());
+    assert!(compositor.type_text("日\0本").is_err());
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.received, "", "nothing typed");
     assert_eq!(client.state.preedit, None);
@@ -252,13 +249,13 @@ fn text_holding_a_nul_is_refused() {
 /// of the `us` layout.
 #[test]
 fn the_next_type_replaces_the_text_composed() {
-    let (mut compositor, a, mut client) = focused_field();
+    let (mut compositor, _, mut client) = focused_field();
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
-    compositor.compose_text(a, "にほ").expect("text composed");
+    compositor.compose_text("にほ").expect("text composed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.preedit.as_deref(), Some("にほ"));
-    compositor.type_text(a, "ab").expect("text typed");
+    compositor.type_text("ab").expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.received, "ab");
     assert_eq!(client.state.preedit, None, "the text composed still shows");
@@ -268,11 +265,11 @@ fn the_next_type_replaces_the_text_composed() {
 /// arrives whole.
 #[test]
 fn long_text_is_cut_at_a_characters_boundary() {
-    let (mut compositor, a, mut client) = focused_field();
+    let (mut compositor, _, mut client) = focused_field();
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
     let long = "日".repeat(1_400);
-    compositor.type_text(a, &long).expect("text typed");
+    compositor.type_text(&long).expect("text typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.received, long);
     let pieces: Vec<usize> = client
@@ -291,16 +288,16 @@ fn long_text_is_cut_at_a_characters_boundary() {
 /// entered and can be enabled.
 #[test]
 fn a_field_whose_client_died_blocks_no_other() {
-    let (mut compositor, a, mut client) = focused_field();
+    let (mut compositor, _, mut client) = focused_field();
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
-    assert!(compositor.text_field_enabled(a));
+    assert!(compositor.text_field_enabled());
     drop(client);
     compositor
         .dispatch(Some(std::time::Duration::ZERO))
         .expect("a round");
-    assert!(!compositor.text_field_enabled(a), "a dead client's field");
-    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
+    assert!(!compositor.text_field_enabled(), "a dead client's field");
+    let mut other = InputClient::connect(&mut compositor, "agent-2");
     open(&mut other, &mut compositor);
     settle(&mut compositor);
     other.roundtrip(&mut compositor);
@@ -311,7 +308,7 @@ fn a_field_whose_client_died_blocks_no_other() {
     );
     other.enable_text_field(true);
     other.roundtrip(&mut compositor);
-    assert!(compositor.text_field_enabled(a));
+    assert!(compositor.text_field_enabled());
 }
 
 /// Text input goes to agents' seats alone: the owner's seat is refused, whatever input method
@@ -319,7 +316,7 @@ fn a_field_whose_client_died_blocks_no_other() {
 #[test]
 fn the_owners_seat_takes_no_text_composed() {
     let mut compositor = manual_compositor();
-    let refused = compositor.compose_text(OWNER_SEAT, "x");
+    let refused = compositor.compose_text("x");
     assert!(
         refused
             .as_ref()
@@ -331,16 +328,16 @@ fn the_owners_seat_takes_no_text_composed() {
 /// A key name holding a NUL is refused, not a panic.
 #[test]
 fn a_key_name_holding_a_nul_is_refused() {
-    let (mut compositor, a, _client) = focused_field();
-    assert!(compositor.key(a, "a\0", true).is_err());
-    assert!(compositor.tap_keys(a, "ctrl+\0").is_err());
+    let (mut compositor, _, _client) = focused_field();
+    assert!(compositor.key("a\0", true).is_err());
+    assert!(compositor.tap_keys("ctrl+\0").is_err());
 }
 
 /// A text field made once its client has the keyboard is entered at once, that one alone, and
 /// takes text when enabled.
 #[test]
 fn a_field_made_after_the_keyboard_came_is_entered_at_once() {
-    let (mut compositor, a, mut client) = focused_field();
+    let (mut compositor, _, mut client) = focused_field();
     client.add_text_field();
     client.roundtrip(&mut compositor);
     assert!(
@@ -353,8 +350,8 @@ fn a_field_made_after_the_keyboard_came_is_entered_at_once() {
     );
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
-    assert!(compositor.text_field_enabled(a));
-    compositor.type_text(a, "é").expect("typed");
+    assert!(compositor.text_field_enabled());
+    compositor.type_text("é").expect("typed");
     client.roundtrip(&mut compositor);
     assert_eq!(client.state.received, "é");
 }
@@ -363,20 +360,20 @@ fn a_field_made_after_the_keyboard_came_is_entered_at_once() {
 /// until the first is disabled and it is enabled again.
 #[test]
 fn one_field_is_enabled_at_a_time() {
-    let (mut compositor, a, mut client) = focused_field();
+    let (mut compositor, _, mut client) = focused_field();
     client.enable_text_field(true);
     client.add_text_field();
     client.enable_text_field(true);
     // The second is not the one enabled: disabling it leaves the first so.
     client.enable_text_field(false);
     client.roundtrip(&mut compositor);
-    assert!(compositor.text_field_enabled(a));
+    assert!(compositor.text_field_enabled());
 }
 
 /// A client's fields past 32 on a seat are inert, never entered, and the client goes on.
 #[test]
 fn a_clients_fields_are_bounded() {
-    let (mut compositor, a, mut client) = focused_field();
+    let (mut compositor, _, mut client) = focused_field();
     for _ in 0..100 {
         client.add_text_field();
     }
@@ -384,16 +381,16 @@ fn a_clients_fields_are_bounded() {
     assert_eq!(client.state.text_events.len(), 32);
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
-    assert!(!compositor.text_field_enabled(a), "the last is inert");
+    assert!(!compositor.text_field_enabled(), "the last is inert");
 }
 
 /// A click outside a menu closes it, and its window's text field is entered again: a program
 /// whose field was enabled may enable it and take text.
 #[test]
 fn a_field_is_entered_again_once_a_click_closes_a_menu() {
-    let (mut compositor, a, mut client) = focused_field();
-    let window = windows_of(&compositor, a)[0];
-    click(&mut compositor, a, window, BUTTON_LEFT);
+    let (mut compositor, _, mut client) = focused_field();
+    let window = windows_of(&compositor)[0];
+    click(&mut compositor, window, BUTTON_LEFT);
     client.roundtrip(&mut compositor);
     let press = client.state.events.iter().find_map(|event| match event {
         InputEvent::Button {
@@ -421,11 +418,11 @@ fn a_field_is_entered_again_once_a_click_closes_a_menu() {
     // The window itself ends past the menu: a point of the output outside both.
     let (output, _, _) = inside(&compositor, window);
     compositor
-        .pointer_move(a, Some(output), 1900.0, 1000.0)
+        .pointer_move(Some(output), 1900.0, 1000.0)
         .expect("a move");
     for pressed in [true, false] {
         compositor
-            .pointer_button(a, BUTTON_LEFT, pressed)
+            .pointer_button(BUTTON_LEFT, pressed)
             .expect("a button");
     }
     client.roundtrip(&mut compositor);
@@ -437,27 +434,27 @@ fn a_field_is_entered_again_once_a_click_closes_a_menu() {
     );
     client.enable_text_field(true);
     client.roundtrip(&mut compositor);
-    assert!(compositor.text_field_enabled(a));
+    assert!(compositor.text_field_enabled());
 }
 
 /// An `enable` asked before the keyboard left, never committed, does not count once the keyboard
 /// came back: an `enter` forgets it, as the protocol asks.
 #[test]
 fn an_enable_asked_before_an_enter_does_not_count_after_it() {
-    let (mut compositor, a, mut client) = focused_field();
+    let (mut compositor, _, mut client) = focused_field();
     client.ask_text_field_enabled();
     client.roundtrip(&mut compositor);
-    let first = windows_of(&compositor, a)[0];
-    let mut other = InputClient::connect(&mut compositor, a, "agent-2");
+    let first = windows_of(&compositor)[0];
+    let mut other = InputClient::connect(&mut compositor, "agent-2");
     open(&mut other, &mut compositor);
     settle(&mut compositor);
-    let second = windows_of(&compositor, a)[1];
-    click(&mut compositor, a, second, BUTTON_LEFT);
+    let second = windows_of(&compositor)[1];
+    click(&mut compositor, second, BUTTON_LEFT);
     settle(&mut compositor);
-    click(&mut compositor, a, first, BUTTON_LEFT);
+    click(&mut compositor, first, BUTTON_LEFT);
     settle(&mut compositor);
     client.roundtrip(&mut compositor);
     client.commit_text_field();
     client.roundtrip(&mut compositor);
-    assert!(!compositor.text_field_enabled(a));
+    assert!(!compositor.text_field_enabled());
 }

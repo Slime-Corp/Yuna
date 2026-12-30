@@ -21,7 +21,6 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
     ext_image_copy_capture_session_v1,
 };
 use yuna::Compositor;
-use yuna_types::SeatId;
 
 use crate::client::Client;
 
@@ -81,9 +80,9 @@ pub struct CaptureState {
 }
 
 impl CaptureClient {
-    /// Connects a client of `seat` and binds the capture globals; panics when one is missing.
-    pub fn connect(compositor: &mut Compositor, seat: SeatId) -> CaptureClient {
-        let client = Client::connect_to(compositor, seat);
+    /// Connects a client and binds the capture globals; panics when one is missing.
+    pub fn connect(compositor: &mut Compositor) -> CaptureClient {
+        let client = Client::connect(compositor);
         CaptureClient::bind_capture(client, compositor)
     }
 

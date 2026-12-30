@@ -1204,7 +1204,7 @@ fn a_window_the_layout_refuses_still_gets_frame_callbacks() {
     let mut compositor = manual_compositor();
     let mut client = Client::connect(&mut compositor);
     compositor
-        .hold_window_id_in_layout(OWNER_SEAT, WindowId(1))
+        .hold_window_id_in_layout(WindowId(1))
         .expect("the id is taken");
     let w = open_and_commit(&mut compositor, &mut client, RED);
     let committed_at = compositor.now();

@@ -26,7 +26,7 @@ use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_output::RefreshAt;
 use yuna_render::{Readback, RenderError};
-use yuna_types::{FrameId, OutputId, PixelRect, Rect, SeatId, WindowId};
+use yuna_types::{FrameId, OutputId, PixelRect, Rect, WindowId};
 
 use crate::Error;
 use crate::capture_task::Job;
@@ -586,7 +586,7 @@ fn hidden(window: WindowId) -> String {
 }
 
 impl State {
-    /// Asks a capture of `target` on agent seat `seat`'s output, at `size`, scaled down to `most`
+    /// Asks a capture of `target` on the seat's output, at `size`, scaled down to `most`
     /// pixels a side at most. Refused, with what
     /// to do, for an output or a window it has not, a hidden window, and a region off its
     /// output. Its pixels come in [`State::take_captures`], at its output's newest frame. A
@@ -594,11 +594,11 @@ impl State {
     /// where that arrangement puts it, or fails if it hides it.
     pub(crate) fn capture(
         &mut self,
-        seat: SeatId,
         target: CaptureTarget,
         size: CaptureSize,
         most: Option<NonZeroU32>,
     ) -> Result<CaptureTicket, Error> {
+        let seat = self.seat_id();
         let output = match target {
             CaptureTarget::Output { output, region } => {
                 let output = match output {
@@ -667,31 +667,27 @@ impl State {
         std::mem::take(&mut self.captured)
     }
 
-    /// Where on its output `target`, of agent seat `seat`, is shown now, in its physical pixels:
+    /// Where on its output `target`, of the agent's seat, is shown now, in its physical pixels:
     /// what a capture of it would read. None where one would be refused or fail, saying why, and
     /// while the layout waits to be arranged.
-    pub(crate) fn shown_at(
-        &self,
-        seat: SeatId,
-        target: CaptureTarget,
-    ) -> Option<(OutputId, PixelRect)> {
-        let area = self.area_shown(seat, target, CaptureSize::Physical)?;
+    pub(crate) fn shown_at(&self, target: CaptureTarget) -> Option<(OutputId, PixelRect)> {
+        let area = self.area_shown(target, CaptureSize::Physical)?;
         Some((area.mapping.output, area.part()))
     }
 
     /// The width and height of the image a capture would have now; none as for [`State::shown_at`].
     pub(crate) fn image_size(
         &self,
-        seat: SeatId,
         target: CaptureTarget,
         size: CaptureSize,
         most: Option<NonZeroU32>,
     ) -> Option<(u32, u32)> {
-        let mapping = self.area_shown(seat, target, size)?.within(most).mapping;
+        let mapping = self.area_shown(target, size)?.within(most).mapping;
         Some((mapping.width, mapping.height))
     }
 
-    fn area_shown(&self, seat: SeatId, target: CaptureTarget, size: CaptureSize) -> Option<Area> {
+    fn area_shown(&self, target: CaptureTarget, size: CaptureSize) -> Option<Area> {
+        let seat = self.seat_id();
         let index = match target {
             CaptureTarget::Output { output, .. } => self.outputs.iter().position(|kept| {
                 kept.seat == seat && output.is_none_or(|output| output == kept.id)

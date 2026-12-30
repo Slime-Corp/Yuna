@@ -210,8 +210,8 @@ impl Server {
             most: call.max_size,
         };
         let stage = match stillness {
-            Some(stillness) => self.start_settling(key, seat, picture, stillness),
-            None => self.ask_frame(key, seat, picture, MAX_WAIT),
+            Some(stillness) => self.start_settling(key, picture, stillness),
+            None => self.ask_frame(key, picture, MAX_WAIT),
         };
         match stage {
             Ok(stage) => {
@@ -233,18 +233,17 @@ impl Server {
     fn ask_frame(
         &mut self,
         key: u64,
-        seat: SeatId,
         picture: Picture,
         wait: Duration,
     ) -> Result<CaptureStage, String> {
         let Picture { target, size, most } = picture;
-        let image = self.compositor.image_size(seat, target, size, most);
+        let image = self.compositor.image_size(target, size, most);
         if let Some(refusal) = image.and_then(too_large) {
             return Err(refusal);
         }
         let ticket = self
             .compositor
-            .capture(seat, target, size, most)
+            .capture(target, size, most)
             .map_err(|error| error.to_string())?;
         match self.arm_wait_timer(key, wait, Source::CaptureTimeout) {
             Ok(timer) => Ok(CaptureStage::Copying { ticket, timer }),
@@ -259,14 +258,13 @@ impl Server {
     fn start_settling(
         &mut self,
         key: u64,
-        seat: SeatId,
         picture: Picture,
         (still, wait): (Duration, Duration),
     ) -> Result<CaptureStage, String> {
-        let shown = self.compositor.shown_at(seat, picture.target);
+        let shown = self.compositor.shown_at(picture.target);
         if shown.is_none() && !self.compositor.arrangement_pending() {
             // It cannot be captured: the compositor says why.
-            return self.ask_frame(key, seat, picture, MAX_WAIT);
+            return self.ask_frame(key, picture, MAX_WAIT);
         }
         let timer = self
             .arm_wait_timer(key, still, Source::WaitingCall)
@@ -289,11 +287,11 @@ impl Server {
     pub(super) fn look_at_capture(&mut self, index: usize) {
         let now = self.compositor.now();
         let arranging = self.compositor.arrangement_pending();
-        let (key, seat) = (self.captures[index].key, self.captures[index].seat);
+        let key = self.captures[index].key;
         let CaptureStage::Settling(settling) = &mut self.captures[index].stage else {
             return;
         };
-        let shown = self.compositor.shown_at(seat, settling.picture.target);
+        let shown = self.compositor.shown_at(settling.picture.target);
         let watched = settling.watch.as_ref();
         let moved = shown != watched.and_then(|watch| Some((watch.output(), watch.part()?)));
         if moved || arranging {
@@ -328,7 +326,7 @@ impl Server {
         // The whole call within [`MAX_WAIT`], or little more.
         let waited = now.saturating_sub(settling.began);
         let left = MAX_WAIT.saturating_sub(waited).max(LEAST_FRAME_WAIT);
-        match self.ask_frame(key, seat, picture, left) {
+        match self.ask_frame(key, picture, left) {
             Ok(stage) => {
                 let capture = &mut self.captures[index];
                 capture.still = Some(still);

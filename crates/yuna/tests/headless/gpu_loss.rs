@@ -7,9 +7,7 @@
 use std::time::{Duration, Instant};
 
 use rustix::fs::SealFlags;
-use yuna::{
-    AGENT_SEAT, Compositor, Fault, FrameOutcome, FrameRecord, HeldFrames, PageLimits, Reopened,
-};
+use yuna::{Compositor, Fault, FrameOutcome, FrameRecord, HeldFrames, PageLimits, Reopened};
 use yuna_clock::ClockMode;
 use yuna_types::PixelRect;
 
@@ -53,7 +51,7 @@ impl Story {
             records: 100,
         };
         self.compositor
-            .frames(AGENT_SEAT, self.output, 0, limits)
+            .frames(self.output, 0, limits)
             .expect("the output's frames")
             .frames
     }
@@ -113,7 +111,7 @@ fn every_window_keeps_its_picture() {
     }
     let other = story
         .compositor
-        .add_output(AGENT_SEAT, small_output())
+        .add_output(small_output())
         .expect("another output");
     story.settle();
     let whole = PixelRect {

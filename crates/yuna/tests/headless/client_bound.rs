@@ -37,11 +37,11 @@ fn round(compositor: &mut Compositor) {
 }
 
 /// `count` in-process clients of `seat`, which must all connect.
-fn fill(compositor: &mut Compositor, seat: SeatId, count: usize) -> Vec<UnixStream> {
+fn fill(compositor: &mut Compositor, count: usize) -> Vec<UnixStream> {
     (0..count)
         .map(|n| {
             compositor
-                .connect_client_to(seat)
+                .connect_client()
                 .unwrap_or_else(|error| panic!("client {n} of {count} connects: {error}"))
         })
         .collect()
@@ -105,9 +105,9 @@ fn a_seats_257th_client_in_process_is_refused_until_one_leaves() {
         return;
     }
     let (mut compositor, seat) = compositor_with_a_seat();
-    let mut clients = fill(&mut compositor, seat, MAX_CLIENTS_PER_SEAT);
+    let mut clients = fill(&mut compositor, MAX_CLIENTS_PER_SEAT);
     let refused = compositor
-        .connect_client_to(seat)
+        .connect_client()
         .expect_err("the 257th client is refused");
     let Error::Refused(reason) = &refused else {
         panic!("refused for another reason: {refused}");
@@ -118,22 +118,22 @@ fn a_seats_257th_client_in_process_is_refused_until_one_leaves() {
         "{reason}"
     );
     round(&mut compositor);
-    assert_eq!(compositor.client_pids(seat).len(), MAX_CLIENTS_PER_SEAT);
+    assert_eq!(compositor.client_pids().len(), MAX_CLIENTS_PER_SEAT);
 
     let gone = clients.pop().expect("a client");
     leave(gone);
     assert!(
-        compositor.connect_client_to(seat).is_err(),
+        compositor.connect_client().is_err(),
         "a place is free before the display read the client's end"
     );
     round(&mut compositor);
-    assert_eq!(compositor.client_pids(seat).len(), MAX_CLIENTS_PER_SEAT - 1);
+    assert_eq!(compositor.client_pids().len(), MAX_CLIENTS_PER_SEAT - 1);
     clients.push(
         compositor
-            .connect_client_to(seat)
+            .connect_client()
             .expect("the client that left freed its place"),
     );
-    assert!(compositor.connect_client_to(seat).is_err());
+    assert!(compositor.connect_client().is_err());
 }
 
 /// Past the bound, a connection through the seat's socket file is accepted and closed at once:
@@ -148,18 +148,18 @@ fn a_seats_socket_closes_its_257th_connection_and_serves_the_others() {
     ) {
         return;
     }
-    let (mut compositor, seat) = compositor_with_a_seat();
+    let (mut compositor, _) = compositor_with_a_seat();
     let folder = Folder::new("client-bound-socket");
     let path = folder.0.join("seat");
     compositor
-        .listen_for_seat(seat, path.clone())
+        .listen_for_seat(path.clone())
         .expect("the seat listens");
-    let twice = compositor.listen_for_seat(seat, folder.0.join("second"));
+    let twice = compositor.listen_for_seat(folder.0.join("second"));
     assert!(twice.is_err(), "a seat has one socket");
     let mut clients: Vec<UnixStream> = (0..MAX_CLIENTS_PER_SEAT)
         .map(|_| connect_through(&mut compositor, &path))
         .collect();
-    assert_eq!(compositor.client_pids(seat).len(), MAX_CLIENTS_PER_SEAT);
+    assert_eq!(compositor.client_pids().len(), MAX_CLIENTS_PER_SEAT);
     assert!(
         !closed_by_yuna(&mut clients[0]),
         "a client within the bound was closed"
@@ -175,7 +175,7 @@ fn a_seats_socket_closes_its_257th_connection_and_serves_the_others() {
         raw_sync(&mut compositor, &mut clients[0], 2),
         "the first client is answered"
     );
-    assert_eq!(compositor.client_pids(seat).len(), MAX_CLIENTS_PER_SEAT);
+    assert_eq!(compositor.client_pids().len(), MAX_CLIENTS_PER_SEAT);
 
     leave(clients.pop().expect("a client"));
     round(&mut compositor);
@@ -200,24 +200,23 @@ fn a_seats_xwayland_is_neither_counted_nor_refused() {
         return;
     }
     let mut seat = X11Seat::new("client-bound", &[at_1()], ClockMode::Real, off());
-    let id = seat.seat;
-    let mut clients = fill(&mut seat.compositor, id, MAX_CLIENTS_PER_SEAT);
+    let mut clients = fill(&mut seat.compositor, MAX_CLIENTS_PER_SEAT);
     let _x11 = seat.client();
     assert!(
         seat.compositor
-            .x11_display(id)
+            .x11_display()
             .and_then(|display| display.server)
             .is_some(),
         "Xwayland runs"
     );
-    assert!(seat.compositor.connect_client_to(id).is_err());
+    assert!(seat.compositor.connect_client().is_err());
 
     leave(clients.pop().expect("a client"));
     round(&mut seat.compositor);
     clients.push(
         seat.compositor
-            .connect_client_to(id)
+            .connect_client()
             .expect("Xwayland does not take a place"),
     );
-    assert!(seat.compositor.connect_client_to(id).is_err());
+    assert!(seat.compositor.connect_client().is_err());
 }

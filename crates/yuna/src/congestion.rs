@@ -12,7 +12,7 @@ use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use yuna_ipc::Departure;
-use yuna_types::{ClientId, SeatId};
+use yuna_types::ClientId;
 use yuna_wayland::{ClientWriter, Display};
 
 use crate::locks::lock;
@@ -62,7 +62,7 @@ impl State {
         let Some(data) = &self.serving.seat else {
             return;
         };
-        let (seat, stuck) = (data.id, &self.serving.stuck);
+        let stuck = &self.serving.stuck;
         let mut writer = ClientWriter::new(&self.display_handle);
         let mut found = Vec::new();
         for client in &data.clients {
@@ -71,7 +71,7 @@ impl State {
             }
         }
         for client in &found {
-            self.client_is_stuck(seat, client);
+            self.client_is_stuck(client);
         }
         if let Some(data) = &mut self.serving.seat {
             data.protocol.all_written();
@@ -80,14 +80,14 @@ impl State {
 
     /// Writes `client` the keymaps that wait for it, too many for one more. False when it takes them
     /// no more: it is ended.
-    pub(crate) fn write_keymaps_to(&mut self, seat: SeatId, client: ClientId) -> bool {
-        self.write_to(seat, client);
+    pub(crate) fn write_keymaps_to(&mut self, client: ClientId) -> bool {
+        self.write_to(client);
         if self.serving.stuck.has(client.0) {
             tracing::debug!(client = client.0, "a client that reads nothing is ended");
             self.end_client(client, Departure::NotReading);
             return false;
         }
-        let Some(data) = self.seat_mut(seat) else {
+        let Some(data) = self.seat_mut() else {
             return false;
         };
         data.protocol.written(client);
@@ -95,13 +95,13 @@ impl State {
     }
 
     /// Writes `client` what it was sent.
-    pub(crate) fn write_to(&mut self, seat: SeatId, client: ClientId) {
-        let served = self.seat(seat).and_then(|data| {
+    pub(crate) fn write_to(&mut self, client: ClientId) {
+        let served = self.seat().and_then(|data| {
             let mut clients = data.clients.iter();
             clients.find(|served| served.number == client.0)
         });
         if let Some(client) = served.cloned() {
-            self.flush_client(seat, &client);
+            self.flush_client(&client);
         }
     }
 
@@ -133,15 +133,15 @@ impl State {
         departed.why.clone()
     }
 
-    fn flush_client(&mut self, seat: SeatId, client: &SeatClient) {
+    fn flush_client(&mut self, client: &SeatClient) {
         let mut writer = ClientWriter::new(&self.display_handle);
         if !self.serving.stuck.has(client.number) && !writer.write(&client.id) {
-            self.client_is_stuck(seat, client);
+            self.client_is_stuck(client);
         }
     }
 
     /// `client`'s socket takes no more.
-    fn client_is_stuck(&mut self, seat: SeatId, client: &SeatClient) {
+    fn client_is_stuck(&mut self, client: &SeatClient) {
         let number = client.number;
         if self.rest.client_socket(number).is_none() {
             // Nothing could tell when it reads again.
@@ -153,7 +153,7 @@ impl State {
             id: yuna_wayland::ClientId::from_raw(client.id.clone()),
             watch: None,
         });
-        let Some(data) = self.seat_mut(seat) else {
+        let Some(data) = self.seat_mut() else {
             return;
         };
         data.protocol.congested(ClientId(number));
@@ -171,7 +171,7 @@ impl State {
         for token in self.serving.stuck.unwatched.drain(..) {
             handle.remove(token);
         }
-        let seat = self.serving.served.id();
+        let seat = self.seat_id();
         for client in &mut self.serving.stuck.clients {
             if client.watch.is_some() {
                 continue;
@@ -186,7 +186,7 @@ impl State {
                 handle,
                 Wake::of_seat(Source::ClientWritable, seat),
                 Generic::new(socket, Interest::WRITE, Mode::Level),
-                move |_, _, state| Ok(state.stuck_client_reads(seat, number)),
+                move |_, _, state| Ok(state.stuck_client_reads(number)),
             );
             match watched {
                 Ok(token) => client.watch = Some(token),
@@ -197,7 +197,7 @@ impl State {
 
     /// Client `number` takes some of what waits for it. Once it took it all, it is told where the
     /// pointer and the drag are now.
-    fn stuck_client_reads(&mut self, seat: SeatId, number: u64) -> PostAction {
+    fn stuck_client_reads(&mut self, number: u64) -> PostAction {
         let stuck = &self.serving.stuck.clients;
         let Some(index) = stuck.iter().position(|it| it.number == number) else {
             return PostAction::Remove;
@@ -209,15 +209,15 @@ impl State {
         }
         tracing::debug!(client = number, "a client reads again");
         self.serving.stuck.clients.swap_remove(index);
-        if let Some(data) = self.seat_mut(seat) {
+        if let Some(data) = self.seat_mut() {
             // The keymap before the keys that it reads.
             data.protocol.drained(ClientId(number), &mut out);
         }
-        self.with_seat(seat, |input, _, stamps, out| {
+        self.with_seat(|input, _, stamps, out| {
             let seat = input.seat_mut();
             seat.drained(ClientId(number), stamps.next(), out);
         });
-        self.x11_drag_catches_up(seat, number);
+        self.x11_drag_catches_up(number);
         PostAction::Remove
     }
 }

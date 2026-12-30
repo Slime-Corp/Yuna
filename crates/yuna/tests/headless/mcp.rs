@@ -325,7 +325,7 @@ fn vrr_and_hdr_outputs_are_listed_and_declared_colours_given_when_asked() {
                           "wait_ms": 10_000}}))}));
     assert_eq!(mcp.replies(), Vec::<Value>::new());
     // A window whose first buffer comes with PQ over BT.2020, the least an HDR10 client sends.
-    let mut colour = ColourClient::connect(mcp.server.compositor(), SeatId(seat), 3);
+    let mut colour = ColourClient::connect(mcp.server.compositor(), 3);
     let params = colour.params();
     params.set_tf_named(TransferFunction::St2084Pq);
     params.set_primaries_named(Primaries::Bt2020);
@@ -387,7 +387,7 @@ fn vrr_and_hdr_outputs_are_listed_and_declared_colours_given_when_asked() {
         assert_eq!(window, &without);
     }
     // A window that declared nothing gives an empty list.
-    let mut other = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut other = Client::connect(mcp.server.compositor());
     let undeclared = other.open_window(mcp.server.compositor());
     other.ack(undeclared);
     other.attach(undeclared, 400, 300, RED);
@@ -470,7 +470,7 @@ fn windows_waits_for_a_window_until_it_maps_its_time_is_up_or_it_is_cancelled() 
         json!({"windows": [], "timed_out": true})
     );
 
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = client.create_window();
     client.set_app_id_and_title(window, "org.example.Test", "Test");
     client.commit(window);
@@ -658,8 +658,8 @@ fn small_seat(mcp: &mut Mcp) -> u64 {
 
 /// A program of `seat` that copied text to its clipboard, and its source: it writes what it is
 /// asked only when a story says so, so that a `clipboard get` of the seat waits for it.
-fn start_copier(mcp: &mut Mcp, seat: u64) -> (SelectionClient, usize) {
-    let mut copier = crate::selection_mcp::focused_client(mcp, seat);
+fn start_copier(mcp: &mut Mcp) -> (SelectionClient, usize) {
+    let mut copier = crate::selection_mcp::focused_client(mcp);
     let source = copier.set_clipboard(&["text/plain;charset=utf-8"], copier.enter_serial());
     copier.roundtrip(mcp.server.compositor());
     (copier, source)
@@ -700,8 +700,8 @@ fn calls_ended_by_any_path_give_back_what_they_reserved() {
             let by_count = format!("{MAX_WAITING_CALLS} calls wait already");
             let mut mcp = Mcp::new(ClockMode::Manual);
             let mut seat = small_seat(&mut mcp);
-            let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
-            let (mut copier, mut source) = start_copier(&mut mcp, seat);
+            let mut client = Client::connect(mcp.server.compositor());
+            let (mut copier, mut source) = start_copier(&mut mcp);
             let mut sent: Vec<u64> = Vec::new();
             let mut most = 0;
             for step in &steps {
@@ -774,8 +774,8 @@ fn calls_ended_by_any_path_give_back_what_they_reserved() {
                         mcp = Mcp::new(ClockMode::Manual);
                         sent.clear();
                         seat = small_seat(&mut mcp);
-                        client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
-                        (copier, source) = start_copier(&mut mcp, seat);
+                        client = Client::connect(mcp.server.compositor());
+                        (copier, source) = start_copier(&mut mcp);
                     }
                     CallStep::Pause => std::thread::sleep(Duration::from_millis(30)),
                     _ => {}
@@ -1024,8 +1024,7 @@ fn the_seat_through_mcp_from_its_creation_to_its_closing() {
         assert_eq!(refused["isError"], json!(true), "seat {other}: {refused}");
     }
 
-    let mut client =
-        crate::input_client::InputClient::connect(mcp.server.compositor(), SeatId(a), "agent-2");
+    let mut client = crate::input_client::InputClient::connect(mcp.server.compositor(), "agent-2");
     let window = client.client.create_window();
     client.client.commit(window);
     client.roundtrip(mcp.server.compositor());
@@ -1266,7 +1265,7 @@ fn a_waiting_windows_call_outlives_its_outputs_new_mode() {
     crate::run_armed_deadlines(mcp.server.compositor());
     assert_eq!(mcp.replies(), Vec::<Value>::new());
 
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = client.create_window();
     client.set_app_id_and_title(window, "org.example.Late", "Late");
     client.commit(window);
@@ -1347,7 +1346,7 @@ fn vrr_min_0_turns_vrr_off_in_configure_alone() {
 fn a_waiting_windows_call_on_a_mapped_window_gets_its_place_in_the_new_mode() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = client.create_window();
     client.set_app_id_and_title(window, "org.example.Mapped", "Mapped");
     client.commit(window);
@@ -1401,7 +1400,7 @@ fn open_placed_window(mcp: &mut Mcp, client: &mut Client, app_id: &str, title: &
 fn windows_pages_by_id() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let windows: Vec<usize> = (0..5)
         .map(|n| open_placed_window(&mut mcp, &mut client, "org.example.Pages", &format!("{n}")))
         .collect();
@@ -1484,7 +1483,7 @@ fn a_windows_reply_stops_before_1_mib_and_reads_on() {
         assert_eq!(done["isError"], json!(false), "{done}");
     }
     let text = format!("\"{}\"", "\u{1}".repeat(600));
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let count = 170;
     // The first commits, then the first buffers, ten windows a round trip: the texts of more
     // would fill the socket's buffer before Yuna reads them.
@@ -1581,7 +1580,7 @@ fn an_events_reply_stops_before_1_mib_and_reads_on() {
     mcp.send(&tool_request(500, "events", waiting));
     assert_eq!(mcp.replies(), Vec::<Value>::new());
     let text = "\u{1}".repeat(600);
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let count = 170;
     // The first commits, then the first buffers, ten windows a round trip, as in
     // `a_windows_reply_stops_before_1_mib_and_reads_on`: the compositor alone runs meanwhile,
@@ -1836,7 +1835,7 @@ fn events_tell_a_window_opened_then_closed_in_order() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
     let start = cursor(&mut mcp, seat);
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = open_placed_window(&mut mcp, &mut client, "org.example.Events", "One");
     let opened = events(&mut mcp, json!({"seat": seat, "after": start}));
     assert_eq!(
@@ -1884,7 +1883,7 @@ fn a_window_opened_and_closed_in_one_round_is_told_opened_then_closed() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
     let start = cursor(&mut mcp, seat);
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = client.create_window();
     client.set_app_id_and_title(window, "org.example.Brief", "Brief");
     client.commit(window);
@@ -1916,7 +1915,7 @@ fn events_tell_a_windows_state_and_its_workspace_by_id_as_windows_gives_them() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
     let start = cursor(&mut mcp, seat);
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     open_placed_window(&mut mcp, &mut client, "org.example.State", "State");
     let listed = mcp.call("windows", json!({"seat": seat}));
     let window = listed["json"]["windows"][0].clone();
@@ -2011,7 +2010,7 @@ fn a_seat_numbers_its_events_from_1_and_refuses_a_cursor_past_its_newest() {
 fn events_wait_from_now_and_kinds_filter_them() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
-    let mut first = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut first = Client::connect(mcp.server.compositor());
     open_placed_window(&mut mcp, &mut first, "org.example.First", "First");
     // An event of the past, which no call without `after` gives.
     let now = events(&mut mcp, json!({"seat": seat}));
@@ -2024,7 +2023,7 @@ fn events_wait_from_now_and_kinds_filter_them() {
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!(mcp.replies(), Vec::<Value>::new());
 
-    let mut second = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut second = Client::connect(mcp.server.compositor());
     open_placed_window(&mut mcp, &mut second, "org.example.Second", "Second");
     let waited = crate::tool_result::result_json(&mcp.reply_to(700)["result"]).clone();
     assert_eq!(kinds(&waited)[0], "window_opened", "{waited}");
@@ -2076,7 +2075,7 @@ fn events_wait_from_now_and_kinds_filter_them() {
 fn a_title_changed_1500_times_in_a_round_is_one_event() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = open_placed_window(&mut mcp, &mut client, "org.example.Titles", "title");
     let start = cursor(&mut mcp, seat);
     for n in 0..1_500 {
@@ -2159,7 +2158,7 @@ fn a_waiting_events_call_fails_with_its_seat_and_is_dropped_when_cancelled() {
                       "params": {"requestId": 801, "reason": "the test"}}),
     );
     assert_eq!(mcp.replies(), Vec::<Value>::new());
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     open_placed_window(&mut mcp, &mut client, "org.example.Waited", "Waited");
     // Every reply up to 800's, and those after: a 801 answered with it would be among them.
     let mut replies = replies_until(&mut mcp, 800);
@@ -2216,7 +2215,7 @@ fn an_output_removed_is_told_with_each_window_it_moved() {
                "scale": 1}),
     );
     let other = created["json"]["output"]["id"].clone();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     open_placed_window(&mut mcp, &mut client, "org.example.A", "A");
     open_placed_window(&mut mcp, &mut client, "org.example.B", "B");
     let listed = mcp.call("windows", json!({"seat": seat}));
@@ -2271,7 +2270,7 @@ fn a_protocol_error_is_told_with_its_interface_code_and_message() {
 
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = open_placed_window(&mut mcp, &mut client, "org.example.Broken", "Broken");
     let start = cursor(&mut mcp, seat);
     client.create_popup_on_window_surface(window, Parent::Window(window));
@@ -2308,8 +2307,7 @@ fn a_client_that_reads_nothing_while_it_is_typed_to_is_told_so() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
     let name = format!("agent-{seat}");
-    let mut client =
-        crate::input_client::InputClient::connect(mcp.server.compositor(), SeatId(seat), &name);
+    let mut client = crate::input_client::InputClient::connect(mcp.server.compositor(), &name);
     let window = client.client.create_window();
     client.client.commit(window);
     client.roundtrip(mcp.server.compositor());
@@ -2359,8 +2357,7 @@ fn a_client_that_quits_while_it_reads_nothing_is_told_closed() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
     let name = format!("agent-{seat}");
-    let mut client =
-        crate::input_client::InputClient::connect(mcp.server.compositor(), SeatId(seat), &name);
+    let mut client = crate::input_client::InputClient::connect(mcp.server.compositor(), &name);
     let window = client.client.create_window();
     client.client.commit(window);
     client.roundtrip(mcp.server.compositor());
@@ -2414,12 +2411,12 @@ fn refused_connections_are_told_once_a_second_at_most() {
     let path = folder.0.join("seat");
     let compositor = mcp.server.compositor();
     compositor
-        .listen_for_seat(SeatId(seat), path.clone())
+        .listen_for_seat(path.clone())
         .expect("the seat listens");
     let _clients: Vec<UnixStream> = (0..MAX_CLIENTS_PER_SEAT)
         .map(|_| {
             compositor
-                .connect_client_to(SeatId(seat))
+                .connect_client()
                 .expect("a client within the bound connects")
         })
         .collect();
@@ -2475,7 +2472,7 @@ fn refused_connections_are_told_once_a_second_at_most() {
 fn a_client_that_only_draws_makes_no_look() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     open_placed_window(&mut mcp, &mut client, "org.example.Other", "Other");
     let window = open_placed_window(&mut mcp, &mut client, "org.example.Game", "Game");
     cursor(&mut mcp, seat);
@@ -2597,7 +2594,7 @@ fn a_workspaces_name_is_bounded_where_windows_repeats_it() {
         json!({"action": "focus", "seat": seat, "name": at_bound}),
     );
     assert_eq!(shown["isError"], json!(false), "{shown}");
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     for n in 0..30 {
         open_placed_window(&mut mcp, &mut client, "org.example.Long", &n.to_string());
     }
@@ -2647,7 +2644,7 @@ fn a_workspaces_name_is_bounded_where_windows_repeats_it() {
 fn a_workspaces_name_past_its_bound_is_refused_wherever_it_is_named() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     open_placed_window(&mut mcp, &mut client, "org.example.Named", "Named");
     let listed = mcp.call("windows", json!({"seat": seat}));
     let window = listed["json"]["windows"][0]["id"].clone();
@@ -2809,7 +2806,7 @@ fn hold_answers(mcp: &mut Mcp, until: Instant) -> HeldAnswers {
             .expect("the server dispatches");
     }
     let queued = mcp.server.queued_output();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     open_placed_window(mcp, &mut client, "org.example.Held", "Held");
     for _ in 0..10 {
         mcp.server
@@ -2943,7 +2940,7 @@ fn the_answers_held_are_written_in_order_when_yuna_stops() {
 fn frames_tell_a_frames_inputs_commits_causes_and_presentation() {
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
-    let mut client = Client::connect_to(mcp.server.compositor(), SeatId(seat));
+    let mut client = Client::connect(mcp.server.compositor());
     let window = open_placed_window(&mut mcp, &mut client, "org.example.Frames", "frames");
     let listed = mcp.call("outputs", json!({"action": "list", "seat": seat}));
     let output = listed["json"]["outputs"][0]["id"].clone();

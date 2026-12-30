@@ -758,7 +758,6 @@ impl Xwayland {
         state.x11_server_started(id, seat, scale);
         let connected = state
             .insert_xwayland_client(
-                seat,
                 spawned.wayland,
                 scale,
                 id,

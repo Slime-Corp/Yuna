@@ -274,7 +274,7 @@ impl State {
     /// At the round's end: watches the processes that began to read a keymap in it, and no longer
     /// those that are over.
     pub(crate) fn watch_keymap_readers(&mut self, handle: &LoopHandle<'static, State>) {
-        let seat = self.serving.served.id();
+        let seat = self.seat_id();
         let mut unwatchable = Vec::new();
         let readings = &mut self.serving.virtual_input.keymaps;
         if readings.of.is_empty() && readings.unwatched.is_empty() && readings.unreaped.is_empty() {

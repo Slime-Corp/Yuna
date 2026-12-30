@@ -26,7 +26,6 @@ use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{self, Zw
 use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
-use yuna_types::SeatId;
 
 use crate::Error;
 use crate::frame_record::InputKind;
@@ -46,11 +45,6 @@ const MAX_TEXT_FIELDS_PER_CLIENT: usize = 32;
 /// never entered, and not kept.
 #[derive(Default)]
 pub(crate) struct TextFields {
-    seats: HashMap<SeatId, SeatTextFields>,
-}
-
-#[derive(Default)]
-struct SeatTextFields {
     /// The surface with the seat's keyboard, whose client's fields are entered.
     focus: Option<WlSurface>,
     /// The field enabled there.
@@ -65,8 +59,8 @@ pub(crate) struct Manager;
 
 /// A text field's data.
 pub(crate) struct TextField {
-    /// The seat it is kept for; none for a field never entered.
-    seat: Option<SeatId>,
+    /// Whether it is kept; one that is not is inert, never entered.
+    kept: bool,
     state: Mutex<FieldState>,
 }
 
@@ -90,7 +84,7 @@ pub(crate) fn manager_global(display: &DisplayHandle) {
     display.create_global::<State, ZwpTextInputManagerV3, _>(1, Manager);
 }
 
-impl SeatTextFields {
+impl TextFields {
     /// The surface with the keyboard, while it is there.
     fn focus(&self) -> Option<&WlSurface> {
         self.focus.as_ref().filter(|surface| surface.is_alive())
@@ -156,46 +150,46 @@ impl SeatTextFields {
 }
 
 impl State {
-    /// Makes Yuna the input method of agent seat `seat`, before any client has its keyboard.
-    pub(crate) fn act_as_input_method(&mut self, seat: SeatId) {
-        self.serving.text_fields.seats.entry(seat).or_default();
+    /// Makes Yuna the input method of its agent's seat, before any client has its keyboard.
+    pub(crate) fn act_as_input_method(&mut self) {
+        self.serving.text_fields = Some(TextFields::default());
     }
 
-    /// Forgets the text fields of `seat`, which is being removed.
-    pub(crate) fn forget_seat_text_fields(&mut self, seat: SeatId) {
-        self.serving.text_fields.seats.remove(&seat);
+    /// Forgets the text fields of the seat, which closes.
+    pub(crate) fn forget_seat_text_fields(&mut self) {
+        self.serving.text_fields = None;
     }
 
-    /// `seat`'s keyboard is about to leave the surface it is on: its text fields are left.
-    pub(crate) fn leave_text_fields(&mut self, seat: SeatId) {
-        if let Some(fields) = self.serving.text_fields.seats.get_mut(&seat) {
+    /// The seat's keyboard is about to leave the surface it is on: its text fields are left.
+    pub(crate) fn leave_text_fields(&mut self) {
+        if let Some(fields) = &mut self.serving.text_fields {
             fields.leave();
         }
     }
 
-    /// `seat`'s keyboard is on `surface` now, or on none: its client's text fields are entered.
-    pub(crate) fn enter_text_fields(&mut self, seat: SeatId, surface: Option<WlSurface>) {
-        if let Some(fields) = self.serving.text_fields.seats.get_mut(&seat) {
+    /// The seat's keyboard is on `surface` now, or on none: its client's text fields are entered.
+    pub(crate) fn enter_text_fields(&mut self, surface: Option<WlSurface>) {
+        if let Some(fields) = &mut self.serving.text_fields {
             fields.enter(surface);
         }
     }
 
-    /// The text field enabled where `seat`'s keyboard is, if any.
-    fn enabled_text_field(&self, seat: SeatId) -> Option<&ZwpTextInputV3> {
-        let fields = self.serving.text_fields.seats.get(&seat)?;
+    /// The text field enabled where the seat's keyboard is, if any.
+    fn enabled_text_field(&self) -> Option<&ZwpTextInputV3> {
+        let fields = self.serving.text_fields.as_ref()?;
         fields.focus()?;
         fields.enabled.as_ref()
     }
 
-    /// Whether a text field is enabled where `seat`'s keyboard is.
-    pub(crate) fn text_field_enabled(&self, seat: SeatId) -> bool {
-        self.enabled_text_field(seat).is_some()
+    /// Whether a text field is enabled where the seat's keyboard is.
+    pub(crate) fn text_field_enabled(&self) -> bool {
+        self.enabled_text_field().is_some()
     }
 
-    /// Gives the text field enabled where `seat`'s keyboard is `text` as committed, replacing
+    /// Gives the text field enabled where the seat's keyboard is `text` as committed, replacing
     /// any text being composed, in pieces of [`MAX_TEXT_BYTES`] at most. Refused when no text
     /// field is enabled there, and for a NUL.
-    pub(crate) fn commit_text(&mut self, seat: SeatId, text: &str) -> Result<(), Error> {
+    pub(crate) fn commit_text(&mut self, text: &str) -> Result<(), Error> {
         refuse_nul(text)?;
         let mut rest = text;
         while !rest.is_empty() {
@@ -204,7 +198,7 @@ impl State {
                 end -= 1;
             }
             let (piece, after) = rest.split_at(end);
-            self.send_to_text_field(seat, |field| field.commit_string(Some(piece.to_owned())))?;
+            self.send_to_text_field(|field| field.commit_string(Some(piece.to_owned())))?;
             // Each piece written out before the next, so that a long text never grows the
             // client's buffer past one piece (ADR-0147).
             self.flush_clients();
@@ -213,11 +207,11 @@ impl State {
         Ok(())
     }
 
-    /// Shows `text` as being composed in the text field enabled where agent seat `seat`'s
+    /// Shows `text` as being composed in the text field enabled where the seat's
     /// keyboard is, its cursor at its end; empty text clears it. Refused on the owner's seat,
     /// when no text field is enabled there, for a NUL, and past [`MAX_TEXT_BYTES`].
-    pub(crate) fn compose_text(&mut self, seat: SeatId, text: &str) -> Result<(), Error> {
-        self.check_is_agents(seat)?;
+    pub(crate) fn compose_text(&mut self, text: &str) -> Result<(), Error> {
+        self.check_is_agents()?;
         refuse_nul(text)?;
         if text.len() > MAX_TEXT_BYTES {
             return Err(Error::Refused(format!(
@@ -225,21 +219,17 @@ impl State {
             )));
         }
         let end = i32::try_from(text.len()).unwrap_or(i32::MAX);
-        self.send_to_text_field(seat, |field| {
+        self.send_to_text_field(|field| {
             if !text.is_empty() {
                 field.preedit_string(Some(text.to_owned()), end, end);
             }
         })
     }
 
-    /// Sends `events` to the enabled text field of `seat`, then `done`, which applies them: a
+    /// Sends `events` to the enabled text field of the seat, then `done`, which applies them: a
     /// `done` without a preedit string clears the one shown.
-    fn send_to_text_field(
-        &mut self,
-        seat: SeatId,
-        events: impl Fn(&ZwpTextInputV3),
-    ) -> Result<(), Error> {
-        let Some(field) = self.enabled_text_field(seat) else {
+    fn send_to_text_field(&mut self, events: impl Fn(&ZwpTextInputV3)) -> Result<(), Error> {
+        let Some(field) = self.enabled_text_field() else {
             return Err(Error::Refused(
                 "no text field is enabled where the keyboard is".to_owned(),
             ));
@@ -249,7 +239,7 @@ impl State {
             .data::<TextField>()
             .map_or(0, |data| data.lock().commits);
         field.done(commits);
-        self.record_input(seat, InputKind::Text);
+        self.record_input(InputKind::Text);
         Ok(())
     }
 }
@@ -291,17 +281,17 @@ impl Dispatch<ZwpTextInputManagerV3, Manager> for State {
         let zwp_text_input_manager_v3::Request::GetTextInput { id, .. } = request else {
             return;
         };
-        let seat = state.seat_of_new_text_field(client);
+        let kept = state.keeps_new_text_field(client);
         let client = client.id();
         let field = data_init.init(
             id,
             TextField {
-                seat,
+                kept,
                 state: Mutex::default(),
             },
         );
-        let Some(fields) = seat.and_then(|seat| state.serving.text_fields.seats.get_mut(&seat))
-        else {
+        let fields = state.serving.text_fields.as_mut().filter(|_| kept);
+        let Some(fields) = fields else {
             return;
         };
         if let Some(surface) = fields.focus_of(&client) {
@@ -312,17 +302,18 @@ impl Dispatch<ZwpTextInputManagerV3, Manager> for State {
 }
 
 impl State {
-    /// The seat a new text field of `client` is kept for, if Yuna is its input method and the
-    /// client is within its bound.
-    fn seat_of_new_text_field(&self, client: &Client) -> Option<SeatId> {
-        let seat = self.serving.served.id();
-        let fields = self.serving.text_fields.seats.get(&seat)?;
+    /// Whether a new text field of `client` is kept: Yuna is the seat's input method, and the client
+    /// is within its bound.
+    fn keeps_new_text_field(&self, client: &Client) -> bool {
+        let Some(fields) = &self.serving.text_fields else {
+            return false;
+        };
         let count = fields.fields.get(&client.id()).map_or(0, Vec::len);
         if count >= MAX_TEXT_FIELDS_PER_CLIENT {
             tracing::debug!("a text field is inert: its client has too many");
-            return None;
+            return false;
         }
-        Some(seat)
+        true
     }
 }
 
@@ -356,9 +347,7 @@ impl Dispatch<ZwpTextInputV3, TextField> for State {
                 _ => return,
             }
         };
-        let fields = data
-            .seat
-            .and_then(|seat| state.serving.text_fields.seats.get_mut(&seat));
+        let fields = state.serving.text_fields.as_mut().filter(|_| data.kept);
         // A field whose client does not have the keyboard was left, or never entered: what it
         // asks does not count.
         if let Some(fields) = fields
@@ -369,9 +358,7 @@ impl Dispatch<ZwpTextInputV3, TextField> for State {
     }
 
     fn destroyed(state: &mut State, client: ClientId, field: &ZwpTextInputV3, data: &TextField) {
-        let fields = data
-            .seat
-            .and_then(|seat| state.serving.text_fields.seats.get_mut(&seat));
+        let fields = state.serving.text_fields.as_mut().filter(|_| data.kept);
         let Some(fields) = fields else {
             return;
         };

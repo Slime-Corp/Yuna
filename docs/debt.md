@@ -217,10 +217,9 @@ read again.
   commits of its client wait for their drawing, with the depth times their number, 512 at most.
 - A Yuna serves one seat, and parts of it still sort by seat what holds one entry
   ([ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)). Each goes with the milestone that rewrites
-  its part, all at Stage 2a: the selections', text fields' and X11 drags' maps and the seat
-  parameter of `Compositor`'s methods at M2.12f (the seat's rest); the Xwaylands' at M2.17 (the X11
-  manager, a task); the layout's branch per seat, `yuna-motion`'s `Change::InstantFor`, the MCP
-  server's maps and the rest auditor's at M2.19 (the switch).
+  its part, all at Stage 2a: the Xwaylands' map at M2.17 (the X11 manager, a task); the layout's
+  branch per seat, `yuna-motion`'s `Change::InstantFor`, the MCP server's maps and the rest
+  auditor's at M2.19 (the switch).
 - An offer of a selection stays readable after its client loses the focus, where
   `wl_data_device` ends it. Kept: a program that pastes while its window loses the focus pastes
   what it showed, and it reads only what it was offered (`selection/protocol.rs`).

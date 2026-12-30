@@ -106,14 +106,14 @@ fn map_with_serial_held_back(
 /// and only then.
 fn draws_again(seat: &mut X11Seat, client: X11Client, window: Window) -> X11Client {
     rest(seat);
-    let before = seat.compositor.seat_commits(seat.seat);
+    let before = seat.compositor.seat_commits();
     let (client, ()) = step(&mut seat.compositor, client, move |client| {
         let geometry = client.geometry(window)?;
         client.draw(window, &Image::sharp(geometry.width, geometry.height))
     });
     let what = "Xwayland commits the refused window's new drawing, its frame callback sent";
     wait(&mut seat.compositor, what, |compositor| {
-        (compositor.seat_commits(seat.seat) > before).then_some(())
+        (compositor.seat_commits() > before).then_some(())
     });
     client
 }
@@ -128,7 +128,7 @@ fn fill_the_layout(seat: &mut X11Seat, held: usize) -> Vec<Client> {
     let mut left = MAX_WINDOWS - held;
     while left > 0 {
         let count = left.min(MAX_WINDOWS_PER_CLIENT);
-        let mut client = Client::connect_to(&mut seat.compositor, seat.seat);
+        let mut client = Client::connect(&mut seat.compositor);
         let windows: Vec<usize> = (0..count)
             .map(|_| {
                 let window = client.create_window();
@@ -183,9 +183,8 @@ fn a_window_the_layout_refuses_after_its_commit_gets_its_frame_callbacks() {
     let mut seat = X11Seat::new("refused-layout", &[small()], ClockMode::Real, off());
     let client = seat.client();
     let (client, first, opened, _) = open_drawn(&mut seat.compositor, client, &grey("first"));
-    let seat_id = seat.seat;
     seat.compositor
-        .hold_window_id_in_layout(seat_id, WindowId(opened.id.0 + 1))
+        .hold_window_id_in_layout(WindowId(opened.id.0 + 1))
         .expect("the layout takes the id");
 
     let (client, late) = map_with_serial_held_back(&mut seat, client, first);

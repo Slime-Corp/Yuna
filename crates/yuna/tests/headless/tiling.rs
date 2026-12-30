@@ -68,7 +68,7 @@ fn a_window_alone_fills_the_output_and_a_second_shares_it() {
     let mut mcp = server();
     let created = create(&mut mcp, &json!({}));
     let seat = created["json"]["seat"].as_u64().expect("a handle");
-    let mut client = Client::connect_to(mcp.server.compositor(), AGENT_SEAT);
+    let mut client = Client::connect(mcp.server.compositor());
     assert_eq!(open(&mut mcp, &mut client), (1888, 1048));
     assert_eq!(
         windows(&mut mcp, seat),
@@ -101,7 +101,7 @@ fn a_seat_created_floating_opens_windows_at_their_own_size() {
     assert_eq!(refused["isError"], json!(true), "{refused}");
     let created = create(&mut mcp, &json!({"floating": true}));
     let seat = created["json"]["seat"].as_u64().expect("a handle");
-    let mut client = Client::connect_to(mcp.server.compositor(), AGENT_SEAT);
+    let mut client = Client::connect(mcp.server.compositor());
     assert_eq!(open(&mut mcp, &mut client), (0, 0));
     assert_eq!(
         windows(&mut mcp, seat),
@@ -113,7 +113,7 @@ fn a_seat_created_floating_opens_windows_at_their_own_size() {
 
     let mut mcp = server();
     create(&mut mcp, &json!({"floating": false}));
-    let mut client = Client::connect_to(mcp.server.compositor(), AGENT_SEAT);
+    let mut client = Client::connect(mcp.server.compositor());
     assert_eq!(open(&mut mcp, &mut client), (1888, 1048));
 }
 

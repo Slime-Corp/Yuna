@@ -36,7 +36,7 @@ use wayland_server::protocol::wl_data_device_manager::DndAction;
 use wayland_server::protocol::wl_data_offer;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_seat::{DragId, Event, On};
-use yuna_types::{ClientId, SeatId, SurfaceId};
+use yuna_types::{ClientId, SurfaceId};
 
 use super::bridge::{MAX_X11_TRANSFERS, WaylandReader};
 use super::drag_session::{DragAction, DragKey, Effect, HeldPress, Pick, Pressed, SeatDrags};
@@ -400,12 +400,11 @@ impl FromWayland {
 }
 
 impl State {
-    /// A client of `seat` starts a drag of `source` from `origin`, naming the press of `serial`. The
+    /// A client of the seat starts a drag of `source` from `origin`, naming the press of `serial`. The
     /// seat's rules give it the pointer until the button is released, or refuse it, which its source
     /// is told. The drag's icon is not drawn: Yuna draws no cursor yet.
     pub(crate) fn start_drag(
         &mut self,
-        seat: SeatId,
         source: DragSource,
         origin: &WlSurface,
         icon: Option<&WlSurface>,
@@ -416,7 +415,7 @@ impl State {
         let running = drags.running;
         let drag = drags.add_wayland(source, origin);
         drags.running = Some(drag);
-        if !self.ask_drag(seat, DragId(drag), origin, serial) {
+        if !self.ask_drag(DragId(drag), origin, serial) {
             tracing::debug!("a drag is refused: its client holds no button of its serial");
             self.x11.drags.running = running;
             if let Some(refused) = self.x11.drags.from_wayland.remove(&drag) {
@@ -427,8 +426,8 @@ impl State {
         // What was over the last drag is no news of this one.
         self.x11.drags.last = None;
         let effects = self.x11.drags.sessions.wayland_started(drag, has_data);
-        self.apply_drag_effects(seat, effects);
-        self.deliver(seat);
+        self.apply_drag_effects(effects);
+        self.deliver();
         match icon {
             Some(icon) if give_role(icon, DRAG_ICON_ROLE).is_err() => Err(IconHasRole),
             _ => Ok(()),
@@ -447,9 +446,9 @@ impl State {
         }
     }
 
-    /// What a drag is over at `location` on `seat`.
-    pub(crate) fn drag_pick(&self, seat: SeatId, location: Point<f64, Logical>) -> DragPick {
-        match self.hit_test(seat, location, false) {
+    /// What a drag is over at `location` on the seat.
+    pub(crate) fn drag_pick(&self, location: Point<f64, Logical>) -> DragPick {
+        match self.hit_test(location, false) {
             None => DragPick {
                 pick: Pick::Nothing,
                 origin: None,
@@ -480,29 +479,24 @@ impl State {
         }
     }
 
-    /// `seat`'s pointer is at `location`, where a drag is over `pick`: its decisions are told, if
+    /// The seat's pointer is at `location`, where a drag is over `pick`: its decisions are told, if
     /// that is news.
-    pub(crate) fn drag_is_over(
-        &mut self,
-        seat: SeatId,
-        location: Point<f64, Logical>,
-        pick: DragPick,
-    ) {
+    pub(crate) fn drag_is_over(&mut self, location: Point<f64, Logical>, pick: DragPick) {
         let drags = &mut self.x11.drags;
         let is_news = |(at, over): &(_, DragPick)| *at != location || *over != pick;
         if drags.sessions.follows_motion() && drags.last.as_ref().is_none_or(is_news) {
             let effects = drags.sessions.moved(pick.pick.clone());
             drags.last = Some((location, pick));
-            self.apply_drag_effects(seat, effects);
+            self.apply_drag_effects(effects);
         }
         // After an X11 window that it leaves, whose answer no longer counts.
-        self.wayland_drag_is_over(seat);
+        self.wayland_drag_is_over();
     }
 
-    /// The Wayland drag that has the pointer, if any, is over what `seat`'s rules say: what the
+    /// The Wayland drag that has the pointer, if any, is over what the seat's rules say: what the
     /// programs that it left without their knowing answer no longer reaches its source.
-    fn wayland_drag_is_over(&self, seat: SeatId) {
-        let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
+    fn wayland_drag_is_over(&self) {
+        let rules = self.seat().and_then(|data| data.rules.as_ref());
         let Some((glue, rules)) = self.x11.drags.running().zip(rules) else {
             return;
         };
@@ -512,20 +506,20 @@ impl State {
         }
     }
 
-    /// `seat`'s pointer moves to `location`: an X11 program's drag is told what it is over. The
+    /// The seat's pointer moves to `location`: an X11 program's drag is told what it is over. The
     /// seat's rules ask it for a Wayland client's.
-    pub(crate) fn x11_drag_moves(&mut self, seat: SeatId, location: Point<f64, Logical>) {
+    pub(crate) fn x11_drag_moves(&mut self, location: Point<f64, Logical>) {
         let drags = &self.x11.drags;
         if drags.running.is_none() && drags.sessions.follows_motion() {
-            let pick = self.drag_pick(seat, location);
-            self.drag_is_over(seat, location, pick);
+            let pick = self.drag_pick(location);
+            self.drag_is_over(location, pick);
         }
     }
 
-    /// `seat`'s pointer looks again at what is under it: so does an X11 program's drag.
-    pub(crate) fn x11_drag_looks_again(&mut self, seat: SeatId) {
-        if let Some(place) = self.pointer_place(seat) {
-            self.x11_drag_moves(seat, place);
+    /// The seat's pointer looks again at what is under it: so does an X11 program's drag.
+    pub(crate) fn x11_drag_looks_again(&mut self) {
+        if let Some(place) = self.pointer_place() {
+            self.x11_drag_moves(place);
         }
     }
 
@@ -552,9 +546,9 @@ impl State {
         running.is_some_and(|glue| client_number(&glue.origin) == Some(client.0))
     }
 
-    /// Ends the drag that has `seat`'s pointer, if any, without a drop.
-    pub(crate) fn cancel_drag(&mut self, seat: SeatId) {
-        self.with_seat(seat, |input, space, stamps, out| {
+    /// Ends the drag that has the seat's pointer, if any, without a drop.
+    pub(crate) fn cancel_drag(&mut self) {
+        self.with_seat(|input, space, stamps, out| {
             if let Some(drag) = input.seat().drag() {
                 input
                     .seat_mut()
@@ -565,7 +559,7 @@ impl State {
 
     /// Carries out an event of a Wayland client's drag, on the client that it is over and on its
     /// source.
-    pub(crate) fn carry_out_drag(&mut self, seat: SeatId, event: &Event) {
+    pub(crate) fn carry_out_drag(&mut self, event: &Event) {
         match event {
             Event::DragEnter {
                 drag,
@@ -574,13 +568,13 @@ impl State {
                 serial,
                 at,
             } => {
-                let target = self.surface_named(seat, *surface);
+                let target = self.surface_named(*surface);
                 let glue = self.x11.drags.from_wayland.get(&drag.0);
                 let Some((target, source)) = target.zip(glue.map(|glue| glue.source.clone()))
                 else {
                     return;
                 };
-                let offer = self.drag_enters(seat, &source, &target, (at.x, at.y), *serial);
+                let offer = self.drag_enters(&source, &target, (at.x, at.y), *serial);
                 if let Some(glue) = self.x11.drags.from_wayland.get_mut(&drag.0) {
                     glue.entered.push(Entered {
                         client: *client,
@@ -590,7 +584,7 @@ impl State {
                     });
                 }
                 // An offer on each device, of some kilobytes each: written without waiting for a burst.
-                self.write_to(seat, *client);
+                self.write_to(*client);
             }
             Event::DragMotion {
                 drag,
@@ -646,15 +640,15 @@ impl State {
                 } else {
                     drags.sessions.wayland_cancelled(drag.0)
                 };
-                self.apply_drag_effects(seat, effects);
+                self.apply_drag_effects(effects);
             }
             _ => {}
         }
     }
 
-    /// `seat`'s pointer holds no button any more: an X11 program's drag waits for its source
+    /// The seat's pointer holds no button any more: an X11 program's drag waits for its source
     /// until the deadline armed here.
-    pub(crate) fn drag_released(&mut self, _seat: SeatId) {
+    pub(crate) fn drag_released(&mut self) {
         let now = self.clock.now();
         let drags = &mut self.x11.drags;
         if drags.sessions.is_empty() {
@@ -665,11 +659,11 @@ impl State {
         self.arm_drags_deadline();
     }
 
-    /// What a program does with `seat`'s press of `button`, as far as Yuna knows; none when the
+    /// What a program does with the seat's press of `button`, as far as Yuna knows; none when the
     /// pointer does not hold `button` on a window, or when no drag can start: from a Wayland client
     /// without a data device.
-    pub(crate) fn held_press(&self, seat: SeatId, button: u32) -> Option<HeldPress> {
-        let rules = self.seat(seat)?.rules.as_ref()?.seat();
+    pub(crate) fn held_press(&self, button: u32) -> Option<HeldPress> {
+        let rules = self.seat()?.rules.as_ref()?.seat();
         if !rules.buttons().any(|held| held == button) {
             return None;
         }
@@ -677,15 +671,15 @@ impl State {
         let running = drags.running();
         let surface = match running {
             Some(glue) => glue.origin.clone(),
-            None => self.pointer_surface(seat)?,
+            None => self.pointer_surface()?,
         };
         if self.x11_window_of_surface(&surface).is_none() {
-            drag_devices(self, seat, &surface).next()?;
+            drag_devices(self, &surface).next()?;
         }
         let not_accepted = running
             .filter(|glue| glue.source.is_alive())
             .zip(rules.drag_over())
-            .is_some_and(|(glue, on)| self.may_still_accept(seat, glue, on));
+            .is_some_and(|(glue, on)| self.may_still_accept(glue, on));
         Some(if not_accepted {
             HeldPress::Unsettled
         } else {
@@ -695,24 +689,24 @@ impl State {
 
     /// Whether the surface under a Wayland client's drag may accept it later: its program did not yet, or
     /// is still to be told of it and must answer, as from version 3 (`State::drag_enters`).
-    fn may_still_accept(&self, seat: SeatId, glue: &FromWayland, on: On) -> bool {
+    fn may_still_accept(&self, glue: &FromWayland, on: On) -> bool {
         if let Some(entered) = glue.entered_on(on) {
             let offer = entered.offer.as_ref();
             return offer.is_some_and(|offer| offer.offers_something() && !offer.is_accepted());
         }
-        let target = self.surface_named(seat, on.surface);
+        let target = self.surface_named(on.surface);
         let must_answer = |target| {
-            let mut devices = drag_devices(self, seat, &target);
+            let mut devices = drag_devices(self, &target);
             devices.any(|it| it.version() >= wl_data_offer::REQ_SET_ACTIONS_SINCE)
         };
         matches!(glue.source, DragSource::Client(_)) && target.is_some_and(must_answer)
     }
 
-    /// The X11 window `seat`'s pointer holds a button on, if it holds one on an X11 window: the
+    /// The X11 window the seat's pointer holds a button on, if it holds one on an X11 window: the
     /// surface that the press keeps it on, paired with a window of an Xwayland.
-    fn pressed_x11(&self, seat: SeatId) -> Option<Pressed> {
-        self.seat(seat)?.rules.as_ref()?.seat().buttons().next()?;
-        let surface = self.pointer_surface(seat)?;
+    fn pressed_x11(&self) -> Option<Pressed> {
+        self.seat()?.rules.as_ref()?.seat().buttons().next()?;
+        let surface = self.pointer_surface()?;
         let (server, window) = self.x11_window_of_surface(&surface)?;
         let client = self.x11.servers.get(&server)?.windows.get(&window)?.client;
         Some(Pressed { server, client })
@@ -720,12 +714,12 @@ impl State {
 
     /// What Xwayland `server`'s manager posted of a drag.
     pub(super) fn x11_drag_event(&mut self, server: u64, event: ManagerEvent) {
-        let Some(seat) = self.x11.servers.get(&server).map(|record| record.seat) else {
+        if !self.x11.servers.contains_key(&server) {
             return;
-        };
+        }
         let effects = match event {
             ManagerEvent::X11DragOffered { drag, client } => {
-                self.x11_drag_offered(seat, server, drag, client)
+                self.x11_drag_offered(server, drag, client)
             }
             ManagerEvent::X11DragEntered {
                 drag,
@@ -788,23 +782,17 @@ impl State {
                 .wayland_ended(server, drag, performed),
             _ => Vec::new(),
         };
-        self.apply_drag_effects(seat, effects);
+        self.apply_drag_effects(effects);
     }
 
     /// An X11 client of Xwayland `server` took `XdndSelection`, its `drag`-th taking: a drag
-    /// starts if `seat`'s pointer holds a button on a window of that client.
-    fn x11_drag_offered(
-        &mut self,
-        seat: SeatId,
-        server: u64,
-        drag: u64,
-        client: u32,
-    ) -> Vec<Effect<WlSurface>> {
-        let pressed = self.pressed_x11(seat);
-        let Some(location) = self.pointer_place(seat) else {
+    /// starts if the seat's pointer holds a button on a window of that client.
+    fn x11_drag_offered(&mut self, server: u64, drag: u64, client: u32) -> Vec<Effect<WlSurface>> {
+        let pressed = self.pressed_x11();
+        let Some(location) = self.pointer_place() else {
             return Vec::new();
         };
-        let over = self.drag_pick(seat, location);
+        let over = self.drag_pick(location);
         let pick = over.pick.clone();
         let drags = &mut self.x11.drags;
         let offered = drags
@@ -840,7 +828,6 @@ impl State {
     /// At the round's end: what the Wayland targets of X11 drags answered and asked goes to the
     /// decisions and the managers, and each Wayland drag's latest point to its manager.
     pub(super) fn x11_drag_commands(&mut self) {
-        let seat = self.serving.served.id();
         let keys: Vec<DragKey> = self.x11.drags.from_x11.keys().copied().collect();
         for key in keys {
             let Some(glue) = self.x11.drags.from_x11.get(&key) else {
@@ -859,7 +846,7 @@ impl State {
             } else if news.cancelled {
                 effects.extend(drags.target_cancelled(key));
             }
-            self.apply_drag_effects(seat, effects);
+            self.apply_drag_effects(effects);
         }
         let pending: Vec<u64> = self
             .x11
@@ -903,7 +890,6 @@ impl State {
     /// At the round's end: ends the Wayland drags whose source was destroyed, by its client or with
     /// it, which tells nothing: they are found here.
     pub(crate) fn end_drags_without_source(&mut self) {
-        let seat = self.serving.served.id();
         let drags = self.x11.drags.from_wayland.iter();
         let gone: Vec<u64> = drags
             .filter(|(_, glue)| !glue.source.is_alive())
@@ -911,10 +897,10 @@ impl State {
             .collect();
         for drag in gone {
             if self.x11.drags.running == Some(drag) {
-                self.cancel_drag(seat);
+                self.cancel_drag();
             }
             let effects = self.x11.drags.sessions.wayland_source_gone(drag);
-            self.apply_drag_effects(seat, effects);
+            self.apply_drag_effects(effects);
         }
     }
 
@@ -972,11 +958,11 @@ impl State {
             .send(server, Command::WaylandDragOver { drag, over });
     }
 
-    /// Carries out `effects`, decided for `seat`'s drags, in order; then arms the clock for the first
+    /// Carries out `effects`, decided for the seat's drags, in order; then arms the clock for the first
     /// drag that waits on it. Once no source is awaited, the pointer goes to what is under it.
-    fn apply_drag_effects(&mut self, seat: SeatId, effects: Vec<Effect<WlSurface>>) {
+    fn apply_drag_effects(&mut self, effects: Vec<Effect<WlSurface>>) {
         for effect in effects {
-            self.apply_drag_effect(seat, effect);
+            self.apply_drag_effect(effect);
         }
         self.arm_drags_deadline();
         let drags = &mut self.x11.drags;
@@ -985,11 +971,11 @@ impl State {
         }
         if drags.is_source_awaited && !drags.sessions.awaits_x11_source() {
             drags.is_source_awaited = false;
-            self.look_again(seat);
+            self.look_again();
         }
     }
 
-    fn apply_drag_effect(&mut self, seat: SeatId, effect: Effect<WlSurface>) {
+    fn apply_drag_effect(&mut self, effect: Effect<WlSurface>) {
         match effect {
             Effect::ShowProxy {
                 server,
@@ -1027,13 +1013,13 @@ impl State {
             Effect::Forget { server, drag } => {
                 self.x11.send(server, Command::ForgetX11Drag(drag));
             }
-            Effect::Enter { key, target } => self.enter_drag_target(seat, key, &target),
-            Effect::Motion { key, target } => self.move_over_drag_target(seat, key, &target),
+            Effect::Enter { key, target } => self.enter_drag_target(key, &target),
+            Effect::Motion { key, target } => self.move_over_drag_target(key, &target),
             Effect::Leave { key, target } => self.leave_drag_target(key, &target),
             Effect::Drop { key, target } => self.drop_on_drag_target(key, &target),
             Effect::RepeatMotion => {
-                if let Some(place) = self.pointer_place(seat) {
-                    self.move_pointer(seat, place);
+                if let Some(place) = self.pointer_place() {
+                    self.move_pointer(place);
                 }
             }
             Effect::Over { drag, server, over } => {
@@ -1071,7 +1057,7 @@ impl State {
                     glue.source.finished();
                 }
             }
-            Effect::Ended(key) => self.forget_drag(seat, key),
+            Effect::Ended(key) => self.forget_drag(key),
         }
     }
 
@@ -1094,7 +1080,7 @@ impl State {
 
     /// The glue forgets drag `key`, ended: an X11 drag's offer refuses reads from now on, and a
     /// Wayland drag that still had the pointer loses it.
-    fn forget_drag(&mut self, seat: SeatId, key: DragKey) {
+    fn forget_drag(&mut self, key: DragKey) {
         match key {
             DragKey::FromX11 { .. } => {
                 if let Some(glue) = self.x11.drags.from_x11.remove(&key) {
@@ -1104,7 +1090,7 @@ impl State {
             DragKey::FromWayland(drag) => {
                 let running = &mut self.x11.drags.running;
                 if running.take_if(|running| *running == drag).is_some() {
-                    self.cancel_drag(seat);
+                    self.cancel_drag();
                 }
                 // Those that read nothing are told here that it left: this once for a drag.
                 let glue = self.x11.drags.from_wayland.remove(&drag);
@@ -1125,7 +1111,7 @@ impl State {
         point.map_or((0.0, 0.0), |point| (point.x, point.y))
     }
 
-    fn enter_drag_target(&mut self, seat: SeatId, key: DragKey, target: &WlSurface) {
+    fn enter_drag_target(&mut self, key: DragKey, target: &WlSurface) {
         let Some(source) = self.x11.drags.from_x11.get(&key).map(|g| g.source.clone()) else {
             return;
         };
@@ -1135,12 +1121,12 @@ impl State {
         }
         let point = self.drag_point_in_target();
         let serial = SERIAL_COUNTER.next_serial();
-        let offer = self.drag_enters(seat, &DragSource::X11(source), target, point, serial.into());
+        let offer = self.drag_enters(&DragSource::X11(source), target, point, serial.into());
         if let Some(glue) = self.x11.drags.from_x11.get_mut(&key) {
             glue.offer = offer;
         }
         if let Some(client) = client_number(target) {
-            self.write_to(seat, ClientId(client));
+            self.write_to(ClientId(client));
         }
     }
 
@@ -1156,29 +1142,29 @@ impl State {
     }
 
     /// Client `number` reads again: it is told where the X11 drag over it is.
-    pub(crate) fn x11_drag_catches_up(&mut self, seat: SeatId, number: u64) {
+    pub(crate) fn x11_drag_catches_up(&mut self, number: u64) {
         let is_its = |target: &mut WlSurface| client_number(target) == Some(number);
         let drags = self.x11.drags.from_x11.iter_mut();
         let owed = drags.filter_map(|(key, glue)| Some((*key, glue.owed.take_if(is_its)?)));
         for (key, target) in owed.collect::<Vec<_>>() {
-            self.tell_owed_drag(seat, key, &target);
+            self.tell_owed_drag(key, &target);
         }
     }
 
     /// Tells `target` what it is owed of X11 drag `key`.
-    fn tell_owed_drag(&mut self, seat: SeatId, key: DragKey, target: &WlSurface) {
+    fn tell_owed_drag(&mut self, key: DragKey, target: &WlSurface) {
         let glue = self.x11.drags.from_x11.get(&key);
         if glue.is_some_and(|glue| glue.offer.is_some()) {
-            self.move_over_drag_target(seat, key, target);
+            self.move_over_drag_target(key, target);
         } else {
-            self.enter_drag_target(seat, key, target);
+            self.enter_drag_target(key, target);
         }
     }
 
-    fn move_over_drag_target(&mut self, seat: SeatId, key: DragKey, target: &WlSurface) {
+    fn move_over_drag_target(&mut self, key: DragKey, target: &WlSurface) {
         if !self.is_drag_owed(key, target) {
             self.tell_drag_motion(key, target);
-            self.write_a_burst(seat);
+            self.write_a_burst();
         }
     }
 
@@ -1237,19 +1223,19 @@ impl State {
     /// The clock reached the first drag's deadline: those overdue end.
     pub(crate) fn drags_due(&mut self) {
         let effects = self.x11.drags.sessions.timed_out(self.clock.now());
-        self.apply_drag_effects(self.serving.served.id(), effects);
+        self.apply_drag_effects(effects);
     }
 
     /// Xwayland `server` is gone: its drags end.
     pub(super) fn x11_drags_gone(&mut self, server: u64) {
         let effects = self.x11.drags.sessions.x11_gone(server);
-        self.apply_drag_effects(self.serving.served.id(), effects);
+        self.apply_drag_effects(effects);
     }
 
-    /// `seat` closes: its drags end, refused.
-    pub(crate) fn drags_seat_closed(&mut self, seat: SeatId) {
+    /// The seat closes: its drags end, refused.
+    pub(crate) fn drags_seat_closed(&mut self) {
         let effects = self.x11.drags.sessions.close();
-        self.apply_drag_effects(seat, effects);
+        self.apply_drag_effects(effects);
     }
 }
 

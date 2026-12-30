@@ -16,7 +16,6 @@ use wayland_protocols::wp::color_management::v1::client::{
     wp_image_description_creator_params_v1, wp_image_description_info_v1, wp_image_description_v1,
 };
 use yuna::Compositor;
-use yuna_types::SeatId;
 
 use crate::client::Client;
 
@@ -90,9 +89,9 @@ pub struct ColourState {
 }
 
 impl ColourClient {
-    /// Connects a client of `seat`, binding the manager at `version`, and its `wl_output`s.
-    pub fn connect(compositor: &mut Compositor, seat: SeatId, version: u32) -> ColourClient {
-        let client = Client::connect_to(compositor, seat);
+    /// Connects a client, binding the manager at `version`, and its `wl_output`s.
+    pub fn connect(compositor: &mut Compositor, version: u32) -> ColourClient {
+        let client = Client::connect(compositor);
         let queue = client.connection().new_event_queue();
         client
             .connection()

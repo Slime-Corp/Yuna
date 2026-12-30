@@ -17,7 +17,7 @@ use yuna::{
     ServedSeat,
 };
 use yuna_clock::ClockMode;
-use yuna_types::{OutputId, SeatId, Tiling};
+use yuna_types::{OutputId, Tiling};
 
 use crate::client::{Parent, Placement};
 use crate::input_client::{InputClient, InputEvent};
@@ -74,7 +74,6 @@ pub fn run(bytes: &[u8]) -> Reach {
 /// One seat, two programs and a driver.
 struct Scene {
     compositor: Compositor,
-    seat: SeatId,
     output: OutputId,
     programs: [Program; 2],
     driver: VirtualDriver,
@@ -131,18 +130,14 @@ impl Scene {
             ..Config::default()
         })
         .expect("the compositor starts");
-        let seat = AGENT_SEAT;
-        let output = compositor
-            .add_output(seat, mode(0))
-            .expect("the seat's output");
+        let output = compositor.add_output(mode(0)).expect("the seat's output");
         let programs = [
-            Program::connect(&mut compositor, seat),
-            Program::connect(&mut compositor, seat),
+            Program::connect(&mut compositor),
+            Program::connect(&mut compositor),
         ];
-        let driver = VirtualDriver::connect(&mut compositor, seat);
+        let driver = VirtualDriver::connect(&mut compositor);
         let mut scene = Scene {
             compositor,
-            seat,
             output,
             programs,
             driver,
@@ -167,26 +162,22 @@ impl Scene {
         match what % 24 {
             0 | 1 => {
                 let (x, y) = (f64::from(a) * 7.5, f64::from(b) * 4.2);
-                let _ = self
-                    .compositor
-                    .pointer_move(self.seat, Some(self.output), x, y);
+                let _ = self.compositor.pointer_move(Some(self.output), x, y);
             }
             2 | 3 => {
                 let button = [BUTTON_LEFT, BUTTON_RIGHT][usize::from(b & 1)];
-                let _ = self
-                    .compositor
-                    .pointer_button(self.seat, button, a & 1 == 0);
+                let _ = self.compositor.pointer_button(button, a & 1 == 0);
             }
             4 => {
                 let (dx, dy) = (f64::from(a as i8) / 16.0, f64::from(b as i8) / 16.0);
-                let _ = self.compositor.pointer_scroll(self.seat, dx, dy);
+                let _ = self.compositor.pointer_scroll(dx, dy);
             }
             5 | 6 => {
                 let key = KEYS[pick % KEYS.len()];
-                let _ = self.compositor.key_code(self.seat, key, a & 1 == 0);
+                let _ = self.compositor.key_code(key, a & 1 == 0);
             }
             7 => {
-                let _ = self.compositor.type_text(self.seat, "aÉ");
+                let _ = self.compositor.type_text("aÉ");
             }
             8 => {
                 let (layout, options) = LAYOUTS[pick % LAYOUTS.len()];
@@ -195,7 +186,7 @@ impl Scene {
                     variant: String::new(),
                     options: options.to_owned(),
                 };
-                let _ = self.compositor.set_keyboard_layout(self.seat, layout);
+                let _ = self.compositor.set_keyboard_layout(layout);
             }
             9 => self.open_window(program),
             10 => self.programs[program].close_window(pick),
@@ -225,7 +216,7 @@ impl Scene {
     /// and what Yuna holds. The programs and the driver never break the protocol: Yuna ends none.
     fn check(&mut self) {
         self.driver.roundtrip(&mut self.compositor);
-        let held = self.compositor.pointer(self.seat).buttons;
+        let held = self.compositor.pointer().buttons;
         for program in &mut self.programs {
             let read = program.read(&mut self.compositor);
             read.expect("Yuna ends no program that broke nothing");
@@ -244,29 +235,27 @@ impl Scene {
     fn end(mut self) -> Reach {
         let drops = self.programs.iter().map(|program| program.told.drops).sum();
         for button in [BUTTON_LEFT, BUTTON_RIGHT] {
-            let _ = self.compositor.pointer_button(self.seat, button, false);
+            let _ = self.compositor.pointer_button(button, false);
         }
         for key in KEYS {
-            let _ = self.compositor.key_code(self.seat, key, false);
+            let _ = self.compositor.key_code(key, false);
         }
-        self.driver = VirtualDriver::connect(&mut self.compositor, self.seat);
+        self.driver = VirtualDriver::connect(&mut self.compositor);
         for program in 0..self.programs.len() {
             self.leave(program);
         }
         self.settle();
         self.check();
-        let buttons = self.compositor.pointer(self.seat).buttons;
+        let buttons = self.compositor.pointer().buttons;
         assert!(buttons.is_empty(), "{buttons:?} stay held");
         // Refused while the seat holds a key.
         self.compositor
-            .set_keyboard_layout(self.seat, KeyboardLayout::agents_default())
+            .set_keyboard_layout(KeyboardLayout::agents_default())
             .expect("no key stays held");
         assert_eq!(self.compositor.windows().len(), 0, "a window stays");
-        assert_eq!(self.compositor.keyboard_window(self.seat), None);
+        assert_eq!(self.compositor.keyboard_window(), None);
         // Closed, for Smithay never frees the keymap of a seat still open when Yuna goes.
-        self.compositor
-            .close_seat(self.seat)
-            .expect("the seat closes");
+        self.compositor.close_seat().expect("the seat closes");
         Reach {
             menus_grabbing: self.menus_grabbing,
             drops,
@@ -287,7 +276,7 @@ impl Scene {
     /// Ends `program`'s connection as a program that dies does, and starts another.
     fn leave(&mut self, program: usize) {
         // The new one first: the old one's end is then read by the round that follows.
-        let new = Program::connect(&mut self.compositor, self.seat);
+        let new = Program::connect(&mut self.compositor);
         self.programs[program] = new;
     }
 
@@ -389,9 +378,9 @@ impl Scene {
 }
 
 impl Program {
-    fn connect(compositor: &mut Compositor, seat: SeatId) -> Program {
+    fn connect(compositor: &mut Compositor) -> Program {
         Program {
-            input: InputClient::connect(compositor, seat, SEAT),
+            input: InputClient::connect(compositor, SEAT),
             told: Told::default(),
             windows: Vec::new(),
             menus: Vec::new(),

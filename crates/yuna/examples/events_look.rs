@@ -44,7 +44,7 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 use yuna::mcp::Server;
 use yuna::{AGENT_SEAT, Compositor, Config, MAX_WINDOWS_PER_CLIENT, ServedSeat};
 use yuna_clock::ClockMode;
-use yuna_types::{SeatId, Tiling};
+use yuna_types::Tiling;
 
 /// The window counts measured.
 const COUNTS: [usize; 3] = [100, 1_000, 2_000];
@@ -109,12 +109,11 @@ fn measure(count: usize, rounds: usize) -> Result<(), String> {
     if server.compositor().outputs().len() != 1 {
         return Err("`seat create` made no output".to_owned());
     }
-    let seat = AGENT_SEAT;
     let mut clients = Vec::new();
     let mut opened = 0;
     while opened < count {
         let windows = (count - opened).min(MAX_WINDOWS_PER_CLIENT);
-        clients.push(WindowsClient::open(&mut server, seat, windows)?);
+        clients.push(WindowsClient::open(&mut server, windows)?);
         opened += windows;
     }
     run_deadlines(server.compositor())?;
@@ -205,10 +204,10 @@ struct ClientState {
 
 impl WindowsClient {
     /// Connects to `seat` and opens `count` windows, each acknowledged and drawn.
-    fn open(server: &mut Server, seat: SeatId, count: usize) -> Result<WindowsClient, String> {
+    fn open(server: &mut Server, count: usize) -> Result<WindowsClient, String> {
         let stream = server
             .compositor()
-            .connect_client_to(seat)
+            .connect_client()
             .map_err(|e| format!("a client: {e}"))?;
         let connection = Connection::from_socket(stream).map_err(|e| format!("a client: {e}"))?;
         let mut queue = connection.new_event_queue();

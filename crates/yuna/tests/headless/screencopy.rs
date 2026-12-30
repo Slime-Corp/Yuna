@@ -9,10 +9,7 @@
 
 use std::time::Duration;
 
-use yuna::{
-    AGENT_SEAT, Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT,
-    OWNER_SEAT, OutputMode,
-};
+use yuna::{Compositor, Config, MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode};
 use yuna_clock::ClockMode;
 use yuna_types::{OutputId, PixelRect};
 
@@ -66,7 +63,7 @@ pub(crate) fn output_pixel(compositor: &mut Compositor, x: i32, y: i32) -> [u8; 
 fn a_client_captures_its_seats_output_into_its_buffer() {
     let (mut compositor, _client) = compositor_with_a_window(RED);
     let background = output_pixel(&mut compositor, 0, 0);
-    let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let session = capture.start_session("HEADLESS-1");
     capture.roundtrip(&mut compositor);
     let events = capture.session(session).clone();
@@ -111,7 +108,7 @@ fn a_client_captures_its_seats_output_into_its_buffer() {
 #[test]
 fn a_later_frame_waits_for_new_content_and_costs_nothing_at_rest() {
     let (mut compositor, mut client) = compositor_with_a_window(RED);
-    let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let session = capture.start_session("HEADLESS-1");
     let first = capture.capture(session, Format::Xrgb8888, 640, 360);
     capture.roundtrip(&mut compositor);
@@ -158,7 +155,7 @@ fn a_first_frame_is_the_one_on_its_way() {
     client.roundtrip(&mut compositor);
     let refresh = compositor.next_deadline().expect("a refresh armed");
     assert!(refresh > compositor.now());
-    let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let session = capture.start_session("HEADLESS-1");
     let frame = capture.capture(session, Format::Argb8888, 640, 360);
     capture.roundtrip(&mut compositor);
@@ -175,12 +172,10 @@ fn a_first_frame_is_the_one_on_its_way() {
 #[test]
 fn an_agents_client_captures_its_seats_output() {
     let mut compositor = agents_compositor();
-    let output = compositor
-        .add_output(AGENT_SEAT, small_output())
-        .expect("an output");
+    let output = compositor.add_output(small_output()).expect("an output");
     run_armed_deadlines(&mut compositor);
 
-    let mut capture = CaptureClient::connect(&mut compositor, AGENT_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let session = capture.start_session(&format!("HEADLESS-{}", output.0));
     capture.roundtrip(&mut compositor);
     assert!(!capture.session(session).stopped);
@@ -196,7 +191,7 @@ fn an_agents_client_captures_its_seats_output() {
 #[test]
 fn a_buffer_that_does_not_fit_fails_its_frame() {
     let (mut compositor, _client) = compositor_with_a_window(RED);
-    let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let session = capture.start_session("HEADLESS-1");
     let small = capture.capture(session, Format::Argb8888, 320, 360);
     capture.roundtrip(&mut compositor);
@@ -230,7 +225,7 @@ fn a_removed_output_stops_its_sessions() {
     })
     .expect("the compositor starts");
     run_armed_deadlines(&mut compositor);
-    let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let session = capture.start_session("HEADLESS-2");
     let first = capture.capture(session, Format::Argb8888, 640, 360);
     capture.roundtrip(&mut compositor);
@@ -253,7 +248,7 @@ fn capture_sessions_are_bounded_per_client_and_in_all() {
     let (mut compositor, _client) = compositor_with_a_window(RED);
     let mut clients: Vec<CaptureClient> = Vec::new();
     for _ in 0..MAX_CAPTURE_SESSIONS / MAX_CAPTURE_SESSIONS_PER_CLIENT {
-        let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+        let mut capture = CaptureClient::connect(&mut compositor);
         let sessions: Vec<usize> = (0..=MAX_CAPTURE_SESSIONS_PER_CLIENT)
             .map(|_| capture.start_session("HEADLESS-1"))
             .collect();
@@ -266,7 +261,7 @@ fn capture_sessions_are_bounded_per_client_and_in_all() {
         assert!(stopped[MAX_CAPTURE_SESSIONS_PER_CLIENT]);
         clients.push(capture);
     }
-    let mut last = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut last = CaptureClient::connect(&mut compositor);
     let refused = last.start_session("HEADLESS-1");
     last.roundtrip(&mut compositor);
     assert!(last.session(refused).stopped);
@@ -284,7 +279,7 @@ fn capture_sessions_are_bounded_per_client_and_in_all() {
 #[test]
 fn a_client_that_leaves_with_a_frame_waiting_leaves_nothing() {
     let (mut compositor, mut client) = compositor_with_a_window(RED);
-    let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let session = capture.start_session("HEADLESS-1");
     let first = capture.capture(session, Format::Argb8888, 640, 360);
     capture.roundtrip(&mut compositor);
@@ -320,7 +315,7 @@ fn a_client_that_leaves_with_a_frame_waiting_leaves_nothing() {
 #[test]
 fn content_drawn_between_two_frames_is_the_next_frame() {
     let (mut compositor, mut client) = compositor_with_a_window(RED);
-    let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let session = capture.start_session("HEADLESS-1");
     let first = capture.capture(session, Format::Xrgb8888, 640, 360);
     capture.roundtrip(&mut compositor);
@@ -366,7 +361,7 @@ fn first_frames_wait_for_the_outputs_refresh_and_draw_nothing() {
     client.roundtrip(&mut compositor);
     run_armed_deadlines(&mut compositor);
     let drawn = compositor.counters().frames_drawn;
-    let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let frames: Vec<usize> = (0..3)
         .map(|_| {
             let session = capture.start_session("HEADLESS-1");
@@ -394,7 +389,7 @@ fn first_frames_wait_for_the_outputs_refresh_and_draw_nothing() {
 fn a_buffer_with_its_own_stride_and_offset_takes_the_frame() {
     let (mut compositor, _client) = compositor_with_a_window(RED);
     let background = output_pixel(&mut compositor, 0, 0);
-    let mut capture = CaptureClient::connect(&mut compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(&mut compositor);
     let session = capture.start_session("HEADLESS-1");
     let frame = capture.capture_into(session, Format::Argb8888, (700, 400), 700 * 4 + 64, 4096);
     capture.roundtrip(&mut compositor);

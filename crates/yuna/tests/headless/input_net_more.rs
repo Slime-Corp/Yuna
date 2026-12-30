@@ -7,8 +7,7 @@ use std::time::Duration;
 
 use wayland_client::protocol::{wl_pointer, wl_seat};
 use yuna::{
-    BUTTON_LEFT, BUTTON_RIGHT, InputKind, KeyboardLayout, MAX_HELD_KEYS, OWNER_SEAT, OutputMode,
-    PageLimits,
+    BUTTON_LEFT, BUTTON_RIGHT, InputKind, KeyboardLayout, MAX_HELD_KEYS, OutputMode, PageLimits,
 };
 use yuna_types::WindowId;
 
@@ -31,7 +30,7 @@ impl Scene {
     /// A program with a floating window, its corner at (100, 50) of the output.
     fn floating_program(&mut self) -> (InputClient, WindowId) {
         self.compositor
-            .set_seat_opens_floating(self.seat, true)
+            .set_seat_opens_floating(true)
             .expect("the seat opens windows floating");
         let (program, window) = self.program();
         self.compositor
@@ -49,14 +48,12 @@ impl Scene {
             options: "grp:alt_shift_toggle".to_owned(),
         };
         self.compositor
-            .set_keyboard_layout(self.seat, layout)
+            .set_keyboard_layout(layout)
             .expect("the layout changes");
     }
 
     fn tap(&mut self, combination: &str) {
-        self.compositor
-            .tap_keys(self.seat, combination)
-            .expect("a tap");
+        self.compositor.tap_keys(combination).expect("a tap");
     }
 
     /// Presses and releases the key of Q in `us`, and says what `program` typed with it.
@@ -105,7 +102,7 @@ fn a_cursor_does_not_follow_the_pointer_to_another_window() {
     first.roundtrip(&mut scene.compositor);
     first.set_cursor_shape(first.pointer_enter_serial(), Shape::Text);
     first.roundtrip(&mut scene.compositor);
-    assert_eq!(scene.compositor.pointer(scene.seat).cursor, "text");
+    assert_eq!(scene.compositor.pointer().cursor, "text");
     assert_eq!(
         scene.move_to(scene.place(two, (0.0, 0.0))).cursor,
         "default"
@@ -123,11 +120,11 @@ fn a_program_hides_the_cursor_or_draws_its_own() {
     let entered = program.pointer_enter_serial();
     program.set_cursor(entered, None);
     program.roundtrip(&mut scene.compositor);
-    assert_eq!(scene.compositor.pointer(scene.seat).cursor, "hidden");
+    assert_eq!(scene.compositor.pointer().cursor, "hidden");
     let image = program.client.bare_surface();
     program.set_cursor(entered, Some(&image));
     program.roundtrip(&mut scene.compositor);
-    assert_eq!(scene.compositor.pointer(scene.seat).cursor, "surface");
+    assert_eq!(scene.compositor.pointer().cursor, "surface");
 }
 
 /// A window is no cursor: asked with an old serial, nothing happens; with the last, its program is
@@ -142,7 +139,7 @@ fn a_window_asked_as_a_cursor_is_an_error() {
     let surface = program.client.window(0).surface.clone();
     program.set_cursor(entered.wrapping_sub(1), Some(&surface));
     program.roundtrip(&mut scene.compositor);
-    assert_eq!(scene.compositor.pointer(scene.seat).cursor, "default");
+    assert_eq!(scene.compositor.pointer().cursor, "default");
     program.set_cursor(entered, Some(&surface));
     let error = program.client.protocol_error(&mut scene.compositor);
     assert_eq!((error.interface.as_str(), error.code), ("wl_pointer", 0));
@@ -185,15 +182,15 @@ fn a_drags_source_sets_the_cursor() {
     scene.move_to(scene.place(two, (0.0, 0.0)));
     first.set_cursor_shape(serial, Shape::NoDrop);
     first.roundtrip(&mut scene.compositor);
-    assert_eq!(scene.compositor.pointer(scene.seat).cursor, "no-drop");
+    assert_eq!(scene.compositor.pointer().cursor, "no-drop");
     second.set_cursor_shape(of_second, Shape::Text);
     second.roundtrip(&mut scene.compositor);
-    assert_eq!(scene.compositor.pointer(scene.seat).cursor, "no-drop");
+    assert_eq!(scene.compositor.pointer().cursor, "no-drop");
     assert_eq!(scene.button(BUTTON_LEFT, false).cursor, "default");
     second.roundtrip(&mut scene.compositor);
     second.set_cursor_shape(second.pointer_enter_serial(), Shape::Text);
     second.roundtrip(&mut scene.compositor);
-    assert_eq!(scene.compositor.pointer(scene.seat).cursor, "text");
+    assert_eq!(scene.compositor.pointer().cursor, "text");
 }
 
 // The pointer, and a button held.
@@ -203,7 +200,6 @@ fn a_drags_source_sets_the_cursor() {
 #[test]
 fn a_pointer_that_never_moved_is_nowhere() {
     let mut scene = Scene::new();
-    let seat = scene.seat;
     let (mut program, window) = scene.floating_program();
     scene
         .compositor
@@ -211,7 +207,7 @@ fn a_pointer_that_never_moved_is_nowhere() {
         .expect("the window is placed");
     settle(&mut scene.compositor);
     assert_eq!(scene.lines(&mut program), NOTHING);
-    assert_eq!(scene.compositor.pointer(seat).window, None);
+    assert_eq!(scene.compositor.pointer().window, None);
     assert_eq!(scene.move_to((0.0, 0.0)).window, Some(window));
 }
 
@@ -225,10 +221,7 @@ fn a_wheel_turned_while_a_button_is_held_scrolls_the_window_pressed() {
     scene.button(BUTTON_LEFT, true);
     scene.move_to(scene.place(two, (0.0, 0.0)));
     scene.forget(&mut [&mut first, &mut second]);
-    scene
-        .compositor
-        .pointer_scroll(scene.seat, 0.0, 1.0)
-        .expect("a scroll");
+    scene.compositor.pointer_scroll(0.0, 1.0).expect("a scroll");
     assert_eq!(
         scene.lines(&mut first),
         [
@@ -297,7 +290,7 @@ fn a_program_that_dies_frees_the_pointer_its_button_held() {
             "frame",
         ]
     );
-    let two = windows_of(&scene.compositor, scene.seat)[0];
+    let two = windows_of(&scene.compositor)[0];
     scene.move_to(scene.place(two, (3.0, 0.0)));
     scene.button(BUTTON_LEFT, false);
     assert_eq!(scene.lines(&mut second), ["motion 13,10", "frame"]);
@@ -551,12 +544,12 @@ fn a_button_held_twice_is_released_by_the_last() {
     driver.button(pointer, BUTTON_LEFT, false);
     driver.roundtrip(&mut scene.compositor);
     assert_eq!(scene.lines(&mut program), NOTHING);
-    assert_eq!(scene.compositor.pointer(scene.seat).buttons, [BUTTON_LEFT]);
+    assert_eq!(scene.compositor.pointer().buttons, [BUTTON_LEFT]);
     scene.button(BUTTON_LEFT, false);
     assert_eq!(scene.lines(&mut program), ["release left", "frame"]);
     scene
         .compositor
-        .pointer_button(scene.seat, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect_err("the agent's button is held no more");
 }
 
@@ -619,10 +612,7 @@ fn a_finger_scrolls_then_stops_in_a_frame_each() {
         scene.lines(&mut program),
         ["from a finger", "stop across", "stop down", "frame"]
     );
-    scene
-        .compositor
-        .pointer_scroll(scene.seat, 0.0, 1.0)
-        .expect("a scroll");
+    scene.compositor.pointer_scroll(0.0, 1.0).expect("a scroll");
     assert_eq!(
         scene.lines(&mut program),
         [
@@ -641,16 +631,13 @@ fn a_finger_scrolls_then_stops_in_a_frame_each() {
 fn an_older_programs_part_of_a_step_goes_with_the_pointer() {
     use wl_pointer::{Axis, AxisSource};
     let mut scene = Scene::new();
-    let mut program = InputClient::connect_at(&mut scene.compositor, scene.seat, SEAT, 7);
+    let mut program = InputClient::connect_at(&mut scene.compositor, SEAT, 7);
     let window = scene.window(&mut program);
     let mut driver = scene.driver();
     let pointer = driver.add_pointer(None);
     scene.move_to(scene.place(window, (0.0, 0.0)));
     let scroll = |scene: &mut Scene, dx: f64, dy: f64| {
-        scene
-            .compositor
-            .pointer_scroll(scene.seat, dx, dy)
-            .expect("a scroll");
+        scene.compositor.pointer_scroll(dx, dy).expect("a scroll");
     };
     scroll(&mut scene, 0.75, 0.75);
     scene.move_to(NOWHERE);
@@ -699,7 +686,7 @@ fn an_older_programs_part_of_a_step_goes_with_the_pointer() {
 #[test]
 fn two_older_pointers_of_a_program_are_each_told_whole_steps() {
     let mut scene = Scene::new();
-    let mut program = InputClient::connect_at(&mut scene.compositor, scene.seat, SEAT, 7);
+    let mut program = InputClient::connect_at(&mut scene.compositor, SEAT, 7);
     let window = scene.window(&mut program);
     scene.move_to(scene.place(window, (0.0, 0.0)));
     program.take_pointer_and_keyboard_again();
@@ -707,10 +694,7 @@ fn two_older_pointers_of_a_program_are_each_told_whole_steps() {
     let half = ["from a wheel", "scroll down 7.5"];
     let whole = ["from a wheel", "wheel down 1", "scroll down 7.5"];
     for each in [&half[..], &whole[..]] {
-        scene
-            .compositor
-            .pointer_scroll(scene.seat, 0.0, 0.5)
-            .expect("a scroll");
+        scene.compositor.pointer_scroll(0.0, 0.5).expect("a scroll");
         let told = [each, each, &["frame", "frame"]].concat();
         assert_eq!(scene.lines(&mut program), told);
     }
@@ -735,7 +719,7 @@ fn a_scroll_says_what_each_version_of_a_program_knows() {
         ),
     ] {
         let mut scene = Scene::new();
-        let mut program = InputClient::connect_at(&mut scene.compositor, scene.seat, SEAT, version);
+        let mut program = InputClient::connect_at(&mut scene.compositor, SEAT, version);
         let window = scene.window(&mut program);
         scene.move_to(scene.place(window, (0.0, 0.0)));
         let mut driver = scene.driver();
@@ -757,14 +741,11 @@ fn a_scroll_says_what_each_version_of_a_program_knows() {
 fn a_virtual_pointer_spans_its_seats_outputs() {
     let mut scene = Scene::new();
     let mode = OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode");
-    let right = scene
-        .compositor
-        .add_output(scene.seat, mode)
-        .expect("a second output");
+    let right = scene.compositor.add_output(mode).expect("a second output");
     settle(&mut scene.compositor);
     let mut driver = scene.driver();
     let at = |scene: &Scene| {
-        let pointer = scene.compositor.pointer(scene.seat);
+        let pointer = scene.compositor.pointer();
         (pointer.output, pointer.x, pointer.y)
     };
     let both = driver.add_pointer(None);
@@ -828,14 +809,14 @@ fn a_driver_that_breaks_the_devices_protocols_is_told_how() {
         );
     }
 
-    let mut program = InputClient::connect(&mut scene.compositor, scene.seat, SEAT);
+    let mut program = InputClient::connect(&mut scene.compositor, SEAT);
     program.take_touch(SEAT);
     let error = program.client.protocol_error(&mut scene.compositor);
     let missing = wl_seat::Error::MissingCapability as u32;
     assert_eq!((error.interface.as_str(), error.code), ("wl_seat", missing));
 
     let mut owners = manual_compositor();
-    let mut program = InputClient::connect(&mut owners, OWNER_SEAT, "seat0");
+    let mut program = InputClient::connect(&mut owners, "seat0");
     program.take_pointer("seat0");
     let error = program.client.protocol_error(&mut owners);
     assert_eq!((error.interface.as_str(), error.code), ("wl_seat", missing));
@@ -1031,7 +1012,7 @@ fn text_is_typed_as_written_beside_a_virtual_keyboards_caps_lock() {
         let keyboard = driver.add_keyboard(SEAT, layout);
         driver.modifiers(keyboard, 0, 0, CAPS_LOCK);
         driver.roundtrip(&mut scene.compositor);
-        scene.compositor.type_text(scene.seat, "aA").expect("typed");
+        scene.compositor.type_text("aA").expect("typed");
         program.roundtrip(&mut scene.compositor);
         assert_eq!(program.state.typed, "aA", "beside a keyboard in {layout}");
     }
@@ -1093,7 +1074,7 @@ fn a_virtual_keyboards_latch_and_group_reach_the_program() {
 fn a_key_held_with_no_window_is_told_to_the_next() {
     let mut scene = Scene::new();
     scene.key(KEY_A, true);
-    let mut program = InputClient::connect(&mut scene.compositor, scene.seat, SEAT);
+    let mut program = InputClient::connect(&mut scene.compositor, SEAT);
     open(&mut program, &mut scene.compositor);
     settle(&mut scene.compositor);
     scene.key(KEY_A, false);
@@ -1133,7 +1114,7 @@ fn a_name_held_on_two_keys_lets_the_lowest_go_first() {
     scene.use_layout("us,fr");
     let mut a = |scene: &mut Scene, pressed: bool| {
         scene.forget(&mut [&mut program]);
-        let done = scene.compositor.key(scene.seat, "a", pressed);
+        let done = scene.compositor.key("a", pressed);
         done.expect("a key");
         scene.lines(&mut program)
     };
@@ -1157,7 +1138,7 @@ fn typing_stopped_midway_locks_its_group_again() {
     };
     scene
         .compositor
-        .set_keyboard_layout(scene.seat, layout)
+        .set_keyboard_layout(layout)
         .expect("the layout changes");
     // Every key up to F10 but those the text and its check press, and the modifiers.
     let others =
@@ -1170,7 +1151,7 @@ fn typing_stopped_midway_locks_its_group_again() {
     assert_eq!(held, MAX_HELD_KEYS - 1);
     program.roundtrip(&mut scene.compositor);
     program.state.typed.clear();
-    let typed = scene.compositor.type_text(scene.seat, "фФ");
+    let typed = scene.compositor.type_text("фФ");
     assert!(typed.is_err());
     program.roundtrip(&mut scene.compositor);
     assert_eq!(std::mem::take(&mut program.state.typed), "ф");
@@ -1184,10 +1165,7 @@ fn a_long_texts_keys_are_sent_as_they_are_typed() {
     let mut scene = Scene::new();
     let (mut program, _) = scene.program();
     let text = "a".repeat(100);
-    scene
-        .compositor
-        .type_text(scene.seat, &text)
-        .expect("typed");
+    scene.compositor.type_text(&text).expect("typed");
     program.read_events();
     let read = program.state.typed.len();
     assert!(read > 80, "{read} characters read before the turn ends");
@@ -1204,10 +1182,10 @@ fn a_tap_or_a_text_refused_presses_nothing() {
     scene.key(KEY_A, true);
     scene.forget(&mut [&mut program]);
     for combination in ["ctrl+ctrl", "ctrl+a"] {
-        let tapped = scene.compositor.tap_keys(scene.seat, combination);
+        let tapped = scene.compositor.tap_keys(combination);
         assert!(tapped.is_err(), "{combination}");
     }
-    assert!(scene.compositor.type_text(scene.seat, "b\0c").is_err());
+    assert!(scene.compositor.type_text("b\0c").is_err());
     assert_eq!(scene.lines(&mut program), NOTHING);
 }
 
@@ -1219,7 +1197,7 @@ fn a_character_no_key_types_is_told_without_the_modifiers_held() {
     let (mut program, _) = scene.program();
     scene.key(KEY_LEFT_CTRL, true);
     scene.forget(&mut [&mut program]);
-    scene.compositor.type_text(scene.seat, "É").expect("typed");
+    scene.compositor.type_text("É").expect("typed");
     assert_eq!(
         scene.lines(&mut program),
         [
@@ -1255,11 +1233,11 @@ fn a_surface_destroyed_under_the_keyboard_is_left() {
 fn a_program_cannot_change_the_keymap_another_reads() {
     let mut scene = Scene::new();
     for (version, its_own) in [(8, false), (6, true)] {
-        let first = InputClient::connect_at(&mut scene.compositor, scene.seat, SEAT, version);
+        let first = InputClient::connect_at(&mut scene.compositor, SEAT, version);
         let file = first.state.keymap_file.as_ref().expect("a keymap's file");
         assert_eq!(file.write_at(&[0; 64], 0).is_ok(), its_own, "{version}");
         for version in [8, 6] {
-            let second = InputClient::connect_at(&mut scene.compositor, scene.seat, SEAT, version);
+            let second = InputClient::connect_at(&mut scene.compositor, SEAT, version);
             assert_eq!(second.keymap_layouts(), ["English (US)"], "{version}");
         }
     }
@@ -1426,10 +1404,7 @@ fn a_wheel_under_a_menus_grab_scrolls_its_program_alone() {
     let mut scene = Scene::new();
     let (mut first, one, popup, mut second, two) = grabbing_menu(&mut scene);
     let scroll = |scene: &mut Scene| {
-        scene
-            .compositor
-            .pointer_scroll(scene.seat, 0.0, 1.0)
-            .expect("a scroll");
+        scene.compositor.pointer_scroll(0.0, 1.0).expect("a scroll");
     };
     scene.move_to(scene.place(one, (15.0, 15.0)));
     scene.forget(&mut [&mut first]);
@@ -1456,7 +1431,7 @@ fn a_wheel_under_a_menus_grab_scrolls_its_program_alone() {
 fn a_window_that_opens_closes_a_menu_and_takes_the_keyboard() {
     let mut scene = Scene::new();
     let (mut first, _, popup, _second, _) = grabbing_menu(&mut scene);
-    let mut third = InputClient::connect(&mut scene.compositor, scene.seat, SEAT);
+    let mut third = InputClient::connect(&mut scene.compositor, SEAT);
     open(&mut third, &mut scene.compositor);
     settle(&mut scene.compositor);
     assert_eq!(
@@ -1604,10 +1579,7 @@ fn each_input_is_told_with_the_time_it_came() {
     };
     scene.move_to(scene.place(window, (1.0, 0.0)));
     next(&mut scene);
-    scene
-        .compositor
-        .pointer_scroll(scene.seat, 0.0, 1.0)
-        .expect("a scroll");
+    scene.compositor.pointer_scroll(0.0, 1.0).expect("a scroll");
     next(&mut scene);
     scene.key(KEY_A, true);
     next(&mut scene);
@@ -1655,17 +1627,14 @@ fn a_scroll_a_text_and_a_virtual_keyboards_modifiers_are_recorded() {
     let page = |scene: &Scene, since: u64| {
         scene
             .compositor
-            .frames(scene.seat, scene.output, since, limits)
+            .frames(scene.output, since, limits)
             .expect("the seat's output")
     };
     let before = page(&scene, u64::MAX).next;
+    scene.compositor.pointer_scroll(0.0, 1.0).expect("a scroll");
     scene
         .compositor
-        .pointer_scroll(scene.seat, 0.0, 1.0)
-        .expect("a scroll");
-    scene
-        .compositor
-        .type_text(scene.seat, "\u{1F980}")
+        .type_text("\u{1F980}")
         .expect("a text no key types");
     let mut driver = scene.driver();
     let keyboard = driver.add_keyboard(SEAT, "us");
@@ -1802,7 +1771,7 @@ fn a_drag_from_the_button_pressed_after_the_first_ones_window_went() {
         first.client.destroy_surface(0);
         first.roundtrip(&mut scene.compositor);
         settle(&mut scene.compositor);
-        let window = windows_of(&scene.compositor, scene.seat)[0];
+        let window = windows_of(&scene.compositor)[0];
         scene.move_to(scene.place(window, (12.0, 10.0)));
         scene.button(BUTTON_RIGHT, true);
         program.roundtrip(&mut scene.compositor);

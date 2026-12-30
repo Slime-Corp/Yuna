@@ -162,7 +162,7 @@ impl Server {
         let began = self.compositor.now();
         Ok(Some(Watching {
             after: self.event_log.last_seq(seat),
-            keyboard_window: self.compositor.keyboard_window(seat),
+            keyboard_window: self.compositor.keyboard_window(),
             outputs: outputs
                 .into_iter()
                 .map(|output| self.compositor.watch_output(output, None))
@@ -219,7 +219,7 @@ impl Server {
             watching,
         } = action;
         let Some(watching) = watching else {
-            return Some(ToolResult::done(self.acted_json(seat, &acted, number)));
+            return Some(ToolResult::done(self.acted_json(&acted, number)));
         };
         let key = self.next_wait;
         self.next_wait += 1;
@@ -240,7 +240,7 @@ impl Server {
             // It acted: it is told so, whatever the timers do.
             Err(error) => {
                 tracing::warn!(%error, "what an action changes cannot be watched");
-                Some(ToolResult::done(self.acted_json(seat, &acted, number)))
+                Some(ToolResult::done(self.acted_json(&acted, number)))
             }
         }
     }
@@ -269,7 +269,7 @@ impl Server {
         };
         let wait = self.action_waits.remove(index);
         self.record_events();
-        let mut answer = self.acted_json(wait.seat, &wait.acted, wait.number);
+        let mut answer = self.acted_json(&wait.acted, wait.number);
         answer["changed"] = self.changed_json(wait.seat, &wait.watching, still);
         self.answer_waited(wait.asker, wait.watching.reserved, ToolResult::done(answer));
     }
@@ -284,7 +284,7 @@ impl Server {
             windows.map(|window| window.0).collect()
         };
         let (opened, closed) = (windows(Kind::WindowOpened), windows(Kind::WindowClosed));
-        let focused = self.compositor.keyboard_window(seat);
+        let focused = self.compositor.keyboard_window();
         let focus_moved = focused != watching.keyboard_window;
         let mut regions = Vec::new();
         for watch in &watching.outputs {
@@ -307,17 +307,17 @@ impl Server {
         })
     }
 
-    /// The answer's own fields to action number `number` on `seat`, as they are now.
-    pub(super) fn acted_json(&self, seat: SeatId, acted: &Acted, number: u64) -> Value {
+    /// The answer's own fields to action number `number`, as they are now.
+    pub(super) fn acted_json(&self, acted: &Acted, number: u64) -> Value {
         match acted {
             Acted::Pointer { element } => {
-                let pointer = self.compositor.pointer(seat);
+                let pointer = self.compositor.pointer();
                 tools::pointer_done_json(&pointer, number, element.as_ref())
             }
             Acted::Keyboard => json!({
                 "call": number,
-                "keyboard_window": self.compositor.keyboard_window(seat).map(|window| window.0),
-                "text_field": self.compositor.text_field_enabled(seat),
+                "keyboard_window": self.compositor.keyboard_window().map(|window| window.0),
+                "text_field": self.compositor.text_field_enabled(),
             }),
         }
     }

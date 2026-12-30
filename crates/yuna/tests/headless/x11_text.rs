@@ -70,11 +70,8 @@ fn a_wayland_copy_is_pasted_as_string_in_latin1() {
     let mut seat = X11Seat::new("text-wl-string", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
     let (mut client, window) = open_x11_window(&mut seat, client, "paster");
-    let x11_id = seat
-        .compositor
-        .keyboard_window(seat.seat)
-        .expect("the X11 window");
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let x11_id = seat.compositor.keyboard_window().expect("the X11 window");
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
@@ -116,7 +113,7 @@ fn wayland_pastes_plain(
     targets: impl Fn(&X11Client) -> Vec<(Atom, Atom, Vec<u8>)> + Send + 'static,
 ) -> (Vec<u8>, Atom) {
     let mut seat = X11Seat::new(story, &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let mut pasted = WaylandPaste::default();
@@ -227,11 +224,8 @@ fn ever_new_mime_types_make_a_bounded_number_of_atoms() {
     let mut seat = X11Seat::new("text-mime-atoms", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
     let (mut client, window) = open_x11_window(&mut seat, client, "paster");
-    let x11_id = seat
-        .compositor
-        .keyboard_window(seat.seat)
-        .expect("the X11 window");
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let x11_id = seat.compositor.keyboard_window().expect("the X11 window");
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let copies = MAX_X11_MIME_ATOMS / A_COPY;
     for copy in 0..copies {
@@ -290,7 +284,7 @@ fn ever_new_mime_types_make_a_bounded_number_of_atoms() {
 #[test]
 fn an_x11_copy_cleared_on_waylands_side_is_lost_in_x11() {
     let mut seat = X11Seat::new("text-x11-cleared", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let mut client = seat.client();
     for _ in 0..2 {
@@ -342,7 +336,7 @@ fn an_x11_copy_cleared_on_waylands_side_is_lost_in_x11() {
 #[test]
 fn a_clear_that_crosses_a_newer_x11_copy_leaves_it() {
     let mut seat = X11Seat::new("text-x11-crossed", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let offer = |client: &mut X11Client, owner: Window| {

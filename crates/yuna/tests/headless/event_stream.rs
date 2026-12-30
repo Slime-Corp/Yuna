@@ -42,7 +42,7 @@ use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestRunner, contextualize_config};
-use yuna::{AGENT_SEAT, Compositor, Config, OWNER_SEAT, OutputDescription, OutputMode, ServedSeat};
+use yuna::{AGENT_SEAT, Compositor, Config, OutputDescription, OutputMode, ServedSeat};
 use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command, Event, MAX_EVENT_TEXT};
 use yuna_motion::Settings;
@@ -838,9 +838,8 @@ impl Run {
 
     /// The slot's client, connected now if it has none.
     fn client(&mut self, slot: usize) -> &mut Client {
-        let seat = self.seat;
         let compositor = &mut self.compositor;
-        self.clients[slot].get_or_insert_with(|| Client::connect_to(compositor, seat))
+        self.clients[slot].get_or_insert_with(|| Client::connect(compositor))
     }
 
     /// Forgets the slot's client, whose connection ended, and its windows.
@@ -999,7 +998,7 @@ impl Run {
                 }
             }
             Step::AddOutput(mode) => {
-                let _ = self.compositor.add_output(self.seat, mode.output_mode());
+                let _ = self.compositor.add_output(mode.output_mode());
             }
             Step::ConfigureOutput { output, mode } => {
                 let outputs = self.compositor.outputs();
@@ -1589,7 +1588,7 @@ fn texts_of_600_bytes_are_cut_alike_in_the_reads_and_the_events() {
     for asked in [app_id_cut, app_id.render()] {
         let (page, _) = run
             .compositor
-            .windows_page(run.seat, None, usize::MAX, Some(&asked), None);
+            .windows_page(None, usize::MAX, Some(&asked), None);
         let found: Vec<WindowId> = page.iter().map(|listed| listed.id).collect();
         assert_eq!(found, [window], "{} bytes asked", asked.len());
     }
@@ -1644,7 +1643,7 @@ fn texts_of_600_bytes_are_cut_alike_in_the_reads_and_the_events() {
     ] {
         let (page, _) = run
             .compositor
-            .windows_page(run.seat, None, usize::MAX, Some(&asked), None);
+            .windows_page(None, usize::MAX, Some(&asked), None);
         let found: Vec<WindowId> = page.iter().map(|listed| listed.id).collect();
         assert_eq!(found, wanted, "{} bytes asked", asked.len());
     }
@@ -2017,7 +2016,7 @@ fn a_workspace_shown_emptied_and_hidden_within_one_build_is_told_removed() {
         let mut compositor = crate::manual_compositor();
         compositor.watch_events();
         let second_output = compositor
-            .add_output(OWNER_SEAT, OutputMode::default())
+            .add_output(OutputMode::default())
             .expect("a second output");
         let mut folded = Folded::default();
         let mut outputs = Vec::new();

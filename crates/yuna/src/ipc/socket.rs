@@ -853,7 +853,7 @@ impl Subscription {
                     return Fed::NextRound;
                 }
                 let (windows, more) =
-                    compositor.windows_page(seat, Some(after), MAX_WINDOWS_PER_PAGE, None, None);
+                    compositor.windows_page(Some(after), MAX_WINDOWS_PER_PAGE, None, None);
                 let last = windows.last().map(|last| last.id).filter(|_| more);
                 queue.push(&shapes::windows_page_json(&windows, last));
                 self.pages.push(PageSent {
@@ -883,9 +883,9 @@ impl Subscription {
             .into_iter()
             .filter(|output| output.seat == seat)
             .collect();
-        let workspaces = compositor.seat_workspaces(seat);
+        let workspaces = compositor.seat_workspaces();
         let focused = compositor.layout().focused(seat);
-        let (windows, more) = compositor.windows_page(seat, None, MAX_WINDOWS_PER_PAGE, None, None);
+        let (windows, more) = compositor.windows_page(None, MAX_WINDOWS_PER_PAGE, None, None);
         let next = windows.last().map(|last| last.id).filter(|_| more);
         queue.push(&shapes::state_json(
             at,
@@ -1240,35 +1240,34 @@ fn read_reply(read: Read, seat: SeatId, protocol: u32, compositor: &mut Composit
             let outputs = compositor.output_descriptions();
             shapes::outputs_json(outputs.iter().filter(|output| output.seat == seat))
         }
-        Read::Workspaces => shapes::workspaces_json(&compositor.seat_workspaces(seat)),
+        Read::Workspaces => shapes::workspaces_json(&compositor.seat_workspaces()),
         Read::Windows(ask) => {
             let limit = match ask.page_size() {
                 Ok(limit) => limit,
                 Err(unreadable) => return shapes::error_reply(&unreadable),
             };
             let (windows, more) =
-                compositor.windows_page(seat, ask.after, limit, ask.app_id.as_deref(), ask.pid);
+                compositor.windows_page(ask.after, limit, ask.app_id.as_deref(), ask.pid);
             let next = windows.last().map(|last| last.id).filter(|_| more);
             shapes::windows_json(&windows, next)
         }
         Read::Focused => {
             let focused = compositor.layout().focused(seat);
-            let window = focused.and_then(|window| describe_window(compositor, seat, window));
+            let window = focused.and_then(|window| describe_window(compositor, window));
             shapes::focused_json(window.as_ref())
         }
     };
     shapes::ok_reply(answer)
 }
 
-/// `window` of `seat`, described, from a page of one window that starts just before it: one
+/// `window` described, from a page of one window that starts just before it: one
 /// window described, never every window.
 fn describe_window(
     compositor: &mut Compositor,
-    seat: SeatId,
     window: WindowId,
 ) -> Option<crate::WindowDescription> {
     let before = window.0.checked_sub(1).map(WindowId);
-    let (windows, _) = compositor.windows_page(seat, before, 1, None, None);
+    let (windows, _) = compositor.windows_page(before, 1, None, None);
     windows.into_iter().find(|described| described.id == window)
 }
 

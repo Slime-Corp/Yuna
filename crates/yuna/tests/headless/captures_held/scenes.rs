@@ -523,7 +523,6 @@ pub fn an_x11_window_with_a_geometry_offset(scale: f64) -> Captured {
     let reference = WindowReference::new(scale, wanted);
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         CaptureTarget::Output {
             output: Some(output),
             region: None,

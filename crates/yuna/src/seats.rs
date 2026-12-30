@@ -50,7 +50,7 @@ use crate::{ClientArrival, ClientProcess, Error};
 /// Past it, a connection on the seat's socket is accepted and closed at once, the socket
 /// listening on and the seat's other clients served; its refusal is told, with those before it,
 /// at most once a second, in a warning and to MCP's agents (`Refusals`). An
-/// in-process connection ([`Compositor::connect_client_to`](crate::Compositor::connect_client_to))
+/// in-process connection ([`Compositor::connect_client`](crate::Compositor::connect_client))
 /// is an error instead. The seat's own Xwayland is Yuna's: it is neither counted nor refused, so
 /// that the seat's X11 never breaks. A client frees its place once the display has ended it,
 /// before Yuna frees what it held at the round's end.
@@ -92,8 +92,9 @@ pub(crate) struct Serving {
     pub seat: Option<SeatData>,
     /// Its clipboard, its primary selection and its drag (`selection/`).
     pub selections: crate::selection::Selections,
-    /// Its clients' text fields (`text_input.rs`).
-    pub text_fields: crate::text_input::TextFields,
+    /// Its clients' text fields (`text_input.rs`), while Yuna is its input method: from the start of
+    /// an agent's to its close.
+    pub text_fields: Option<crate::text_input::TextFields>,
     /// Its clients' virtual keyboards and pointers (`virtual_input/`).
     pub virtual_input: crate::virtual_input::VirtualInput,
     /// Its clients that stopped reading (`congestion.rs`).
@@ -122,7 +123,7 @@ pub(crate) struct SeatData {
     pub looks_again: bool,
     /// What its rules have for its clients (`seat_events.rs`).
     pub deliveries: Deliveries,
-    /// The clients connected through its socket, or for it through `connect_client_to`, and its
+    /// The clients connected through its socket, or for it through `connect_client`, and its
     /// Xwayland's, while they are served: [`MAX_CLIENTS_PER_SEAT`] at most, its Xwayland apart.
     pub clients: Vec<SeatClient>,
     /// The connections its socket refused past [`MAX_CLIENTS_PER_SEAT`], not yet told.
@@ -227,31 +228,32 @@ impl Refusals {
 }
 
 impl State {
-    /// The seat `id`, if it is the one served, until it closes.
-    pub(crate) fn seat(&self, id: SeatId) -> Option<&SeatData> {
-        self.serving.seat.as_ref().filter(|seat| seat.id == id)
+    /// The id of the seat served, closed or not: the layout, the events and the logs name it so.
+    pub(crate) fn seat_id(&self) -> SeatId {
+        self.serving.served.id()
     }
 
-    pub(crate) fn seat_mut(&mut self, id: SeatId) -> Option<&mut SeatData> {
-        self.serving.seat.as_mut().filter(|seat| seat.id == id)
+    /// The seat served, until it closes.
+    pub(crate) fn seat(&self) -> Option<&SeatData> {
+        self.serving.seat.as_ref()
     }
 
-    /// Changes agent seat `seat`'s keyboard layout: its keyboard's keymap, which every client of
+    pub(crate) fn seat_mut(&mut self) -> Option<&mut SeatData> {
+        self.serving.seat.as_mut()
+    }
+
+    /// Changes the seat's keyboard layout: its keyboard's keymap, which every client of
     /// the seat is sent, Xwayland's included, and the keymap Yuna types through, together. The
     /// keyboard's locked modifiers and group start again from none, as with a new keyboard.
-    /// Refused, nothing changed, for the owner's seat, a seat that does not exist, a layout
+    /// Refused, nothing changed, for the owner's seat, a seat that closed, a layout
     /// [`SeatKeymap::compile`] refuses, and while the seat holds a key on that keymap: a virtual
     /// keyboard's with one of its own does not count.
-    pub(crate) fn set_keyboard_layout(
-        &mut self,
-        seat: SeatId,
-        layout: KeyboardLayout,
-    ) -> Result<(), Error> {
-        self.check_is_agents(seat)?;
+    pub(crate) fn set_keyboard_layout(&mut self, layout: KeyboardLayout) -> Result<(), Error> {
+        let seat = self.seat_id();
+        self.check_is_agents()?;
         let keymap = SeatKeymap::compile(layout)?;
-        let set = self.run_seat(seat, |input, _, stamps, out| {
-            input.set_own_keymap(&keymap, stamps.next(), out)
-        });
+        let set = self
+            .run_seat(|input, _, stamps, out| input.set_own_keymap(&keymap, stamps.next(), out));
         if let Some(Err(refused)) = set {
             return Err(Error::Refused(match refused {
                 InputRefusal::KeysHeld => {
@@ -261,10 +263,10 @@ impl State {
             }));
         }
         let layout = keymap.layout().clone();
-        if let Some(data) = self.seat_mut(seat) {
+        if let Some(data) = self.seat_mut() {
             data.keymap = keymap;
         }
-        self.deliver(seat);
+        self.deliver();
         tracing::info!(
             seat = seat.0,
             layout = %layout.layout,
@@ -275,57 +277,58 @@ impl State {
         Ok(())
     }
 
-    /// Agent seat `seat`'s keyboard layout; none for the owner's seat and a seat that does not
-    /// exist.
-    pub(crate) fn keyboard_layout(&self, seat: SeatId) -> Option<KeyboardLayout> {
-        let data = self.seat(seat).filter(|data| data.id != OWNER_SEAT)?;
+    /// The seat's keyboard layout; none for the owner's seat, and once the seat
+    /// closed.
+    pub(crate) fn keyboard_layout(&self) -> Option<KeyboardLayout> {
+        let data = self.seat().filter(|data| data.id != OWNER_SEAT)?;
         Some(data.keymap.layout().clone())
     }
 
-    /// Serves a client of `seat` on `stream`, and records it on the seat, for its removal, with
+    /// Serves a client of the seat on `stream`, and records it on the seat, for its removal, with
     /// who it is: its peer's process, from the socket's credentials, and, for an agent's seat,
     /// the processes above it, read in `/proc` now and checked through the peer's pidfd, which
-    /// says whether it had exited since it connected ([`ClientProcess::accepted`]). Refused for
-    /// a seat that does not exist, and, before anything of the client is read, for one that
+    /// says whether it had exited since it connected ([`ClientProcess::accepted`]). Refused once
+    /// the seat closed, and, before anything of the client is read, while it
     /// serves [`MAX_CLIENTS_PER_SEAT`] clients already. It is shown the globals of `access`.
     /// Returns the client's id.
     pub(crate) fn insert_client(
         &mut self,
-        seat: SeatId,
         stream: UnixStream,
         access: Access,
     ) -> Result<ClientId, Error> {
-        if self.is_full(seat) {
+        let seat = self.seat_id();
+        if self.is_full() {
             return Err(Error::Refused(format!(
                 "seat {} serves {MAX_CLIENTS_PER_SEAT} clients, the most a seat connects \
                  (ADR-0147): another connects once one has left",
                 seat.0
             )));
         }
-        self.serve_client(seat, stream, access)
+        self.serve_client(stream, access)
     }
 
-    /// Serves a client that connected through `seat`'s socket, or a sandbox's, shown the globals
+    /// Serves a client that connected through the seat's socket, or a sandbox's, shown the globals
     /// of `access`, or, past
     /// [`MAX_CLIENTS_PER_SEAT`], closes its connection at once and counts it
     /// ([`State::refuse_connection`]).
-    pub(crate) fn accept_connection(&mut self, seat: SeatId, stream: UnixStream, access: Access) {
-        if self.is_full(seat) {
-            self.refuse_connection(seat, stream);
-        } else if let Err(error) = self.serve_client(seat, stream, access) {
+    pub(crate) fn accept_connection(&mut self, stream: UnixStream, access: Access) {
+        let seat = self.seat_id();
+        if self.is_full() {
+            self.refuse_connection(stream);
+        } else if let Err(error) = self.serve_client(stream, access) {
             tracing::warn!(%error, seat = seat.0, "a client could not connect");
         }
     }
 
-    /// Whether `seat` serves [`MAX_CLIENTS_PER_SEAT`] clients, its Xwayland's apart, and those
-    /// the display has ended and Yuna not yet freed: their place is free already. False for a
-    /// seat that does not exist, which serving refuses.
-    fn is_full(&self, seat: SeatId) -> bool {
+    /// Whether the seat serves [`MAX_CLIENTS_PER_SEAT`] clients, its Xwayland's apart, and those
+    /// the display has ended and Yuna not yet freed: their place is free already. False once
+    /// the seat closed, which serving refuses.
+    fn is_full(&self) -> bool {
         let departed = self
             .departed_clients
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        self.seat(seat).is_some_and(|data| {
+        self.seat().is_some_and(|data| {
             data.clients
                 .iter()
                 .filter(|client| !client.xwayland)
@@ -335,16 +338,16 @@ impl State {
         })
     }
 
-    /// Closes a connection `seat`'s socket took past [`MAX_CLIENTS_PER_SEAT`], and tells it now or
+    /// Closes a connection the seat's socket took past [`MAX_CLIENTS_PER_SEAT`], and tells it now or
     /// with those that follow ([`Refusals`]). The connection is shut
     /// down before it is closed, so that its peer reads its end of file at once, even while a
     /// child that has not yet run its program, an Xwayland starting, holds a copy of the
     /// descriptor.
-    fn refuse_connection(&mut self, seat: SeatId, stream: UnixStream) {
+    fn refuse_connection(&mut self, stream: UnixStream) {
         // A peer gone already is what shutting down would have made it.
         let _ = stream.shutdown(Shutdown::Both);
         drop(stream);
-        let Some(due) = self.seat_mut(seat).map(|data| data.refusals.refused()) else {
+        let Some(due) = self.seat_mut().map(|data| data.refusals.refused()) else {
             return;
         };
         if due > self.clock.now() {
@@ -357,9 +360,9 @@ impl State {
     /// Tells the connections refused since the last told, if they are due: in a warning, and as an
     /// event (`events.rs`).
     pub(crate) fn tell_refusals(&mut self) {
-        let seat = self.serving.served.id();
+        let seat = self.seat_id();
         let now = self.clock.now();
-        let data = self.seat_mut(seat);
+        let data = self.seat_mut();
         let Some(refused) = data.and_then(|data| data.refusals.due(now)) else {
             return;
         };
@@ -372,14 +375,10 @@ impl State {
         self.events.client_refused(seat, refused);
     }
 
-    /// Serves a client of `seat` on `stream`, as [`State::insert_client`] says, whatever the
+    /// Serves a client of the seat on `stream`, as [`State::insert_client`] says, whatever the
     /// clients the seat serves.
-    fn serve_client(
-        &mut self,
-        seat: SeatId,
-        stream: UnixStream,
-        access: Access,
-    ) -> Result<ClientId, Error> {
+    fn serve_client(&mut self, stream: UnixStream, access: Access) -> Result<ClientId, Error> {
+        let seat = self.seat_id();
         // None for a peer outside Yuna's PID namespace, which the kernel gives as pid 0.
         let pid = yuna_process::peer_credentials(stream.as_fd())
             .ok()
@@ -391,17 +390,16 @@ impl State {
             ClientProcess::accepted(pid, pidfd, &mut self.pidfd_refusal_warned)
         };
         let data = ClientState::new(access, process, self.departed_clients.clone());
-        self.insert_client_state(seat, stream, data)
+        self.insert_client_state(stream, data)
     }
 
-    /// Serves `seat`'s Xwayland `server`, process `pid`, on `stream`, marked as such, with the
+    /// Serves the seat's Xwayland `server`, process `pid`, on `stream`, marked as such, with the
     /// client scale `scale`: it is told outputs and pointer in X11 pixels, `scale` per logical
     /// unit ([ADR-0068](../../../docs/adr/0068-x11-windows-drawn-by-yuna-through-an-area-filter.md)).
     /// Its socket pair's credentials are Yuna's own, so its pid is given; its lineage, Yuna's
-    /// child, names no program, and is not read. Refused for a seat that does not exist.
+    /// child, names no program, and is not read. Refused once the seat closed.
     pub(crate) fn insert_xwayland_client(
         &mut self,
-        seat: SeatId,
         stream: UnixStream,
         scale: f64,
         server: u64,
@@ -412,21 +410,21 @@ impl State {
         data.xwayland = Some(server);
         // Before it can bind a global, so that it never sees an output unscaled.
         data.compositor.set_client_scale(scale);
-        self.insert_client_state(seat, stream, data).map(drop)
+        self.insert_client_state(stream, data).map(drop)
     }
 
-    /// Serves a client of `seat` on `stream`, and records it on the seat and in the
+    /// Serves a client of the seat on `stream`, and records it on the seat and in the
     /// rest auditor, with a second descriptor of its socket, which names it when it wakes Yuna
     /// (`rest.rs`), and among the arrivals, when they are watched
     /// (`Compositor::watch_client_arrivals`). Out of descriptors, it is served without a second
     /// descriptor, unnamed. Returns its id.
     fn insert_client_state(
         &mut self,
-        seat: SeatId,
         stream: UnixStream,
         mut data: ClientState,
     ) -> Result<ClientId, Error> {
-        if self.seat(seat).is_none() {
+        let seat = self.seat_id();
+        if self.seat().is_none() {
             return Err(Error::Refused(format!("no seat {}", seat.0)));
         }
         let second = stream
@@ -452,7 +450,7 @@ impl State {
         }
         self.rest
             .client_connected(number, seat, process, xwayland, second);
-        if let Some(seat) = self.seat_mut(seat) {
+        if let Some(seat) = self.seat_mut() {
             seat.clients.push(SeatClient {
                 id: client.id(),
                 number,
@@ -462,10 +460,10 @@ impl State {
         Ok(client.id())
     }
 
-    /// The process ids of `seat`'s clients, as the kernel gave them for their sockets.
-    pub(crate) fn client_pids(&self, seat: SeatId) -> Vec<i32> {
+    /// The process ids of the seat's clients, as the kernel gave them for their sockets.
+    pub(crate) fn client_pids(&self) -> Vec<i32> {
         let backend = self.display_handle.backend_handle();
-        self.seat(seat)
+        self.seat()
             .into_iter()
             .flat_map(|seat| &seat.clients)
             .filter_map(|client| backend.get_client_credentials(client.id.clone()).ok())
@@ -494,10 +492,9 @@ impl State {
     /// The objects of client `number`, which left, are freed: the seat's rules forget it. Its virtual
     /// devices went with their objects.
     pub(crate) fn client_leaves_seat(&mut self, number: u64) {
-        let seat = self.serving.served.id();
         let client = ClientNumber(number);
         self.client_leaves_drags(client);
-        self.with_seat(seat, |input, space, stamps, out| {
+        self.with_seat(|input, space, stamps, out| {
             let seat = input.seat_mut();
             seat.client_gone(client, stamps.next(), space, out);
         });
@@ -509,38 +506,39 @@ impl State {
 
     /// The first step of closing agent seat `id`: releases the keys and buttons it holds, ends
     /// its drags and its popup grab, and moves its focus off every surface, so that its clients
-    /// are told. Refused for the owner's seat, for one that is not served and for one closed already.
-    pub(crate) fn release_seat(&mut self, id: SeatId) -> Result<(), Error> {
+    /// are told. Refused for the owner's seat, and for one closed already.
+    pub(crate) fn release_seat(&mut self) -> Result<(), Error> {
+        let id = self.seat_id();
         if id == OWNER_SEAT {
             return Err(Error::Refused(
                 "the owner's seat is never closed".to_owned(),
             ));
         }
-        if self.seat(id).is_none() {
+        if self.seat().is_none() {
             return Err(Error::Refused(format!("no seat {}", id.0)));
         }
-        self.virtual_devices_gone(id);
-        self.release_held_input(id);
-        self.cancel_drag(id);
-        self.drags_seat_closed(id);
-        let rules = self.seat(id).and_then(|data| data.rules.as_ref());
+        self.virtual_devices_gone();
+        self.release_held_input();
+        self.cancel_drag();
+        self.drags_seat_closed();
+        let rules = self.seat().and_then(|data| data.rules.as_ref());
         let popups = rules.map(|rules| rules.seat().popups().to_vec());
-        self.dismiss_seats_popups(id, &popups.unwrap_or_default());
-        self.give_keyboard_to(id, None);
+        self.dismiss_seats_popups(&popups.unwrap_or_default());
+        self.give_keyboard_to(None);
         // Its focus goes nowhere, wherever its pointer is.
-        if let Some(data) = self.seat_mut(id) {
+        if let Some(data) = self.seat_mut() {
             data.pointer_moved = false;
         }
-        self.look_again(id);
+        self.look_again();
         Ok(())
     }
 
     /// The second step: ends the seat's clients, whose windows close when the display frees
     /// them, and returns their process ids, as the kernel gave them for their sockets.
-    pub(crate) fn end_seat_clients(&mut self, id: SeatId) -> Vec<i32> {
-        let pids = self.client_pids(id);
+    pub(crate) fn end_seat_clients(&mut self) -> Vec<i32> {
+        let pids = self.client_pids();
         let clients = self
-            .seat(id)
+            .seat()
             .map(|seat| seat.clients.clone())
             .unwrap_or_default();
         let backend = self.display_handle.backend_handle();
@@ -553,7 +551,8 @@ impl State {
     /// The last step, once its clients are freed: removes its outputs and its place in the
     /// layout, and what Yuna keeps for it. Its `wl_seat` global stays, with no client left to see
     /// it.
-    pub(crate) fn finish_closing_seat(&mut self, id: SeatId) {
+    pub(crate) fn finish_closing_seat(&mut self) {
+        let id = self.seat_id();
         let outputs = self.layout.outputs(id).unwrap_or_default();
         for output in outputs {
             if let Some(index) = self.output_index(output) {
@@ -565,8 +564,8 @@ impl State {
         }
         // While Yuna still has the seat.
         self.sandboxes.forget_all();
-        self.forget_seat_selections(id);
-        self.forget_seat_text_fields(id);
+        self.forget_seat_selections();
+        self.forget_seat_text_fields();
         self.serving.seat = None;
         tracing::info!(seat = id.0, "the compositor serves no seat any more");
     }
@@ -721,7 +720,7 @@ mod tests {
         .expect("the compositor starts");
         let path = folder.0.join("seat");
         compositor
-            .listen_for_seat(crate::AGENT_SEAT, path.clone())
+            .listen_for_seat(path.clone())
             .expect("the seat listens");
         compositor.watch_client_arrivals();
         (compositor, path)

@@ -500,7 +500,7 @@ fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
     }
     // Where the Wayland socket was bound: XDG_RUNTIME_DIR, which its binding checked.
     let runtime_dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default());
-    let x11 = compositor.x11_display(seat);
+    let x11 = compositor.x11_display();
     // Once the Wayland socket is bound: this Yuna holds its lock, and so may remove what a killed
     // Yuna left at its yuna-N.
     let started = if agent_seat {
@@ -618,7 +618,7 @@ fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString)
     // Before its socket is read, so that no window opens before the seat floats them.
     let seat = compositor.seat().id();
     if headless.floating
-        && let Err(refusal) = compositor.set_seat_opens_floating(seat, true)
+        && let Err(refusal) = compositor.set_seat_opens_floating(true)
     {
         print_error(&format!("yuna: {refusal}\n"));
         return Err(ExitCode::FAILURE);

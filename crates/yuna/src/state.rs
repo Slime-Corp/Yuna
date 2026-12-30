@@ -69,7 +69,7 @@ use crate::{ClientArrival, ClientProcess, Error};
 /// The owner's seat's id, in every Yuna; an agent's is above it.
 pub const OWNER_SEAT: SeatId = SeatId(1);
 
-/// The agent's seat's id in a Yuna that no front numbers: `yuna --headless --agent-seat`'s, and
+/// The seat's id in a Yuna that no front numbers: `yuna --headless --agent-seat`'s, and
 /// the first seat's of `yuna mcp`.
 pub const AGENT_SEAT: SeatId = SeatId(2);
 
@@ -334,7 +334,7 @@ impl State {
                 selections: Selections::new(dh),
                 text_fields: {
                     crate::text_input::manager_global(dh);
-                    crate::text_input::TextFields::default()
+                    None
                 },
                 virtual_input: crate::virtual_input::VirtualInput::default(),
                 stuck: crate::congestion::StuckClients::default(),
@@ -389,7 +389,7 @@ impl State {
             },
         };
         if served != ServedSeat::Owner {
-            state.act_as_input_method(seat);
+            state.act_as_input_method();
         }
         Ok(state)
     }
@@ -609,7 +609,7 @@ impl CompositorHandler for State {
         if get_role(surface) == Some(LAYER_SURFACE_ROLE) {
             self.layer_shell_surface_destroyed(surface);
         }
-        self.surface_leaves_seat(self.serving.served.id(), surface);
+        self.surface_leaves_seat(surface);
     }
 }
 
@@ -898,7 +898,7 @@ impl State {
                 display_handle: &self.display_handle,
                 outputs: &self.outputs,
                 layout: &self.layout,
-                seat: self.serving.served.id(),
+                seat: self.seat_id(),
             };
             f(&mut self.layer_shell, &view)
         };

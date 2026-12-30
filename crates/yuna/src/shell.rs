@@ -48,7 +48,7 @@ use wayland_server::protocol::{wl_output, wl_seat, wl_surface::WlSurface};
 use yuna_ipc::Refusal;
 use yuna_layout::{MAX_SIZE, OpenOptions, WindowInfo};
 use yuna_motion::Change;
-use yuna_types::{OutputId, Rect, SeatId, Size, WindowId, WindowShell};
+use yuna_types::{OutputId, Rect, Size, WindowId, WindowShell};
 
 use crate::activation::TokenOrigin;
 use crate::command::refusal;
@@ -515,7 +515,7 @@ impl State {
         let options = self.open_options(root);
         let size = self
             .layout
-            .size_on_open(self.serving.served.id(), &options)
+            .size_on_open(self.seat_id(), &options)
             .unwrap_or_else(|error| {
                 tracing::warn!(error = %refusal(error), "no size foretold for a new window; letting it choose");
                 Size::default()
@@ -567,7 +567,7 @@ impl State {
         let limits = (options.min_size, options.max_size);
         let owner = self.owner_of(root);
         let window = WindowId(self.next_window_id);
-        let seat = self.serving.served.id();
+        let seat = self.seat_id();
         if let Err(error) = self.layout.open_window(seat, window, options) {
             // Its client may commit many times; the first refusal says it.
             if let Some(toplevel) = self.toplevels.get_mut(&root.id())
@@ -1035,8 +1035,9 @@ impl State {
         (pages, read)
     }
 
-    /// The frames of `seat`'s windows ([`Compositor::window_frames`](crate::Compositor::window_frames)).
-    pub(crate) fn describe_window_frames(&self, seat: SeatId) -> Vec<WindowFrame> {
+    /// The frames of the seat's windows ([`Compositor::window_frames`](crate::Compositor::window_frames)).
+    pub(crate) fn describe_window_frames(&self) -> Vec<WindowFrame> {
+        let seat = self.seat_id();
         self.window_ids
             .iter()
             .filter(|&&window| self.layout.seat_of_window(window) == Some(seat))

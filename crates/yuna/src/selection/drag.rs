@@ -18,7 +18,6 @@ use wayland_server::protocol::wl_data_offer::{self, WlDataOffer};
 use wayland_server::protocol::wl_data_source::{self, WlDataSource};
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource};
-use yuna_types::SeatId;
 
 use super::protocol::{Offers, drag_devices, offers_of};
 use crate::locks::lock;
@@ -442,13 +441,12 @@ fn is_one_action(action: DndAction) -> bool {
 }
 
 impl State {
-    /// The drag of `source` on `seat` enters `target` at `point` in it: its client is given an
+    /// The drag of `source` on the seat enters `target` at `point` in it: its client is given an
     /// offer; for a drag within one client, one of nothing, which its client is not told. None
     /// when the target is not to be told of the drag: another client's for such a drag, or one
     /// whose client has no device.
     pub(crate) fn drag_enters(
         &mut self,
-        seat: SeatId,
         source: &DragSource,
         target: &WlSurface,
         (x, y): (f64, f64),
@@ -458,7 +456,7 @@ impl State {
             if !origin.id().same_client_as(&target.id()) {
                 return None;
             }
-            let devices: Vec<_> = drag_devices(self, seat, target).cloned().collect();
+            let devices: Vec<_> = drag_devices(self, target).cloned().collect();
             for device in &devices {
                 device.enter(serial, target, x, y, None);
             }
@@ -470,12 +468,12 @@ impl State {
             });
         }
         let client = target.client()?;
-        let may_never_answer = drag_devices(self, seat, target)
+        let may_never_answer = drag_devices(self, target)
             .all(|device| device.version() < wl_data_offer::REQ_SET_ACTIONS_SINCE);
         let answers = Arc::new(Answers::new(source, may_never_answer));
         let told_actions = source.actions();
         let (mut devices, mut offers) = (Vec::new(), Vec::new());
-        for device in drag_devices(self, seat, target) {
+        for device in drag_devices(self, target) {
             let data = TargetOffer {
                 answers: answers.clone(),
                 version: device.version(),

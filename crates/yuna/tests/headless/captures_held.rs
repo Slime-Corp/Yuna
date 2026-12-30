@@ -28,7 +28,6 @@ use std::time::Instant;
 
 use compare::{Differences, Image, Region};
 use scenes::{Captured, Scene};
-use yuna::OWNER_SEAT;
 
 use crate::capture_client::{CaptureClient, Format};
 use crate::run_armed_deadlines;
@@ -39,7 +38,7 @@ fn capture(scene: &mut Scene) -> Image {
     let compositor = &mut scene.compositor;
     let mode = compositor.output_descriptions()[0].mode;
     let (width, height) = (mode.width(), mode.height());
-    let mut capture = CaptureClient::connect(compositor, OWNER_SEAT);
+    let mut capture = CaptureClient::connect(compositor);
     let session = capture.start_session("HEADLESS-1");
     let frame = capture.capture(session, Format::Argb8888, width, height);
     capture.roundtrip(compositor);

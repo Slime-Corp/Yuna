@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use wayland_client::protocol::wl_shm::Format;
-use yuna::{AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Config, HeldFrames, OutputMode};
+use yuna::{CaptureSize, CaptureTarget, Compositor, Config, HeldFrames, OutputMode};
 use yuna_clock::ClockMode;
 use yuna_types::{OutputId, PixelRect};
 
@@ -194,11 +194,10 @@ fn copies_of_what_nothing_shows_are_let_go() {
 #[test]
 fn after_an_overdue_frame_the_output_is_drawn_again_by_itself() {
     let mut compositor = agents_compositor();
-    let seat = AGENT_SEAT;
     let output = compositor
-        .add_output(seat, mode(640, 480))
+        .add_output(mode(640, 480))
         .expect("the seat's output");
-    let mut client = Client::connect_to(&mut compositor, seat);
+    let mut client = Client::connect(&mut compositor);
     let window = client.open_window(&mut compositor);
     client.ack(window);
     compositor.hold_frames(HeldFrames::Overdue);
@@ -239,7 +238,7 @@ fn after_an_overdue_frame_the_output_is_drawn_again_by_itself() {
         region: None,
     };
     compositor
-        .capture(seat, whole, CaptureSize::Physical, None)
+        .capture(whole, CaptureSize::Physical, None)
         .expect("a capture is taken");
     run_armed_deadlines(&mut compositor);
     let (_, captured) = compositor.take_captures().pop().expect("it is answered");

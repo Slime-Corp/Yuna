@@ -16,7 +16,6 @@ use wayland_protocols::wp::security_context::v1::client::{
     wp_security_context_v1::WpSecurityContextV1,
 };
 use yuna::{Compositor, MAX_SANDBOXES_PER_SEAT, OWNER_SEAT};
-use yuna_types::SeatId;
 
 use crate::client::{Client, ProtocolError};
 use crate::protocols::hidden_from_sandboxes;
@@ -65,8 +64,8 @@ impl SandboxSocket {
 }
 
 impl Engine {
-    fn connect(compositor: &mut Compositor, seat: SeatId) -> Engine {
-        let client = Client::connect_to(compositor, seat);
+    fn connect(compositor: &mut Compositor) -> Engine {
+        let client = Client::connect(compositor);
         let queue = client.connection().new_event_queue();
         let qh = queue.handle();
         let (name, _) = client
@@ -145,12 +144,12 @@ fn a_sandboxed_program_never_sees_the_sensitive_globals() {
     let hidden = hidden_from_sandboxes();
     assert!(!hidden.is_empty());
     for agent in [false, true] {
-        let (mut compositor, seat) = if agent {
+        let (mut compositor, _) = if agent {
             agent_seat()
         } else {
             (manual_compositor(), OWNER_SEAT)
         };
-        let mut engine = Engine::connect(&mut compositor, seat);
+        let mut engine = Engine::connect(&mut compositor);
         let seen_outside = globals(&engine.client);
         let (address, alive) = engine.sandbox(&mut compositor);
         drop(engine);
@@ -181,29 +180,29 @@ fn a_sandboxed_program_never_sees_the_sensitive_globals() {
 /// protocol's errors: each ends its engine alone.
 #[test]
 fn an_engine_that_breaks_the_protocol_leaves_alone() {
-    let (mut compositor, seat) = agent_seat();
-    let mut other = Client::connect_to(&mut compositor, seat);
+    let (mut compositor, _) = agent_seat();
+    let mut other = Client::connect(&mut compositor);
     let manager = "wp_security_context_manager_v1".to_owned();
     let context_name = "wp_security_context_v1".to_owned();
 
-    let mut engine = Engine::connect(&mut compositor, seat);
+    let mut engine = Engine::connect(&mut compositor);
     let (not_a_socket, _writer) = pipe().expect("a pipe");
     engine.context(&not_a_socket, &not_a_socket);
     assert_eq!(engine.error(&mut compositor), (manager.clone(), 1));
 
-    let mut engine = Engine::connect(&mut compositor, seat);
+    let mut engine = Engine::connect(&mut compositor);
     let (not_listening, _peer) = UnixStream::pair().expect("a pair");
     engine.context(&not_listening, &not_a_socket);
     assert_eq!(engine.error(&mut compositor), (manager, 1));
 
-    let mut engine = Engine::connect(&mut compositor, seat);
+    let mut engine = Engine::connect(&mut compositor);
     let socket = SandboxSocket::new();
     let context = engine.context(&socket.listener, &socket.close);
     context.set_app_id("a".to_owned());
     context.set_app_id("a".to_owned());
     assert_eq!(engine.error(&mut compositor), (context_name.clone(), 2));
 
-    let mut engine = Engine::connect(&mut compositor, seat);
+    let mut engine = Engine::connect(&mut compositor);
     let socket = SandboxSocket::new();
     let context = engine.context(&socket.listener, &socket.close);
     context.commit();
@@ -218,8 +217,8 @@ fn an_engine_that_breaks_the_protocol_leaves_alone() {
 /// its socket closed, its engine served on; one that ends, or is left unfinished, makes room.
 #[test]
 fn a_seats_sandboxes_are_bounded() {
-    let (mut compositor, seat) = agent_seat();
-    let mut engine = Engine::connect(&mut compositor, seat);
+    let (mut compositor, _) = agent_seat();
+    let mut engine = Engine::connect(&mut compositor);
     let unfinished = SandboxSocket::new();
     let unfinished = engine.context(&unfinished.listener, &unfinished.close);
     let mut served: Vec<(SocketAddr, OwnedFd)> = (1..MAX_SANDBOXES_PER_SEAT)
@@ -246,15 +245,15 @@ fn a_seats_sandboxes_are_bounded() {
 /// again: Yuna then rests, rather than try for ever.
 #[test]
 fn a_sandbox_ends_with_its_seat_or_its_socket() {
-    let (mut compositor, seat) = agent_seat();
-    let mut engine = Engine::connect(&mut compositor, seat);
+    let (mut compositor, _) = agent_seat();
+    let mut engine = Engine::connect(&mut compositor);
     let (address, _alive) = engine.sandbox(&mut compositor);
     connect(&mut compositor, &address);
-    compositor.close_seat(seat).expect("the seat closes");
+    compositor.close_seat().expect("the seat closes");
     assert!(is_refused(&address));
 
-    let (mut compositor, seat) = agent_seat();
-    let mut engine = Engine::connect(&mut compositor, seat);
+    let (mut compositor, _) = agent_seat();
+    let mut engine = Engine::connect(&mut compositor);
     let socket = SandboxSocket::new();
     engine.context(&socket.listener, &socket.close).commit();
     engine.client.roundtrip(&mut compositor);
@@ -269,8 +268,8 @@ fn a_sandbox_ends_with_its_seat_or_its_socket() {
 /// program would wait for ever.
 #[test]
 fn a_sandbox_is_served_in_the_round_of_its_commit() {
-    let (mut compositor, seat) = agent_seat();
-    let mut engine = Engine::connect(&mut compositor, seat);
+    let (mut compositor, _) = agent_seat();
+    let mut engine = Engine::connect(&mut compositor);
     settle(&mut compositor);
     let socket = SandboxSocket::new();
     engine.context(&socket.listener, &socket.close).commit();
@@ -278,8 +277,8 @@ fn a_sandbox_is_served_in_the_round_of_its_commit() {
     let round = Some(Duration::from_secs(5));
     compositor.dispatch(round).expect("the commit's round");
 
-    let clients = compositor.client_pids(seat).len();
+    let clients = compositor.client_pids().len();
     let _program = UnixStream::connect_addr(&socket.address).expect("the sandbox accepts");
     compositor.dispatch(round).expect("the program's round");
-    assert_eq!(compositor.client_pids(seat).len(), clients + 1);
+    assert_eq!(compositor.client_pids().len(), clients + 1);
 }

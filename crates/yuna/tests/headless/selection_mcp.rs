@@ -64,9 +64,9 @@ fn light_seat(mcp: &mut Mcp) -> u64 {
 }
 
 /// A Wayland program of `seat` whose window has the seat's keyboard, its client told so.
-pub(crate) fn focused_client(mcp: &mut Mcp, seat: u64) -> SelectionClient {
+pub(crate) fn focused_client(mcp: &mut Mcp) -> SelectionClient {
     let compositor = mcp.server.compositor();
-    let mut wl = SelectionClient::connect_to(compositor, SeatId(seat));
+    let mut wl = SelectionClient::connect(compositor);
     let window = wl.client.open_window(compositor);
     wl.client.ack(window);
     wl.client.attach(window, 400, 300, 0xFF_20_40_60);
@@ -260,7 +260,7 @@ fn a_wayland_copy_is_read_and_an_agents_text_pasted_exactly() {
         mcp.call("clipboard", json!({"action": "get", "seat": seat}))["json"],
         empty()
     );
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
 
     let copied = "Yuna, ユナ, copied";
     let source = wl.set_clipboard(&["text/html", "text/plain", TEXT], wl.enter_serial());
@@ -334,7 +334,7 @@ fn a_wayland_copy_is_read_and_an_agents_text_pasted_exactly() {
 fn the_primary_selection_is_read_and_set_apart_from_the_clipboard() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let source = wl.set_primary(&[TEXT], wl.enter_serial());
     wl.roundtrip(mcp.server.compositor());
     let selected = get_while_writing(
@@ -367,7 +367,7 @@ fn the_primary_selection_is_read_and_set_apart_from_the_clipboard() {
 fn a_program_that_never_finishes_writing_times_the_read_out() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(mcp.server.compositor());
 
@@ -403,7 +403,7 @@ fn a_program_that_never_finishes_writing_times_the_read_out() {
 fn a_large_copy_is_read_to_max_bytes_and_said_truncated() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(mcp.server.compositor());
     let data = long_text(3 * 1024 * 1024);
@@ -443,7 +443,7 @@ fn a_large_copy_is_read_to_max_bytes_and_said_truncated() {
 fn data_that_is_not_text_comes_in_base64() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let image = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF];
     let source = wl.set_clipboard(&["image/png"], wl.enter_serial());
     wl.roundtrip(mcp.server.compositor());
@@ -505,7 +505,7 @@ fn text_cut_inside_a_character_stays_text() {
 fn clear_empties_the_agents_selection_and_a_clients() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let since = wl.state.events.len();
     mcp.call(
         "clipboard",
@@ -543,7 +543,7 @@ fn clear_empties_the_agents_selection_and_a_clients() {
 fn closing_the_seat_fails_a_waiting_get() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(mcp.server.compositor());
     let get = send_clipboard(&mut mcp, json!({"action": "get", "seat": seat}));
@@ -598,7 +598,7 @@ fn closing_the_seat_fails_a_waiting_get() {
 fn a_waiting_get_counts_among_the_waiting_calls_and_is_cancelled() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(mcp.server.compositor());
     // Waits that nothing answers within the story: no window opens, and `rest` counts its time.
@@ -687,7 +687,7 @@ fn a_waiting_get_counts_among_the_waiting_calls_and_is_cancelled() {
 fn readers_that_never_read_are_bounded_and_closed_in_time() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let text = long_text(256 * 1024);
     let since = wl.state.events.len();
     let set = set_long_text(
@@ -774,7 +774,7 @@ fn a_text_past_sets_bound_is_refused_and_the_server_answers_on() {
 fn an_empty_text_is_offered_and_pasted_empty() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let since = wl.state.events.len();
     let set = mcp.call(
         "clipboard",
@@ -799,7 +799,7 @@ fn an_empty_text_is_offered_and_pasted_empty() {
 fn a_reader_that_drains_slowly_gets_the_whole_text() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let text = long_text(MAX_CLIPBOARD_TEXT_BYTES);
     let since = wl.state.events.len();
     let set = set_long_text(
@@ -836,7 +836,7 @@ fn a_reader_that_drains_slowly_gets_the_whole_text() {
 fn closing_the_seat_ends_its_writes() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
-    let mut wl = focused_client(&mut mcp, seat);
+    let mut wl = focused_client(&mut mcp);
     let since = wl.state.events.len();
     let text = String::from_utf8(long_text(MAX_CLIPBOARD_TEXT_BYTES)).expect("ASCII");
     let set = set_long_text(&mut mcp, seat, &text);
@@ -879,11 +879,9 @@ impl X11Mcp {
         let seat = light_seat(&mut mcp);
         let compositor = mcp.server.compositor();
         compositor
-            .listen_for_seat(SeatId(seat), folder.0.join("seat"))
+            .listen_for_seat(folder.0.join("seat"))
             .expect("the seat listens");
-        let display = compositor
-            .x11_display(SeatId(seat))
-            .expect("the seat's display");
+        let display = compositor.x11_display().expect("the seat's display");
         X11Mcp {
             mcp,
             seat,
@@ -1090,7 +1088,7 @@ fn an_agents_text_is_pasted_by_an_x11_window_from_either_selection() {
         )
         .expect("the window takes the focus");
     let deadline = Instant::now() + PATIENCE;
-    while compositor.keyboard_window(SeatId(seat)) != Some(described.id) {
+    while compositor.keyboard_window() != Some(described.id) {
         assert!(Instant::now() < deadline, "the keyboard never moves");
         pump(compositor);
     }

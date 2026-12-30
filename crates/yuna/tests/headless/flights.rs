@@ -51,9 +51,9 @@ impl Story {
         .expect("the compositor starts");
         let seat = AGENT_SEAT;
         let output = compositor
-            .add_output(seat, mode(WIDTH, HEIGHT, 60.0, 1.0))
+            .add_output(mode(WIDTH, HEIGHT, 60.0, 1.0))
             .expect("the seat's output");
-        let mut client = Client::connect_to(&mut compositor, seat);
+        let mut client = Client::connect(&mut compositor);
         let window = client.open_window(&mut compositor);
         client.ack(window);
         Story {
@@ -104,7 +104,7 @@ impl Story {
             region: None,
         };
         self.compositor
-            .capture(self.seat, whole, CaptureSize::Physical, None)
+            .capture(whole, CaptureSize::Physical, None)
             .expect("a capture is taken");
     }
 
@@ -124,28 +124,23 @@ impl Story {
 
     /// The frames of the output recorded since its frame `after`.
     fn frames_since(&self, after: u64) -> Vec<FrameRecord> {
-        frames_since(&self.compositor, self.seat, self.output, after).0
+        frames_since(&self.compositor, self.output, after).0
     }
 
     /// The number of the output's last frame.
     fn last_frame(&self) -> u64 {
-        frames_since(&self.compositor, self.seat, self.output, 0).1
+        frames_since(&self.compositor, self.output, 0).1
     }
 }
 
 /// The frames `output` recorded since its frame `after`, and the last one's number.
-fn frames_since(
-    compositor: &Compositor,
-    seat: SeatId,
-    output: OutputId,
-    after: u64,
-) -> (Vec<FrameRecord>, u64) {
+fn frames_since(compositor: &Compositor, output: OutputId, after: u64) -> (Vec<FrameRecord>, u64) {
     let limits = PageLimits {
         frames: 1000,
         records: 1000,
     };
     let page = compositor
-        .frames(seat, output, after, limits)
+        .frames(output, after, limits)
         .expect("the frames");
     (page.frames.clone(), page.next)
 }
@@ -433,7 +428,7 @@ fn a_refresh_armed_by_the_one_before_waits_for_its_frame() {
     }
     rest(&mut seat);
     let output = seat.outputs[0];
-    let (_, before) = frames_since(&seat.compositor, seat.seat, output, 0);
+    let (_, before) = frames_since(&seat.compositor, output, 0);
     seat.compositor.hold_frames(HeldFrames::InFlight);
     seat.compositor
         .configure_output(output, mode(2880, 1620, 60.0, 1.5))
@@ -442,7 +437,7 @@ fn a_refresh_armed_by_the_one_before_waits_for_its_frame() {
     assert!(seat.compositor.is_drawing());
     seat.compositor.hold_frames(HeldFrames::Free);
     run_armed_deadlines(&mut seat.compositor);
-    let (frames, _) = frames_since(&seat.compositor, seat.seat, output, before);
+    let (frames, _) = frames_since(&seat.compositor, output, before);
     assert!(
         frames.iter().all(|f| f.outcome != FrameOutcome::Failed),
         "none is overdue: {frames:?}"
@@ -460,7 +455,7 @@ fn a_window_is_captured_where_its_frame_was_drawn() {
     let full_hd = mode(1920, 1080, 60.0, 1.0);
     let right = story
         .compositor
-        .add_output(story.seat, full_hd)
+        .add_output(full_hd)
         .expect("an output on the right");
     story
         .compositor
@@ -476,12 +471,7 @@ fn a_window_is_captured_where_its_frame_was_drawn() {
     let id = story.compositor.windows()[0].id;
     story
         .compositor
-        .capture(
-            story.seat,
-            CaptureTarget::Window(id),
-            CaptureSize::Physical,
-            None,
-        )
+        .capture(CaptureTarget::Window(id), CaptureSize::Physical, None)
         .expect("a capture is taken");
     story
         .compositor
@@ -514,12 +504,7 @@ fn a_gpu_that_ends_nothing_holds_a_bounded_number_of_frames() {
     story.compositor.hold_frames(HeldFrames::Overdue);
     for _ in 0..3 {
         let come: Vec<OutputId> = (1..MAX_OUTPUTS)
-            .map(|_| {
-                story
-                    .compositor
-                    .add_output(story.seat, small())
-                    .expect("an output")
-            })
+            .map(|_| story.compositor.add_output(small()).expect("an output"))
             .collect();
         run_armed_deadlines(&mut story.compositor);
         for output in come {
@@ -555,7 +540,7 @@ fn an_output_removed_while_its_frame_is_drawn_leaves_nothing() {
     let mut story = Story::new(ClockMode::Manual);
     story
         .compositor
-        .add_output(story.seat, mode(1920, 1080, 60.0, 1.0))
+        .add_output(mode(1920, 1080, 60.0, 1.0))
         .expect("another output");
     story.frame_in_flight(RED);
     story
@@ -591,16 +576,13 @@ fn each_output_has_a_frame_of_its_own_in_flight() {
     let seat = story.seat;
     let other = story
         .compositor
-        .add_output(
-            seat,
-            mode(1920, 1080, 60.0, 1.0).with_vrr(24.0).expect("a range"),
-        )
+        .add_output(mode(1920, 1080, 60.0, 1.0).with_vrr(24.0).expect("a range"))
         .expect("another output");
     story
         .compositor
         .command(Caller::on_seat(seat), Command::FocusOutput(other))
         .expect("the next window opens there");
-    let mut second = Client::connect_to(&mut story.compositor, seat);
+    let mut second = Client::connect(&mut story.compositor);
     let window = second.open_window(&mut story.compositor);
     second.ack(window);
     let show = |second: &mut Client, colour| {
@@ -633,7 +615,7 @@ fn each_output_has_a_frame_of_its_own_in_flight() {
     story.compositor.hold_frames(HeldFrames::InFlight);
     run_armed_deadlines(&mut story.compositor);
     assert!(story.compositor.is_drawing());
-    story.compositor.close_seat(seat).expect("the seat goes");
+    story.compositor.close_seat().expect("the seat goes");
     drop((second, story.client));
     story.compositor.hold_frames(HeldFrames::Free);
     for _ in 0..3 {

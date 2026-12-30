@@ -116,12 +116,12 @@ impl X11Seat {
         let seat = AGENT_SEAT;
         let outputs = modes
             .iter()
-            .map(|&mode| compositor.add_output(seat, mode).expect("an output"))
+            .map(|&mode| compositor.add_output(mode).expect("an output"))
             .collect();
         compositor
-            .listen_for_seat(seat, folder.0.join("seat"))
+            .listen_for_seat(folder.0.join("seat"))
             .expect("the seat listens");
-        let display = compositor.x11_display(seat).expect("the seat's display");
+        let display = compositor.x11_display().expect("the seat's display");
         X11Seat {
             compositor,
             seat,
@@ -235,12 +235,12 @@ pub(crate) fn wait<T>(
 /// and no deadline has been armed. It returns with none armed.
 pub(crate) fn rest(seat: &mut X11Seat) {
     let deadline = Instant::now() + PATIENCE;
-    let mut commits = seat.compositor.seat_commits(seat.seat);
+    let mut commits = seat.compositor.seat_commits();
     let mut quiet_since = Instant::now();
     loop {
         assert!(Instant::now() < deadline, "the seat never rests");
         pump(&mut seat.compositor);
-        let now = seat.compositor.seat_commits(seat.seat);
+        let now = seat.compositor.seat_commits();
         if now != commits || seat.compositor.next_deadline().is_some() {
             commits = now;
             quiet_since = Instant::now();
@@ -366,16 +366,13 @@ fn x11_tile(output_rect: Rect) -> Geometry {
 /// last.
 pub(crate) fn capture_until(
     compositor: &mut Compositor,
-    seat: SeatId,
     target: CaptureTarget,
     size: CaptureSize,
     good: impl Fn(&CapturedFrame) -> bool,
 ) -> CapturedFrame {
     let deadline = Instant::now() + PATIENCE;
     loop {
-        let ticket = compositor
-            .capture(seat, target, size, None)
-            .expect("a capture");
+        let ticket = compositor.capture(target, size, None).expect("a capture");
         let frame = wait(compositor, "a capture", |compositor| {
             compositor
                 .take_captures()
@@ -484,7 +481,7 @@ fn an_x11_window_opens_tiled_and_focused() {
     assert_eq!(described.place, Some(TILE));
     assert!(described.focused);
     assert_eq!(
-        seat.compositor.keyboard_window(seat.seat),
+        seat.compositor.keyboard_window(),
         Some(described.id),
         "wl_keyboard is on its surface"
     );
@@ -546,7 +543,6 @@ fn an_x11_window_is_sharp_at_the_x11_scale() {
     assert_eq!((image.width, image.height), X11_TILE);
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         CaptureTarget::Window(described.id),
         CaptureSize::Physical,
         |frame| is_exactly(frame, &image),
@@ -569,7 +565,6 @@ fn an_x11_window_on_the_output_at_1_is_area_filtered_to_its_size() {
     assert_eq!((image.width, image.height), X11_TILE);
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         CaptureTarget::Window(described.id),
         CaptureSize::Logical,
         |frame| is_area_filtered(frame, &image),
@@ -587,7 +582,6 @@ fn an_x11_window_moved_between_outputs_keeps_its_size() {
     let id = described.id;
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         CaptureTarget::Window(id),
         CaptureSize::Physical,
         |frame| is_exactly(frame, &image),
@@ -611,7 +605,6 @@ fn an_x11_window_moved_between_outputs_keeps_its_size() {
     let client = geometry_becomes(&mut seat.compositor, client, window, x11_tile(output));
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         CaptureTarget::Window(id),
         CaptureSize::Logical,
         |frame| is_area_filtered(frame, &image),
@@ -624,7 +617,6 @@ fn an_x11_window_moved_between_outputs_keeps_its_size() {
     let _client = geometry_becomes(&mut seat.compositor, client, window, x11_tile(output));
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         CaptureTarget::Window(id),
         CaptureSize::Physical,
         |frame| is_exactly(frame, &image),
@@ -637,13 +629,13 @@ fn an_x11_window_moved_between_outputs_keeps_its_size() {
 /// S, whole pixels.
 pub(crate) fn click_at(seat: &mut X11Seat, output: OutputId, x: f64, y: f64) {
     seat.compositor
-        .pointer_move(seat.seat, Some(output), x, y)
+        .pointer_move(Some(output), x, y)
         .expect("the pointer moves");
     seat.compositor
-        .pointer_button(seat.seat, BUTTON_LEFT, true)
+        .pointer_button(BUTTON_LEFT, true)
         .expect("pressed");
     seat.compositor
-        .pointer_button(seat.seat, BUTTON_LEFT, false)
+        .pointer_button(BUTTON_LEFT, false)
         .expect("released");
 }
 
@@ -687,7 +679,7 @@ fn typing_and_clicking_reach_an_x11_window() {
     );
     let (client, at) = button_press_at(&mut seat.compositor, client, window);
     assert_eq!(at, (150, 75), "at 1.5");
-    seat.compositor.tap_keys(seat.seat, "a").expect("typed");
+    seat.compositor.tap_keys("a").expect("typed");
     let (client, key) = step(&mut seat.compositor, client, move |client| {
         match client.wait_for(
             "a key press",
@@ -705,10 +697,7 @@ fn typing_and_clicking_reach_an_x11_window() {
     seat.move_to(at_one);
     let output = seat.output_rect(at_one);
     let client = geometry_becomes(&mut seat.compositor, client, window, x11_tile(output));
-    assert_eq!(
-        seat.compositor.keyboard_window(seat.seat),
-        Some(described.id)
-    );
+    assert_eq!(seat.compositor.keyboard_window(), Some(described.id));
     click_at(&mut seat, at_one, TILE.x + 100.25, TILE.y + 50.25);
     let (client, at) = button_press_at(&mut seat.compositor, client, window);
     assert_eq!(at, (150, 75), "at 1");
@@ -731,7 +720,7 @@ fn a_wheel_and_a_finger_scroll_an_x11_window() {
     let rect = seat.output_rect(output);
     let client = geometry_becomes(&mut seat.compositor, client, window, x11_tile(rect));
     seat.compositor
-        .pointer_move(seat.seat, Some(output), TILE.x + 100.0, TILE.y + 50.0)
+        .pointer_move(Some(output), TILE.x + 100.0, TILE.y + 50.0)
         .expect("the pointer moves");
     let pressed = |compositor: &mut Compositor, client: X11Client| {
         step(compositor, client, move |client| {
@@ -744,13 +733,11 @@ fn a_wheel_and_a_finger_scroll_an_x11_window() {
             }
         })
     };
-    seat.compositor
-        .pointer_scroll(seat.seat, 0.0, 1.0)
-        .expect("a scroll");
+    seat.compositor.pointer_scroll(0.0, 1.0).expect("a scroll");
     let (client, button) = pressed(&mut seat.compositor, client);
     assert_eq!(button, 5, "a wheel turned down");
 
-    let mut driver = VirtualDriver::connect(&mut seat.compositor, seat.seat);
+    let mut driver = VirtualDriver::connect(&mut seat.compositor);
     let pointer = driver.add_pointer(None);
     driver.axis_source(pointer, AxisSource::Finger);
     driver.scroll(pointer, Axis::VerticalScroll, 8.0);
@@ -1197,7 +1184,6 @@ fn a_fullscreen_x11_window_keeps_its_emulated_mode() {
     };
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         whole,
         CaptureSize::Physical,
         |frame| is_exactly(frame, &image),
@@ -1221,7 +1207,6 @@ fn a_fullscreen_x11_window_keeps_its_emulated_mode() {
     );
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         whole,
         CaptureSize::Physical,
         |frame| is_exactly(frame, &image),
@@ -1284,7 +1269,7 @@ fn an_x11_game_that_keeps_its_size_is_centred_again_once_it_commits_after_the_ne
     };
     assert_eq!(game(&seat).place, Some(at_corner(1920.0, 1080.0)));
 
-    let commits = seat.compositor.seat_commits(seat.seat);
+    let commits = seat.compositor.seat_commits();
     let larger = OutputMode::new(3840, 2160, 60.0, 1.5).expect("a valid mode");
     seat.compositor
         .configure_output(output, larger)
@@ -1298,7 +1283,7 @@ fn an_x11_game_that_keeps_its_size_is_centred_again_once_it_commits_after_the_ne
         "its window keeps the emulated mode's size"
     );
     assert_eq!(
-        seat.compositor.seat_commits(seat.seat),
+        seat.compositor.seat_commits(),
         commits,
         "the game commits nothing"
     );
@@ -1317,7 +1302,7 @@ fn an_x11_game_that_keeps_its_size_is_centred_again_once_it_commits_after_the_ne
     let (client, geometry) = step(&mut seat.compositor, client, move |client| {
         client.geometry(window)
     });
-    assert!(seat.compositor.seat_commits(seat.seat) > commits);
+    assert!(seat.compositor.seat_commits() > commits);
     assert_eq!(geometry, emulated, "Yuna leaves its window as it is");
     assert!(
         !seat.compositor.layout().awaits_commit(id),
@@ -1521,7 +1506,6 @@ fn a_client_sending_a_forged_serial_pairs_nothing() {
         victim = client;
         let frame = capture_until(
             &mut seat.compositor,
-            seat.seat,
             CaptureTarget::Window(described.id),
             CaptureSize::Physical,
             |frame| is_exactly(frame, &image),
@@ -1548,7 +1532,6 @@ fn a_client_sending_a_forged_serial_pairs_nothing() {
     let described = window_titled(&mut seat.compositor, "decoy-0");
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         CaptureTarget::Window(described.id),
         CaptureSize::Physical,
         |frame| is_exactly(frame, &image),
@@ -1641,12 +1624,11 @@ fn pump_before(compositor: &mut Compositor, limit: Duration) {
 /// A capture of `target`'s newest frame at its physical size, the clock held before `limit`.
 fn capture_before(
     compositor: &mut Compositor,
-    seat: SeatId,
     target: CaptureTarget,
     limit: Duration,
 ) -> CapturedFrame {
     let ticket = compositor
-        .capture(seat, target, CaptureSize::Physical, None)
+        .capture(target, CaptureSize::Physical, None)
         .expect("a capture");
     let deadline = Instant::now() + PATIENCE;
     loop {
@@ -1758,12 +1740,7 @@ fn a_resize_waits_for_the_sync_counter_and_never_past_the_timeout() {
     while Instant::now() < settled {
         pump_before(&mut seat.compositor, limit);
     }
-    let frame = capture_before(
-        &mut seat.compositor,
-        seat.seat,
-        CaptureTarget::Window(id),
-        limit,
-    );
+    let frame = capture_before(&mut seat.compositor, CaptureTarget::Window(id), limit);
     assert!(
         !has_red(&frame),
         "the frame drawn before the sync's answer shows"
@@ -1790,7 +1767,6 @@ fn a_resize_waits_for_the_sync_counter_and_never_past_the_timeout() {
     );
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         CaptureTarget::Window(id),
         CaptureSize::Physical,
         |frame| is_exactly(frame, &image),
@@ -1819,12 +1795,7 @@ fn a_resize_waits_for_the_sync_counter_and_never_past_the_timeout() {
     while Instant::now() < settled {
         pump_before(&mut seat.compositor, limit);
     }
-    let frame = capture_before(
-        &mut seat.compositor,
-        seat.seat,
-        CaptureTarget::Window(id),
-        limit,
-    );
+    let frame = capture_before(&mut seat.compositor, CaptureTarget::Window(id), limit);
     assert!(!has_red(&frame), "held until the timeout");
     // The timeout passes: its commits go on, red at last.
     let past = changed + X11_SYNC_TIMEOUT + Duration::from_millis(1);
@@ -1843,7 +1814,6 @@ fn a_resize_waits_for_the_sync_counter_and_never_past_the_timeout() {
     });
     let frame = capture_until(
         &mut seat.compositor,
-        seat.seat,
         CaptureTarget::Window(id),
         CaptureSize::Physical,
         has_red,
@@ -2097,7 +2067,7 @@ fn a_startup_id_carries_an_activation_token() {
     let (client, parent, _, _) =
         open_drawn(&mut seat.compositor, client, &WindowSpec::named("parent"));
     // A Wayland program of the same seat takes the focus, and asks a token, as a launcher does.
-    let mut launcher = crate::client::Client::connect_to(&mut seat.compositor, seat.seat);
+    let mut launcher = crate::client::Client::connect(&mut seat.compositor);
     let w = launcher.open_window(&mut seat.compositor);
     launcher.ack(w);
     launcher.attach(w, 400, 300, 0xFF_20_40_60);
@@ -2113,13 +2083,10 @@ fn a_startup_id_carries_an_activation_token() {
                 .find(|window| window.shell == WindowShell::Xdg && window.focused)
         },
     );
-    let seat_id = seat.seat;
     wait(
         &mut seat.compositor,
         "the launcher has the keyboard",
-        |compositor| {
-            (compositor.keyboard_window(seat_id) == Some(launcher_window.id)).then_some(())
-        },
+        |compositor| (compositor.keyboard_window() == Some(launcher_window.id)).then_some(()),
     );
     launcher.bind_keyboard(&mut seat.compositor);
     let token =
@@ -2304,16 +2271,15 @@ fn a_pinged_window_that_closes_leaves_no_deadline() {
     });
     let pid = seat
         .compositor
-        .x11_display(seat.seat)
+        .x11_display()
         .and_then(|display| display.server)
         .expect("Xwayland runs");
     let pid = Pid::from_raw(pid).expect("a process id");
     kill_process(pid, Signal::KILL).expect("Xwayland is killed");
     drop(client);
-    let seat_id = seat.seat;
     wait(&mut seat.compositor, "Xwayland is reaped", |compositor| {
         compositor
-            .x11_display(seat_id)
+            .x11_display()
             .is_some_and(|display| display.server.is_none())
             .then_some(())
     });

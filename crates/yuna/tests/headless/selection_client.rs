@@ -36,8 +36,7 @@ use wayland_protocols::wp::primary_selection::zv1::client::{
     zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1,
     zwp_primary_selection_offer_v1, zwp_primary_selection_source_v1,
 };
-use yuna::{Compositor, OWNER_SEAT};
-use yuna_types::SeatId;
+use yuna::Compositor;
 
 use crate::client::Client;
 
@@ -239,18 +238,13 @@ impl SelectionClient {
     /// A client with a keyboard, a data device and a primary selection device, as an
     /// application has; its windows open through [`SelectionClient::client`].
     pub fn connect(compositor: &mut Compositor) -> SelectionClient {
-        SelectionClient::connect_to(compositor, OWNER_SEAT)
+        SelectionClient::connect_at(compositor, 3)
     }
 
-    /// [`SelectionClient::connect`], as a client of `seat`.
-    pub fn connect_to(compositor: &mut Compositor, seat: SeatId) -> SelectionClient {
-        SelectionClient::connect_at(compositor, seat, 3)
-    }
-
-    /// [`SelectionClient::connect_to`], its data device at `version` of the protocol, as an old
+    /// [`SelectionClient::connect`], its data device at `version` of the protocol, as an old
     /// program's.
-    pub fn connect_at(compositor: &mut Compositor, seat: SeatId, version: u32) -> SelectionClient {
-        let mut selection_client = SelectionClient::bind(compositor, seat, Some(version));
+    pub fn connect_at(compositor: &mut Compositor, version: u32) -> SelectionClient {
+        let mut selection_client = SelectionClient::bind(compositor, Some(version));
         let qh = selection_client.queue.handle();
         let state = &mut selection_client.state;
         let seat = state.seat.clone().expect("wl_seat");
@@ -275,12 +269,7 @@ impl SelectionClient {
 
     /// A client with an `ext_data_control_device_v1` alone, as a clipboard manager has.
     pub fn connect_data_control(compositor: &mut Compositor) -> SelectionClient {
-        SelectionClient::connect_data_control_to(compositor, OWNER_SEAT)
-    }
-
-    /// [`SelectionClient::connect_data_control`], as a client of `seat`.
-    pub fn connect_data_control_to(compositor: &mut Compositor, seat: SeatId) -> SelectionClient {
-        let mut selection_client = SelectionClient::bind(compositor, seat, None);
+        let mut selection_client = SelectionClient::bind(compositor, None);
         let qh = selection_client.queue.handle();
         let state = &mut selection_client.state;
         let seat = state.seat.clone().expect("wl_seat");
@@ -307,14 +296,10 @@ impl SelectionClient {
         }
     }
 
-    /// Connects a client of `seat` and binds the seat and the selections' managers on its queue,
+    /// Connects a client and binds the seat and the selections' managers on its queue,
     /// `wl_data_device_manager` at `data_device_version` when given.
-    fn bind(
-        compositor: &mut Compositor,
-        seat: SeatId,
-        data_device_version: Option<u32>,
-    ) -> SelectionClient {
-        let client = Client::connect_to(compositor, seat);
+    fn bind(compositor: &mut Compositor, data_device_version: Option<u32>) -> SelectionClient {
+        let client = Client::connect(compositor);
         let queue = client.connection().new_event_queue();
         client
             .connection()

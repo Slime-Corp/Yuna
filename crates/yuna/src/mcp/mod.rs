@@ -368,7 +368,7 @@ impl Server {
     /// process that is its children's subreaper, the seat gets a Wayland socket and `spawn` starts
     /// programs, under the seat's init; their folder is made in `XDG_RUNTIME_DIR`. Without, a
     /// seat's clients connect only through
-    /// [`Compositor::connect_client_to`], and `spawn` is refused. The server is made, and run, on
+    /// [`Compositor::connect_client`], and `spawn` is refused. The server is made, and run, on
     /// the thread that lives as long as the process, Yuna's state thread: a seat's init dies
     /// with the thread that started it.
     pub fn new(

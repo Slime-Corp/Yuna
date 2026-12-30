@@ -1448,7 +1448,7 @@ impl Accessibility {
         while index < self.calls.len() {
             let seat = self.calls[index].seat;
             // Its own seat's drawing alone says its trees may have changed.
-            let commits = compositor.seat_commits(seat);
+            let commits = compositor.seat_commits();
             let bus = self.buses.accessibility.get(&seat);
             let has_bus = bus.is_some();
             let ready = matches!(bus.map(|bus| &bus.daemon.stage), Some(Stage::Ready(_)));
@@ -1473,7 +1473,7 @@ impl Accessibility {
                     let (described, outputs) = windows.get_or_insert_with(|| {
                         (compositor.windows(), compositor.output_descriptions())
                     });
-                    let frames = compositor.window_frames(seat);
+                    let frames = compositor.window_frames();
                     // An arrangement waits for an output, with none: it shows nothing then.
                     let arranging = compositor.arrangement_pending() && !outputs.is_empty();
                     if call.aiming.is_some() {

@@ -83,7 +83,7 @@ pub struct Config {
     pub clock: ClockMode,
     /// Whether it listens on a Wayland socket in `XDG_RUNTIME_DIR`, `wayland-1` to `wayland-32`,
     /// the first free. Without one, its clients come only through
-    /// [`Compositor::connect_client_to`], and for an agent's seat
+    /// [`Compositor::connect_client`], and for an agent's seat
     /// [`Compositor::listen_for_seat`].
     pub listen: bool,
     /// The tiling of its new workspaces: dwindle by default ([rules](../../../docs/rules/layouts.md)).
@@ -557,7 +557,7 @@ impl Compositor {
         .map_err(|e| Error::EventLoop(e.error.to_string()))?;
         state.outputs.wake_by(Box::new(move || told.ping()));
         for mode in config.outputs {
-            state.add_output(seat, mode).map_err(output_error)?;
+            state.add_output(mode).map_err(output_error)?;
         }
         // The display is read after each dispatch, outside the event loop's callbacks, so that it
         // can borrow the state.
@@ -677,18 +677,13 @@ impl Compositor {
         self.socket_name.as_deref()
     }
 
-    /// Connects a client of the owner's seat through a socket pair, without the socket file:
-    /// its end, for `wayland-client`'s `Connection::from_socket`.
-    pub fn connect_client(&mut self) -> Result<UnixStream, Error> {
-        self.connect_client_to(OWNER_SEAT)
-    }
-
-    /// Connects a client of `seat` through a socket pair, as one that came through the seat's
-    /// socket. Refused for a seat that does not exist, and for one that serves
+    /// Connects a client of the seat through a socket pair, as one that came through the seat's
+    /// socket, without the socket file: its end, for `wayland-client`'s `Connection::from_socket`.
+    /// Refused once the seat closed, and while it serves
     /// [`MAX_CLIENTS_PER_SEAT`](crate::MAX_CLIENTS_PER_SEAT) clients already, its Xwayland
     /// apart: the error names the seat and the bound, and nothing is connected.
-    pub fn connect_client_to(&mut self, seat: SeatId) -> Result<UnixStream, Error> {
-        self.connect_client_keyed(seat).map(|(_, stream)| stream)
+    pub fn connect_client(&mut self) -> Result<UnixStream, Error> {
+        self.connect_client_keyed().map(|(_, stream)| stream)
     }
 
     /// The seat it serves, closed or not.
@@ -696,26 +691,27 @@ impl Compositor {
         self.state.serving.served
     }
 
-    /// Listens on a Wayland socket at `path` for agent seat `seat`, its clients' way in. The
+    /// Listens on a Wayland socket at `path` for the agent's seat, its clients' way in. The
     /// socket file and its lock are removed as the seat closes. With XWayland on, the seat gets an X
     /// display too, its Xauthority file in the folder `<path>.x11`. Refused for the owner's seat,
-    /// one that does not exist, one that listens or has an X display already, and a path where a
+    /// one that closed, one that listens or has an X display already, and a path where a
     /// socket cannot be made.
-    pub fn listen_for_seat(&mut self, seat: SeatId, path: PathBuf) -> Result<(), Error> {
-        self.check_seat_may_listen(seat)?;
+    pub fn listen_for_seat(&mut self, path: PathBuf) -> Result<(), Error> {
+        self.check_seat_may_listen()?;
         let socket = ListeningSocket::bind_absolute(path.clone())
             .map_err(|e| Error::Socket(format!("{}: {e}", path.display())))?;
-        self.serve_seat_socket(seat, socket, &path)
+        self.serve_seat_socket(socket, &path)
     }
 
-    fn check_seat_may_listen(&self, seat: SeatId) -> Result<(), Error> {
-        if seat == OWNER_SEAT || self.state.seat(seat).is_none() {
+    fn check_seat_may_listen(&self) -> Result<(), Error> {
+        let seat = self.state.seat_id();
+        if seat == OWNER_SEAT || self.state.seat().is_none() {
             return Err(Error::Refused(format!("no agent seat {}", seat.0)));
         }
         if self.sockets.contains_key(&ListeningId::Seat) {
             return Err(Error::Refused(format!("seat {} listens already", seat.0)));
         }
-        if self.x11_display(seat).is_some() {
+        if self.x11_display().is_some() {
             return Err(Error::Refused(format!(
                 "seat {} has an X display already",
                 seat.0
@@ -724,13 +720,9 @@ impl Compositor {
         Ok(())
     }
 
-    /// Serves agent seat `seat` on `socket`, made at `path`, and gives it an X display beside.
-    fn serve_seat_socket(
-        &mut self,
-        seat: SeatId,
-        socket: ListeningSocket,
-        path: &Path,
-    ) -> Result<(), Error> {
+    /// Serves the agent's seat on `socket`, made at `path`, and gives it an X display beside.
+    fn serve_seat_socket(&mut self, socket: ListeningSocket, path: &Path) -> Result<(), Error> {
+        let seat = self.state.seat_id();
         let token = insert_seat_socket(&self.event_loop.handle(), seat, socket)?;
         self.sockets.insert(ListeningId::Seat, token);
         if let Some(xwayland) = &mut self.xwayland {
@@ -740,10 +732,11 @@ impl Compositor {
         Ok(())
     }
 
-    /// `seat`'s X display, while it has one: its number, its Xauthority file, and its
+    /// The seat's X display, while it has one: its number, its Xauthority file, and its
     /// Xwayland's process id while one runs. None when XWayland is off, when Xwayland is not
     /// found, and for a seat without a socket.
-    pub fn x11_display(&self, seat: SeatId) -> Option<X11Display> {
+    pub fn x11_display(&self) -> Option<X11Display> {
+        let seat = self.state.seat_id();
         self.xwayland.as_ref()?.display(seat)
     }
 
@@ -758,15 +751,16 @@ impl Compositor {
         }
     }
 
-    /// Closes agent seat `seat` for good
+    /// Closes the agent's seat for good
     /// ([ADR-0095](../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)):
     /// releases the keys and buttons it holds and moves its focus off every surface; removes its
     /// socket and its X display, ending its Xwayland; ends its clients and frees them now, their
     /// windows closed; then removes its outputs and its place in the layout. The compositor runs on
     /// without a seat, and takes no client. Returns the process ids of the clients it ended.
-    /// Refused for the owner's seat, for one it does not serve and for one closed already.
-    pub fn close_seat(&mut self, seat: SeatId) -> Result<Vec<i32>, Error> {
-        self.state.release_seat(seat)?;
+    /// Refused for the owner's seat, and for one closed already.
+    pub fn close_seat(&mut self) -> Result<Vec<i32>, Error> {
+        let seat = self.state.seat_id();
+        self.state.release_seat()?;
         // The releases and the leaves reach the clients before their connections close.
         self.state.flush_clients();
         if let Some(token) = self.sockets.remove(&ListeningId::Seat) {
@@ -781,22 +775,22 @@ impl Compositor {
         if let Some(xwayland) = &mut self.xwayland {
             xwayland.remove_seat(seat, &self.event_loop.handle());
         }
-        let pids = self.state.end_seat_clients(seat);
+        let pids = self.state.end_seat_clients();
         self.free_departed_clients();
-        self.state.finish_closing_seat(seat);
+        self.state.finish_closing_seat();
         self.state.rest.remove_seat(seat);
         self.flush();
         Ok(pids)
     }
 
-    /// The commits of `seat`'s clients' surfaces since it was made; none for a seat that is not.
-    pub fn seat_commits(&self, seat: SeatId) -> u64 {
-        self.state.seat(seat).map_or(0, |seat| seat.commits)
+    /// The commits of the seat's clients' surfaces since it was made; none once it closed.
+    pub fn seat_commits(&self) -> u64 {
+        self.state.seat().map_or(0, |seat| seat.commits)
     }
 
-    /// The process ids of `seat`'s clients, as the kernel gave them for their sockets.
-    pub fn client_pids(&self, seat: SeatId) -> Vec<i32> {
-        self.state.client_pids(seat)
+    /// The process ids of the seat's clients, as the kernel gave them for their sockets.
+    pub fn client_pids(&self) -> Vec<i32> {
+        self.state.client_pids()
     }
 
     /// From now on, keeps each client the compositor serves, with its seat, its number and who it
@@ -882,49 +876,38 @@ impl Compositor {
         self.state.events.workspace_window_ids_copied()
     }
 
-    /// Moves agent seat `seat`'s pointer to (`x`, `y`), logical units from the top-left corner
+    /// Moves the seat's pointer to (`x`, `y`), logical units from the top-left corner
     /// of `output`, one of the seat's, or of its first output; it enters the surface under it.
     /// Refused for the owner's seat, which takes no input from here, and for a place off the
     /// output.
-    pub fn pointer_move(
-        &mut self,
-        seat: SeatId,
-        output: Option<OutputId>,
-        x: f64,
-        y: f64,
-    ) -> Result<(), Error> {
-        self.state.pointer_move(seat, output, x, y)
+    pub fn pointer_move(&mut self, output: Option<OutputId>, x: f64, y: f64) -> Result<(), Error> {
+        self.state.pointer_move(output, x, y)
     }
 
     /// Presses or releases `button` (Linux's code, such as [`BUTTON_LEFT`](crate::BUTTON_LEFT))
-    /// of agent seat `seat`'s pointer where it is. A press focuses the window under it, which
+    /// of the seat's pointer where it is. A press focuses the window under it, which
     /// takes the seat's keyboard at the next refresh. Refused for a press of a button held, a
     /// release of one not held, and a press while the seat holds
     /// [`MAX_HELD_BUTTONS`](crate::MAX_HELD_BUTTONS) buttons.
-    pub fn pointer_button(
-        &mut self,
-        seat: SeatId,
-        button: u32,
-        pressed: bool,
-    ) -> Result<(), Error> {
-        self.state.pointer_button(seat, button, pressed)
+    pub fn pointer_button(&mut self, button: u32, pressed: bool) -> Result<(), Error> {
+        self.state.pointer_button(button, pressed)
     }
 
-    /// What a program does with `seat`'s press of `button`; none when its pointer does not hold it
+    /// What a program does with the seat's press of `button`; none when its pointer does not hold it
     /// on a window that may start a drag (`State::held_press`).
-    pub(crate) fn held_press(&self, seat: SeatId, button: u32) -> Option<HeldPress> {
-        self.state.held_press(seat, button)
+    pub(crate) fn held_press(&self, button: u32) -> Option<HeldPress> {
+        self.state.held_press(button)
     }
 
-    /// Scrolls agent seat `seat`'s wheel by `dx` and `dy` steps where its pointer is, positive
+    /// Scrolls the seat's wheel by `dx` and `dy` steps where its pointer is, positive
     /// right and down; at most [`MAX_SCROLL_STEPS`](crate::MAX_SCROLL_STEPS) on an axis.
-    pub fn pointer_scroll(&mut self, seat: SeatId, dx: f64, dy: f64) -> Result<(), Error> {
-        self.state.pointer_scroll(seat, dx, dy)
+    pub fn pointer_scroll(&mut self, dx: f64, dy: f64) -> Result<(), Error> {
+        self.state.pointer_scroll(dx, dy)
     }
 
-    /// The window `seat`'s keyboard is on: its own, or the window of the popup it is on.
-    pub fn keyboard_window(&self, seat: SeatId) -> Option<WindowId> {
-        self.state.keyboard_window(seat)
+    /// The window the seat's keyboard is on: its own, or the window of the popup it is on.
+    pub fn keyboard_window(&self) -> Option<WindowId> {
+        self.state.keyboard_window()
     }
 
     /// The window that takes the pointer at (`x`, `y`) of `output`, in logical units from its
@@ -933,111 +916,101 @@ impl Compositor {
         self.state.window_at(output, (x, y))
     }
 
-    /// Where `seat`'s pointer is and what is under it.
-    pub fn pointer(&self, seat: SeatId) -> PointerDescription {
-        self.state.describe_pointer(seat)
+    /// Where the seat's pointer is and what is under it.
+    pub fn pointer(&self) -> PointerDescription {
+        self.state.describe_pointer()
     }
 
-    /// Presses or releases the key XKB names `name` ("Return", "a", "F5") on agent seat
-    /// `seat`'s keyboard, to the surface it is on; no modifier is added. A press takes a key that
+    /// Presses or releases the key XKB names `name` ("Return", "a", "F5") on the
+    /// seat's keyboard, to the surface it is on; no modifier is added. A press takes a key that
     /// types that keysym alone, else the key that types it with the fewest keys held, in the
     /// keyboard's group first; a release lets go of the held key that types it in any group.
     /// Refused for a name the seat's keymap has no key for, a press of a key held, a release of
     /// one not held, and a press while the seat holds [`MAX_HELD_KEYS`](crate::MAX_HELD_KEYS)
     /// keys.
-    pub fn key(&mut self, seat: SeatId, name: &str, pressed: bool) -> Result<(), Error> {
+    pub fn key(&mut self, name: &str, pressed: bool) -> Result<(), Error> {
         let key = if pressed {
-            self.state.keycode_of(seat, name)?
+            self.state.keycode_of(name)?
         } else {
-            self.state.held_keycode_of(seat, name)?
+            self.state.held_keycode_of(name)?
         };
-        self.state.key(seat, key, pressed)
+        self.state.key(key, pressed)
     }
 
-    /// Taps `combination` on agent seat `seat`'s keyboard: keys joined by `+`, the last pressed
+    /// Taps `combination` on the seat's keyboard: keys joined by `+`, the last pressed
     /// while the others are held ("ctrl+shift+t"); `ctrl`, `shift`, `alt`, `super` and `altgr`
     /// name the left modifiers.
-    pub fn tap_keys(&mut self, seat: SeatId, combination: &str) -> Result<(), Error> {
-        self.state.tap_keys(seat, combination)
+    pub fn tap_keys(&mut self, combination: &str) -> Result<(), Error> {
+        self.state.tap_keys(combination)
     }
 
-    /// Types `text` on agent seat `seat`'s keyboard, to the surface it is on, through its
+    /// Types `text` on the seat's keyboard, to the surface it is on, through its
     /// keymap: each character by its key, Shift, AltGr or level 5's key held where it needs it,
     /// in its group, which the keymap's own switch locks, and locks back at the end. A character
     /// the keymap's keys do not type is committed to the text field enabled there, through
     /// `text-input-v3`, or, with none, typed through a keymap given to the client for it. At most
     /// [`MAX_TYPED`](crate::MAX_TYPED) characters.
-    pub fn type_text(&mut self, seat: SeatId, text: &str) -> Result<(), Error> {
-        self.state.type_text(seat, text)
+    pub fn type_text(&mut self, text: &str) -> Result<(), Error> {
+        self.state.type_text(text)
     }
 
-    /// Changes agent seat `seat`'s keyboard layout to `layout`, under XKB's evdev rules and the
+    /// Changes the seat's keyboard layout to `layout`, under XKB's evdev rules and the
     /// pc105 model: every client of the seat is sent the new keymap, Xwayland included, and
     /// [`key`](Compositor::key), [`tap_keys`](Compositor::tap_keys) and
     /// [`type_text`](Compositor::type_text) go through it. The keyboard's locked modifiers and
     /// group start again from none. Refused, nothing changed, for the owner's seat, a seat that
-    /// does not exist, no layout named, an empty layout between commas, a layout or variant XKB
+    /// closed, no layout named, an empty layout between commas, a layout or variant XKB
     /// does not know, an option its rules file does not name (where Yuna finds that file; else
     /// XKB ignores it), a character XKB's names never hold, a field past
     /// [`MAX_LAYOUT_NAME`](crate::MAX_LAYOUT_NAME) bytes, more than four layouts, and while the
     /// seat holds a key.
-    pub fn set_keyboard_layout(
-        &mut self,
-        seat: SeatId,
-        layout: KeyboardLayout,
-    ) -> Result<(), Error> {
-        self.state.set_keyboard_layout(seat, layout)
+    pub fn set_keyboard_layout(&mut self, layout: KeyboardLayout) -> Result<(), Error> {
+        self.state.set_keyboard_layout(layout)
     }
 
-    /// Agent seat `seat`'s keyboard layout; none for the owner's seat and a seat that does not
-    /// exist.
-    pub fn keyboard_layout(&self, seat: SeatId) -> Option<KeyboardLayout> {
-        self.state.keyboard_layout(seat)
+    /// The seat's keyboard layout; none for the owner's seat, and once the seat
+    /// closed.
+    pub fn keyboard_layout(&self) -> Option<KeyboardLayout> {
+        self.state.keyboard_layout()
     }
 
-    /// The MIME types `seat`'s `selection` offers, none when it is empty, for MCP's `clipboard`.
-    pub(crate) fn selection_mime_types(&self, seat: SeatId, selection: Selection) -> Vec<String> {
-        self.state.selection_mime_types(seat, selection)
+    /// The MIME types the seat's `selection` offers, none when it is empty, for MCP's `clipboard`.
+    pub(crate) fn selection_mime_types(&self, selection: Selection) -> Vec<String> {
+        self.state.selection_mime_types(selection)
     }
 
-    /// Reads `seat`'s `selection` as `mime_type`, one of its types, as a Wayland client's paste
+    /// Reads the seat's `selection` as `mime_type`, one of its types, as a Wayland client's paste
     /// would, for MCP's `clipboard get`: an agent's text whole, or a pipe its source writes into.
     pub(crate) fn read_selection(
         &mut self,
-        seat: SeatId,
         selection: Selection,
         mime_type: String,
     ) -> Result<SelectionRead, Error> {
-        self.state.read_selection(seat, selection, mime_type)
+        self.state.read_selection(selection, mime_type)
     }
 
-    /// Makes `text` `seat`'s `selection`, held by Yuna for an agent, for MCP's `clipboard set`.
-    pub(crate) fn hold_agent_selection(
-        &mut self,
-        seat: SeatId,
-        selection: Selection,
-        text: Arc<[u8]>,
-    ) {
-        self.state.hold_agent_selection(seat, selection, text);
+    /// Makes `text` the seat's `selection`, held by Yuna for an agent, for MCP's `clipboard set`.
+    pub(crate) fn hold_agent_selection(&mut self, selection: Selection, text: Arc<[u8]>) {
+        self.state.hold_agent_selection(selection, text);
     }
 
-    /// Empties `seat`'s `selection`, whoever holds it, for MCP's `clipboard clear`.
-    pub(crate) fn clear_selection(&mut self, seat: SeatId, selection: Selection) {
-        self.state.clear_selection_for_agent(seat, selection);
+    /// Empties the seat's `selection`, whoever holds it, for MCP's `clipboard clear`.
+    pub(crate) fn clear_selection(&mut self, selection: Selection) {
+        self.state.clear_selection_for_agent(selection);
     }
 
-    /// Whether a text field is enabled where agent seat `seat`'s keyboard is: its client asked
+    /// Whether a text field is enabled where the seat's keyboard is: its client asked
     /// for an input method through `text-input-v3`, and Yuna is its seat's.
-    pub fn text_field_enabled(&self, seat: SeatId) -> bool {
-        self.state.text_field_enabled(seat)
+    pub fn text_field_enabled(&self) -> bool {
+        self.state.text_field_enabled()
     }
 
-    /// Shows `text` as being composed in the text field enabled where agent seat `seat`'s
+    /// Shows `text` as being composed in the text field enabled where the seat's
     /// keyboard is, as an input method does, its cursor at its end, until text is committed;
     /// empty text clears it. Refused when no text field is enabled there, and past
     /// [`MAX_TEXT_BYTES`](crate::MAX_TEXT_BYTES) bytes.
-    pub fn compose_text(&mut self, seat: SeatId, text: &str) -> Result<(), Error> {
-        self.state.compose_text(seat, text)
+    pub fn compose_text(&mut self, text: &str) -> Result<(), Error> {
+        self.state.compose_text(text)
     }
 
     /// Runs one round of the event loop: waits up to `timeout` for a client, a connection, the
@@ -1135,7 +1108,7 @@ impl Compositor {
     /// Accepts the clients of `sandbox`, until its other end hangs up.
     fn serve_sandbox(&mut self, sandbox: Sandbox) -> Result<(), Error> {
         let Sandbox { number, sockets } = sandbox;
-        let seat = self.state.serving.served.id();
+        let seat = self.state.seat_id();
         let handle = self.event_loop.handle();
         // Asked for nothing, `poll` still tells a hang-up; what may be written there is no news.
         let end = insert_source(
@@ -1178,7 +1151,7 @@ impl Compositor {
     /// and listens again on each whose pause ended, while it is served.
     fn pause_and_resume_sockets(&mut self) -> Result<(), Error> {
         let handle = self.event_loop.handle();
-        let seat = self.state.serving.served.id();
+        let seat = self.state.seat_id();
         for socket in std::mem::take(&mut self.state.paused_sockets) {
             insert_source(
                 &handle,
@@ -1360,14 +1333,14 @@ impl Compositor {
     /// Output `output`'s frames after the one numbered `after`, with the inputs and commits of
     /// its seat they cover, within `limits` (`frame_record.rs`,
     /// [ADR-0155](../../../docs/adr/0155-a-frames-identity-an-opaque-id-numbered-rings-and-a-frames-tool.md)).
-    /// Refused for an output that is not `seat`'s.
+    /// Refused for an output that is not the seat's.
     pub fn frames(
         &self,
-        seat: SeatId,
         output: OutputId,
         after: u64,
         limits: PageLimits,
     ) -> Result<FramePage, Error> {
+        let seat = self.state.seat_id();
         let refused = || Error::Refused(format!("no output {} on seat {}", output.0, seat.0));
         let recorded = self
             .state
@@ -1376,7 +1349,7 @@ impl Compositor {
             .find(|candidate| candidate.id == output && candidate.seat == seat)
             .map(|candidate| candidate.frames_recorded)
             .ok_or_else(refused)?;
-        let data = self.state.seat(seat).ok_or_else(refused)?;
+        let data = self.state.seat().ok_or_else(refused)?;
         Ok(data.record.page(output, after, recorded, limits))
     }
 
@@ -1442,16 +1415,16 @@ impl Compositor {
         self.state.outputs.iter().map(|o| o.id).collect()
     }
 
-    /// Adds a virtual output of `mode` to `seat`, to the right of every output, and arms its
-    /// first frame. Refused for a seat that does not exist, for a side beyond the renderer's
+    /// Adds a virtual output of `mode` to the seat, to the right of every output, and arms its
+    /// first frame. Refused once the seat closed, for a side beyond the renderer's
     /// limit, for a mode its screen refuses and past [`MAX_OUTPUTS`](crate::MAX_OUTPUTS). Its
     /// global is announced at the end of the next round.
     ///
     /// What `Command::AddOutput` does, for a whole mode, its HDR monitor included, without the
     /// bounds an agent's seat's commands meet: for the examples, MCP's `seat create`, which bounds
     /// its seat's first output itself, and the tests.
-    pub fn add_output(&mut self, seat: SeatId, mode: OutputMode) -> Result<OutputId, Error> {
-        self.state.add_output(seat, mode).map_err(output_error)
+    pub fn add_output(&mut self, mode: OutputMode) -> Result<OutputId, Error> {
+        self.state.add_output(mode).map_err(output_error)
     }
 
     /// Removes `output`: its windows go to another output of its seat, its global is disabled at
@@ -1493,9 +1466,10 @@ impl Compositor {
         self.state.describe_outputs()
     }
 
-    /// `seat`'s outputs, in the order they were created, each with its workspaces as the layout
+    /// The seat's outputs, in the order they were created, each with its workspaces as the layout
     /// lists them: what the IPC socket's and MCP's `workspaces` answer.
-    pub(crate) fn seat_workspaces(&self, seat: SeatId) -> Vec<(OutputId, Vec<WorkspaceInfo>)> {
+    pub(crate) fn seat_workspaces(&self) -> Vec<(OutputId, Vec<WorkspaceInfo>)> {
+        let seat = self.state.seat_id();
         self.output_descriptions()
             .into_iter()
             .filter(|output| output.seat == seat)
@@ -1513,14 +1487,14 @@ impl Compositor {
         self.state.describe_windows()
     }
 
-    /// The frame of each window of `seat` the layout holds, as its client last committed it,
+    /// The frame of each window of the seat the layout holds, as its client last committed it,
     /// in no order: what `accessibility` calibrates a window's nodes against. A window with no
     /// committed geometry is left out.
-    pub(crate) fn window_frames(&self, seat: SeatId) -> Vec<WindowFrame> {
-        self.state.describe_window_frames(seat)
+    pub(crate) fn window_frames(&self) -> Vec<WindowFrame> {
+        self.state.describe_window_frames()
     }
 
-    /// A page of `seat`'s windows, described as [`Compositor::windows`] describes them: those
+    /// A page of the seat's windows, described as [`Compositor::windows`] describes them: those
     /// whose id is above `after`, in id order, whose application id is `app_id` and whose
     /// client's process is `pid` when those are given, `limit` at most; and whether more windows
     /// match after them
@@ -1530,18 +1504,18 @@ impl Compositor {
     /// Its cost: one walk of the layout for every window's state, never a search of a
     /// workspace's windows for each; the windows walked in id order from `after`
     /// up to the first one that matches past a full page, or to the last; the application id and
-    /// process of a window of `seat` read only when filtered by; and the windows it gives
+    /// process of a window of the seat read only when filtered by; and the windows it gives
     /// described, never every window, each one's workspace found among its seat's workspaces.
     /// Each output that shows a window it gives has its frame read once. Counted in
     /// [`Counters`]' fields `…_for_pages`, which are all it changes.
     pub fn windows_page(
         &mut self,
-        seat: SeatId,
         after: Option<WindowId>,
         limit: usize,
         app_id: Option<&str>,
         pid: Option<i32>,
     ) -> (Vec<WindowDescription>, bool) {
+        let seat = self.state.seat_id();
         let ask = PageAsk {
             seat,
             after,
@@ -1660,15 +1634,12 @@ impl Compositor {
         crate::command::run(&mut self.state, caller, command)
     }
 
-    /// A test seam (ADR-0146): puts `window` into `seat`'s layout with no client behind it, as
+    /// A test seam (ADR-0146): puts `window` into the seat's layout with no client behind it, as
     /// if it had opened, so that a test can make the layout refuse the next window given that id.
     /// It breaks what [`Compositor::check_windows`] holds: a window of the layout has a toplevel.
     #[doc(hidden)]
-    pub fn hold_window_id_in_layout(
-        &mut self,
-        seat: SeatId,
-        window: WindowId,
-    ) -> Result<(), Refusal> {
+    pub fn hold_window_id_in_layout(&mut self, window: WindowId) -> Result<(), Refusal> {
+        let seat = self.state.seat_id();
         let held = self
             .state
             .layout
@@ -1712,13 +1683,13 @@ impl Compositor {
         Ok(Waker(ping))
     }
 
-    /// A test seam (ADR-0149): [`Compositor::connect_client_to`], with a key that names the
+    /// A test seam (ADR-0149): [`Compositor::connect_client`], with a key that names the
     /// client to [`Compositor::window_of_surface`]. It breaks no invariant: the client is any
-    /// other of the seat's, refused as `connect_client_to` refuses.
+    /// other of the seat's, refused as `connect_client` refuses.
     #[doc(hidden)]
-    pub fn connect_client_keyed(&mut self, seat: SeatId) -> Result<(ClientKey, UnixStream), Error> {
+    pub fn connect_client_keyed(&mut self) -> Result<(ClientKey, UnixStream), Error> {
         let (ours, theirs) = UnixStream::pair().map_err(|e| Error::EventLoop(e.to_string()))?;
-        let client = self.state.insert_client(seat, ours, Access::Full)?;
+        let client = self.state.insert_client(ours, Access::Full)?;
         Ok((ClientKey(client), theirs))
     }
 
@@ -1733,17 +1704,15 @@ impl Compositor {
 
     /// What `seat create` with `floating` and `yuna --headless --agent-seat --floating` set on
     /// their seat ([rules](../../../docs/rules/layouts.md), ADR-0169), and a test seam
-    /// (ADR-0149): from now on, the new xdg-shell windows of `seat`'s clients open floating when
+    /// (ADR-0149): from now on, the new xdg-shell windows of the seat's clients open floating when
     /// `floating`, tiled otherwise, as a window rule would; those open already stay as they are.
     /// A floating window is asked 0 × 0, chooses its own size and follows its client's commits
     /// (`yuna-layout`'s `floating.rs`). It breaks what [`Compositor::command`] holds: it takes no [`Caller`], so that it
-    /// checks none (ADR-0138, ADR-0146). Refused for a seat that does not exist.
+    /// checks none (ADR-0138, ADR-0146). Refused once the seat closed.
     #[doc(hidden)]
-    pub fn set_seat_opens_floating(&mut self, seat: SeatId, floating: bool) -> Result<(), Refusal> {
-        let data = self
-            .state
-            .seat_mut(seat)
-            .ok_or(Refusal::UnknownSeat(seat))?;
+    pub fn set_seat_opens_floating(&mut self, floating: bool) -> Result<(), Refusal> {
+        let seat = self.state.seat_id();
+        let data = self.state.seat_mut().ok_or(Refusal::UnknownSeat(seat))?;
         data.opens_floating = floating;
         Ok(())
     }
@@ -1763,14 +1732,14 @@ impl Compositor {
     }
 
     /// A test seam (ADR-0149): presses or releases the key of Linux's code `code`, such as
-    /// `KEY_A` (`input-event-codes.h`), on agent seat `seat`'s keyboard, to the surface it is on,
+    /// `KEY_A` (`input-event-codes.h`), on the seat's keyboard, to the surface it is on,
     /// as [`Compositor::key`] does for a key named by what it types. WLCS and the input's fuzz
     /// target name keys so, as a real keyboard does. Refused, as there, for a code the seat's
     /// keymap has no key for, a press of a key held, a release of one not held, and a press past
     /// [`MAX_HELD_KEYS`](crate::MAX_HELD_KEYS). It breaks no invariant.
     #[doc(hidden)]
-    pub fn key_code(&mut self, seat: SeatId, code: u32, pressed: bool) -> Result<(), Error> {
-        self.state.key_code(seat, code, pressed)
+    pub fn key_code(&mut self, code: u32, pressed: bool) -> Result<(), Error> {
+        self.state.key_code(code, pressed)
     }
 
     /// What `output` drew in its last frame, bottom to top: each window at its rectangle and
@@ -1901,7 +1870,7 @@ impl Compositor {
             .map(red_first)
     }
 
-    /// Asks a capture of `target` on agent seat `seat`, at `size`, its image scaled down to `most`
+    /// Asks a capture of `target` on the agent's seat, at `size`, its image scaled down to `most`
     /// pixels a side at most, if given
     /// ([ADR-0038](../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)): its
     /// output's newest frame, the one its armed refresh draws, else the one it holds, copied at
@@ -1909,15 +1878,15 @@ impl Compositor {
     /// an output or a window it has not, a hidden window, and a region not wholly on its output.
     pub fn capture(
         &mut self,
-        seat: SeatId,
         target: CaptureTarget,
         size: CaptureSize,
         most: Option<NonZeroU32>,
     ) -> Result<CaptureTicket, Error> {
-        if seat == OWNER_SEAT || self.state.seat(seat).is_none() {
+        let seat = self.state.seat_id();
+        if seat == OWNER_SEAT || self.state.seat().is_none() {
             return Err(Error::Refused(format!("no agent seat {}", seat.0)));
         }
-        self.state.capture(seat, target, size, most)
+        self.state.capture(target, size, most)
     }
 
     /// The captures copied since the last call, each with its ticket, or why it failed: its
@@ -1937,24 +1906,19 @@ impl Compositor {
         self.state.take_captures()
     }
 
-    /// Where on its output `target`, of agent seat `seat`, is shown now ([`State::shown_at`]).
-    pub(crate) fn shown_at(
-        &self,
-        seat: SeatId,
-        target: CaptureTarget,
-    ) -> Option<(OutputId, PixelRect)> {
-        self.state.shown_at(seat, target)
+    /// Where on its output `target`, of the agent's seat, is shown now ([`State::shown_at`]).
+    pub(crate) fn shown_at(&self, target: CaptureTarget) -> Option<(OutputId, PixelRect)> {
+        self.state.shown_at(target)
     }
 
     /// The size of the image a capture would have now ([`State::image_size`]).
     pub(crate) fn image_size(
         &self,
-        seat: SeatId,
         target: CaptureTarget,
         size: CaptureSize,
         most: Option<NonZeroU32>,
     ) -> Option<(u32, u32)> {
-        self.state.image_size(seat, target, size, most)
+        self.state.image_size(target, size, most)
     }
 
     /// Watches what is drawn again of `output`, or of `part` of it, from its next frame on.
@@ -2058,8 +2022,7 @@ impl Compositor {
         self.state.release_textures();
         self.state.destroy_retired_globals();
         self.state.screencopy.cleanup();
-        self.state
-            .pointer_follows_changes(self.state.serving.served.id());
+        self.state.pointer_follows_changes();
         self.state.tell_drag_sources();
         self.state.flush_clients();
         let handle = self.event_loop.handle();
@@ -2075,7 +2038,7 @@ impl Compositor {
     /// may end another, whose buffer the departure's events fill: the loop frees it too, and ends,
     /// since each client is ended once.
     fn free_departed_clients(&mut self) {
-        let seat = self.state.serving.served.id();
+        let seat = self.state.seat_id();
         loop {
             let departed = std::mem::take(
                 &mut *self
@@ -2139,7 +2102,7 @@ fn insert_seat_socket(
         move |_, socket, state| {
             loop {
                 match socket.accept() {
-                    Ok(Some(stream)) => state.accept_connection(seat, stream, Access::Full),
+                    Ok(Some(stream)) => state.accept_connection(stream, Access::Full),
                     Ok(None) => return Ok(PostAction::Continue),
                     // Rests a moment rather than spin on a connection it cannot take.
                     Err(error) => {
@@ -2170,7 +2133,7 @@ fn accept_sandboxed(
             .and_then(|()| listener.accept());
         let error = match accepted {
             Ok((stream, _)) => {
-                state.accept_connection(seat, stream, Access::Sandboxed);
+                state.accept_connection(stream, Access::Sandboxed);
                 continue;
             }
             Err(error) => error,

@@ -104,7 +104,6 @@ pub(crate) fn open_wayland_window(seat: &mut X11Seat, wl: &mut SelectionClient) 
     wl.client.attach(window, 400, 300, 0xFF_20_40_60);
     wl.client.commit(window);
     wl.roundtrip(&mut seat.compositor);
-    let seat_id = seat.seat;
     let id = wait(
         &mut seat.compositor,
         "the Wayland window has the keyboard",
@@ -114,7 +113,7 @@ pub(crate) fn open_wayland_window(seat: &mut X11Seat, wl: &mut SelectionClient) 
                 .into_iter()
                 .find(|window| window.shell == WindowShell::Xdg && window.focused)
                 .map(|window| window.id)
-                .filter(|&id| compositor.keyboard_window(seat_id) == Some(id))
+                .filter(|&id| compositor.keyboard_window() == Some(id))
         },
     );
     let deadline = Instant::now() + PATIENCE;
@@ -135,7 +134,7 @@ pub(crate) fn focus(seat: &mut X11Seat, window: WindowId) {
         .command(Caller::on_seat(seat_id), Command::FocusWindow(window))
         .expect("the window takes the focus");
     wait(&mut seat.compositor, "the keyboard moves", |compositor| {
-        (compositor.keyboard_window(seat_id) == Some(window)).then_some(())
+        (compositor.keyboard_window() == Some(window)).then_some(())
     });
 }
 
@@ -539,7 +538,7 @@ fn x11_pastes_at(
 #[test]
 fn an_x11_copy_is_pasted_by_a_wayland_client_as_utf8_text() {
     let mut seat = X11Seat::new("sel-x11-to-wl", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let text = "Yuna, ユナ".as_bytes().to_vec();
@@ -566,11 +565,8 @@ fn a_wayland_copy_is_pasted_by_an_x11_window_as_utf8_string() {
     let mut seat = X11Seat::new("sel-wl-to-x11", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
     let (client, window) = open_x11_window(&mut seat, client, "paster");
-    let x11_id = seat
-        .compositor
-        .keyboard_window(seat.seat)
-        .expect("the X11 window");
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let x11_id = seat.compositor.keyboard_window().expect("the X11 window");
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
@@ -594,7 +590,7 @@ fn a_wayland_copy_is_pasted_by_an_x11_window_as_utf8_string() {
 #[test]
 fn a_mebibyte_goes_from_x11_to_wayland_through_incr() {
     let mut seat = X11Seat::new("sel-x11-to-wl-mib", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let data = pattern(MEBIBYTE);
@@ -615,11 +611,8 @@ fn a_mebibyte_goes_from_wayland_to_x11_through_incr() {
     let mut seat = X11Seat::new("sel-wl-to-x11-mib", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
     let (client, window) = open_x11_window(&mut seat, client, "paster");
-    let x11_id = seat
-        .compositor
-        .keyboard_window(seat.seat)
-        .expect("the X11 window");
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let x11_id = seat.compositor.keyboard_window().expect("the X11 window");
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
@@ -643,7 +636,7 @@ fn a_mebibyte_goes_from_wayland_to_x11_through_incr() {
 #[test]
 fn the_primary_selection_goes_from_x11_to_wayland() {
     let mut seat = X11Seat::new("sel-primary", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let text = b"selected, not copied".to_vec();
@@ -671,7 +664,7 @@ fn the_primary_selection_goes_from_x11_to_wayland() {
 #[test]
 fn an_x11_owner_that_exits_mid_transfer_ends_the_wayland_paste() {
     let mut seat = X11Seat::new("sel-owner-exits", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let data = pattern(MEBIBYTE);
@@ -733,11 +726,8 @@ fn a_wayland_source_that_never_writes_is_refused_within_the_time_limit() {
     let mut seat = X11Seat::new("sel-never-writes", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
     let (client, window) = open_x11_window(&mut seat, client, "paster");
-    let x11_id = seat
-        .compositor
-        .keyboard_window(seat.seat)
-        .expect("the X11 window");
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let x11_id = seat.compositor.keyboard_window().expect("the X11 window");
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
@@ -799,11 +789,8 @@ fn a_wayland_source_that_never_writes_is_refused_once_the_manual_clock_passes_th
     );
     let client = seat.client();
     let (client, window) = open_x11_window(&mut seat, client, "paster");
-    let x11_id = seat
-        .compositor
-        .keyboard_window(seat.seat)
-        .expect("the X11 window");
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let x11_id = seat.compositor.keyboard_window().expect("the X11 window");
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
@@ -854,14 +841,11 @@ fn a_wayland_source_that_never_writes_is_refused_once_the_manual_clock_passes_th
 #[test]
 fn a_wayland_copy_older_than_the_seats_xwayland_is_pasted_in_x11() {
     let mut seat = X11Seat::new("sel-before-x11", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
-    let display = seat
-        .compositor
-        .x11_display(seat.seat)
-        .expect("the seat's display");
+    let display = seat.compositor.x11_display().expect("the seat's display");
     assert_eq!(display.server, None, "no Xwayland yet");
 
     let client = seat.client();
@@ -888,11 +872,8 @@ fn x11_reads_the_wayland_selection_only_while_an_x11_window_has_the_keyboard() {
     let mut seat = X11Seat::new("sel-focus-rule", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
     let (client, window) = open_x11_window(&mut seat, client, "paster");
-    let x11_id = seat
-        .compositor
-        .keyboard_window(seat.seat)
-        .expect("the X11 window");
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let x11_id = seat.compositor.keyboard_window().expect("the X11 window");
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
@@ -952,7 +933,7 @@ pub(crate) fn next_request(
 #[test]
 fn an_x11_owners_malformed_answers_end_their_transfers_alone() {
     let mut seat = X11Seat::new("sel-malformed", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let offers_before = wl.state.offers.len();
@@ -1057,7 +1038,7 @@ fn an_x11_owners_malformed_answers_end_their_transfers_alone() {
 #[test]
 fn reads_past_the_transfers_at_once_are_refused_and_the_others_end_in_time() {
     let mut seat = X11Seat::new("sel-transfer-cap", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let (client, owner) = step_pumping(
@@ -1208,7 +1189,7 @@ fn reads_past_the_transfers_at_once_are_refused_and_the_others_end_once_the_manu
         ClockMode::Manual,
         off(),
     );
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let (client, owner) = step(&mut seat.compositor, client, |client| {
@@ -1332,7 +1313,7 @@ pub(crate) fn owner_becomes(
 fn a_wayland_source_destroyed_or_its_client_gone_releases_the_x11_selection() {
     let mut seat = X11Seat::new("sel-source-gone", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let copied = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
@@ -1366,7 +1347,7 @@ fn a_wayland_source_destroyed_or_its_client_gone_releases_the_x11_selection() {
 fn a_data_control_source_destroyed_releases_the_x11_selection() {
     let mut seat = X11Seat::new("sel-control-gone", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
-    let mut manager = SelectionClient::connect_data_control_to(&mut seat.compositor, seat.seat);
+    let mut manager = SelectionClient::connect_data_control(&mut seat.compositor);
     let copied = manager.control_set_clipboard(&[TEXT]);
     manager.roundtrip(&mut seat.compositor);
     let (client, ()) = step(&mut seat.compositor, client, |client| {
@@ -1404,14 +1385,11 @@ fn a_request_older_than_yunas_taking_of_the_selection_is_refused() {
     let mut seat = X11Seat::new("sel-stale-time", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
     let (client, window) = open_x11_window(&mut seat, client, "paster");
-    let x11_id = seat
-        .compositor
-        .keyboard_window(seat.seat)
-        .expect("the X11 window");
+    let x11_id = seat.compositor.keyboard_window().expect("the X11 window");
     let (client, before) = step(&mut seat.compositor, client, move |client| {
         server_time(client, window)
     });
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
@@ -1496,7 +1474,7 @@ fn a_request_older_than_yunas_taking_of_the_selection_is_refused() {
 #[test]
 fn made_up_answers_naming_another_selection_or_target_are_left() {
     let mut seat = X11Seat::new("sel-made-up", &[at_1_5()], ClockMode::Real, off());
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
     let client = seat.client();
     let text = b"the owner's own".to_vec();
@@ -1563,11 +1541,8 @@ fn x11_reads_nothing_once_the_keyboard_is_back_on_wayland() {
     let mut seat = X11Seat::new("sel-focus-back", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
     let (client, window) = open_x11_window(&mut seat, client, "paster");
-    let x11_id = seat
-        .compositor
-        .keyboard_window(seat.seat)
-        .expect("the X11 window");
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let x11_id = seat.compositor.keyboard_window().expect("the X11 window");
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     let wayland_id = open_wayland_window(&mut seat, &mut wl);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
@@ -1606,25 +1581,21 @@ fn an_x11_window_with_the_keyboard_unmapped_or_destroyed_reads_nothing_more() {
     let mut seat = X11Seat::new("sel-focus-gone", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
     let (mut client, first) = open_x11_window(&mut seat, client, "first");
-    let first_id = seat
-        .compositor
-        .keyboard_window(seat.seat)
-        .expect("the X11 window");
+    let first_id = seat.compositor.keyboard_window().expect("the X11 window");
     // A window of the program's own that never maps, which asks once the others are gone.
     let asker = client
         .create(&WindowSpec::named("asker"))
         .expect("a window");
-    let mut wl = SelectionClient::connect_to(&mut seat.compositor, seat.seat);
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
     let wayland_id = open_wayland_window(&mut seat, &mut wl);
     let source = wl.set_clipboard(&[TEXT], wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
     let text = b"for the window with the keyboard".as_slice();
-    let seat_id = seat.seat;
     let keyboard_back_on_wayland = |seat: &mut X11Seat| {
         wait(
             &mut seat.compositor,
             "the keyboard is back on Wayland",
-            |compositor| (compositor.keyboard_window(seat_id) == Some(wayland_id)).then_some(()),
+            |compositor| (compositor.keyboard_window() == Some(wayland_id)).then_some(()),
         );
     };
 

@@ -41,7 +41,6 @@ use rustix::pipe::{PipeFlags, pipe_with};
 use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
-use yuna_types::SeatId;
 
 use crate::state::State;
 use crate::xwayland::{MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, Selection, TransferEnd, WaylandReader};
@@ -69,8 +68,8 @@ type ActionNumber = u64;
 
 /// The seat's selections, and Yuna's writes of agents' text.
 pub(crate) struct Selections {
-    /// The seat's, by its id, once it has a device or a selection; none once it closed.
-    seats: HashMap<SeatId, SeatSelections>,
+    /// What they are now, and who is told: empty once the seat closed.
+    seat: SeatSelections,
     /// The selections replaced since the last round's end, each once.
     replaced: Vec<Replaced>,
     writes: Writes,
@@ -78,7 +77,6 @@ pub(crate) struct Selections {
 
 /// A selection replaced in the current round: its devices were told the first time at once.
 struct Replaced {
-    seat: SeatId,
     selection: Selection,
     /// It was replaced again since: they are told what it is at the round's end.
     again: bool,
@@ -245,19 +243,15 @@ impl Selections {
     pub(crate) fn new(display: &DisplayHandle) -> Selections {
         protocol::manager_globals(display);
         Selections {
-            seats: HashMap::new(),
+            seat: SeatSelections::default(),
             replaced: Vec::new(),
             writes: Writes::default(),
         }
     }
 
-    /// `seat`'s `selection` as Wayland's side last set it, if it ever did.
-    pub(crate) fn set_on_wayland(
-        &self,
-        seat: SeatId,
-        selection: Selection,
-    ) -> Option<WaylandSelection> {
-        let selection = self.seats.get(&seat)?.selection(selection);
+    /// The seat's `selection` as Wayland's side last set it, if it ever did.
+    pub(crate) fn set_on_wayland(&self, selection: Selection) -> Option<WaylandSelection> {
+        let selection = self.seat.selection(selection);
         if selection.wayland_serial == 0 {
             return None;
         }
@@ -273,9 +267,9 @@ impl Selections {
         })
     }
 
-    /// The owner of `seat`'s `selection`, if it has one.
-    fn owner(&self, seat: SeatId, selection: Selection) -> Option<&SelectionOwner> {
-        self.seats.get(&seat)?.selection(selection).owner.as_ref()
+    /// The owner of the seat's `selection`, if it has one.
+    fn owner(&self, selection: Selection) -> Option<&SelectionOwner> {
+        self.seat.selection(selection).owner.as_ref()
     }
 }
 
@@ -315,19 +309,19 @@ pub(crate) fn reader_pipe() -> Option<(OwnedFd, OwnedFd)> {
 }
 
 impl State {
-    /// `seat`'s selections, made at the first need; none once the seat is closed.
-    fn seat_selections(&mut self, seat: SeatId) -> Option<&mut SeatSelections> {
-        self.seat(seat)?;
-        Some(self.serving.selections.seats.entry(seat).or_default())
+    /// The seat's selections, until it closes.
+    fn seat_selections(&mut self) -> Option<&mut SeatSelections> {
+        self.seat()?;
+        Some(&mut self.serving.selections.seat)
     }
 
-    /// Offers `seat`'s clipboard and primary selection to the client of `focused`, the surface
+    /// Offers the seat's clipboard and primary selection to the client of `focused`, the surface
     /// about to get the seat's keyboard focus; with none, to no client. A client that gets them
     /// is told what they hold, and may set them from now on; the one that loses them may then
     /// only answer a later action of the user's ([`State::action_answered`]).
-    pub(crate) fn give_selections_to(&mut self, seat: SeatId, focused: Option<&WlSurface>) {
+    pub(crate) fn give_selections_to(&mut self, focused: Option<&WlSurface>) {
         let client = focused.and_then(Resource::client);
-        let Some(selections) = self.seat_selections(seat) else {
+        let Some(selections) = self.seat_selections() else {
             return;
         };
         if selections.focused == client {
@@ -336,12 +330,12 @@ impl State {
         selections.focused = client.clone();
         if let Some(client) = client {
             for selection in Selection::BOTH {
-                self.tell_client(seat, &client.id(), selection, true);
+                self.tell_client(&client.id(), selection, true);
             }
         }
     }
 
-    /// The action of the user's that `client` answers when it sets `seat`'s `selection`, or
+    /// The action of the user's that `client` answers when it sets the seat's `selection`, or
     /// clears it, naming `serial`; none when it may not
     /// ([ADR-0219](../../../../docs/adr/0219-who-sets-a-selection-the-keyboard-or-a-later-action.md)).
     /// The client with the keyboard always may: the action it names, or, for one that has none
@@ -350,15 +344,14 @@ impl State {
     /// a program left behind never undoes a newer copy.
     fn action_answered(
         &self,
-        seat: SeatId,
         client: &ClientId,
         selection: Selection,
         serial: u32,
     ) -> Option<ActionNumber> {
-        let data = self.seat(seat)?;
+        let data = self.seat()?;
         let rules = data.rules.as_ref()?.seat();
         let number = data.clients.iter().find(|it| it.id == *client)?.number;
-        let selections = self.serving.selections.seats.get(&seat)?;
+        let selections = &self.serving.selections.seat;
         let named = rules.action(serial, yuna_types::ClientId(number));
         let named = named.map(|(action, _)| action);
         if selections.has_focus(client) {
@@ -367,36 +360,28 @@ impl State {
         named.filter(|&action| action >= selections.selection(selection).action)
     }
 
-    /// Notes that `seat`'s `selection` is set in answer to `action`; with none, by an agent, an
+    /// Notes that the seat's `selection` is set in answer to `action`; with none, by an agent, an
     /// X11 owner or a data-control client, which name no action: to the seat's last.
-    fn note_answer(&mut self, seat: SeatId, selection: Selection, action: Option<ActionNumber>) {
-        let rules = self.seat(seat).and_then(|data| data.rules.as_ref());
+    fn note_answer(&mut self, selection: Selection, action: Option<ActionNumber>) {
+        let rules = self.seat().and_then(|data| data.rules.as_ref());
         let latest = rules.map_or(0, |rules| rules.seat().last_action());
-        if let Some(selections) = self.seat_selections(seat) {
+        if let Some(selections) = self.seat_selections() {
             let held = selections.selection_mut(selection);
             held.action = held.action.max(action.unwrap_or(latest));
         }
     }
 
-    /// Tells `client`'s devices of `seat` its `selection` ([`SeatSelections::tell`]).
-    fn tell_client(
-        &self,
-        seat: SeatId,
-        client: &ClientId,
-        selection: Selection,
-        following_focus: bool,
-    ) {
-        if let Some(selections) = self.serving.selections.seats.get(&seat) {
-            selections.tell(&self.display_handle, client, selection, following_focus);
-        }
+    /// Tells `client`'s devices of the seat its `selection` ([`SeatSelections::tell`]).
+    fn tell_client(&self, client: &ClientId, selection: Selection, following_focus: bool) {
+        let selections = &self.serving.selections.seat;
+        selections.tell(&self.display_handle, client, selection, following_focus);
     }
 
-    /// Makes `mime_types` `seat`'s `selection`, held by Yuna for an X11 owner: a client that
+    /// Makes `mime_types` the seat's `selection`, held by Yuna for an X11 owner: a client that
     /// reads it is answered by the owner's manager. A client's selection it replaces is
     /// cancelled, as when another client sets one. X11 already knows.
     pub(crate) fn hold_x11_selection(
         &mut self,
-        seat: SeatId,
         selection: Selection,
         mime_types: Vec<String>,
         offer: X11Offer,
@@ -405,64 +390,58 @@ impl State {
             offer,
             mime_types: mime_types.into(),
         };
-        self.note_answer(seat, selection, None);
-        self.replace_selection(seat, selection, Some(owner), None);
+        self.note_answer(selection, None);
+        self.replace_selection(selection, Some(owner), None);
     }
 
-    /// Empties `seat`'s `selection`, whoever owns it, for X11's side: its owner went, or offers
+    /// Empties the seat's `selection`, whoever owns it, for X11's side: its owner went, or offers
     /// no MIME type. A client's selection is cancelled. X11 already knows.
-    pub(crate) fn clear_selection_from_x11(&mut self, seat: SeatId, selection: Selection) {
-        self.replace_selection(seat, selection, None, None);
+    pub(crate) fn clear_selection_from_x11(&mut self, selection: Selection) {
+        self.replace_selection(selection, None, None);
     }
 
-    /// Makes `text` `seat`'s `selection`, held by Yuna for an agent, offered as
+    /// Makes `text` the seat's `selection`, held by Yuna for an agent, offered as
     /// [`AGENT_MIME_TYPES`], until a client or X11 sets another, or an agent clears it. A
     /// client's selection it replaces is cancelled; X11 is offered it at the round's end.
-    pub(crate) fn hold_agent_selection(
-        &mut self,
-        seat: SeatId,
-        selection: Selection,
-        text: Arc<[u8]>,
-    ) {
-        self.note_answer(seat, selection, None);
-        self.set_selection_on_wayland(seat, selection, Some(SelectionOwner::Agent(text)), None);
+    pub(crate) fn hold_agent_selection(&mut self, selection: Selection, text: Arc<[u8]>) {
+        self.note_answer(selection, None);
+        self.set_selection_on_wayland(selection, Some(SelectionOwner::Agent(text)), None);
     }
 
-    /// Empties `seat`'s `selection` for an agent, whoever owns it: a client's is cancelled, and
+    /// Empties the seat's `selection` for an agent, whoever owns it: a client's is cancelled, and
     /// X11 is told at the round's end, the manager releasing the X11 selection it holds for
     /// Wayland; an X11 owner loses it in X11 too.
-    pub(crate) fn clear_selection_for_agent(&mut self, seat: SeatId, selection: Selection) {
-        self.note_answer(seat, selection, None);
-        self.set_selection_on_wayland(seat, selection, None, None);
+    pub(crate) fn clear_selection_for_agent(&mut self, selection: Selection) {
+        self.note_answer(selection, None);
+        self.set_selection_on_wayland(selection, None, None);
     }
 
-    /// Wayland's side sets `seat`'s `selection`, a client or an agent, or clears it, or its
+    /// Wayland's side sets the seat's `selection`, a client or an agent, or clears it, or its
     /// source is gone: X11 is told at the round's end, and an X11 owner whose selection is
     /// cleared loses it. `by` is the client that asked it, if one did.
     fn set_selection_on_wayland(
         &mut self,
-        seat: SeatId,
         selection: Selection,
         owner: Option<SelectionOwner>,
         by: Option<&ClientId>,
     ) {
-        let cleared = match self.selection_owner(seat, selection) {
+        let cleared = match self.selection_owner(selection) {
             Some(SelectionOwner::X11 { offer, .. }) if owner.is_none() => Some(*offer),
             _ => None,
         };
-        if !self.replace_selection(seat, selection, owner, by) {
+        if !self.replace_selection(selection, owner, by) {
             return;
         }
         if let Some(offer) = cleared {
             self.x11_disown_selection(offer);
         }
-        if let Some(selections) = self.seat_selections(seat) {
+        if let Some(selections) = self.seat_selections() {
             selections.selection_mut(selection).wayland_serial += 1;
         }
-        self.x11_wayland_selection_changed(seat, selection);
+        self.x11_wayland_selection_changed(selection);
     }
 
-    /// Gives `seat`'s `selection` to `owner`, or to none: the client whose source it replaces is
+    /// Gives the seat's `selection` to `owner`, or to none: the client whose source it replaces is
     /// told it is cancelled, and the client with the focus and the data-control clients are told
     /// the new one, at once the first time in a round, then at its end. `by`, the client
     /// that asked it, is told at once each time: once its next request is answered,
@@ -471,12 +450,11 @@ impl State {
     /// empty selection cleared.
     fn replace_selection(
         &mut self,
-        seat: SeatId,
         selection: Selection,
         owner: Option<SelectionOwner>,
         by: Option<&ClientId>,
     ) -> bool {
-        let Some(selections) = self.seat_selections(seat) else {
+        let Some(selections) = self.seat_selections() else {
             return false;
         };
         let current = &mut selections.selection_mut(selection).owner;
@@ -494,25 +472,23 @@ impl State {
         let replaced = &mut self.serving.selections.replaced;
         match replaced
             .iter_mut()
-            .find(|r| r.seat == seat && r.selection == selection)
+            .find(|replaced| replaced.selection == selection)
         {
             Some(replaced) => {
                 replaced.again = true;
                 replaced.told = by.cloned();
-                if let Some(selections) = self.serving.selections.seats.get(&seat)
-                    && let Some(by) = by
-                {
+                if let Some(by) = by {
+                    let selections = &self.serving.selections.seat;
                     selections.tell_change(&self.display_handle, by, selection);
                 }
             }
             None => {
                 replaced.push(Replaced {
-                    seat,
                     selection,
                     again: false,
                     told: None,
                 });
-                self.tell_selection(seat, selection, None);
+                self.tell_selection(selection, None);
             }
         }
         true
@@ -524,17 +500,15 @@ impl State {
     pub(crate) fn tell_selections_replaced_again(&mut self) {
         for replaced in std::mem::take(&mut self.serving.selections.replaced) {
             if replaced.again {
-                self.tell_selection(replaced.seat, replaced.selection, replaced.told.as_ref());
+                self.tell_selection(replaced.selection, replaced.told.as_ref());
             }
         }
     }
 
-    /// Tells `seat`'s `selection` to the client with the focus and to the data-control clients,
+    /// Tells the seat's `selection` to the client with the focus and to the data-control clients,
     /// but to `told`, which knows it.
-    fn tell_selection(&self, seat: SeatId, selection: Selection, told: Option<&ClientId>) {
-        let Some(selections) = self.serving.selections.seats.get(&seat) else {
-            return;
-        };
+    fn tell_selection(&self, selection: Selection, told: Option<&ClientId>) {
+        let selections = &self.serving.selections.seat;
         for client in selections.devices.keys() {
             if Some(client) != told {
                 selections.tell_change(&self.display_handle, client, selection);
@@ -542,34 +516,29 @@ impl State {
         }
     }
 
-    /// The owner of `seat`'s `selection`, if it has one.
-    pub(crate) fn selection_owner(
-        &self,
-        seat: SeatId,
-        selection: Selection,
-    ) -> Option<&SelectionOwner> {
-        self.serving.selections.owner(seat, selection)
+    /// The owner of the seat's `selection`, if it has one.
+    pub(crate) fn selection_owner(&self, selection: Selection) -> Option<&SelectionOwner> {
+        self.serving.selections.owner(selection)
     }
 
-    /// The MIME types `seat`'s `selection` offers, none when it is empty: a client's first
+    /// The MIME types the seat's `selection` offers, none when it is empty: a client's first
     /// [`MAX_MIME_TYPES`] of [`MAX_MIME_TYPE_BYTES`] at most, as X11 is offered them.
-    pub(crate) fn selection_mime_types(&self, seat: SeatId, selection: Selection) -> Vec<String> {
-        self.selection_owner(seat, selection)
+    pub(crate) fn selection_mime_types(&self, selection: Selection) -> Vec<String> {
+        self.selection_owner(selection)
             .map(for_x11)
             .unwrap_or_default()
     }
 
-    /// Reads `seat`'s `selection` as `mime_type`, one of its types, as a Wayland client's paste
+    /// Reads the seat's `selection` as `mime_type`, one of its types, as a Wayland client's paste
     /// would, for MCP: an agent's text whole; an X11 owner's through its manager, and a client's
     /// from the client, each into a new pipe whose read end it gives. Refused when no pipe can be
     /// made.
     pub(crate) fn read_selection(
         &mut self,
-        seat: SeatId,
         selection: Selection,
         mime_type: String,
     ) -> Result<SelectionRead, crate::Error> {
-        let owner = match self.selection_owner(seat, selection) {
+        let owner = match self.selection_owner(selection) {
             None => return Ok(SelectionRead::Empty),
             Some(SelectionOwner::Agent(text)) => return Ok(SelectionRead::Held(text.clone())),
             Some(owner) if !owner.offers(&mime_type) => return Ok(SelectionRead::Empty),
@@ -583,40 +552,33 @@ impl State {
             self.x11_send_selection(offer, mime_type, reader);
             return Ok(SelectionRead::X11(read, end));
         }
-        self.send_selection(seat, &owner, mime_type, write);
+        self.send_selection(&owner, mime_type, write);
         Ok(SelectionRead::Client(read))
     }
 
-    /// Reads `seat`'s `selection`, as Wayland's side set it, as `mime_type`, for X11: the read
+    /// Reads the seat's `selection`, as Wayland's side set it, as `mime_type`, for X11: the read
     /// end, non-blocking, of a new pipe its source writes into, a client or Yuna for an agent;
     /// none when no such selection is there, it lacks the type, Yuna writes
     /// [`MAX_CLIPBOARD_WRITES`] of it already, or no pipe can be made.
     pub(crate) fn read_wayland_selection(
         &mut self,
-        seat: SeatId,
         selection: Selection,
         mime_type: String,
     ) -> Option<OwnedFd> {
         let owner = self
-            .selection_owner(seat, selection)
+            .selection_owner(selection)
             .filter(|owner| !matches!(owner, SelectionOwner::X11 { .. }))
             .filter(|owner| owner.offers(&mime_type))?
             .clone();
         let (read, write) = reader_pipe()?;
-        self.send_selection(seat, &owner, mime_type, write)
+        self.send_selection(&owner, mime_type, write)
             .then_some(read)
     }
 
-    /// Has `owner`, an owner of a selection of `seat`, write it as `mime_type`, a type it
+    /// Has `owner`, an owner of a selection of the seat, write it as `mime_type`, a type it
     /// offers, into `pipe`: its client is asked, its X11 manager is, or Yuna writes the agent's
     /// text. False when it is refused, and `pipe` dropped.
-    fn send_selection(
-        &mut self,
-        seat: SeatId,
-        owner: &SelectionOwner,
-        mime_type: String,
-        pipe: OwnedFd,
-    ) -> bool {
+    fn send_selection(&mut self, owner: &SelectionOwner, mime_type: String, pipe: OwnedFd) -> bool {
         match owner {
             SelectionOwner::Client(source) => {
                 source.send(mime_type, &pipe);
@@ -626,19 +588,19 @@ impl State {
                 self.x11_send_selection(*offer, mime_type, WaylandReader::of_client(pipe));
                 true
             }
-            SelectionOwner::Agent(text) => self.write_agent_selection(seat, pipe, text.clone()),
+            SelectionOwner::Agent(text) => self.write_agent_selection(pipe, text.clone()),
         }
     }
 
-    /// Empties `seat`'s selections, which closes, and forgets them and its devices: a
+    /// The seat closes: empties its selections, and forgets them and its devices. A
     /// client's is cancelled, and Yuna's writes to its readers end at the round's end. Its
     /// Xwayland is gone: X11 is not told.
-    pub(crate) fn forget_seat_selections(&mut self, seat: SeatId) {
+    pub(crate) fn forget_seat_selections(&mut self) {
         for selection in Selection::BOTH {
-            self.replace_selection(seat, selection, None, None);
+            self.replace_selection(selection, None, None);
         }
-        self.serving.selections.seats.remove(&seat);
-        self.serving.selections.writes.forget_seat(seat);
+        self.serving.selections.seat = SeatSelections::default();
+        self.serving.selections.writes.end_all();
     }
 }
 
@@ -659,13 +621,12 @@ mod tests {
             ..Config::default()
         })
         .expect("the compositor starts");
-        let seat = AGENT_SEAT;
         let text: Arc<[u8]> = Arc::from(&b"Yuna"[..]);
         for selection in Selection::BOTH {
-            compositor.hold_agent_selection(seat, selection, text.clone());
+            compositor.hold_agent_selection(selection, text.clone());
         }
         assert_eq!(Arc::strong_count(&text), 3, "held as both selections");
-        compositor.close_seat(seat).expect("the seat closes");
+        compositor.close_seat().expect("the seat closes");
         assert_eq!(Arc::strong_count(&text), 1, "the test's own alone");
     }
 }

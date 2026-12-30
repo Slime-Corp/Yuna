@@ -14,7 +14,7 @@ use rustix::fs::{SealFlags, fcntl_add_seals};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 
 use yuna::{
-    AGENT_SEAT, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, Compositor, Config,
+    CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, Compositor, Config,
     MAX_CAPTURE_SESSIONS_PER_CLIENT, OutputMode,
 };
 use yuna_clock::ClockMode;
@@ -52,9 +52,9 @@ impl Story {
         })
         .expect("the compositor starts");
         let output = compositor
-            .add_output(AGENT_SEAT, small_output())
+            .add_output(small_output())
             .expect("the seat's output");
-        let mut client = Client::connect_to(&mut compositor, AGENT_SEAT);
+        let mut client = Client::connect(&mut compositor);
         let window = client.open_window(&mut compositor);
         client.ack(window);
         let mut story = Story {
@@ -98,8 +98,7 @@ impl Story {
             output: Some(self.output),
             region: None,
         };
-        self.compositor
-            .capture(AGENT_SEAT, target, CaptureSize::Physical, None)
+        self.compositor.capture(target, CaptureSize::Physical, None)
     }
 
     /// The one capture answered, waited for.
@@ -123,11 +122,11 @@ impl Story {
     }
 
     pub(crate) fn wlr(&mut self) -> WlrCaptureClient {
-        WlrCaptureClient::connect(&mut self.compositor, AGENT_SEAT)
+        WlrCaptureClient::connect(&mut self.compositor)
     }
 
     pub(crate) fn ext(&mut self) -> CaptureClient {
-        CaptureClient::connect(&mut self.compositor, AGENT_SEAT)
+        CaptureClient::connect(&mut self.compositor)
     }
 
     /// `capture`'s requests read, and what they ask done.
@@ -278,7 +277,7 @@ fn an_output_removed_while_its_captures_are_copied_gives_their_picture() {
     let mut story = Story::new(ClockMode::Manual);
     story
         .compositor
-        .add_output(AGENT_SEAT, small_output())
+        .add_output(small_output())
         .expect("another output");
     story.settle();
     let name = story.name();
@@ -320,7 +319,7 @@ fn a_window_that_outgrows_its_capture_can_be_asked_again() {
     let target = CaptureTarget::Window(WindowId(1));
     story
         .compositor
-        .capture(AGENT_SEAT, target, CaptureSize::Physical, None)
+        .capture(target, CaptureSize::Physical, None)
         .expect("a capture");
     let larger = OutputMode::new(1280, 720, 60.0, 2.0).expect("a mode");
     story
@@ -332,7 +331,7 @@ fn a_window_that_outgrows_its_capture_can_be_asked_again() {
     assert!(why.contains("capture it again"), "{why}");
     story
         .compositor
-        .capture(AGENT_SEAT, target, CaptureSize::Physical, None)
+        .capture(target, CaptureSize::Physical, None)
         .expect("a new capture");
     let frame = story.captured().expect("a larger image");
     assert_eq!(frame.mapping.width, WINDOW.2 * 2);
@@ -491,7 +490,7 @@ fn captures_are_right_on_the_real_clock() {
         ] {
             story
                 .compositor
-                .capture(AGENT_SEAT, target, CaptureSize::Logical, None)
+                .capture(target, CaptureSize::Logical, None)
                 .expect("a capture is taken");
             let capture = story.captured().expect("an image");
             assert_eq!(colour_of(&capture), [red, green, blue], "{target:?}");
@@ -520,7 +519,7 @@ fn a_capture_dropped_while_its_memory_is_made_leaves_nothing() {
     let mut story = Story::new(ClockMode::Real);
     let spare = story
         .compositor
-        .add_output(AGENT_SEAT, small_output())
+        .add_output(small_output())
         .expect("another output");
     story.settle();
     let ticket = story.capture().expect("a capture is taken");
@@ -533,7 +532,7 @@ fn a_capture_dropped_while_its_memory_is_made_leaves_nothing() {
     };
     let of_spare = story
         .compositor
-        .capture(AGENT_SEAT, target, CaptureSize::Logical, None)
+        .capture(target, CaptureSize::Logical, None)
         .expect("a capture is taken");
     story.compositor.remove_output(spare).expect("removed");
     let captured = story.compositor.take_captures();
@@ -738,7 +737,7 @@ fn a_dmabuf_that_waits_is_not_imported() {
     let mut story = Story::new(ClockMode::Manual);
     let still = story
         .compositor
-        .add_output(AGENT_SEAT, small_output())
+        .add_output(small_output())
         .expect("another output");
     story.settle();
     let name = format!("HEADLESS-{}", still.0);

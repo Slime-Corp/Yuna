@@ -45,8 +45,7 @@ use wayland_protocols::xdg::decoration::zv1::client::{
 };
 use wayland_protocols::xdg::dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
-use yuna::{ClientKey, Compositor, OWNER_SEAT};
-use yuna_types::SeatId;
+use yuna::{ClientKey, Compositor};
 
 pub use wayland_protocols::wp::presentation_time::client::wp_presentation_feedback::Kind;
 pub use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode;
@@ -207,26 +206,17 @@ enum CallbackKind {
 }
 
 impl Client {
-    /// Connects to `compositor` through a socket pair, as a client of the owner's seat, and binds
-    /// its globals.
+    /// Connects to `compositor` through a socket pair, and binds its globals.
     pub fn connect(compositor: &mut Compositor) -> Client {
-        Client::connect_to(compositor, OWNER_SEAT)
-    }
-
-    /// Connects to `compositor` through a socket pair, as a client of `seat`, and binds its
-    /// globals.
-    pub fn connect_to(compositor: &mut Compositor, seat: SeatId) -> Client {
-        let stream = compositor
-            .connect_client_to(seat)
-            .expect("a client connects");
+        let stream = compositor.connect_client().expect("a client connects");
         Client::connect_through(compositor, stream)
     }
 
-    /// Connects to `compositor` as a client of `seat`, as [`Client::connect_to`] does, with the
+    /// Connects to `compositor` as [`Client::connect`] does, with the
     /// key that names it to `Compositor::window_of_surface`, a test seam (ADR-0149).
-    pub fn connect_keyed(compositor: &mut Compositor, seat: SeatId) -> (ClientKey, Client) {
+    pub fn connect_keyed(compositor: &mut Compositor) -> (ClientKey, Client) {
         let (key, stream) = compositor
-            .connect_client_keyed(seat)
+            .connect_client_keyed()
             .expect("a client connects");
         (key, Client::connect_through(compositor, stream))
     }

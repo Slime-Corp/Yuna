@@ -47,9 +47,9 @@ impl Story {
         let mut compositor =
             Compositor::on(Box::new(screens), config).expect("the compositor starts");
         let start = compositor.now();
-        let output = compositor.add_output(AGENT_SEAT, full_hd());
+        let output = compositor.add_output(full_hd());
         assert_eq!(output.expect("the seat's output"), OUTPUT);
-        let mut client = Client::connect_to(&mut compositor, AGENT_SEAT);
+        let mut client = Client::connect(&mut compositor);
         let window = client.open_window(&mut compositor);
         client.ack(window);
         let mut story = Story {
@@ -116,7 +116,7 @@ impl Story {
             frames: 100,
             records: 100,
         };
-        let page = self.compositor.frames(AGENT_SEAT, OUTPUT, after, limits);
+        let page = self.compositor.frames(OUTPUT, after, limits);
         page.expect("the output's frames").frames
     }
 
@@ -204,7 +204,6 @@ fn a_frame_refused_was_drawn() {
     let ticket = story
         .compositor
         .capture(
-            AGENT_SEAT,
             CaptureTarget::Output {
                 output: Some(OUTPUT),
                 region: None,
@@ -446,7 +445,7 @@ fn a_frame_shown_late_is_told_when_it_showed() {
 #[test]
 fn an_output_unplugged_gives_its_windows_to_the_other() {
     let mut story = Story::new(ClockMode::Manual);
-    let other = story.compositor.add_output(AGENT_SEAT, full_hd());
+    let other = story.compositor.add_output(full_hd());
     assert_eq!(other.expect("another output"), OTHER);
     story.settle();
     assert!(story.placed_on(OUTPUT));
@@ -472,19 +471,19 @@ fn the_last_output_unplugged_leaves_its_windows_for_the_next() {
     let mut story = Story::new(ClockMode::Manual);
     story
         .compositor
-        .pointer_move(AGENT_SEAT, None, 960.0, 540.0)
+        .pointer_move(None, 960.0, 540.0)
         .expect("a place on the output");
     story.player.unplug(OUTPUT);
     story.round();
     assert!(story.compositor.outputs().is_empty());
     story.settle();
     assert_eq!(story.compositor.windows()[0].output, None);
-    let nowhere = story.compositor.pointer_move(AGENT_SEAT, None, 1.0, 1.0);
+    let nowhere = story.compositor.pointer_move(None, 1.0, 1.0);
     assert!(nowhere.is_err(), "no output to move on");
     // Nothing waits for an output that may never come.
     assert!(!story.compositor.arrangement_pending());
-    assert_eq!(story.compositor.pointer(AGENT_SEAT).window, None);
-    assert_eq!(story.compositor.keyboard_window(AGENT_SEAT), None);
+    assert_eq!(story.compositor.pointer().window, None);
+    assert_eq!(story.compositor.keyboard_window(), None);
     let told = story.client.window(story.window).configures.last();
     assert!(
         told.expect("a configure")
@@ -492,18 +491,18 @@ fn the_last_output_unplugged_leaves_its_windows_for_the_next() {
             .contains(&State::Suspended)
     );
     let (window, size) = (CaptureTarget::Window(WINDOW), CaptureSize::Physical);
-    let capture = story.compositor.capture(AGENT_SEAT, window, size, None);
+    let capture = story.compositor.capture(window, size, None);
     assert!(matches!(capture, Err(Error::Refused(_))), "{capture:?}");
     assert_rests(&mut story.compositor);
 
-    let next = story.compositor.add_output(AGENT_SEAT, full_hd());
+    let next = story.compositor.add_output(full_hd());
     assert_eq!(next.expect("the next output"), OTHER, "no id comes back");
     story.settle();
     assert!(story.placed_on(OTHER));
     assert_eq!(story.shown_on(OTHER), RED_SHOWN);
     story
         .compositor
-        .pointer_move(AGENT_SEAT, None, 960.0, 540.0)
+        .pointer_move(None, 960.0, 540.0)
         .expect("a place on the next output");
     story.settle();
     assert_rests(&mut story.compositor);
@@ -546,7 +545,7 @@ fn a_mode_the_screen_refuses_changes_nothing() {
     let faster = OutputMode::new(1920, 1080, 144.0, 1.0).expect("a mode");
     for refused in [
         story.compositor.configure_output(OUTPUT, faster),
-        story.compositor.add_output(AGENT_SEAT, faster).map(|_| ()),
+        story.compositor.add_output(faster).map(|_| ()),
     ] {
         let error = refused.expect_err("the monitor has no such mode");
         assert!(matches!(error, Error::InvalidOutput(_)), "{error:?}");
@@ -585,7 +584,7 @@ fn a_mode_the_screen_refuses_changes_nothing() {
 #[test]
 fn an_output_unplugged_while_the_other_changes_mode() {
     let mut story = Story::new(ClockMode::Manual);
-    let other = story.compositor.add_output(AGENT_SEAT, full_hd());
+    let other = story.compositor.add_output(full_hd());
     assert_eq!(other.expect("another output"), OTHER);
     story.settle();
     story.player.be_busy(OUTPUT, u32::MAX);
@@ -685,7 +684,7 @@ fn a_capture_that_waits_for_its_window_goes_with_the_last_output() {
     let (window, size) = (CaptureTarget::Window(WINDOW), CaptureSize::Physical);
     let ticket = story
         .compositor
-        .capture(AGENT_SEAT, window, size, None)
+        .capture(window, size, None)
         .expect("it waits for the arrangement");
     story.player.unplug(OUTPUT);
     story.round();
@@ -725,7 +724,7 @@ fn a_busy_vrr_screen_is_asked_once_a_refresh() {
 #[test]
 fn a_frame_that_waits_for_its_screen_goes_with_the_gpu() {
     let mut story = Story::new(ClockMode::Manual);
-    let other = story.compositor.add_output(AGENT_SEAT, full_hd());
+    let other = story.compositor.add_output(full_hd());
     assert_eq!(other.expect("another output"), OTHER);
     story.settle();
     let before = story.last_frame();
@@ -827,7 +826,7 @@ fn whatever_the_screens_do(steps: &[Step]) {
                 told_before = story.client.window(story.window).feedback.len();
                 output = story
                     .compositor
-                    .add_output(AGENT_SEAT, full_hd())
+                    .add_output(full_hd())
                     .expect("another output");
             }
             Step::LoseGpu => story.compositor.lose_gpu(),
