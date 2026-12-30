@@ -1,10 +1,5 @@
 //! calloop's side.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "calloop's own insertion is what is compared here: no wake of Yuna's goes uncounted"
-)]
-
 use std::time::{Duration, Instant};
 
 use calloop::channel::{Event, sync_channel};
