@@ -40,7 +40,7 @@ use crate::render::Device;
 use crate::render::vulkan::red_first;
 use crate::rest::{RestCounts, Source, Wake, insert_source};
 use crate::scene::SceneFeed;
-use crate::seat_check::{SeatCheck, SeatDifference};
+use crate::seat_check::{CheckSeat, SeatCheck, SeatDifference};
 use crate::seats::ServedSeat;
 use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
@@ -100,9 +100,10 @@ pub struct Config {
     /// ([ADR-0205](../../../docs/adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)).
     pub check_scene: bool,
     /// Whether the seat's rules, `yuna-seat`'s, follow Smithay's seat and are compared with it at
-    /// each input: a difference panics, saying what differs. For tests. Off by default
+    /// each input, and until when: a difference that is not listed panics, saying what differs.
+    /// For tests. Off by default
     /// ([rules](../../../docs/rules/seat.md)).
-    pub check_seat: bool,
+    pub check_seat: CheckSeat,
 }
 
 impl Default for Config {
@@ -123,7 +124,7 @@ impl Default for Config {
             },
             xwayland: None,
             check_scene: false,
-            check_seat: false,
+            check_seat: CheckSeat::Never,
         }
     }
 }
@@ -537,10 +538,10 @@ impl Compositor {
             state.dmabuf_offer.device,
             config.check_scene,
         ));
-        if config.check_seat
+        if config.check_seat != CheckSeat::Never
             && let Some(data) = &mut state.seat
         {
-            data.check = Some(SeatCheck::new(data));
+            data.check = Some(SeatCheck::new(data, config.check_seat));
         }
         for mode in config.outputs {
             state.add_output(seat, mode).map_err(output_error)?;

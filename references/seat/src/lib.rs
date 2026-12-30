@@ -298,6 +298,11 @@ impl Smithay {
         self.state.drag = None;
     }
 
+    /// Whether the press of `serial` holds the pointer, so that a drag may name it.
+    pub fn is_held_by(&self, serial: u32) -> bool {
+        self.pointer.has_grab(Serial::from(serial))
+    }
+
     /// Whether a drag has the pointer.
     pub fn has_drag(&self) -> bool {
         self.state.drag.is_some()

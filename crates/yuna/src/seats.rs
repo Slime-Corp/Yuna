@@ -38,7 +38,7 @@ use yuna_types::SeatId;
 use crate::command::refusal;
 use crate::frame_record::SeatRecord;
 use crate::popups::ActivePopupGrab;
-use crate::seat_check::SeatCheck;
+use crate::seat_check::{Did, SeatCheck};
 use crate::sent_actions::SentActions;
 use crate::state::{Access, ClientState, OWNER_SEAT, State};
 use crate::{ClientArrival, ClientProcess, Error};
@@ -304,6 +304,7 @@ impl State {
             data.keymap = Some(keymap);
             data.own_keymap = own_keymap;
         }
+        self.check_seat(seat, Did::Layout);
         tracing::info!(
             seat = seat.0,
             layout = %layout.layout,

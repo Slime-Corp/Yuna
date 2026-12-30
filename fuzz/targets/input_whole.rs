@@ -21,5 +21,7 @@ mod headless {
 use headless::{client, input_client, virtual_input_client};
 
 libfuzzer_sys::fuzz_target!(|bytes: &[u8]| {
-    headless::input_fuzzing::run(bytes);
+    // Past a listed difference the two seats are no longer alike, and random steps find what follows
+    // from it without end.
+    headless::input_fuzzing::run(bytes, yuna::CheckSeat::UntilListed);
 });

@@ -61,9 +61,11 @@ pub(crate) struct HeldButton {
     pub holders: Vec<Device>,
     /// The client that its press was sent to, which its release goes to.
     pub told: Option<ClientId>,
-    /// Whether that client was told since that the pointer left: it holds the button for released.
+    /// Whether that client was told since that the pointer left, or destroyed the surface it was on:
+    /// it holds the button for released.
     pub left: bool,
-    /// The press that a drag may name: its serial, and the surface it was on.
+    /// The press that a drag may name, that which holds the pointer: its serial, and the surface it
+    /// was on.
     pub press: Option<(u32, On)>,
     /// Whether a drag started from it.
     pub dragged: bool,
@@ -213,11 +215,20 @@ impl Seat {
             self.focus_keyboard(stamp, out);
             self.aim(false, stamp, space, out);
         }
+        // The first of those held, as after what the others held is gone.
+        let holds_the_pointer =
+            self.hold.is_none() && (self.popups.is_none() || self.buttons.is_empty());
+        if holds_the_pointer {
+            for held in &mut self.buttons {
+                held.press = None;
+            }
+        }
         // Popups hold the pointer their own way: from one to another with the button held.
         if self.hold.is_none() && self.popups.is_none() {
             self.hold = Some(Hold::Button(self.target));
         }
-        let press = self.on.map(|on| (stamp.serial, on));
+        let press = self.on.filter(|_| holds_the_pointer);
+        let press = press.map(|on| (stamp.serial, on));
         let told = self.on.map(|on| on.client);
         self.tell_button(device, button, true, stamp, out);
         let window = self.on.and_then(|on| space.window(on.surface));

@@ -101,6 +101,10 @@ impl Seat {
                 told.on = None;
                 told.must_leave = false;
                 told.scroll.clear();
+                // It destroyed it, and holds the buttons for released, as after a `leave`.
+                for held in &mut self.buttons {
+                    held.left |= held.told == Some(told.client);
+                }
             }
         }
         self.forget_told_nothing();

@@ -23,6 +23,7 @@ use crate::virtual_input_client::{KEYMAP_FORMAT_XKB_V1, VirtualDriver};
 use crate::{BLUE, manual_compositor};
 
 const KEY_LEFT_CTRL: u32 = 29;
+const KEY_CAPS_LOCK: u32 = 58;
 /// XKB's masks of the modifiers.
 const SHIFT: u32 = 1;
 const CAPS_LOCK: u32 = 2;
@@ -314,28 +315,209 @@ fn a_button_released_away_after_its_menu_opened_reaches_the_program() {
     );
 }
 
-/// The same, and another button is pressed there: the program still has it, and its menu stays,
-/// where `yuna-seat` takes it for a press elsewhere, which closes the menu.
+/// The same, and a button is pressed there, the first held or not: the program still has it, and its
+/// menu stays, where `yuna-seat` takes it for a press elsewhere, which closes the menu.
 #[test]
-fn a_second_button_pressed_away_after_a_menu_opened_reaches_the_program() {
+fn a_button_pressed_away_after_a_menu_opened_reaches_the_program() {
+    for first_is_held in [true, false] {
+        let mut scene = Scene::new();
+        let (mut program, window) = scene.program();
+        scene.move_to(scene.place(window, (10.0, 10.0)));
+        scene.button(BUTTON_RIGHT, true);
+        program.roundtrip(&mut scene.compositor);
+        let serial = press_serial(&mut program);
+        scene.move_to((1.0, 1.0));
+        let menu = menu(&mut scene, &mut program, (20, 20), Some(serial));
+        if !first_is_held {
+            scene.button(BUTTON_RIGHT, false);
+        }
+        scene.forget(&mut [&mut program]);
+        scene.button(BUTTON_LEFT, true);
+        assert_eq!(scene.lines(&mut program), ["press left", "frame"]);
+        assert!(!program.client.popup(menu).done);
+        scene.button(BUTTON_LEFT, false);
+        if first_is_held {
+            scene.button(BUTTON_RIGHT, false);
+        }
+        assert_eq!(
+            scene.compositor.seat_differences(),
+            [SeatDifference::MenuUnderAHeldButton]
+        );
+    }
+}
+
+/// A drag from a press under which a menu opened, closed since, never starts: the menu's grab took
+/// the press's place. `yuna-seat` starts it, the button being held still.
+#[test]
+fn a_drag_from_a_press_whose_menu_closed_never_starts() {
+    let mut scene = Scene::new();
+    let (mut program, window) = scene.program();
+    scene.move_to(scene.place(window, (10.0, 10.0)));
+    scene.button(BUTTON_LEFT, true);
+    program.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut program);
+    let menu = menu(&mut scene, &mut program, (20, 20), Some(serial));
+    program.client.destroy_popup(menu);
+    program.roundtrip(&mut scene.compositor);
+    let origin = program.client.window(0).surface.clone();
+    program.start_drag(&origin, serial);
+    program.roundtrip(&mut scene.compositor);
+    scene.forget(&mut [&mut program]);
+    scene.move_to(scene.place(window, (30.0, 30.0)));
+    let told = scene.lines(&mut program);
+    assert!(
+        told.iter().all(|line| !line.starts_with("drag")),
+        "{told:?}"
+    );
+    scene.button(BUTTON_LEFT, false);
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::DragFromAMenu]
+    );
+}
+
+/// A drag from the press that opened a menu, open still: the keyboard goes back to the window, where
+/// `yuna-seat` leaves it on the menu.
+#[test]
+fn a_drag_from_the_press_of_an_open_menu_takes_the_keyboard_from_it() {
+    let mut scene = Scene::new();
+    let (mut program, window) = scene.program();
+    scene.move_to(scene.place(window, (10.0, 10.0)));
+    scene.button(BUTTON_LEFT, true);
+    program.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut program);
+    let menu = menu(&mut scene, &mut program, (20, 20), Some(serial));
+    scene.forget(&mut [&mut program]);
+    let origin = program.client.window(0).surface.clone();
+    program.start_drag(&origin, serial);
+    let told = scene.lines(&mut program);
+    let left = told.iter().any(|line| line == "keyboard off popup 0");
+    assert!(left, "{told:?}");
+    assert!(!program.client.popup(menu).done, "the menu stays");
+    scene.button(BUTTON_LEFT, false);
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::DragFromAMenu]
+    );
+}
+
+/// A drag from a button released, by the serial of its press, starts while the menu that the press
+/// opened is there, or another button is held: nothing is left to drop it but a later release.
+#[test]
+fn a_drag_from_a_button_released_starts() {
+    for under_a_menu in [true, false] {
+        let mut scene = Scene::new();
+        let (mut program, window) = scene.program();
+        scene.move_to(scene.place(window, (10.0, 10.0)));
+        scene.button(BUTTON_LEFT, true);
+        program.roundtrip(&mut scene.compositor);
+        let serial = press_serial(&mut program);
+        if under_a_menu {
+            menu(&mut scene, &mut program, (20, 20), Some(serial));
+        } else {
+            scene.button(BUTTON_RIGHT, true);
+        }
+        scene.button(BUTTON_LEFT, false);
+        let origin = program.client.window(0).surface.clone();
+        program.start_drag(&origin, serial);
+        scene.forget(&mut [&mut program]);
+        scene.move_to(scene.place(window, (12.0, 12.0)));
+        let told = scene.lines(&mut program);
+        let dragged = told.iter().any(|line| line.starts_with("drag"));
+        assert!(dragged, "{told:?}");
+        let button = if under_a_menu {
+            scene.button(BUTTON_LEFT, true);
+            BUTTON_LEFT
+        } else {
+            BUTTON_RIGHT
+        };
+        scene.button(button, false);
+        assert_eq!(
+            scene.compositor.seat_differences(),
+            [SeatDifference::DragOfAnotherButton]
+        );
+    }
+}
+
+/// Two buttons are held, and the second opened a menu: a drag may name it. `yuna-seat` starts one
+/// from the first alone.
+#[test]
+fn a_drag_from_a_second_button_starts_under_the_menu_it_opened() {
     let mut scene = Scene::new();
     let (mut program, window) = scene.program();
     scene.move_to(scene.place(window, (10.0, 10.0)));
     scene.button(BUTTON_RIGHT, true);
+    scene.button(BUTTON_LEFT, true);
     program.roundtrip(&mut scene.compositor);
     let serial = press_serial(&mut program);
-    scene.move_to((1.0, 1.0));
-    let menu = menu(&mut scene, &mut program, (20, 20), Some(serial));
+    menu(&mut scene, &mut program, (20, 20), Some(serial));
+    let origin = program.client.window(0).surface.clone();
+    program.start_drag(&origin, serial);
     scene.forget(&mut [&mut program]);
-    scene.button(BUTTON_LEFT, true);
-    assert_eq!(scene.lines(&mut program), ["press left", "frame"]);
-    assert!(!program.client.popup(menu).done);
-    for button in [BUTTON_LEFT, BUTTON_RIGHT] {
-        scene.button(button, false);
-    }
+    scene.move_to(scene.place(window, (12.0, 12.0)));
+    let told = scene.lines(&mut program);
+    let dragged = told.iter().any(|line| line.starts_with("drag"));
+    assert!(dragged, "{told:?}");
+    scene.button(BUTTON_LEFT, false);
+    scene.button(BUTTON_RIGHT, false);
     assert_eq!(
         scene.compositor.seat_differences(),
-        [SeatDifference::MenuUnderAHeldButton]
+        [SeatDifference::DragOfAnotherButton]
+    );
+}
+
+/// A drag from a press on a menu without a grab, gone since, is given and cancelled at once: its
+/// button is held still. `yuna-seat` refuses it.
+#[test]
+fn a_drag_from_a_press_on_a_menu_gone_is_cancelled() {
+    let mut scene = Scene::new();
+    let (mut program, _) = scene.floating_program();
+    // Past the window's corner, where nothing else is.
+    let menu = menu(&mut scene, &mut program, (390, 290), None);
+    scene.move_to((540.0, 390.0));
+    scene.button(BUTTON_LEFT, true);
+    program.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut program);
+    program.client.destroy_popup(menu);
+    let origin = program.client.window(0).surface.clone();
+    let source = program.start_drag(&origin, serial);
+    settle(&mut scene.compositor);
+    program.roundtrip(&mut scene.compositor);
+    assert!(program.state.sources[source].cancelled);
+    scene.button(BUTTON_LEFT, false);
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::DragEndsWithItsSurface]
+    );
+}
+
+/// A window that a drag is over closes, its surface kept: its program is told that the drag left at
+/// the pointer's next motion, where `yuna-seat` tells it at once. M2.12e.
+#[test]
+fn a_drag_over_a_window_that_closes_leaves_it_at_the_next_motion() {
+    let mut scene = Scene::new();
+    let (mut source, from) = scene.program();
+    let (mut target, over) = scene.program();
+    scene.move_to(scene.place(from, (10.0, 10.0)));
+    scene.button(BUTTON_LEFT, true);
+    source.roundtrip(&mut scene.compositor);
+    let serial = press_serial(&mut source);
+    let origin = source.client.window(0).surface.clone();
+    source.start_drag(&origin, serial);
+    source.roundtrip(&mut scene.compositor);
+    scene.move_to(scene.place(over, (10.0, 10.0)));
+    assert_eq!(scene.lines(&mut target), ["drag over window 0"]);
+    target.client.unmap(0);
+    target.roundtrip(&mut scene.compositor);
+    settle(&mut scene.compositor);
+    let told = scene.lines(&mut target);
+    assert!(!told.iter().any(|line| line == "drag off"), "{told:?}");
+    scene.move_to(NOWHERE);
+    assert_eq!(scene.lines(&mut target), ["drag off"]);
+    scene.button(BUTTON_LEFT, false);
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::DragOverWhatWent]
     );
 }
 
@@ -778,6 +960,28 @@ fn a_virtual_keyboards_group_outlives_it() {
     driver.destroy_keyboard(keyboard);
     driver.roundtrip(&mut scene.compositor);
     assert_eq!(scene.type_q(&mut program), "a", "once it went");
+    assert_eq!(
+        scene.compositor.seat_differences(),
+        [SeatDifference::ModifiersOfADeviceGone]
+    );
+}
+
+/// A virtual keyboard locks Caps Lock on the keymap that it brought, then goes: the program is told
+/// nothing, where the lock goes with the keymap (ADR-0224). M2.12e.
+#[test]
+fn a_caps_lock_outlives_the_keyboard_that_brought_its_keymap() {
+    let mut scene = Scene::new();
+    let (mut program, _) = scene.program();
+    let mut driver = scene.driver();
+    let keyboard = driver.add_keyboard(SEAT, "fr");
+    for pressed in [true, false] {
+        driver.key(keyboard, KEY_CAPS_LOCK, pressed);
+    }
+    driver.roundtrip(&mut scene.compositor);
+    scene.forget(&mut [&mut program]);
+    driver.destroy_keyboard(keyboard);
+    driver.roundtrip(&mut scene.compositor);
+    assert_eq!(scene.lines(&mut program), NOTHING);
     assert_eq!(
         scene.compositor.seat_differences(),
         [SeatDifference::ModifiersOfADeviceGone]

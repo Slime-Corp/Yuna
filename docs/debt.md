@@ -238,7 +238,7 @@ read again.
   ([ADR-0090](adr/0090-an-outputs-mode-and-scale-changed-whole-through-mcp.md)). Taken up with
   Yuna's own seats and input at Stage 2a, M2.12e (the seat wired).
 - The seat's faults below are Smithay's, or come from how Yuna uses it. The story named holds each,
-  and changes with it: all are in `input_net_more.rs`, the drag's in `drags.rs`. Paid at Stage 2a,
+  and changes with it: all are in `input_net_more.rs`, the last one in `drags.rs`. Paid at Stage 2a,
   M2.12e (the seat wired):
   - while a button is held outside its window, `Compositor::pointer` and MCP give the window
     pressed, but the place in the window under the pointer, or none
@@ -265,6 +265,8 @@ read again.
     (`a_program_that_dies_frees_the_pointer_its_button_held`);
   - a cursor shape the protocol does not know is ignored, which cursor-shape-v1 makes an error
     (`an_unknown_cursor_shape_is_ignored`);
+  - a drag over a window that closes, or moves from under it, leaves it at the next motion
+    (`a_drag_over_a_window_that_closes_leaves_it_at_the_next_motion`);
   - a drag whose source is destroyed over a Wayland window goes on, and drops what no one can read,
     where it ends over an X11 window (`a_drag_ends_when_its_source_goes`).
 

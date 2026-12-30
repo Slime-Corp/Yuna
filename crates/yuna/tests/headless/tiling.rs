@@ -3,7 +3,7 @@
 //! ([rules](../../../../docs/rules/layouts.md)).
 
 use serde_json::{Value, json};
-use yuna::{AGENT_SEAT, ClockMode, Compositor, Config, ServedSeat};
+use yuna::{AGENT_SEAT, CheckSeat, ClockMode, Compositor, Config, ServedSeat};
 use yuna_types::PixelRect;
 
 use crate::client::Client;
@@ -18,7 +18,7 @@ fn server() -> Mcp {
         clock: ClockMode::Manual,
         listen: false,
         check_scene: true,
-        check_seat: true,
+        check_seat: CheckSeat::Always,
         ..Config::default()
     };
     Mcp::serving(Compositor::new(config).expect("the compositor starts"))

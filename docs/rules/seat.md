@@ -25,9 +25,9 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 - **Once nothing keeps the pointer, it looks again at once** at what is under it: windows may have moved. After an X11
   program's drag, the core answers nothing until its source has dropped or left, or for 5 s: it may still look for its target.
 - **A button held on a surface that goes keeps the pointer no more, and a drag that started there is cancelled.** As with Smithay.
-- **A drag starts from a button still held, by the serial of its press, which its client was sent.** The first of a press enters
-  what is under it at once; the next ones wait for a motion or a change on screen, so that a client that starts one at each
-  `enter` makes no loop.
+- **A drag starts from the first button held, still held, by the serial of its press, which its client was sent.** The first of
+  a press enters what is under it at once; the next ones wait for a motion or a change on screen, so that a client that starts one
+  at each `enter` makes no loop.
 
 ## Popups
 
@@ -61,14 +61,16 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 Two comparisons, until M2.12e: `references/seat` gives both the same devices over the same windows, and compares all that clients
 are told; `Config::check_seat` has the rules follow Yuna's own seat in its tests, WLCS and the fuzz target `input_whole`: who holds
 what, not each message. A difference outside these lists fails. Each has its test: the module `differences` for the first.
+The fuzz target stops comparing at the first difference listed: the two seats are no longer alike.
 
 - **A button is released, or a drag ends**: Yuna looks at once at what is under the pointer, Smithay at the next motion.
 - **A window moves under a held button**: Smithay gives places from where it was.
 - **A scroll that says nothing**, a place repeated to the window that holds the pointer when others move: Yuna sends neither.
 
 In Yuna itself, named by `SeatDifference`, whose documentation says why: `LooksAtTheRelease`, `ReleaseWithoutItsPress`,
-`ButtonOfTwoDevices`, `DragFromAMenu`, `DragEndsWithItsSurface`, `PopupOverOneWithoutGrab`, `PressThatClosesMenus`,
-`KeyNotSent`, `MenuOfItsMenusSerial`, `MenuUnderAHeldButton`, and [the keyboards'](keyboards.md#beside-smithays-keyboard). A headless story shows each.
+`ButtonOfTwoDevices`, `DragFromAMenu`, `DragOfAnotherButton`, `DragEndsWithItsSurface`, `DragOverWhatWent`, `PopupOverOneWithoutGrab`,
+`PressThatClosesMenus`, `KeyNotSent`, `MenuOfItsMenusSerial`, `MenuUnderAHeldButton`, and
+[the keyboards'](keyboards.md#beside-smithays-keyboard). A headless story shows each.
 
 After a change of the rules, run some 100,000 sequences (`PROPTEST_CASES`) and the fuzz target `input` for a few minutes: a
 few hundred sequences have let faults pass.

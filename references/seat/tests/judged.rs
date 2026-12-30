@@ -111,8 +111,8 @@ struct Press {
     serial: u32,
     client: ClientId,
     surface: SurfaceId,
-    /// Whether that surface is gone, and no drag may start from it.
-    gone: bool,
+    /// Whether a drag may start from it: it holds the pointer for Smithay, and its surface stays.
+    may_drag: bool,
     dragged: bool,
     /// Whether the client waits for the release.
     waits: bool,
@@ -613,6 +613,8 @@ impl Both {
             if self.drag.is_none() && !self.held {
                 self.held = true;
                 self.from = self.theirs.pointer_on();
+                // One held since before, whose drag was cancelled, holds the pointer no more.
+                self.presses.values_mut().for_each(|it| it.may_drag = false);
             }
         } else if self.holders.is_empty() {
             self.held = false;
@@ -647,10 +649,10 @@ impl Both {
             .seat_mut()
             .start_drag(request, stamp, &mut self.desktop, out)
             .is_ok();
-        // Difference: Smithay's grab has the serial of its first press alone.
+        // Difference: Smithay's grab outlives its press, while another button is held.
         let named = presses
             .iter()
-            .find(|(_, it)| (it.serial, it.client) == (serial, client) && !it.gone);
+            .find(|(_, it)| (it.serial, it.client) == (serial, client) && it.may_drag);
         assert_eq!(started, named.is_some() && self.drag.is_none());
         let (true, Some((button, press))) = (started, named) else {
             return;
@@ -709,7 +711,7 @@ impl Both {
             self.drag = None;
         }
         for press in self.presses.values_mut() {
-            press.gone |= is_gone(press.surface);
+            press.may_drag &= !is_gone(press.surface);
         }
     }
 
@@ -772,11 +774,12 @@ impl Both {
                     ..
                 } => {
                     self.reach.presses += 1;
+                    let may_drag = self.theirs.is_held_by(serial);
                     let press = Press {
                         serial,
                         client,
                         surface: self.theirs.pointer_on().expect("it was told the press"),
-                        gone: false,
+                        may_drag,
                         dragged: false,
                         waits: true,
                     };

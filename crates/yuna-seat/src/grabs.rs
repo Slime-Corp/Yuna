@@ -44,8 +44,8 @@ pub enum PopupRefusal {
     /// Its serial names no press that its client was sent, nor the keyboard's `enter`; or an old
     /// press, or one on another window. The popup is to be dismissed.
     Serial,
-    /// Its parent is a popup that grabs the seat under another: the grab ends, and the popup is
-    /// dismissed with the others.
+    /// Its parent is a popup that grabs the seat under another, or it grabs the seat already: the
+    /// grab ends, and the popup is dismissed with the others.
     NotTopmost,
     /// Its parent is a popup that does not grab the seat, which xdg-shell makes an error of its
     /// client's.
@@ -87,9 +87,10 @@ pub(crate) struct Popups {
 }
 
 impl Seat {
-    /// Starts a drag from a button held whose press the client was sent with the request's serial,
-    /// and that no drag has taken. The pointer leaves its surface: the drag has it until the last
-    /// button is released, which drops it, or [`cancel_drag`](Seat::cancel_drag).
+    /// Starts a drag from the button that holds the pointer, the first pressed, whose press the client
+    /// was sent with the request's serial; none while another drag goes on. The pointer leaves its
+    /// surface: the drag has it until the last button is released, which drops it, or
+    /// [`cancel_drag`](Seat::cancel_drag).
     pub fn start_drag(
         &mut self,
         request: DragRequest,
@@ -216,7 +217,8 @@ impl Seat {
             .as_ref()
             .filter(|popups| popups.root == request.root)
             .map_or(&[][..], |popups| &popups.stack);
-        let on_topmost = stack.last() == Some(&request.parent);
+        let asks_again = stack.contains(&request.popup);
+        let on_topmost = stack.last() == Some(&request.parent) && !asks_again;
         if request.parent != request.root && !stack.contains(&request.parent) {
             return Err(PopupRefusal::ParentWithoutGrab);
         }
@@ -230,7 +232,7 @@ impl Seat {
             }
         } else {
             self.dismiss_popups(out);
-            if request.parent != request.root {
+            if request.parent != request.root || asks_again {
                 self.focus_keyboard(stamp, out);
                 self.aim(false, stamp, space, out);
                 return Err(PopupRefusal::NotTopmost);

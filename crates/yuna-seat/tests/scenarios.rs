@@ -80,6 +80,7 @@ fn point(x: f64, y: f64) -> Point {
 }
 
 /// A seat over the windows. Each call has the next serial, from 1.
+#[derive(Clone)]
 struct Stage {
     seat: Seat,
     desktop: Desktop,
@@ -589,6 +590,17 @@ fn a_popup_without_a_right_to_the_seat_is_refused() {
 }
 
 #[test]
+fn a_popup_that_asks_for_its_grab_again_loses_it() {
+    let mut stage = Stage::new();
+    stage.focus(A, ONE);
+    assert_eq!(stage.popup(MENU, A, stage.serial).0, Ok(()));
+    let (refused, events) = stage.popup(MENU, A, stage.serial);
+    assert_eq!(refused, Err(PopupRefusal::NotTopmost));
+    assert_eq!(told(&events)[0], "dismiss [4]");
+    assert!(stage.seat.popups().is_empty());
+}
+
+#[test]
 fn elsewhere_than_under_the_keyboard_the_last_button_pressed_alone_opens_a_menu() {
     let mut stage = Stage::new();
     stage.focus(C, TWO);
@@ -714,6 +726,25 @@ fn a_drag_needs_a_button_held_whose_press_its_client_was_sent() {
     assert_eq!(stage.drag(ONE, press + 1).0, Err(DragRefusal));
     stage.release();
     assert_eq!(stage.drag(ONE, press).0, Err(DragRefusal));
+}
+
+#[test]
+fn a_drag_starts_from_the_first_button_held_alone() {
+    let mut stage = Stage::new();
+    stage.go(50.0, 50.0);
+    stage.press();
+    let first = stage.serial;
+    stage.button_of(PERSON, RIGHT, true);
+    let second = stage.serial;
+    assert_eq!(stage.drag(ONE, second).0, Err(DragRefusal));
+    let mut released = stage.clone();
+    assert_eq!(stage.drag(ONE, first).0, Ok(()));
+
+    // Once it is released, the other takes nothing over.
+    released.release();
+    for serial in [first, second] {
+        assert_eq!(released.drag(ONE, serial).0, Err(DragRefusal));
+    }
 }
 
 #[test]
