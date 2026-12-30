@@ -161,7 +161,8 @@ where
                 return Outcome::File(After::Remove);
             }
             if !wanted() {
-                // The wake of what is left was taken above: it is given back, for once the source is enabled.
+                // The wake of what is left was taken above: it is given back, for once the source is enabled. When nothing
+                // is left, that costs one round for nothing: the queue tells only by giving what it holds.
                 self.messages.wake_again();
                 break;
             }
