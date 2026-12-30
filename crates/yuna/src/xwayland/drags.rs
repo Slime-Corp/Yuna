@@ -485,15 +485,15 @@ impl State {
         location: Point<f64, Logical>,
         pick: DragPick,
     ) {
-        self.wayland_drag_is_over(seat);
         let drags = &mut self.x11.drags;
         let is_news = |(at, over): &(_, DragPick)| *at != location || *over != pick;
-        if !drags.sessions.follows_motion() || !drags.last.as_ref().is_none_or(is_news) {
-            return;
+        if drags.sessions.follows_motion() && drags.last.as_ref().is_none_or(is_news) {
+            let effects = drags.sessions.moved(pick.pick.clone());
+            drags.last = Some((location, pick));
+            self.apply_drag_effects(seat, effects);
         }
-        let effects = drags.sessions.moved(pick.pick.clone());
-        drags.last = Some((location, pick));
-        self.apply_drag_effects(seat, effects);
+        // After an X11 window that it leaves, whose answer no longer counts.
+        self.wayland_drag_is_over(seat);
     }
 
     /// The Wayland drag that has the pointer, if any, is over what `seat`'s rules say: what the
