@@ -630,7 +630,15 @@ impl SeatDispatch for State {
         let PointerRequest::SetCursor {
             serial, surface, ..
         } = request;
-        // The role is the surface's from now on, whether or not its cursor is shown.
+        let Some((client, _)) = self.client_of(object) else {
+            return;
+        };
+        let right = self.pointer_right(self.served.id(), client);
+        let may = self.with_protocol(|protocol, _| protocol.may_set_cursor(client, serial, right));
+        // With an old serial it asks nothing: not even a role for its surface.
+        if may != Some(true) {
+            return;
+        }
         if let Some(surface) = surface.as_ref().and_then(|id| self.wl_surface_of(id))
             && give_role(&surface, CURSOR_ROLE).is_err()
         {
@@ -638,14 +646,8 @@ impl SeatDispatch for State {
             self.post(&error.on(object.id().clone(), "Given wl_surface has another role."));
             return;
         }
-        let Some((client, _)) = self.client_of(object) else {
-            return;
-        };
-        let right = self.pointer_right(self.served.id(), client);
         self.with_protocol(|protocol, _| {
-            if protocol.may_set_cursor(client, serial, right) {
-                protocol.set_cursor(surface.map_or(Cursor::Hidden, Cursor::Surface));
-            }
+            protocol.set_cursor(surface.map_or(Cursor::Hidden, Cursor::Surface));
         });
     }
 
