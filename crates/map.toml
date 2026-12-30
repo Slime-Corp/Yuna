@@ -59,6 +59,7 @@ yuna-ipc = { level = 1 }
 yuna-surfaces = { level = 1 }
 yuna-seat = { level = 1 }
 # One crate per outside library; they never depend on each other.
+yuna-loop = { level = 2 }
 yuna-wayland = { level = 2, unsafe-code = true }
 yuna-render = { level = 2, unsafe-code = true }
 yuna-kms = { level = 2, unsafe-code = true }
