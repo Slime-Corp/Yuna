@@ -66,7 +66,7 @@ fn main() {
     };
     let count: u32 = count.parse().expect("a count");
     let mut compositor: Box<dyn Compositor> = match wire.as_str() {
-        "yuna" => Box::new(yuna_core::OnYuna::new()),
+        "yuna" => Box::new(yuna::OnYuna::new()),
         "libwayland" => Box::new(libwayland::OnLibwayland::new()),
         "wayland-rs" => Box::new(wayland_rs::OnWaylandRs::new()),
         other => panic!("no wire {other}"),
