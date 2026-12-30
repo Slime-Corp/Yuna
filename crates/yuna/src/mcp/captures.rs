@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use calloop::RegistrationToken;
 use calloop::timer::{TimeoutAction, Timer};
 use serde_json::{Map, Value};
+use yuna_clock::ClockMode;
 use yuna_types::SeatId;
 
 use super::Server;
@@ -33,7 +34,7 @@ use crate::capture::WatchedFrame;
 use crate::changes::Watch;
 use crate::rest::{Source, Wake, insert_source};
 use crate::tasks::{self, Task};
-use crate::{CaptureMapping, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame, ClockMode};
+use crate::{CaptureMapping, CaptureSize, CaptureTarget, CaptureTicket, CapturedFrame};
 
 /// How many of a seat's captures `pointer` may name: its last ones
 /// ([ADR-0038](../../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)).

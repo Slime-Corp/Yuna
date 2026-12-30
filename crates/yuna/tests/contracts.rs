@@ -250,6 +250,7 @@ fn every_refusal_is_told_as_held() {
         Refusal::TooManyOutputs(16),
         Refusal::LastOutputOfSeat(OutputId(2)),
         Refusal::OutputRefusedByLayout(Box::new(Refusal::InvalidValue)),
+        Refusal::OutputRefusedByScreen("the monitor has no such mode".to_owned()),
         Refusal::RendererFailed("cannot allocate an output's buffer: no memory".to_owned()),
         Refusal::WorkspaceNamePastBound {
             bytes: 257,

@@ -9,7 +9,7 @@ scripts/rules.py             # checks the pages; scripts/check.sh runs it
 ```
 
 The pages so far: [the checks](checks.md), [CI](ci.md), [the agents' tools](agents-tools.md), [what Yuna writes
-itself](independence.md), [captures](captures.md), [frames that fail and the GPU's
+itself](independence.md), [captures](captures.md), [what shows an output's frames](outputs.md), [frames that fail and the GPU's
 loss](frames-that-fail.md), [Wayland's messages](waylands-wire.md) and [their
 types](wayland-protocols-code.md), [protocol modules and `yuna-wayland`](protocol-modules.md), [layer
 shell](layer-shell.md), [the seat](seat.md), [the keyboards and the chain of inputs](keyboards.md), [the layout by default](layouts.md), and [what a program is told of

@@ -54,7 +54,7 @@ pub use yuna_seat::{MAX_HELD_BUTTONS, MAX_HELD_KEYS};
 use crate::Error;
 use crate::command::refusal;
 use crate::frame_record::{InputDevice, InputKind};
-use crate::output::VirtualOutput;
+use crate::output::OutputState;
 use crate::popups::popup_toplevel;
 use crate::render;
 use crate::seat_events::on_layout;
@@ -218,7 +218,7 @@ impl State {
     }
 
     /// The output of `seat` that holds `location`, in logical coordinates.
-    fn output_at(&self, seat: SeatId, location: Point<f64, Logical>) -> Option<&VirtualOutput> {
+    fn output_at(&self, seat: SeatId, location: Point<f64, Logical>) -> Option<&OutputState> {
         self.outputs.iter().find(|output| {
             output.seat == seat
                 && location.x >= output.rect.x
@@ -229,7 +229,7 @@ impl State {
     }
 
     /// The output `seat`'s pointer is on; none before it first moves.
-    fn output_under_pointer(&self, seat: SeatId) -> Option<&VirtualOutput> {
+    fn output_under_pointer(&self, seat: SeatId) -> Option<&OutputState> {
         self.output_at(seat, self.pointer_place(seat)?)
     }
 
@@ -251,7 +251,7 @@ impl State {
     }
 
     /// The surface under `location`, in logical coordinates, among the windows that the output of
-    /// `seat` holding it draws now, read at [`VirtualOutput::motion_read_at`], with that surface's
+    /// `seat` holding it draws now, read at [`OutputState::motion_read_at`], with that surface's
     /// origin in the same coordinates; X11 menus left out unless
     /// `with_menus`, as a drag's target is picked among the layout's windows alone.
     pub(crate) fn hit_test(
@@ -365,7 +365,7 @@ impl State {
         &self,
         toplevel: &Toplevel,
         rect: Rect,
-        output: &VirtualOutput,
+        output: &OutputState,
     ) -> Option<Point<f64, Logical>> {
         let Some(x11) = toplevel.x11() else {
             let corner = Point::<f64, Logical>::from((rect.x, rect.y));

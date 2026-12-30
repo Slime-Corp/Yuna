@@ -519,6 +519,12 @@
     },
     {
       "refused": {
+        "reason": "output_refused_by_screen",
+        "message": "invalid output: its screen refuses it: the monitor has no such mode"
+      }
+    },
+    {
+      "refused": {
         "reason": "renderer_failed",
         "message": "renderer: cannot allocate an output's buffer: no memory"
       }

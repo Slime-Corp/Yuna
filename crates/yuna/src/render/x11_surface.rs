@@ -29,7 +29,7 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_types::Rect;
 
 use super::window_pixels;
-use crate::output::{VirtualOutput, to_i32};
+use crate::output::{OutputState, to_i32};
 
 /// Two scales closer than this are the same: s = S, and no rounding moves an edge.
 const SAME_SCALE: f64 = 1e-9;
@@ -43,7 +43,7 @@ pub(crate) fn x11_surface_origin(
     geometry_offset: Point<i32, Buffer>,
     rect: Rect,
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Option<Point<f64, Logical>> {
     let size = x11_surface_size(surface, x11_scale)?;
     let placement = place(size, geometry_offset, rect, x11_scale, output)?;
@@ -57,7 +57,7 @@ pub(crate) fn x11_menu_origin(
     surface: &WlSurface,
     corner: Point<i32, Physical>,
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Option<Point<f64, Logical>> {
     let size = x11_surface_size(surface, x11_scale)?;
     let placement = place_at_corner(size, corner, x11_scale, output)?;
@@ -71,7 +71,7 @@ pub(crate) fn x11_menu_rect(
     surface: &WlSurface,
     corner: Point<i32, Physical>,
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Option<Rectangle<i32, Physical>> {
     let size = x11_surface_size(surface, x11_scale)?;
     place_at_corner(size, corner, x11_scale, output).map(|placement| placement.buffer)
@@ -107,7 +107,7 @@ pub(crate) fn x11_window_shown(
     geometry_offset: Point<i32, Buffer>,
     rect: Rect,
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Option<X11Shown> {
     x11_shown(surface, x11_scale, |size| {
         place(size, geometry_offset, rect, x11_scale, output)
@@ -122,7 +122,7 @@ pub(crate) fn x11_menu_shown(
     surface: &WlSurface,
     corner: Point<i32, Physical>,
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Option<X11Shown> {
     x11_shown(surface, x11_scale, |size| {
         place_at_corner(size, corner, x11_scale, output)
@@ -147,7 +147,7 @@ fn x11_shown(
 }
 
 /// The top-left corner of `placement`'s whole surface, in logical coordinates.
-fn logical_corner(placement: Placement, output: &VirtualOutput) -> Point<f64, Logical> {
+fn logical_corner(placement: Placement, output: &OutputState) -> Point<f64, Logical> {
     let scale = output.mode.scale().get();
     (
         output.rect.x + f64::from(placement.buffer.loc.x) / scale,
@@ -164,7 +164,7 @@ pub(crate) fn x11_surface_corner(
     geometry_offset: Point<i32, Buffer>,
     rect: Rect,
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Point<i32, Physical> {
     window_pixels(rect, output).loc - offset_pixels(geometry_offset, x11_scale, output)
 }
@@ -175,7 +175,7 @@ pub(crate) fn x11_offset_on(
     corner: Point<i32, Physical>,
     offset: (i32, i32),
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Point<i32, Physical> {
     let in_pixels = x11_to_pixels(output.mode.scale().get(), x11_scale);
     corner
@@ -203,7 +203,7 @@ fn x11_to_pixels(scale: f64, x11_scale: f64) -> impl Fn(i32) -> f64 {
 fn offset_pixels(
     geometry_offset: Point<i32, Buffer>,
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Point<i32, Physical> {
     let in_pixels = x11_to_pixels(output.mode.scale().get(), x11_scale);
     (
@@ -313,7 +313,7 @@ fn place(
     geometry_offset: Point<i32, Buffer>,
     rect: Rect,
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Option<Placement> {
     let window = window_pixels(rect, output);
     place_in(
@@ -332,7 +332,7 @@ fn place_at_corner(
     buffer_size: Size<i32, Buffer>,
     corner: Point<i32, Physical>,
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Option<Placement> {
     let whole =
         Rectangle::from_size((to_i32(output.mode.width()), to_i32(output.mode.height())).into());
@@ -355,7 +355,7 @@ fn place_in(
     corner: Point<i32, Physical>,
     cut: Rectangle<i32, Physical>,
     x11_scale: f64,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Option<Placement> {
     let in_pixels = x11_to_pixels(output.mode.scale().get(), x11_scale);
     let offset = offset_pixels(geometry_offset, x11_scale, output);
@@ -387,11 +387,11 @@ mod tests {
     use yuna_types::Tiling;
 
     use super::*;
-    use crate::clock::ClockMode;
     use crate::output::OutputMode;
     use crate::render::Device;
     use crate::seats::ServedSeat;
     use crate::state::{OWNER_SEAT, State};
+    use yuna_clock::ClockMode;
 
     /// The outputs of a compositor, and the display its globals live on, dropped after it.
     struct Outputs {
@@ -406,7 +406,7 @@ mod tests {
             let mut state = State::new(
                 display.handle(),
                 ClockMode::Manual,
-                &Device::Software,
+                (&Device::Software, crate::compositor::screens()),
                 (ServedSeat::Owner, 1),
                 (Tiling::Dwindle, Settings::default()),
             )
@@ -421,7 +421,7 @@ mod tests {
             }
         }
 
-        fn get(&self, index: usize) -> &VirtualOutput {
+        fn get(&self, index: usize) -> &OutputState {
             &self.state.outputs[index]
         }
     }
@@ -431,7 +431,7 @@ mod tests {
     }
 
     /// A surface of `size` X11 pixels, its geometry at its corner, at XWayland's scale 1.5.
-    fn placed(size: (i32, i32), rect: Rect, output: &VirtualOutput) -> Placement {
+    fn placed(size: (i32, i32), rect: Rect, output: &OutputState) -> Placement {
         place(size.into(), Point::default(), rect, 1.5, output).expect("a placement")
     }
 

@@ -41,17 +41,18 @@ jobs:
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       # Without the flag, an incomplete flake.lock would be completed with an unpinned revision.
-      - run: nix develop --no-update-lock-file --command scripts/check.sh except first-tests other-tests wlcs
+      - run: nix develop --no-update-lock-file --command scripts/check.sh except first-tests other-tests played-tests wlcs
 
-  # The tests, half on each machine: together they take most of the check's time.
+  # The tests, half on each machine, and those of the headless compositor again on the played screens:
+  # together they take most of the check's time.
   tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
-      # A half that fails does not hide what the other finds.
+      # One that fails does not hide what the others find.
       fail-fast: false
       matrix:
-        half: [first-tests, other-tests]
+        step: [first-tests, other-tests, played-tests]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,7 +70,7 @@ jobs:
       # kernel, and the tests of imports fail in CI rather than skip (ADR-0210).
       - name: Let lavapipe import dmabufs
         run: sudo chmod 0666 /dev/udmabuf
-      - run: nix develop --no-update-lock-file --command scripts/check.sh only ${{ matrix.half }}
+      - run: nix develop --no-update-lock-file --command scripts/check.sh only ${{ matrix.step }}
         env:
           YUNA_REQUIRE_NAMESPACES: "1"
 

@@ -5,9 +5,10 @@
 use std::time::Duration;
 
 use yuna::{
-    AGENT_SEAT, CaptureSize, CaptureTarget, ClockMode, Compositor, Config, Error, MAX_OUTPUTS,
-    OWNER_SEAT, OutputMode, RETIRED_GLOBAL_LIFETIME,
+    AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Config, Error, MAX_OUTPUTS, OWNER_SEAT,
+    OutputMode, RETIRED_GLOBAL_LIFETIME,
 };
+use yuna_clock::ClockMode;
 use yuna_ipc::Command;
 use yuna_types::{OutputId, PixelRect, WindowId};
 

@@ -22,9 +22,9 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
 use yuna::{
-    ClockMode, Compositor, Counters, HIDDEN_FRAME_INTERVAL, MAX_WINDOWS_PER_CLIENT, OWNER_SEAT,
-    OutputMode,
+    Compositor, Counters, HIDDEN_FRAME_INTERVAL, MAX_WINDOWS_PER_CLIENT, OWNER_SEAT, OutputMode,
 };
+use yuna_clock::ClockMode;
 use yuna_ipc::{Command, Event};
 use yuna_types::{Direction, SeatId, Size, WindowId};
 

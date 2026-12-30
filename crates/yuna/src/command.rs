@@ -83,7 +83,7 @@ pub(crate) fn run(state: &mut State, caller: Caller, command: Command) -> Result
             state.set_floating_size(window, size)?;
         }
         Command::AddOutput(settings) => {
-            let mode = new_output_mode(settings, state.default_output)?;
+            let mode = new_output_mode(settings, state.outputs.default_mode)?;
             if is_agents(seat) {
                 check_agent_output(state, &mode, None)?;
             }

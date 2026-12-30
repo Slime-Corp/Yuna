@@ -15,7 +15,7 @@ use smithay::utils::{Logical, Physical, Point, Rectangle};
 use yuna_scene::Colour;
 use yuna_types::Rect;
 
-use crate::output::VirtualOutput;
+use crate::output::OutputState;
 
 mod gpu;
 pub(crate) mod vulkan;
@@ -54,7 +54,7 @@ pub(crate) const BACKGROUND: Colour = Colour {
 /// A window's rectangle `rect`, in the layout's logical coordinates, in `output`'s physical
 /// pixels, each edge rounded to the nearest: a window's rectangle lies on its output's pixel
 /// grid, its edges whole pixels up to rounding. Wayland and X11 windows are cut to it.
-pub(crate) fn window_pixels(rect: Rect, output: &VirtualOutput) -> Rectangle<i32, Physical> {
+pub(crate) fn window_pixels(rect: Rect, output: &OutputState) -> Rectangle<i32, Physical> {
     let scale = output.mode.scale().get();
     let to_physical = |x: f64, y: f64| -> Point<i32, Physical> {
         (
@@ -77,7 +77,7 @@ pub(crate) fn popup_surface_corner(
     rect: Rect,
     at: Point<i32, Logical>,
     geometry: Rectangle<i32, Logical>,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Point<i32, Physical> {
     let scale = output.mode.scale().get();
     let corner: Point<i32, Physical> = (

@@ -27,9 +27,10 @@ use yuna::mcp::{
     MAX_TEXT_REPLY, MAX_WAITING_CALLS,
 };
 use yuna::{
-    CLIPBOARD_TIMEOUT, ClockMode, Compositor, Config, MAX_CLIPBOARD_WRITES, MAX_X11_TRANSFERS,
-    X11Display, XwaylandConfig,
+    CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES, MAX_X11_TRANSFERS, X11Display,
+    XwaylandConfig,
 };
+use yuna_clock::ClockMode;
 use yuna_ipc::{Caller, Command};
 use yuna_types::SeatId;
 

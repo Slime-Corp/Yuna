@@ -73,10 +73,10 @@ use calloop::timer::{TimeoutAction, Timer};
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use rustix::io::Errno;
 use rustix::process::{Pid, WaitStatus};
+use yuna_clock::ClockMode;
 use yuna_process::{End, find_program, kill, kill_and_reap, reap};
 use yuna_types::SeatId;
 
-use crate::ClockMode;
 use crate::clock::Deadline;
 use crate::render::Device;
 use crate::rest::{Source, Wake, insert_source};
@@ -150,7 +150,7 @@ const SLICE_MARGIN: Duration = Duration::from_millis(1);
 fn manager_slice_end(state: &State) -> Instant {
     let started = Instant::now();
     let longest = started + MANAGER_SLICE;
-    if state.clock.mode() != crate::ClockMode::Real {
+    if state.clock.mode() != ClockMode::Real {
         return longest;
     }
     let Some(deadline) = state.clock.next_deadline() else {

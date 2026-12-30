@@ -10,7 +10,7 @@
 #
 # Each check is a step with a name; `scripts/check.sh only <step>` runs one, which
 # scripts/test-check.sh uses to prove that each stops what it guards against, and
-# `scripts/check.sh except <step>...` runs the others: CI runs `wlcs` and each half of the tests in
+# `scripts/check.sh except <step>...` runs the others: CI runs `wlcs` and each step of the tests in
 # a job of its own, beside the rest, and scripts/test_workflows.py checks that every step is in one.
 #
 # `scripts/check.sh --fast` runs, before each commit, what takes about a minute, and ends by naming
@@ -50,6 +50,14 @@ check_rules() {
     if named=$(grep -rnw --include='*.rs' 'smithay' crates/yuna/tests crates/yuna/examples \
         crates/yuna-wlcs); then
         echo "the tests, the examples or WLCS's shim name Smithay:"
+        echo "$named"
+        return 1
+    fi
+    # The core asks no screen what it is (docs/rules/outputs.md): one file chooses the backend, and
+    # none else names it.
+    if named=$(grep -rnw --include='*.rs' 'yuna_headless' crates/*/src |
+        grep -Ev '^crates/(yuna-headless/|yuna/src/compositor\.rs:)'); then
+        echo "crates/yuna/src/compositor.rs alone names the headless backend:"
         echo "$named"
         return 1
     fi
@@ -144,6 +152,15 @@ check_other_tests() {
     local word others=()
     for word in "${FIRST_TESTS[@]}"; do others+=(--skip "$word"); done
     cargo test --workspace --locked -- "${others[@]}"
+}
+
+# The tests of the headless compositor again, its outputs on screens that take a frame, are busy and
+# tell as a real one does (docs/rules/outputs.md): the same tests pass on both.
+check_played_tests() {
+    step "Tests on the played screens"
+    # The program and the seats' init, which some of these tests start.
+    cargo build --locked -p yuna -p yuna-process
+    YUNA_PLAYED_SCREENS=1 cargo test -p yuna --locked --test headless
 }
 
 # The tests inside the crates' own sources, for `--fast`: those that start Yuna, its clients or real
@@ -270,7 +287,7 @@ fast_checks() {
 }
 
 DOCUMENT_STEPS=(links lengths indexes script-tests)
-CODE_STEPS=(rules format lints map first-tests other-tests references wlcs rustdoc dependencies)
+CODE_STEPS=(rules format lints map first-tests other-tests played-tests references wlcs rustdoc dependencies)
 # Those of the code's steps that `--fast` runs whole.
 FAST_CODE_STEPS=(rules format)
 
@@ -282,6 +299,7 @@ run_step() {
     map) check_map ;;
     first-tests) check_first_tests ;;
     other-tests) check_other_tests ;;
+    played-tests) check_played_tests ;;
     references) check_references ;;
     wlcs) check_wlcs ;;
     rustdoc) check_rustdoc ;;

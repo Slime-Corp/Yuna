@@ -1224,7 +1224,7 @@ fn end_of(moves: &[Move], late: bool, held: bool) -> Result<End, TestCaseError> 
     let mode = yuna::OutputMode::new(480, 270, 60.0, 1.0).expect("a mode");
     let mut compositor = Compositor::new(yuna::Config {
         outputs: vec![mode],
-        clock: yuna::ClockMode::Manual,
+        clock: yuna_clock::ClockMode::Manual,
         listen: false,
         ..crate::checked()
     })

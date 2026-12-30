@@ -14,7 +14,7 @@ use yuna_types::{PixelRect, Transform};
 use super::Checked;
 use super::contents::Contents;
 use super::elements::SurfaceElement;
-use crate::output::{VirtualOutput, to_i32};
+use crate::output::{OutputState, to_i32};
 use crate::scene::read::onto_surface;
 
 /// How far apart the same part of a buffer may be, in its pixels: the two paths divide in a
@@ -84,7 +84,7 @@ pub(super) fn drawn_in_sight(list: &RenderList) -> Option<Vec<Rectangle<i32, Phy
 /// Checks that `list` draws what `elements` do, over the background, `contents` being what the
 /// lists before it named.
 pub(super) fn check_places(
-    output: &VirtualOutput,
+    output: &OutputState,
     checked: &Checked,
     list: &RenderList,
     elements: &[Drawn],
@@ -144,7 +144,7 @@ pub(super) fn check_places(
 }
 
 /// The pixels of `output`.
-fn pixels_of(output: &VirtualOutput) -> Rectangle<i32, Physical> {
+fn pixels_of(output: &OutputState) -> Rectangle<i32, Physical> {
     Rectangle::from_size((to_i32(output.mode.width()), to_i32(output.mode.height())).into())
 }
 
@@ -291,7 +291,7 @@ impl Shown {
 /// What `elements`, Smithay's, front to back, show on `output`: back to front, without those that
 /// show nothing.
 pub(super) fn drawn_on(
-    output: &VirtualOutput,
+    output: &OutputState,
     checked: &Checked,
     elements: &[SurfaceElement],
 ) -> Vec<Drawn> {

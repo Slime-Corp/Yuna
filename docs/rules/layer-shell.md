@@ -31,7 +31,7 @@ Concerns: `crates/yuna/src/layer_shell`, `crates/yuna-wayland/src/layer_shell.rs
 ## Placement, exclusive zones and order
 
 - **From the back: `Background`, `Bottom`, the windows, `Top`, the fullscreen windows, `Overlay` (owner).** One function
-  says it, `VirtualOutput::stack`, for the picture, its check and the pointer. Checked by
+  says it, `OutputState::stack`, for the picture, its check and the pointer. Checked by
   `visual_z_order_across_all_four_layers_and_fullscreen`.
 - **An X11 menu over no window goes just under `Overlay`**: the menu of a tray's icon opens over its bar. No test holds
   it yet.

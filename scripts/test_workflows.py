@@ -202,6 +202,14 @@ class CiJobs(unittest.TestCase):
                          [part for word in words for part in ("--skip", word)])
 
 
+    def test_the_played_step_asks_for_the_played_screens(self):
+        """By the variable that Yuna reads: under another name, it would run on the virtual ones."""
+        code = (ROOT / "crates/yuna/src/compositor.rs").read_text(encoding="utf-8")
+        name = re.search(r'PLAYED_SCREENS: &str = "([A-Z_]+)";', code).group(1)
+        script = (ROOT / "scripts/check.sh").read_text(encoding="utf-8")
+        self.assertRegex(script, rf"(?m)^    {name}=1 cargo test -p yuna ")
+
+
 class ApplicationJobs(unittest.TestCase):
     def test_every_file_a_job_needs_runs_it(self):
         files = tracked_files()

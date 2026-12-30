@@ -28,10 +28,9 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use yuna_types::{FrameId, OutputId, WindowId};
-
-use crate::output::RefreshAt;
 use crate::rest::Causes;
+use yuna_output::RefreshAt;
+use yuna_types::{FrameId, OutputId, WindowId};
 
 /// How many inputs a seat keeps: a quarter of a second of an 8,000 Hz pointer, eight seconds of
 /// 256 MCP calls a second.
@@ -151,7 +150,9 @@ pub struct FrameRecord {
     /// The refresh it aimed at.
     pub aimed: RefreshAt,
     /// The refresh its frame was shown from: the one it aimed at when on time, a later one when
-    /// late; none when its drawing failed and nothing new was shown.
+    /// late; none when its drawing failed, or its screen refused it, and nothing new was shown. It is
+    /// the one its screen promised, until the screen tells a later one, which it does when a client
+    /// asked for presentation feedback.
     pub presented: Option<RefreshAt>,
 }
 
@@ -171,7 +172,7 @@ pub enum FrameOutcome {
     /// Nothing was damaged: the output shows its frame before, which the clients' content
     /// updates are presented with.
     Unchanged,
-    /// The renderer failed: the output still shows its frame before, and the content updates
+    /// The renderer failed, or the screen refused the frame: the output still shows its frame before, and the content updates
     /// were discarded.
     Failed,
 }
@@ -290,6 +291,14 @@ impl SeatRecord {
     /// Records a frame of one of the seat's outputs.
     pub(crate) fn frame(&mut self, frame: FrameRecord) {
         self.frames.push(frame);
+    }
+
+    /// Frame `frame`, if it is kept, was shown at refresh `at`, later than its screen had promised.
+    pub(crate) fn shown_later(&mut self, frame: FrameId, at: RefreshAt) {
+        let mut kept = self.frames.kept.iter_mut();
+        if let Some(record) = kept.find(|record| record.id == frame) {
+            record.presented = Some(at);
+        }
     }
 
     /// The frames of `output` after the one numbered `after`, with the inputs and commits they

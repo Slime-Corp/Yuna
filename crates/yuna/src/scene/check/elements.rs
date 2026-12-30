@@ -31,7 +31,7 @@ use yuna_motion::Drawn;
 use yuna_types::Rect;
 use yuna_wayland::layer_shell::Layer;
 
-use crate::output::VirtualOutput;
+use crate::output::OutputState;
 use crate::render::{
     X11Shown, popup_surface_corner, window_pixels, x11_menu_shown, x11_offset_on,
     x11_surface_corner, x11_window_shown,
@@ -105,7 +105,7 @@ impl Element for SurfaceElement {
 pub(super) fn elements(
     renderer: &mut NoDrawing,
     state: &State,
-    output: &VirtualOutput,
+    output: &OutputState,
     (shown, menus): (&[Drawn], &ShownMenus),
 ) -> Vec<SurfaceElement> {
     let stack = output.stack(shown);
@@ -133,7 +133,7 @@ pub(super) fn elements(
 fn layer_elements(
     renderer: &mut NoDrawing,
     state: &State,
-    output: &VirtualOutput,
+    output: &OutputState,
     layer: Layer,
 ) -> Vec<SurfaceElement> {
     let scale = output.mode.scale().get();
@@ -159,7 +159,7 @@ fn layer_elements(
 fn windows_elements(
     renderer: &mut NoDrawing,
     state: &State,
-    output: &VirtualOutput,
+    output: &OutputState,
     (shown, menus): (&[Drawn], &ShownMenus),
 ) -> Vec<SurfaceElement> {
     let mut elements = Vec::new();
@@ -212,7 +212,7 @@ fn window_elements(
     geometry: Rectangle<i32, Logical>,
     rect: Rect,
     alpha: f32,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> impl Iterator<Item = SurfaceElement> {
     let scale = output.mode.scale().get();
     let cut = window_pixels(rect, output);
@@ -232,7 +232,7 @@ fn popup_elements(
     toplevel: &WlSurface,
     rect: Rect,
     alpha: f32,
-    output: &VirtualOutput,
+    output: &OutputState,
 ) -> Vec<SurfaceElement> {
     let scale = output.mode.scale().get();
     let mut elements = Vec::new();
