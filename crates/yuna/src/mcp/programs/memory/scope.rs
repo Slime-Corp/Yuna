@@ -189,8 +189,14 @@ impl Talk {
              member='JobRemoved'"
         );
         self.call_bus("AddMatch", body("s", &ended)?)?;
+        // Waits for a systemd that still joins the bus. Refused where nothing can start it, though it
+        // may be there: the next call tells.
+        let _ = self.call_bus("StartServiceByName", body("su", &(SYSTEMD, 0_u32))?);
+        // The name that its connection has, which the bus writes in all that it sends.
+        let owner = self.call_bus("GetNameOwner", body("s", &SYSTEMD)?)?;
+        let systemd: String = owner.body("s").map_err(|error| error.to_string())?;
         // systemd tells its jobs' ends to a bus on which someone asked for them.
-        self.call(SYSTEMD, SYSTEMD_PATH, MANAGER, "Subscribe", Body::empty())?;
+        self.call(&systemd, SYSTEMD_PATH, MANAGER, "Subscribe", Body::empty())?;
 
         let pids: Vec<u32> = processes.iter().map(|pid| pid.cast_unsigned()).collect();
         let mut properties = vec![
@@ -207,23 +213,14 @@ impl Talk {
         }
         let none: [(&str, Vec<Property<'_>>); 0] = [];
         let asked = body("ssa(sv)a(sa(sv))", &(name, "fail", properties, none))?;
-        let job = self.call(SYSTEMD, SYSTEMD_PATH, MANAGER, "StartTransientUnit", asked)?;
+        let job = self.call(&systemd, SYSTEMD_PATH, MANAGER, "StartTransientUnit", asked)?;
         let job: OwnedObjectPath = job.body("o").map_err(|error| error.to_string())?;
         loop {
             for message in std::mem::take(&mut self.came) {
-                if message.member.as_deref() != Some("JobRemoved") {
-                    continue;
-                }
-                let told = message.body::<(u32, OwnedObjectPath, String, String)>("uoss");
-                match told {
-                    Ok((_, ended, _, result)) if ended == job => {
-                        return if result == "done" {
-                            Ok(())
-                        } else {
-                            Err(format!("systemd did not start {name}: {result}"))
-                        };
-                    }
-                    _ => {}
+                match job_result(&message, &systemd, &job).as_deref() {
+                    Some("done") => return Ok(()),
+                    Some(result) => return Err(format!("systemd did not start {name}: {result}")),
+                    None => {}
                 }
             }
             self.wait()?;
@@ -235,7 +232,8 @@ impl Talk {
         self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, member, body)
     }
 
-    /// Calls `member`, and waits for its answer: its reply, or its error as the reason.
+    /// Calls `member` of `destination`, the bus or a connection's own name, and waits for its answer:
+    /// its reply, or its error as the reason.
     fn call(
         &mut self,
         destination: &str,
@@ -247,12 +245,7 @@ impl Talk {
         let call = Message::method_call(destination, path, interface, member, body);
         let serial = self.bus.send(call).map_err(|error| error.to_string())?;
         loop {
-            let answer = self
-                .came
-                .iter()
-                .position(|message| message.reply_serial == Some(serial));
-            if let Some(index) = answer {
-                let answer = self.came.remove(index);
+            if let Some(answer) = take_answer(&mut self.came, serial, destination) {
                 return match answer.kind {
                     Kind::Error => Err(format!("{member}: {}", answer.error_text())),
                     _ => Ok(answer),
@@ -288,14 +281,40 @@ impl Talk {
     }
 }
 
+/// Takes from `came` the answer to the call `serial` made to `called`: from `called`, or from the bus,
+/// which answers for a connection that left.
+fn take_answer(came: &mut Vec<Message>, serial: u32, called: &str) -> Option<Message> {
+    let answer = came.iter().position(|message| {
+        let sender = message.sender.as_deref();
+        message.reply_serial == Some(serial) && (sender == Some(called) || sender == Some(BUS_NAME))
+    })?;
+    Some(came.remove(answer))
+}
+
+/// How `job` ended, `done` when all went well, if `message` is `systemd` telling it.
+fn job_result(message: &Message, systemd: &str, job: &OwnedObjectPath) -> Option<String> {
+    if message.sender.as_deref() != Some(systemd) || message.member.as_deref() != Some("JobRemoved")
+    {
+        return None;
+    }
+    let told = message.body::<(u32, OwnedObjectPath, String, String)>("uoss");
+    let (_, ended, _, result) = told.ok()?;
+    (ended == *job).then_some(result)
+}
+
 /// `value` as a body of `signature`.
 fn body<T: Serialize>(signature: &str, value: &T) -> Result<Body, String> {
     Body::new(signature, value).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test's threads are not Yuna's tasks (ADR-0152)"
+)]
 mod tests {
     use super::*;
+    use crate::dbus::tests::Daemon;
 
     #[test]
     fn a_buss_socket_is_read_from_its_address() {
@@ -311,6 +330,114 @@ mod tests {
         for none in ["", "unix:abstract=/tmp/bus", "unix:path=/a%2", "path=/a"] {
             assert_eq!(socket(none), None, "{none:?}");
         }
+    }
+
+    /// As it comes from the bus, which writes who sent it.
+    fn from(sender: &str, mut message: Message) -> Message {
+        message.sender = Some(sender.to_owned());
+        message
+    }
+
+    #[test]
+    fn an_answer_comes_from_who_was_called() {
+        let mut call =
+            Message::method_call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "Any", Body::empty());
+        call.serial = 7;
+        let reply = || Message::method_return(&call, Body::empty());
+        let mut came = vec![from(":1.66", reply()), from(":1.66", reply())];
+        assert!(take_answer(&mut came, 7, ":1.2").is_none());
+        came.insert(1, from(":1.2", reply()));
+        assert!(take_answer(&mut came, 8, ":1.2").is_none());
+        let answer = take_answer(&mut came, 7, ":1.2").expect("its answer");
+        assert_eq!(answer.sender.as_deref(), Some(":1.2"));
+        assert_eq!(came.len(), 2);
+    }
+
+    #[test]
+    fn a_jobs_end_is_told_by_systemd() {
+        let job = |path: &str| OwnedObjectPath::try_from(path).expect("a path");
+        let ended = job("/org/freedesktop/systemd1/job/5");
+        let told = |sender: &str, result: &str| {
+            let told = body("uoss", &(5_u32, &ended, "a.scope", result)).expect("a body");
+            from(
+                sender,
+                Message::signal(SYSTEMD_PATH, MANAGER, "JobRemoved", told),
+            )
+        };
+        let result = |message: Message| job_result(&message, ":1.2", &ended);
+        assert_eq!(result(told(":1.66", "failed")), None);
+        assert_eq!(result(told(":1.2", "failed")).as_deref(), Some("failed"));
+        assert_eq!(result(told(":1.2", "done")).as_deref(), Some("done"));
+        let another = job("/org/freedesktop/systemd1/job/6");
+        assert_eq!(job_result(&told(":1.2", "done"), ":1.2", &another), None);
+    }
+
+    /// What a systemd of the test's does when it is asked for a scope.
+    #[derive(Clone, Copy)]
+    enum Asked {
+        Starts,
+        Leaves,
+    }
+
+    /// Asks a scope of a systemd that joins the bus after `late`.
+    fn scope_from(name: &str, late: Duration, asked: Asked) -> Result<(), String> {
+        let bus = Daemon::expecting(name, SYSTEMD);
+        // Longer than Yuna's own bound, for a loaded machine.
+        let until = Instant::now() + Duration::from_secs(10);
+        let talk = || Talk::with(&bus.socket, until).expect("the bus");
+        let (mut yuna, mut systemd) = (talk(), talk());
+        std::thread::scope(|threads| {
+            threads.spawn(move || {
+                std::thread::sleep(late);
+                let named = body("su", &(SYSTEMD, 0_u32)).expect("a body");
+                if systemd.call_bus("RequestName", named).is_err() {
+                    return; // Yuna did not wait, and the bus has ended.
+                }
+                loop {
+                    for call in std::mem::take(&mut systemd.came) {
+                        let answers = match (call.member.as_deref(), asked) {
+                            (Some("Subscribe"), _) => {
+                                vec![Message::method_return(&call, Body::empty())]
+                            }
+                            (Some("StartTransientUnit"), Asked::Leaves) => return,
+                            (Some("StartTransientUnit"), Asked::Starts) => {
+                                let job = "/org/freedesktop/systemd1/job/5";
+                                let job = OwnedObjectPath::try_from(job).expect("a path");
+                                let ended = body("uoss", &(5_u32, &job, "a.scope", "done"));
+                                let ended = ended.expect("a body");
+                                vec![
+                                    Message::method_return(&call, body("o", &job).expect("a body")),
+                                    Message::signal(SYSTEMD_PATH, MANAGER, "JobRemoved", ended),
+                                ]
+                            }
+                            _ => continue,
+                        };
+                        for answer in answers {
+                            systemd.bus.send(answer).expect("sent");
+                        }
+                    }
+                    // Ends with its bound, or with the bus.
+                    if systemd.wait().is_err() {
+                        return;
+                    }
+                }
+            });
+            let asked = yuna.start_scope("a.scope", &[1], None, None);
+            drop(bus);
+            asked
+        })
+    }
+
+    #[test]
+    fn a_systemd_that_still_joins_the_bus_is_waited_for() {
+        let late = Duration::from_millis(200);
+        assert_eq!(scope_from("late", late, Asked::Starts), Ok(()));
+    }
+
+    #[test]
+    fn a_systemd_that_leaves_is_told_by_the_bus() {
+        let told = scope_from("leaves", Duration::ZERO, Asked::Leaves).expect_err("no scope");
+        assert!(told.contains("NoReply"), "{told}");
     }
 
     #[test]
