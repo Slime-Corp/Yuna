@@ -578,7 +578,8 @@ pub fn definitions() -> Value {
                             cursor that a program only names, an arrow or a hand, is not drawn" },
                     "still_ms": { "type": "integer", "minimum": 1,
                         "maximum": MAX_WAIT.as_millis() as u64,
-                        "description": "how long the picture must have been still first" },
+                        "description": "how long the picture, its cursor aside, must have been still \
+                            first" },
                     "wait_ms": { "type": "integer", "minimum": 1,
                         "maximum": MAX_WAIT.as_millis() as u64,
                         "description": format!("how long still_ms waits at most: {} by default",

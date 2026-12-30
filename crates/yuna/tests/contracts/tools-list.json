@@ -532,7 +532,7 @@
           "type": "string"
         },
         "still_ms": {
-          "description": "how long the picture must have been still first",
+          "description": "how long the picture, its cursor aside, must have been still first",
           "maximum": 50000,
           "minimum": 1,
           "type": "integer"
