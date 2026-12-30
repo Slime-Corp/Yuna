@@ -176,8 +176,8 @@ read again.
 - An X11 drag's icon is a menu, drawn in its output's image, and so in every capture; a Wayland drag's shows
   only in those that ask it. Touch has no drag: Yuna has no touch.
 - A sandbox that ends while Yuna is out of descriptors loses the programs that had connected and waited: its socket goes at once,
-  where a living one tries again. Past the 256 clients a seat may have, those that waited then are closed with no event. And many sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs
-  took about 25 ms. Kept: both are rare, and end nothing else.
+  where a living one tries again. That last round takes 256 connections: any more are closed, and no refusal is told. And many
+  sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs took about 25 ms. Kept: both are rare, and end nothing else.
 - A client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
   subsurfaces and a client's windows not yet mapped are unbounded: their protocols refuse only by
   ending the client. The owner kept them so on 2026-11-18, until Stage 2's core and its queue of

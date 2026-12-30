@@ -626,7 +626,8 @@ impl State {
         self.record_frame(index, refreshed, outcome, drawn, Some(at));
         let output = &mut self.outputs[index];
         if is_late && drawn.is_none() {
-            output.last_late = later(output.last_late, at);
+            // Always after the one before, though a panel at rest may give both one number.
+            output.last_late = at;
         } else {
             output.last_refresh = later(output.last_refresh, at);
         }

@@ -392,34 +392,45 @@ fn a_moved_pointer_has_no_frame_drawn_ahead() {
     assert_eq!(pointed.story.compositor.counters().frames_drawn, drawn + 1);
 }
 
-/// A recorder that asks frames without a pause has one a refresh at most while the pointer moves.
+/// A recorder that asks frames without a pause has one a refresh at most while the pointer moves, a
+/// shortest refresh apart where the rate varies.
 #[test]
 fn a_moving_pointer_gives_a_frame_a_refresh() {
-    let mut pointed = Pointed::new(ClockMode::Manual);
-    let name = pointed.story.name();
-    let mut capture = pointed.story.ext();
-    let session = capture.start_session_with(&name, Options::PaintCursors);
-    let mut last = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
-    let mut times = Vec::new();
-    for step in 0..120 {
-        pointed.move_by((f64::from(step % 50), 0.0));
-        advance(&mut pointed, Duration::from_millis(1));
-        capture.roundtrip(&mut pointed.story.compositor);
-        capture.roundtrip(&mut pointed.story.compositor);
-        if capture.frame(last).ready {
-            times.push(capture.frame(last).presented.expect("a time"));
-            capture.destroy_frame(last);
-            last = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    let fast = OutputMode::new(WHOLE.0, WHOLE.1, 240.0, 1.0).expect("a mode");
+    let variable = fast.with_vrr(48.0).expect("a range");
+    for (mode, period) in [(small_output(), 16_666), (variable, 4_166)] {
+        let mut pointed = Pointed::new(ClockMode::Manual);
+        let output = pointed.story.output;
+        let compositor = &mut pointed.story.compositor;
+        compositor.configure_output(output, mode).expect("a mode");
+        pointed.settle();
+        let name = pointed.story.name();
+        let mut capture = pointed.story.ext();
+        let session = capture.start_session_with(&name, Options::PaintCursors);
+        let mut last = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+        let mut times = Vec::new();
+        for step in 0..120 {
+            pointed.move_by((f64::from(step % 50), 0.0));
+            advance(&mut pointed, Duration::from_millis(1));
             capture.roundtrip(&mut pointed.story.compositor);
+            capture.roundtrip(&mut pointed.story.compositor);
+            if capture.frame(last).ready {
+                times.push(capture.frame(last).presented.expect("a time"));
+                capture.destroy_frame(last);
+                last = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+                capture.roundtrip(&mut pointed.story.compositor);
+            }
         }
+        // The steps of 1 ms may miss a refresh, never by more than one of them.
+        let most = 120_000 / period + 1;
+        let fewest = 120_000 / (period + 1_000) - 1;
+        assert!((fewest..=most).contains(&times.len()), "{times:?}");
+        let period = Duration::from_micros(period as u64);
+        assert!(
+            times.windows(2).all(|two| two[1] - two[0] >= period),
+            "{times:?}"
+        );
     }
-    // 60 Hz: 7 refreshes in 120 ms.
-    assert!((6..=8).contains(&times.len()), "{times:?}");
-    let period = Duration::from_millis(16);
-    assert!(
-        times.windows(2).all(|two| two[1] - two[0] >= period),
-        "{times:?}"
-    );
 }
 
 /// An agent's capture without the cursor does not wait for the refresh of one that asks it.
