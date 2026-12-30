@@ -353,6 +353,45 @@ fn a_session_that_asks_cursors_delays_no_frame() {
     }
 }
 
+/// A program's frame too late for the refresh that a moved pointer waits for is drawn as late as without it.
+#[test]
+fn a_moved_pointer_has_no_frame_drawn_ahead() {
+    let mut pointed = Pointed::new(ClockMode::Manual);
+    let name = pointed.story.name();
+    let mut capture = pointed.story.ext();
+    let session = capture.start_session_with(&name, Options::PaintCursors);
+    let ask =
+        |capture: &mut CaptureClient| capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    let first = ask(&mut capture);
+    pointed.story.serve_ext(&mut capture);
+    capture.destroy_frame(first);
+    let next = ask(&mut capture);
+    capture.roundtrip(&mut pointed.story.compositor);
+    advance(&mut pointed, Duration::from_millis(1_003));
+    pointed.story.commit(BLUE);
+    advance(&mut pointed, Duration::ZERO);
+    capture.roundtrip(&mut pointed.story.compositor);
+    let shown = capture.frame(next).presented.expect("a frame");
+    capture.destroy_frame(next);
+    ask(&mut capture);
+    capture.roundtrip(&mut pointed.story.compositor);
+    pointed.move_by((40.0, 0.0));
+    advance(&mut pointed, Duration::ZERO);
+    // 1 ms before the refresh after: too late for it.
+    let before = shown + Duration::from_micros(15_600) - pointed.story.compositor.now();
+    advance(&mut pointed, before);
+    pointed.story.commit(GREEN);
+    let drawn = pointed.story.compositor.counters().frames_drawn;
+    advance(&mut pointed, Duration::from_millis(3));
+    assert_eq!(
+        pointed.story.compositor.counters().frames_drawn,
+        drawn,
+        "drawn ahead"
+    );
+    advance(&mut pointed, Duration::from_millis(13));
+    assert_eq!(pointed.story.compositor.counters().frames_drawn, drawn + 1);
+}
+
 /// A recorder that asks frames without a pause has one a refresh at most while the pointer moves.
 #[test]
 fn a_moving_pointer_gives_a_frame_a_refresh() {

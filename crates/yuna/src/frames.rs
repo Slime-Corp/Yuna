@@ -241,7 +241,14 @@ impl State {
         let timing = output.screen.timing();
         let aim = if late {
             // One a refresh at most: after the last one that was late, too.
-            let last = later(output.last_refresh, output.last_late);
+            let mut last = later(output.last_refresh, output.last_late);
+            if variable {
+                // A panel at rest counts fewer refreshes: they take none of its numbers.
+                last = RefreshAt {
+                    at: output.last_refresh.at.max(output.last_late.at),
+                    seq: output.last_refresh.seq,
+                };
+            }
             let refresh = timing.reachable(now, last, true);
             Aim {
                 at: refresh.at,
@@ -262,6 +269,10 @@ impl State {
             // The refresh armed for nothing new comes first already: it draws the new content.
             output.armed_for_content = !paced;
             return;
+        }
+        if armed && output.armed_late {
+            // The clock keeps the earlier of two times, and this one may be later.
+            self.clock.disarm(deadline);
         }
         output.armed_for_content = !paced;
         output.armed_late = late;
