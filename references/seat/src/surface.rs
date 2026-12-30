@@ -250,6 +250,7 @@ impl KeyboardTarget<State> for Surface {
     }
 
     fn modifiers(&self, _: &Seat<State>, data: &mut State, state: ModifiersState, serial: Serial) {
+        data.modifiers_told = modifiers(state);
         let event = Event::Modifiers {
             client: self.client,
             serial: serial.into(),

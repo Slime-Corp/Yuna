@@ -111,9 +111,10 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-render` | the Vulkan renderer, which alone draws ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)): draws the scene's render lists into images, a group whose layers show through one another apart and then joined once, copies the clients' pixels it is handed, and reads frames back ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)); level 2 of the map, with `unsafe` code | `ash`, `yuna-colour`, `yuna-scene`, `yuna-types`, drm-fourcc, rustc-hash; `glslangValidator` to build |
 | `yuna-surfaces` | the queue of commits and the surfaces' store, not yet wired ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md) to [ADR-0167](adr/0167-the-content-update-graph-where-the-text-is-silent-drops-and-merges.md)) | `yuna-types`, rustc-hash |
 | `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed, not yet wired ([rules](rules/seat.md)) | `yuna-types` |
+| `yuna-input` | the keymaps, which keys type each character, and, not yet wired, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | xkbcommon, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
-| `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-surfaces`, `yuna-types`, `yuna-wayland`, and the crates below |
+| `yuna` | the headless compositor as a library, its MCP server, and the `yuna` program (`src/main.rs`) | Smithay, `yuna-colour`, `yuna-input`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-process`, `yuna-render`, `yuna-scene`, `yuna-surfaces`, `yuna-types`, `yuna-wayland`, and the crates below |
 | `yuna-wlcs` | [WLCS](#wlcs)'s integration module, a shared library WLCS loads, on the `yuna` library's interface | `yuna`, `yuna-types` |
 | `yuna-wayland-generator` | the tool that writes `yuna-wayland`'s types of a protocol from its official description; outside the map, as `yuna-bench`: no program holds it | uwui-xml |
 | `yuna-bench` | the rivals' bench, the parity script and WLCS's runner | nothing of Yuna's |
@@ -228,9 +229,17 @@ Yuna still gives its devices to Smithay's seat, and M2.12e wires the crate.
 
 - **Its boundary.** It knows surfaces and clients by `yuna-types`' ids, and a drag, a keymap and a keyboard by a number that the core
   gives. The core calls it for each input and each surface that goes, with a serial and a time; it answers with the list of events
-  to send, and asks the core what is under a place through the trait `Space`.
+  to send, and asks the core what is under a place, and which window a surface is part of, through the trait `Space`.
 - **Its check.** [`seat_check.rs`](../crates/yuna/src/seat_check.rs) has it follow Smithay's seat, input by input, with
   `Config::check_seat`, which the tests turn on: a difference outside its list panics. It goes with Smithay's seat.
+
+`yuna-input` reads the inputs before it, with the keymaps ([rules](rules/keyboards.md)). Its crate documentation,
+[`lib.rs`](../crates/yuna-input/src/lib.rs), states its contract.
+
+- **Its boundary.** It owns libxkbcommon and a `yuna-seat`, the seat of its devices. The core gives it what each device does; it answers with
+  the same list of events, and gives the text of the keymaps that they name.
+- **What Yuna uses of it today**: an agent's keymap and which keys type each keysym. `seat_check.rs` drives the rest beside Smithay's
+  keyboard.
 
 ## The queue of commits
 
@@ -286,7 +295,6 @@ wires the crate behind a switch.
 | [`dialog.rs`](../crates/yuna/src/dialog.rs) | `xdg-dialog-v1`: the modal hint, read and not used yet |
 | [`seats.rs`](../crates/yuna/src/seats.rs) | the seat served, the owner's or an agent's, and its clients |
 | [`input.rs`](../crates/yuna/src/input.rs) | pointer and keyboard input on an agent's seat, and drag and drop |
-| [`keymap.rs`](../crates/yuna/src/keymap.rs) | an agent's seat's keymap, and which keys type each keysym |
 | [`text_input.rs`](../crates/yuna/src/text_input.rs) | `text-input-v3`, Yuna as the input method of agents' seats |
 | [`virtual_input.rs`](../crates/yuna/src/virtual_input.rs) | the virtual keyboard and pointer of agents' seats' clients |
 | [`locks.rs`](../crates/yuna/src/locks.rs) | the lock of what Yuna's thread alone holds |
@@ -765,7 +773,7 @@ Yuna's socket or bus.
   pointers ([`virtual_input.rs`](../crates/yuna/src/virtual_input.rs)). A pointer finds what is
   under it where the frame drew it. A press focuses the window under it, whose keyboard follows
   at the next refresh. Keys are named by keysym and typed through the seat's keymap
-  ([`keymap.rs`](../crates/yuna/src/keymap.rs)), which its agent may change. Text that no key
+  ([`yuna-input`](../crates/yuna-input/src/keymap.rs)), which its agent may change. Text that no key
   types goes to the focused text field through `text-input-v3`, Yuna being the input method
   ([`text_input.rs`](../crates/yuna/src/text_input.rs)), or else through a keymap Smithay injects
   for it. A seat holds `MAX_HELD_KEYS` keys and `MAX_HELD_BUTTONS` buttons at once, whoever
@@ -1375,6 +1383,8 @@ and each test file's documentation says what the file covers.
   liveness, every queue empty once every token is cleared.
 - **The seat's rules**: `crates/yuna-seat/tests/`: `scenarios.rs`, one test per rule; `properties.rs`, random sequences run twice,
   with programs that stop reading and without, which must end alike. `references/seat/` compares random sequences with Smithay's seat.
+  `crates/yuna-input/tests/`: `scenarios.rs`, a story for each rule of the keyboards; `properties.rs`, random devices that press, ask
+  modifiers and go; its keymaps are tested beside their code.
 - **Wayland's messages**: `crates/yuna-wayland/tests/`: `wire/`, one test per behaviour, libwayland's own cases among them;
   `exhausted.rs`, a program of its own, whose limit of open files it changes; `listening.rs`, the socket. `references/wayland/`
   compares random sessions, the generated types and the trace with libwayland's. `crates/yuna-wayland-generator/tests/` reads
@@ -1496,7 +1506,7 @@ To add a test:
   (`crates/yuna/tests/headless/input_fuzzing.rs`). `scripts/fuzz.sh` runs them in the `fuzz` shell,
   on a pinned nightly toolchain, and `fuzz.yml` weekly.
 - [`references/`](../references/wayland/Cargo.toml): the libraries that judge what Yuna writes itself, in projects of their own as
-  `fuzz/` is. `seat/` gives Smithay's seat and `yuna-seat` the same devices. `wayland/` sends the same bytes to libwayland
+  `fuzz/` is. `seat/` gives Smithay's seat and `yuna-input`'s the same devices. `wayland/` sends the same bytes to libwayland
   and to `yuna-wayland`, and measures what a message costs on each.
 - `deny.toml`: the dependency policy. `clippy.toml`: the rule that every event source goes
   through the rest auditor, and the refusal of `thread_local!`. `crates/map.toml`: the crate map.

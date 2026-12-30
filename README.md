@@ -70,6 +70,7 @@ column tells how it fits with the others
 | [`yuna-motion`](crates/yuna-motion) | The animations: it turns the layout's jumps into springs and curves, read at the time each frame is shown. | [Motion](docs/ARCHITECTURE.md#motion) |
 | [`yuna-surfaces`](crates/yuna-surfaces) | What a client's commits become, what they wait for and when they apply. | [The queue of commits](docs/ARCHITECTURE.md#the-queue-of-commits) |
 | [`yuna-seat`](crates/yuna-seat) | Where a pointer and a keyboard are, what they hold, and what each program is told of it. | [The seat's rules](docs/ARCHITECTURE.md#the-seats-rules) |
+| [`yuna-input`](crates/yuna-input) | How a key is read: the keymaps, the state of each keyboard, and the order that every input goes through. | [The seat's rules](docs/ARCHITECTURE.md#the-seats-rules) |
 | [`yuna-colour`](crates/yuna-colour) | What a surface's or an output's colours mean, and a view's final colour steps, as data. | [Colours](docs/ARCHITECTURE.md#colours) |
 | [`yuna-scene`](crates/yuna-scene) | What is on screen, kept as a tree from one frame to the next, and what of it must be drawn again. | [The scene](docs/ARCHITECTURE.md#the-scene-fed-and-checked) |
 | [`yuna-render`](crates/yuna-render) | The Vulkan renderer: it draws the scene's lists into images. | [Drawn through Vulkan](docs/ARCHITECTURE.md#drawn-through-vulkan) |

@@ -892,6 +892,7 @@ dependencies = [
  "x11rb",
  "xkbcommon",
  "yuna-colour",
+ "yuna-input",
  "yuna-ipc",
  "yuna-layout",
  "yuna-motion",
@@ -924,6 +925,15 @@ dependencies = [
  "yuna-seat",
  "yuna-types",
  "yuna-wayland",
+]
+
+[[package]]
+name = "yuna-input"
+version = "0.1.0"
+dependencies = [
+ "xkbcommon",
+ "yuna-seat",
+ "yuna-types",
 ]
 
 [[package]]

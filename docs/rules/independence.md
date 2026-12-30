@@ -1,7 +1,7 @@
 # What Yuna writes itself, and what proves it
 
 Concerns: `Cargo.toml`, `deny.toml`, `crates/map.toml`, `crates/yuna/Cargo.toml`, `crates/yuna-render/Cargo.toml`, `crates/yuna/src/dbus`,
-`crates/yuna/src/xwayland`, `crates/yuna/src/keymap.rs`, `crates/yuna/src/rest.rs`, `references`
+`crates/yuna/src/xwayland`, `crates/yuna-input`, `crates/yuna/src/rest.rs`, `references`
 
 Which parts of a compositor Yuna writes, which it takes from uwui or keeps for good, and what a part of its own must prove
 before it takes a library's place. The owner's choice of 2026-12-29: independence, with the highest bar, as for

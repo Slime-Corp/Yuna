@@ -106,7 +106,7 @@ wayland-server = { owner = "yuna-wayland", transitional = "yuna" }
 wayland-protocols = { owner = "yuna" }
 wayland-protocols-wlr = { owner = "yuna-wayland", transitional = "yuna" }
 calloop = { owner = "yuna" }
-xkbcommon = { owner = "yuna" }
+xkbcommon = { owner = "yuna-input", transitional = "yuna" }
 x11rb = { owner = "yuna" }
 zbus = { owner = "yuna" }
 # Vulkan (ADR-0203): no type of its own crosses yuna-render's interface.
@@ -198,7 +198,6 @@ files = [
     "crates/yuna/src/dmabuf.rs",
     "crates/yuna/src/frames.rs",
     "crates/yuna/src/input.rs",
-    "crates/yuna/src/keymap.rs",
     "crates/yuna/src/output.rs",
     "crates/yuna/src/popups.rs",
     "crates/yuna/src/render.rs",

@@ -238,7 +238,7 @@ read again.
   ([ADR-0090](adr/0090-an-outputs-mode-and-scale-changed-whole-through-mcp.md)). Taken up with
   Yuna's own seats and input at Stage 2a, M2.12e (the seat wired).
 - The seat's faults below are Smithay's, or come from how Yuna uses it. The story named holds each,
-  and changes with it: all are in `input_net_more.rs`, the drag's in `drags.rs`. Paid at Stage 2a,
+  and changes with it: all are in `input_net_more.rs`, the last one in `drags.rs`. Paid at Stage 2a,
   M2.12e (the seat wired):
   - while a button is held outside its window, `Compositor::pointer` and MCP give the window
     pressed, but the place in the window under the pointer, or none
@@ -259,12 +259,18 @@ read again.
     (`a_submenu_takes_its_grab_with_its_menus_serial`);
   - a menu takes a grab over one that asked for none, which xdg-shell makes an error
     (`a_menu_takes_a_grab_over_one_without`);
+  - a drag starts from a button let go, while another that was pressed after it is held
+    (`a_drag_from_a_button_released_starts`);
+  - what was locked on the keymap that a virtual keyboard brought stays once it is gone
+    (`a_caps_lock_outlives_the_keyboard_that_brought_its_keymap`);
   - a virtual keyboard without a keymap that locks a group leaves it locked when it goes
     (`a_virtual_keyboards_group_outlives_it`);
   - a program that dies while its button is held leaves the next window a release without its press
     (`a_program_that_dies_frees_the_pointer_its_button_held`);
   - a cursor shape the protocol does not know is ignored, which cursor-shape-v1 makes an error
     (`an_unknown_cursor_shape_is_ignored`);
+  - a drag over a window that closes, or moves from under it, leaves it at the next motion
+    (`a_drag_over_a_window_that_goes_leaves_it_at_the_next_motion`);
   - a drag whose source is destroyed over a Wayland window goes on, and drops what no one can read,
     where it ends over an X11 window (`a_drag_ends_when_its_source_goes`).
 

@@ -16,7 +16,7 @@
 //! Then it times `Compositor::type_text`, `--changes` calls of a line of 63 characters on `us`,
 //! and the same line with an accented letter and a Cyrillic one on the limit layout, whose groups
 //! the line switches: with no modifier, then with Num Lock on, a state whose keys `type` reads
-//! again at each call (`keymap.rs`). With no client, the keys reach no surface; what it times is
+//! again at each call (`yuna-input`). With no client, the keys reach no surface; what it times is
 //! Yuna's planning and Smithay's keyboard.
 //!
 //! Beside it, it reads what the machine's *other* programs used, every second, with the readers

@@ -65,6 +65,14 @@ impl Space for Desktop {
         let found = self.0.iter().find(|(id, ..)| *id == surface)?;
         Some(found.2)
     }
+
+    fn window(&mut self, surface: SurfaceId) -> Option<SurfaceId> {
+        Some(if [MENU, SUBMENU].contains(&surface) {
+            A
+        } else {
+            surface
+        })
+    }
 }
 
 fn point(x: f64, y: f64) -> Point {
@@ -72,6 +80,7 @@ fn point(x: f64, y: f64) -> Point {
 }
 
 /// A seat over the windows. Each call has the next serial, from 1.
+#[derive(Clone)]
 struct Stage {
     seat: Seat,
     desktop: Desktop,
@@ -397,6 +406,15 @@ fn each_press_remembers_who_made_it() {
         // It was sent to that client alone.
         assert_eq!(stage.seat.action(stage.serial, TWO), None);
     }
+    stage.focus(A, ONE);
+    for (device, key) in [(PERSON, 30), (AGENT, 31), (program, 32)] {
+        for pressed in [true, false] {
+            stage.key(device, OWN, key, pressed);
+            let (_, action) = stage.seat.action(stage.serial, ONE).expect("remembered");
+            assert_eq!((action.origin, action.surface), (device.origin, A));
+            assert_eq!((action.kind, action.pressed), (ActionKind::Key, pressed));
+        }
+    }
 }
 
 #[test]
@@ -522,6 +540,8 @@ fn a_menu_may_name_what_the_one_before_it_named() {
         stage.focus(A, ONE);
         let entered = stage.serial;
         assert_eq!(stage.popup(MENU, A, entered).0, Ok(()));
+        let another = stage.popup(SUBMENU, parent, 1000).0;
+        assert_eq!(another, Err(PopupRefusal::Serial));
         assert_eq!(stage.popup(SUBMENU, parent, entered).0, Ok(()));
         // Once they are closed, the window is entered anew.
         for popup in [SUBMENU, MENU] {
@@ -570,6 +590,17 @@ fn a_popup_without_a_right_to_the_seat_is_refused() {
 }
 
 #[test]
+fn a_popup_that_asks_for_its_grab_again_loses_it() {
+    let mut stage = Stage::new();
+    stage.focus(A, ONE);
+    assert_eq!(stage.popup(MENU, A, stage.serial).0, Ok(()));
+    let (refused, events) = stage.popup(MENU, A, stage.serial);
+    assert_eq!(refused, Err(PopupRefusal::NotTopmost));
+    assert_eq!(told(&events)[0], "dismiss [4]");
+    assert!(stage.seat.popups().is_empty());
+}
+
+#[test]
 fn elsewhere_than_under_the_keyboard_the_last_button_pressed_alone_opens_a_menu() {
     let mut stage = Stage::new();
     stage.focus(C, TWO);
@@ -581,6 +612,49 @@ fn elsewhere_than_under_the_keyboard_the_last_button_pressed_alone_opens_a_menu(
     let last = stage.serial;
     assert_eq!(stage.popup(MENU, A, first).0, Err(PopupRefusal::Serial));
     assert_eq!(stage.popup(MENU, A, last).0, Ok(()));
+}
+
+#[test]
+fn a_press_that_another_followed_opens_no_menu_nor_does_one_on_another_window() {
+    let mut stage = Stage::new();
+    stage.focus(A, ONE);
+    stage.key(PERSON, OWN, 30, true);
+    let key = stage.serial;
+    stage.key(PERSON, OWN, 31, true);
+    assert_eq!(stage.popup(MENU, A, key).0, Err(PopupRefusal::Serial));
+
+    // The keyboard is on a window of the client, and the press was on another of its windows.
+    let other = SurfaceId(20);
+    stage.desktop.0.push((other, ONE, point(500.0, 500.0)));
+    stage.go(550.0, 550.0);
+    stage.press();
+    let elsewhere = stage.serial;
+    assert_eq!(stage.popup(MENU, A, elsewhere).0, Err(PopupRefusal::Serial));
+    stage.release();
+
+    // A press on nothing comes after the one on the window.
+    stage.go(50.0, 50.0);
+    stage.press();
+    let on_the_window = stage.serial;
+    stage.release();
+    stage.go(900.0, 900.0);
+    stage.press();
+    let old = stage.popup(MENU, A, on_the_window).0;
+    assert_eq!(old, Err(PopupRefusal::Serial));
+}
+
+#[test]
+fn a_press_on_a_menu_that_it_closes_opens_another() {
+    let mut stage = Stage::new();
+    stage.focus(A, ONE);
+    stage.popup(MENU, A, stage.serial).0.expect("granted");
+    stage.go(50.0, 150.0);
+    assert_eq!(stage.seat.pointer_on().map(|on| on.surface), Some(MENU));
+    stage.press();
+    let pressed = stage.serial;
+    stage.desktop.0.retain(|(surface, ..)| *surface != MENU);
+    stage.call(|seat, stamp, space, out| seat.surface_gone(MENU, stamp, space, out));
+    assert_eq!(stage.popup(SUBMENU, A, pressed).0, Ok(()));
 }
 
 #[test]
@@ -652,6 +726,54 @@ fn a_drag_needs_a_button_held_whose_press_its_client_was_sent() {
     assert_eq!(stage.drag(ONE, press + 1).0, Err(DragRefusal));
     stage.release();
     assert_eq!(stage.drag(ONE, press).0, Err(DragRefusal));
+}
+
+#[test]
+fn a_drag_starts_from_the_first_button_held_alone() {
+    let mut stage = Stage::new();
+    stage.go(50.0, 50.0);
+    stage.press();
+    let first = stage.serial;
+    stage.button_of(PERSON, RIGHT, true);
+    let second = stage.serial;
+    assert_eq!(stage.drag(ONE, second).0, Err(DragRefusal));
+    let mut released = stage.clone();
+    assert_eq!(stage.drag(ONE, first).0, Ok(()));
+
+    // Once it is released, the other takes nothing over.
+    released.release();
+    for serial in [first, second] {
+        assert_eq!(released.drag(ONE, serial).0, Err(DragRefusal));
+    }
+}
+
+#[test]
+fn a_drag_from_a_second_button_pressed_on_the_menu_of_the_first_never_starts() {
+    let mut stage = Stage::new();
+    stage.focus(A, ONE);
+    stage.go(50.0, 50.0);
+    stage.button_of(PERSON, RIGHT, true);
+    stage.popup(MENU, A, stage.serial).0.expect("granted");
+    stage.go(50.0, 150.0);
+    stage.press();
+    assert_eq!(stage.drag(ONE, stage.serial).0, Err(DragRefusal));
+    assert_eq!(stage.seat.popups(), [MENU]);
+}
+
+#[test]
+fn a_press_that_takes_the_pointer_over_is_the_one_that_a_drag_names() {
+    let mut stage = Stage::new();
+    stage.go(50.0, 50.0);
+    stage.press();
+    let first = stage.serial;
+    assert_eq!(stage.drag(ONE, first).0, Ok(()));
+    let drag = stage.seat.drag().expect("the drag");
+    stage.call(|seat, stamp, space, out| seat.cancel_drag(drag, stamp, space, out));
+    // The first is held still.
+    stage.button_of(PERSON, RIGHT, true);
+    let second = stage.serial;
+    assert_eq!(stage.drag(ONE, first).0, Err(DragRefusal));
+    assert_eq!(stage.drag(ONE, second).0, Ok(()));
 }
 
 #[test]
@@ -1074,6 +1196,12 @@ fn what_a_frozen_client_scrolled_adds_up_on_each_axis() {
     };
     let scrolls = [wheel(15.0, 120, false), wheel(30.0, 240, true)];
     assert_eq!(owed(&scrolls), [wheel(45.0, 360, true)]);
+    // The end of one turned over is turned over too.
+    let mut ends = wheel(15.0, 120, true);
+    (ends.horizontal.stop, ends.vertical.stop) = (true, true);
+    let told = owed(&[ends]);
+    assert_eq!(told.len(), 2);
+    assert!(told.iter().all(|scroll| scroll.vertical.inverted));
     // There and back is nothing to tell.
     assert_eq!(
         owed(&[wheel(15.0, 120, false), wheel(-15.0, -120, false)]),
@@ -1102,4 +1230,6 @@ fn a_new_keyboard_is_told_the_serial_of_the_enter() {
     assert_eq!(stage.seat.entered_with(), None);
     stage.focus(A, ONE);
     assert_eq!(stage.seat.entered_with(), Some(stage.serial));
+    stage.call(|seat, stamp, space, out| seat.client_gone(ONE, stamp, space, out));
+    assert_eq!(stage.seat.entered_with(), None);
 }

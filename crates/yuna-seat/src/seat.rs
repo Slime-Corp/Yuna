@@ -11,11 +11,12 @@ use crate::{
     Action, Event, KeyboardId, KeyboardTarget, KeymapId, Modifiers, On, Space, Stamp, Target,
 };
 
-/// The most keys held at once, all keyboards and devices together: more than the fingers of several
-/// people, few enough for every `enter` to list them.
+/// The most keys held at once, all keyboards and devices together, a key that two devices hold
+/// counted twice: more than the fingers of several people, few enough for every `enter` to list
+/// them.
 pub const MAX_HELD_KEYS: usize = 64;
 
-/// The most buttons held at once, all devices together.
+/// The most buttons held at once, all devices together, one that two hold counted twice.
 pub const MAX_HELD_BUTTONS: usize = 16;
 
 /// Why a key, a button or a keyboard's change did nothing.
@@ -57,6 +58,9 @@ pub struct Seat {
     /// The serial of its `enter`.
     pub(crate) entered_with: Option<u32>,
     pub(crate) actions: Actions,
+    /// The last button press, by its serial, and the window that it was on; none if it was on
+    /// nothing.
+    pub(crate) last_button_press: Option<(u32, SurfaceId)>,
 }
 
 impl Seat {
@@ -78,6 +82,7 @@ impl Seat {
             focus: None,
             entered_with: None,
             actions: Actions::default(),
+            last_button_press: None,
         }
     }
 
@@ -96,6 +101,10 @@ impl Seat {
                 told.on = None;
                 told.must_leave = false;
                 told.scroll.clear();
+                // It destroyed it, and holds the buttons for released, as after a `leave`.
+                for held in &mut self.buttons {
+                    held.left |= held.told == Some(told.client);
+                }
             }
         }
         self.forget_told_nothing();
@@ -116,7 +125,7 @@ impl Seat {
     }
 
     /// A client is gone, with its surfaces: it is told nothing more, and what was pressed on it is
-    /// released to nobody.
+    /// released to nobody. What its virtual devices hold stays held: the core tells their going too.
     pub fn client_gone(
         &mut self,
         client: ClientId,

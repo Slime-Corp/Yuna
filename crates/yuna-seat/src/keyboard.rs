@@ -214,6 +214,22 @@ impl Seat {
         Ok(())
     }
 
+    /// The modifiers that a keyboard keeps once a device has let go of those it had: they never put it
+    /// in use.
+    pub fn let_modifiers_go(
+        &mut self,
+        id: KeyboardId,
+        left: Modifiers,
+        stamp: Stamp,
+        out: &mut Vec<Event>,
+    ) -> Result<(), Refusal> {
+        self.keyboard_mut(id).ok_or(Refusal::NoKeyboard)?.modifiers = left;
+        if self.in_use == id {
+            self.tell_modifiers(false, stamp, out);
+        }
+        Ok(())
+    }
+
     /// Puts a keyboard in use: the clients take its keymap, its modifiers and its keys.
     fn use_keyboard(&mut self, id: KeyboardId, stamp: Stamp, out: &mut Vec<Event>) {
         if self.in_use != id {
@@ -363,6 +379,12 @@ impl Seat {
     /// The keys held on the keyboard in use, in the order they were pressed.
     pub fn keys(&self) -> impl Iterator<Item = u32> + '_ {
         self.keyboard_in_use().held.iter().map(|held| held.key)
+    }
+
+    /// The keys held on a keyboard, in use or not, in the order they were pressed.
+    pub fn keys_on(&self, id: KeyboardId) -> Vec<u32> {
+        let keyboard = self.keyboards.iter().find(|keyboard| keyboard.id == id);
+        keyboard.map(Keyboard::keys).unwrap_or_default()
     }
 
     /// The keys that `device` holds and their keyboards, which it releases when it goes.

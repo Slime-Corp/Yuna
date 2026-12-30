@@ -220,6 +220,7 @@ pub enum Event {
         modifiers: Modifiers,
     },
     /// These popups, which grabbed the seat, are to be dismissed, the last first: it is the topmost.
+    /// The core then calls [`look_again`](crate::Seat::look_again): the pointer may still be on one.
     DismissPopups(Vec<SurfaceId>),
     /// A drag enters `surface`, whose client is to be offered its data.
     DragEnter {
