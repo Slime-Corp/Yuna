@@ -10,7 +10,8 @@
 //! output, at its physical size, into the client's `wl_shm` buffer, off the loop, and is ready as soon
 //! as it is copied, as the protocol asks, with the time of the boundary it is presented at and what
 //! changed since the session's last frame: all of it for the first.
-//! No cursor is captured, Yuna drawing none, and no window: a toplevel source needs
+//! A session that asks cursors painted has what shows at the pointer (`at_pointer.rs`), whose changes
+//! are news to it. The sessions of a cursor alone are stopped. No window is captured: a toplevel source needs
 //! `ext-foreign-toplevel-list-v1`, which Yuna does not offer.
 
 #![expect(
@@ -141,6 +142,11 @@ pub(crate) struct ClientFrame {
 impl ClientFrame {
     pub(crate) fn buffer(&self) -> WlBuffer {
         self.frame.buffer()
+    }
+
+    /// Whether its session asks cursors painted.
+    pub(crate) fn with_pointer(&self) -> bool {
+        self.session.draw_cursor()
     }
 
     /// The client it belongs to, though it left.
@@ -360,7 +366,7 @@ impl ImageCopyCaptureHandler for State {
         };
         // A later frame waits for new content only while the output drew nothing since the
         // session's last: what it drew meanwhile is the next frame.
-        let (output, last_copied) = (*output, last.as_ref().map(|last| last.drawn_frames));
+        let (output, last_copied) = (*output, last.as_ref().map(|last| last.shown.clone()));
         let Some(client) = session.client() else {
             return;
         };

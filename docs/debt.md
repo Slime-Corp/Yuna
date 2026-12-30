@@ -165,15 +165,19 @@ read again.
   block again and take a connection in the moment between Yuna's `fcntl` and its `accept`: Yuna's
   loop would wait there until another program connects. Linux has no accept that never waits on a
   shared socket. Kept: an engine is no sandboxed program, and already acts as the user.
+- A cursor that a program names (`cursor-shape-v1`: an arrow, a hand) rather than draws is recorded, not
+  drawn: a capture that asks the cursor shows none then. Waits for the owner: a plain arrow now, or
+  nothing until the cursor themes of Stage 2b.
+- An X11 program's cursor on an output of a fractional scale is as large as whole logical units, so up to
+  a pixel larger or smaller than XWayland drew it, and filtered (`scene/read.rs`): seen in the captures
+  that ask the cursor alone. Read in the code, not measured. Paid with the cursor themes, at Stage 2b.
+- A cursor whose colour description alone changes is no news to a recorder that waits for some (`scene::shown_in`). No program is
+  known to do so. Paid with the scene's colours, which are not fed yet.
+- An X11 drag's icon is a menu, drawn in its output's image, and so in every capture; a Wayland drag's shows
+  only in those that ask it. Touch has no drag: Yuna has no touch.
 - A sandbox that ends while Yuna is out of descriptors loses the programs that had connected and waited: its socket goes at once,
-  where a living one tries again. And many sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs
-  took about 25 ms. Kept: both are rare, and end nothing else.
-- A Wayland drag's icon (`wl_drag_icon`) is dropped, and the cursors clients ask are recorded,
-  not drawn: a capture shows neither, and a client asking cursors painted into its frames gets
-  none. An X11 drag's icon is a menu, drawn. Touch has no drag: Yuna has no touch. Since M2.7b
-  Yuna's scene lets the core mark cursors and drag icons, so that a capture leaves them out or not
-  ([ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md));
-  both are drawn from M2.12f (the seat's rest).
+  where a living one tries again. That last round takes 256 connections: any more are closed, and no refusal is told. And many
+  sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs took about 25 ms. Kept: both are rare, and end nothing else.
 - A client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
   subsurfaces and a client's windows not yet mapped are unbounded: their protocols refuse only by
   ending the client. The owner kept them so on 2026-11-18, until Stage 2's core and its queue of
@@ -313,6 +317,9 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   larger than the new size is not refused.
 - `png` and `flate2` build two versions of `miniz_oxide`, 0.8 and 0.9, until `png` moves to 0.9:
   looked at again when the crates are raised, at each field watch.
+- A client's capture of the picture an output at rest shows already arms a refresh at once (`capture_ready`), which counts
+  as a frame shown: a program that draws just after shows a refresh later. Only a client that asks without damage and without a pause
+  does so often. The captures that ask the cursor no longer do (`arm_late_refresh`). To pay with the captures' work at M2.23.
 - A commit that brings nothing new, made while the frame before it is late, is told the clock's refresh, not the
   screen's (`Presented::AsAimed`): on a monitor late by more than one refresh, that would come before the frame's. No virtual
   output is late. Paid with the first real screen (Stage 2b).
@@ -1242,8 +1249,8 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - The scene draws the old place of a node that went, or left the view, even where opaque entries
   hide it: a hidden popup that closes redraws its box once. Kept: too much is drawn, never too
   little, and to know better the latch would compare the order of what was in front, then and now.
-- A scene has 16 views and Yuna 16 outputs at most: with that many, none is left for a capture of one
-  window. Captures copy their output's image, and take no view, until clients capture windows, at
+- A scene has 17 views, one for what shows at the pointer, and Yuna 16 outputs at most: with that many,
+  none is left for a capture of one window. Captures copy their output's image, and take no view, until clients capture windows, at
   Stage 2b ([the rules](rules/captures.md#not-built-yet)): paid there.
 - Reordering what an output shows sends the fewest moves, but the scene applies each by walking
   its siblings: a client that shuffles thousands of subsurfaces at each commit costs the square of

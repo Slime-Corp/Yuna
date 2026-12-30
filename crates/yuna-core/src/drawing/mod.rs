@@ -10,7 +10,8 @@
 //! - `scene/`: what each frame shows, fed to `yuna-scene`; `render.rs`: the renderer, on Vulkan;
 //! - `recovery.rs`: what follows a frame that failed, or a GPU lost;
 //! - `capture.rs`: the captures asked; `captures_out.rs` and `capture_task.rs`: their copies;
-//!   `changes.rs`: what is drawn again of what a capture showed;
+//!   `changes.rs`: what is drawn again of what a capture showed; `at_pointer.rs`: the cursor and a
+//!   drag's icon, for those that ask them;
 //! - `fences.rs`: when a client's buffer is drawn.
 
 use yuna_render::{Dmabuf, GpuMemory, RenderError, Renderer};
@@ -22,6 +23,7 @@ use crate::output::OutputMode;
 use crate::state::State;
 use crate::wlr_screencopy::WlrFrame;
 
+use at_pointer::Shown;
 use capture::{CaptureTicket, PendingCapture, WatchedFrame};
 use captures_out::{CapturesOut, ClientEnd};
 use changes::{Watch, Watches};
@@ -31,6 +33,7 @@ use recovery::Recovery;
 use render::{Device, Target};
 use scene::SceneFeed;
 
+pub(crate) mod at_pointer;
 pub(crate) mod capture;
 pub(crate) mod capture_task;
 pub(crate) mod captures_out;
@@ -191,8 +194,8 @@ impl Captures {
         self.out.abandon(are_they)
     }
 
-    /// The newest picture of `request`'s manager, of its region, still being copied.
-    pub(crate) fn copied_for(&self, request: &WlrFrame) -> Option<u64> {
+    /// The pictures of `request`'s manager, of its region, still being copied, the newest last.
+    pub(crate) fn copied_for(&self, request: &WlrFrame) -> impl DoubleEndedIterator<Item = &Shown> {
         self.out.copied_for(request)
     }
 }

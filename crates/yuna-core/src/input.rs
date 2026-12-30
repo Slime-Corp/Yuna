@@ -218,7 +218,7 @@ impl State {
     }
 
     /// The output of the seat that holds `location`, in logical coordinates.
-    fn output_at(&self, location: Point<f64, Logical>) -> Option<&OutputState> {
+    pub(crate) fn output_at(&self, location: Point<f64, Logical>) -> Option<&OutputState> {
         let seat = self.seat_id();
         self.outputs.iter().find(|output| {
             output.seat == seat
@@ -694,7 +694,7 @@ impl State {
         let cursor = match data.protocol.cursor() {
             Cursor::Hidden => "hidden",
             Cursor::Named(name) => name,
-            Cursor::Surface(_) => "surface",
+            Cursor::Surface { .. } => "surface",
         };
         PointerDescription {
             output: output.map(|output| output.id),

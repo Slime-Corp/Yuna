@@ -6,7 +6,8 @@
 //! armed, since a commit or a change of the layout is on its way to the screen; else the frame
 //! its buffer holds, copied at once. A Wayland client's later frames of one session ask a *new*
 //! frame instead: they wait for a refresh that draws something (`screencopy.rs`). Nothing is
-//! drawn for a capture: a capture waiting on an output at rest waits until something changes.
+//! drawn for a capture, but what shows at the pointer for one that asks it (`at_pointer.rs`): a
+//! capture waiting on an output at rest waits until something changes.
 //!
 //! An agent's capture is an image whose pixels map to the output's logical units by its
 //! [`CaptureMapping`]: at the logical size a pixel is a unit, at the physical size a pixel is
@@ -30,6 +31,7 @@ use yuna_types::{FrameId, OutputId, PixelRect, Rect, WindowId};
 
 use crate::Error;
 use crate::clock::Deadline;
+use crate::drawing::at_pointer::Shown;
 use crate::drawing::capture_task::Job;
 use crate::drawing::captures_out::{ClientEnd, bytes_of};
 use crate::drawing::changes::Watch;
@@ -487,6 +489,8 @@ pub(crate) enum Destination {
         target: CaptureTarget,
         size: CaptureSize,
         most: Option<NonZeroU32>,
+        /// Whether it asks what shows at the pointer.
+        with_pointer: bool,
     },
     /// A Wayland client's frame of `ext-image-copy-capture-v1` (`screencopy.rs`).
     Client(ClientFrame),
@@ -506,6 +510,16 @@ pub(crate) enum Asker {
 }
 
 impl Destination {
+    /// Whether it asks what shows at the pointer too (`at_pointer.rs`).
+    pub(crate) fn with_pointer(&self) -> bool {
+        match self {
+            Destination::Agent { with_pointer, .. } => *with_pointer,
+            Destination::Client(frame) => frame.with_pointer(),
+            Destination::Wlr(frame, _) => frame.with_pointer(),
+            Destination::Nobody(_) => false,
+        }
+    }
+
     /// Has it go nowhere: what it was.
     fn withdraw(&mut self) -> Destination {
         let asker = match self {
@@ -549,9 +563,8 @@ pub(crate) struct PendingCapture {
     /// Its output; none for a window's capture asked while an arrangement was pending, which
     /// takes the output the arrangement shows the window on.
     pub output: Option<OutputId>,
-    /// How many frames its output had drawn at its client's last copy, for one that wants something
-    /// new since.
-    pub last_copied: Option<u64>,
+    /// What its client's last copy had of its output, for one that wants something new since.
+    pub last_copied: Option<Shown>,
     /// Whether it waits for a refresh that draws something, rather than the next refresh.
     pub new_content: bool,
     /// The frame it is a copy of, once that one is known, until it is drawn.
@@ -561,6 +574,11 @@ pub(crate) struct PendingCapture {
 }
 
 impl PendingCapture {
+    /// The frame whose captures it takes what shows at the pointer from, if it asks it.
+    pub(crate) fn pointer_of(&self) -> Option<FrameId> {
+        self.frame.filter(|_| self.destination.with_pointer())
+    }
+
     /// Whether it is queued for a frame: it has the memory it needs, and someone waits for it.
     fn is_queued(&self) -> bool {
         !matches!(self.memory, Memory::Asked | Memory::InUse(_))
@@ -599,6 +617,7 @@ impl State {
         target: CaptureTarget,
         size: CaptureSize,
         most: Option<NonZeroU32>,
+        with_pointer: bool,
     ) -> Result<CaptureTicket, Error> {
         let seat = self.seat_id();
         let output = match target {
@@ -659,6 +678,7 @@ impl State {
             target,
             size,
             most,
+            with_pointer,
         };
         self.queue_capture(output, None, destination);
         Ok(ticket)
@@ -738,7 +758,7 @@ impl State {
             for end in abandoned {
                 end.fail(Failure::Unwritten);
             }
-            self.reconsider_wlr_captures();
+            self.reconsider_waiting_captures();
         }
     }
 
@@ -783,12 +803,12 @@ impl State {
     }
 
     /// Queues a capture of `output`, or of the one its window will be on: of its newest frame, or, for
-    /// a client whose last copy was made when it had drawn `last_copied` frames, of one it has not
-    /// copied. It is queued once the memory it needs is made ([`State::capture_ready`]).
+    /// a client whose last copy had `last_copied` of it, of one that has something new. It is queued
+    /// once the memory it needs is made ([`State::capture_ready`]).
     pub(crate) fn queue_capture(
         &mut self,
         output: Option<OutputId>,
-        last_copied: Option<u64>,
+        last_copied: Option<Shown>,
         destination: Destination,
     ) {
         let memory = match &destination {
@@ -914,7 +934,9 @@ impl State {
     /// newest frame arms that refresh when none is armed: due at once on an idle output, and drawing
     /// nothing new, so that a client asking frames again and again costs one copy a refresh at most.
     /// An agent's, one at a time, is copied at once instead, unless the output lost its frame to a
-    /// drawing that failed: a refresh then draws it again.
+    /// drawing that failed: a refresh then draws it again. One that asks what shows at the pointer
+    /// waits for a refresh, which draws that for it, and none comes sooner nor later for it
+    /// ([`State::arm_late_refresh`]).
     fn capture_ready(&mut self, capture: u64) {
         let mut waiting = self.captures.pending.iter();
         let Some(at) = waiting.position(|pending| pending.capture == capture) else {
@@ -940,16 +962,29 @@ impl State {
             let why = "its output was removed";
             return self.fail_capture(capture, why, Failure::OutputGone);
         };
+        let with_pointer = pending.destination.with_pointer();
+        let has_it = self.last_shown(pending) == Some(self.shown_on(index, with_pointer));
         let shown = &self.outputs[index];
-        let armed =
-            self.clock.is_armed(Deadline::Refresh(output)) || shown.refresh_wanted.is_some();
-        let last = match &pending.destination {
-            Destination::Wlr(frame, _) if frame.with_damage() => frame.last_picture(self),
-            _ => pending.last_copied,
+        // One for captures alone counts for those that ask the pointer: it is late for the others.
+        let armed = match shown.refresh_wanted {
+            _ if self.clock.is_armed(Deadline::Refresh(output)) => {
+                with_pointer || !shown.armed_late
+            }
+            Some(wanted) => with_pointer || !wanted.late,
+            None => false,
         };
         let pending = &mut self.captures.pending[at];
         pending.output = Some(output);
-        pending.new_content = last == Some(shown.drawn_frames);
+        pending.new_content = has_it;
+        if with_pointer {
+            // The frame in flight is new too, and was drawn without what shows at the pointer.
+            pending.new_content &= shown.frame_to_show().is_none();
+            if !pending.new_content && !armed {
+                self.note_draw_cause(output, crate::rest::DrawCause::Capture);
+                self.arm_late_refresh(output);
+            }
+            return;
+        }
         // New to whoever asks: it was not drawn when the last capture was copied.
         if let Some(frame) = shown.frame_to_show()
             && (pending.new_content || !armed)
@@ -967,6 +1002,14 @@ impl State {
             self.copy(index, &mut vec![capture], last);
         } else {
             self.schedule_refresh(output, crate::rest::DrawCause::Capture);
+        }
+    }
+
+    /// What `pending`'s client has of its output already, for one that waits for news.
+    fn last_shown(&self, pending: &PendingCapture) -> Option<Shown> {
+        match &pending.destination {
+            Destination::Wlr(frame, _) if frame.with_damage() => frame.last_picture(self),
+            _ => pending.last_copied.clone(),
         }
     }
 
@@ -1038,18 +1081,18 @@ impl State {
         self.captures.out.due = due;
     }
 
-    /// A manager waiting behind a copy that failed or was abandoned can still use the
-    /// current picture. No new damage will wake it on an idle output.
-    pub(crate) fn reconsider_wlr_captures(&mut self) {
+    /// Looks again at the captures that wait for something new, when what is new comes with no frame:
+    /// what shows at the pointer changed, for those that ask it; or a manager waited behind a copy
+    /// that failed or was abandoned, and can still use the current picture.
+    pub(crate) fn reconsider_waiting_captures(&mut self) {
         let may_go = |pending: &&PendingCapture| {
-            let Destination::Wlr(request, _) = &pending.destination else {
-                return false;
-            };
             let index = pending.output.and_then(|id| self.output_index(id));
             pending.new_content
+                && pending.is_queued()
                 && pending.frame.is_none()
                 && index.is_some_and(|index| {
-                    request.last_picture(self) != Some(self.outputs[index].drawn_frames)
+                    let with_pointer = pending.destination.with_pointer();
+                    self.last_shown(pending) != Some(self.shown_on(index, with_pointer))
                 })
         };
         // Their numbers first: one made ready may end others.
@@ -1069,6 +1112,16 @@ impl State {
     pub(crate) fn fail_captures(&mut self, id: OutputId, why: &str, failure: Failure) {
         for destination in self.withdraw_captures(|pending| pending.output == Some(id)) {
             fail(&mut self.captures.done, destination, why, failure);
+        }
+    }
+
+    /// Fails the captures of frame `frame` that ask what shows at the pointer, saying `why`.
+    pub(crate) fn fail_captures_with_pointer(&mut self, frame: FrameId, why: &str) {
+        let are_they = |pending: &PendingCapture| {
+            pending.frame == Some(frame) && pending.destination.with_pointer()
+        };
+        for destination in self.withdraw_captures(are_they) {
+            fail(&mut self.captures.done, destination, why, Failure::ForNow);
         }
     }
 

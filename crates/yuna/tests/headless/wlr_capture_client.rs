@@ -123,14 +123,32 @@ impl WlrCaptureClient {
     /// Asks a frame of the output named `name`, its region (`x`, `y`, `width`, `height`) in
     /// logical units when given; returns the frame's index.
     pub fn frame(&mut self, name: &str, region: Option<(i32, i32, i32, i32)>) -> usize {
+        self.ask_frame(name, region, 0)
+    }
+
+    /// As [`WlrCaptureClient::frame`], with what shows at the pointer over it.
+    pub fn frame_with_pointer(
+        &mut self,
+        name: &str,
+        region: Option<(i32, i32, i32, i32)>,
+    ) -> usize {
+        self.ask_frame(name, region, 1)
+    }
+
+    fn ask_frame(
+        &mut self,
+        name: &str,
+        region: Option<(i32, i32, i32, i32)>,
+        overlay: i32,
+    ) -> usize {
         let output = self.output(name);
         let qh = self.queue.handle();
         let index = self.state.frames.len();
         let manager = self.state.manager.as_ref().expect("the manager");
         let frame = match region {
-            None => manager.capture_output(0, &output, &qh, index),
+            None => manager.capture_output(overlay, &output, &qh, index),
             Some((x, y, width, height)) => {
-                manager.capture_output_region(0, &output, x, y, width, height, &qh, index)
+                manager.capture_output_region(overlay, &output, x, y, width, height, &qh, index)
             }
         };
         self.state.frames.push(WlrFrame {

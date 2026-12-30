@@ -13,7 +13,7 @@ use yuna_scene::{
     Batch, Colour, Effects, Filter, NodeId, NodeState, Owner, Refusal, Scene, ViewConfig, ViewId,
     ViewRefusal, ZOrder,
 };
-use yuna_types::{Point, Rect, Scale, Size, SurfaceId, Transform};
+use yuna_types::{PixelRect, Point, Rect, Scale, Size, SurfaceId, Transform};
 
 use super::picture::{GroupKey, Picture, Place, ShownSurface, whole_of};
 
@@ -122,6 +122,11 @@ impl OutputTree {
     pub(super) fn next_picture(&mut self) -> &mut Picture {
         self.next.clear();
         &mut self.next
+    }
+
+    /// Its root, once fed.
+    pub(super) fn root(&self) -> Option<NodeId> {
+        self.built.as_ref().map(|built| built.root)
     }
 
     /// Its view, once fed.
@@ -364,6 +369,76 @@ fn view_of(root: NodeId, shape: Shape, target: BlendTarget) -> ViewConfig {
         target,
         filter: Filter::OUTPUT,
         copies: None,
+    }
+}
+
+/// What draws the pixels `part` of an output of scale `scale` whose root is `root`, blended into
+/// `target`: what it shows there, and what shows at the pointer.
+pub(super) fn view_at_pointer(
+    root: NodeId,
+    part: PixelRect,
+    scale: Scale,
+    target: BlendTarget,
+) -> ViewConfig {
+    let shape = Shape {
+        width: part.width,
+        height: part.height,
+        scale,
+    };
+    ViewConfig {
+        origin: Point {
+            x: f64::from(part.x) / scale.get(),
+            y: f64::from(part.y) / scale.get(),
+        },
+        ..view_of(root, shape, target)
+    }
+}
+
+/// Writes in `batch` the nodes of `picture`, what shows at the pointer, in front of all that `root`
+/// holds, and gives them, each after the one that holds it.
+pub(super) fn add_at_pointer(
+    scene: &mut Scene,
+    batch: &mut Batch,
+    root: NodeId,
+    picture: &Picture,
+) -> Vec<NodeId> {
+    let nothing = Picture::default();
+    let mut nodes = Vec::new();
+    for group in &picture.groups {
+        let node = scene.new_node_id(group.owner);
+        batch.create_group(node, Some(root), ZOrder::Top);
+        batch.set_snaps_corner(node, true);
+        batch.set_cursor(node, true);
+        set_place(batch, node, group.place, None);
+        nodes.push(node);
+        for index in group.surfaces.clone() {
+            let child = scene.new_node_id(group.owner);
+            batch.create_surface(child, Some(node), ZOrder::Top);
+            write_surface(batch, child, (&nothing, None), (picture, index));
+            nodes.push(child);
+        }
+    }
+    nodes
+}
+
+/// Takes `nodes`, as [`add_at_pointer`] gave them, out of the scene, which may have refused them.
+pub(super) fn remove_at_pointer(
+    scene: &mut Scene,
+    batch: &mut Batch,
+    effects: &mut Effects,
+    nodes: &[NodeId],
+) {
+    batch.clear();
+    for &node in nodes.iter().rev() {
+        if scene.node_state(node) != NodeState::Unknown {
+            batch.destroy(node);
+        }
+    }
+    if let Err(refusal) = scene.apply(batch, effects) {
+        tracing::error!(
+            ?refusal,
+            "the scene refused to remove what shows at the pointer"
+        );
     }
 }
 

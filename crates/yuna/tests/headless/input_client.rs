@@ -444,8 +444,18 @@ impl InputClient {
     /// Asks `surface` as its cursor, or no cursor at all, with the serial `serial` of the pointer's
     /// `enter`.
     pub fn set_cursor(&self, serial: u32, surface: Option<&wl_surface::WlSurface>) {
+        self.set_cursor_held_at(serial, surface, (0, 0));
+    }
+
+    /// As [`InputClient::set_cursor`], `hotspot` the point of the surface that points.
+    pub fn set_cursor_held_at(
+        &self,
+        serial: u32,
+        surface: Option<&wl_surface::WlSurface>,
+        (x, y): (i32, i32),
+    ) {
         let pointer = self.state.pointer.as_ref().expect("a wl_pointer");
-        pointer.set_cursor(serial, surface, 0, 0);
+        pointer.set_cursor(serial, surface, x, y);
     }
 
     /// Enables its text field, or disables it, and commits that state, as an application does

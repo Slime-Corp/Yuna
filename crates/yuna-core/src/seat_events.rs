@@ -634,9 +634,11 @@ impl SeatDispatch for State {
 
     fn pointer_request(&mut self, object: &ObjectHandle, request: PointerRequest) {
         let PointerRequest::SetCursor {
-            serial, surface, ..
+            serial,
+            surface,
+            hotspot,
         } = request;
-        let Some((client, _)) = self.client_of(object) else {
+        let Some((client, scale)) = self.client_of(object) else {
             return;
         };
         let right = self.pointer_right(client);
@@ -653,7 +655,11 @@ impl SeatDispatch for State {
             return;
         }
         self.with_protocol(|protocol, _| {
-            protocol.set_cursor(surface.map_or(Cursor::Hidden, Cursor::Surface));
+            let hotspot = (f64::from(hotspot.0) / scale, f64::from(hotspot.1) / scale);
+            protocol.set_cursor(surface.map_or(Cursor::Hidden, |surface| Cursor::Surface {
+                surface,
+                hotspot,
+            }));
         });
     }
 

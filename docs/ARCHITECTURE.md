@@ -319,6 +319,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`recovery.rs`](../crates/yuna-core/src/drawing/recovery.rs) | what follows a frame that failed: the output drawn again, the GPU opened again if it was lost |
 | [`capture.rs`](../crates/yuna-core/src/drawing/capture.rs) | captures: which frame, which pixels, the image's mapping |
 | [`captures_out.rs`](../crates/yuna-core/src/drawing/captures_out.rs), [`capture_task.rs`](../crates/yuna-core/src/drawing/capture_task.rs) | captures from their frame's end to their answer: the copies given to the GPU; the task that finishes them |
+| [`at_pointer.rs`](../crates/yuna-core/src/drawing/at_pointer.rs) | what shows at the pointer, a cursor or a drag's icon, for the captures that ask it |
 | [`screencopy.rs`](../crates/yuna-core/src/screencopy.rs) | `ext-image-copy-capture-v1`, on captures |
 | [`wlr_screencopy.rs`](../crates/yuna-core/src/wlr_screencopy.rs) | `wlr-screencopy-unstable-v1`, on captures |
 | [`colour/`](../crates/yuna-core/src/colour/mod.rs) | `color-management-v1`: what outputs announce and surfaces declare |
@@ -851,7 +852,7 @@ A drag starts from a button an agent's pointer holds: it is accepted only with t
 press, from the client that was sent it. `yuna-seat` decides where the drag is and when it ends; what it
 offers, and what its target answers, is in `selection/drag.rs`. It offers its source to the surfaces of its seat that the pointer crosses,
 and drops where the button is released. The owner's seat has no pointer headless, so its clients
-start no drag. The drag's icon is not drawn ([debt](debt.md)). [The seat's page](rules/seat.md) gives the rules.
+start no drag. The drag's icon shows in the captures that ask it alone ([captures](#captures)). [The seat's page](rules/seat.md) gives the rules.
 
 A drag enters the window under the pointer as it starts. A program starts it at a motion, and an
 agent may ask for the release at once: MCP's `release` alone waits, for the program to start its drag
@@ -997,7 +998,9 @@ before the request returns.
 
 A capture copies an output's *newest frame*
 ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)): the frame its armed refresh
-draws, if one is armed, else the frame its buffer holds. Nothing is drawn for a capture.
+draws, if one is armed, else the frame its buffer holds. Nothing is drawn for a capture, but what shows at the
+pointer for one that asks it: the refresh that gives its frame draws it apart, over what the output shows there, and the copy
+lays it over the output's image ([`at_pointer.rs`](../crates/yuna-core/src/drawing/at_pointer.rs)).
 [`capture.rs`](../crates/yuna-core/src/drawing/capture.rs) holds what each shows and when it is taken.
 
 No frame waits for one. As the frame it shows ends, before the output is drawn again, the loop gives
@@ -1483,7 +1486,7 @@ and each test file's documentation says what the file covers.
   Each pixel has a class from its scene's geometry (`captures_held/compare.rs`): *opaque*, one
   buffer pixel to one output pixel, compared exactly; *blended* and *filtered*, within 2 on each
   channel. A failure says how far each class moved, so that a change made on purpose, such as a
-  new blending, can be told from a regression. Yuna draws no cursor and no border. An X11 window
+  new blending, can be told from a regression. Yuna draws no border, and these captures ask no cursor. An X11 window
   is captured below XWayland's scale (the area filter) and at it (copied); not above it, and not
   its menus. Smithay's GLES renderer, which Yuna no longer has, drew twelve of the fourteen images.
 

@@ -18,6 +18,7 @@ mod renderer;
 mod tool_result;
 
 mod activation;
+mod at_pointer;
 mod capture_client;
 mod captures;
 mod captures_held;

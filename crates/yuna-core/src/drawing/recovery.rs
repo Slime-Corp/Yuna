@@ -224,6 +224,7 @@ impl State {
         *self.drawing.renderer = renderer;
         for (output, image) in self.outputs.iter_mut().zip(images) {
             output.target = image;
+            output.at_pointer = None;
         }
         if self.drawing.recovery.reopened == Reopened::Lost {
             self.fail_renderer(Fault::DeviceLost);

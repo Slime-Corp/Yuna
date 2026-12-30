@@ -37,6 +37,7 @@ use wayland_server::protocol::wl_data_offer;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_seat::{DragId, Event, On};
 use yuna_types::{ClientId, SurfaceId};
+use yuna_wayland::ObjectId;
 
 use super::bridge::{MAX_X11_TRANSFERS, WaylandReader};
 use super::drag_session::{DragAction, DragKey, Effect, HeldPress, Pick, Pressed, SeatDrags};
@@ -50,7 +51,7 @@ use crate::selection::{
 use crate::state::{State, client_number};
 
 /// The role a drag's icon takes.
-const DRAG_ICON_ROLE: &str = "dnd_icon";
+pub(crate) const DRAG_ICON_ROLE: &str = "dnd_icon";
 
 /// A drag's icon has another role already: a protocol error.
 #[derive(Debug)]
@@ -278,12 +279,29 @@ impl Drags {
             offered: offered_actions(actions).collect(),
             action: proposed_action(actions),
             started_on: None,
+            icon: None,
             pending: None,
             entered: Vec::new(),
             is_taken: false,
         };
         self.from_wayland.insert(self.next_wayland, glue);
         self.next_wayland
+    }
+
+    /// The icon of the drag that the pointer leads, and where its corner is from it.
+    pub(crate) fn icon(&self) -> Option<(ObjectId, (f64, f64))> {
+        self.running()?.icon.clone()
+    }
+
+    /// The content of the icon `surface` moved by `offset`.
+    pub(crate) fn move_icon(&mut self, surface: &ObjectId, offset: (f64, f64)) {
+        let icons = self.from_wayland.values_mut();
+        for (icon, corner) in icons.filter_map(|glue| glue.icon.as_mut()) {
+            if icon == surface {
+                corner.0 += offset.0;
+                corner.1 += offset.1;
+            }
+        }
     }
 
     fn running(&self) -> Option<&FromWayland> {
@@ -344,6 +362,9 @@ struct FromWayland {
     action: DragAction,
     /// The Xwayland whose manager was told of it.
     started_on: Option<u64>,
+    /// The surface drawn at the pointer for it, if its program gave one, and where its top-left corner
+    /// is from the pointer, in logical units.
+    icon: Option<(ObjectId, (f64, f64))>,
     /// The latest point to tell.
     pending: Option<Pending>,
     /// What it entered and was not told to leave yet: the surface that it is over, and those whose
@@ -402,7 +423,7 @@ impl FromWayland {
 impl State {
     /// A client of the seat starts a drag of `source` from `origin`, naming the press of `serial`. The
     /// seat's rules give it the pointer until the button is released, or refuse it, which its source
-    /// is told. The drag's icon is not drawn: Yuna draws no cursor yet.
+    /// is told. Its icon shows at the pointer in the captures that ask it (`at_pointer.rs`).
     pub(crate) fn start_drag(
         &mut self,
         source: DragSource,
@@ -428,10 +449,16 @@ impl State {
         let effects = self.x11.drags.sessions.wayland_started(drag, has_data);
         self.apply_drag_effects(effects);
         self.deliver();
-        match icon {
-            Some(icon) if give_role(icon, DRAG_ICON_ROLE).is_err() => Err(IconHasRole),
-            _ => Ok(()),
+        let Some(icon) = icon else {
+            return Ok(());
+        };
+        if give_role(icon, DRAG_ICON_ROLE).is_err() {
+            return Err(IconHasRole);
         }
+        if let Some(glue) = self.x11.drags.from_wayland.get_mut(&drag) {
+            glue.icon = Some((ObjectId::from_raw(icon.id()), (0.0, 0.0)));
+        }
+        Ok(())
     }
 
     /// Tells `source` that its drag is refused, unless it serves already, for another drag or as a

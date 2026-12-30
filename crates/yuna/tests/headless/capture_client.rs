@@ -25,6 +25,7 @@ use yuna_core::Compositor;
 use crate::client::Client;
 
 pub use ext_image_copy_capture_frame_v1::FailureReason;
+pub use ext_image_copy_capture_manager_v1::Options;
 pub use wl_shm::Format;
 
 /// What a session was told.
@@ -120,6 +121,11 @@ impl CaptureClient {
     /// Makes a source of the output named `name` (`HEADLESS-<id>`) and a session on it;
     /// returns the session's index.
     pub fn start_session(&mut self, name: &str) -> usize {
+        self.start_session_with(name, Options::empty())
+    }
+
+    /// As [`CaptureClient::start_session`], its frames with what `options` ask.
+    pub fn start_session_with(&mut self, name: &str, options: Options) -> usize {
         let qh = self.queue.handle();
         let state = &mut self.state;
         let output = state
@@ -138,12 +144,7 @@ impl CaptureClient {
             .manager
             .as_ref()
             .expect("the capture manager")
-            .create_session(
-                &source,
-                ext_image_copy_capture_manager_v1::Options::empty(),
-                &qh,
-                index,
-            );
+            .create_session(&source, options, &qh, index);
         state.sessions.push((session, SessionEvents::default()));
         index
     }

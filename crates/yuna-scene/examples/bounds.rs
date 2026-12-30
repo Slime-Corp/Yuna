@@ -12,7 +12,7 @@
 //!   4,096 more, each client's a group holding surfaces, each surface with a buffer;
 //! - `one-view`: `nodes`, and one view of two frames in flight with two full lists out, 16,384
 //!   entries each, its records and damage rings full;
-//! - `views`: `nodes`, and the 16 views a scene holds, each as `one-view`'s;
+//! - `views`: `nodes`, and the 17 views a scene holds, each as `one-view`'s;
 //! - `one-preview`: `one-view`, its view rooted at a preview of the root: every entry of its lists
 //!   is drawn through the preview, and recorded so;
 //! - `windows`: 16 clients of 2,048 nodes each, a group holding surfaces with a buffer, the base
