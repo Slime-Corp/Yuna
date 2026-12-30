@@ -31,7 +31,7 @@ pub struct Picture {
     pub height: u32,
     /// The place in it that is the pointer's own, from its upper left corner; at most its width and its height.
     pub hotspot: (u32, u32),
-    /// For how long an animation shows it, in milliseconds.
+    /// For how long an animation shows it, in milliseconds, as the file says it: 0 is not refused.
     pub delay_ms: u32,
     /// Its pixels, row by row without a gap, of 4 bytes each: blue, green, red, alpha, the colours already multiplied by
     /// alpha. It is Wayland's `argb8888`.
@@ -172,6 +172,8 @@ fn read_up_to(file: &mut impl Read, length: usize) -> io::Result<Vec<u8>> {
     if bytes.len() < length {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
+    // `read_to_end` may have taken twice as much, which a picture kept would keep.
+    bytes.shrink_to_fit();
     Ok(bytes)
 }
 

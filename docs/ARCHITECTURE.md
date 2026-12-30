@@ -114,7 +114,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed ([rules](rules/seat.md)) | `yuna-types` |
 | `yuna-clock` | the time, real or manual, and a set of deadlines, each armed once at most; its user names them | nothing |
 | `yuna-loop` | the event loop: descriptors, timers, wakes and bounded channels, each with its name, served in rounds ([rules](rules/event-loop.md)); level 2 of the map | `yuna-clock`, rustix |
-| `yuna-cursor` | the machine's cursor themes: the pictures of a cursor that a program only names, read from files, so called from a task; not wired yet ([M2.26](plan/m2.26-cursor-themes.md)); level 2 of the map | nothing |
+| `yuna-cursor` | the machine's cursor themes: the pictures of a cursor that a program only names, read from files, so called from a task; not wired yet ([M2.26](plan/m2.26-cursor-themes.md)); level 2 of the map | rustix |
 | `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
 | `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |

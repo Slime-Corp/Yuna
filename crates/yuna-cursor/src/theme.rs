@@ -7,19 +7,24 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use crate::names::file_names;
+use rustix::fs::{Mode, OFlags};
+
+use crate::names::names;
 use crate::pictures::{Picture, Refused, read_pictures};
 
-/// The theme of a machine that names none, and the last that every search looks in.
+/// The theme of a machine that names none, and the last that every search looks in, with those it inherits from.
 const DEFAULT_THEME: &str = "default";
 /// The size of a machine that names none.
 const DEFAULT_SIZE: u32 = 24;
 /// The largest size taken from the environment: larger than any theme's.
 const LARGEST_SIZE: u32 = 512;
-/// The most themes that one search goes through, and that one theme names as those it inherits from.
+/// The most themes that one search goes through, from the first and again from `default`; and the most that one theme
+/// names as those it inherits from.
 const MOST_THEMES: usize = 32;
 /// The most bytes read of a theme's description. It says what it inherits from in its first lines.
-const LONGEST_DESCRIPTION: u64 = 1 << 20;
+const LONGEST_DESCRIPTION: u64 = 64 << 10;
+/// The most files that one search reads and refuses, so that a folder of faulty ones takes a bounded time.
+const MOST_REFUSED: usize = 16;
 
 /// The cursor theme of a machine: its name, the size asked of it, and the folders where themes are looked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +37,8 @@ pub struct Theme {
 /// What a search found.
 #[derive(Debug, Default)]
 pub struct Found {
-    /// The cursor's pictures, the frames of an animation where there are several; none where no theme has it.
+    /// The cursor's pictures, the frames of an animation where there are several; none where no theme has it, nor an
+    /// arrow.
     pub pictures: Vec<Picture>,
     /// The files that bore its name and were refused, in the order tried.
     pub refused: Vec<RefusedFile>,
@@ -52,9 +58,9 @@ impl Theme {
     ///
     /// - its name is `XCURSOR_THEME`, else `default`;
     /// - its size is `XCURSOR_SIZE`, else 24, where it is not a number from 1 to 512;
-    /// - its folders are those of `XCURSOR_PATH`, a colon between two, where `~` is `HOME`; else those of
-    ///   libwayland-cursor: `icons` in `XDG_DATA_HOME` (else `~/.local/share`), `~/.icons`, `/usr/share/icons` and
-    ///   `/usr/share/pixmaps`. One that is not a whole path is passed over.
+    /// - its folders are those of `XCURSOR_PATH`, a colon between two, where `~` is `HOME`; else those that libXcursor and
+    ///   libwayland-cursor both look in: `icons` in `XDG_DATA_HOME` (else in `~/.local/share`), `~/.icons`,
+    ///   `/usr/share/icons` and `/usr/share/pixmaps`. A path that does not begin at the root is passed over.
     ///
     /// A variable set to nothing counts as not set.
     pub fn of_the_environment(variable: impl Fn(&str) -> Option<OsString>) -> Self {
@@ -64,6 +70,7 @@ impl Theme {
             Some(path) => folders_of(&path, home.as_deref()),
             None => {
                 let data = set("XDG_DATA_HOME").map(PathBuf::from);
+                let data = data.filter(|data| data.is_absolute());
                 let data = data.or_else(|| Some(home.as_ref()?.join(".local/share")));
                 let of_the_user = [
                     data.map(|data| data.join("icons")),
@@ -83,7 +90,7 @@ impl Theme {
         )
     }
 
-    /// The theme called `name`, looked for in `folders` in this order.
+    /// The theme called `name`, looked for in `folders` in this order; those that do not begin at the root are left out.
     pub fn new(name: impl Into<OsString>, size: u32, folders: Vec<PathBuf>) -> Self {
         let mut folders = folders;
         folders.retain(|folder| folder.is_absolute());
@@ -102,17 +109,27 @@ impl Theme {
     /// The cursor `shape`, a CSS name as `cursor-shape-v1` gives them, at the size nearest to `size`, in pixels.
     ///
     /// It is the first that can be read, looked for in the theme, in those that it inherits from, each followed by its
-    /// own, and in the theme `default`; a theme that several folders hold is all of them, the first one's files before
-    /// the others'. In each it is looked for by its name, then by the older ones that X11's programs gave it. Where none
-    /// has it, it is the cursor `default`, so that a theme that lacks one shows an arrow rather than nothing.
+    /// own, and in the theme `default` with its own; a theme that several folders hold is all of them, the first one's
+    /// files before the others'. In each theme it is looked for by its name, then by the older ones that X11's programs
+    /// gave the same cursor. Where none has it, all are looked in again for the cursors that come near it, then for an
+    /// arrow, so that a theme that lacks a cursor shows something.
     ///
-    /// libXcursor looks for one name at a time through all the themes, and stops at the first file, readable or not.
+    /// libXcursor looks for the one name that it is given. On purpose, this differs from it in four more things:
+    ///
+    /// - it goes on after a file that is refused, and ends after 16 of them;
+    /// - it goes through 32 themes at most before `default`, whatever their depth, where libXcursor bounds the depth alone;
+    /// - it goes on after a theme that inherits from the first one again, where libXcursor ends;
+    /// - it reads the first 64 KiB of a theme's description, passes over one that it cannot read, and takes any white space
+    ///   around a name, the end of a line of Windows' included.
     pub fn cursor(&self, shape: &str, size: u32) -> Found {
         let mut found = Found::default();
+        if !is_a_name(OsStr::new(shape)) {
+            return found;
+        }
         let themes = self.with_the_inherited();
-        let instead = (shape != "default").then_some("default");
-        for shape in std::iter::once(shape).chain(instead) {
-            for path in self.places_of(shape, &themes) {
+        let (its, arrow) = (names(shape), names("default"));
+        for names in [&its.same, its.near, &arrow.same, arrow.near] {
+            for path in self.places_of(names, &themes) {
                 let pictures = match open(&path) {
                     Ok(file) => read_pictures(&mut BufReader::new(file), size),
                     Err(error) if is_absent(&error) => continue,
@@ -125,19 +142,22 @@ impl Theme {
                     }
                     Err(why) => found.refused.push(RefusedFile { path, why }),
                 }
+                if found.refused.len() == MOST_REFUSED {
+                    return found;
+                }
             }
         }
         found
     }
 
-    /// Where `shape` may be, in order.
-    fn places_of(&self, shape: &str, themes: &[OsString]) -> impl Iterator<Item = PathBuf> {
+    /// Where a cursor of these names may be, in order.
+    fn places_of(&self, names: &[&str], themes: &[OsString]) -> impl Iterator<Item = PathBuf> {
         themes
             .iter()
             .flat_map(|theme| self.folders.iter().map(move |folder| folder.join(theme)))
             .flat_map(move |theme| {
                 let cursors = theme.join("cursors");
-                file_names(shape).map(move |name| cursors.join(name))
+                names.iter().map(move |name| cursors.join(name))
             })
     }
 
@@ -145,14 +165,17 @@ impl Theme {
     fn with_the_inherited(&self) -> Vec<OsString> {
         let mut known = HashSet::new();
         let mut themes = Vec::new();
-        // The next to look in is the last.
-        let mut waiting = vec![DEFAULT_THEME.into(), self.name.clone()];
-        while themes.len() < MOST_THEMES
-            && let Some(theme) = waiting.pop()
-        {
-            if is_a_name(&theme) && known.insert(theme.clone()) {
-                waiting.extend(self.inherited_by(&theme).into_iter().rev());
-                themes.push(theme);
+        for first in [self.name.clone(), DEFAULT_THEME.into()] {
+            let most = themes.len() + MOST_THEMES;
+            // The next to look in is the last.
+            let mut waiting = vec![first];
+            while themes.len() < most
+                && let Some(theme) = waiting.pop()
+            {
+                if is_a_name(&theme) && known.insert(theme.clone()) {
+                    waiting.extend(self.inherited_by(&theme).into_iter().rev());
+                    themes.push(theme);
+                }
             }
         }
         themes
@@ -186,25 +209,27 @@ fn folders_of(path: &OsStr, home: Option<&Path>) -> Vec<PathBuf> {
     let folders = path.as_bytes().split(|&byte| byte == b':');
     let folders = folders.filter_map(|folder| match folder.strip_prefix(b"~") {
         Some(rest) => {
-            let rest = rest.strip_prefix(b"/").unwrap_or(rest);
-            Some(home?.join(OsStr::from_bytes(rest)))
+            let slashes = rest.iter().take_while(|&&byte| byte == b'/').count();
+            Some(home?.join(OsStr::from_bytes(&rest[slashes..])))
         }
         None => Some(OsStr::from_bytes(folder).into()),
     });
     folders.collect()
 }
 
-/// Whether a theme can be called so: the name is a folder's, not a way to another place.
-fn is_a_name(theme: &OsStr) -> bool {
-    !theme.is_empty() && theme != "." && theme != ".." && !theme.as_bytes().contains(&b'/')
+/// Whether a theme or a cursor can be called so: one folder's or one file's name, not a way to another place.
+fn is_a_name(name: &OsStr) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.as_bytes().contains(&b'/')
 }
 
-/// Opens a file, and nothing else: opening a pipe would wait for its other end.
+/// Opens a file, and nothing else. `NONBLOCK`: opening a pipe would wait for its other end; it changes nothing for a file.
 fn open(path: &Path) -> io::Result<File> {
-    if !std::fs::metadata(path)?.is_file() {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = File::from(rustix::fs::open(path, flags, Mode::empty())?);
+    if !file.metadata()?.is_file() {
         return Err(io::Error::other("it is not a file"));
     }
-    File::open(path)
+    Ok(file)
 }
 
 fn is_absent(error: &io::Error) -> bool {

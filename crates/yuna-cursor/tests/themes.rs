@@ -92,18 +92,81 @@ fn what_a_theme_lacks_is_looked_for_in_those_it_inherits_from_each_with_its_own(
 }
 
 #[test]
-fn a_theme_with_the_older_name_alone_comes_before_those_it_inherits_from() {
+fn an_older_name_of_the_same_cursor_comes_before_the_themes_it_inherits_from() {
     let machine = Machine::new();
     machine.write("a/one/index.theme", "Inherits=two");
-    machine.cursor("a/one/cursors/hand1", 1);
+    machine.cursor("a/one/cursors/hand2", 1);
     machine.cursor("a/two/cursors/pointer", 2);
     assert_eq!(machine.shown("one", "pointer"), Some(1));
-    machine.cursor("a/one/cursors/hand2", 3);
+    machine.cursor("a/one/cursors/pointing_hand", 3);
     assert_eq!(
         machine.shown("one", "pointer"),
         Some(3),
         "the older names have an order"
     );
+}
+
+/// Phinger's themes for the left hand have a closed hand, `dnd-move`, and leave `move` to those for the right hand.
+#[test]
+fn a_cursor_that_is_only_near_comes_after_every_theme() {
+    let machine = Machine::new();
+    machine.write("a/left/index.theme", "Inherits=right");
+    machine.cursor("a/left/cursors/dnd-move", 1);
+    machine.cursor("a/left/cursors/forbidden", 1);
+    machine.cursor("a/left/cursors/left_ptr", 3);
+    machine.cursor("a/right/cursors/move", 2);
+    machine.cursor("a/right/cursors/crossed_circle", 2);
+    assert_eq!(machine.shown("left", "move"), Some(2));
+    assert_eq!(machine.shown("left", "not-allowed"), Some(2));
+    assert_eq!(
+        machine.shown("left", "no-drop"),
+        Some(1),
+        "nearer than an arrow"
+    );
+}
+
+#[test]
+fn the_theme_default_is_looked_in_however_many_come_before() {
+    let machine = Machine::new();
+    let many: Vec<_> = (0..200).map(|number| format!("none{number}")).collect();
+    machine.write("a/one/index.theme", format!("Inherits={}", many.join(",")));
+    machine.write("a/default/index.theme", "Inherits=last");
+    machine.cursor("a/default/cursors/pointer", 1);
+    machine.cursor("a/last/cursors/text", 2);
+    assert_eq!(machine.shown("one", "pointer"), Some(1));
+    assert_eq!(machine.shown("one", "text"), Some(2));
+}
+
+/// A pipe that nobody writes to would hold a plain opening for ever.
+#[test]
+fn a_pipe_is_refused_without_waiting() {
+    let machine = Machine::new();
+    fs::create_dir_all(machine.folder("a/one/cursors")).unwrap();
+    for pipe in ["a/one/cursors/pointer", "a/one/index.theme"] {
+        let made = std::process::Command::new("mkfifo")
+            .arg(machine.folder(pipe))
+            .status();
+        assert!(made.unwrap().success());
+    }
+    let found = Theme::new("one", 24, vec![machine.folder("a")]).cursor("pointer", 24);
+    assert!(found.pictures.is_empty());
+    assert_eq!(found.refused.len(), 1);
+}
+
+#[test]
+fn a_search_ends_after_sixteen_refused_files() {
+    let machine = Machine::new();
+    let many: Vec<_> = (0..20).map(|number| format!("bad{number}")).collect();
+    for bad in &many {
+        machine.write(
+            &format!("a/{bad}/cursors/pointer"),
+            "a text, longer than a header",
+        );
+    }
+    machine.write("a/one/index.theme", format!("Inherits={}", many.join(",")));
+    machine.cursor("a/default/cursors/pointer", 1);
+    let found = Theme::new("one", 24, vec![machine.folder("a")]).cursor("pointer", 24);
+    assert_eq!((found.pictures.len(), found.refused.len()), (0, 16));
 }
 
 #[test]
@@ -132,6 +195,7 @@ fn a_theme_is_a_folders_name_never_a_way_out() {
     let machine = Machine::new();
     machine.cursor("cursors/default", 1);
     machine.cursor("a/cursors/default", 2);
+    machine.cursor("a/one/cursors/x", 3);
     let elsewhere = machine.0.to_str().unwrap();
     machine.write(
         "a/one/index.theme",
@@ -140,6 +204,7 @@ fn a_theme_is_a_folders_name_never_a_way_out() {
     for name in ["one", "", ".", "..", elsewhere] {
         assert_eq!(machine.shown(name, "default"), None, "{name}");
     }
+    assert_eq!(machine.shown("one", "../../cursors/default"), None);
 }
 
 #[test]
@@ -226,6 +291,14 @@ fn the_environment_names_the_theme() {
         of(&[("XCURSOR_PATH", "~/mine:/x")]),
         Theme::new("default", 24, folders(&["/x"])),
         "no home"
+    );
+    assert_eq!(
+        of(&[("XCURSOR_PATH", "~//mine"), ("HOME", "/me")]),
+        Theme::new("default", 24, folders(&["/me/mine"]))
+    );
+    assert_eq!(
+        of(&[("XDG_DATA_HOME", "not/whole"), ("HOME", "/me")]),
+        of(&[("HOME", "/me")])
     );
     for size in ["0", "-1", "513", "99999999999", "big"] {
         assert_eq!(of(&[("XCURSOR_SIZE", size)]).size(), 24, "{size}");

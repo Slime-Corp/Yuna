@@ -34,6 +34,19 @@ fn a_picture_is_read_whole() {
 }
 
 #[test]
+fn a_picture_keeps_no_more_memory_than_its_pixels() {
+    let large = Picture {
+        width: 96,
+        height: 96,
+        pixels: vec![7; 96 * 96 * 4],
+        ..picture(0)
+    };
+    let bytes = file(&[Entry::picture(96, large)]);
+    let pixels = &read(&bytes, 96).unwrap()[0].pixels;
+    assert_eq!(pixels.capacity(), pixels.len());
+}
+
+#[test]
 fn the_nearest_size_is_read_with_all_its_pictures_in_their_order() {
     let entries = [
         Entry::picture(24, picture(1)),

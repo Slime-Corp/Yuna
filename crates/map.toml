@@ -60,7 +60,7 @@ yuna-surfaces = { level = 1 }
 yuna-seat = { level = 1 }
 # One crate per outside library; they never depend on each other.
 yuna-loop = { level = 2 }
-# Of level 2 for the files it reads, the themes'; it uses no outside library.
+# Of level 2 for the files it reads, the themes'.
 yuna-cursor = { level = 2 }
 yuna-wayland = { level = 2, unsafe-code = true }
 yuna-render = { level = 2, unsafe-code = true }

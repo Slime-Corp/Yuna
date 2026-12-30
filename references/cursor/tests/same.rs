@@ -24,7 +24,8 @@ fn folders() -> &'static [PathBuf; 2] {
             fs::create_dir_all(folder).unwrap();
         }
         let path = std::env::join_paths(&folders).unwrap();
-        // SAFETY: one test alone of this program reads or writes the environment, here, before libXcursor does.
+        // SAFETY: the standard library locks the environment while Rust reads or writes it, as proptest does in the other
+        // test; libXcursor alone reads it otherwise, once, on this thread and after this.
         unsafe { std::env::set_var("XCURSOR_PATH", path) };
         folders
     })
@@ -42,16 +43,29 @@ fn has_the_size_0(bytes: &[u8]) -> bool {
     entries.any(|entry| entry == (0xfffd_0002, 0))
 }
 
-/// A theme: in each folder, the names of the cursors it has, and the later themes that its description names, if it has
-/// one.
-type Made = [(BTreeSet<usize>, Option<Vec<usize>>); 2];
+/// A theme: in each folder, the names of the cursors it has, and its description, if it has one.
+type Made = [(BTreeSet<usize>, Option<Description>); 2];
+
+/// The later themes that a description names, how it begins its line, and what it writes between two names.
+type Description = (Vec<usize>, &'static str, &'static str);
 
 const NAMES: [&str; 3] = ["x", "y", "z"];
 
 fn themes() -> impl Strategy<Value = Vec<Made>> {
     let cursors = prop::collection::btree_set(0..NAMES.len(), 0..2);
-    let inherited = prop::option::of(prop::collection::vec(1..5usize, 0..4));
-    let part = (cursors, inherited);
+    let begins = [
+        "Inherits=",
+        "Inherits  =  ",
+        "Inheritsnot=x\nInherits=",
+        "# Inherits=x\nInherits=;",
+    ];
+    let between = [",", ";", ", ", " ; ", " ", "\t", ";;"];
+    let description = (
+        prop::collection::vec(1..5usize, 1..4),
+        prop::sample::select(begins.to_vec()),
+        prop::sample::select(between.to_vec()),
+    );
+    let part = (cursors, prop::option::of(description));
     prop::collection::vec([part.clone(), part], 1..7)
 }
 
@@ -85,7 +99,11 @@ proptest! {
         static CASE: AtomicU32 = AtomicU32::new(0);
         let case = CASE.fetch_add(1, Ordering::Relaxed);
         let folders = folders();
-        let name = |theme: usize| format!("{case}-{theme}");
+        // The last is `default`, where every search ends.
+        let name = |theme: usize| match theme + 1 == themes.len() {
+            true => "default".to_owned(),
+            false => format!("{case}-{theme}"),
+        };
         for (at, theme) in themes.iter().enumerate() {
             for (part, (folder, (cursors, inherited))) in folders.iter().zip(theme).enumerate() {
                 let folder = folder.join(name(at));
@@ -95,10 +113,10 @@ proptest! {
                     let file = common::file(&[common::Entry::picture(24, common::picture(mark))]);
                     fs::write(folder.join("cursors").join(NAMES[cursor]), file).unwrap();
                 }
-                if let Some(inherited) = inherited {
+                if let Some((inherited, begins, between)) = inherited {
                     // Later themes alone: libXcursor ends its whole search at some of the loops.
                     let inherited: Vec<_> = inherited.iter().map(|by| name(at + by)).collect();
-                    let description = format!("[Icon Theme]\nInherits = {}\n", inherited.join(", "));
+                    let description = format!("[Icon Theme]\n{begins}{}\nInherits=x\n", inherited.join(between));
                     fs::write(folder.join("index.theme"), description).unwrap();
                 }
             }
