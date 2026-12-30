@@ -130,6 +130,24 @@ fn a_program_hides_the_cursor_or_draws_its_own() {
     assert_eq!(scene.compositor.pointer(scene.seat).cursor, "surface");
 }
 
+/// A window is no cursor: asked with an old serial, nothing happens; with the last, its program is
+/// ended, as `wl_pointer` has it.
+#[test]
+fn a_window_asked_as_a_cursor_is_an_error() {
+    let mut scene = Scene::new();
+    let (mut program, window) = scene.program();
+    scene.move_to(scene.place(window, (0.0, 0.0)));
+    program.roundtrip(&mut scene.compositor);
+    let entered = program.pointer_enter_serial();
+    let surface = program.client.window(0).surface.clone();
+    program.set_cursor(entered.wrapping_sub(1), Some(&surface));
+    program.roundtrip(&mut scene.compositor);
+    assert_eq!(scene.compositor.pointer(scene.seat).cursor, "default");
+    program.set_cursor(entered, Some(&surface));
+    let error = program.client.protocol_error(&mut scene.compositor);
+    assert_eq!((error.interface.as_str(), error.code), ("wl_pointer", 0));
+}
+
 /// A cursor shape that the protocol does not know ends its program, as cursor-shape-v1 has it.
 #[test]
 fn an_unknown_cursor_shape_is_an_error() {
