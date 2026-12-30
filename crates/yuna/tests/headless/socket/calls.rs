@@ -246,7 +246,12 @@ fn a_program_a_script_starts_ends_with_yuna() {
     let alive = |pid: i32| {
         fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| line.starts_with(b"sleep"))
     };
-    assert!(alive(pid));
+    // Its process bears its program's name once it runs it, which may come after the answer.
+    let patience = Instant::now() + PATIENCE;
+    while !alive(pid) {
+        assert!(Instant::now() < patience, "`sleep` never ran");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let runtime = yuna.folder.join("runtime");
     let left = || -> Vec<_> {
         let entries = fs::read_dir(&runtime).expect("the runtime folder");
