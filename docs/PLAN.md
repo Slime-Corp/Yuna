@@ -33,8 +33,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   on played ones that are busy, late, refuse or go away. The drawing and the captures leave `State` with
   [M2.23](plan/m2.23-the-core.md), as the owner chose.
 - **M2.24, the event loop**: under way since 2026-12-30, beside M2.12e ([its file](plan/m2.24-the-event-loop.md),
-  [rules](rules/event-loop.md)). `yuna-loop` is written, and compared with calloop in `references/loop`; Yuna still runs on calloop.
-  **Next**: wire it, then a week of agents' use on a trial build before it enters `main`. M2.23 and M2.17 wait for it.
+  [rules](rules/event-loop.md)). `yuna-loop` is in `main`, compared with calloop in `references/loop`; there, Yuna still runs on
+  calloop. Yuna on its own loop is on the branch `m2.24-switch` (#74), checked and reviewed. **Next**: the week of agents' use, from the
+  day the owner switches to the trial build, then [the merge](plan/m2.24-the-event-loop.md#the-trial). M2.23 and M2.17 wait for it.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
