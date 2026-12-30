@@ -285,10 +285,12 @@ fn keys_behind_a_keymap_that_is_never_read_are_typed_with_the_one_before() {
         let status = std::fs::read_to_string(format!("/proc/{pid}/status"));
         status.is_ok_and(|status| status.contains("State:\tT"))
     };
-    let stopped = (0..100).find_map(|_| {
+    let layouts = [("us", "q"), ("fr", "a")];
+    let stopped = (0..100).find_map(|attempt| {
         wait_for_keymaps(&mut compositor);
         let before = keymap_readers();
-        driver.change_keymap(keyboard, "fr");
+        let (_, typed_before) = layouts[attempt % 2];
+        driver.change_keymap(keyboard, layouts[(attempt + 1) % 2].0);
         driver.client.send();
         compositor.dispatch(None).expect("Yuna reads the keymap");
         let reader = keymap_readers()
@@ -300,16 +302,16 @@ fn keys_behind_a_keymap_that_is_never_read_are_typed_with_the_one_before() {
         while !is_stopped(&reader) && Instant::now() < until {
             std::thread::yield_now();
         }
-        is_stopped(&reader).then_some(reader)
+        is_stopped(&reader).then_some((reader, typed_before))
     });
-    let stopped = stopped.expect("a reader stopped before its end");
+    let (stopped, typed_before) = stopped.expect("a reader stopped before its end");
     on_a.state.typed.clear();
     driver.key(keyboard, KEY_Q, true);
     driver.key(keyboard, KEY_Q, false);
     driver.client.send();
     wait_for_keymaps(&mut compositor);
     on_a.roundtrip(&mut compositor);
-    assert_eq!(on_a.state.typed.len(), 1, "typed once");
+    assert_eq!(on_a.state.typed, typed_before);
     let deadline = Instant::now() + Duration::from_secs(20);
     while keymap_readers().contains(&stopped) {
         assert!(Instant::now() < deadline, "its reader is reaped");
