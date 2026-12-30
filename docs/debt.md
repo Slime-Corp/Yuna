@@ -870,6 +870,9 @@ Yuna's code were not traced, but where one is named.
 
 ## Tests and examples
 
+- `a_program_a_script_starts_ends_with_yuna` fails rarely on a loaded machine, seen since 2026-12-29: `yuna msg call spawn start`
+  answers no JSON, and no program started. Cause unknown; not seen again in 840 runs side by side. The test now shows the exit code and the
+  error: whoever sees it fail keeps that message, which says why.
 - `yuna-bench`'s test `jobs_run_their_batches_at_once` tells that three batches run together by
   their time, under 2 s where one after another takes 3: on a machine whose processor or disk other
   builds fill it takes 3 to 11 s, and `scripts/check.sh` fails, as on 2026-12-24. So did, once, the
