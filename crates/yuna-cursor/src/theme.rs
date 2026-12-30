@@ -39,7 +39,8 @@ pub struct Found {
     /// The cursor's pictures, the frames of an animation where there are several; none where no theme has it, nor an
     /// arrow.
     pub pictures: Vec<Picture>,
-    /// The files that bore its name and were refused, in the order tried.
+    /// The files that bore its name and were refused, in the order tried; past 16, those that could not be opened are left
+    /// out.
     pub refused: Vec<RefusedFile>,
 }
 
@@ -144,8 +145,10 @@ impl Theme {
                         Ok(file) => file,
                         Err(error) if is_absent(&error) => continue,
                         Err(error) => {
-                            let why = error.into();
-                            found.refused.push(RefusedFile { path, why });
+                            if found.refused.len() < MOST_REFUSED {
+                                let why = error.into();
+                                found.refused.push(RefusedFile { path, why });
+                            }
                             continue;
                         }
                     };

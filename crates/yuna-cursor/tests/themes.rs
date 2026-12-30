@@ -146,7 +146,9 @@ fn a_themes_own_near_cursor_comes_before_the_theme_default() {
     machine.cursor("a/two/cursors/left_ptr", 2);
     machine.cursor("a/default/cursors/all-resize", 3);
     machine.cursor("a/default/cursors/pointer", 4);
+    machine.cursor("a/default/cursors/context-menu", 5);
     assert_eq!(machine.shown("one", "all-resize"), Some(1));
+    assert_eq!(machine.shown("one", "context-menu"), Some(5));
     assert_eq!(
         machine.shown("one", "pointer"),
         Some(4),
@@ -190,6 +192,7 @@ fn files_that_cannot_be_opened_do_not_end_a_search() {
     folders.push(machine.folder("b"));
     let found = Theme::new("one", 24, folders).cursor("ew-resize", 24);
     assert_eq!(found.pictures, [picture(1)]);
+    assert_eq!(found.refused.len(), 16, "the others are not told");
 }
 
 #[test]

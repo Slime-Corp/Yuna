@@ -4,7 +4,8 @@
 pub(crate) struct Names<'a> {
     /// Its CSS name, then those that X11's programs gave to the same cursor, which are all that an older theme has.
     pub(crate) same: Vec<&'a str>,
-    /// Those of cursors that only come near it, the nearest first: for where no theme has the cursor itself.
+    /// Those of cursors that only come near it, the nearest first: for a theme that lacks the cursor itself, as do those it
+    /// inherits from. An arrow is none of them: it is what shows when nothing else does.
     pub(crate) near: &'static [&'static str],
 }
 
@@ -12,7 +13,6 @@ pub(crate) struct Names<'a> {
 pub(crate) fn names(shape: &str) -> Names<'_> {
     let (same, near): (&[&str], &[&str]) = match shape {
         "default" => (&["left_ptr"], &["arrow", "top_left_arrow"]),
-        "context-menu" => (&[], &["left_ptr"]),
         "help" => (&["question_arrow", "whats_this"], &["left_ptr_help"]),
         "pointer" => (&["pointing_hand", "hand2"], &["hand1", "hand"]),
         "progress" => (&["left_ptr_watch", "half-busy"], &[]),
@@ -23,13 +23,13 @@ pub(crate) fn names(shape: &str) -> Names<'_> {
         "vertical-text" => (&[], &["text", "xterm", "ibeam"]),
         "alias" => (&["link"], &["dnd-link"]),
         "copy" => (&[], &["dnd-copy"]),
-        "move" => (&[], &["fleur", "size_all", "dnd-move"]),
+        "move" => (&[], &["fleur", "size_all"]),
         "no-drop" => (
             &[],
             &["dnd-no-drop", "dnd-none", "forbidden", "crossed_circle"],
         ),
         "not-allowed" => (&["crossed_circle"], &["forbidden", "circle"]),
-        "grab" => (&["openhand"], &["hand1"]),
+        "grab" => (&["openhand"], &[]),
         "grabbing" => (&["closedhand"], &["dnd-move", "fleur"]),
         "e-resize" => (&["right_side"], &[]),
         "n-resize" => (&["top_side"], &[]),
