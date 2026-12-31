@@ -64,8 +64,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones begin beside
-  2a, one at a time, as a session of 2a ends: M2.30, done on 2026-12-31 ([the test machine](rules/test-machine.md)), M2.34, then M2.29. The others wait
-  for 2a's gate.
+  2a, one at a time, as a session of 2a ends: M2.30 and M2.34, done, and
+  [M2.29](plan/m2.29-the-agents-server-on-uwuis-d-bus.md), under way since the same day. The others wait for 2a's gate.
 - **M2.34, the configuration**: done on 2026-12-31 ([rules](rules/configuration.md)). `yuna --headless --config` starts on a file, which no
   damage keeps from starting; `yuna --check-config` says what is wrong in it.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
