@@ -732,8 +732,10 @@ impl State {
 
     /// Arranges every output, turns what moved into motion, tells each window its size and
     /// states, and moves each between shown and hidden. While the session is locked, all are hidden
-    /// and none moves.
+    /// and none moves. First, the X11 windows' limits follow their seat's outputs, if those changed: the
+    /// windows are then sized once, by the limits they keep.
     pub(crate) fn arrange(&mut self) {
+        self.x11_limits_follow_outputs();
         self.layout_dirty = false;
         let mut change = std::mem::take(&mut self.layout_change);
         let is_locked = self.is_locked();
@@ -1016,7 +1018,7 @@ impl State {
         let due = menus
             .chain(layers)
             .chain(self.hidden_frames.earliest())
-            .chain(self.drawing.lock_frames.earliest())
+            .chain(self.drawing.unshown_frames.earliest())
             .min();
         self.clock.disarm(Deadline::HiddenFrames);
         if let Some(at) = due {
@@ -1055,45 +1057,46 @@ impl State {
                 self.send_layer_surface_frames(&surface, now);
             }
         }
-        for surface in self.drawing.lock_frames.take_due(now) {
+        for surface in self.drawing.unshown_frames.take_due(now) {
             self.counters.frame_callbacks += send_frame_callbacks(&surface, now);
         }
         self.arm_hidden_frames();
     }
 
-    /// The lock surface `surface`, which no output shows, may wait for frame callbacks: they come
-    /// [`HIDDEN_FRAME_INTERVAL`] later, so that a locker that waits for them before it hears that
-    /// its output went, or that its lock is over, never waits for ever.
-    pub(crate) fn unshown_lock_surface_waits(&mut self, surface: &WlSurface) {
+    /// `surface`, which is no window's and which no output shows, may wait for frame callbacks: they
+    /// come [`HIDDEN_FRAME_INTERVAL`] later. So a locker that waits for them before it hears that its
+    /// output went, or that its lock is over, never waits for ever; nor does the program of an X11
+    /// window that Yuna never shows, past a cap, which Xwayland paces by them.
+    pub(crate) fn unshown_surface_waits(&mut self, surface: &WlSurface) {
         let id = surface.id();
-        if self.drawing.lock_frames.waits.contains_key(&id) || !waits_for_frame(surface) {
+        if self.drawing.unshown_frames.waits.contains_key(&id) || !waits_for_frame(surface) {
             return;
         }
         let due = self.clock.now().saturating_add(HIDDEN_FRAME_INTERVAL);
-        let LockFrames { frames, waits } = &mut self.drawing.lock_frames;
+        let UnshownFrames { frames, waits } = &mut self.drawing.unshown_frames;
         waits.insert(id, frames.add(due, surface.clone()));
         self.clock.arm(Deadline::HiddenFrames, due);
     }
 
-    /// The lock surface `surface` is gone.
-    pub(crate) fn lock_surface_stops_waiting(&mut self, surface: &WlSurface) {
-        let LockFrames { frames, waits } = &mut self.drawing.lock_frames;
+    /// `surface` is gone, or an output may show it from now on.
+    pub(crate) fn unshown_surface_stops_waiting(&mut self, surface: &WlSurface) {
+        let UnshownFrames { frames, waits } = &mut self.drawing.unshown_frames;
         if let Some(wait) = waits.remove(&surface.id()) {
             frames.remove(wait);
         }
     }
 }
 
-/// The lock surfaces that no output shows any more and that wait for frame callbacks. Each counts
-/// once, until they are sent or it goes: a client makes as many as it likes, and none costs a walk
+/// The surfaces that are no window's, that no output shows and that wait for frame callbacks: the lock's, once
+/// their output went, and those of X11 windows that Yuna never shows. Each counts once, until they are sent or it goes: a client makes as many as it likes, and none costs a walk
 /// of the others.
 #[derive(Debug, Default)]
-pub(crate) struct LockFrames {
+pub(crate) struct UnshownFrames {
     frames: HiddenFrames,
     waits: HashMap<ObjectId, HiddenWait>,
 }
 
-impl LockFrames {
+impl UnshownFrames {
     fn earliest(&self) -> Option<Duration> {
         self.frames.earliest()
     }

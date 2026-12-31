@@ -19,7 +19,8 @@ use std::rc::Rc;
 use rustix::io::Errno;
 use rustix::net::{RecvFlags, SendFlags};
 use uwui_x11::connection::{
-    Asked, Connection, Failure as Refusal, Happened, Limits, Message, Opening, Progress, Unsent,
+    Asked, Connection, Failure as Refusal, Happened, Limits, Message, Opening, Progress,
+    RequestNumber, Unsent,
 };
 use uwui_x11::protocol::xproto::{
     Atom, ChangeProperty, ClientMessage, ClientMessageData, EventMask, GetInputFocus,
@@ -135,8 +136,14 @@ impl ManagerConnection {
 
     /// Makes a request that has no answer: its failure, if it fails, comes by [`ManagerConnection::next`].
     pub(crate) fn send<O: Order>(&self, order: &O) -> Result<(), Failure> {
-        self.wire.borrow_mut().send(order)?;
+        self.send_numbered(order)?;
         Ok(())
+    }
+
+    /// Makes a request that has no answer, and gives its number: an event says up to which one the server had
+    /// read.
+    pub(crate) fn send_numbered<O: Order>(&self, order: &O) -> Result<RequestNumber, Failure> {
+        Ok(self.wire.borrow_mut().send(order)?)
     }
 
     /// Makes a request that has an answer, which [`ManagerConnection::answer`] waits for. Several are asked, then

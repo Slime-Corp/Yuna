@@ -221,7 +221,7 @@ read again.
   commits of its client wait for their drawing, with the depth times their number, 512 at most.
 - A Yuna serves one seat, and parts of it still sort by seat what holds one entry
   ([ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)). Each goes with the milestone that rewrites
-  its part, all at Stage 2a: the Xwaylands' map at M2.17 (the X11 manager, a task); the layout's
+  its part, all at Stage 2a: the layout's
   branch per seat, `yuna-motion`'s `Change::InstantFor`, the MCP server's maps and the rest
   auditor's at M2.19 (the switch).
 - An offer of a selection stays readable after its client loses the focus, where
@@ -326,7 +326,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   the X11 manager's events of no window, selections and drags, are its seat's alone, and a
   program whose process XRes cannot tell is named without one. Its draws are its seat's
   Xwayland's, the one Wayland client of every X11 program. Kept: what is shown of an X11 program
-  is its windows'; revisited when the X11 manager becomes a task, at Stage 2a, M2.17.
+  is its windows'. XRes could name who took a selection or drags, at one more question for each: a wake that comes
+  of its user's copy or drag, never of a program at rest, which is what the auditor looks for.
 - Damage is not followed by client: a commit counts among a frame's causes when it brought a
   buffer, whatever part of the frame it damaged. Kept: the frame record names each commit's
   window, and damage is per output, in Smithay's tracker and in the scene's lists.
@@ -454,7 +455,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   - A change point that does not mark tells its fact late, or never. The oracle test
     (`crates/yuna/tests/headless/event_stream.rs`) finds the marks its random steps reach; X11
     windows' are not among them, their texts and unresponsiveness tested by their own stories
-    alone. Kept: each core that replaces today's state (M2.13 to M2.17) keeps the oracle.
+    alone. Kept: each core that replaces today's state (M2.13 to M2.16) keeps the oracle.
   - A window that opens and closes before a build is read at its close: one whose client left
     first is told opened without its process id, and an X11 window destroyed before it was
     unmapped, or whose Xwayland ended, without its texts. A change of a window's process id
@@ -895,8 +896,11 @@ Yuna's code were not traced, but where one is named.
   named and each frame recorded (M2.4d); followed by Stage 2a, M2.18a (the programs contained).
 - The parity script has no scenario for popups, X11 windows or subsurfaces; the held
   captures (`captures_held/`) hold how they look, not what they cost. Paid before the milestones
-  that rewrite them: subsurfaces at M2.16 (the store, wired), popups at M2.13;
-  X11 windows at M2.17 (the X11 manager, a task), whose manager now runs in Yuna's loop.
+  that rewrite them: subsurfaces at M2.16 (the store, wired), popups at M2.13. X11 windows had none as M2.17
+  moved their manager into Yuna's loop: the script gives two builds the same work period by period,
+  and Xwayland, a program of its own between the client and Yuna, commits when it comes to it, so that
+  the two sides' counts would differ. Such a scenario needs Xwayland to be waited for at each period:
+  paid before M2.19, which takes X11 windows' surfaces from Smithay.
 - `yuna mcp`'s start is measured on the desktop alone: the laptop and the lowest machine are not,
   and no budget holds with programs open
   ([ADR-0100](adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)). Paid at Stage 2b, with
@@ -913,6 +917,10 @@ Yuna's code were not traced, but where one is named.
   half of them must read 3 for that verdict. Kept: it is measured again before it is believed.
   So is `full`'s "heap growth a frame", read once a side: on 2026-12-28, the pinned baseline read -5.00
   bytes where it had read 0.00 or -0.25, and a head at 0.00 was called worse.
+- The story of 5,000 X11 windows and menus failed once in CI (2026-12-31, played screens, an unoptimised build): 31 rounds in a
+  row ended without the sentinel's frame, due, and it passed on its next try. Its cause is not known. 33 runs on GitHub's
+  machines and about twelve on a loaded processor showed no such round; neither did a frame held 100 ms in flight, nor
+  the loop stopped from 20 to 155 ms. It now tells of each such round when it fails. Looked at again at its next failure.
 
 ## XWayland
 
@@ -920,7 +928,8 @@ Yuna's code were not traced, but where one is named.
   (`xwayland/windows.rs`, `answers`). When a window's frame extents change before it answers, its size changes with the
   frame it had already sent; the window is then placed by it until its next commit, and in
   scrolling columns the first of two may end out of view until the focus moves. Seen in the layout's model alone.
-  `_NET_WM_SYNC_REQUEST` would name the answering commit; taken up with the X11 manager's task at Stage 2a, M2.17.
+  `_NET_WM_SYNC_REQUEST` would name the answering commit, for the programs that take it alone: the
+  size would still answer for the others. Kept at M2.17: no program was seen to do it.
 - In scrolling columns, a column that leaves full width beside another is placed by the width it is about to leave until its
   client answers: the view follows it, and the other may end out of view until the focus moves. Leaving fullscreen no longer
   does it ([rules](rules/layouts.md)). To take up with the first change of full width.
@@ -968,10 +977,6 @@ Yuna's code were not traced, but where one is named.
 
   A passive grab on the proxy that replays the press was tried and not finished. Kept: the owner's
   choice; looked at again at Stage 2a, M2.17, with Yuna's own X11 window manager.
-- An X11 window just opened covers, in X11, the windows Yuna draws beside it, until the manager has
-  moved it, some milliseconds on a loaded machine: a press then goes to it, not to the X11 window
-  drawn under the pointer. The stories of `x11_drags.rs` wait for the place. Paid at Stage 2a, M2.17
-  (the X11 manager, a task).
 - `finish` on an offer of a selection is ignored, where `wl_data_offer` makes it an error; a source's
   `target` may name a type it never offered, as its target said it. No toolkit is known to do
   either. Kept.
@@ -1066,26 +1071,17 @@ Yuna's code were not traced, but where one is named.
   as any window: tiled, unless it names a parent. Paid at Stage 2c, with the rules per
   application.
 - An X11 window's minimum size is bounded by its seat's largest output, and follows the outputs
-  as they change; its own size, kept on an axis the layout leaves to it, is not bounded by them.
-  The limits follow the outputs after the windows were sized: one more configure per output
-  change, bounded, which moving the follow-up before the arrangement would remove. No story makes
-  that follow-up matter: removing an output re-sizes X11 windows through another path in every
-  scenario tried. Paid at Stage 2a, M2.17 (the X11 manager, a task).
+  as they change; its own size, kept on an axis the layout leaves to it, is not bounded by them. Kept.
 - An X11 client's windows are bounded per connection: the manager reads the properties of 1,000
   of one X11 client, each title and class kept to 4 KiB, about 35 KiB a window measured on Yuna's
   side, and Xwayland's own 194 KiB ([measurements](measurements.md)). A program that opens many
   connections multiplies it. A window past the 1,000 is never shown, even after its client's
-  other windows go, and its surface gets no frame callbacks: a program that paces it with
-  Present might wait on it, not checked. Unmapped windows of a Wayland client are left unbounded
-  until Stage 2a, M2.16, the owner chose on 2026-11-18 ([above](#the-headless-compositor)). The
-  missing frame callbacks of a window past the 1,000 are paid at Stage 2a, M2.17 (the X11 manager, a
-  task).
-- Override-redirect windows past their client's 1,000, or past the menus' caps, are not lowered:
-  they may lie above windows Yuna shows and take their clicks. A managed window past the 1,000
-  made override-redirect and raised stays on top until the next full restack, which sends one
-  `ConfigureWindow` for each mapped window past the limit, their number unbounded (4,000 in the
-  flood story). Stacking the new bottom just below the old one, when it stays mapped, would need
-  one. Paid at Stage 2a, M2.17 (the X11 manager, a task).
+  other windows go. Unmapped windows of a Wayland client are left unbounded
+  until Stage 2a, M2.16, the owner chose on 2026-11-18 ([above](#the-headless-compositor)).
+- An override-redirect window past the menus' caps, within its client's 1,000, is not lowered: it may lie above
+  windows Yuna shows and take their clicks. Kept: it may show later, at its place in X11's stacking, which
+  lowering it would lose: one past its client's 64 at its next map or commit, one past its Xwayland's 256 once
+  another menu goes. Four programs with 64 menus open each, or one with as many connections, reach the second.
 - An X11 client's `_NET_ACTIVE_WINDOW` is taken as xdg-activation without a token: the window
   takes the focus only when its client has it already; a pager's request (source 2) is no better.
   Revisited at Stage 2c, with Hollow's taskbar.
@@ -1098,10 +1094,6 @@ Yuna's code were not traced, but where one is named.
 - Commands to a manager go at the end of the round that made them; the X11 focus and a window's
   place reach Xwayland on its manager's connection, the keyboard's `enter` on its Wayland one, in
   no set order between them. Kept: no client found that depends on the order.
-- Two X11 stories, `the_x11_cap_counts_x11_clients_not_xwayland` and the 5,000-window flood of
-  `x11_misbehaving.rs`, name the layout's 1,000 where the properties' bound,
-  `MAX_PROPERTIES_PER_CLIENT`, of the same figure, stops the windows. Paid at Stage 2a, M2.17 (the
-  X11 manager, a task).
 
 ## Architecture
 
@@ -1243,8 +1235,6 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   ([ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md)).
   Kept: the locker's surfaces are a client's and must show; the core reads one tree for the lock, its
   surface's, and `crates/yuna/tests/headless/session_lock.rs` looks at every pixel it gives.
-- An X11 drag under way as the session locks goes on, finding nothing: the X11 program holds the pointer by a grab of its
-  own. The locker's pointer may then wait up to 5 s for the drag's end. Paid at M2.17 (the X11 manager).
 - A locker that is frozen, not dead, keeps its seat locked until its program is ended. Paid at Stage 2b, with the ping
   ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)).
 - A view holds no rate or priority yet, which

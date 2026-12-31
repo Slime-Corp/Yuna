@@ -1265,6 +1265,13 @@ impl State {
         self.apply_drag_effects(effects);
     }
 
+    /// The session locks: the X11 programs' drags end, whose source the pointer waits for. The X11
+    /// program may hold X11's pointer still, by a grab of its own; the seat's goes to the locker.
+    pub(crate) fn x11_drags_end(&mut self) {
+        let effects = self.x11.drags.sessions.end_awaiting_x11_source();
+        self.apply_drag_effects(effects);
+    }
+
     /// The seat closes: its drags end, refused.
     pub(crate) fn drags_seat_closed(&mut self) {
         let effects = self.x11.drags.sessions.close();

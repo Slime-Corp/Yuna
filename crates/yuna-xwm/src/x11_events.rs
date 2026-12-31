@@ -8,7 +8,7 @@
 //! [`Manager::event`]; `reading.rs` reads the properties they call for; the state they change is
 //! `lib.rs`'s.
 
-use uwui_x11::connection::{Failure as Refusal, Happened};
+use uwui_x11::connection::{Failure as Refusal, Happened, RequestNumber};
 use uwui_x11::protocol::Event;
 use uwui_x11::protocol::sync::{Alarm, DestroyAlarm};
 use uwui_x11::protocol::xproto::{
@@ -45,6 +45,7 @@ impl Manager<'_> {
         let Happened {
             event,
             is_from_a_client,
+            request,
             ..
         } = happened;
         // Any X11 client may send any event to any window (`SendEvent`): the server marks it as
@@ -77,13 +78,13 @@ impl Manager<'_> {
                     self.track(moved.window, geometry, moved.override_redirect)
                         .await?;
                 } else {
-                    self.forget(moved.window);
+                    self.forget(moved.window, request);
                 }
             }
             Event::DestroyNotify(destroyed) => {
                 self.bridge.window_destroyed(destroyed.window);
                 self.xdnd.window_destroyed(destroyed.window)?;
-                self.forget(destroyed.window);
+                self.forget(destroyed.window, request);
             }
             Event::MapRequest(request) => {
                 let past_limit = self
@@ -123,7 +124,7 @@ impl Manager<'_> {
             // A client withdrawing its window sends a synthetic one too (ICCCM 4.1.4): either
             // comes first, the other finds it unmapped.
             Event::UnmapNotify(unmapped) => self.unmapped(unmapped.window)?,
-            Event::ConfigureNotify(configured) => self.configured(&configured),
+            Event::ConfigureNotify(configured) => self.configured(&configured)?,
             Event::CirculateNotify(circulated) => {
                 let window = circulated.window;
                 let above = match circulated.place {
@@ -131,6 +132,7 @@ impl Manager<'_> {
                     _ => None,
                 };
                 self.restacked(window, above);
+                self.keep_below_the_floor(window)?;
             }
             Event::ConfigureRequest(request) => self.configure_request(&request),
             Event::PropertyNotify(changed) => {
@@ -187,7 +189,8 @@ impl Manager<'_> {
         geometry: X11Rect,
         override_redirect: bool,
     ) -> Result<(), Failure> {
-        if window == self.own || window == self.xdnd.proxy() || self.windows.contains_key(&window) {
+        let is_own = [self.own, self.xdnd.proxy(), self.floor].contains(&window);
+        if is_own || self.windows.contains_key(&window) {
             return Ok(());
         }
         let client = window & !self.resource_mask;
@@ -213,7 +216,7 @@ impl Manager<'_> {
                 "an X11 window past its client's limit is followed without its properties"
             );
             self.windows.insert(window, tracked);
-            return Ok(());
+            return self.put_below_the_floor(window);
         }
         *with_properties += 1;
         // Selected before the properties are read, so that no change between falls through.
@@ -241,13 +244,25 @@ impl Manager<'_> {
         Ok(())
     }
 
-    /// Forgets a window gone from the root, and tells Yuna, if Yuna was told of it.
-    fn forget(&mut self, window: Window) {
+    /// Forgets a window gone from the root, and tells Yuna, if Yuna was told of it. X11 had read the
+    /// manager's requests up to `read` as it went.
+    fn forget(&mut self, window: Window, read: RequestNumber) {
         self.bridge.window_left(window);
         let Some(tracked) = self.windows.remove(&window) else {
             return;
         };
         self.order.retain(|&stacked| stacked != window);
+        // Another window may take its id: it was not stacked yet.
+        if let Some(place) = self.restacked.iter().position(|&stacked| stacked == window) {
+            self.restacked.remove(place);
+            if self.restacked_by.is_some_and(|last| read < last) {
+                // It went before X11 stacked the windows: X11 refused to put the one above it there,
+                // and those above that one followed it.
+                self.in_place = self.in_place.min(place);
+            } else if place < self.in_place {
+                self.in_place -= 1;
+            }
+        }
         self.unlist(window);
         if tracked.past_limit {
             return;
@@ -267,8 +282,9 @@ impl Manager<'_> {
 
     /// A window moved, changed size or was restacked. An override-redirect window's new
     /// rectangle goes to Yuna, which draws it where its client puts it; so does its new place in
-    /// the stacking once it is mapped. A managed window's place is Yuna's own already.
-    fn configured(&mut self, configured: &ConfigureNotify) {
+    /// the stacking once it is mapped. A managed window's place is Yuna's own already. A window past its
+    /// client's limit that its client raised above the floor goes back below it.
+    fn configured(&mut self, configured: &ConfigureNotify) -> Result<(), Failure> {
         let window = configured.window;
         let above = Some(configured.above_sibling).filter(|&sibling| sibling != NONE);
         let Some(tracked) = self.windows.get_mut(&window) else {
@@ -276,7 +292,7 @@ impl Manager<'_> {
             if window == self.xdnd.proxy() {
                 self.restacked(window, above);
             }
-            return;
+            return Ok(());
         };
         let rect = X11Rect {
             x: i32::from(configured.x),
@@ -291,6 +307,22 @@ impl Manager<'_> {
             self.post(ManagerEvent::Configured { window, rect });
         }
         self.restacked(window, above);
+        self.keep_below_the_floor(window)
+    }
+
+    /// Puts `window` back below the floor if it is one past its client's limit, and its client raised it.
+    fn keep_below_the_floor(&self, window: Window) -> Result<(), Failure> {
+        let is_past_limit = |tracked: &Tracked| tracked.past_limit;
+        if !self.windows.get(&window).is_some_and(is_past_limit) {
+            return Ok(());
+        }
+        // From the bottom up, the floor is met first only when the window lies above it.
+        let mut order = self.order.iter();
+        let first = order.find(|&&stacked| stacked == window || stacked == self.floor);
+        if first == Some(&self.floor) {
+            self.put_below_the_floor(window)?;
+        }
+        Ok(())
     }
 
     /// `window` now lies just above `above` in X11's stacking, or at the bottom with none; a
