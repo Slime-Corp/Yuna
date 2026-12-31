@@ -67,6 +67,7 @@
 //! - `seats.rs`: `seat`, and a seat's closing;
 //! - `outputs.rs`: `outputs` and `workspaces`;
 //! - `input.rs`: `pointer` and `keyboard`, each call numbered for the inputs it sends;
+//! - `touch.rs`: `touch`;
 //! - `frames.rs`: `frames`;
 //! - `spawn.rs`: `spawn` and `accessibility`, and the programs' throttle and end;
 //! - `waits.rs`: `windows`, `events` and `rest`, the seats' events recorded, and what every call
@@ -100,6 +101,7 @@ mod scripts;
 mod seats;
 mod spawn;
 mod tools;
+mod touch;
 mod waits;
 mod watching;
 
@@ -272,7 +274,7 @@ pub struct Server {
     /// Where the encoders send the captures' images, by key: bounded by [`MAX_ENCODERS`], since
     /// each encoder sends one and no more run.
     encoder_results: Sender<EncodedCapture>,
-    /// Each seat's last captures, newest last, which `pointer` takes.
+    /// Each seat's last captures, newest last, which `pointer` and `touch` take.
     recent_captures: HashMap<SeatId, VecDeque<RecentCapture>>,
     /// The next capture's id: ids increase and are never reused.
     next_capture: u64,
@@ -292,7 +294,7 @@ pub struct Server {
     /// of no program has no entry. Bound: the clients connected, each entry dropped when its
     /// client's departure is recorded.
     client_programs: HashMap<u64, u64>,
-    /// How many `pointer` and `keyboard` calls were made: the last one's number, which its inputs
+    /// How many `pointer`, `touch` and `keyboard` calls were made: the last one's number, which its inputs
     /// name (`input.rs`).
     input_calls: u64,
     /// When a `pointer` call last moved each seat's pointer, if it pressed no button since.
@@ -891,6 +893,7 @@ impl Server {
             "workspaces" => Some(self.workspaces(arguments)),
             // Wait for what they change to be still; a release, first, for a drag.
             "pointer" => self.pointer(asker, arguments),
+            "touch" => self.touch(asker, arguments),
             "keyboard" => self.keyboard(asker, arguments),
             // Waits for its seat's init, and for its two buses before.
             "spawn" => self.spawn(asker, arguments),

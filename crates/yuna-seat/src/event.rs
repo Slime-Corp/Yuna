@@ -174,6 +174,53 @@ pub enum Event {
         /// The client told.
         client: ClientId,
     },
+    /// A finger is put on `surface`. A frame follows, as after each event of a touch but its cancel.
+    TouchDown {
+        /// Its client.
+        client: ClientId,
+        /// The surface touched.
+        surface: SurfaceId,
+        /// Its serial, which a popup's grab may name.
+        serial: u32,
+        /// When.
+        time: Duration,
+        /// The finger's name until it is lifted, which no other finger down has.
+        id: u32,
+        /// The place in the surface.
+        at: Point,
+    },
+    /// A finger moves, outside the surface that it was put on too.
+    TouchMotion {
+        /// The client of that surface.
+        client: ClientId,
+        /// When.
+        time: Duration,
+        /// The finger.
+        id: u32,
+        /// The place in that surface.
+        at: Point,
+    },
+    /// A finger is lifted, or the surface that it was put on is destroyed.
+    TouchUp {
+        /// The client of that surface.
+        client: ClientId,
+        /// Its serial.
+        serial: u32,
+        /// When.
+        time: Duration,
+        /// The finger.
+        id: u32,
+    },
+    /// Ends a group of events of a touch.
+    TouchFrame {
+        /// The client told.
+        client: ClientId,
+    },
+    /// All the fingers on the client's surfaces are taken from it: what they did is to be forgotten.
+    TouchCancel {
+        /// The client told.
+        client: ClientId,
+    },
     /// The keyboard enters `surface`; its modifiers always follow.
     KeyboardEnter {
         /// Its client.

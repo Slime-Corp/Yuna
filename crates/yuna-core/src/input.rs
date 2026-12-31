@@ -1,4 +1,4 @@
-//! Pointer and keyboard input on an agent's seat
+//! Pointer and keyboard input on an agent's seat, its fingers apart (`touch.rs`)
 //! ([ADR-0095](../../../docs/adr/0095-an-agents-seat-through-mcp-its-tools-input-keyboard-layouts-and-closing.md)).
 //!
 //! Input reaches a seat only through these calls, which the MCP server makes for the seat an
@@ -49,7 +49,7 @@ use yuna_seat::{AxisScroll, Device, Modifiers, Origin, Refusal, Scroll, ScrollSo
 use yuna_types::{OutputId, Rect, WindowId};
 use yuna_wayland::layer_shell::Layer;
 
-pub use yuna_seat::{MAX_HELD_BUTTONS, MAX_HELD_KEYS};
+pub use yuna_seat::{MAX_FINGERS, MAX_HELD_BUTTONS, MAX_HELD_KEYS};
 
 use crate::Error;
 use crate::command::refusal;
@@ -63,7 +63,7 @@ use crate::shell::Toplevel;
 use crate::state::{OWNER_SEAT, State, tree_root};
 use crate::xwayland::X11Toplevel;
 
-/// The seat's own pointer and keyboard, which its agent drives.
+/// The seat's own pointer, keyboard and touchscreen, which its agent drives.
 pub(crate) const AGENTS_DEVICE: Device = Device {
     origin: Origin::Agent,
     number: 0,
@@ -484,8 +484,22 @@ impl State {
         x: f64,
         y: f64,
     ) -> Result<(), Error> {
-        let seat = self.seat_id();
         self.check_is_agents()?;
+        let place = self.place_on_output(output, (x, y))?;
+        self.record_input(InputKind::Motion);
+        self.move_pointer(on_layout(place));
+        Ok(())
+    }
+
+    /// The place, in the layout's logical coordinates, of (`x`, `y`), logical units from the top-left
+    /// corner of `output`, one of the seat's, or of its first output. Refused for a place off that
+    /// output.
+    pub(crate) fn place_on_output(
+        &self,
+        output: Option<OutputId>,
+        (x, y): (f64, f64),
+    ) -> Result<yuna_types::Point, Error> {
+        let seat = self.seat_id();
         let output = match output {
             Some(output) => output,
             None => *self
@@ -508,9 +522,10 @@ impl State {
                 output.0, rect.w, rect.h
             )));
         }
-        self.record_input(InputKind::Motion);
-        self.move_pointer(Point::from((rect.x + x, rect.y + y)));
-        Ok(())
+        Ok(yuna_types::Point {
+            x: rect.x + x,
+            y: rect.y + y,
+        })
     }
 
     /// Moves the seat's pointer to `location`, in the layout's logical coordinates. Refused for a
@@ -584,7 +599,7 @@ impl State {
         if pressed {
             // Before the client is told of the press: the layer surface or the window clicked takes
             // the keyboard first.
-            self.focus_what_is_pressed();
+            self.focus_what_is_pressed(self.pointer_surface());
         }
         self.deliver();
         if !pressed {
@@ -601,11 +616,10 @@ impl State {
         }
     }
 
-    /// The seat's pointer just pressed a button: the layer surface or the window that it is on is
-    /// focused; while the session is locked, the lock surface.
-    fn focus_what_is_pressed(&mut self) {
+    /// A button was just pressed, or a finger put down, on `pressed`, or on nothing: its layer surface
+    /// or its window is focused; while the session is locked, the lock surface.
+    pub(crate) fn focus_what_is_pressed(&mut self, pressed: Option<WlSurface>) {
         let seat = self.seat_id();
-        let pressed = self.pointer_surface();
         if self.is_locked() {
             if let Some(pressed) = pressed {
                 self.lock_pressed(&tree_root(&pressed));
@@ -707,10 +721,7 @@ impl State {
         let output = self.output_under_pointer();
         let window = self
             .pointer_surface()
-            .as_ref()
-            .and_then(window_of_surface)
-            .and_then(|root| self.toplevels.get(&root.id()))
-            .and_then(|toplevel| toplevel.window);
+            .and_then(|surface| self.window_showing(&surface));
         let cursor = match data.protocol.cursor() {
             Cursor::Hidden => "hidden",
             Cursor::Named(name) => name,
@@ -729,11 +740,13 @@ impl State {
 
     /// The window the seat's keyboard is on, or the window of the popup it is on.
     pub(crate) fn keyboard_window(&self) -> Option<WindowId> {
-        self.keyboard_surface()
-            .as_ref()
-            .and_then(window_of_surface)
-            .and_then(|root| self.toplevels.get(&root.id()))
-            .and_then(|toplevel| toplevel.window)
+        self.window_showing(&self.keyboard_surface()?)
+    }
+
+    /// The window that `surface` is part of, by its subsurfaces or a popup of it.
+    pub(crate) fn window_showing(&self, surface: &WlSurface) -> Option<WindowId> {
+        let root = window_of_surface(surface)?;
+        self.toplevels.get(&root.id())?.window
     }
 
     /// The keycode of the key XKB names `name` ("Return", "a", "F5") on the seat's keymap
@@ -1025,8 +1038,8 @@ impl State {
         Ok((steps, start_group))
     }
 
-    /// Releases every key and button that the seat's agent holds, as when it lets go: before its seat
-    /// closes.
+    /// Releases every key and button that the seat's agent holds and lifts its fingers, as when it
+    /// lets go: before its seat closes.
     pub(crate) fn release_held_input(&mut self) {
         for device in [TYPING_DEVICE, AGENTS_DEVICE] {
             self.device_gone(device);

@@ -34,6 +34,29 @@ pub enum Act {
     },
     /// It puts these modifiers in effect on its keyboard, whatever was, as a virtual keyboard may.
     Modifiers(Modifiers),
+    /// It puts a finger down.
+    FingerDown {
+        /// The finger, by its number on that device.
+        finger: u32,
+        /// Where, in the core's coordinates.
+        place: Point,
+    },
+    /// It moves a finger that is down.
+    FingerMove {
+        /// The finger.
+        finger: u32,
+        /// Where to, in the core's coordinates.
+        place: Point,
+    },
+    /// It lifts a finger.
+    FingerUp {
+        /// The finger.
+        finger: u32,
+    },
+    /// It told all that its fingers did at once.
+    TouchFrame,
+    /// What its fingers do is no touch after all: they are down no more, and did nothing.
+    TouchCancel,
 }
 
 /// Why an input, or a change of keymap, did nothing.
@@ -158,6 +181,17 @@ impl Input {
                 let now = self.keyboards.set_modifiers(device, asked);
                 self.seat.set_modifiers(id, now, stamp, out)?;
             }
+            Act::FingerDown { finger, place } => {
+                self.seat
+                    .finger_down(device, finger, place, stamp, space, out)?;
+            }
+            Act::FingerMove { finger, place } => {
+                self.seat
+                    .finger_moves(device, finger, place, stamp, space, out)?;
+            }
+            Act::FingerUp { finger } => self.seat.finger_up(device, finger, stamp, out)?,
+            Act::TouchFrame => self.seat.end_touch_frame(out),
+            Act::TouchCancel => self.seat.cancel_touch(device, out),
         }
         Ok(())
     }
@@ -209,7 +243,8 @@ impl Input {
         Ok(())
     }
 
-    /// `device` is gone: its buttons, its keys and its modifiers are released, and its keymap goes.
+    /// `device` is gone: its buttons, its keys and its modifiers are released, its fingers are lifted,
+    /// and its keymap goes.
     /// `stamp` gives each release its own.
     pub fn device_gone(
         &mut self,
@@ -223,6 +258,11 @@ impl Input {
             let released = self.seat.button(device, button, false, stamp(), space, out);
             debug_assert_eq!(released, Ok(()), "it held the button");
         }
+        for finger in self.seat.fingers_of(device) {
+            let lifted = self.seat.finger_up(device, finger, stamp(), out);
+            debug_assert_eq!(lifted, Ok(()), "it was down");
+        }
+        self.seat.end_touch_frame(out);
         self.let_keyboard_go(device, &mut stamp, out);
     }
 
