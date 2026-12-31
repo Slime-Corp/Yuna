@@ -8,7 +8,7 @@
 //! [`Manager::event`]; `reading.rs` reads the properties they call for; the state they change is
 //! `lib.rs`'s.
 
-use uwui_x11::connection::{Failure as Refusal, Happened};
+use uwui_x11::connection::{Failure as Refusal, Happened, RequestNumber};
 use uwui_x11::protocol::Event;
 use uwui_x11::protocol::sync::{Alarm, DestroyAlarm};
 use uwui_x11::protocol::xproto::{
@@ -45,6 +45,7 @@ impl Manager<'_> {
         let Happened {
             event,
             is_from_a_client,
+            request,
             ..
         } = happened;
         // Any X11 client may send any event to any window (`SendEvent`): the server marks it as
@@ -77,13 +78,13 @@ impl Manager<'_> {
                     self.track(moved.window, geometry, moved.override_redirect)
                         .await?;
                 } else {
-                    self.forget(moved.window);
+                    self.forget(moved.window, request);
                 }
             }
             Event::DestroyNotify(destroyed) => {
                 self.bridge.window_destroyed(destroyed.window);
                 self.xdnd.window_destroyed(destroyed.window)?;
-                self.forget(destroyed.window);
+                self.forget(destroyed.window, request);
             }
             Event::MapRequest(request) => {
                 let past_limit = self
@@ -243,15 +244,25 @@ impl Manager<'_> {
         Ok(())
     }
 
-    /// Forgets a window gone from the root, and tells Yuna, if Yuna was told of it.
-    fn forget(&mut self, window: Window) {
+    /// Forgets a window gone from the root, and tells Yuna, if Yuna was told of it. X11 had read the
+    /// manager's requests up to `read` as it went.
+    fn forget(&mut self, window: Window, read: RequestNumber) {
         self.bridge.window_left(window);
         let Some(tracked) = self.windows.remove(&window) else {
             return;
         };
         self.order.retain(|&stacked| stacked != window);
         // Another window may take its id: it was not stacked yet.
-        self.restacked.retain(|&stacked| stacked != window);
+        if let Some(place) = self.restacked.iter().position(|&stacked| stacked == window) {
+            self.restacked.remove(place);
+            if self.restacked_by.is_some_and(|last| read < last) {
+                // It went before X11 stacked the windows: X11 refused to put the one above it there,
+                // and those above that one followed it.
+                self.in_place = self.in_place.min(place);
+            } else if place < self.in_place {
+                self.in_place -= 1;
+            }
+        }
         self.unlist(window);
         if tracked.past_limit {
             return;

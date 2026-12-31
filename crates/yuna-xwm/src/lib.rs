@@ -139,6 +139,7 @@ pub use owed::{MAX_WINDOWS_COMMANDED, OverBound};
 pub use properties::{FrameExtents, Properties, Protocols, SizeHints, WindowType, Wishes, X11Rect};
 pub(crate) use shared::Shared;
 use shared::Wakes;
+use uwui_x11::connection::RequestNumber;
 use uwui_x11::protocol::composite::{self, Redirect, RedirectSubwindows};
 use uwui_x11::protocol::res;
 use uwui_x11::protocol::sync::{self, Alarm, Counter};
@@ -640,8 +641,13 @@ struct Manager<'a> {
     clients: Vec<Window>,
     /// The same windows, bottom to top as Yuna stacked them: `_NET_CLIENT_LIST_STACKING`.
     stacking: Vec<Window>,
-    /// The order Yuna last stacked windows in, bottom to top.
+    /// The order Yuna last asked its windows to be stacked in, bottom to top, less those gone since.
     restacked: Vec<Window>,
+    /// How many of `restacked`, from its bottom, X11 stacks so: the others are to be stacked, those that a
+    /// window gone before X11 stacked it left out of place among them (`commands.rs`'s `restack`).
+    in_place: usize,
+    /// The last request that stacked `restacked`.
+    restacked_by: Option<RequestNumber>,
     /// X11's stacking of the root's children, bottom to top, as its events say: the manager's
     /// own window, the drags' proxy, the floor and every window it follows.
     order: Vec<Window>,
@@ -691,6 +697,8 @@ impl<'a> Manager<'a> {
             clients: Vec::new(),
             stacking: Vec::new(),
             restacked: Vec::new(),
+            in_place: 0,
+            restacked_by: None,
             // All made before any client's window, in this order.
             order: vec![own, proxy, floor],
             lists_changed: false,

@@ -802,6 +802,64 @@ fn an_x11_window_opens_below_those_shown_until_it_is_placed() {
     drop((first, second, watcher));
 }
 
+/// Two dialogs open together over a window shown, and their program destroys the lower one after Yuna
+/// asked X11 to stack them and before X11 did: X11 refuses to put the upper one above a window gone.
+/// It is stacked over the window shown all the same, or it would show there and its clicks go to the
+/// window under it. Xwayland is stopped meanwhile (SIGSTOP), after one more round of Yuna's loop each
+/// time, so as to meet the round that stacks them.
+#[test]
+fn a_dialog_whose_lower_sibling_goes_as_yuna_stacks_them_lies_over_the_window_shown() {
+    const ROUNDS: usize = 12;
+    let mut seat = X11Seat::new("gone-as-stacked", &[at_1_5()], ClockMode::Real, off());
+    let client = seat.client();
+    let (mut client, shown, _, _) =
+        open_drawn(&mut seat.compositor, client, &WindowSpec::named("shown"));
+    let xwayland = xwayland_of(&seat).expect("Xwayland runs");
+    let rounds_of = |compositor: &mut Compositor, rounds: usize| {
+        for _ in 0..rounds {
+            compositor
+                .dispatch(Some(Duration::ZERO))
+                .expect("Yuna dispatches");
+            // What the round asked of X11 is done, and read whole by the next.
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    for rounds in 0..ROUNDS {
+        let dialog = |title: String| WindowSpec {
+            background: Some(0x0080_4040),
+            transient_for: Some(shown),
+            ..WindowSpec::named(&title)
+        };
+        let upper_title = format!("upper-{rounds}");
+        // Yuna stacks the dialog mapped first over the one mapped with it.
+        let upper = client.create(&dialog(upper_title.clone()));
+        let upper = upper.expect("the upper dialog is made");
+        let lower = client.create(&dialog(format!("lower-{rounds}")));
+        let lower = lower.expect("the lower dialog is made");
+        for window in [upper, lower] {
+            client.connection.map_window(window).expect("a request");
+        }
+        client.sync().expect("X11 answers");
+        rounds_of(&mut seat.compositor, rounds);
+        // X11 stands still: it has the client's request to read first, then Yuna's.
+        signal(xwayland, Signal::STOP);
+        client.connection.destroy_window(lower).expect("a request");
+        client.connection.flush().expect("sent");
+        rounds_of(&mut seat.compositor, 4);
+        signal(xwayland, Signal::CONT);
+        client.sync().expect("X11 answers");
+        window_titled(&mut seat.compositor, &upper_title);
+        let stacked = step(&mut seat.compositor, client, move |client| {
+            lies_below(client, shown, upper)
+                .map_err(|error| format!("the lower one gone after {rounds} rounds: {error}"))?;
+            let fail = |e: x11rb::errors::ConnectionError| e.to_string();
+            client.connection.destroy_window(upper).map_err(fail)?;
+            client.sync()
+        });
+        client = stacked.0;
+    }
+}
+
 /// A window past its client's thousand, which the manager maps itself and Yuna is never told
 /// of, lies below every window Yuna stacks, as a window past its client's limit in the layout
 /// does, and is not in `_NET_CLIENT_LIST`: a click where it lies reaches the X11 window Yuna
