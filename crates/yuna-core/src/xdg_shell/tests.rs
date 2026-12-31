@@ -717,7 +717,7 @@ fn a_decoration_is_told_the_mode_at_each_request() {
     assert_eq!(error_of(&wrong), Some((id(decoration(WINDOW)), invalid)));
     let twice = client.get_decoration(WINDOW, 2);
     let already = xdg_decoration::DecorationError::AlreadyConstructed as u32;
-    assert_eq!(error_of(&twice), Some((id(decoration(WINDOW)), already)));
+    assert_eq!(error_of(&twice), Some((id(3), already)));
     let orphaned = client.on_toplevel(WINDOW, ToplevelRequest::Destroy);
     let code = xdg_decoration::DecorationError::Orphaned as u32;
     assert_eq!(error_of(&orphaned), Some((id(decoration(WINDOW)), code)));
@@ -836,6 +836,52 @@ fn an_import_is_of_a_window_and_by_its_very_handle() {
         .module
         .handle_exporter_request(&client.view, &exporter, request);
     assert_eq!(error_of(&refused), Some((id(5), invalid)));
+}
+
+/// A circle that another client's import takes part in is no error of the client that closes it: it cannot
+/// know of it.
+#[test]
+fn a_circle_through_an_import_is_refused_without_an_error() {
+    let mut client = Client::default();
+    let windows = [(WINDOW, EXPORTED), (OTHER, EXPORTED + 2)];
+    for (surface, exported) in windows {
+        client.mapped_window(surface, (800, 600));
+        let handle = client.export(surface, exported);
+        client.import(&handle, exported + 1);
+    }
+    assert_eq!(client.set_parent_of(EXPORTED + 1, OTHER).len(), 1);
+    assert_eq!(client.set_parent_of(EXPORTED + 3, WINDOW), []);
+    let parent = Some(id(role(OTHER)));
+    let request = ToplevelRequest::SetParent { parent };
+    assert_eq!(client.on_toplevel(WINDOW, request), []);
+    assert_eq!(client.module.parent(&id(WINDOW)), None);
+    assert_eq!(client.module.parent(&id(OTHER)), Some(&id(WINDOW)));
+}
+
+#[test]
+fn a_window_unmapped_leaves_its_exports_and_its_import() {
+    let mut client = Client::default();
+    for surface in [WINDOW, OTHER, THIRD] {
+        client.mapped_window(surface, (800, 600));
+    }
+    let parent = Some(id(role(WINDOW)));
+    client.on_toplevel(OTHER, ToplevelRequest::SetParent { parent });
+    let handle = client.export(OTHER, EXPORTED);
+    client.import(&handle, IMPORTED);
+    client.set_parent_of(IMPORTED, THIRD);
+
+    // The parent goes, still exported: its own takes the child, until the import ends.
+    client.commit(OTHER, BufferChange::Removed);
+    assert_eq!(client.module.parent(&id(THIRD)), Some(&id(WINDOW)));
+    assert_eq!(client.import(&handle, IMPORTED + 1), []);
+    assert_eq!(client.module.imported_destroyed(&id(IMPORTED)).len(), 1);
+    assert_eq!(client.module.parent(&id(THIRD)), None);
+
+    // The child goes: its parent is forgotten, and the import has nothing to take back.
+    client.set_parent_of(IMPORTED + 1, THIRD);
+    client.commit(THIRD, BufferChange::Removed);
+    assert_eq!(client.module.parent(&id(THIRD)), None);
+    assert_eq!(client.module.imported_destroyed(&id(IMPORTED + 1)), []);
 }
 
 #[test]

@@ -804,6 +804,17 @@ impl State {
         self.x11_root(x11.server, parent)
     }
 
+    /// The surfaces of the windows transient for `x11`.
+    pub(crate) fn x11_children(&self, x11: &X11Toplevel) -> Vec<WlSurface> {
+        let Some(server) = self.x11.servers.get(&x11.server) else {
+            return Vec::new();
+        };
+        let names_it = |it: &X11Window| it.properties.transient_for == Some(x11.window);
+        let children = server.windows.iter().filter(|(_, it)| names_it(it));
+        let roots = children.filter_map(|(window, _)| self.x11_root(x11.server, *window));
+        roots.collect()
+    }
+
     /// The window `window` is in the layout as, if it is.
     pub(super) fn x11_layout_window(&self, server: u64, window: Window) -> Option<WindowId> {
         let root = self.x11_root(server, window)?;

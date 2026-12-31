@@ -127,6 +127,29 @@ fn a_file_chooser_of_another_program_stays_above_the_window_that_asked_for_it() 
     assert_rests(&mut compositor);
 }
 
+/// A parent that opens after the window that names it is its parent from then on; a tiled window that
+/// names one stays tiled.
+#[test]
+fn a_parent_counts_whenever_it_is_named_and_whenever_it_opens() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let parent = client.create_window();
+    let early = client.create_window();
+    client.set_parent(early, parent);
+    map(&mut compositor, &mut client, early);
+    let late = open_and_commit(&mut compositor, &mut client, RED);
+    map(&mut compositor, &mut client, parent);
+    client.set_parent(late, parent);
+    client.roundtrip(&mut compositor);
+
+    let layout = compositor.layout();
+    let parent = Some(WindowId(3));
+    assert_eq!(layout.parent(WindowId(1)), parent);
+    assert_eq!(layout.parent(WindowId(2)), parent);
+    let late = layout.window(WindowId(2)).expect("open");
+    assert!(!late.floating);
+}
+
 /// Shows `window`, created and not committed yet, at a dialog's size.
 fn map(compositor: &mut Compositor, client: &mut Client, window: usize) {
     client.commit(window);
