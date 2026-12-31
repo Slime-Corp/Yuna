@@ -20,6 +20,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use x11rb::connection::Connection;
+use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
@@ -33,7 +35,7 @@ use yuna_mcp::{
     MAX_TEXT_REPLY, MAX_WAITING_CALLS,
 };
 use yuna_types::SeatId;
-use yuna_xwm::MAX_X11_TRANSFERS;
+use yuna_xwm::MAX_X11_TRANSFERS_PER_CLIENT;
 
 use crate::mcp::{Mcp, modern};
 use crate::selection_client::{Pipe, SelectionClient, SelectionEvent};
@@ -1081,10 +1083,10 @@ fn a_read_that_the_x11_bridge_or_its_owner_refuses_fails_the_call() {
     let said = refused["content"][0]["text"].as_str().expect("a text");
     assert!(said.contains("its owner refused it"), "{said}");
 
-    let asked: Vec<u64> = (0..=MAX_X11_TRANSFERS)
+    let asked: Vec<u64> = (0..=MAX_X11_TRANSFERS_PER_CLIENT)
         .map(|_| send_clipboard(&mut x.mcp, get.clone()))
         .collect();
-    let ninth = answer_to(&mut x.mcp, asked[MAX_X11_TRANSFERS]);
+    let ninth = answer_to(&mut x.mcp, asked[MAX_X11_TRANSFERS_PER_CLIENT]);
     assert_eq!(ninth["isError"], json!(true), "{ninth}");
     let said = ninth["content"][0]["text"].as_str().expect("a text");
     assert!(said.contains("too many transfers run"), "{said}");
@@ -1151,4 +1153,89 @@ fn an_agents_text_is_pasted_by_an_x11_window_from_either_selection() {
         paste_once_owned(client, window, AtomEnum::PRIMARY.into())
     });
     assert_eq!(pasted, Some((utf8_string, selected.as_bytes().to_vec())));
+}
+
+/// An X11 program asks for a long text of the agent's as often as it may and takes none of it: one
+/// request more is refused, and another X11 program pastes the text whole meanwhile.
+#[test]
+fn an_x11_program_that_takes_nothing_keeps_no_other_from_an_agents_text() {
+    let mut x = X11Mcp::new("clip-x11-shares");
+    let seat = x.seat;
+    let client = x.client();
+    let (greedy, window, described, _) = open_drawn(
+        x.mcp.server.compositor(),
+        client,
+        &WindowSpec::named("greedy"),
+    );
+    let compositor = x.mcp.server.compositor();
+    compositor
+        .command(
+            Caller::on_seat(SeatId(seat)),
+            Command::FocusWindow(described.id),
+        )
+        .expect("the window takes the focus");
+    let deadline = Instant::now() + PATIENCE;
+    while compositor.keyboard_window() != Some(described.id) {
+        assert!(Instant::now() < deadline, "the keyboard never moves");
+        pump(compositor);
+    }
+    // The longest text of an agent's is longer than one property of X11's: its transfer waits for the
+    // program to take each piece.
+    let text = long_text(MAX_CLIPBOARD_TEXT_BYTES);
+    let set = set_long_text(
+        &mut x.mcp,
+        seat,
+        &String::from_utf8(text.clone()).expect("ASCII"),
+    );
+    assert_eq!(set["isError"], json!(false), "{set}");
+    let asked = Instant::now();
+    let (_greedy, refused) = x.step(greedy, move |client| {
+        let atoms = atoms_of(client);
+        owner_becomes(client, atoms.CLIPBOARD, true)?;
+        for n in 0..=MAX_X11_TRANSFERS_PER_CLIENT {
+            let property = client
+                .connection
+                .intern_atom(false, format!("YUNA_TEST_SHARE_{n}").as_bytes())
+                .map_err(|e| e.to_string())?
+                .reply()
+                .map_err(|e| e.to_string())?
+                .atom;
+            client
+                .connection
+                .convert_selection(
+                    window,
+                    atoms.CLIPBOARD,
+                    atoms.UTF8_STRING,
+                    property,
+                    x11rb::CURRENT_TIME,
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        client.connection.flush().map_err(|e| e.to_string())?;
+        let mut refused = 0;
+        for _ in 0..=MAX_X11_TRANSFERS_PER_CLIENT {
+            let answer = client.wait_for("a request's answer", |event| {
+                matches!(event, Event::SelectionNotify(_))
+            })?;
+            if let Event::SelectionNotify(answer) = answer {
+                refused += usize::from(answer.property == x11rb::NONE);
+            }
+        }
+        Ok(refused)
+    });
+    assert_eq!(refused, 1, "the request past its share alone");
+    let mut other = x.client();
+    let window = other
+        .create(&WindowSpec::named("other"))
+        .expect("the other's window");
+    let (_other, pasted) = x.step(other, move |client| {
+        let clipboard = atoms_of(client).CLIPBOARD;
+        paste_once_owned(client, window, clipboard)
+    });
+    let (_, pasted) = pasted.expect("the other program is served");
+    assert!(pasted == text, "whole: {} bytes", pasted.len());
+    assert!(
+        asked.elapsed() < CLIPBOARD_TIMEOUT,
+        "while the first one's transfers wait"
+    );
 }

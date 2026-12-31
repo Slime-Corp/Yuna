@@ -777,7 +777,11 @@ fn applied_top(surface: &WlSurface) -> (WlSurface, WlSurface) {
 
 /// The rest auditor's number of the client of `resource`: none once that client has left.
 pub(crate) fn client_number(resource: &impl Resource) -> Option<u64> {
-    let client = resource.client()?;
+    number_of(&resource.client()?)
+}
+
+/// The rest auditor's number of `client`.
+pub(crate) fn number_of(client: &Client) -> Option<u64> {
     client
         .get_data::<ClientState>()
         .map(|data| data.rest_number)

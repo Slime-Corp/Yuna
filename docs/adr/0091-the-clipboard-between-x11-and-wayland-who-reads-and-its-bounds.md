@@ -32,8 +32,8 @@ Chosen while building M1.11, as implementation within ADR-0066:
   has the focus. An X11 selection always passes to Wayland, which then gives it to the focused
   client as any selection. A request older than Yuna's taking of the selection is refused, as
   ICCCM asks; `CurrentTime` is answered.
-- **Bounds.** A transfer that makes no progress for 5 s ends. A transfer ends at 256 MiB. At most
-  8 transfers run each way on a seat, the 9th refused. An owner's `TARGETS` is read up to 256
+- **Bounds.** A transfer that makes no progress for 5 s ends. A transfer ends at 256 MiB. Each
+  program has [its share of the transfers](../rules/a-clients-share.md), and one past it is refused. An owner's `TARGETS` is read up to 256
   atoms; at most 64 types of 255 bytes go to X11. Each transfer holds one piece in memory, never
   the whole data. A malformed answer, a pipe closed or a client gone ends its transfer alone.
 - **All X11 work stays on the manager's thread**, pipes included; Yuna's loop only makes pipes

@@ -845,7 +845,7 @@ its own copy before its next request is answered.
   ([`xwayland/selections.rs`](../crates/yuna-core/src/xwayland/selections.rs)) and never touches X11's
   data. X11 reads the seat's Wayland selections only while one of the seat's X11 windows has the
   keyboard. Transfers are bounded in time, size and number (`X11_TRANSFER_TIMEOUT`,
-  `MAX_X11_TRANSFER_BYTES`, `MAX_X11_TRANSFERS`); each failure ends its own transfer alone. X11's
+  `MAX_X11_TRANSFER_BYTES`, and [each program's share](rules/a-clients-share.md)); each failure ends its own transfer alone. X11's
   `STRING` is Latin-1, converted both ways; a selection cleared on Wayland's side is lost in X11
   too; and the MIME types made known to X11 are bounded (`MAX_X11_MIME_ATOMS`;
   [ADR-0221](adr/0221-between-x11-and-wayland-text-in-its-encoding-a-clear-for-both-a-refusal-told-atoms-bounded.md)).
