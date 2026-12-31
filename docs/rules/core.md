@@ -1,6 +1,6 @@
 # The core, and what is built around it
 
-Concerns: `crates/yuna-core`, `crates/yuna-socket`, `crates/yuna-mcp`, `crates/yuna/src`, `crates/yuna-ipc`,
+Concerns: `crates/yuna-core`, `crates/yuna-xwm`, `crates/yuna-socket`, `crates/yuna-mcp`, `crates/yuna/src`, `crates/yuna-ipc`,
 `crates/yuna-types`, `clippy.toml`
 
 `(owner)`: the owner decided it, and alone changes it. Which crate may depend on which is held by

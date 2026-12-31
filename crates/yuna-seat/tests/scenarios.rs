@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use yuna_seat::{
     ActionKind, AxisScroll, Device, DragId, DragRefusal, DragRequest, Event, KeyInput, KeyboardId,
-    KeyboardTarget, KeymapId, MAX_ACTIONS, MAX_HELD_BUTTONS, MAX_HELD_KEYS, Modifiers, On, Origin,
-    PopupRefusal, PopupRequest, Refusal, Scroll, ScrollSource, Seat, Space, Stamp, Target,
+    KeyboardTarget, KeymapId, MAX_ACTIONS, MAX_FINGERS, MAX_HELD_BUTTONS, MAX_HELD_KEYS, Modifiers,
+    On, Origin, PopupRefusal, PopupRequest, Refusal, Scroll, ScrollSource, Seat, Space, Stamp,
+    Target,
 };
 use yuna_types::{ClientId, Point, SurfaceId};
 
@@ -194,6 +195,37 @@ impl Stage {
         self.call(|seat, stamp, space, out| seat.grab_for_popup(request, stamp, space, out))
     }
 
+    /// Puts finger `number` of the person's down, moves it or lifts it, in a frame of its own.
+    fn put(&mut self, number: u32, x: f64, y: f64) -> Vec<Event> {
+        let (done, out) = self.call(|seat, stamp, space, out| {
+            let put = seat.finger_down(PERSON, number, point(x, y), stamp, space, out);
+            seat.end_touch_frame(out);
+            put
+        });
+        assert_eq!(done, Ok(()));
+        out
+    }
+
+    fn slide(&mut self, number: u32, x: f64, y: f64) -> Vec<Event> {
+        let (done, out) = self.call(|seat, stamp, space, out| {
+            let moved = seat.finger_moves(PERSON, number, point(x, y), stamp, space, out);
+            seat.end_touch_frame(out);
+            moved
+        });
+        assert_eq!(done, Ok(()));
+        out
+    }
+
+    fn lift(&mut self, number: u32) -> Vec<Event> {
+        let (done, out) = self.call(|seat, stamp, _, out| {
+            let lifted = seat.finger_up(PERSON, number, stamp, out);
+            seat.end_touch_frame(out);
+            lifted
+        });
+        assert_eq!(done, Ok(()));
+        out
+    }
+
     fn freeze(&mut self, client: ClientId) {
         self.seat.congested(client);
     }
@@ -223,6 +255,13 @@ fn told(events: &[Event]) -> Vec<String> {
             ),
             Event::PointerScroll { scroll, .. } => format!("scroll {}", scroll.vertical.value),
             Event::PointerFrame { .. } => "frame".to_owned(),
+            Event::TouchDown {
+                surface, id, at, ..
+            } => format!("finger {id} on {} {} {}", surface.0, at.x, at.y),
+            Event::TouchMotion { id, at, .. } => format!("finger {id} at {} {}", at.x, at.y),
+            Event::TouchUp { id, .. } => format!("finger {id} lifted"),
+            Event::TouchFrame { client } => format!("touch frame of {}", client.0),
+            Event::TouchCancel { client } => format!("touch cancelled for {}", client.0),
             Event::KeyboardEnter { surface, keys, .. } => {
                 format!("keyboard enter {} {keys:?}", surface.0)
             }
@@ -1281,4 +1320,211 @@ fn a_new_keyboard_is_told_the_serial_of_the_enter() {
     assert_eq!(stage.seat.entered_with(), Some(stage.serial));
     stage.call(|seat, stamp, space, out| seat.client_gone(ONE, stamp, space, out));
     assert_eq!(stage.seat.entered_with(), None);
+}
+
+#[test]
+fn a_finger_stays_with_the_surface_it_was_put_on() {
+    let mut stage = Stage::new();
+    stage.go(250.0, 50.0);
+    let frame = "touch frame of 1";
+    assert_eq!(
+        told(&stage.put(3, 50.0, 60.0)),
+        ["finger 0 on 1 50 60", frame]
+    );
+    assert_eq!(
+        told(&stage.slide(3, 250.0, 60.0)),
+        ["finger 0 at 250 60", frame]
+    );
+    assert!(stage.slide(3, 250.0, 60.0).is_empty(), "it did not move");
+    // Its window moves under it: the next motion tells the place in it.
+    stage.desktop.0[0].2 = point(10.0, 0.0);
+    assert_eq!(
+        told(&stage.slide(3, 251.0, 60.0)),
+        ["finger 0 at 241 60", frame]
+    );
+    assert_eq!(told(&stage.lift(3)), ["finger 0 lifted", frame]);
+    assert_eq!(stage.seat.fingers().count(), 0);
+    // The pointer never moved.
+    assert_eq!(stage.seat.pointer_on().map(|on| on.surface), Some(C));
+}
+
+#[test]
+fn a_finger_on_nothing_tells_nobody() {
+    let mut stage = Stage::new();
+    assert!(stage.put(0, 900.0, 900.0).is_empty());
+    assert!(
+        stage.slide(0, 50.0, 50.0).is_empty(),
+        "nor once over a window"
+    );
+    assert!(stage.lift(0).is_empty());
+}
+
+#[test]
+fn fingers_that_move_at_once_are_told_in_one_frame_for_each_client() {
+    let mut stage = Stage::new();
+    stage.put(0, 10.0, 10.0);
+    assert_eq!(told(&stage.put(1, 20.0, 20.0))[0], "finger 1 on 1 20 20");
+    assert_eq!(told(&stage.put(2, 210.0, 10.0))[0], "finger 2 on 3 10 10");
+    let (_, events) = stage.call(|seat, stamp, space, out| {
+        for (number, x) in [(0, 15.0), (1, 25.0), (2, 215.0)] {
+            seat.finger_moves(PERSON, number, point(x, 10.0), stamp, space, out)
+                .expect("it is down");
+        }
+        seat.end_touch_frame(out);
+    });
+    assert_eq!(
+        told(&events),
+        [
+            "finger 0 at 15 10",
+            "finger 1 at 25 10",
+            "finger 2 at 15 10",
+            "touch frame of 1",
+            "touch frame of 2"
+        ]
+    );
+    // A name is free once its finger is lifted.
+    stage.lift(0);
+    assert_eq!(told(&stage.put(7, 30.0, 30.0))[0], "finger 0 on 1 30 30");
+}
+
+#[test]
+fn a_finger_is_put_once_and_fingers_are_bounded() {
+    let mut stage = Stage::new();
+    stage.put(0, 10.0, 10.0);
+    let mut put = |number| {
+        let place = point(10.0, 10.0);
+        stage
+            .call(|seat, stamp, space, out| {
+                seat.finger_down(PERSON, number, place, stamp, space, out)
+            })
+            .0
+    };
+    assert_eq!(put(0), Err(Refusal::HeldAlready));
+    for number in 1..MAX_FINGERS as u32 {
+        assert_eq!(put(number), Ok(()));
+    }
+    assert_eq!(put(100), Err(Refusal::TooMany));
+    let (moved, events) = stage.call(|seat, stamp, space, out| {
+        seat.finger_moves(PERSON, 100, point(0.0, 0.0), stamp, space, out)
+    });
+    assert_eq!((moved, events), (Err(Refusal::NotHeld), Vec::new()));
+    // Another device's finger of the same number is another finger.
+    let (lifted, _) = stage.call(|seat, stamp, _, out| seat.finger_up(AGENT, 0, stamp, out));
+    assert_eq!(lifted, Err(Refusal::NotHeld));
+}
+
+#[test]
+fn a_finger_put_down_opens_a_menu_and_one_elsewhere_dismisses_it() {
+    let mut stage = Stage::new();
+    stage.put(0, 50.0, 50.0);
+    let pressed = stage.serial;
+    let (number, action) = stage.seat.action(pressed, ONE).expect("remembered");
+    assert_eq!((action.kind, action.pressed), (ActionKind::Touch, true));
+    assert_eq!(number, stage.seat.last_action());
+    stage.lift(0);
+    let lifted = stage.serial;
+    assert_eq!(stage.popup(MENU, A, lifted).0, Err(PopupRefusal::Serial));
+    stage.desktop.0.pop();
+    assert_eq!(stage.popup(MENU, A, pressed).0, Ok(()));
+
+    // On its client's surfaces, it stays.
+    assert_eq!(told(&stage.put(0, 50.0, 150.0))[0], "finger 0 on 4 50 50");
+    stage.lift(0);
+    stage.put(0, 150.0, 50.0);
+    stage.lift(0);
+    assert_eq!(stage.seat.popups(), [MENU]);
+    let events = told(&stage.put(0, 250.0, 50.0));
+    assert_eq!(events[0], "dismiss [4]");
+    assert_eq!(
+        events[events.len() - 2..],
+        ["finger 0 on 3 50 50", "touch frame of 2"]
+    );
+}
+
+#[test]
+fn a_finger_starts_no_drag() {
+    let mut stage = Stage::new();
+    stage.put(0, 50.0, 50.0);
+    assert_eq!(stage.drag(ONE, stage.serial).0, Err(DragRefusal));
+}
+
+#[test]
+fn a_surface_that_goes_lifts_the_fingers_on_it() {
+    let mut stage = Stage::new();
+    stage.put(0, 50.0, 50.0);
+    stage.put(1, 150.0, 50.0);
+    stage.desktop.0.remove(0);
+    let (_, events) = stage.call(|seat, stamp, space, out| seat.surface_gone(A, stamp, space, out));
+    assert_eq!(told(&events), ["finger 0 lifted", "touch frame of 1"]);
+    // It is down still, on nothing, and the other goes on.
+    assert!(stage.slide(0, 60.0, 50.0).is_empty());
+    assert!(stage.lift(0).is_empty());
+    assert_eq!(told(&stage.slide(1, 151.0, 50.0))[0], "finger 1 at 51 50");
+}
+
+#[test]
+fn a_touch_cancelled_takes_every_finger_from_its_client_alone() {
+    let mut stage = Stage::new();
+    stage.put(0, 50.0, 50.0);
+    stage.put(1, 250.0, 50.0);
+    let another = |seat: &mut Seat, stamp, space: &mut Desktop, out: &mut Vec<Event>| {
+        seat.finger_down(AGENT, 0, point(150.0, 50.0), stamp, space, out)
+    };
+    assert_eq!(stage.call(another).0, Ok(()));
+    stage.lift(1);
+    let (_, events) = stage.call(|seat, _, _, out| {
+        seat.cancel_touch(PERSON, out);
+        seat.end_touch_frame(out);
+    });
+    assert_eq!(told(&events), ["touch cancelled for 1"]);
+    // The other device's is down until it is lifted, and touches nothing.
+    let down: Vec<_> = stage.seat.fingers().map(|it| (it.device, it.on)).collect();
+    assert_eq!(down, [(AGENT, None)]);
+}
+
+#[test]
+fn fingers_down_when_all_grabs_end_touch_nothing_until_they_are_lifted() {
+    let mut stage = Stage::new();
+    stage.go(50.0, 50.0);
+    stage.put(0, 50.0, 50.0);
+    let pressed = stage.serial;
+    let (_, events) = stage.call(|seat, stamp, space, out| seat.end_grabs(stamp, space, out));
+    assert_eq!(told(&events), ["touch cancelled for 1"]);
+    assert!(stage.slide(0, 60.0, 50.0).is_empty());
+    assert!(stage.lift(0).is_empty());
+    assert_eq!(stage.popup(MENU, A, pressed).0, Err(PopupRefusal::Serial));
+    assert_eq!(told(&stage.put(0, 50.0, 50.0))[0], "finger 0 on 1 50 50");
+}
+
+#[test]
+fn a_frozen_client_is_owed_where_its_fingers_are() {
+    let mut stage = Stage::new();
+    stage.put(0, 10.0, 10.0);
+    stage.put(1, 20.0, 20.0);
+    stage.freeze(ONE);
+    for x in 11..50 {
+        assert!(stage.slide(0, f64::from(x), 10.0).is_empty());
+    }
+    // What it is told, a finger lifted, comes after where they are.
+    assert_eq!(
+        told(&stage.lift(1)),
+        ["finger 0 at 49 10", "finger 1 lifted", "touch frame of 1"]
+    );
+    stage.slide(0, 60.0, 10.0);
+    stage.slide(0, 70.0, 10.0);
+    assert_eq!(
+        told(&stage.wake(ONE)),
+        ["finger 0 at 70 10", "touch frame of 1"]
+    );
+}
+
+#[test]
+fn a_client_that_goes_is_told_nothing_of_the_fingers_on_it() {
+    let mut stage = Stage::new();
+    stage.put(0, 50.0, 50.0);
+    stage.desktop.0.retain(|(_, client, _)| *client != ONE);
+    let (_, events) =
+        stage.call(|seat, stamp, space, out| seat.client_gone(ONE, stamp, space, out));
+    assert!(events.is_empty());
+    assert!(stage.lift(0).is_empty());
 }

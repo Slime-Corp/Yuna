@@ -24,8 +24,7 @@ use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, PropMode, Wind
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
 use yuna_core::{
-    CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES, MAX_X11_TRANSFERS, X11Display,
-    XwaylandConfig,
+    CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES, X11Display, XwaylandConfig,
 };
 use yuna_ipc::{Caller, Command};
 use yuna_mcp::{
@@ -33,6 +32,7 @@ use yuna_mcp::{
     MAX_TEXT_REPLY, MAX_WAITING_CALLS,
 };
 use yuna_types::SeatId;
+use yuna_xwm::MAX_X11_TRANSFERS;
 
 use crate::mcp::{Mcp, modern};
 use crate::selection_client::{Pipe, SelectionClient, SelectionEvent};

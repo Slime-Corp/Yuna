@@ -28,17 +28,17 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use smithay::utils::{Physical, Point};
-use uwui_x11::protocol::xproto::Window;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_types::{OutputId, WindowId};
+use yuna_xwm::Window;
 
-use super::properties::X11Rect;
 use super::windows::{X11Server, X11Windows, x11_origin};
 use crate::drawing::render;
 use crate::output::OutputState;
 use crate::shell::has_buffer;
 use crate::state::State;
+use yuna_xwm::X11Rect;
 
 /// The most override-redirect windows one X11 client may have shown at once, as a window may
 /// have 64 popups ([ADR-0131](../../../../docs/adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)):

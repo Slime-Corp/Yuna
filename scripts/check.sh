@@ -283,6 +283,7 @@ fast_checks() {
     step "The fast checks passed, which is not the whole check"
     echo "Not run: ${not_run[*]}."
     echo "Run in part: lints, without the canaries' code, the fuzz targets nor the references; first-tests and other-tests, the unit tests alone."
+    say_what_is_apart
     echo "Before a push to main, and to say that the work is done: scripts/check.sh"
 }
 
@@ -313,6 +314,12 @@ run_step() {
         return 2
         ;;
     esac
+}
+
+# What no step runs, since it needs a virtual machine: the change that touches it runs it too
+# (docs/rules/test-machine.md).
+say_what_is_apart() {
+    echo "Left out: the test machine with its played screens, scripts/desktop-tests.sh, a job of its own in CI."
 }
 
 require_shell() {
@@ -363,6 +370,7 @@ except)
     require_shell
     for name in "${CODE_STEPS[@]}" "${DOCUMENT_STEPS[@]}"; do run_step "$name"; done
     step "All checks passed"
+    say_what_is_apart
     ;;
 *)
     echo "usage: scripts/check.sh [--fast | docs | only <step> | except <step>...]" >&2

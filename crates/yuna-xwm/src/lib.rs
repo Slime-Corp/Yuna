@@ -1,16 +1,16 @@
 //! Yuna's X11 window manager, one per Xwayland
-//! ([ADR-0066](../../../../../docs/adr/0066-yunas-own-x11-window-manager-on-x11rb.md)): a future that Yuna's loop
+//! ([ADR-0066](../../../docs/adr/0066-yunas-own-x11-window-manager-on-x11rb.md)): a future that Yuna's loop
 //! moves in turns ([`X11Manager::advance`]), and that gives its turn back wherever it would wait on X11, so that the
 //! loop never does.
 //!
 //! It connects through Xwayland's `-wm` socket once `-displayfd` has said Xwayland is ready, then
 //! takes charge in an order that lets no X11 client read a setting before it exists
-//! ([ADR-0067](../../../../../docs/adr/0067-one-xwayland-per-seat-on-demand-behind-a-cookie.md)):
+//! ([ADR-0067](../../../docs/adr/0067-one-xwayland-per-seat-on-demand-behind-a-cookie.md)):
 //!
 //! 1. XFixes' disconnection mode, *terminate*, for its own connection: Xwayland's `-terminate`
 //!    fires only once every client left has asked it, the manager included.
 //! 2. `RESOURCE_MANAGER` on the root, `Xft.dpi` at 96 × S, S being the scale Xwayland's client
-//!    was given ([ADR-0068](../../../../../docs/adr/0068-x11-windows-drawn-by-yuna-through-an-area-filter.md)).
+//!    was given ([ADR-0068](../../../docs/adr/0068-x11-windows-drawn-by-yuna-through-an-area-filter.md)).
 //! 3. XSETTINGS: `Xft/DPI` with it, and a window scale of 1, since X11 programs draw in X11
 //!    pixels.
 //! 4. The drags' proxy, unmapped (`xdnd.rs`), and XFixes' selection events on the manager's
@@ -40,13 +40,13 @@
 //! what Yuna owes the manager (`owed.rs`), bounded, which it takes in the turn that follows
 //! and between X11's events: map, configure with or without a sync request, let
 //! commits go, set the states, focus, close, ping, restack. A manager that stops taking them is ended
-//! with its Xwayland (`xwayland/mod.rs`). What follows from a decision by ICCCM and EWMH alone,
+//! with its Xwayland (yuna-core's `xwayland/mod.rs`). What follows from a decision by ICCCM and EWMH alone,
 //! the manager does itself: `WM_STATE` at the map and at a withdrawal, `_NET_FRAME_EXTENTS`,
 //! `_NET_CLIENT_LIST`, set once per batch of events and commands, the synthetic
 //! `ConfigureNotify` after a configure (ICCCM 4.1.5), the focus model (ICCCM 4.1.7), whether a
 //! window is asked to close or its client is ended, and at a withdrawal the deletion of `_NET_WM_STATE`, and of `_XWAYLAND_ALLOW_COMMITS`
 //! if a sync request held it. A window's minimising is Yuna's decision
-//! ([ADR-0168](../../../../../docs/adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)):
+//! ([ADR-0168](../../../docs/adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)):
 //! `WM_CHANGE_STATE` with `IconicState`, and `_NET_WM_STATE` adding `_NET_WM_STATE_HIDDEN`, are
 //! posted as [`ManagerEvent::MinimiseRequest`]; removing or toggling `_NET_WM_STATE_HIDDEN` is
 //! left, a window coming back by activation. Yuna then tells the
@@ -66,24 +66,24 @@
 //! taken stays on real time: it judges an Xwayland that does not answer.
 //!
 //! **No reparenting.** The manager never puts a window inside a frame of its own: Yuna draws no
-//! title bars ([ADR-0024](../../../../../docs/adr/0024-no-title-bars.md)), so a frame would only
+//! title bars ([ADR-0024](../../../docs/adr/0024-no-title-bars.md)), so a frame would only
 //! cost a window and a round trip each. Its known consequence: Java's AWT, which waits for a
 //! reparenting manager unless told otherwise, needs `_JAVA_AWT_WM_NONREPARENTING=1`
-//! ([debt](../../../../../docs/debt.md#xwayland)).
+//! ([debt](../../../docs/debt.md#xwayland)).
 //!
 //! Its connection (`wire.rs`) carries the bytes that `uwui-x11` makes and reads.
 //!
 //! It ends when Yuna drops it, when Xwayland closes the connection, or on an error, a panic too: it then says why, last
 //! ([`ManagerEvent::Stopped`]), and Yuna ends that Xwayland. A panic ends it alone, since it touches nothing of Yuna's
-//! state (`tasks.rs`). Nothing an X11 client sends can make it panic: every value it reads is checked. A
+//! state (`contained`). Nothing an X11 client sends can make it panic: every value it reads is checked. A
 //! debug build panics on demand, for the test of that path (`YUNA_PANIC_ON_X11_CLOSE`,
 //! `commands.rs`).
 //!
-//! Its parts, in `manager/`:
+//! Its parts:
 //!
 //! - this file: what Yuna holds of it, its turns, its end, taking charge in the order above with the settings
-//!   it writes, and what the parts share: the atoms, and the manager's state, [`Manager`], with
-//!   each window it follows, [`Tracked`];
+//!   it writes, and what the parts share: the atoms, and the manager's state, `Manager`, with
+//!   each window it follows, `Tracked`;
 //! - `messages.rs`: what it posts, [`ManagerEvent`], and the commands it takes,
 //!   [`Command`];
 //! - `shared.rs`: its time, what it posted, and what wakes Yuna's loop for it;
@@ -93,16 +93,24 @@
 //!   lists of windows it writes once a batch;
 //! - `x11_events.rs`: X11's events;
 //! - `commands.rs`: Yuna's commands;
-//! - `reading.rs`: the properties it reads of a window, and its client's process.
+//! - `reading.rs`: the properties it asks of a window, and its client's process;
+//! - `properties.rs`: what those properties say, once read;
+//! - `bridge.rs`: the clipboard and the primary selection, and every transfer's data;
+//! - `latin1.rs`: text between X11's encoding and UTF-8;
+//! - `xdnd.rs`: the drags.
 
+mod bridge;
 mod commands;
+mod latin1;
 mod messages;
 mod owed;
+mod properties;
 mod reading;
 mod serve;
 mod shared;
 mod wire;
 mod x11_events;
+mod xdnd;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -110,22 +118,25 @@ use std::fmt;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
-use super::bridge::Bridge;
-use super::properties::{Properties, X11Rect};
-use super::xdnd::{self, Xdnd};
-use crate::tasks::contained;
+use bridge::Bridge;
+pub use bridge::{
+    MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES,
+    MAX_X11_TRANSFERS, TOO_MANY_TRANSFERS, TransferEnd, WaylandReader, X11_TRANSFER_TIMEOUT,
+};
 #[cfg(debug_assertions)]
 pub use commands::PANIC_ON_X11_CLOSE;
-pub(crate) use messages::{Command, ManagerEvent, NetState, StateAction, StateChange, Stop};
-pub(crate) use owed::OverBound;
+pub use messages::{Command, DragAction, ManagerEvent, NetState, StateAction, StateChange, Stop};
 use owed::Owed;
 #[cfg(debug_assertions)]
 pub use owed::X11_OWED_BOUND;
+pub use owed::{MAX_WINDOWS_COMMANDED, OverBound};
+pub use properties::{FrameExtents, Properties, Protocols, SizeHints, WindowType, Wishes, X11Rect};
 pub(crate) use shared::Shared;
 use shared::Wakes;
 use uwui_x11::protocol::composite::{self, Redirect, RedirectSubwindows};
@@ -135,11 +146,15 @@ use uwui_x11::protocol::xfixes::{
     self, ClientDisconnectFlags, SelectSelectionInput, SelectionEventMask, SetClientDisconnectMode,
 };
 use uwui_x11::protocol::xproto::{
-    Atom, ChangeWindowAttributes, ChangeWindowAttributesValues, ClientMessage, ClientMessageData,
-    CreateWindow, CreateWindowValues, EventMask, GetSelectionOwner, InternAtom, SetSelectionOwner,
-    Window, WindowClass, atom,
+    self, Atom, ChangeWindowAttributes, ChangeWindowAttributesValues, ClientMessage,
+    ClientMessageData, CreateWindow, CreateWindowValues, EventMask, GetSelectionOwner, InternAtom,
+    SetSelectionOwner, WindowClass, atom,
 };
 pub(crate) use wire::{CURRENT_TIME, ManagerConnection, NONE, values32};
+use xdnd::Xdnd;
+
+/// An X11 window's id.
+pub type Window = xproto::Window;
 
 /// The most windows of one X11 client whose properties the manager reads and Yuna is told of:
 /// ADR-0131's figure for one client's windows in the layout (`MAX_WINDOWS_PER_CLIENT`), which no
@@ -161,7 +176,7 @@ type Work = Pin<Box<dyn Future<Output = Result<Infallible, Failure>>>>;
 
 /// A manager, on Yuna's side: it moves only in the turns that Yuna's loop gives it ([`X11Manager::advance`]), and
 /// ends, its connection closed, when it drops.
-pub(crate) struct X11Manager {
+pub struct X11Manager {
     /// Its work ([`run`]); none once it stopped.
     work: Option<Work>,
     shared: Rc<Shared>,
@@ -170,7 +185,7 @@ pub(crate) struct X11Manager {
 impl X11Manager {
     /// The manager of the Xwayland whose `-wm` socket `wm` is, for a scale of `scale`. It does nothing before its
     /// first turn.
-    pub(crate) fn new(wm: UnixStream, scale: f64, now: Duration) -> io::Result<X11Manager> {
+    pub fn new(wm: UnixStream, scale: f64, now: Duration) -> io::Result<X11Manager> {
         let owed = Owed::bounded_at(owed::owed_bound());
         let shared = Rc::new(Shared::new(owed, now, Wakes::on(&wm)?));
         Ok(X11Manager {
@@ -180,36 +195,33 @@ impl X11Manager {
     }
 
     /// What Yuna's loop watches to give it a turn: readable when something it waits for came.
-    pub(crate) fn wakes(&self) -> io::Result<OwnedFd> {
+    pub fn wakes(&self) -> io::Result<OwnedFd> {
         self.shared.wakes.as_fd().try_clone_to_owned()
     }
 
     /// Adds `command`, sent at `now` on Yuna's clock, to what Yuna owes it, which it takes in its next turns. Refused past its bound,
-    /// [`MAX_OWED_BYTES`](owed::MAX_OWED_BYTES): the manager is that far behind, stalled. One that stopped never
+    /// `MAX_OWED_BYTES`: the manager is that far behind, stalled. One that stopped never
     /// takes it.
-    pub(crate) fn send(&self, command: Command, now: Duration) -> Result<(), OverBound> {
+    pub fn send(&self, command: Command, now: Duration) -> Result<(), OverBound> {
         let mut owed = self.shared.owed.borrow_mut();
         owed.push(command, now, Instant::now())
     }
 
     /// When the oldest command that it has not taken was sent; none when it owes none.
-    pub(crate) fn owes_since(&self) -> Option<Instant> {
+    pub fn owes_since(&self) -> Option<Instant> {
         self.shared.owed.borrow().untaken_since()
     }
 
     /// The earliest time limit of its transfers and drags, for which it wants a turn, on its clock's scale.
-    pub(crate) fn limit(&self) -> Option<Duration> {
+    pub fn limit(&self) -> Option<Duration> {
         self.shared.limit.get()
     }
 
     /// Gives it a turn, at `now` on Yuna's clock: it goes on until it waits for something, or for one event or one
     /// command. Never waits. Returns what it posted, in order, [`ManagerEvent::Stopped`] last of all, and whether
-    /// it wants another turn at once. A panic of its ends it alone ([`contained`], which tells `contain`).
-    pub(crate) fn advance(
-        &mut self,
-        now: Duration,
-        contain: fn(bool),
-    ) -> (Vec<ManagerEvent>, bool) {
+    /// it wants another turn at once. A panic of its ends it alone:
+    /// `contain` is told `true` before its work and `false` after, for a panic hook that stops Yuna at one of its state.
+    pub fn advance(&mut self, now: Duration, contain: fn(bool)) -> (Vec<ManagerEvent>, bool) {
         let Some(work) = &mut self.work else {
             return (Vec::new(), false);
         };
@@ -239,6 +251,15 @@ impl X11Manager {
     }
 }
 
+/// Runs `work`, whose panic ends it alone: `None` then, the panic hook having logged it. The caller drops all that `work`
+/// could have left half changed: it touches nothing of Yuna's state. `contain` is [`X11Manager::advance`]'s.
+fn contained<T>(contain: fn(bool), work: impl FnOnce() -> T) -> Option<T> {
+    contain(true);
+    let done = catch_unwind(AssertUnwindSafe(work));
+    contain(false);
+    done.ok()
+}
+
 impl fmt::Debug for X11Manager {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("X11Manager")
@@ -249,7 +270,7 @@ impl fmt::Debug for X11Manager {
 }
 
 /// Why the manager stopped: an X11 error, an I/O error, or what it found wrong.
-pub(super) type Failure = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 /// The atoms the manager names, each by its own name, all asked at once.
 macro_rules! atoms {
@@ -485,7 +506,7 @@ async fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charg
 
 /// Makes a window of the manager's own in `parent`, a square of `side`, which takes input and shows nothing;
 /// not mapped.
-pub(in crate::xwayland) async fn create_window(
+pub(crate) async fn create_window(
     connection: &ManagerConnection,
     parent: Window,
     side: u16,
@@ -733,8 +754,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_windows_followed_with_their_properties_are_the_layouts_figure() {
-        assert_eq!(MAX_PROPERTIES_PER_CLIENT, crate::MAX_WINDOWS_PER_CLIENT);
+    fn a_contained_panic_ends_its_work_alone() {
+        assert_eq!(contained(|_| {}, || 1), Some(1));
+        assert_eq!(
+            contained(|_| {}, || -> u8 { panic!("a test's manager panics") }),
+            None
+        );
     }
 
     #[test]

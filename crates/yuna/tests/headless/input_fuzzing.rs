@@ -1,5 +1,5 @@
 //! What the fuzz target `input_whole` runs on the bytes it is given (`fuzz/`): steps of an agent's
-//! pointer and keyboard, of a driver's virtual devices and of two programs' windows, menus and
+//! pointer, keyboard and fingers, of a driver's virtual devices and of two programs' windows, menus and
 //! drags, on one agent's seat, and what must hold after each. The stories run it on the target's
 //! seeds, so that it does not rot between two weekly runs.
 //!
@@ -7,15 +7,15 @@
 //! one, the target `input`, drives the seat's rules alone (`crates/yuna-seat`), thousands of times
 //! more often.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{DispatchError, Proxy};
 use yuna_clock::ClockMode;
 use yuna_core::{
-    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, Config, KeyboardLayout, OutputMode,
-    ServedSeat,
+    AGENT_SEAT, BUTTON_LEFT, BUTTON_RIGHT, Compositor, Config, FingerPlace, KeyboardLayout,
+    OutputMode, ServedSeat, TouchStep,
 };
 use yuna_types::{OutputId, Tiling};
 
@@ -34,6 +34,8 @@ const MAX_MENUS: usize = 3;
 /// The virtual keyboards, then pointers, a driver makes in one input.
 const MAX_DEVICES: usize = 3;
 const MENU: (i32, i32) = (120, 200);
+/// The first bytes that name what fingers do: 24 kinds of steps share the others.
+const FROM_TOUCH: u8 = 240;
 /// Linux's codes of the keys pressed: Tab, A, 2, both Shifts, left Ctrl, AltGr, Caps Lock, and
 /// Escape and 1, under whose codes `type_text` types the first two characters that no key types.
 const KEYS: [u32; 10] = [15, 30, 3, 42, 54, 29, 100, 58, 1, 2];
@@ -52,6 +54,8 @@ pub struct Reach {
     /// Menus opened whose grab Yuna took.
     menus_grabbing: u32,
     drops: u32,
+    /// Fingers that a program was told of.
+    touches: u32,
 }
 
 /// Reads `bytes` as steps, and runs them on a Yuna of their own.
@@ -60,7 +64,7 @@ pub struct Reach {
 ///
 /// When Yuna panics, when its windows, its popups or its keyboard contradict themselves after a
 /// step, when a program is told what cannot follow what it was told before ([`Told`]), when Yuna
-/// ends one, which breaks no protocol here, and when a button or a key stays held at the end.
+/// ends one, which breaks no protocol here, and when a button, a key or a finger stays at the end.
 pub fn run(bytes: &[u8]) -> Reach {
     let mut scene = Scene::new();
     let (steps, _) = bytes.as_chunks::<STEP>();
@@ -116,6 +120,11 @@ struct Told {
     /// Whether the drag was dropped: its `leave` alone may follow.
     dropped: bool,
     drops: u32,
+    /// The fingers put down and not lifted, each with its surface.
+    fingers: BTreeMap<i32, WlSurface>,
+    /// The fingers' last event, while no `frame` ended it.
+    unframed_touch: Option<InputEvent>,
+    touches: u32,
 }
 
 impl Scene {
@@ -130,6 +139,7 @@ impl Scene {
             ..Config::default()
         })
         .expect("the compositor starts");
+        compositor.set_seat_has_touch(true).expect("a touchscreen");
         let output = compositor.add_output(mode(0)).expect("the seat's output");
         let programs = [
             Program::connect(&mut compositor),
@@ -159,6 +169,10 @@ impl Scene {
     fn step(&mut self, what: u8, a: u8, b: u8) {
         let program = usize::from(a & 1);
         let pick = usize::from(b);
+        if what >= FROM_TOUCH {
+            self.touch(what, a, b);
+            return;
+        }
         match what % 24 {
             0 | 1 => {
                 let (x, y) = (f64::from(a) * 7.5, f64::from(b) * 4.2);
@@ -212,6 +226,27 @@ impl Scene {
         }
     }
 
+    /// One finger, or two at once, put down, moved, lifted or taken away.
+    fn touch(&mut self, what: u8, a: u8, b: u8) {
+        let first = u32::from(a >> 4 & 3);
+        let count = 1 + u32::from(a >> 6 & 1);
+        let places: Vec<FingerPlace> = (first..first + count)
+            .map(|finger| FingerPlace {
+                finger,
+                output: Some(self.output),
+                x: f64::from(b & 15) * 80.0 + f64::from(finger) * 30.0,
+                y: f64::from(b >> 4) * 45.0,
+            })
+            .collect();
+        let named: Vec<u32> = places.iter().map(|it| it.finger).collect();
+        let _ = self.compositor.touch(match what {
+            ..=244 => TouchStep::Down(&places),
+            245..=249 => TouchStep::Move(&places),
+            250..=254 => TouchStep::Up(&named),
+            _ => TouchStep::Cancel,
+        });
+    }
+
     /// Lets every client's requests be read and its events come, then checks what each was told
     /// and what Yuna holds. The programs and the driver never break the protocol: Yuna ends none.
     fn check(&mut self) {
@@ -220,7 +255,9 @@ impl Scene {
         for program in &mut self.programs {
             let read = program.read(&mut self.compositor);
             read.expect("Yuna ends no program that broke nothing");
-            program.told.check_settled(&held);
+            program
+                .told
+                .check_settled(&held, self.compositor.fingers().len());
         }
         self.compositor
             .check_windows()
@@ -234,18 +271,29 @@ impl Scene {
     /// behind.
     fn end(mut self) -> Reach {
         let drops = self.programs.iter().map(|program| program.told.drops).sum();
+        let touches = self.programs.iter().map(|it| it.told.touches).sum();
         for button in [BUTTON_LEFT, BUTTON_RIGHT] {
             let _ = self.compositor.pointer_button(button, false);
         }
         for key in KEYS {
             let _ = self.compositor.key_code(key, false);
         }
+        for finger in self.compositor.fingers() {
+            let up = [finger.finger];
+            let lifted = self.compositor.touch(TouchStep::Up(&up));
+            lifted.expect("it was down");
+        }
+        assert_eq!(self.compositor.fingers(), []);
         self.driver = VirtualDriver::connect(&mut self.compositor);
         for program in 0..self.programs.len() {
             self.leave(program);
         }
         self.settle();
         self.check();
+        assert!(
+            self.programs.iter().all(|it| it.told.fingers.is_empty()),
+            "a finger stays on a program"
+        );
         let buttons = self.compositor.pointer().buttons;
         assert!(buttons.is_empty(), "{buttons:?} stay held");
         // Refused while the seat holds a key.
@@ -259,6 +307,7 @@ impl Scene {
         Reach {
             menus_grabbing: self.menus_grabbing,
             drops,
+            touches,
         }
     }
 
@@ -379,8 +428,10 @@ impl Scene {
 
 impl Program {
     fn connect(compositor: &mut Compositor) -> Program {
+        let input = InputClient::connect(compositor, SEAT);
+        input.take_touch(SEAT);
         Program {
-            input: InputClient::connect(compositor, SEAT),
+            input,
             told: Told::default(),
             windows: Vec::new(),
             menus: Vec::new(),
@@ -401,7 +452,9 @@ impl Program {
                     serial,
                     ..
                 } => (self.serial, self.press_serial) = (serial, serial),
-                InputEvent::Key { serial, .. } | InputEvent::KeyboardEnter { serial, .. } => {
+                InputEvent::Key { serial, .. }
+                | InputEvent::KeyboardEnter { serial, .. }
+                | InputEvent::TouchDown { serial, .. } => {
                     self.serial = serial;
                 }
                 InputEvent::DragEnter { serial, .. } => self.drag_serial = Some(serial),
@@ -543,13 +596,44 @@ impl Told {
             InputEvent::DragLeave => {
                 assert!(self.drag.take().is_some(), "a drag leaves where it was not");
             }
+            InputEvent::TouchDown {
+                finger, surface, ..
+            } => {
+                let before = self.fingers.insert(*finger, surface.clone());
+                assert!(before.is_none(), "{event:?} of a finger down");
+                self.unframed_touch = Some(event.clone());
+                self.touches += 1;
+            }
+            InputEvent::TouchMotion { finger, .. } => {
+                assert!(self.fingers.contains_key(finger), "{event:?} of none");
+                self.unframed_touch = Some(event.clone());
+            }
+            InputEvent::TouchUp { finger } => {
+                assert!(self.fingers.remove(finger).is_some(), "{event:?} of none");
+                self.unframed_touch = Some(event.clone());
+            }
+            InputEvent::TouchFrame => {
+                assert!(self.unframed_touch.take().is_some(), "a frame of nothing");
+            }
+            InputEvent::TouchCancel => {
+                assert!(!self.fingers.is_empty(), "nothing to cancel");
+                self.fingers.clear();
+                self.unframed_touch = None;
+            }
         }
     }
 
     /// Checks, once all that was sent has come, that nothing is owed: an event's `frame`,
     /// an `enter`'s modifiers, the release of a button that the seat no longer holds, `held` being
-    /// those it does.
-    fn check_settled(&mut self, held: &[u32]) {
+    /// those it does; nor the lift of a finger, `down` being how many the seat has down.
+    fn check_settled(&mut self, held: &[u32], down: usize) {
+        let unframed = &self.unframed_touch;
+        assert!(unframed.is_none(), "{unframed:?} has no `frame`");
+        assert!(self.fingers.len() <= down, "a lifted finger was not told");
+        assert!(
+            self.fingers.values().all(Proxy::is_alive),
+            "a finger is still on a surface destroyed"
+        );
         let unframed = self.unframed.take();
         assert!(unframed.is_none(), "{unframed:?} has no `frame`");
         assert!(
@@ -611,9 +695,10 @@ fn the_input_targets_seeds_break_nothing() {
         let reach = run(&std::fs::read(file).expect("a seed's bytes"));
         reached.menus_grabbing += reach.menus_grabbing;
         reached.drops += reach.drops;
+        reached.touches += reach.touches;
     }
     assert!(
-        reached.menus_grabbing > 0 && reached.drops > 0,
+        reached.menus_grabbing > 0 && reached.drops > 0 && reached.touches > 0,
         "{reached:?}"
     );
 }

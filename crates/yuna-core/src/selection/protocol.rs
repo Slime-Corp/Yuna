@@ -35,7 +35,7 @@ use wayland_server::{
 use super::{DragSource, MAX_DEVICES_PER_CLIENT, SelectionOwner};
 use crate::locks::lock;
 use crate::state::{State, is_trusted};
-use crate::xwayland::Selection;
+use yuna_types::Selection;
 
 /// How many MIME types a source offers, and how many bytes their names hold together. A program
 /// offers a few, an office suite some thirty of 20 to 250 bytes. Every one is sent to each

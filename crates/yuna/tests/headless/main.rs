@@ -74,6 +74,7 @@ mod socket;
 mod surface_state;
 mod text_input;
 mod tiling;
+mod touch;
 mod traces;
 mod virtual_input;
 mod virtual_input_client;

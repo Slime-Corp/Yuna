@@ -69,7 +69,7 @@ use yuna_types::SeatId;
 // throwaway homes among them (`yuna-mcp/src/programs/homes.rs`). It leaves out the switches that exist in
 // debug builds alone, for the tests of failures: `YUNA_PANIC_ON_TOOL`, `YUNA_PANIC_IN_ENCODERS`,
 // `YUNA_SEATS_IN_TREE_MODE` (`yuna-mcp`), `YUNA_IPC_PROTOCOL` (`yuna-socket/src/server.rs`),
-// `YUNA_PANIC_ON_X11_CLOSE` and `YUNA_X11_OWED_BOUND` (`yuna-core/src/xwayland/manager/`), and `YUNA_PLAYED_SCREENS`
+// `YUNA_PANIC_ON_X11_CLOSE` and `YUNA_X11_OWED_BOUND` (`yuna-xwm`), and `YUNA_PLAYED_SCREENS`
 // (`yuna-core/src/compositor.rs`); `YUNA_PARITY_CANARY`,
 // read only in a build with the parity script's `parity-canary` feature (`yuna-core/src/canary.rs`); and the
 // variables Yuna's package sets for itself (`flake.nix`): `YUNA_WRAPPED_VARIABLES` and
@@ -82,7 +82,7 @@ use yuna_types::SeatId;
 const HELP: &str = "\
 Yuna, a Wayland compositor for Linux.
 
-Usage: yuna --headless [--agent-seat [--floating]] [--gpu[=NODE]]
+Usage: yuna --headless [--agent-seat [--floating] [--touch]] [--gpu[=NODE]]
                        [--animations | --reduced-motion] [--output MODE]... [--rest-audit]
        yuna mcp [--gpu[=NODE]] [--animations | --reduced-motion] [--output MODE]
                 [--manual-clock] [--rest-audit]
@@ -143,6 +143,9 @@ Options:
       --floating     With --headless --agent-seat: open the seat's Wayland (xdg-shell)
                      windows floating, at the size their clients choose and follow, larger
                      than an output if they ask, rather than tiled. X11 windows still tile.
+      --touch        With --headless --agent-seat: give the seat a touchscreen, for the touch
+                     tool of yuna msg call. Its programs then see one, and some look and act
+                     otherwise.
       --gpu[=NODE]   Draw on a GPU's render node rather than on the processor, through
                      Mesa's lavapipe: NODE's, such as /dev/dri/renderD128 or a link to it
                      in /dev/dri/by-path, or without NODE the primary GPU, the one the
@@ -246,6 +249,8 @@ struct Headless {
     /// `--floating`: the agent's seat opens its xdg-shell windows floating, at their clients'
     /// sizes (ADR-0169).
     floating: bool,
+    /// `--touch`: the agent's seat has a touchscreen.
+    touch: bool,
 }
 
 /// How `yuna mcp --seat-server` serves: alone, as the tests of one server and the parity script
@@ -303,6 +308,7 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
     let mut reduced_motion = false;
     let mut agent_seat = false;
     let mut floating = false;
+    let mut touch = false;
     let mut rest_audit = false;
     let mut seat_server: Option<SeatServer> = None;
     let mut say_why_to = None;
@@ -366,6 +372,10 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
                 );
             }
             Some("--floating") if !floating => floating = true,
+            Some("--touch") if mcp => {
+                return invalid("mcp's seats take touch at seat create: drop --touch".to_owned());
+            }
+            Some("--touch") if !touch => touch = true,
             Some("--headless") if mcp => {
                 return invalid("mcp is headless already: drop --headless".to_owned());
             }
@@ -373,7 +383,7 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
                 return invalid("--manual-clock is mcp's".to_owned());
             }
             Some(
-                flag @ ("--headless" | "--manual-clock" | "--agent-seat" | "--floating"
+                flag @ ("--headless" | "--manual-clock" | "--agent-seat" | "--floating" | "--touch"
                 | "--rest-audit"),
             ) => {
                 return invalid(format!("{flag} is given twice"));
@@ -394,13 +404,16 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
     }
     if !headless {
         return invalid(
-            "--agent-seat, --floating, --gpu, --animations, --reduced-motion, --output \
+            "--agent-seat, --floating, --touch, --gpu, --animations, --reduced-motion, --output \
              and --rest-audit need --headless"
                 .to_owned(),
         );
     }
     if floating && !agent_seat {
         return invalid("--floating needs --headless --agent-seat".to_owned());
+    }
+    if touch && !agent_seat {
+        return invalid("--touch needs --headless --agent-seat".to_owned());
     }
     if mcp && outputs.len() > 1 {
         return invalid(
@@ -419,6 +432,7 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
         reduced_motion,
         agent_seat,
         floating,
+        touch,
     };
     if say_why_to.is_some() && seat_server.is_none() {
         return invalid("--say-why-to= goes with --seat-server".to_owned());
@@ -635,6 +649,13 @@ fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString)
         && let Err(refusal) = compositor.set_seat_opens_floating(true)
     {
         print_error(&format!("yuna: {refusal}\n"));
+        return Err(ExitCode::FAILURE);
+    }
+    // Before any program asks the seat what it has.
+    if headless.touch
+        && let Err(error) = compositor.set_seat_has_touch(true)
+    {
+        print_error(&format!("yuna: {error}\n"));
         return Err(ExitCode::FAILURE);
     }
     match compositor.socket_name().map(OsStr::to_os_string) {
@@ -909,6 +930,7 @@ mod tests {
                 reduced_motion: false,
                 agent_seat: false,
                 floating: false,
+                touch: false,
             })
         );
     }
@@ -932,6 +954,7 @@ mod tests {
                 reduced_motion: false,
                 agent_seat: false,
                 floating: false,
+                touch: false,
             })
         );
     }
@@ -948,6 +971,7 @@ mod tests {
                 reduced_motion: false,
                 agent_seat: true,
                 floating: false,
+                touch: false,
             })
         );
         for bad in [
@@ -973,6 +997,7 @@ mod tests {
                 reduced_motion: false,
                 agent_seat: true,
                 floating: true,
+                touch: false,
             })
         );
         for bad in [
@@ -980,6 +1005,22 @@ mod tests {
             &["--floating"],
             &["--headless", "--agent-seat", "--floating", "--floating"],
             &["mcp", "--floating"],
+        ] {
+            assert!(matches!(request(bad), Request::Invalid(_)), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_touchscreen_is_an_agents_seat_s_alone() {
+        let Request::Headless(asked) = request(&["--headless", "--agent-seat", "--touch"]) else {
+            panic!("a seat with a touchscreen");
+        };
+        assert!(asked.agent_seat && asked.touch && !asked.floating);
+        for bad in [
+            &["--headless", "--touch"][..],
+            &["--touch"],
+            &["--headless", "--agent-seat", "--touch", "--touch"],
+            &["mcp", "--touch"],
         ] {
             assert!(matches!(request(bad), Request::Invalid(_)), "{bad:?}");
         }
@@ -997,6 +1038,7 @@ mod tests {
                 reduced_motion: false,
                 agent_seat: false,
                 floating: false,
+                touch: false,
             })
         );
         assert_eq!(
@@ -1015,6 +1057,7 @@ mod tests {
                 reduced_motion: false,
                 agent_seat: false,
                 floating: false,
+                touch: false,
             })
         );
         for bad in [
@@ -1086,6 +1129,7 @@ mod tests {
                     reduced_motion: false,
                     agent_seat: false,
                     floating: false,
+                    touch: false,
                 }),
                 "{text}"
             );
@@ -1100,6 +1144,7 @@ mod tests {
                 reduced_motion: false,
                 agent_seat: false,
                 floating: false,
+                touch: false,
             })
         );
     }
@@ -1152,6 +1197,7 @@ mod tests {
                 reduced_motion: false,
                 agent_seat: false,
                 floating: false,
+                touch: false,
             };
             let expected = if mcp {
                 Request::Mcp(expected)

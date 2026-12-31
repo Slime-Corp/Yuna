@@ -3,30 +3,30 @@
 //! carry. They are plain data, apart from the code on either side, so that one file shows all
 //! the manager tells Yuna and all it takes.
 //!
-//! The parent module re-exports them: Yuna's side names them `manager::ManagerEvent`,
-//! `manager::Command` and so on. In the manager, `x11_events.rs` posts what X11 windows do and
+//! In the manager, `x11_events.rs` posts what X11 windows do and
 //! `commands.rs` carries the commands out, the selections' and the drags' through
-//! `xwayland/bridge.rs` and `xwayland/xdnd.rs`; on Yuna's side, `xwayland/mod.rs` gives it
+//! `bridge.rs` and `xdnd.rs`; on Yuna's side, `yuna-core`'s `xwayland/mod.rs` gives it
 //! its turns and takes its start and end, and `windows.rs`, `answers.rs`,
-//! `selections.rs` and `drags.rs`, in `xwayland/` too, take the other events and send the
+//! `selections.rs` and `drags.rs`, beside it, take the other events and send the
 //! commands.
 
 use std::os::fd::OwnedFd;
 
 use uwui_x11::protocol::xproto::Window;
+use yuna_types::Selection;
 
-use crate::xwayland::bridge::{Selection, WaylandReader};
-use crate::xwayland::drag_session::DragAction;
-use crate::xwayland::properties::{Properties, X11Rect};
+use crate::bridge::WaylandReader;
+use crate::properties::{Properties, X11Rect};
 
 /// What the manager posts to Yuna. Nothing is posted of a window made past its
-/// client's [`MAX_PROPERTIES_PER_CLIENT`](super::MAX_PROPERTIES_PER_CLIENT): Yuna never knows it.
+/// client's [`MAX_PROPERTIES_PER_CLIENT`](crate::MAX_PROPERTIES_PER_CLIENT): Yuna never knows it.
 #[derive(Debug)]
-pub(crate) enum ManagerEvent {
+pub enum ManagerEvent {
     /// It took charge: `WM_S0` is its, and X11 clients are let in.
     Ready,
     /// A top-level window appeared: created on the root, or reparented to it.
     Created {
+        /// The window.
         window: Window,
         /// The X11 client that made it: the bits of its id that name its client.
         client: u32,
@@ -37,27 +37,39 @@ pub(crate) enum ManagerEvent {
         /// Its process, as X11's own record of its client's connection gives it (XRes): never
         /// Xwayland's, which is Yuna's own through the socket pair.
         pid: Option<i32>,
+        /// All that Yuna reads of it.
         properties: Box<Properties>,
     },
     /// A property Yuna reads changed: all of them, as they are now.
     Properties {
+        /// The window.
         window: Window,
+        /// All that Yuna reads of it.
         properties: Box<Properties>,
     },
     /// It asks to be mapped: Yuna maps it, or not, with [`Command::Map`].
     MapRequest(Window),
     /// It is mapped; override-redirect or not, as it is at that moment.
     Mapped {
+        /// The window.
         window: Window,
+        /// Whether it is override-redirect.
         override_redirect: bool,
     },
     /// An override-redirect window moved or changed size: its rectangle now.
-    Configured { window: Window, rect: X11Rect },
+    Configured {
+        /// The window.
+        window: Window,
+        /// Its rectangle now.
+        rect: X11Rect,
+    },
     /// A mapped override-redirect window's place in X11's stacking: just above `above`, the
     /// mapped override-redirect window below it, or below every other one with none. Posted when
     /// it is mapped and each time its client restacks it.
     Restacked {
+        /// The window.
         window: Window,
+        /// The window just below it; none, it is the lowest.
         above: Option<Window>,
     },
     /// It is unmapped: withdrawn by its client, or about to be destroyed.
@@ -66,14 +78,29 @@ pub(crate) enum ManagerEvent {
     Destroyed(Window),
     /// It asks to be moved or resized to `asked`, its current place on the axes it does not
     /// name: answered with a [`Command::Configure`].
-    ConfigureRequest { window: Window, asked: X11Rect },
+    ConfigureRequest {
+        /// The window.
+        window: Window,
+        /// The rectangle asked.
+        asked: X11Rect,
+    },
     /// Xwayland gave its Wayland surface this serial (xwayland-shell-v1).
-    SurfaceSerial { window: Window, serial: u64 },
+    SurfaceSerial {
+        /// The window.
+        window: Window,
+        /// Its surface's serial.
+        serial: u64,
+    },
     /// Its client asks to change its states (`_NET_WM_STATE`).
-    StateRequest { window: Window, change: StateChange },
+    StateRequest {
+        /// The window.
+        window: Window,
+        /// What it asks.
+        change: StateChange,
+    },
     /// Its client asks to be minimised: `WM_CHANGE_STATE` with `IconicState` (ICCCM 4.1.4), or
     /// `_NET_WM_STATE` adding `_NET_WM_STATE_HIDDEN` (EWMH). Yuna decides
-    /// ([ADR-0168](../../../../../docs/adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)).
+    /// ([ADR-0168](../../../docs/adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)).
     /// Removing or toggling `_NET_WM_STATE_HIDDEN` is never posted: a window comes back by
     /// activation, not by asking.
     MinimiseRequest(Window),
@@ -81,16 +108,25 @@ pub(crate) enum ManagerEvent {
     ActivateRequest(Window),
     /// Its sync counter reached `value` (`_NET_WM_SYNC_REQUEST`): it drew the size the sync
     /// request of that value came with, or a later one. Each change of the counter is posted.
-    SyncCounter { window: Window, value: u64 },
+    SyncCounter {
+        /// The window.
+        window: Window,
+        /// The counter's value.
+        value: u64,
+    },
     /// Its client answered a ping (`_NET_WM_PING`).
     PingAnswered(Window),
     /// An X11 client took `selection`, the `owner`-th owner the manager saw. Its targets read,
     /// it offers these MIME types: none when Wayland can read nothing of it. `wayland_serial` is
     /// the serial of the last Wayland selection the manager was told of then.
     SelectionTaken {
+        /// The selection.
         selection: Selection,
+        /// The owner's number.
         owner: u64,
+        /// What it offers.
         mime_types: Vec<String>,
+        /// The last Wayland selection the manager was told of.
         wayland_serial: u64,
     },
     /// No one owns `selection` any more: its X11 owner set none, or its window or its client
@@ -99,8 +135,11 @@ pub(crate) enum ManagerEvent {
     /// An X11 client reads the seat's Wayland `selection` as `mime_type`: Yuna answers transfer
     /// `transfer` with [`Command::WaylandData`].
     ReadWayland {
+        /// The selection.
         selection: Selection,
+        /// The MIME type read.
         mime_type: String,
+        /// The transfer's number.
         transfer: u64,
     },
     /// A transfer of [`Command::SendToWayland`] or [`Command::SendX11Drag`] ended, whatever its
@@ -108,12 +147,20 @@ pub(crate) enum ManagerEvent {
     TransferToWaylandEnded,
     /// An X11 client took `XdndSelection`, the `drag`-th taking the manager saw: an X11 drag, if
     /// Yuna starts it. `client` is the bits of the owner's id that name its client.
-    X11DragOffered { drag: u64, client: u32 },
+    X11DragOffered {
+        /// The drag's number.
+        drag: u64,
+        /// The X11 client whose drag it is.
+        client: u32,
+    },
     /// X11 drag `drag`'s source sent `XdndEnter` to the proxy, then its first `XdndPosition`: it
     /// offers these MIME types, and proposes `action`.
     X11DragEntered {
+        /// The drag's number.
         drag: u64,
+        /// What it offers.
         mime_types: Vec<String>,
+        /// The action its source proposes.
         action: DragAction,
     },
     /// X11 drag `drag`'s source sent `XdndLeave` to the proxy.
@@ -122,7 +169,12 @@ pub(crate) enum ManagerEvent {
     /// [`Command::FinishX11Drag`].
     X11DragDropped(u64),
     /// The action X11 drag `drag`'s positions propose changed.
-    X11DragAction { drag: u64, action: DragAction },
+    X11DragAction {
+        /// The drag's number.
+        drag: u64,
+        /// The action its source proposes now.
+        action: DragAction,
+    },
     /// X11 drag `drag` ended on X11's side: its source gave `XdndSelection` up or left, another
     /// took it, or its drop was not finished in time.
     X11DragEnded(u64),
@@ -132,22 +184,30 @@ pub(crate) enum ManagerEvent {
     DragProxyUnmapped(u64),
     /// The X11 target of Wayland drag `drag` changed its answer: whether it accepts, its action.
     WaylandDragStatus {
+        /// The drag's number.
         drag: u64,
+        /// Whether its target accepts.
         accepted: bool,
+        /// The action its target would perform.
         action: DragAction,
     },
     /// The X11 target of Wayland drag `drag` reads it as `mime_type`: Yuna answers transfer
     /// `transfer` with [`Command::WaylandData`].
     ReadWaylandDrag {
+        /// The drag's number.
         drag: u64,
+        /// The MIME type read.
         mime_type: String,
+        /// The transfer's number.
         transfer: u64,
     },
     /// Wayland drag `drag` ended on X11's side: performed with this action, as its target's
     /// `XdndFinished` said; or not, refused, never answered, its target or its `XdndSelection`
     /// gone.
     WaylandDragEnded {
+        /// The drag's number.
         drag: u64,
+        /// The action performed; none when the drop was not, or never came.
         performed: Option<DragAction>,
     },
     /// It stopped, for this reason: its last event.
@@ -156,8 +216,8 @@ pub(crate) enum ManagerEvent {
 
 impl ManagerEvent {
     /// The window it is of, for an event of one window: what names the X11 client behind a
-    /// wake (`rest.rs`).
-    pub(crate) fn window(&self) -> Option<Window> {
+    /// wake (`yuna-core`'s `rest.rs`).
+    pub fn window(&self) -> Option<Window> {
         match self {
             ManagerEvent::Created { window, .. }
             | ManagerEvent::Properties { window, .. }
@@ -199,8 +259,10 @@ impl ManagerEvent {
 /// A change of states a client asks, as Yuna takes it: each state it names, added, removed or
 /// toggled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StateChange {
+pub struct StateChange {
+    /// What is done to the states named.
     pub action: StateAction,
+    /// Whether `_NET_WM_STATE_FULLSCREEN` is named.
     pub fullscreen: bool,
     /// `_NET_WM_STATE_MAXIMIZED_HORZ`: full width in Yuna's layout.
     pub maximized: bool,
@@ -208,15 +270,18 @@ pub(crate) struct StateChange {
 
 /// What a `_NET_WM_STATE` message does to the states it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StateAction {
+pub enum StateAction {
+    /// They are removed.
     Remove,
+    /// They are added.
     Add,
+    /// Each is turned over.
     Toggle,
 }
 
 /// Why the manager stopped.
 #[derive(Debug)]
-pub(crate) enum Stop {
+pub enum Stop {
     /// Xwayland closed the connection: it is ending.
     Closed,
     /// Something failed; its reason.
@@ -227,7 +292,8 @@ pub(crate) enum Stop {
 
 /// The states a window is told: `_NET_WM_STATE`, and `WM_STATE` for `minimised`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct NetState {
+pub struct NetState {
+    /// Fullscreen.
     pub fullscreen: bool,
     /// Full width in the layout: maximised, on both axes, as X11 says it.
     pub maximized: bool,
@@ -241,15 +307,18 @@ pub(crate) struct NetState {
 
 /// What Yuna's loop asks of the manager.
 #[derive(Debug)]
-pub(crate) enum Command {
+pub enum Command {
     /// Maps a window that asked to be, its `WM_STATE` Normal.
     Map(Window),
     /// Moves and sizes a window, and tells it so with a synthetic `ConfigureNotify`. With
     /// `sync`, a `_NET_WM_SYNC_REQUEST` of that value goes first, and Xwayland holds the window's
     /// commits (`_XWAYLAND_ALLOW_COMMITS` 0) until [`Command::AllowCommits`].
     Configure {
+        /// The window.
         window: Window,
+        /// Its new rectangle.
         rect: X11Rect,
+        /// The sync request's value, with one.
         sync: Option<u64>,
     },
     /// Lets Xwayland commit a window's surface again, after a sync request.
@@ -257,7 +326,12 @@ pub(crate) enum Command {
     /// Pings a window (`_NET_WM_PING`); its answer comes as [`ManagerEvent::PingAnswered`].
     Ping(Window),
     /// Sets the states a window is told, and its `WM_STATE` when it changes.
-    State { window: Window, state: NetState },
+    State {
+        /// The window.
+        window: Window,
+        /// Its states.
+        state: NetState,
+    },
     /// Gives the X input focus to a window, as its model asks (ICCCM 4.1.7), and names it in
     /// `_NET_ACTIVE_WINDOW`; or to none.
     Focus(Option<Window>),
@@ -272,18 +346,29 @@ pub(crate) enum Command {
     /// types, for which the manager takes the X11 selection; or none, and the manager releases
     /// it if it holds it.
     OwnSelection {
+        /// The selection.
         selection: Selection,
+        /// The Wayland selection's number.
         serial: u64,
+        /// What it offers; none, there is none.
         mime_types: Option<Vec<String>>,
     },
     /// Wayland's side emptied `selection`, offered by X11 owner `owner`: that owner loses it in
     /// X11 too, if it still has it.
-    DisownSelection { selection: Selection, owner: u64 },
+    DisownSelection {
+        /// The selection.
+        selection: Selection,
+        /// The X11 owner's number.
+        owner: u64,
+    },
     /// A Wayland client reads `selection`, offered by X11 owner `owner`, as `mime_type`, for
     /// `reader`. Its end is posted, [`ManagerEvent::TransferToWaylandEnded`].
     SendToWayland {
+        /// The selection.
         selection: Selection,
+        /// The X11 owner's number.
         owner: u64,
+        /// The MIME type read.
         mime_type: String,
         /// In a box: the commands owed are bounded in bytes
         /// (`owed.rs`), and none grows for the few that carry one.
@@ -293,29 +378,44 @@ pub(crate) enum Command {
     /// [`ManagerEvent::ReadWayland`] or [`ManagerEvent::ReadWaylandDrag`]; none when the source
     /// cannot be read.
     WaylandData {
+        /// The transfer's number.
         transfer: u64,
+        /// The pipe's read end.
         source: Option<OwnedFd>,
     },
     /// Shows the proxy for X11 drag `drag`, over a Wayland window or over nothing, or hides it.
-    ShowDragProxy { drag: u64, shown: bool },
+    ShowDragProxy {
+        /// The drag's number.
+        drag: u64,
+        /// Shown, or hidden.
+        shown: bool,
+    },
     /// The Wayland target's answer to X11 drag `drag`, which its source's `XdndStatus` carries.
     AnswerX11Drag {
+        /// The drag's number.
         drag: u64,
+        /// Whether the Wayland target accepts.
         accepted: bool,
+        /// The action it would perform.
         action: DragAction,
     },
     /// A Wayland target reads X11 drag `drag` as `mime_type`, for `reader`. Its end is posted,
     /// [`ManagerEvent::TransferToWaylandEnded`].
     SendX11Drag {
+        /// The drag's number.
         drag: u64,
+        /// The MIME type read.
         mime_type: String,
         /// In a box, as [`Command::SendToWayland`]'s.
         reader: Box<WaylandReader>,
     },
     /// Ends X11 drag `drag` with `XdndFinished`: accepted and the action performed, or refused.
     FinishX11Drag {
+        /// The drag's number.
         drag: u64,
+        /// Whether the drop was accepted.
         accepted: bool,
+        /// The action performed.
         action: DragAction,
     },
     /// Ends X11 drag `drag`, which Yuna gave up: its source is told no more, but that its drop is
@@ -324,13 +424,18 @@ pub(crate) enum Command {
     /// Wayland drag `drag` reached an X11 window for the first time: its MIME types, 64 at most
     /// of 255 bytes at most, and the action it proposes.
     StartWaylandDrag {
+        /// The drag's number.
         drag: u64,
+        /// What it offers.
         mime_types: Vec<String>,
+        /// The action its source proposes.
         action: DragAction,
     },
     /// Wayland drag `drag` is over this X11 window at this point in root pixels, or over none.
     WaylandDragOver {
+        /// The drag's number.
         drag: u64,
+        /// The window and the point; none, it is over no X11 window.
         over: Option<(Window, (i16, i16))>,
     },
     /// Wayland drag `drag` was released over its X11 target: dropped if the target accepted, else
@@ -339,4 +444,19 @@ pub(crate) enum Command {
     /// Wayland drag `drag` ends on X11's side, with nothing posted: left if not dropped, its
     /// `XdndSelection` released.
     CancelWaylandDrag(u64),
+}
+
+/// What a drop does with the data, as Wayland and XDND both name it; none for a target that
+/// accepts nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DragAction {
+    /// The target accepts nothing.
+    #[default]
+    None,
+    /// The target takes a copy.
+    Copy,
+    /// The target takes the data, which its source then deletes.
+    Move,
+    /// The target asks the user which.
+    Ask,
 }
