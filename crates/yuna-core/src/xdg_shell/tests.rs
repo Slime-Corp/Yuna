@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use yuna_wayland::NewObject;
 use yuna_wayland::xdg_decoration::{self, DecorationRequest};
 use yuna_wayland::xdg_dialog::{self, DialogRequest};
+use yuna_wayland::xdg_foreign::{ExporterRequest, ForeignError, ImportedRequest, ImporterRequest};
 use yuna_wayland::xdg_shell::PositionerError;
 
 use super::*;
@@ -42,6 +43,10 @@ impl XdgShellView for FakeView {
     fn next_serial(&self) -> Serial {
         self.serial.set(self.serial.get() + 1);
         Serial(self.serial.get())
+    }
+
+    fn new_handle(&self) -> Option<Handle> {
+        Some(Handle(self.next_serial().0.into()))
     }
 }
 
@@ -209,6 +214,40 @@ impl Client {
         let manager = ObjectHandle::synthetic(1, 3, version);
         self.module
             .handle_decoration_manager_request(&self.view, &manager, request)
+    }
+}
+
+impl Client {
+    /// Exports the window `surface` as `exported`: its handle.
+    fn export(&mut self, surface: u32, exported: u32) -> String {
+        let request = ExporterRequest::ExportToplevel {
+            id: NewObject::new(object(exported)),
+            surface: id(surface),
+        };
+        let exporter = object(5);
+        let changes = self
+            .module
+            .handle_exporter_request(&self.view, &exporter, request);
+        let [XdgShellChange::Exported { object, handle }] = &changes[..] else {
+            panic!("not exported: {changes:?}");
+        };
+        assert_eq!(*object, id(exported));
+        handle.to_string()
+    }
+
+    fn import(&mut self, handle: &str, imported: u32) -> Vec<XdgShellChange> {
+        self.module
+            .handle_importer_request(ImporterRequest::ImportToplevel {
+                id: NewObject::new(object(imported)),
+                handle: handle.to_owned(),
+            })
+    }
+
+    fn set_parent_of(&mut self, imported: u32, surface: u32) -> Vec<XdgShellChange> {
+        let surface = id(surface);
+        let request = ImportedRequest::SetParentOf { surface };
+        self.module
+            .handle_imported_request(&object(imported), request)
     }
 }
 
@@ -719,6 +758,132 @@ fn a_dialog_is_modal_until_its_object_goes() {
     assert!(!client.module.is_modal(&id(WINDOW)));
 }
 
+const EXPORTED: u32 = 100;
+const IMPORTED: u32 = 101;
+
+#[test]
+fn an_import_gives_a_parent_while_both_ends_live() {
+    let parent_changed = |surface| XdgShellChange::ParentChanged {
+        surface: id(surface),
+    };
+    let ended = XdgShellChange::ImportEnded {
+        object: id(IMPORTED),
+    };
+    let named = || {
+        let mut client = Client::default();
+        client.mapped_window(WINDOW, (800, 600));
+        client.mapped_window(OTHER, (800, 600));
+        let handle = client.export(WINDOW, EXPORTED);
+        assert_eq!(client.import(&handle, IMPORTED), []);
+        assert_eq!(
+            client.set_parent_of(IMPORTED, OTHER),
+            [parent_changed(OTHER)]
+        );
+        assert_eq!(client.module.parent(&id(OTHER)), Some(&id(WINDOW)));
+        client
+    };
+
+    let mut client = named();
+    let changes = client.module.imported_destroyed(&id(IMPORTED));
+    assert_eq!(changes, [parent_changed(OTHER)]);
+    assert_eq!(client.module.parent(&id(OTHER)), None);
+
+    let mut client = named();
+    let changes = client.module.exported_destroyed(&id(EXPORTED));
+    assert_eq!(changes, [parent_changed(OTHER), ended.clone()]);
+
+    let mut client = named();
+    let changes = client.module.surface_destroyed(&id(WINDOW));
+    assert_eq!(changes, [parent_changed(OTHER), ended]);
+    assert_eq!(client.module.parent(&id(OTHER)), None);
+
+    // A parent that the child's own client named since is not the import's to take back.
+    let mut client = named();
+    client.mapped_window(THIRD, (800, 600));
+    let parent = Some(id(role(THIRD)));
+    client.on_toplevel(OTHER, ToplevelRequest::SetParent { parent });
+    assert_eq!(client.module.imported_destroyed(&id(IMPORTED)), []);
+    assert_eq!(client.module.parent(&id(OTHER)), Some(&id(THIRD)));
+}
+
+#[test]
+fn an_import_is_of_a_window_and_by_its_very_handle() {
+    let mut client = Client::default();
+    client.mapped_window(WINDOW, (800, 600));
+    client.get_xdg_surface(OTHER);
+    let handle = client.export(WINDOW, EXPORTED);
+    let short = handle.trim_start_matches('0').to_owned();
+    for wrong in ["", "nonsense", &short, &format!("+{}", &handle[1..])] {
+        let object = id(IMPORTED);
+        let ended = [XdgShellChange::ImportEnded { object }];
+        assert_eq!(client.import(wrong, IMPORTED), ended, "{wrong}");
+        assert_eq!(client.set_parent_of(IMPORTED, WINDOW), []);
+    }
+
+    client.import(&handle, IMPORTED);
+    let invalid = ForeignError::InvalidSurface as u32;
+    let refused = client.set_parent_of(IMPORTED, OTHER);
+    assert_eq!(error_of(&refused), Some((id(IMPORTED), invalid)));
+    // No window goes above itself, by another's name either.
+    assert_eq!(client.set_parent_of(IMPORTED, WINDOW), []);
+    assert_eq!(client.module.parent(&id(WINDOW)), None);
+    let request = ExporterRequest::ExportToplevel {
+        id: NewObject::new(object(EXPORTED + 5)),
+        surface: id(OTHER),
+    };
+    let exporter = object(5);
+    let refused = client
+        .module
+        .handle_exporter_request(&client.view, &exporter, request);
+    assert_eq!(error_of(&refused), Some((id(5), invalid)));
+}
+
+/// A circle that another client's import takes part in is no error of the client that closes it: it cannot
+/// know of it.
+#[test]
+fn a_circle_through_an_import_is_refused_without_an_error() {
+    let mut client = Client::default();
+    let windows = [(WINDOW, EXPORTED), (OTHER, EXPORTED + 2)];
+    for (surface, exported) in windows {
+        client.mapped_window(surface, (800, 600));
+        let handle = client.export(surface, exported);
+        client.import(&handle, exported + 1);
+    }
+    assert_eq!(client.set_parent_of(EXPORTED + 1, OTHER).len(), 1);
+    assert_eq!(client.set_parent_of(EXPORTED + 3, WINDOW), []);
+    let parent = Some(id(role(OTHER)));
+    let request = ToplevelRequest::SetParent { parent };
+    assert_eq!(client.on_toplevel(WINDOW, request), []);
+    assert_eq!(client.module.parent(&id(WINDOW)), None);
+    assert_eq!(client.module.parent(&id(OTHER)), Some(&id(WINDOW)));
+}
+
+#[test]
+fn a_window_unmapped_leaves_its_exports_and_its_import() {
+    let mut client = Client::default();
+    for surface in [WINDOW, OTHER, THIRD] {
+        client.mapped_window(surface, (800, 600));
+    }
+    let parent = Some(id(role(WINDOW)));
+    client.on_toplevel(OTHER, ToplevelRequest::SetParent { parent });
+    let handle = client.export(OTHER, EXPORTED);
+    client.import(&handle, IMPORTED);
+    client.set_parent_of(IMPORTED, THIRD);
+
+    // The parent goes, still exported: its own takes the child, until the import ends.
+    client.commit(OTHER, BufferChange::Removed);
+    assert_eq!(client.module.parent(&id(THIRD)), Some(&id(WINDOW)));
+    assert_eq!(client.import(&handle, IMPORTED + 1), []);
+    assert_eq!(client.module.imported_destroyed(&id(IMPORTED)).len(), 1);
+    assert_eq!(client.module.parent(&id(THIRD)), None);
+
+    // The child goes: its parent is forgotten, and the import has nothing to take back.
+    client.set_parent_of(IMPORTED + 1, THIRD);
+    client.commit(THIRD, BufferChange::Removed);
+    assert_eq!(client.module.parent(&id(THIRD)), None);
+    assert_eq!(client.module.imported_destroyed(&id(IMPORTED + 1)), []);
+}
+
 #[test]
 fn nothing_is_left_of_what_is_gone() {
     let mut client = Client::default();
@@ -728,6 +893,12 @@ fn nothing_is_left_of_what_is_gone() {
     client.get_xdg_surface(OTHER);
     client.get_popup(OTHER, WINDOW);
     client.mapped_window(THIRD, (800, 600));
+    for (surface, exported) in [(WINDOW, EXPORTED), (THIRD, EXPORTED + 2)] {
+        let handle = client.export(surface, exported);
+        client.import(&handle, exported + 1);
+        client.set_parent_of(exported + 1, WINDOW);
+        client.set_parent_of(exported + 1, THIRD);
+    }
 
     // The `wl_surface` first, for one.
     client.module.surface_destroyed(&id(WINDOW));
@@ -745,7 +916,12 @@ fn nothing_is_left_of_what_is_gone() {
         client.module.surface_destroyed(&id(surface));
     }
     client.module.positioner_destroyed(&id(POSITIONER));
+    for exported in [EXPORTED, EXPORTED + 2] {
+        client.module.exported_destroyed(&id(exported));
+        client.module.imported_destroyed(&id(exported + 1));
+    }
 
+    assert!(client.module.has_nothing_foreign());
     let XdgShell {
         wm_bases,
         positioners,
@@ -754,6 +930,7 @@ fn nothing_is_left_of_what_is_gone() {
         toplevels,
         popups,
         of_object,
+        foreign: _,
     } = &client.module;
     assert!(wm_bases.is_empty() && positioners.is_empty() && xdg_surfaces.is_empty());
     assert!(on_surface.is_empty() && toplevels.is_empty() && popups.is_empty());

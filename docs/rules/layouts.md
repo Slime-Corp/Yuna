@@ -1,6 +1,6 @@
 # How windows are arranged when nobody asked
 
-Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna-layout/src/scrolling.rs`, `crates/yuna-core/src/compositor.rs`, `crates/yuna-mcp/src/seats.rs`,
+Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna-layout/src/layout.rs`, `crates/yuna-layout/src/scrolling.rs`, `crates/yuna-layout/src/floating.rs`, `crates/yuna-core/src/compositor.rs`, `crates/yuna-mcp/src/seats.rs`,
 `crates/yuna/tests/headless/tiling.rs`, `crates/yuna-bench/src/parity/scenario.rs`, `crates/yuna-motion/examples`
 
 `(owner)`: the owner decided it, and alone changes it.
@@ -25,6 +25,12 @@ Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna-layout/src/scrolling.rs`
   screen empty for good; and showing all the columns that fit after a commit, which moves the view when nothing asked. Checked
   by `crates/yuna-layout/tests/scenarios/lone_column.rs` and
   `two_windows_started_together_in_columns_both_show_from_their_first_frame`.
+- **A floating window stays above the parent it names**, and above that one's own, if they float on the same workspace: a parent raised
+  takes its dialogs up with it, in their order. A dialog under its parent is a program that seems not to answer. A pinned parent alone
+  comes above a dialog that is not: it shows over every workspace. Once the focused window closes, the focus goes back to the one that
+  had it last, not to the one on top. Checked by `a_floating_window_stays_above_the_parent_it_names`,
+  `a_dialog_stays_above_the_parent_of_its_minimised_parent` and
+  `the_focus_goes_back_to_the_window_that_had_it_not_to_the_one_on_top`.
 - **An agent may ask for a seat whose windows float: `floating` of `seat create` (owner).** Each then opens at the size its
   program chooses, as on most desktops. Refused as the default: windows cover each other, and Yuna does not press by its name an
   element under another window. It is given once, with the seat: no call after it carries more

@@ -163,6 +163,7 @@ enum Op {
     },
     RequestActivation(u64),
     Minimise(u64),
+    SetParent(u64, Option<u64>),
 }
 
 fn seat() -> impl Strategy<Value = u64> {
@@ -302,6 +303,8 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (window(), limits()).prop_map(|(window, (min, max))| Op::SetSizeLimits { window, min, max }),
         2 => window().prop_map(Op::RequestActivation),
         3 => window().prop_map(Op::Minimise),
+        2 => (window(), proptest::option::weighted(0.8, window()))
+            .prop_map(|(w, parent)| Op::SetParent(w, parent)),
     ]
 }
 
@@ -376,7 +379,8 @@ fn acting_seat(layout: &Layout, op: &Op) -> Option<SeatId> {
         | Op::CommitSize { window: w, .. }
         | Op::SetSizeLimits { window: w, .. }
         | Op::RequestActivation(w)
-        | Op::Minimise(w) => window_seat(w),
+        | Op::Minimise(w)
+        | Op::SetParent(w, _) => window_seat(w),
     }
 }
 
@@ -777,6 +781,7 @@ fn apply(layout: &mut Layout, op: &Op) -> Result<(), NotDone> {
             layout.set_size_limits(WindowId(window), min, max)
         }
         Op::Minimise(w) => layout.minimise(WindowId(w)),
+        Op::SetParent(w, parent) => layout.set_parent(WindowId(w), parent.map(WindowId)),
         // A declined activation is checked like a refused operation: it must change nothing.
         Op::RequestActivation(w) => {
             return match layout.request_activation(WindowId(w)) {

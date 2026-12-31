@@ -308,7 +308,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`explicit_sync.rs`](../crates/yuna-core/src/explicit_sync.rs) | `linux-drm-syncobj`: the points that clients give with their buffers, a module [in the new shape](#the-boundary); the kernel's timelines (`explicit_sync/timelines.rs`) |
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell`'s windows in front of the layout; `Toplevel`, the record both shells' windows share |
-| [`xdg_shell/`](../crates/yuna-core/src/xdg_shell/mod.rs) | `xdg-shell`, with `xdg-decoration` and `xdg-dialog-v1` ([rules](rules/xdg-shell.md)): what programs say of their windows and menus, and their configures, a module [in the new shape](#the-boundary) |
+| [`xdg_shell/`](../crates/yuna-core/src/xdg_shell/mod.rs) | `xdg-shell`, with `xdg-decoration`, `xdg-dialog-v1` and `xdg-foreign` ([rules](rules/xdg-shell.md)): what programs say of their windows and menus, and their configures, a module [in the new shape](#the-boundary) |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
 | [`session_lock/`](../crates/yuna-core/src/session_lock/mod.rs), [`locking.rs`](../crates/yuna-core/src/locking.rs) | `ext-session-lock-v1` ([rules](rules/session-lock.md)): who holds the lock and its surfaces, a module [in the new shape](#the-boundary); what a lock does to the picture, the captures and the input |
 | [`popups.rs`](../crates/yuna-core/src/popups.rs) | the popups: the store of those open, placement, grabs, dismissal |

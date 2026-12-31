@@ -28,6 +28,8 @@ pub const EXTENSIONS: &[(&CStr, u32)] = &[
     (c"wl_output", 4),
     (c"xdg_wm_base", 7),
     (c"xdg_wm_dialog_v1", 1),
+    (c"zxdg_exporter_v2", 1),
+    (c"zxdg_importer_v2", 1),
     (c"zxdg_decoration_manager_v1", 2),
     (c"zxdg_output_manager_v1", 3),
     (c"wp_viewporter", 1),

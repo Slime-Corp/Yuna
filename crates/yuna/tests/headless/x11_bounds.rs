@@ -846,7 +846,7 @@ fn stacking(client: &X11Client) -> Result<Vec<Window>, String> {
 }
 
 /// Waits until `window` lies below `other` in X11's stacking.
-fn lies_below(client: &X11Client, window: Window, other: Window) -> Result<(), String> {
+pub(crate) fn lies_below(client: &X11Client, window: Window, other: Window) -> Result<(), String> {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let stacking = stacking(client)?;

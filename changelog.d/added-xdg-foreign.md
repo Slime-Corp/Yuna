@@ -1,0 +1,2 @@
+- A file chooser that is a program of its own opens above the window that asked for it, and stays there (`xdg-foreign` v2).
+- A floating dialog stays above its window when that window is raised.

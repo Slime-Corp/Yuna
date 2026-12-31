@@ -131,7 +131,7 @@ pub(crate) struct State {
     /// compositor ([`ClientProcess::accepted`]).
     pub pidfd_refusal_warned: bool,
     pub compositor_state: CompositorState,
-    /// xdg-shell, with xdg-decoration and xdg-dialog: what clients say of their windows and popups.
+    /// xdg-shell, with xdg-decoration, xdg-dialog and xdg-foreign: what clients say of their windows and popups.
     pub xdg_shell: crate::xdg_shell::XdgShell,
     pub shm_state: ShmState,
     /// The seat it serves, and what follows it.
@@ -268,6 +268,7 @@ impl State {
                 yuna_wayland::create_xdg_shell_global::<State>(dh);
                 yuna_wayland::create_xdg_decoration_global::<State>(dh);
                 yuna_wayland::create_xdg_dialog_global::<State>(dh);
+                yuna_wayland::create_xdg_foreign_globals::<State>(dh);
                 crate::xdg_shell::XdgShell::default()
             },
             shm_state: ShmState::new::<State>(dh, Vec::new()),
@@ -556,7 +557,7 @@ impl CompositorHandler for State {
         } else if get_role(surface) == Some(POPUP_ROLE) {
             self.popup_gone(&id);
         }
-        self.xdg_shell.surface_destroyed(&id);
+        self.xdg_shell_surface_destroyed(&id);
         if get_role(surface) == Some(crate::xwayland::SURFACE_ROLE) {
             self.x11.shell_surfaces.destroyed(&surface.id());
             self.x11_surface_destroyed(surface);

@@ -21,6 +21,7 @@ mod virtual_input;
 mod wlr_screencopy;
 mod xdg_decoration;
 mod xdg_dialog;
+mod xdg_foreign;
 mod xdg_shell;
 
 pub use activation::create_activation_global;
@@ -39,6 +40,7 @@ pub use virtual_input::{create_virtual_keyboard_global, create_virtual_pointer_g
 pub use wlr_screencopy::create_wlr_screencopy_global;
 pub use xdg_decoration::create_xdg_decoration_global;
 pub use xdg_dialog::create_xdg_dialog_global;
+pub use xdg_foreign::create_xdg_foreign_globals;
 pub use xdg_shell::create_xdg_shell_global;
 
 use std::ffi::CString;
