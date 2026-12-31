@@ -640,11 +640,13 @@ at once.
 
 ### Activation and dialogs
 
-[`activation.rs`](../crates/yuna-core/src/activation.rs) serves `xdg-activation-v1`. A token is valid
+[`activation.rs`](../crates/yuna-core/src/activation.rs) serves `xdg-activation-v1`
+([the rules](rules/activation.md)), its requests and its tokens in a protocol module, `activation/protocol.rs`. A token is valid
 only when asked with a serial the seat sent there; it lasts `TOKEN_LIFETIME` and is used once.
 With a valid token, the layout decides (`Layout::request_activation`): the
-window takes the focus at the next refresh, unless a fullscreen window holds the screen. Otherwise
-the window is only marked urgent, so that no program takes a game's screen. An X11 window's
+window takes the focus at the next refresh, unless a fullscreen window holds the screen. Otherwise,
+or with a token that is not valid, the window is only marked urgent, so that no program takes a game's
+screen; a token that Yuna does not keep does nothing. An X11 window's
 `_NET_STARTUP_ID` may name a token, and its client's `_NET_ACTIVE_WINDOW` is an activation without
 one ([An X11 window's life](#an-x11-windows-life)).
 

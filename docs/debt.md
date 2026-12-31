@@ -150,8 +150,6 @@ read again.
   client keeps: Smithay lists every live one, dismissed or not, and walks that list, all clients
   together, when a popup is destroyed or asks a grab. A client that keeps thousands of dismissed
   popups slows those two requests for every client, until it destroys them.
-- Smithay passes on only the activation tokens it keeps: a token used already, or pushed out by
-  64 newer ones of its client, is ignored without marking its window urgent.
 - Smithay `8fd9fe0` gives a surface the role it has again: a second `xdg_toplevel` or
   `xdg_popup` while the first lives, which xdg-shell forbids. Yuna refuses it itself, with
   `xdg_surface.already_constructed`; for a second `xdg_surface` on the surface, xdg-shell names
@@ -1106,8 +1104,8 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 49 fields implements 13 of Smithay's handler traits on
-  2026-12-30 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
+- One `State` of 50 fields implements 12 of Smithay's handler traits on
+  2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).
 - The boundary's modules, colour management and the X11 shell, keep their records of surfaces

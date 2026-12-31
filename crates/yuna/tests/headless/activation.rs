@@ -4,11 +4,12 @@
 
 use std::time::Duration;
 
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_token_v1;
 use yuna_core::{Compositor, MAX_KEPT_TOKENS_OF_CLIENTS_GONE, OWNER_SEAT, TOKEN_LIFETIME};
 use yuna_ipc::Command;
 use yuna_types::WindowId;
 
-use crate::client::{Client, Parent, Placement, State};
+use crate::client::{Client, Parent, Placement, ProtocolError, State};
 use crate::{
     BLUE, RED, TILE, advance_to, assert_rests, boundary, manual_compositor, open_and_commit, owner,
     tiled, tiled_and,
@@ -110,6 +111,35 @@ fn a_token_without_a_serial_only_marks_the_window_urgent() {
     assert!(!compositor.is_urgent(WindowId(1)));
     let last_a = client.window(a).configures.last().expect("a configure");
     assert!(last_a.states.contains(&State::Activated));
+    assert_rests(&mut compositor);
+}
+
+/// A client that asks a second token of one object is ended for it, alone; and Yuna keeps nothing of
+/// the objects gone, by their client's request or with it.
+#[test]
+fn an_object_that_gave_its_token_ends_its_client_alone() {
+    let mut compositor = manual_compositor();
+    let mut staying = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let (a, _b) = two_windows(&mut compositor, &mut staying, start);
+    let token = staying.request_token(&mut compositor, None, None);
+    staying.roundtrip(&mut compositor);
+    assert_eq!(compositor.activation_token_records(), 0);
+
+    let mut leaving = Client::connect(&mut compositor);
+    leaving.ask_token_twice();
+    let error = leaving.protocol_error(&mut compositor);
+    let expected = ProtocolError {
+        interface: "xdg_activation_token_v1".to_owned(),
+        code: u32::from(xdg_activation_token_v1::Error::AlreadyUsed),
+    };
+    assert_eq!(error, expected);
+    drop(leaving);
+
+    staying.activate(&token, a);
+    staying.roundtrip(&mut compositor);
+    assert!(compositor.is_urgent(WindowId(1)));
+    assert_eq!(compositor.activation_token_records(), 0);
     assert_rests(&mut compositor);
 }
 
