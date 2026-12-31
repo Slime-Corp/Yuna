@@ -65,7 +65,7 @@ pub(crate) const MAX_SESSIONS: usize = 2;
 
 /// How long an X11 program's drag waits, after the pointer's release, for its source's
 /// `XdndDrop` or `XdndLeave`: a source sends one at once, or after its own wait for a status,
-/// as long as an X11 transfer waits ([`X11_TRANSFER_TIMEOUT`](crate::X11_TRANSFER_TIMEOUT)).
+/// as long as an X11 transfer waits ([`X11_TRANSFER_TIMEOUT`](yuna_xwm::X11_TRANSFER_TIMEOUT)).
 pub(crate) const X11_DROP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How many times an X11 program's drag may enter the proxy for each time the proxy is shown: a

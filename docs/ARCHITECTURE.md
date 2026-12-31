@@ -103,7 +103,7 @@ One Cargo workspace; its crates live in `crates/`.
 
 | Crate | What it is | Depends on |
 |---|---|---|
-| `yuna-types` | the shared vocabulary: the ids, `Direction`, `Tiling`, `PixelRect`, the logical geometry (`Point`, `Size`, `Rect`, `EPSILON`) and `WindowShell` ([ADR-0157](adr/0157-yuna-types-takes-the-logical-geometry-and-a-windows-shell.md)); an output's `Scale` in 120ths and its snapping to the pixel grid, the rectangles of a buffer's and a view's pixels, `Transform`, `FrameId` and `BufferId` ([ADR-0187](adr/0187-coordinate-spaces-a-windows-corner-snapped-once-the-scale-in-120ths.md)); level 0 of the map in [ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md) | nothing |
+| `yuna-types` | the shared vocabulary: the ids, `Direction`, `Tiling`, `PixelRect`, the logical geometry (`Point`, `Size`, `Rect`, `EPSILON`), `WindowShell` and `Selection` ([ADR-0157](adr/0157-yuna-types-takes-the-logical-geometry-and-a-windows-shell.md)); an output's `Scale` in 120ths and its snapping to the pixel grid, the rectangles of a buffer's and a view's pixels, `Transform`, `FrameId` and `BufferId` ([ADR-0187](adr/0187-coordinate-spaces-a-windows-corner-snapped-once-the-scale-in-120ths.md)); level 0 of the map in [ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md) | nothing |
 | `yuna-ipc` | the commands a caller asks of the compositor, why one is refused ([ADR-0146](adr/0146-the-compositors-interface-yuna-types-and-yuna-ipcs-commands.md)), and the events it tells ([ADR-0153](adr/0153-one-event-stream-marks-at-the-change-mcps-log-per-seat-the-bound.md)) | `yuna-types` |
 | `yuna-layout` | the layout model; its maps of ids hashed by rustc-hash ([ADR-0160](adr/0160-the-layouts-maps-hashed-by-rustc-hash.md)) | `yuna-types`, rustc-hash |
 | `yuna-motion` | the motion of the layout's arrangements; its maps of ids hashed by rustc-hash ([ADR-0228](adr/0228-yunas-maps-keyed-by-its-own-ids-hashed-by-rustc-hash.md)) | `yuna-layout`, `yuna-types`, rustc-hash |
@@ -120,7 +120,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
-| `yuna-xwm` | the X11 window manager of an Xwayland: a future that the core moves in turns, on `uwui-x11`; what it posts and the commands it takes are plain data; level 2 of the map | `uwui-x11`, rustix, tracing |
+| `yuna-xwm` | the X11 window manager of an Xwayland: a future that the core moves in turns, on `uwui-x11`; what it posts and the commands it takes are data, the transfers' pipes among them; level 2 of the map | `yuna-types`, `uwui-x11`, rustix, tracing |
 | `yuna-core` | the headless compositor, behind `Compositor` ([rules](rules/core.md)); level 3 of the map | Smithay, every crate above, and the libraries below |
 | `yuna-socket` | [the IPC socket](#the-ipc-socket): its lines and shapes, its server, the seat's log of events | `yuna-core`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-process`, `yuna-types`, serde |
 | `yuna-mcp` | [the MCP server](#the-mcp-server) and its front, the seats' programs, their D-Bus | `yuna-core`, `yuna-socket`, `yuna-clock`, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-output`, `yuna-process`, `yuna-types`, serde, zbus, png |
@@ -910,7 +910,7 @@ it. The X11 window manager is a crate, [`yuna-xwm`](../crates/yuna-xwm/src/lib.r
   burst of thousands of windows never holds another window's frames long
   ([measured](measurements.md#m18--a-flood-of-x11-windows-and-menus-2026-11-15)). Yuna's commands
   go back at the round's end, through what Yuna owes the manager, bounded
-  (`owed.rs`). A watchdog is armed only while a manager that waits for X11 owes commands.
+  (`yuna-xwm/src/owed.rs`). A watchdog is armed only while a manager that waits for X11 owes commands.
 - **On llvmpipe**, Xwayland draws in shared memory and has no GLX, so that it touches no GPU.
 - **How it fails.** Xwayland may crash or be killed. Yuna ends it, with SIGKILL through its
   pidfd, when its start fails, when its manager fails, panics or stalls, when what Yuna owes the
@@ -935,9 +935,9 @@ end.
 - What one X11 client may ask is bounded per client, never per Xwayland alone: the windows it
   opens, the properties it is read for, the menus it shows
   ([ADR-0131](adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)). A malformed property is
-  taken as unset (`properties.rs`).
+  taken as unset (`yuna-xwm/src/properties.rs`).
 - It takes no event another X11 client sent with `SendEvent` but client messages and selection
-  answers, so that a made-up event of another program's window changes nothing. `wire.rs` carries
+  answers, so that a made-up event of another program's window changes nothing. `yuna-xwm/src/wire.rs` carries
   its connection's bytes, which `uwui-x11` reads and writes.
   Only Xwayland's own `WL_SURFACE_SERIAL` pairs a window with its surface.
 - Its sync requests and pings share one clock deadline, armed only while one waits.

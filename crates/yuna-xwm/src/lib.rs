@@ -93,7 +93,11 @@
 //!   lists of windows it writes once a batch;
 //! - `x11_events.rs`: X11's events;
 //! - `commands.rs`: Yuna's commands;
-//! - `reading.rs`: the properties it reads of a window, and its client's process.
+//! - `reading.rs`: the properties it asks of a window, and its client's process;
+//! - `properties.rs`: what those properties say, once read;
+//! - `bridge.rs`: the clipboard and the primary selection, and every transfer's data;
+//! - `latin1.rs`: text between X11's encoding and UTF-8;
+//! - `xdnd.rs`: the drags.
 
 mod bridge;
 mod commands;
@@ -123,16 +127,15 @@ use std::time::{Duration, Instant};
 use bridge::Bridge;
 pub use bridge::{
     MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES,
-    MAX_X11_TRANSFERS, Selection, TOO_MANY_TRANSFERS, TransferEnd, WaylandReader,
-    X11_TRANSFER_TIMEOUT,
+    MAX_X11_TRANSFERS, TOO_MANY_TRANSFERS, TransferEnd, WaylandReader, X11_TRANSFER_TIMEOUT,
 };
 #[cfg(debug_assertions)]
 pub use commands::PANIC_ON_X11_CLOSE;
 pub use messages::{Command, DragAction, ManagerEvent, NetState, StateAction, StateChange, Stop};
-pub use owed::OverBound;
 use owed::Owed;
 #[cfg(debug_assertions)]
 pub use owed::X11_OWED_BOUND;
+pub use owed::{MAX_WINDOWS_COMMANDED, OverBound};
 pub use properties::{FrameExtents, Properties, Protocols, SizeHints, WindowType, Wishes, X11Rect};
 pub(crate) use shared::Shared;
 use shared::Wakes;

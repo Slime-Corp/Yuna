@@ -85,14 +85,7 @@ pub(crate) use menus::ShownMenus;
 pub use menus::{DrawnX11Menu, MAX_MENUS_PER_CLIENT, MAX_MENUS_PER_XWAYLAND};
 pub(crate) use shell::{SURFACE_ROLE, shell_global};
 pub(crate) use windows::{X11Client, X11Toplevel, X11Windows};
-pub(crate) use yuna_xwm::{MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, WaylandReader};
-pub use yuna_xwm::{
-    MAX_PROPERTIES_PER_CLIENT, MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES, MAX_X11_TRANSFERS,
-    Selection, TransferEnd, X11_TRANSFER_TIMEOUT,
-};
 use yuna_xwm::{ManagerEvent, OverBound, Stop, X11Manager};
-#[cfg(debug_assertions)]
-pub use yuna_xwm::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
 
 /// How long Xwayland waits, by default, once its last X11 client has left, before it ends:
 /// `-terminate`'s delay, as KWin has it. A program started again within it finds Xwayland
@@ -1448,9 +1441,11 @@ mod tests {
 
     #[test]
     fn the_managers_figures_are_the_cores() {
-        assert_eq!(MAX_PROPERTIES_PER_CLIENT, crate::MAX_WINDOWS_PER_CLIENT);
-        // `yuna-xwm`'s `owed.rs` holds its bound for as many.
-        assert_eq!(crate::MAX_WINDOWS, 10_000);
+        assert_eq!(
+            yuna_xwm::MAX_PROPERTIES_PER_CLIENT,
+            crate::MAX_WINDOWS_PER_CLIENT
+        );
+        assert_eq!(yuna_xwm::MAX_WINDOWS_COMMANDED, crate::MAX_WINDOWS);
     }
 
     /// A slice of `length`, on the real clock.

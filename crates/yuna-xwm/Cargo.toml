@@ -9,10 +9,12 @@ publish.workspace = true
 
 [dependencies]
 # The epoll that stands for all it waits on (`event`), its connection (`net`), the transfers' pipes
-# (`fs`), and what closes them (`std`).
+# (`fs`).
 rustix = { workspace = true, features = ["event", "fs", "net"] }
 tracing.workspace = true
 uwui-x11.workspace = true
+# Which of a seat's two selections.
+yuna-types = { path = "../yuna-types" }
 
 [lints]
 workspace = true

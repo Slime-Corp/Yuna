@@ -14,8 +14,9 @@ use yuna_types::SeatId;
 
 use crate::selection::{SelectionOwner, X11Offer};
 use crate::state::State;
+use yuna_types::Selection;
 use yuna_xwm::{Command, ManagerEvent};
-use yuna_xwm::{MAX_X11_TRANSFERS, Selection, TOO_MANY_TRANSFERS, WaylandReader};
+use yuna_xwm::{MAX_X11_TRANSFERS, TOO_MANY_TRANSFERS, WaylandReader};
 
 impl super::X11Windows {
     /// Whether an Xwayland serves `seat`.

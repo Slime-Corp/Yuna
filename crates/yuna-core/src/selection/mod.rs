@@ -43,7 +43,8 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
 
 use crate::state::State;
-use crate::xwayland::{MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, Selection, TransferEnd, WaylandReader};
+use yuna_types::Selection;
+use yuna_xwm::{MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, TransferEnd, WaylandReader};
 
 pub(crate) use drag::{DragOffer, DragSource};
 use protocol::{ClientSource, Device};
@@ -607,7 +608,8 @@ impl State {
 mod tests {
     use std::sync::Arc;
 
-    use crate::xwayland::Selection;
+    use yuna_types::Selection;
+
     use crate::{AGENT_SEAT, Compositor, Config, ServedSeat};
 
     /// A seat closed while it holds an agent's text keeps none of it.

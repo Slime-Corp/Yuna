@@ -160,7 +160,7 @@ fn report(line: &str) {
 mod tests {
     use super::*;
 
-    /// `yuna-core` tells a manager's turns from the rest (`yuna_xwm::contained`); `tests/mcp.rs` panics the state itself.
+    /// `yuna-xwm` tells a manager's turns from the rest; `tests/mcp.rs` panics the state itself.
     #[test]
     fn a_panic_is_the_states_but_in_a_managers_turn() {
         assert!(!is_the_states(), "a thread that runs no state");

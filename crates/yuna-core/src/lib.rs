@@ -123,13 +123,10 @@ pub use virtual_input::MAX_VIRTUAL_DEVICES_PER_CLIENT;
 pub use xwayland::{
     DISPLAY_BOUND, DrawnX11Menu, FAILURE_MEMORY, FIRST_PAUSE, HeldPress, IDLE_SECONDS,
     LONGEST_PAUSE, MANAGER_GRACE, MANAGER_SLICE, MAX_DISPLAYS, MAX_MENUS_PER_CLIENT,
-    MAX_MENUS_PER_XWAYLAND, MAX_PROPERTIES_PER_CLIENT, MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES,
-    MAX_X11_TRANSFERS, START_TIMEOUT, Selection, TransferEnd, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT,
-    X11_TRANSFER_TIMEOUT, X11Display, XwaylandConfig, remove_displays_after_panic,
+    MAX_MENUS_PER_XWAYLAND, START_TIMEOUT, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT, X11Display,
+    XwaylandConfig, remove_displays_after_panic,
 };
 pub use xwayland::{MANAGER_STALL, STALL_RECHECK};
-#[cfg(debug_assertions)]
-pub use xwayland::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
 pub use yuna_input::{AGENT_KEYBOARD_LAYOUT, KeyboardLayout, MAX_LAYOUT_NAME};
 #[doc(hidden)]
 pub use yuna_render::Fault;

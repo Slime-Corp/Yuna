@@ -72,7 +72,7 @@ use crate::input::window_of_surface;
 use crate::output::OutputState;
 use crate::shell::{Shell, Told, Toplevel, has_buffer};
 use crate::state::State;
-use yuna_xwm::Selection;
+use yuna_types::Selection;
 use yuna_xwm::{Command, ManagerEvent, NetState, StateAction, StateChange};
 use yuna_xwm::{FrameExtents, Properties, SizeHints, Wishes, X11Rect};
 

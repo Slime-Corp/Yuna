@@ -1,7 +1,7 @@
 //! Drag and drop between a seat's X11 programs and its Wayland programs, on X11's side: a part of
-//! the seat's X11 window manager (``), which alone speaks XDND, version 5
+//! the seat's X11 window manager, which alone speaks XDND, version 5
 //! (<https://www.freedesktop.org/wiki/Specifications/XDND/>), and owns the proxy and
-//! `XdndSelection`. Yuna's loop decides (`drag_session.rs`, carried out by `drags.rs`) and never
+//! `XdndSelection`. Yuna's loop decides (`yuna-core`'s `xwayland/drag_session.rs`, carried out by `drags.rs`) and never
 //! waits on X11; the manager answers each X11 peer at once from what Yuna last told it. A drag's
 //! data moves through the bridge's transfers, within their bounds and count (`bridge.rs`).
 //!

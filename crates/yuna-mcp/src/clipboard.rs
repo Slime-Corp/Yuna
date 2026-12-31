@@ -24,7 +24,7 @@ use super::tools::{self, ClipboardCall, ClipboardData, MAX_CLIPBOARD_TEXT_BYTES,
 use yuna_core::CLIPBOARD_TIMEOUT;
 use yuna_core::SelectionRead;
 use yuna_core::rest::{Source, Wake};
-use yuna_core::{Selection, TransferEnd};
+use yuna_types::Selection;
 
 /// A `clipboard get` reading its selection from the program that copied it, until it is
 /// answered.
@@ -43,7 +43,7 @@ pub(super) struct ClipboardRead {
     /// The read end of the pipe the program writes into, non-blocking.
     pipe: OwnedFd,
     /// How the transfer of an X11 program's selection ended, told before its pipe closes.
-    x11_end: Option<Receiver<TransferEnd>>,
+    x11_end: Option<Receiver<Result<(), &'static str>>>,
     /// What came, up to one byte past `max_bytes`, which tells that the program had more; its
     /// capacity never passes that byte (`append_within`).
     data: Vec<u8>,

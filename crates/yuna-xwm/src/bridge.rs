@@ -1,7 +1,7 @@
 //! The clipboard and the primary selection between a seat's X11 programs and its Wayland
-//! programs, on X11's side: a part of the seat's X11 window manager
-//! (``), which alone speaks X11 and touches the transfers' pipes. Yuna's loop decides
-//! what the seat's Wayland selections are (`selections.rs`); it never reads nor writes a byte of
+//! programs, on X11's side: a part of the seat's X11 window manager,
+//! which alone speaks X11 and touches the transfers' pipes. Yuna's loop decides
+//! what the seat's Wayland selections are (`yuna-core`'s `xwayland/selections.rs`); it never reads nor writes a byte of
 //! the data, and never waits.
 //!
 //! The manager's window owns the X11 selections it holds for Wayland, and XFixes tells it of
@@ -72,6 +72,7 @@ use uwui_x11::protocol::xproto::{
     GetSelectionOwner, InternAtom, Property, PropertyNotify, SelectionNotify, SelectionRequest,
     SetSelectionOwner, Timestamp, Window, atom,
 };
+use yuna_types::Selection;
 
 use super::latin1::{self, FromUtf8};
 use super::{
@@ -151,28 +152,6 @@ const NAMES_ASKED_AT_ONCE: usize = 16;
 /// The MIME types of text, as the rest of the desktop names them.
 const UTF8_TEXT: &str = "text/plain;charset=utf-8";
 const PLAIN_TEXT: &str = "text/plain";
-
-/// One of a seat's two selections.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Selection {
-    /// `CLIPBOARD`, `wl_data_device`'s selection.
-    Clipboard,
-    /// `PRIMARY`, the primary selection's.
-    Primary,
-}
-
-impl Selection {
-    /// Both of them.
-    pub const BOTH: [Selection; 2] = [Selection::Clipboard, Selection::Primary];
-
-    /// Its atom in X11.
-    fn atom(self, atoms: &Atoms) -> Atom {
-        match self {
-            Selection::Clipboard => atoms.CLIPBOARD,
-            Selection::Primary => atom::PRIMARY,
-        }
-    }
-}
 
 /// An atom's name, as the bridge keeps it: none when it is not UTF-8, or longer than any MIME
 /// type it passes on ([`MAX_MIME_TYPE_BYTES`]).
@@ -540,7 +519,10 @@ impl<'a> Bridge<'a> {
     }
 
     fn atom_of(&self, selection: Selection) -> Atom {
-        selection.atom(&self.atoms)
+        match selection {
+            Selection::Clipboard => self.atoms.CLIPBOARD,
+            Selection::Primary => atom::PRIMARY,
+        }
     }
 
     fn selection_of(&self, atom: Atom) -> Option<Selection> {

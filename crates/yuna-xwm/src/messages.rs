@@ -13,8 +13,9 @@
 use std::os::fd::OwnedFd;
 
 use uwui_x11::protocol::xproto::Window;
+use yuna_types::Selection;
 
-use crate::bridge::{Selection, WaylandReader};
+use crate::bridge::WaylandReader;
 use crate::properties::{Properties, X11Rect};
 
 /// What the manager posts to Yuna. Nothing is posted of a window made past its
@@ -206,7 +207,7 @@ pub enum ManagerEvent {
     WaylandDragEnded {
         /// The drag's number.
         drag: u64,
-        /// The action performed; none, it was not dropped.
+        /// The action performed; none when the drop was not, or never came.
         performed: Option<DragAction>,
     },
     /// It stopped, for this reason: its last event.
@@ -215,7 +216,7 @@ pub enum ManagerEvent {
 
 impl ManagerEvent {
     /// The window it is of, for an event of one window: what names the X11 client behind a
-    /// wake (`rest.rs`).
+    /// wake (`yuna-core`'s `rest.rs`).
     pub fn window(&self) -> Option<Window> {
         match self {
             ManagerEvent::Created { window, .. }
