@@ -21,6 +21,9 @@ smithay = { git = "https://github.com/HoneySlatt/smithay.git", rev = "f299b0eed5
 # uwui's reader of XML, which depends on nothing: the Wayland protocols' descriptions, for the
 # generator alone (crates/yuna-wayland-generator).
 uwui-xml = { git = "https://github.com/Slime-Corp/uwui", rev = "c7114ab01ad9b35871ce398ee22075b581a0f6d8" }
+# uwui's reader of KDL 2.0, which depends on nothing: the configuration's text, for `yuna-config`
+# (docs/rules/configuration.md).
+uwui-kdl = { git = "https://github.com/Slime-Corp/uwui", rev = "0f93b2317820bf6e123a9e293c9bf3f5c021ce26" }
 # uwui's X11, a client's side: its messages and its connection, which does no input or output and
 # depends on nothing, for the X11 window manager (docs/rules/independence.md).
 uwui-x11 = { git = "https://github.com/Slime-Corp/uwui", rev = "0f93b2317820bf6e123a9e293c9bf3f5c021ce26" }

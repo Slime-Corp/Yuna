@@ -172,7 +172,10 @@ pub(crate) fn in_its_own_process(story: &str, variables: &[(&str, &str)]) -> boo
 fn checked() -> Config {
     Config {
         check_scene: true,
-        tiling: Tiling::Scrolling,
+        layout: yuna_layout::Options {
+            default_tiling: Tiling::Scrolling,
+            ..yuna_layout::Options::default()
+        },
         ..Config::default()
     }
 }

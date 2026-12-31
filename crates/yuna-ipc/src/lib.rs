@@ -435,6 +435,9 @@ pub enum Refusal {
         /// The most bytes a name may take.
         most: usize,
     },
+    /// The seat has this many named workspaces already, the most it keeps, and the command would make
+    /// another.
+    TooManyWorkspaces(usize),
     /// The compositor has no dispatch for this command, or the IPC socket no request of this
     /// kind: what an older Yuna answers a newer caller. Yuna dispatches each of its commands;
     /// [`Command`] being `#[non_exhaustive]`, the dispatch still answers for a command it does not
@@ -522,6 +525,10 @@ impl fmt::Display for Refusal {
             Refusal::WorkspaceNamePastBound { bytes, most } => write!(
                 f,
                 "a workspace's name is {most} bytes at most in UTF-8: this one takes {bytes}"
+            ),
+            Refusal::TooManyWorkspaces(most) => write!(
+                f,
+                "the seat has {most} named workspaces already, the most it keeps: remove one first"
             ),
             Refusal::UnknownCommand => f.write_str("Yuna does not know this command"),
         }
@@ -767,6 +774,10 @@ mod tests {
                 },
                 "a workspace's name is 256 bytes at most in UTF-8: this one takes 257",
             ),
+            (
+                Refusal::TooManyWorkspaces(8_192),
+                "the seat has 8192 named workspaces already, the most it keeps: remove one first",
+            ),
             (Refusal::UnknownCommand, "Yuna does not know this command"),
         ];
         for (refusal, sentence) in sentences {
@@ -804,6 +815,7 @@ mod tests {
                 | Refusal::OutputRefusedByScreen(_)
                 | Refusal::RendererFailed(_)
                 | Refusal::WorkspaceNamePastBound { .. }
+                | Refusal::TooManyWorkspaces(_)
                 | Refusal::UnknownCommand => {}
             }
             assert_eq!(refusal.to_string(), sentence);

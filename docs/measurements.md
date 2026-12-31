@@ -2034,6 +2034,7 @@ own; load not recorded):
 |---|---|---|
 | Yuna's memory for 1,500 clipboard changes while a manager is stopped (SIGSTOP) | 27,524 KiB, 18,789 bytes a change | 428 KiB, 292 bytes a change |
 | A stopped manager's Xwayland ended | never | 10.1 s after the SIGSTOP; about 11.1 s once the 1 s recheck came |
+| The longest wait of a manager for one answer after 5,000 windows opened at once, Xwayland at work all along (2026-12-31, two cores shared with other builds) | 16.8 s; Xwayland ended at 11 s in 1 run of 6 | the flood not timed again; a request that kept Xwayland at work for 14.2 s, kept |
 | Yuna's memory for each unmapped X11 window with long titles | 647 KiB | 35 KiB, the same in five runs; Xwayland's own 194 KiB |
 | Long atom names in a selection's targets | 30,508 KiB kept | 1.0 to 1.3 MiB, seven runs |
 | A window mapped after a client's made-up `KeymapNotify` | never shown within 10 s | shown within 11 ms |

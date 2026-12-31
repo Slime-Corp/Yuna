@@ -1,0 +1,102 @@
+// The configuration of a Yuna desktop, in KDL 2.0. No Yuna reads it yet: that comes with Stage 2b. Yuna then reads it once,
+// as it starts, and never writes it.
+// A setting left out keeps its default. One that Yuna does not know is an error, and the rest of the file holds.
+// Sizes and positions are in logical pixels.
+
+// ---- Screens ----
+
+output "DP-2" {
+    mode "3840x2160@240" // the monitor's nearest rate
+    scale 1.5
+    position x=0 y=0
+}
+output "DP-1" {
+    mode "1920x1080@180"
+    scale 1.0
+    position x=2560 y=0 // DP-2 is 3840 / 1.5 = 2560 wide
+    // transform "90" // turned by 90 degrees, counter-clockwise; or "180", "270"
+    // off // left dark, as if it were unplugged
+}
+
+// A named workspace always exists, on its own screen: here, odd ones on the large one, even ones on the other.
+workspace "1" { open-on-output "DP-2"; }
+workspace "2" { open-on-output "DP-1"; }
+workspace "3" { open-on-output "DP-2"; }
+workspace "4" { open-on-output "DP-1"; }
+workspace "5" { open-on-output "DP-2"; }
+workspace "6" { open-on-output "DP-1"; }
+workspace "7" { open-on-output "DP-2"; }
+workspace "8" { open-on-output "DP-1"; }
+workspace "9" { open-on-output "DP-2"; }
+workspace "10" { open-on-output "DP-1"; }
+
+// ---- Keyboard, mouse, touchpad ----
+
+input {
+    keyboard {
+        xkb {
+            layout "ca" // or several, "ca,us", that switch-keyboard-layout goes through
+            // variant "multix"
+            // options "ctrl:nocaps" // Caps Lock is a Ctrl
+        }
+        repeat-delay 600 // milliseconds before a held key repeats
+        repeat-rate 25 // times a second
+    }
+    mouse {
+        accel-profile "flat" // the pointer goes as far as the hand, whatever its speed
+        accel-speed 0.0 // from -1 to 1
+    }
+    touchpad {
+        natural-scroll
+    }
+}
+
+cursor {
+    theme "phinger-cursors-dark"
+    size 24
+}
+
+// ---- Windows ----
+
+layout {
+    tiling "scrolling" // columns side by side; or "dwindle", where each window splits the focused one
+    gaps 6 // or `gaps inner=6 outer=12`, between windows and at the screen's edges
+
+    // Shares of the screen's width; in dwindle, of the split. A column alone fills the screen.
+    default-column-width { proportion 0.5; }
+    preset-column-widths { // what cycle-width goes through
+        proportion 0.33333
+        proportion 0.5
+        proportion 0.66667
+        proportion 1.0
+    }
+    // Shares of the screen's height, that cycle-height goes through.
+    preset-window-heights {
+        proportion 0.33333
+        proportion 0.5
+        proportion 0.66667
+    }
+
+    // Not drawn yet: borders come with the effects.
+    border {
+        width 2
+        active-color "#3a3a3a"
+        inactive-color "#1f1f1f"
+    }
+}
+
+animations {
+    // off // everything changes at once
+    // reduced-motion // nothing crosses the screen, fades stay
+}
+
+// ---- Programs ----
+
+environment {
+    NIXOS_OZONE_WL "1"
+}
+
+shell "amane" "run" // started with the session, and again if it falls
+locker "hyprlock" "--immediate-render" // the only program that may take the locked screen over
+spawn-at-startup "awww-daemon"
+

@@ -84,7 +84,8 @@ pub use activation::{MAX_KEPT_TOKENS_OF_CLIENTS_GONE, TOKEN_LIFETIME};
 #[doc(hidden)]
 pub use clock::Deadline;
 pub use command::{
-    MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME, agent_output_fits, new_output_mode,
+    MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME, MAX_WORKSPACES, agent_output_fits,
+    new_output_mode,
 };
 pub use compositor::{
     CLIENT_BUFFER_BYTES, ClientArrival, ClientProcess, Compositor, Config, Counters, Identity,
@@ -136,7 +137,7 @@ pub use xwayland::{
     MAX_MENUS_PER_XWAYLAND, START_TIMEOUT, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT, X11Display,
     XwaylandConfig, remove_displays_after_panic,
 };
-pub use xwayland::{MANAGER_STALL, STALL_RECHECK};
+pub use xwayland::{LONGEST_ANSWER, MANAGER_STALL, STALL_RECHECK};
 pub use yuna_input::{AGENT_KEYBOARD_LAYOUT, KeyboardLayout, MAX_LAYOUT_NAME};
 #[doc(hidden)]
 pub use yuna_render::Fault;

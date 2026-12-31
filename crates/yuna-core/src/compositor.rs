@@ -28,7 +28,7 @@ use yuna_motion::{Change, Drawn, Settings};
 use yuna_output::Backend;
 use yuna_process::{has_exited, lineage_under_yuna};
 use yuna_types::{
-    OutputId, PixelRect, Rect, SeatId, Selection, Tiling, WindowId, WindowShell, WorkspaceId,
+    OutputId, PixelRect, Rect, SeatId, Selection, WindowId, WindowShell, WorkspaceId,
 };
 
 use crate::Error;
@@ -98,8 +98,9 @@ pub struct Config {
     /// [`Compositor::connect_client`], and for an agent's seat
     /// [`Compositor::listen_for_seat`].
     pub listen: bool,
-    /// The tiling of its new workspaces: dwindle by default ([rules](../../../docs/rules/layouts.md)).
-    pub tiling: Tiling,
+    /// How windows are laid out: the tiling of new workspaces, dwindle by default
+    /// ([rules](../../../docs/rules/layouts.md)), the gaps and the columns' widths.
+    pub layout: yuna_layout::Options,
     /// How the layout's changes move on screen. Off by default, as in both headless modes: an
     /// operation shows its result at once; `--animations` turns them on
     /// ([ADR-0055](../../../docs/adr/0055-what-moves-first-and-animations-off-headless.md)).
@@ -130,7 +131,7 @@ impl Default for Config {
             device: Device::Software,
             clock: ClockMode::Real,
             listen: true,
-            tiling: yuna_layout::Options::default().default_tiling,
+            layout: yuna_layout::Options::default(),
             animations: Settings {
                 off: true,
                 ..Settings::default()
@@ -568,7 +569,7 @@ impl Compositor {
             config.clock,
             (&config.device, backend),
             (config.seat, config.first_id),
-            (config.tiling, config.animations),
+            (config.layout, config.animations),
         )?;
         let device = state.dmabufs.offer.device;
         state.drawing.feed_scene(device, config.check_scene);
@@ -1751,11 +1752,11 @@ impl Compositor {
         self.state.serving.virtual_input.keymaps_being_read()
     }
 
-    /// Checks the popups and the keyboard: every popup tracked is in the tree of the mapped
-    /// window its parents lead to, once; the popup grab, while there is one, holds popups its
-    /// window tracks; and the keyboard is on a live surface, or on none, or an arrangement is
-    /// pending that moves it. For tests, beside [`Compositor::check_windows`]; its cost grows
-    /// with the square of the popups.
+    /// Checks the popups and the keyboard: every popup open is on a mapped window, once, its
+    /// surface and its `xdg_popup` alive; the popup grab, while there is one, holds open popups;
+    /// and the keyboard is on a live surface, or on none, or an arrangement is pending that moves
+    /// it. For tests, beside [`Compositor::check_windows`]; its cost grows with the square of a
+    /// window's popups.
     #[doc(hidden)]
     pub fn check_popups_and_keyboard(&self) -> Result<(), String> {
         self.state.check_popups_and_keyboard()
@@ -2170,7 +2171,7 @@ impl Compositor {
 
     /// Ends a round: frees the clients the display ended, goes on with Yuna's writes of agents'
     /// selections (`selection/writes.rs`), ends the drags whose source is gone (`xwayland/drags.rs`),
-    /// frees what closed windows, destroyed popups and surfaces left behind, reaches the release points
+    /// frees what closed windows and surfaces left behind, reaches the release points
     /// of the buffers that nothing reads any more (`explicit_sync.rs`), puts the pointer on what
     /// is now under it, tells drags' sources what their targets answer, then sends the events written to
     /// every client. A client that takes none is watched until it does (`congestion.rs`).
@@ -2183,8 +2184,6 @@ impl Compositor {
         if let Some(xwayland) = &mut self.xwayland {
             xwayland.send_commands(&mut self.state, &self.event_loop.handle());
         }
-        // Smithay's popup trees and grabs forget their destroyed popups.
-        self.state.popups.cleanup();
         self.state.drawing.release_textures();
         self.state.give_back_by_points();
         self.state.destroy_retired_globals();

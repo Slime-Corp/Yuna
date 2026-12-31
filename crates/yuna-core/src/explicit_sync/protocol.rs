@@ -45,7 +45,8 @@ pub(crate) enum Attached {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Asked {
     pub number: UpdateNumber,
-    /// For a synchronised subsurface, its parent and the commit of its parent that takes this one.
+    /// For a synchronised subsurface, its parent and the commit of its parent that takes this one. None once
+    /// a commit of its own took it.
     pub taken_by: Option<(ObjectId, UpdateNumber)>,
 }
 
@@ -96,6 +97,15 @@ impl<T> Default for Record<T> {
             release: None,
             waiting: VecDeque::new(),
             shown: None,
+        }
+    }
+}
+
+impl<T> Record<T> {
+    /// Every commit asked is on its way to show.
+    fn taken(&mut self) {
+        for (commit, _) in &mut self.waiting {
+            commit.taken_by = None;
         }
     }
 }
@@ -214,6 +224,10 @@ impl<T: Clone + PartialEq> ExplicitSync<T> {
             return Ok(None);
         };
         let mut commit = commit();
+        if commit.taken_by.is_none() {
+            // This commit takes what waited for its parent's, and shows it.
+            record.taken();
+        }
         let points = (record.acquire.take(), record.release.take());
         // A window's commit takes what its synchronised subsurface attached and did not commit yet
         // (`docs/debt.md`): the points are that buffer's, shown already.

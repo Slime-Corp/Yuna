@@ -28,7 +28,8 @@
 //!   moves in turns, the same way in production and in tests.
 //!   - Owner: its seat's Xwayland, in `xwayland/mod.rs`.
 //!   - Inbox: what Yuna owes it (`yuna-xwm/src/owed.rs`), bounded at `MAX_OWED_BYTES`, 8 MiB. Past it, or once the
-//!     manager has taken nothing for `MANAGER_STALL`, Yuna ends that Xwayland. What it posts is handled before
+//!     manager has taken nothing for `MANAGER_STALL`, `LONGEST_ANSWER` when its Xwayland is at work, Yuna ends that
+//!     Xwayland. What it posts is handled before
 //!     its next turn; the managers' turns and events take slices of a round, of `MANAGER_SLICE` at most each: as it
 //!     begins, at a manager's time limit, and once commands went to the managers.
 //!   - Stop: dropped, its Xwayland killed and reaped within `REAP_BOUND`, 1 s.

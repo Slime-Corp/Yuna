@@ -137,9 +137,10 @@ read again.
   (`set_reactive`) is not placed again when its window moves or resizes. A popup of a window
   shown on no output is placed without constraint. Taken up with Yuna's own popups at Stage 2a,
   M2.13 (xdg-shell and popups).
-- A popup's or a subsurface's surface that loses its role and lives on is not told that it left its output, and counts as shown there:
-  shown again elsewhere, it is told the new output and still not that it left the old (`popup_gone`, `subsurface_gone`). A client may
-  then draw it for the finer of the two scales. Taken up with Yuna's own popups at Stage 2a, M2.13 (xdg-shell and popups).
+- A subsurface whose parent's surface is destroyed, and that lives on, is not told that it left its output, and counts as shown there:
+  Smithay cuts it from its parent before Yuna hears of it. Shown again elsewhere, it is told the new output and still not that it left
+  the old: its client may draw it for the finer of the two scales. Taken up with the surfaces' own store at Stage 2a, M2.16 (the store,
+  wired).
 - Smithay resets a popup's role when it commits without a buffer, its parent included, before
   Yuna sees the commit. Yuna dismisses that popup, but cannot let its client show it again: any
   later commit of it is a protocol error for its client (Smithay `8fd9fe0`,
@@ -198,12 +199,22 @@ read again.
   ([measurements](measurements.md)). Only a client gone wrong fills its queues so. Once M2.16 runs
   the store on the state thread, such a client can cost the other clients a frame. To weigh at
   Stage 2a, M2.16 (the store, wired behind a switch), where it runs there.
+- Yuna tells by its parent's commits what took a synchronised subsurface's image, where Smithay moves it from transaction to transaction, which it does not tell. So
+  in a subsurface of a synchronised subsurface, an image that another replaces is given back, and waited for no more, with the window's commit alone: a client that waits for a free buffer
+  before it commits its window would wait for good. And one moved from a window to another while its image waits has it taken for replaced: the image may show before it is
+  drawn and, if it comes back to its first window before that one commits, its point is reached too.
+  Three more, found by a review on 2026-12-31. A subsurface whose image its window took early, and which is desynchronised, or loses its role, before its own commit, has its client ended
+  for points with no buffer (`explicit_sync/protocol.rs`, `taken_early`). A desynchronised subsurface in a synchronised one, itself desynchronised while an image waits, shows that image
+  undrawn if it commits again with no buffer: the wait is the transaction's, not the image's, with fences as with points. And one that loses its role while an image waits has the point
+  of the image before reached, which shows again if it is given a role before it commits. No program is known to do any of it. Refused: counting by the nearest surface above that is not synchronised, tried on 2026-12-31, which gave images back too early. Paid at
+  [M2.16](plan/m2.16-the-store.md), whose store holds the queue.
 - A synchronised subsurface's state set without its own commit, an image attached too, which then shows before its acquire point, applies with its desynchronised
   parent's commit: Smithay's behaviour (`compositor/tree.rs:257` at `4b54d2f`), which Yuna's
   protocol modules follow
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md));
   wayland 1.26 applies only what the child committed
-  ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md)). And a
+  ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md)). A viewport's source so taken, larger than the buffer that it
+  meets, ends its client, which did nothing wrong, as Smithay did too: rare, since a client gives both before it commits the window. And a
   synchronised subsurface whose parent is destroyed stays synchronised without a parent, so its
   commits never apply until it is attached again (`compositor/handlers.rs:549`), where Yuna's
   queue makes it a root
@@ -239,6 +250,12 @@ read again.
 - On the manual clock, removed outputs' globals wait until the clock is
   stepped 10 s. Kept: only a test that makes and removes many and never steps the clock keeps
   them all, disabled.
+- A configuration file on a network mount that no longer answers holds Yuna's start, as the mount
+  holds any program that opens it: a regular file has no read that gives up. By reading alone, not
+  tried. Paid at M2.35, where a login depends on it: read on a thread that the start stops waiting
+  for, then the copy.
+- The copies of the configurations read, one for each file, are never removed: a profile used once
+  leaves its own, 1 MiB at most. Kept: nothing says that a file gone will not come back.
 
 ## Colours
 
@@ -606,10 +623,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   workspace: the oracles compare both as sets (`events.rs`). Kept: telling a position would tell
   again every workspace after one removed; paid if a reader needs the order, with Hollow's
   interface (Stage 2c).
-- The number of workspaces has no bound: an agent may add them without end, by name, each one
-  more entry in what the events told and one more read at each build that compares them. Kept:
-  no bound is decided (ADR-0131 bounds a name's bytes alone); bounded with the configuration's
-  workspaces (Stage 2b).
 - A build that compares the workspaces reads every output's (`Layout::workspaces`), each
   workspace's windows' ids copied and unused, however few changed: after a command that may add,
   rename or empty one, an output added or removed, a window closed on an unnamed workspace not
@@ -706,9 +719,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   refreshing until it ends, about 80 refreshes at 240 Hz: each feeds the scene, which finds nothing to
   draw. Accepted: it ends with the motion, and to tell sooner that nothing will enter the output
   would mean solving each spring ahead.
-- `SpringParams::time_to_rest` and `Motion::set_settings` have no caller but tests: the 1.5 s
-  refusal of [ADR-0053](adr/0053-springs-in-closed-form-keeping-their-velocity.md) comes with the
-  configuration file at Stage 2b, settings changed live at Stage 2c.
+- `Motion::set_settings` has no caller but tests: settings are changed live at Stage 2c.
 - On a VRR output, a motion that starts after a pause shows its second frame about 12 ms after
   its first, amdgpu's insertion of refreshes after a pause, as `vrr.rs` emulates it; then every
   shortest refresh. Kept: it is what amdgpu does, and the desktop runs at a fixed rate
@@ -874,8 +885,8 @@ Yuna's code were not traced, but where one is named.
   or rewriting history, is the owner's decision when it first happens. Kept: a move is tried first in
   a pull request, whose run checks it on the same runner without `main`
   ([CONTRIBUTING](../CONTRIBUTING.md)).
-- The parity script's `full: heap growth a frame` was called worse three times by chance, on `main` on 2026-12-29 and in M2.23's pull request on
-  2026-12-30: 5 bytes a frame for 2 allowed, and passed when run again on the same commit. Its spread on CI's machines is not measured; until
+- The parity script's `full: heap growth a frame` was called worse four times by chance, on `main` on 2026-12-29, in M2.23's pull request on
+  2026-12-30 and in M2.15's on 2026-12-31: 5 bytes a frame for 2 allowed, and passed when run again on the same commit. Its spread on CI's machines is not measured; until
   it is, a CI job that fails on it alone is run again.
 - So was its `scaled: instructions a frame` once, on `main` on 2026-12-29 at `a21ff682`: 229,782 for the baseline's
   226,404, 3,000 allowed, on an AMD EPYC 7763, of which 423 are Yuna's own; it passed when run again. The push before, `5a379c32`, was as bad in
@@ -894,9 +905,9 @@ Yuna's code were not traced, but where one is named.
   budget is judged on an empty `TMPDIR` (the owner's choice, 2026-11-21), where the longest of 20
   was 82.6 to 96.0 ms. To look into by a timed run at the owner's go, now that each wake is
   named and each frame recorded (M2.4d); followed by Stage 2a, M2.18a (the programs contained).
-- The parity script has no scenario for popups, X11 windows or subsurfaces; the held
+- The parity script has no scenario for X11 windows or subsurfaces; the held
   captures (`captures_held/`) hold how they look, not what they cost. Paid before the milestones
-  that rewrite them: subsurfaces at M2.16 (the store, wired), popups at M2.13. X11 windows had none as M2.17
+  that rewrite them: subsurfaces at M2.16 (the store, wired). X11 windows had none as M2.17
   moved their manager into Yuna's loop: the script gives two builds the same work period by period,
   and Xwayland, a program of its own between the client and Yuna, commits when it comes to it, so that
   the two sides' counts would differ. Such a scenario needs Xwayland to be waited for at each period:
@@ -905,11 +916,11 @@ Yuna's code were not traced, but where one is named.
   and no budget holds with programs open
   ([ADR-0100](adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)). Paid at Stage 2b, with
   the owner's runs on the laptop.
-- A frame of a client's makes Yuna's own code allocate nothing, once warm; a change of the layout, a
-  popup shown and an answer to an agent still allocate, some 5 blocks a frame in the parity script's
+- A frame of a client's makes Yuna's own code allocate nothing, once warm; a change of the layout
+  and an answer to an agent still allocate, some 5 blocks a frame in the parity script's
   `motion`, whose windows are moved every few frames. The target is none on a moving frame too, counted at each push
   ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). Paid with the layout's lists read
-  without a copy and the popups, at M2.13 (xdg-shell and popups).
+  without a copy, at M2.13 (xdg-shell and popups).
 - The parity script's "context switches at rest" is not free of the machine's load, though its
   threshold rests on a spread of 0: on 2026-12-24, beside other builds, 4 runs of 17 read 3 in
   place of 2, the pinned baseline's `idle` among them, and the verdict was "worse". Repeated 7
@@ -1026,8 +1037,8 @@ Yuna's code were not traced, but where one is named.
   rule.
 - No reparenting (`yuna-xwm`): Yuna draws no frames, so a window stays a child of
   the root. Java's AWT waits for a reparenting manager unless it runs with
-  `_JAVA_AWT_WM_NONREPARENTING=1`; its windows otherwise stay blank. Paid at Stage 2b, with
-  [the configuration](plan/m2.34-the-configuration.md): Yuna sets it for the programs that it starts.
+  `_JAVA_AWT_WM_NONREPARENTING=1`, which Yuna sets for the programs that it starts; the windows of one started
+  outside, on the display that `yuna --headless` prints, stay blank without it. Kept: Yuna cannot reach that program's environment.
 - An X11 window's size hints give its limits alone: its increments and base size (a terminal's
   cells) and its aspect are read and not followed, as tiling managers do; its window type gives
   only whether it is managed: a dialog, a splash or a utility window opens tiled unless it names
@@ -1219,9 +1230,6 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   its siblings: a client that shuffles thousands of subsurfaces at each commit costs the square of
   their number. ADR-0164 bounds them at 4,096. Paid, if a measure shows a cost, at Stage 2a,
   M2.16 (the store), which sets that bound.
-- Reading an output's popups allocates at each frame that shows some: Smithay lists them in a
-  vector, though Yuna keeps the room of its own list. Paid at Stage 2a, M2.13 (xdg-shell and popups),
-  which keeps them itself.
 - The damage of a buffer its client turned is taken whole: Smithay reads the turn the other way round.
   No program is known to turn its buffers here, no output being turned. Paid at M2.16 (the store,
   wired), which reads the damage as given.

@@ -2,7 +2,7 @@
 //! ([ADR-0183](../../../docs/adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md),
 //! [ADR-0184](../../../docs/adr/0184-the-ipcs-socket-one-per-seat-the-users-alone-its-bounds-mcps.md)).
 //!
-//! A verb for each read, `version`, `outputs`, `workspaces`, `focused` and `windows`, which pages
+//! A verb for each read, `version`, `outputs`, `workspaces`, `focused`, `configuration` and `windows`, which pages
 //! through every window; `request`, which sends one request as written and prints its reply as it
 //! came; `subscribe`, which prints a subscription's messages, a line each, until Yuna closes the
 //! connection or the reader leaves; and `wait-window`, which subscribes to the windows' events
@@ -48,7 +48,7 @@ const MAX_REPLY: usize = 32 << 20;
 
 /// Every kind of request the socket reads, in [`yuna_socket::KINDS`]'s order: its fields, those
 /// that may be left out in brackets, and what it does. What `yuna msg --help` lists.
-const REQUESTS: [(&str, &str, &str); 29] = [
+const REQUESTS: [(&str, &str, &str); 30] = [
     ("version", "", "Yuna's version and its protocol's revision"),
     ("outputs", "", "the seat's outputs"),
     ("workspaces", "", "its workspaces, output by output"),
@@ -58,6 +58,11 @@ const REQUESTS: [(&str, &str, &str); 29] = [
         "a page of its windows; next continues",
     ),
     ("focused", "", "the window it focuses"),
+    (
+        "configuration",
+        "",
+        "the configuration file it read, and what is wrong in it",
+    ),
     (
         "subscribe",
         "[kinds]",
@@ -137,8 +142,8 @@ fn help() -> String {
     let mut text = String::from(
         "Ask a running Yuna through its IPC socket.\n\n\
          Usage: yuna msg [--json] VERB [ARGUMENTS]\n\n\
-         Verbs: version, outputs, workspaces, focused, windows, request, subscribe, wait-window \
-         and call,\nwhich yuna --help describes; yuna msg call TOOL --help gives a tool's \
+         Verbs: version, outputs, workspaces, focused, configuration, windows, request, \
+         subscribe,\nwait-window and call, which yuna --help describes; yuna msg call TOOL --help gives a tool's\n\
          arguments.\n\n\
          Requests, for yuna msg request '{\"kind\":…}', the fields in brackets optional; a window \
          left out is\nthe focused one:\n",
@@ -168,6 +173,8 @@ pub enum Verb {
     Outputs,
     Workspaces,
     Focused,
+    /// The configuration file that Yuna read, and what is wrong in it.
+    Configuration,
     /// Every window, of this application id and process when given.
     Windows {
         app_id: Option<String>,
@@ -197,8 +204,8 @@ pub fn read_arguments(arguments: &[OsString]) -> Result<Ask, String> {
     let verb = loop {
         let Some(argument) = arguments.next() else {
             return Err(
-                "msg needs a verb: version, outputs, workspaces, focused, windows, \
-                        request, subscribe, wait-window or call"
+                "msg needs a verb: version, outputs, workspaces, focused, configuration, \
+                        windows, request, subscribe, wait-window or call"
                     .to_owned(),
             );
         };
@@ -230,6 +237,7 @@ pub fn read_arguments(arguments: &[OsString]) -> Result<Ask, String> {
         "outputs" => alone(Verb::Outputs)?,
         "workspaces" => alone(Verb::Workspaces)?,
         "focused" => alone(Verb::Focused)?,
+        "configuration" => alone(Verb::Configuration)?,
         "windows" => read_windows(&rest)?,
         "subscribe" => {
             let kinds = rest
@@ -376,6 +384,7 @@ fn name_of(verb: &Verb) -> &'static str {
         Verb::Outputs => "outputs",
         Verb::Workspaces => "workspaces",
         Verb::Focused => "focused",
+        Verb::Configuration => "configuration",
         Verb::Windows { .. } => "windows",
         Verb::Request(_) => "request",
         Verb::Subscribe(_) => "subscribe",
@@ -740,6 +749,7 @@ fn one_request(
             Verb::Version => version_text(&answer),
             Verb::Outputs => outputs_text(&answer),
             Verb::Workspaces => workspaces_text(&answer),
+            Verb::Configuration => configuration_text(&answer),
             Verb::Focused => match answer.get("window") {
                 Some(window) if window.is_object() => window_text(window),
                 _ => "no window is focused".to_owned(),
@@ -1411,6 +1421,45 @@ fn workspaces_text(answer: &Value) -> String {
     lines.join("\n")
 }
 
+/// Where the settings come from, then a line for each error and each warning, as `yuna --check-config`
+/// writes them, what to write instead below.
+fn configuration_text(answer: &Value) -> String {
+    let configuration = answer.get("configuration").unwrap_or(&Value::Null);
+    let text = |value: &Value, key: &str| {
+        let text = value.get(key).and_then(Value::as_str).unwrap_or_default();
+        text.to_owned()
+    };
+    let file = text(configuration, "file");
+    let mut lines = vec![match text(configuration, "source").as_str() {
+        "none" => "this Yuna was asked to read no configuration".to_owned(),
+        "file" => format!("{file} is read"),
+        "last_read" => format!("{file} cannot be read: the last file that could be is in force"),
+        "defaults" => format!("Yuna's own defaults are in force: nothing is read from {file}"),
+        other => format!("{file}: {other}"),
+    }];
+    let messages = configuration.get("messages").and_then(Value::as_array);
+    for message in messages.into_iter().flatten() {
+        let place = match message.get("line").filter(|line| line.is_number()) {
+            Some(line) => format!("{file}:{line}:{}", number(message, "column")),
+            None => file.clone(),
+        };
+        lines.push(format!(
+            "{place}: {}: {}",
+            text(message, "severity"),
+            text(message, "message")
+        ));
+        let fix = text(message, "fix");
+        if !fix.is_empty() {
+            lines.push(format!("  fix: {fix}"));
+        }
+    }
+    match configuration.get("errors_left_out").and_then(Value::as_u64) {
+        None | Some(0) => {}
+        Some(more) => lines.push(format!("and {more} errors more")),
+    }
+    lines.join("\n")
+}
+
 /// One line for a window: its id, application id, title, process, where it is, its states.
 fn window_text(window: &Value) -> String {
     let mut line = format!(
@@ -1496,6 +1545,7 @@ mod tests {
         assert_eq!(read(&["--json", "outputs"]), ask(true, Verb::Outputs));
         assert_eq!(read(&["workspaces"]), ask(false, Verb::Workspaces));
         assert_eq!(read(&["focused"]), ask(false, Verb::Focused));
+        assert_eq!(read(&["configuration"]), ask(false, Verb::Configuration));
         assert_eq!(
             read(&["windows", "--pid", "42", "--app-id", "foot"]),
             ask(

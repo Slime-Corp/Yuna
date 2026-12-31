@@ -68,7 +68,7 @@ Concerns: `crates/yuna-core`, `crates/yuna-xwm`, `crates/yuna-socket`, `crates/y
 
 - **No `State` shared by the protocols' handlers**: M2.19. Until then a handler can still reach what is not in `drawing/`, and
   review keeps a module to its own.
-- **A key binding and the configuration's actions as commands**: Stage 2b; a gesture: Stage 2c.
+- **A key that runs its action of the configuration as a command**: M2.33; a gesture: Stage 2c.
 
 This page was written with M2.23. What the core must meet in the parts not written yet is in
 [ADR-0082](../adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md).

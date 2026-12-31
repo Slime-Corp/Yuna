@@ -106,6 +106,8 @@ nix develop -c cargo test --locked -p yuna --test headless <name>   # the storie
 nix develop -c scripts/check.sh only wlcs   # WLCS's tests expected to pass, the module built first
 nix develop -c scripts/check.sh only references   # Yuna's own Wayland messages beside libwayland's, its loop beside calloop
 nix develop -c cargo run -p yuna-wayland-generator   # writes the protocols' code again from their descriptions
+nix develop -c cargo run -p yuna-config --example reference   # writes docs/configuration.md from the settings' tables
+nix develop -c cargo run -- --check-config=docs/example.kdl   # what is wrong in a configuration
 nix develop .#parity -c references/wayland/cost.sh   # what one message costs on each, in instructions
 nix develop .#fuzz -c scripts/fuzz.sh     # the fuzz targets, a minute each, on a nightly toolchain
 scripts/desktop-tests.sh                  # the test machine, a virtual one with played screens; its rules say when it may run
@@ -280,7 +282,8 @@ applications in it by hand, without a screen of your own:
 request of [`socket.json`](crates/yuna/tests/contracts/socket.json), `yuna msg subscribe` prints
 its state and events as they come, and `yuna msg wait-window --app-id <id>` waits for a window. With
 `--agent-seat`, `yuna msg call <tool> …` runs any tool of `yuna mcp` on that seat, `yuna msg call
-pointer click --name Save` say; `yuna msg --help` lists them.
+pointer click --name Save` say; `yuna msg --help` lists them. `--config=<file>` starts it on a
+[configuration](docs/configuration.md), whose errors `yuna msg configuration` tells.
 
 The compositor's tests (`crates/yuna/tests/headless/`) run it in their own process, on the manual
 clock, with clients written with `wayland-client`; they need the shell's Mesa. The
@@ -376,7 +379,7 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
 2. `format`, `cargo fmt --check`;
 3. `lints`, clippy over every target, warnings as errors, twice: the second time with the
    parity script's canaries (`--features yuna/parity-canary,…`), code no other build compiles; then over the fuzz
-   targets `input`, `input_whole`, `requests` and `wire`, built from the tests' files, and over the projects of `references/`;
+   targets `configuration`, `input`, `input_whole`, `requests` and `wire`, built from the tests' files, and over the projects of `references/`;
 4. `map`, `scripts/crate-map.py`: the crate map, `crates/map.toml`, against the code
    ([ADR-0151](docs/adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md));
 5. `first-tests` and `other-tests`, the build and the tests, in two halves for CI to run on two machines: the
@@ -449,7 +452,7 @@ commits not pushed yet, `HEAD` for a tree's uncommitted changes. It tells the sc
 of the baseline are the head's own (below). It is needed against the pinned baseline, whose own
 file cannot hold the move to itself; against a base `--base` names, without it no move is the
 head's own. `--scenario` picks scenarios (`idle`, `partial`, `full`, `motion`,
-`scaled`, `many`, `input`, `captured`, and the counted programs: `operations`, the layout's,
+`scaled`, `many`, `input`, `captured`, `menus`, and the counted programs: `operations`, the layout's,
 `motion_operations`, and `latch`, the scene's), `--repeat <n>` measures each figure `n` times on each
 side; only the programs that the scenarios picked use are built, both sides at once. `--jobs` runs that
 many at once (by default the
@@ -742,13 +745,15 @@ prints; it is raised at each release.
 | The environment Yuna gives its programs, as [`crates/yuna-mcp/src/programs/environment.rs`](crates/yuna-mcp/src/programs/environment.rs) lists it: `YUNA_SEAT`, their seat's throwaway home ([ADR-0105](docs/adr/0105-an-agents-programs-on-a-throwaway-home.md)), and the accessibility variables | Yuna's | the tests of `crates/yuna/tests/mcp.rs` that read a program's variables |
 | The MCP server: its revisions, its tools' names, arguments and results; `tools/list` holds the names, the arguments' schemas, and the results in each tool's description, so that a new field of a result is written there, and the contract file rewritten | the revisions `2026-07-28` and, opened by `initialize`, `2025-11-25` ([`yuna-mcp/src/protocol.rs`](crates/yuna-mcp/src/protocol.rs)); the tools, Yuna's | [`crates/yuna/tests/contracts/tools-list.json`](crates/yuna/tests/contracts/tools-list.json) |
 | The IPC socket, `yuna-N` beside `wayland-N`: its requests, by `kind`, and their fields; its replies, `ok`, `refused` with each refusal's `reason` and data, and `error` with its `reason`; a subscription's messages, by `kind`: `state`, `windows`, `synced`, `missed` and each event ([ADR-0180](docs/adr/0180-the-ipcs-wire-json-lines-its-shapes-written-once-in-yuna-shared-with-mcp.md), [ADR-0181](docs/adr/0181-the-ipcs-contract-in-0-x-examples-checked-both-ways-a-protocol-revision.md), [ADR-0182](docs/adr/0182-the-ipcs-events-the-seats-log-read-by-a-cursor-the-state-first.md)) | its protocol revision, `version`'s `protocol`, [`yuna_socket::PROTOCOL`](crates/yuna-socket/src/shapes.rs): raised by one in the commit of any `changed-` or `removed-` fragment of the socket, never for an `added-` one | [`crates/yuna/tests/contracts/socket.json`](crates/yuna/tests/contracts/socket.json), written by hand: one example of each request, and a minimal one of each with optional fields; each read's and command's reply, each message of a subscription's stream, each refusal and each error |
+| The configuration file: its settings, its actions and its keys' names, [`docs/configuration.md`](docs/configuration.md) ([rules](docs/rules/configuration.md)) | Yuna's; it writes none in it: an older Yuna tells what it does not know, and reads the rest | `crates/yuna-config/tests/example.rs`, which reads each file kept in `crates/yuna-config/tests/files/`, and that the reference is the tables' |
 | The Nix package's outputs: `packages.x86_64-linux.yuna`, also `default`, whose `bin/yuna` draws with its own Mesa and finds Xwayland and dbus-daemon ([ADR-0126](docs/adr/0126-yuna-and-the-owners-other-projects.md)), and `bin/yuna-init`, the init of the seats' programs, which `yuna` finds beside it ([ADR-0175](docs/adr/0175-yuna-process-and-its-second-executable-yuna-init.md)) | Yuna's | CI's `package` job, which builds it and runs it from an empty environment: `yuna --headless`, and `yuna mcp` starting one program |
 | `yuna-ipc`'s commands, refusals and events, the crate Hollow will use; its changes are announced once Hollow depends on it, what MCP tells of it already ([ADR-0146](docs/adr/0146-the-compositors-interface-yuna-types-and-yuna-ipcs-commands.md), [ADR-0153](docs/adr/0153-one-event-stream-marks-at-the-change-mcps-log-per-seat-the-bound.md)) | the crate's, the workspace's; its own semantic versions from then (Stage 2c) | its unit tests, the tests that drive every command through `Compositor::command`, and the events' oracle, `crates/yuna/tests/headless/event_stream.rs` |
 
-None of them is a stored format: Yuna writes no file that another version reads, so no
+None of them is a format that Yuna stores: the one file that it writes for another version, the copy of the last
+configuration read, holds the user's own text. So no
 contract has a migration yet, and going back to an earlier build is a consumer pinning an earlier
 revision. ADR-0082 item 13's other contracts come with their code, each added to this table with
-its version, its tested migration and its way back: the configuration, the session-restore state,
+its version, its tested migration and its way back: the session-restore state,
 the theme file, Hollow's wire protocol (Stage 2c), the stores (remembered sizes, display profiles,
 crash reports), and the keeper's hand-over with Yuna. A file among them is read across versions
 keeping what it does not know, and a backup precedes any migration.

@@ -453,6 +453,53 @@ fn a_file_that_is_no_timeline_and_a_buffer_that_carries_no_point_are_errors() {
         .expect("the compositor lives");
 }
 
+/// An image on its way to show is not given back for the next one, though its surface, or the one above it,
+/// is synchronised again meanwhile.
+#[test]
+fn an_image_queued_while_desynchronised_is_held_until_it_goes() {
+    for nested in [false, true] {
+        let mut compositor = manual_compositor();
+        let timelines = Timelines::default();
+        compositor.offer_explicit_sync(timelines.clone());
+        let Some(mut client) = Explicit::connect(&mut compositor) else {
+            return;
+        };
+        timelines.drawn(DRAWN, 1);
+        client.commit(&mut compositor, GREEN, (0, 1));
+        let mut sub = client.add_subsurface(&mut compositor);
+        // What is synchronised, then not, then again.
+        let turned = client.client.subsurface(0).role.clone();
+        let above = sub.0.clone();
+        if nested {
+            let inner = client.client.add_subsurface_to(&above, (0, 0));
+            client.client.subsurface(inner).role.set_sync();
+            let surface = client.client.subsurface(inner).surface.clone();
+            let manager = client.client.bind_explicit_sync();
+            sub = (surface.clone(), client.client.points_of(&manager, &surface));
+        }
+        client.attach_to(&sub, BLUE);
+        client.give_points(&sub.1, 2);
+        sub.0.commit();
+        turned.set_desync();
+        above.commit();
+        turned.set_sync();
+        client.attach_to(&sub, RED);
+        client.give_points(&sub.1, 3);
+        sub.0.commit();
+        client.settle(&mut compositor);
+        assert!(!timelines.is_reached(GIVEN_BACK[1], 2), "nested: {nested}");
+        timelines.drawn(DRAWN, 2);
+        client.settle(&mut compositor);
+        assert_eq!(shown(&mut compositor), BLUE, "nested: {nested}");
+        assert!(!timelines.is_reached(GIVEN_BACK[1], 2), "nested: {nested}");
+        timelines.drawn(DRAWN, 3);
+        client.client.commit(client.window);
+        client.settle(&mut compositor);
+        assert_eq!(shown(&mut compositor), RED, "nested: {nested}");
+        assert!(timelines.is_reached(GIVEN_BACK[1], 2), "nested: {nested}");
+    }
+}
+
 /// Where Yuna draws on the processor, no device takes timelines: nothing is offered.
 #[test]
 fn the_processor_offers_no_explicit_synchronisation() {
