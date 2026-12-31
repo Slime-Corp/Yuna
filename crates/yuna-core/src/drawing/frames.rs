@@ -1052,14 +1052,12 @@ impl State {
         self.clock.arm(Deadline::HiddenFrames, due);
     }
 
-    /// `surface` is gone, or an output may show it from now on. Says whether it waited.
-    pub(crate) fn unshown_surface_stops_waiting(&mut self, surface: &WlSurface) -> bool {
+    /// `surface` is gone, or an output may show it from now on.
+    pub(crate) fn unshown_surface_stops_waiting(&mut self, surface: &WlSurface) {
         let UnshownFrames { frames, waits } = &mut self.drawing.unshown_frames;
-        let wait = waits.remove(&surface.id());
-        if let Some(wait) = wait {
+        if let Some(wait) = waits.remove(&surface.id()) {
             frames.remove(wait);
         }
-        wait.is_some()
     }
 }
 

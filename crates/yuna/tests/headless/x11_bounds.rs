@@ -802,13 +802,13 @@ fn an_x11_window_opens_below_those_shown_until_it_is_placed() {
     drop((first, second, watcher));
 }
 
-/// Two dialogs open together over a window shown, and their program destroys the lower one after Yuna
-/// asked X11 to stack them and before X11 did: X11 refuses to put the upper one above a window gone.
-/// It is stacked over the window shown all the same, or it would show there and its clicks go to the
-/// window under it. Xwayland is stopped meanwhile (SIGSTOP), after one more round of Yuna's loop each
-/// time, so as to meet the round that stacks them.
+/// Two dialogs open together over a window shown, and their program destroys one after Yuna asked X11
+/// to stack them and before X11 did: X11 refuses to put a window above one gone. The other dialog is
+/// stacked over the window shown all the same, or it would show there and its clicks go to the window
+/// under it. Xwayland is stopped meanwhile (SIGSTOP), after one more round of Yuna's loop each time,
+/// so as to meet the round that stacks them; each dialog goes in turn, since either may be the lower.
 #[test]
-fn a_dialog_whose_lower_sibling_goes_as_yuna_stacks_them_lies_over_the_window_shown() {
+fn a_dialog_that_goes_as_yuna_stacks_two_leaves_the_other_over_the_window_shown() {
     const ROUNDS: usize = 12;
     let mut seat = X11Seat::new("gone-as-stacked", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
@@ -824,36 +824,42 @@ fn a_dialog_whose_lower_sibling_goes_as_yuna_stacks_them_lies_over_the_window_sh
             std::thread::sleep(Duration::from_millis(5));
         }
     };
-    for rounds in 0..ROUNDS {
+    for (rounds, first_goes) in (0..ROUNDS).flat_map(|rounds| [(rounds, false), (rounds, true)]) {
         let dialog = |title: String| WindowSpec {
             background: Some(0x0080_4040),
             transient_for: Some(shown),
             ..WindowSpec::named(&title)
         };
-        let upper_title = format!("upper-{rounds}");
-        // Yuna stacks the dialog mapped first over the one mapped with it.
-        let upper = client.create(&dialog(upper_title.clone()));
-        let upper = upper.expect("the upper dialog is made");
-        let lower = client.create(&dialog(format!("lower-{rounds}")));
-        let lower = lower.expect("the lower dialog is made");
-        for window in [upper, lower] {
+        let titles = ["first", "second"].map(|title| format!("{title}-{rounds}-{first_goes}"));
+        let [first, second] = titles.clone().map(|title| {
+            let window = client.create(&dialog(title));
+            window.expect("a dialog is made")
+        });
+        let [first_title, second_title] = titles;
+        let (gone, left, left_title) = if first_goes {
+            (first, second, second_title)
+        } else {
+            (second, first, first_title)
+        };
+        for window in [first, second] {
             client.connection.map_window(window).expect("a request");
         }
         client.sync().expect("X11 answers");
         rounds_of(&mut seat.compositor, rounds);
         // X11 stands still: it has the client's request to read first, then Yuna's.
         signal(xwayland, Signal::STOP);
-        client.connection.destroy_window(lower).expect("a request");
+        client.connection.destroy_window(gone).expect("a request");
         client.connection.flush().expect("sent");
         rounds_of(&mut seat.compositor, 4);
         signal(xwayland, Signal::CONT);
         client.sync().expect("X11 answers");
-        window_titled(&mut seat.compositor, &upper_title);
+        window_titled(&mut seat.compositor, &left_title);
         let stacked = step(&mut seat.compositor, client, move |client| {
-            lies_below(client, shown, upper)
-                .map_err(|error| format!("the lower one gone after {rounds} rounds: {error}"))?;
+            lies_below(client, shown, left).map_err(|error| {
+                format!("one gone after {rounds} rounds, the first: {first_goes}: {error}")
+            })?;
             let fail = |e: x11rb::errors::ConnectionError| e.to_string();
-            client.connection.destroy_window(upper).map_err(fail)?;
+            client.connection.destroy_window(left).map_err(fail)?;
             client.sync()
         });
         client = stacked.0;
