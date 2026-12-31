@@ -3,8 +3,8 @@
     refreshes <screen> <seconds> [<colour, as 336699>]...
 
 It prints a JSON list of the pictures shown, in their order: `picture`, its checksum, or `black` or the name of
-one of these colours where it fills the whole screen; `refreshes`, how many it stayed for; and `unread`, how many
-went by unread just before it. A screen that is off refreshes nothing: it is waited for until the time is over.
+one of these colours where it fills the whole screen; `refreshes`, how many it was read on; and `unread`, how many
+went by unread just before it or while it stayed. A screen that is off refreshes nothing: it is waited for until the time is over.
 
 The checksum is VKMS's, of the whole picture with its cursor (drivers/gpu/drm/vkms/vkms_composer.c): a CRC-32
 that starts at 0 and is not inverted at its end, over four words of 16 bits a pixel, alpha, red, green and
@@ -73,10 +73,10 @@ def pictures(data: int, until: float) -> list[dict[str, str | int]]:
         frame = int(number, 16)
         unread = 0 if before is None else frame - before - 1
         before = frame
-        if shown and shown[-1]["picture"] == picture and unread == 0:
-            shown[-1]["refreshes"] = int(shown[-1]["refreshes"]) + 1
-        else:
-            shown.append({"picture": picture, "refreshes": 1, "unread": unread})
+        if not shown or shown[-1]["picture"] != picture:
+            shown.append({"picture": picture, "refreshes": 0, "unread": 0})
+        shown[-1]["refreshes"] = int(shown[-1]["refreshes"]) + 1
+        shown[-1]["unread"] = int(shown[-1]["unread"]) + unread
     return shown
 
 

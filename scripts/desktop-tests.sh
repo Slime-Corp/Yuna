@@ -5,8 +5,9 @@
 #   scripts/desktop-tests.sh
 #
 # CI runs it unchanged (.github/workflows/desktop-tests.yml). The driver's log and the machine's journal go
-# to target/desktop-tests, whatever happened. `nix build .#checks.x86_64-linux.desktop-tests` runs the same
-# story in Nix's sandbox, which keeps neither when it fails.
+# to target/desktop-tests, whether the story passes or fails; a machine that no longer answers leaves the log
+# alone. `nix build .#checks.x86_64-linux.desktop-tests` runs the same story in Nix's sandbox, which keeps
+# neither when it fails.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
