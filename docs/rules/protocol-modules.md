@@ -58,7 +58,7 @@ and the single-owner library rule of
 - **Yuna's own Wayland wire**, replacing wayland-rs under `yuna-wayland`: M2.25
   ([plan](../plan/m2.25-waylands-wire.md)).
 - **Moving the remaining protocol modules off Smithay and `State`**: M2.13
-  (`xdg-foreign`), M2.15 (the other protocols), M2.16 (the store), M2.17 (X11), and M2.19, which takes what
+  (`xdg-foreign`), M2.16 (the store), M2.17 (X11), and M2.19, which takes what
   the core still keeps in `State`.
 
 This page was written with M2.21.

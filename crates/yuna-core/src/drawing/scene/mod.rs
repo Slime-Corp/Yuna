@@ -40,6 +40,7 @@ use crate::drawing::at_pointer::AtPointer;
 use crate::drawing::flights::{no_room_for_a_frame, overdue_frame};
 use crate::drawing::frames::FailedDrawings;
 use crate::drawing::render::{self, Target};
+use crate::explicit_sync::ExplicitSync;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
@@ -224,7 +225,8 @@ impl SceneFeed {
         }
         let drawn = match latch {
             Ok(Latch::List(list)) => {
-                self.draw_list(renderer, &mut state.outputs[index].target, id, list)
+                let target = &mut state.outputs[index].target;
+                self.draw_list((renderer, &state.explicit_sync), target, id, list)
             }
             Ok(Latch::Unchanged) => Ok(None),
             Ok(Latch::Busy) => Err(no_frame(id, "its last list is still out")),
@@ -308,7 +310,7 @@ impl SceneFeed {
     /// that one is done; none when `list` damages nothing.
     fn draw_list(
         &mut self,
-        renderer: &mut Renderer,
+        (renderer, explicit_sync): (&mut Renderer, &ExplicitSync),
         target: &mut Target,
         id: OutputId,
         list: RenderList,
@@ -326,7 +328,7 @@ impl SceneFeed {
             Ok(frame) => {
                 // No client's request was read since the frame was fed: its surfaces still hold
                 // what it shows.
-                let _dmabufs = HeldBuffers::dmabufs_of(&self.surfaces);
+                let _dmabufs = HeldBuffers::dmabufs_of(&self.surfaces, explicit_sync);
                 Ok(Some(GivenFrame {
                     frame,
                     damaged,
@@ -389,7 +391,8 @@ impl SceneFeed {
         let (scene, batch, effects) = (&mut self.scene, &mut self.batch, &mut self.effects);
         tree::remove_at_pointer(scene, batch, effects, &nodes);
         let list = list?;
-        let given = self.draw_list(&mut state.drawing.renderer, target, id, list)?;
+        let drawn_by = (&mut *state.drawing.renderer, &state.explicit_sync);
+        let given = self.draw_list(drawn_by, target, id, list)?;
         given.ok_or_else(|| no_frame(id, "its first list draws nothing"))
     }
 

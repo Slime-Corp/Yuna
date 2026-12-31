@@ -8,7 +8,7 @@
 //! the surface tells.
 //!
 //! What a client asks of a surface that it never commits, or of a synchronised subsurface whose parent
-//! never does, is kept until the surface goes, without a bound of its own (`docs/debt.md`).
+//! never does, is kept until the surface goes, [`MAX_FEEDBACK_PER_SURFACE`] at most.
 
 use std::collections::VecDeque;
 
@@ -16,6 +16,11 @@ use rustc_hash::FxHashMap;
 use yuna_surfaces::UpdateNumber;
 use yuna_wayland::presentation::PresentationRequest;
 use yuna_wayland::{ObjectHandle, ObjectId};
+
+/// The most feedback that waits for the commits of a surface to apply. One past it is discarded at once,
+/// as if its content never showed. A client asks one for each frame, and a window has 32 commits that wait at
+/// most; a synchronised subsurface may commit without end before its window does.
+const MAX_FEEDBACK_PER_SURFACE: usize = 128;
 
 /// What this module reads of the core.
 pub(crate) trait PresentationView {
@@ -54,6 +59,10 @@ impl Presentation {
             return Some(callback);
         };
         let waiting = &mut self.by_surface.entry(surface).or_default().waiting;
+        let asked: usize = waiting.iter().map(|(_, asked)| asked.len()).sum();
+        if asked >= MAX_FEEDBACK_PER_SURFACE {
+            return Some(callback);
+        }
         match waiting.back_mut() {
             Some((of, asked)) if *of == commit => asked.push(callback),
             _ => waiting.push_back((commit, vec![callback])),
@@ -183,6 +192,20 @@ mod tests {
         // One without feedback leaves the one before.
         assert_eq!(applied(&mut module, 4), []);
         assert_eq!(take(&mut module), [object(12)]);
+    }
+
+    /// A client that asks without end, of a surface that it never commits or of commits that wait.
+    #[test]
+    fn feedback_past_a_surfaces_bound_is_discarded_at_once() {
+        let (mut module, view) = (Presentation::default(), FakeView(Cell::new(Some(0))));
+        for id in 100..228 {
+            view.0.set(Some(u64::from(id / 150)));
+            assert_eq!(ask(&mut module, &view, id), None);
+        }
+        assert_eq!(ask(&mut module, &view, 300), Some(object(300)));
+        assert_eq!(applied(&mut module, 1), []);
+        assert_eq!(take(&mut module).len(), 50);
+        assert_eq!(ask(&mut module, &view, 301), None, "there is room again");
     }
 
     #[test]

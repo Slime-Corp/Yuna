@@ -36,6 +36,7 @@
 
 pub mod activation;
 pub mod colour;
+pub mod drm_syncobj;
 pub mod fractional_scale;
 pub mod image_capture;
 pub mod layer_shell;
@@ -60,12 +61,13 @@ pub mod xdg_shell;
 pub use types::{ClientId, NewObject, ObjectHandle, ObjectId, ProtocolError, Serial};
 pub use wayland_rs::{
     ClientWriter, Display, Global, create_activation_global, create_colour_global,
-    create_cursor_shape_global, create_fractional_scale_global, create_image_capture_globals,
-    create_layer_shell_global, create_linux_dmabuf_global, create_output_global,
-    create_presentation_global, create_seat_global, create_security_context_global,
-    create_session_lock_global, create_viewporter_global, create_virtual_keyboard_global,
-    create_virtual_pointer_global, create_wlr_screencopy_global, create_xdg_decoration_global,
-    create_xdg_dialog_global, create_xdg_output_global, create_xdg_shell_global,
+    create_cursor_shape_global, create_drm_syncobj_global, create_fractional_scale_global,
+    create_image_capture_globals, create_layer_shell_global, create_linux_dmabuf_global,
+    create_output_global, create_presentation_global, create_seat_global,
+    create_security_context_global, create_session_lock_global, create_viewporter_global,
+    create_virtual_keyboard_global, create_virtual_pointer_global, create_wlr_screencopy_global,
+    create_xdg_decoration_global, create_xdg_dialog_global, create_xdg_output_global,
+    create_xdg_shell_global,
 };
 
 /// What each protocol's `delegate_…!` expands to; not part of the public interface, and no file of
@@ -111,6 +113,11 @@ pub mod __wayland_rs {
         zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
         zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1,
         zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+    };
+    pub use wayland_protocols::wp::linux_drm_syncobj::v1::server::{
+        wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
+        wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
+        wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
     };
     pub use wayland_protocols::wp::presentation_time::server::{
         wp_presentation::WpPresentation, wp_presentation_feedback::WpPresentationFeedback,

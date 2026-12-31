@@ -1,0 +1,123 @@
+// ---- Keys ----
+//
+// A line is a key, then one action between braces. An action has the same name here and in `yuna msg`, which writes it
+// with underscores. This block takes the place of Yuna's own keys: a key that is not here does nothing.
+// Mod is the Super key. A key is named by what it types without Shift; if none types it so, it is the one at that
+// place on a US keyboard.
+// Held, a key repeats what begins with `focus`, `move` or `change`, and the rest only with `repeat=#true`.
+// `repeat=#false` stops it.
+// `allow-when-locked=#true` lets it work on the lock screen.
+// Ctrl+Alt+F1 to F12 always change the console: they are not set here.
+
+binds {
+    // Programs
+    Ctrl+Shift+T { spawn "ghostty" "+new-window"; }
+    Mod+Space { spawn "fuzzel"; }
+    Mod+E { spawn "ghostty" "+new-window" "-e" "yazi"; }
+    Mod+Shift+E { spawn "nautilus"; }
+    Mod+B { spawn "firefox"; }
+    Mod+N { spawn "ghostty" "+new-window" "-e" "nvim"; }
+    Mod+Shift+P { spawn "hyprpicker"; }
+    Ctrl+Alt+Delete { spawn "ghostty" "+new-window" "-e" "btop"; }
+
+    // Focus
+    Mod+Left { focus "left"; }
+    Mod+Right { focus "right"; }
+    Mod+Up { focus "up"; }
+    Mod+Down { focus "down"; }
+    Mod+H { focus "left"; }
+    Mod+L { focus "right"; }
+    Mod+Ctrl+K { focus "up"; }
+    Mod+Ctrl+J { focus "down"; }
+    // With wrap, in columns, the last window leads back to the first.
+    Mod+F1 { focus "right" wrap=#true; }
+    Mod+Alt+Right { focus "down" wrap=#true; }
+    Mod+Alt+Left { focus "up" wrap=#true; }
+    // Between floating windows and the others.
+    Mod+Shift+T { switch-focus-floating; }
+
+    // Move
+    Mod+Shift+Left { move-focused "left"; }
+    Mod+Shift+Right { move-focused "right"; }
+    Mod+Shift+Up { move-focused "up"; }
+    Mod+Shift+Down { move-focused "down"; }
+    Mod+Shift+H { move-focused "left"; }
+    Mod+Shift+L { move-focused "right"; }
+    Mod+Ctrl+Shift+K { move-focused "up"; }
+    Mod+Ctrl+Shift+J { move-focused "down"; }
+    // A window alone in its column joins the next one on that side; else it leaves its column.
+    Mod+Comma { join-or-leave-column "left"; }
+    Mod+Period { join-or-leave-column "right"; }
+
+    // Workspaces
+    Mod+1 { focus-workspace "1"; }
+    Mod+2 { focus-workspace "2"; }
+    Mod+3 { focus-workspace "3"; }
+    Mod+4 { focus-workspace "4"; }
+    Mod+5 { focus-workspace "5"; }
+    Mod+6 { focus-workspace "6"; }
+    Mod+7 { focus-workspace "7"; }
+    Mod+8 { focus-workspace "8"; }
+    Mod+9 { focus-workspace "9"; }
+    Mod+0 { focus-workspace "10"; }
+    Mod+Shift+1 { move-window-to-workspace "1"; }
+    Mod+Shift+2 { move-window-to-workspace "2"; }
+    Mod+Shift+3 { move-window-to-workspace "3"; }
+    Mod+Shift+4 { move-window-to-workspace "4"; }
+    Mod+Shift+5 { move-window-to-workspace "5"; }
+    Mod+Shift+6 { move-window-to-workspace "6"; }
+    Mod+Shift+7 { move-window-to-workspace "7"; }
+    Mod+Shift+8 { move-window-to-workspace "8"; }
+    Mod+Shift+9 { move-window-to-workspace "9"; }
+    Mod+Shift+0 { move-window-to-workspace "10"; }
+    Mod+K { focus-workspace-relative "up"; }
+    Mod+J { focus-workspace-relative "down"; }
+    // Each notch of the wheel counts as a press, at most one in 150 ms.
+    Mod+WheelScrollUp cooldown-ms=150 { focus-workspace-relative "up"; }
+    Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-relative "down"; }
+    Mod+Shift+K { move-window-to-workspace-relative "up"; }
+    Mod+Shift+J { move-window-to-workspace-relative "down"; }
+    // A special workspace is hidden, and shows over the others.
+    Mod+X { toggle-special "notes"; }
+    Mod+Shift+X repeat=#false { move-window-to-special "notes"; }
+
+    // One window
+    Mod+Q { close-window; }
+    Mod+V { toggle-floating; }
+    Mod+F { toggle-full-width; }
+    Mod+Ctrl+F { toggle-full-width; }
+    Mod+Shift+F { toggle-fullscreen; }
+    // In columns, the width is the column's; in dwindle, the split moves.
+    Mod+R { cycle-width "next"; }
+    Mod+Shift+R { cycle-width "previous"; }
+    Mod+Minus { change-width "-10%"; }
+    Mod+Equal { change-width "+10%"; }
+    Mod+Ctrl+Shift+R { cycle-height "next"; }
+    Mod+Shift+Minus { change-height "-10%"; }
+    Mod+Shift+Equal { change-height "+10%"; }
+    // In dwindle, side by side or one above the other.
+    Mod+Alt+R { turn-split; }
+    // A floating window shown over every workspace of its screen.
+    Mod+Alt+P { toggle-pinned; }
+    Mod+Alt+H { move-window-to-output "left"; }
+    Mod+Alt+L { move-window-to-output "right"; }
+
+    // The session
+    // Mod+Alt+Space { switch-keyboard-layout "next"; }
+    Mod+Escape { lock; }
+    Mod+Shift+Escape { log-out; }
+    // A key or the mouse turns them on again.
+    Mod+Alt+Escape { turn-off-outputs; }
+
+    // Sound, light, music
+    XF86AudioRaiseVolume repeat=#true allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "volume" "up"; }
+    XF86AudioLowerVolume repeat=#true allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "volume" "down"; }
+    XF86AudioMute allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "volume" "mute"; }
+    XF86AudioMicMute allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "microphone" "mute"; }
+    XF86MonBrightnessUp repeat=#true allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "brightness" "up"; }
+    XF86MonBrightnessDown repeat=#true allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "brightness" "down"; }
+    XF86AudioNext allow-when-locked=#true { spawn "playerctl" "next"; }
+    XF86AudioPrev allow-when-locked=#true { spawn "playerctl" "previous"; }
+    XF86AudioPlay allow-when-locked=#true { spawn "playerctl" "play-pause"; }
+    XF86AudioPause allow-when-locked=#true { spawn "playerctl" "play-pause"; }
+}

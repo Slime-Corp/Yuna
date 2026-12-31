@@ -1,5 +1,6 @@
-// The configuration of a Yuna desktop, in KDL 2.0. No Yuna reads it yet: that comes with Stage 2b. Yuna then reads it once,
-// as it starts, and never writes it.
+// The configuration of a Yuna desktop, in KDL 2.0. Yuna reads it once, as it starts, and never writes it. The desktop comes with
+// Stage 2b: until then `yuna --headless --config=<file>` follows a part of it, and `yuna --check-config=<file>` says which.
+// docs/configuration.md gives every setting.
 // A setting left out keeps its default. One that Yuna does not know is an error, and the rest of the file holds.
 // Sizes and positions are in logical pixels.
 

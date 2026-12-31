@@ -1,0 +1,19 @@
+// Yuna's own keys, for a session without a `binds` block of its own: a terminal, a way out, and what it
+// takes to reach every window. Ctrl+Alt+F1 to F12 always change the console.
+Mod+Return { spawn-terminal; }
+Mod+Shift+Escape { log-out; }
+Mod+Q { close-window; }
+
+Mod+Left { focus "left"; }
+Mod+Right { focus "right"; }
+Mod+Up { focus "up"; }
+Mod+Down { focus "down"; }
+Mod+Shift+Left { move-focused "left"; }
+Mod+Shift+Right { move-focused "right"; }
+Mod+Shift+Up { move-focused "up"; }
+Mod+Shift+Down { move-focused "down"; }
+
+Mod+Page_Up { focus-workspace-relative "up"; }
+Mod+Page_Down { focus-workspace-relative "down"; }
+Mod+V { toggle-floating; }
+Mod+F { toggle-fullscreen; }

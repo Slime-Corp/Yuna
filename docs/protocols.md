@@ -26,7 +26,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | Protocol | Global | Yuna | Who needs it | niri | KWin | Hyprland |
 |---|---|---|---|---|---|---|
 | wayland | `wl_compositor`, `wl_subcompositor`, `wl_shm`, `wl_seat`, `wl_output`, `wl_data_device_manager` | Offered, every client; one `wl_seat`, the seat the Yuna serves ([ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)), with `wl_touch` if asked ([rules](rules/touch.md)) | Every client | Y | Y | Y |
-| linux-dmabuf-v1 | `zwp_linux_dmabuf_v1` | Offered, every client, when the renderer imports a format: v6 with feedback, naming no device on the processor, with its formats of one plane alone, and the render node on the GPU ([rules](rules/clients-dmabufs.md), [ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md), [ADR-0210](adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)) | Mesa's Vulkan WSI, Aerith | Y | Y6 | Y5 |
+| linux-dmabuf-v1 | `zwp_linux_dmabuf_v1` | Offered, every client, when the renderer imports a format: v6 with feedback, naming no device on the processor and the render node on the GPU; videos in `NV12` and `P010` ([rules](rules/clients-dmabufs.md), [ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md), [ADR-0210](adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)) | Mesa's Vulkan WSI, Aerith | Y | Y6 | Y5 |
 | presentation-time | `wp_presentation` | Offered, every client | Mesa's Vulkan WSI, mpv, Aerith, SlimeEngine | Y | Y2 (main: Y3) | Y2 |
 | tablet-v2 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Blender, Krita, Godot; the owner has no tablet | Y | Y2 | Y1 |
 | viewporter | `wp_viewporter` | Offered, every client | Aerith | Y | Y1 | Y1 |
@@ -49,7 +49,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | ext-workspace-v1 | — | Planned, 2c: other shells than the owner's ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y | N | Y1 |
 | fifo-v1 | — | Planned, 2c ([ADR-0118](adr/0118-frames-presentation-times-and-the-clock.md)) | Mesa's Vulkan WSI, SDL3, which takes XWayland without it, Aerith, SlimeEngine | N | Y1 | Y1 |
 | fractional-scale-v1 | `wp_fractional_scale_manager_v1` | Offered, every client | SDL3, Aerith | Y | Y1 | Y1 |
-| linux-drm-syncobj-v1 | — | Planned, 2a, M2.15, in the queue of commits; NVIDIA's driver needs it ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)) | Mesa's Vulkan WSI, Xwayland, Chromium | N | Y1 | Y1 |
+| linux-drm-syncobj-v1 | `wp_linux_drm_syncobj_manager_v1` | Offered, every client, on a GPU alone; where the kernel tells when a point is reached ([rules](rules/explicit-synchronisation.md)). NVIDIA's driver needs it | Mesa's Vulkan WSI, Xwayland, Chromium | N | Y1 | Y1 |
 | pointer-warp-v1 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Wine, Godot, SDL3 | N (main: Y) | Y1 | Y1 |
 | security-context-v1 | `wp_security_context_manager_v1` | Offered, every client outside a sandbox; what it hides from the others, the rows say ([rules](rules/sandboxes.md)) | Flatpak | Y | Y1 | Y1 |
 | single-pixel-buffer-v1 | — | Planned, 2c | mpv, SDL3 | N (in its tests alone) | Y1 | Y1 |
@@ -73,7 +73,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | relative-pointer-unstable-v1 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Games, SDL3, Wine, Xwayland, Chromium, Magnolia | Y | Y1 | Y1 |
 | text-input-unstable-v3 | `zwp_text_input_manager_v3` | Offered, every client; Yuna is the input method of agents' seats alone ([ADR-0117](adr/0117-an-agents-seat-through-mcp-tools-input-keyboard-text-and-closing.md)) | Wine, SlimeEngine | Y | Y2 | Y1 |
 | xdg-decoration-unstable-v1 | `zxdg_decoration_manager_v1` | Offered, every client | Qt, SlimeEngine | Y | Y2 | Y2 |
-| xdg-foreign-unstable-v2 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Chromium, SlimeEngine, Magnolia, uwui | Y | Y | Y |
+| xdg-foreign-unstable-v2 | — | Planned, [M2.13](plan/m2.13-xdg-shell-and-popups.md) | Chromium, SlimeEngine, Magnolia, uwui | Y | Y | Y |
 | xdg-output-unstable-v1 | `zxdg_output_manager_v1` | Offered, v3, every client | uwui's measures | Y | Y3 | Y3 |
 | xwayland-keyboard-grab-unstable-v1 | — | Planned, Stage 2 ([ADR-0066](adr/0066-yunas-own-x11-window-manager-on-x11rb.md)) | Xwayland | N | Y | N |
 | input-method-unstable-v2 | — | Planned, 2c | Input methods | Y | N | Y1 |
