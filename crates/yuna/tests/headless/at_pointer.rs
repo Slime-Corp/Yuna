@@ -438,7 +438,8 @@ fn a_moving_pointer_gives_a_frame_a_refresh() {
 #[test]
 fn an_agents_capture_without_the_cursor_waits_for_no_other() {
     let mut pointed = Pointed::new(ClockMode::Manual);
-    advance(&mut pointed, Duration::from_millis(1_003));
+    // At rest, and between two refreshes: at one, a capture that waits for it would come at once.
+    advance(&mut pointed, Duration::from_millis(1_008));
     let target = CaptureTarget::Output {
         output: Some(pointed.story.output),
         region: None,
