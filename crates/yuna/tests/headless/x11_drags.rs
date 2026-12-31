@@ -49,6 +49,8 @@ use crate::advance_clock_to;
 use crate::drags::{
     AgentDrag, BURST_OF_ENTRIES, MOST_DATA_DEVICES, OFF_EVERY_WINDOW, SETTLE_LIMIT, longest_types,
 };
+use crate::input_client::InputEvent;
+use crate::lock_client::Locker;
 use crate::selection_client::{DragEvent, SelectionClient, SourceDragEvent};
 use crate::x11_client::{Geometry, Image, PATIENCE, WindowSpec, X11Client, step, step_pumping};
 use crate::x11_selections::{
@@ -274,8 +276,8 @@ impl DragSeat {
         (client, window, described.id)
     }
 
-    /// Waits until X11 has `window` where Yuna draws it. Until its manager has moved it there, a
-    /// window just opened may cover another in X11, and take its presses (`docs/debt.md`).
+    /// Waits until X11 has `window` where Yuna draws it: a press on it before its manager has moved it
+    /// there would name a place where X11 has another.
     fn placed_in_x11(&mut self, client: X11Client, window: Window, id: WindowId) -> X11Client {
         let scale = self.x11_scale();
         let (output, rect) = self.drawn(id);
@@ -897,6 +899,42 @@ fn an_x11_drag_released_over_a_wayland_window_that_never_accepts_is_left() {
     );
     assert!(source.sent().iter().any(is_leave));
     assert!(!source.sent().iter().any(is_drop));
+}
+
+/// The session locks while an X11 program drags over a Wayland window that accepts, its button
+/// held: the window is left, and the pointer goes to the locker at once, though the X11 program holds
+/// X11's by a grab of its own. Released behind the lock, nothing is dropped.
+#[test]
+fn an_x11_drag_ends_as_the_session_locks() {
+    let (mut drag, source, from, onto) = x11_source_and_wayland_window("dnd-x-locked", |atoms| {
+        SourceSpec::offering(
+            vec![(atoms.UTF8_STRING, b"locked".to_vec())],
+            atoms.XdndActionCopy,
+        )
+    });
+    let since = drag.wl.state.drags.len();
+    press_on_source(&mut drag, &source, from);
+    move_into(&mut drag, onto);
+    let entered = wayland_entered(&mut drag, since);
+    wayland_accepts(&mut drag, entered, TEXT, DndAction::Copy);
+    move_until_accepted(&mut drag, &source, onto);
+
+    let mut locker = Locker::connect(&mut drag.seat.compositor);
+    let lock = locker.lock();
+    let surface = locker.add_surface(lock, "HEADLESS-1");
+    locker.roundtrip(&mut drag.seat.compositor);
+    locker.show(surface, 0xFF_00_FF_00);
+    wayland_left(&mut drag, since);
+    drag.until("the locker has the pointer", |drag| {
+        locker.roundtrip(&mut drag.seat.compositor);
+        let events = locker.take_events();
+        let entered = |event: &InputEvent| matches!(event, InputEvent::PointerEnter { .. });
+        events.iter().any(entered).then_some(())
+    });
+    drag.release();
+    drag.never("the Wayland window is dropped on", QUIET, |drag| {
+        drag.drags_since(since).contains(&DragEvent::Drop)
+    });
 }
 
 /// An X11 program drops on a Wayland window that never accepted, whatever its status said: Yuna

@@ -134,7 +134,7 @@ impl State {
                     if let Some(surface) = self.wl_surface_of(&surface) {
                         self.tree_leaves(output, &surface);
                         self.discard_feedback_of_tree(&surface);
-                        self.unshown_lock_surface_waits(&surface);
+                        self.unshown_surface_waits(&surface);
                     }
                 }
                 SessionLockChange::UpdateKeyboardFocus => self.focus_keyboard(),
@@ -159,6 +159,8 @@ impl State {
         for (surface, _) in self.covered_layer_surfaces() {
             self.discard_feedback_of_tree(&surface);
         }
+        // Before the pointer looks for what is under it: it would wait for their source.
+        self.x11_drags_end();
         self.seat_lets_go();
         self.focus_keyboard();
         self.mark_layout_changed(Change::Instant);
@@ -268,7 +270,7 @@ impl State {
             }
         } else {
             self.discard_feedback_of_tree(root);
-            self.unshown_lock_surface_waits(root);
+            self.unshown_surface_waits(root);
         }
         self.run_session_lock(|lock, _| lock.surface_applied(&id, has_buffer, content));
     }
@@ -277,7 +279,7 @@ impl State {
     pub(crate) fn lock_surface_gone(&mut self, surface: &WlSurface) {
         let id = ObjectId::from_raw(surface.id());
         self.run_session_lock(|lock, _| lock.surface_destroyed(&id));
-        self.lock_surface_stops_waiting(surface);
+        self.unshown_surface_stops_waiting(surface);
     }
 
     /// Output `id` changed size or scale.

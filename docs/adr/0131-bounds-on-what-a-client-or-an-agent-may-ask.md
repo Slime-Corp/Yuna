@@ -46,7 +46,7 @@ cannot be sent and the display ends the client.
   one X11 client, the 10,000 of all clients together holding.
 - The manager reads the properties of 1,000 windows per X11 client; a window past it is followed
   without them, mapped when it asks below every window Yuna stacks, out of the client lists, and
-  never shown. An override-redirect one maps itself and is not lowered ([debt](../debt.md)). Of each title, class and instance, at most
+  never shown. An override-redirect one maps itself, and is put there too. Of each title, class and instance, at most
   4 KiB is kept once decoded; every property read is bounded: 64 KiB of text, 64 atoms, 1 KiB of
   startup id.
 - An X11 client may show 64 menus (override-redirect windows) at once, and one Xwayland 256, all
