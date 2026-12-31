@@ -55,8 +55,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **M2.27, the session lock**: done on 2026-12-31 ([rules](rules/session-lock.md)). A locker locks a headless Yuna through
   `ext-session-lock-v1`: from its request on nothing of the session shows, in captures neither, and it alone has the input.
 - **M2.17, the X11 manager**: under way since 2026-12-31, on the owner's go, in seven parts that [its file](plan/m2.17-the-x11-manager.md)
-  lists, each merged alone. Five are done: the manager serves in Yuna's loop, waits for nobody, and speaks through `uwui-x11`
-  ([rule](rules/core.md#threads-and-maps)). Left: each program's share of the transfers, then the week of trial.
+  lists, each merged alone. Six are done: the manager serves in Yuna's loop, waits for nobody, and speaks through `uwui-x11`
+  ([rule](rules/core.md#threads-and-maps)). Left: the trial, to 2027-01-06, then the reviews.
 - **M2.28, touch driven by a test**: done on 2026-12-31 ([rules](rules/touch.md)). An agent or a test puts fingers on a seat made with
   a touchscreen, by the tool `touch`, and the programs read them by `wl_touch`.
 - **M2.15, the other protocols**: under way since 2026-12-31, on the owner's go, beside M2.17, in ten parts that

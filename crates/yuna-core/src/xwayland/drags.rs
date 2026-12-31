@@ -14,7 +14,7 @@
 //! `XdndEnter` gave, and the action its positions propose, with Copy, which XDND lets any target
 //! fall back on. What a target answers or reads is noted in it as the clients are
 //! dispatched; at the round's end, the answers go to the decisions, and each read to the manager
-//! with its pipe, among the [`MAX_X11_TRANSFERS`] each way that the clipboard's transfers count
+//! with its pipe, within the bounds ([`may_transfer`]) that the clipboard's transfers count
 //! too. From its release to its source's drop or leave, the pointer is on nothing: the source may
 //! still look for its target under it.
 //!
@@ -49,7 +49,7 @@ use crate::selection::{
 use crate::state::{State, client_number};
 use yuna_xwm::DragAction;
 use yuna_xwm::{Command, ManagerEvent};
-use yuna_xwm::{MAX_X11_TRANSFERS, WaylandReader};
+use yuna_xwm::{Offered, WaylandReader, may_transfer};
 
 /// The role a drag's icon takes.
 pub(crate) const DRAG_ICON_ROLE: &str = "dnd_icon";
@@ -116,17 +116,26 @@ struct X11DragState {
     accepted: Option<String>,
     /// The action the target last chose.
     action: DndAction,
-    /// The reads asked since the round began, each with its pipe; [`MAX_X11_TRANSFERS`] at most.
-    reads: Vec<(String, OwnedFd)>,
+    /// The reads asked since the round began, as many as [`may_transfer`] lets.
+    reads: Vec<DragRead>,
     finished: bool,
     cancelled: bool,
     /// True once the drag ended: a read is then refused, its pipe closed.
     ended: bool,
 }
 
+/// A read of an X11 drag that waits for the round's end: what `client`, of its Wayland target, reads
+/// into `pipe`.
+#[derive(Debug)]
+struct DragRead {
+    client: ClientId,
+    mime_type: String,
+    pipe: OwnedFd,
+}
+
 /// What a Wayland target of an X11 drag said since the last round.
 struct TargetNews {
-    reads: Vec<(String, OwnedFd)>,
+    reads: Vec<DragRead>,
     /// Whether it accepted a type and an action, and which.
     answer: (bool, DragAction),
     finished: bool,
@@ -226,12 +235,17 @@ impl X11DragSource {
         lock(&self.state).action = action;
     }
 
-    /// A read waits for the round's end; past [`MAX_X11_TRANSFERS`] waiting, or once the drag
-    /// ended, its pipe closes at once, and its reader sees it end.
-    pub(crate) fn send(&self, mime_type: String, pipe: OwnedFd) {
+    /// `client`'s read waits for the round's end; past what [`may_transfer`] lets wait, or once the
+    /// drag ended, its pipe closes at once, and its reader sees it end.
+    pub(crate) fn send(&self, mime_type: String, pipe: OwnedFd, client: ClientId) {
         let mut state = lock(&self.state);
-        if !state.ended && state.reads.len() < MAX_X11_TRANSFERS {
-            state.reads.push((mime_type, pipe));
+        let mut waiting = state.reads.iter().map(|read| read.client);
+        if !state.ended && may_transfer(&mut waiting, &client) {
+            state.reads.push(DragRead {
+                client,
+                mime_type,
+                pipe,
+            });
         }
     }
 
@@ -854,7 +868,7 @@ impl State {
             return None;
         }
         let (read, write) = reader_pipe()?;
-        glue.source.send(mime_type.to_owned(), write);
+        glue.source.send(mime_type.to_owned(), write, None);
         Some(read)
     }
 
@@ -868,8 +882,8 @@ impl State {
             };
             let validated = glue.offer.as_ref().is_some_and(DragOffer::is_accepted);
             let news = glue.source.news(validated);
-            for (mime_type, pipe) in news.reads {
-                self.x11_send_drag(key, mime_type, pipe);
+            for read in news.reads {
+                self.x11_send_drag(key, read);
             }
             let drags = &mut self.x11.drags.sessions;
             let (accepted, action) = news.answer;
@@ -937,30 +951,31 @@ impl State {
         }
     }
 
-    /// A Wayland target reads X11 drag `key` as `mime_type` into `pipe`: the pipe goes to its
-    /// manager, unless its Xwayland is gone or [`MAX_X11_TRANSFERS`] run already; then it
-    /// closes, and the reader sees it end.
-    fn x11_send_drag(&mut self, key: DragKey, mime_type: String, pipe: OwnedFd) {
+    /// A Wayland target reads X11 drag `key`, as `read` says: its pipe goes to its manager, unless
+    /// its Xwayland is gone or too many run already ([`may_transfer`]); then it closes, and the
+    /// reader sees it end.
+    fn x11_send_drag(&mut self, key: DragKey, read: DragRead) {
         let DragKey::FromX11 { server, drag } = key else {
             return;
         };
         let Some(record) = self.x11.servers.get_mut(&server) else {
             return;
         };
-        if record.transfers_to_wayland >= MAX_X11_TRANSFERS {
+        let running = record.transfers_to_wayland.iter().copied();
+        if !may_transfer(running, &Some(read.client)) {
             tracing::debug!(
                 seat = record.seat.0,
                 "a Wayland target's read of an X11 drag is refused: too many transfers run"
             );
             return;
         }
-        record.transfers_to_wayland += 1;
+        record.transfers_to_wayland.push(Some(read.client));
         self.x11.send(
             server,
             Command::SendX11Drag {
                 drag,
-                mime_type,
-                reader: Box::new(WaylandReader::of_client(pipe)),
+                mime_type: read.mime_type,
+                reader: Box::new(WaylandReader::of_client(read.client, read.pipe)),
             },
         );
     }
@@ -982,7 +997,10 @@ impl State {
             glue.started_on = Some(server);
             let start = Command::StartWaylandDrag {
                 drag,
-                mime_types: glue.mime_types.clone(),
+                offered: Box::new(Offered {
+                    client: glue.source.client().map(ClientId),
+                    mime_types: glue.mime_types.clone(),
+                }),
                 action: glue.action,
             };
             self.x11.send(server, start);
@@ -1281,7 +1299,12 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use yuna_xwm::MAX_X11_TRANSFERS_PER_CLIENT;
+
     use super::*;
+
+    /// The Wayland client that reads.
+    const READER: ClientId = ClientId(1);
 
     /// R13: a Wayland drag proposes Copy if offered, else Move, else Ask; Copy with none.
     #[test]
@@ -1348,7 +1371,7 @@ mod tests {
         let Some((read, write)) = reader_pipe() else {
             panic!("a pipe");
         };
-        source.send("text/plain".to_owned(), write);
+        source.send("text/plain".to_owned(), write, READER);
         source.end();
         let mut byte = [0; 1];
         assert_eq!(
@@ -1359,7 +1382,7 @@ mod tests {
         let Some((late_read, late_write)) = reader_pipe() else {
             panic!("a pipe");
         };
-        source.send("text/plain".to_owned(), late_write);
+        source.send("text/plain".to_owned(), late_write, READER);
         assert_eq!(
             rustix::io::read(&late_read, &mut byte),
             Ok(0),
@@ -1368,17 +1391,25 @@ mod tests {
         assert!(source.news(false).reads.is_empty());
     }
 
-    /// R20: reads wait for the round's end, [`MAX_X11_TRANSFERS`] at most.
+    /// R20: reads wait for the round's end, [`MAX_X11_TRANSFERS_PER_CLIENT`] of a client at most.
     #[test]
     fn an_x11_drags_offer_keeps_a_bounded_number_of_reads() {
         let source = X11DragSource::new();
-        for _ in 0..MAX_X11_TRANSFERS + 3 {
+        for _ in 0..MAX_X11_TRANSFERS_PER_CLIENT + 3 {
             let Some((_, write)) = reader_pipe() else {
                 panic!("a pipe");
             };
-            source.send("text/plain".to_owned(), write);
+            source.send("text/plain".to_owned(), write, READER);
         }
-        assert_eq!(source.news(false).reads.len(), MAX_X11_TRANSFERS);
+        let Some((_, write)) = reader_pipe() else {
+            panic!("a pipe");
+        };
+        source.send("text/plain".to_owned(), write, ClientId(READER.0 + 1));
+        assert_eq!(
+            source.news(false).reads.len(),
+            MAX_X11_TRANSFERS_PER_CLIENT + 1,
+            "another client's waits beside them"
+        );
         assert!(source.news(false).reads.is_empty(), "taken once");
     }
 }
