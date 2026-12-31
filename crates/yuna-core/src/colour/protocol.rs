@@ -12,7 +12,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use smithay::output::Output;
 use wayland_protocols::wp::color_management::v1::server::{
     wp_color_management_output_v1::{self, WpColorManagementOutputV1},
     wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1},
@@ -28,6 +27,9 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum, Weak,
 };
+
+use yuna_types::OutputId;
+use yuna_wayland::ObjectId;
 
 use super::{ColourState, Record};
 use crate::state::State;
@@ -114,8 +116,8 @@ impl Dispatch<WpColorManagerV1, ()> for State {
         match request {
             Request::GetOutput { id, output } => {
                 // Inert from the start when the output is gone already.
-                let output = Output::from_resource(&output);
-                let colour_output = data_init.init(id, output.map(|o| o.downgrade()));
+                let output = state.output_of_object(&ObjectId::from_raw(output.id()));
+                let colour_output = data_init.init(id, output);
                 state
                     .colour
                     .outputs
@@ -172,13 +174,13 @@ impl Dispatch<WpColorManagerV1, ()> for State {
     }
 }
 
-impl Dispatch<WpColorManagementOutputV1, Option<smithay::output::WeakOutput>> for State {
+impl Dispatch<WpColorManagementOutputV1, Option<OutputId>> for State {
     fn request(
         state: &mut State,
         _client: &Client,
         _object: &WpColorManagementOutputV1,
         request: wp_color_management_output_v1::Request,
-        output: &Option<smithay::output::WeakOutput>,
+        output: &Option<OutputId>,
         _display: &DisplayHandle,
         data_init: &mut DataInit<'_, State>,
     ) {
@@ -186,10 +188,7 @@ impl Dispatch<WpColorManagementOutputV1, Option<smithay::output::WeakOutput>> fo
             request
         {
             // Inert once Yuna removed the output, at once, not when its global goes.
-            let record = output
-                .as_ref()
-                .and_then(|weak| weak.upgrade())
-                .and_then(|output| state.output_record(&output));
+            let record = output.and_then(|output| state.output_record(output));
             match record {
                 Some(record) => ready(data_init, image_description, record, true),
                 None => {
@@ -207,7 +206,7 @@ impl Dispatch<WpColorManagementOutputV1, Option<smithay::output::WeakOutput>> fo
         state: &mut State,
         _client: wayland_server::backend::ClientId,
         object: &WpColorManagementOutputV1,
-        _output: &Option<smithay::output::WeakOutput>,
+        _output: &Option<OutputId>,
     ) {
         state.colour.outputs.remove(&object.id());
     }
@@ -215,13 +214,11 @@ impl Dispatch<WpColorManagementOutputV1, Option<smithay::output::WeakOutput>> fo
 
 /// Sends `image_description_changed` to every `wp_color_management_output_v1` of `output`, whose
 /// colours changed; the `wl_output.done` that must follow is the caller's.
-pub(crate) fn tell_output_colours_changed(colour: &ColourState, output: &Output) {
+pub(crate) fn tell_output_colours_changed(colour: &ColourState, output: OutputId) {
     for colour_output in colour.outputs.values() {
         let of_output = colour_output
-            .data::<Option<smithay::output::WeakOutput>>()
-            .and_then(|weak| weak.as_ref())
-            .and_then(|weak| weak.upgrade())
-            .is_some_and(|candidate| candidate == *output);
+            .data::<Option<OutputId>>()
+            .is_some_and(|of| *of == Some(output));
         if of_output {
             colour_output.image_description_changed();
         }

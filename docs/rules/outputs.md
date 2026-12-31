@@ -1,7 +1,8 @@
 # What shows an output's frames
 
 Concerns: `crates/yuna-output`, `crates/yuna-headless`, `crates/yuna-clock`, `crates/yuna-core/src/output.rs`,
-`crates/yuna-core/src/showing.rs`
+`crates/yuna-core/src/showing.rs`, `crates/yuna-core/src/presentation.rs`, `crates/yuna-core/src/presentation`,
+`crates/yuna-wayland/src/presentation.rs`
 
 An output's *screen* is what shows its frames: a monitor, or something that plays one. A *backend* opens the screens. The
 contract between them and the core is `Backend` and `Screen`, in `yuna-output`, whose documentation states it whole.
@@ -32,6 +33,11 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
 - **A client that asks when its frame showed is told the refresh it did show at**, not the one hoped for; the record of frames
   follows. Nobody asking, the record keeps the refresh promised: to hear of each frame would wake Yuna once more for each. Checked
   by `a_frame_shown_late_is_told_when_it_showed`.
+- **Whoever asks is answered once.** The frame that shows the content takes the question with it, and whatever loses the frame
+  answers "never shown", as `TakenFeedback` does when it is dropped: a refusal, an output gone. So does the end of the surface before any
+  frame. Asked of a cursor's surface or a drag's icon, it waits for the next content that asks too, or for the surface's end, as with
+  Smithay. Refused: a call to discard on each path where a frame is lost, one of which would be forgotten. Checked by
+  `feedback_of_a_surface_gone_is_discarded` and `whatever_the_screens_do_each_frame_is_told_once_and_yuna_rests`.
 - **A capture tells the refresh promised**, and is given as soon as its frame is drawn. Refused: holding each until the screen
   tells, a refresh or more later for a time that only a late frame changes.
 - **A screen that goes takes its output with it**, the seat's last one too: its windows are told at once that they are hidden, and
@@ -52,10 +58,9 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
 
 - **A real screen**, `yuna-kms`: Stage 2b. The contract gains what it needs then: the colours a mode carries, the planes, a
   descriptor to watch, a monitor plugged in. A mode the kernel refuses after it said yes is then a frame refused.
-- **The outputs' Wayland messages in modules of their own**: M2.15. Until then they stay in `crates/yuna-core/src`, on Smithay's
-  `Output`.
 
-This page was written with M2.22. An output's scale and the grid of its pixels are in
+This page was written with M2.22. What clients are told of the outputs is in
+[a page of its own](what-clients-know-of-outputs.md); an output's scale and the grid of its pixels are in
 [ADR-0187](../adr/0187-coordinate-spaces-a-windows-corner-snapped-once-the-scale-in-120ths.md); when a frame is drawn, in
 [ADR-0118](../adr/0118-frames-presentation-times-and-the-clock.md); dmabufs on the processor, in
 [ADR-0123](../adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md).

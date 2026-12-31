@@ -57,7 +57,6 @@ use crate::drawing::frames::HiddenWait;
 use crate::drawing::render::x11_surface_size;
 use crate::events::cut_in_place;
 use crate::rest::DrawCause;
-use crate::scale::asked_fractional_scale;
 use crate::state::{ClientState, State, client_number};
 use crate::xwayland::{X11Client, X11Toplevel};
 
@@ -1067,8 +1066,9 @@ impl State {
             .and_then(|(size, _)| size)
             .map(|size| (f64::from(size.w), f64::from(size.h)));
         let buffer_scale = rendered.map_or(1, |(_, scale)| scale.max(1));
-        let client_scale =
-            with_states(surface, asked_fractional_scale).unwrap_or(f64::from(buffer_scale));
+        let client_scale = self
+            .fractional_scale_followed_by(surface)
+            .unwrap_or(f64::from(buffer_scale));
         Some(WindowFrame {
             id: window,
             geometry_offset: (f64::from(geometry.loc.x), f64::from(geometry.loc.y)),

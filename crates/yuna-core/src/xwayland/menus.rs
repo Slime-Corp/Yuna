@@ -654,7 +654,7 @@ impl State {
                     .map(|output| output.id)
                     .collect();
                 if outputs.is_empty() {
-                    crate::drawing::frames::discard_presentation_feedback(surface);
+                    self.discard_feedback_of_tree(surface);
                     if waits_for_frame(surface) {
                         let last = self
                             .x11

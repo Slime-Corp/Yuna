@@ -14,8 +14,8 @@ use proptest::prelude::*;
 use serde_json::json;
 use yuna_clock::ClockMode;
 use yuna_core::{
-    BUTTON_LEFT, CaptureSize, CaptureTarget, CaptureTicket, Compositor, FrameOutcome, HeldFrames,
-    LOCKED, OutputMode, PageLimits,
+    BUTTON_LEFT, CaptureSize, CaptureTarget, CaptureTicket, Compositor, FingerPlace, FrameOutcome,
+    HeldFrames, LOCKED, OutputMode, PageLimits, TouchStep,
 };
 use yuna_ipc::Command;
 use yuna_types::{OutputId, PixelRect, WindowId};
@@ -134,7 +134,19 @@ struct Session {
 
 impl Session {
     fn new() -> Session {
+        Session::on(agents_compositor())
+    }
+
+    /// One whose seat has a touchscreen.
+    fn with_touch() -> Session {
         let mut compositor = agents_compositor();
+        compositor
+            .set_seat_has_touch(true)
+            .expect("no program came yet");
+        Session::on(compositor)
+    }
+
+    fn on(mut compositor: Compositor) -> Session {
         let output = compositor.add_output(small_output()).expect("an output");
         let mut app = InputClient::connect(&mut compositor, "agent-2");
         open(&mut app, &mut compositor);
@@ -669,6 +681,78 @@ fn the_lock_takes_the_input_from_what_held_it() {
     locker.roundtrip(&mut session.compositor);
     session.settle();
     assert_eq!(session.compositor.keyboard_window(), Some(session.window));
+}
+
+/// A finger down as the session locks is taken from its program, which is told to forget it: neither
+/// its motion nor its lift reaches one behind, nor a finger put down since, which is the locker's.
+#[test]
+fn the_lock_takes_the_fingers_down() {
+    let mut session = Session::with_touch();
+    session.app.take_touch("agent-2");
+    let (output, x, y) = inside(&session.compositor, session.window);
+    let at = |finger: u32, dx: f64| FingerPlace {
+        finger,
+        output: Some(output),
+        x: x + dx,
+        y,
+    };
+    session.app.roundtrip(&mut session.compositor);
+    session
+        .compositor
+        .touch(TouchStep::Down(&[at(0, 0.0), at(1, 20.0)]))
+        .expect("two fingers");
+    let is_down = |event: &&InputEvent| matches!(event, InputEvent::TouchDown { .. });
+    assert_eq!(session.app_events().iter().filter(is_down).count(), 2);
+
+    let (mut locker, lock) = session.locked();
+    let told = session.app_events();
+    let of_touch = |event: &&InputEvent| {
+        matches!(
+            event,
+            InputEvent::TouchDown { .. }
+                | InputEvent::TouchMotion { .. }
+                | InputEvent::TouchUp { .. }
+                | InputEvent::TouchFrame
+                | InputEvent::TouchCancel
+        )
+    };
+    let touches: Vec<&InputEvent> = told.iter().filter(of_touch).collect();
+    assert_eq!(touches, [&InputEvent::TouchCancel]);
+    locker.input.take_touch("agent-2");
+    locker.roundtrip(&mut session.compositor);
+    locker.take_events();
+    let compositor = &mut session.compositor;
+    let moved = compositor.touch(TouchStep::Move(&[at(0, 5.0)]));
+    moved.expect("it is down still");
+    let lifted = compositor.touch(TouchStep::Up(&[0]));
+    lifted.expect("it is down still");
+    let touched = compositor.touch(TouchStep::Down(&[at(0, 0.0)]));
+    touched.expect("another touch");
+    locker.roundtrip(compositor);
+    let events = locker.take_events();
+    assert!(
+        matches!(
+            events[..],
+            [
+                InputEvent::TouchDown { finger: 0, .. },
+                InputEvent::TouchFrame
+            ]
+        ),
+        "{events:?}"
+    );
+    assert_eq!(session.app_events(), []);
+    let windows = session.compositor.fingers().into_iter();
+    assert!(windows.map(|finger| finger.window).all(|it| it.is_none()));
+
+    // The one down since before the lock is still nobody's once it is open.
+    locker.unlock(lock);
+    locker.roundtrip(&mut session.compositor);
+    session.settle();
+    session.app_events();
+    let compositor = &mut session.compositor;
+    let moved = compositor.touch(TouchStep::Move(&[at(1, 30.0)]));
+    moved.expect("it is down still");
+    assert_eq!(session.app_events(), []);
 }
 
 /// A window whose button is held as the session locks has the pointer no more: neither its motion nor the

@@ -49,7 +49,7 @@ use yuna_types::{FrameId, OutputId};
 use crate::Error;
 use crate::drawing::at_pointer::DrawnAtPointer;
 use crate::drawing::capture::Failure;
-use crate::drawing::frames::{Running, TakenFeedback};
+use crate::drawing::frames::Running;
 use crate::drawing::recovery::CAPTURE_AGAIN;
 use crate::drawing::render::Target;
 use crate::drawing::render::vulkan::frame_bound;
@@ -57,6 +57,7 @@ use crate::drawing::render::watch::FrameWatch;
 use crate::drawing::scene::GivenFrame;
 use crate::frame_record::{FrameOutcome, FrameRecord};
 use crate::output::MAX_OUTPUTS;
+use crate::presentation::TakenFeedback;
 use crate::rest::PendingCauses;
 use crate::session_lock::LockNumber;
 use crate::showing::{Drawing, Presented, ToShow};
@@ -485,9 +486,7 @@ impl State {
             target: old,
             ..
         } = flight;
-        if let Some(mut feedback) = refreshed.and_then(|refreshed| refreshed.feedback) {
-            feedback.discarded();
-        }
+        drop(refreshed);
         self.drawing
             .frames_out
             .aside
@@ -676,9 +675,7 @@ impl State {
         let output = &mut self.outputs[index];
         let id = output.id;
         output.last_refresh = later(output.last_refresh, refreshed.running.aimed);
-        if let Some(mut feedback) = refreshed.feedback.take() {
-            feedback.discarded();
-        }
+        drop(refreshed.feedback.take());
         let why = if self.drawing.renderer.is_lost() {
             CAPTURE_AGAIN
         } else {
@@ -696,9 +693,7 @@ impl State {
         mut refreshed: Refreshed,
         drawn: Option<Duration>,
     ) {
-        if let Some(mut feedback) = refreshed.feedback.take() {
-            feedback.discarded();
-        }
+        drop(refreshed.feedback.take());
         self.record_frame(index, refreshed, FrameOutcome::Failed, drawn, None);
     }
 

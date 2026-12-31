@@ -17,20 +17,25 @@
 //! at the right scale. A cursor and a drag's icon are told that of the output the pointer is on, at their
 //! commits.
 
+mod fractional;
+
 use std::cell::Cell;
 
 use smithay::desktop::utils::with_surfaces_surface_tree;
 use smithay::utils::Transform;
 use smithay::wayland::compositor::{SurfaceData, get_role, send_surface_state, with_states};
-use smithay::wayland::fractional_scale::{FractionalScaleHandler, with_fractional_scale};
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_types::OutputId;
+use yuna_wayland::fractional_scale::{FractionalScaleDispatch, ManagerRequest};
 use yuna_wayland::seat::CURSOR_ROLE;
+use yuna_wayland::{Display, ObjectHandle, ObjectId};
 
 use crate::popups::popup_toplevel;
 use crate::state::{State, tree_root};
 use crate::xwayland::DRAG_ICON_ROLE;
+pub(crate) use fractional::FractionalScale;
+use fractional::FractionalScaleChange;
 
 /// What a surface is told of its output.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,7 +57,9 @@ impl State {
         let Some(preferred) = self.preferred_on(output) else {
             return;
         };
-        with_surfaces_surface_tree(root, |surface, states| tell(surface, states, preferred));
+        with_surfaces_surface_tree(root, |surface, states| {
+            self.tell_surface(surface, states, preferred)
+        });
     }
 
     /// Tells `surface`, in the tree under `root`, the scale of the output the tree is shown on:
@@ -68,7 +75,9 @@ impl State {
             None => self.preferred_never_told(&window),
         };
         if let Some(preferred) = preferred {
-            with_states(surface, |states| tell(surface, states, preferred));
+            with_states(surface, |states| {
+                self.tell_surface(surface, states, preferred)
+            });
         }
     }
 
@@ -78,7 +87,7 @@ impl State {
             .get(&window.id())
             .and_then(|toplevel| toplevel.shown_on)
             .or_else(|| {
-                let window = yuna_wayland::ObjectId::from_raw(window.id());
+                let window = ObjectId::from_raw(window.id());
                 let of_the_lock = || self.session_lock.output_of(&window);
                 self.layer_shell.output_of(&window).or_else(of_the_lock)
             })
@@ -96,7 +105,7 @@ impl State {
         let output = &self.outputs[self.output_index(output)?];
         Some(Preferred {
             scale: output.mode.scale().get(),
-            transform: output.output.current_transform(),
+            transform: Transform::Normal,
         })
     }
 
@@ -115,6 +124,52 @@ impl State {
                 self.preferred_on(first.id)
             })
     }
+
+    /// Tells one surface `preferred`. Each event goes out only when its value changes.
+    fn tell_surface(&self, surface: &WlSurface, states: &SurfaceData, preferred: Preferred) {
+        let last = states.data_map.get_or_insert(LastTold::default);
+        let last = last.0.replace(Some(preferred));
+        if last.is_none_or(|last| last.scale != preferred.scale) {
+            self.send_fractional_scale(surface, preferred.scale);
+        }
+        send_surface_state(
+            surface,
+            states,
+            buffer_scale(preferred.scale),
+            preferred.transform,
+        );
+    }
+
+    /// Sends `scale` to the fractional scale object of `surface`, if it has one.
+    fn send_fractional_scale(&self, surface: &WlSurface, scale: f64) {
+        let surface = ObjectId::from_raw(surface.id());
+        if let Some(object) = self.fractional_scale.object_of(&surface) {
+            let display = Display::from_wayland(self.display_handle.clone());
+            display.send_preferred_scale(object, (scale * 120.0).round() as u32);
+        }
+    }
+
+    /// A client asks the preferred scale of `surface`: it learns it at once, even if it was told
+    /// it before through `wl_surface` alone.
+    fn tell_new_fractional_scale(&self, surface: &ObjectId) {
+        let Some(surface) = self.wl_surface_of(surface) else {
+            return;
+        };
+        if let Some(last) = with_states(&surface, last_told) {
+            self.send_fractional_scale(&surface, last.scale);
+        }
+        self.tell_surface_preferred_scale(&tree_root(&surface), &surface);
+    }
+
+    /// The fractional scale that `surface` was last told, once its client asked for it; none when it
+    /// never asked, or was never told one.
+    pub(crate) fn fractional_scale_followed_by(&self, surface: &WlSurface) -> Option<f64> {
+        let id = ObjectId::from_raw(surface.id());
+        if !self.fractional_scale.is_followed_by(&id) {
+            return None;
+        }
+        with_states(surface, last_told).map(|last| last.scale)
+    }
 }
 
 /// What the surface whose state is `states` was last told; none if it was never told anything.
@@ -125,54 +180,31 @@ fn last_told(states: &SurfaceData) -> Option<Preferred> {
         .and_then(|last| last.0.get())
 }
 
-/// Tells one surface `preferred`. Each event goes out only when its value changes.
-fn tell(surface: &WlSurface, states: &SurfaceData, preferred: Preferred) {
-    states
-        .data_map
-        .get_or_insert(LastTold::default)
-        .0
-        .set(Some(preferred));
-    with_fractional_scale(states, |state| state.set_preferred_scale(preferred.scale));
-    send_surface_state(
-        surface,
-        states,
-        buffer_scale(preferred.scale),
-        preferred.transform,
-    );
-}
-
 /// The buffer scale `wl_surface` prefers for an output's scale: its integer ceiling.
 fn buffer_scale(scale: f64) -> i32 {
     // An output's scale is checked to lie within 0.25–8 when it is created.
     (scale.ceil() as i32).max(1)
 }
 
-impl FractionalScaleHandler for State {
-    /// A client asks the preferred scale of `surface`: it learns it at once, even if it was told
-    /// it before through `wl_surface` alone.
-    fn new_fractional_scale(&mut self, surface: WlSurface) {
-        with_states(&surface, |states| {
-            states
-                .data_map
-                .insert_if_missing(AskedFractionalScale::default);
-        });
-        let root = tree_root(&surface);
-        self.tell_surface_preferred_scale(&root, &surface);
+impl FractionalScaleDispatch for State {
+    fn fractional_scale_request(&mut self, object: &ObjectHandle, request: ManagerRequest) {
+        match self.fractional_scale.handle_request(object, request) {
+            None => {}
+            Some(FractionalScaleChange::PostError(error)) => {
+                Display::from_wayland(self.display_handle.clone()).post_error(&error);
+            }
+            Some(FractionalScaleChange::Tell { surface }) => {
+                self.tell_new_fractional_scale(&surface);
+            }
+        }
+    }
+
+    fn fractional_scale_destroyed(&mut self, object: &ObjectId) {
+        self.fractional_scale.object_destroyed(object);
     }
 }
 
-/// Kept in a surface's data map once its client asks its fractional scale: it then draws at the
-/// scale it is told, rather than at a buffer scale. Never removed: a client that destroys its
-/// fractional scale object keeps drawing as it chose, which its next commits show.
-#[derive(Debug, Default)]
-struct AskedFractionalScale;
-
-/// The fractional scale the surface whose state is `states` was last told, once its client asked
-/// for it; none when it never asked, or was never told one.
-pub(crate) fn asked_fractional_scale(states: &SurfaceData) -> Option<f64> {
-    states.data_map.get::<AskedFractionalScale>()?;
-    with_fractional_scale(states, |state| state.preferred_scale())
-}
+yuna_wayland::delegate_fractional_scale!(State);
 
 #[cfg(test)]
 mod tests {

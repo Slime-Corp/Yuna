@@ -1,8 +1,8 @@
 //! The compositor's state, and the protocol handlers that are not the shell's: surfaces, shared
-//! memory, the seats' handler and the cursors their clients ask, outputs and presentation time.
+//! memory, the seats' handler and the cursors their clients ask.
 //! The seats themselves are in `seats.rs`, their input in `input.rs`, `linux-dmabuf` in
 //! `dmabuf.rs`, the preferred scale in `scale.rs`, captures in `capture.rs` and
-//! `screencopy.rs`; viewporter needs no handler.
+//! `screencopy.rs`.
 
 use crate::colour::ColourState;
 use crate::command::refusal;
@@ -14,9 +14,7 @@ use std::time::Duration;
 use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::PopupManager;
-use smithay::desktop::utils::with_surfaces_surface_tree;
-use smithay::output::Output as SmithayOutput;
-use smithay::utils::{ClockSource, Monotonic, SERIAL_COUNTER};
+use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
@@ -24,18 +22,13 @@ use smithay::wayland::compositor::{
     with_states, with_surface_tree_downward,
 };
 use smithay::wayland::dmabuf::{DmabufState, get_dmabuf};
-use smithay::wayland::fractional_scale::FractionalScaleManagerState;
-use smithay::wayland::output::{OutputHandler, OutputManagerState};
-use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::dialog::XdgDialogState;
 use smithay::wayland::shell::xdg::{XDG_POPUP_ROLE, XdgShellState};
 use smithay::wayland::shm::{ShmHandler, ShmState};
-use smithay::wayland::viewporter::ViewporterState;
 use wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities;
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId, ObjectId};
 use wayland_server::protocol::wl_buffer::WlBuffer;
-use wayland_server::protocol::wl_output::WlOutput;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_clock::ClockMode;
@@ -100,7 +93,7 @@ pub(crate) struct State {
     pub outputs: Outputs,
     /// The disabled globals of removed outputs, with when each was removed on Yuna's clock:
     /// destroyed later (`output.rs`).
-    pub retired_globals: Vec<(Duration, GlobalId)>,
+    pub retired_globals: Vec<(Duration, OutputId, GlobalId)>,
     /// Every `xdg_toplevel`, by its surface's id.
     pub toplevels: HashMap<ObjectId, Toplevel>,
     /// The surface of each window the layout holds.
@@ -146,13 +139,17 @@ pub(crate) struct State {
     pub shm_state: ShmState,
     /// The seat it serves, and what follows it.
     pub serving: Serving,
-    _output_manager_state: OutputManagerState,
-    _presentation_state: PresentationState,
+    /// `wl_output` and `xdg-output`: what clients are told of the outputs (`output_objects.rs`).
+    pub output_objects: crate::output_objects::OutputObjects,
+    /// `wp_presentation`: the feedback asked of what no frame has shown yet (`presentation.rs`).
+    pub presentation: crate::presentation::Presentation,
     pub dmabuf_state: DmabufState,
     /// What the `linux-dmabuf` global offers, and how the renderer reads what it takes.
     pub dmabuf_offer: crate::dmabuf::Offer,
-    _viewporter_state: ViewporterState,
-    _fractional_scale_state: FractionalScaleManagerState,
+    /// `wp_viewporter`: each surface's viewport (`viewporter.rs`).
+    pub viewporter: crate::viewporter::Viewporter,
+    /// `wp_fractional_scale_v1`: who tells each surface its scale (`scale.rs`).
+    pub fractional_scale: crate::scale::FractionalScale,
     /// Every window's popups, in trees kept on their toplevels' surfaces.
     pub popups: PopupManager,
     /// `xdg-activation-v1`: the tokens asked and given (`activation.rs`).
@@ -297,12 +294,24 @@ impl State {
                 input_device: crate::input::AGENTS_DEVICE,
                 input_call: None,
             },
-            _output_manager_state: OutputManagerState::new_with_xdg_output::<State>(dh),
-            _presentation_state: PresentationState::new::<State>(dh, Monotonic::ID as u32),
+            output_objects: {
+                yuna_wayland::create_xdg_output_global::<State>(dh);
+                crate::output_objects::OutputObjects::default()
+            },
+            presentation: {
+                yuna_wayland::create_presentation_global::<State>(dh);
+                crate::presentation::Presentation::default()
+            },
             dmabuf_state,
             dmabuf_offer,
-            _viewporter_state: ViewporterState::new::<State>(dh),
-            _fractional_scale_state: FractionalScaleManagerState::new::<State>(dh),
+            viewporter: {
+                yuna_wayland::create_viewporter_global::<State>(dh);
+                crate::viewporter::Viewporter::default()
+            },
+            fractional_scale: {
+                yuna_wayland::create_fractional_scale_global::<State>(dh);
+                crate::scale::FractionalScale::default()
+            },
             popups: PopupManager::default(),
             activation: {
                 yuna_wayland::create_activation_global::<State>(dh);
@@ -539,6 +548,12 @@ impl CompositorHandler for State {
         }
         // The boundary: each module of Yuna's own drops its record of the surface.
         self.colour.surface_destroyed(&surface.id());
+        let id = yuna_wayland::ObjectId::from_raw(surface.id());
+        self.viewporter.surface_destroyed(&id);
+        self.fractional_scale.surface_destroyed(&id);
+        self.output_objects.surface_destroyed(&id);
+        let never_shown = self.presentation.surface_destroyed(&id);
+        self.discard_feedback(never_shown);
         self.drawing.surface_destroyed(surface);
         // A client may destroy a toplevel's surface before the toplevel: its window closes then.
         if self.toplevels.contains_key(&surface.id()) {
@@ -602,6 +617,7 @@ impl State {
             |surface, states, _| {
                 if surface == committed || (!unread.is_empty() && unread.remove(&surface.id())) {
                     surfaces.push(surface.clone());
+                    self.viewport_applied(surface, states);
                 }
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
                 let assigned = &attributes.current().buffer;
@@ -631,6 +647,7 @@ impl State {
             }
         }
         for surface in &surfaces {
+            self.check_viewport_applied(surface);
             self.tell_surface_preferred_scale(&root, surface);
             // The boundary (`waits.rs`): Smithay has applied the surface's state, so each module
             // of Yuna's own applies its state of the same commit. The X11 shell's notice of a first
@@ -638,6 +655,9 @@ impl State {
             // commit.
             let commit = || crate::waits::applied_commit(surface);
             self.colour.surface_applied(&surface.id(), commit);
+            let id = yuna_wayland::ObjectId::from_raw(surface.id());
+            let never_shown = self.presentation.surface_applied(&id, commit);
+            self.discard_feedback(never_shown);
             if get_role(surface) == Some(crate::xwayland::SURFACE_ROLE)
                 && let Some(applied) = self.x11.shell_surfaces.applied(surface, commit())
             {
@@ -676,19 +696,8 @@ impl State {
 
     /// The output that a client's object names.
     pub(crate) fn output_of_object(&self, output: &yuna_wayland::ObjectId) -> Option<OutputId> {
-        output_of_object(&self.display_handle, &self.outputs, output)
+        self.output_objects.output_of(output)
     }
-}
-
-pub(crate) fn output_of_object(
-    display: &DisplayHandle,
-    outputs: &[OutputState],
-    output: &yuna_wayland::ObjectId,
-) -> Option<OutputId> {
-    let named = WlOutput::from_id(display, output.raw()?.clone()).ok()?;
-    let named = SmithayOutput::from_resource(&named)?;
-    let mut outputs = outputs.iter();
-    Some(outputs.find(|shown| shown.output == named)?.id)
 }
 
 /// The highest surface of the tree of `surface`, itself or above it, whose state applied with that
@@ -744,8 +753,6 @@ impl ShmHandler for State {
     }
 }
 
-impl OutputHandler for State {}
-
 /// Whether `surface` has a buffer attached that no commit took yet.
 pub(crate) fn has_pending_buffer(surface: &WlSurface) -> bool {
     with_states(surface, |states| {
@@ -759,6 +766,7 @@ pub(crate) fn has_pending_buffer(surface: &WlSurface) -> bool {
 struct LayerShellCoreView<'a> {
     display_handle: &'a DisplayHandle,
     outputs: &'a [OutputState],
+    output_objects: &'a crate::output_objects::OutputObjects,
     layout: &'a Layout,
     seat: SeatId,
 }
@@ -801,7 +809,7 @@ impl crate::layer_shell::LayerShellView for LayerShellCoreView<'_> {
     }
 
     fn output_of(&self, output: &yuna_wayland::ObjectId) -> Option<OutputId> {
-        output_of_object(self.display_handle, self.outputs, output)
+        self.output_objects.output_of(output)
     }
 
     fn default_output(&self) -> Option<OutputId> {
@@ -857,6 +865,7 @@ impl State {
             let view = LayerShellCoreView {
                 display_handle: &self.display_handle,
                 outputs: &self.outputs,
+                output_objects: &self.output_objects,
                 layout: &self.layout,
                 seat: self.seat_id(),
             };
@@ -892,22 +901,16 @@ impl State {
                     display.send_layer_surface_event(&object, event);
                 }
                 LayerShellChange::EnterOutput { surface, output } => {
-                    if let (Some(wl), Some(index)) =
-                        (self.wl_surface_of(&surface), self.output_index(output))
-                    {
-                        let smithay_output = &self.outputs[index].output;
-                        with_surfaces_surface_tree(&wl, |s, _| smithay_output.enter(s));
+                    if let Some(wl) = self.wl_surface_of(&surface) {
+                        self.tree_enters(output, &wl);
                         self.tell_preferred_scale(&wl, output);
                     }
                 }
                 LayerShellChange::LeaveOutput { surface, output } => {
-                    if let (Some(wl), Some(index)) =
-                        (self.wl_surface_of(&surface), self.output_index(output))
-                    {
-                        let smithay_output = &self.outputs[index].output;
-                        with_surfaces_surface_tree(&wl, |s, _| smithay_output.leave(s));
+                    if let Some(wl) = self.wl_surface_of(&surface) {
+                        self.tree_leaves(output, &wl);
                         // No frame will show what it last committed.
-                        crate::drawing::frames::discard_presentation_feedback(&wl);
+                        self.discard_feedback_of_tree(&wl);
                     }
                 }
                 LayerShellChange::TellScale { surface, output } => {
@@ -990,12 +993,10 @@ impl State {
         let has_buffer = crate::shell::has_buffer(root);
         let content = std::mem::take(&mut self.committed_content);
         // A surface enters its output once shown: the first time, as the module maps it.
-        if has_buffer
-            && let Some(output) = self.layer_shell.output_of(&id)
-            && let Some(index) = self.output_index(output)
-        {
+        if has_buffer && let Some(output) = self.layer_shell.output_of(&id) {
             for surface in surfaces {
-                self.outputs[index].output.enter(surface);
+                let surface = yuna_wayland::ObjectId::from_raw(surface.id());
+                self.surface_enters(output, &surface);
             }
         }
         self.run_layer_shell(|module, view| {
@@ -1006,7 +1007,7 @@ impl State {
             index.is_some_and(|index| self.outputs[index].covered)
         };
         if self.is_locked() || self.layer_shell.is_hidden(&id, covered) {
-            crate::drawing::frames::discard_presentation_feedback(root);
+            self.discard_feedback_of_tree(root);
         }
     }
 

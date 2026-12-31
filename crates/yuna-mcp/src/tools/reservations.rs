@@ -29,13 +29,13 @@ use super::bounds::{HOW_TO_ASK_LESS, MAX_TEXT_REPLY, json_length, string_cost, t
 use super::results::{
     Changed, ClipboardData, CopiedCapture, MAX_CLOSING_PIDS, MAX_COMMAND_BYTES, ToolResult,
     capture_json, changed_json, clipboard_json, command_given, pointer_done_json, region_json,
-    reply_envelope, seat_closed_json,
+    reply_envelope, seat_closed_json, touch_done_json,
 };
 use crate::image::MAX_IMAGE_BYTES;
 use crate::protocol::Revision;
 use crate::{MAX_TEXT, MAX_WINDOWS_TOLD};
 use yuna_core::MAX_REGIONS;
-use yuna_core::{CaptureMapping, MAX_OUTPUTS, PointerDescription};
+use yuna_core::{CaptureMapping, FingerDescription, MAX_FINGERS, MAX_OUTPUTS, PointerDescription};
 
 /// The most bytes Yuna holds for its client's calls that wait: the reservations of the calls
 /// waiting and the answers held, 32 MiB, six captures or 31 waits of 1 MiB at once. With the
@@ -119,7 +119,7 @@ pub fn capture_reservation(id: &Value) -> usize {
     capture_size() + json_length(id)
 }
 
-/// What a `pointer` or `keyboard` call that waits for what it changes reserves for request `id`:
+/// What a `pointer`, `touch` or `keyboard` call that waits for what it changes reserves for request `id`:
 /// the envelope, the id, and its answer at its widest ([`widest_action`]).
 pub fn action_reservation(id: &Value) -> usize {
     envelope_size() + text_block_cost(&widest_action()) + json_length(id)
@@ -127,9 +127,10 @@ pub fn action_reservation(id: &Value) -> usize {
 
 /// An action's answer at its widest: [`MAX_WINDOWS_TOLD`] windows opened and as many closed, and
 /// [`MAX_REGIONS`] parts of each of [`MAX_OUTPUTS`] outputs, every number at its widest; and the
-/// pointer's own fields, wider than the keyboard's, its cursor's name and the buttons held at more
-/// than any program was seen to have, and the element it aimed at, named by [`MAX_TEXT`] control
-/// characters.
+/// wider of the pointer's own fields and the fingers', the keyboard's being smaller. The pointer's:
+/// its cursor's name and the buttons held at more than any program was seen to have, and the element
+/// it aimed at, named by [`MAX_TEXT`] control characters. The fingers': [`MAX_FINGERS`] lifted, and as
+/// many put down while the call waited.
 fn widest_action() -> Value {
     let windows = vec![u64::MAX; MAX_WINDOWS_TOLD];
     let everywhere = PixelRect {
@@ -156,7 +157,22 @@ fn widest_action() -> Value {
         "window": u64::MAX,
         "rect": { "x": WIDEST_F64, "y": WIDEST_F64, "width": WIDEST_F64, "height": WIDEST_F64 },
     });
-    let mut answer = pointer_done_json(&pointer, u64::MAX, Some(&element));
+    let pointer = pointer_done_json(&pointer, u64::MAX, Some(&element));
+    let finger = FingerDescription {
+        finger: u32::MAX,
+        output: Some(OutputId(u64::MAX)),
+        x: WIDEST_F64,
+        y: WIDEST_F64,
+        window: Some(WindowId(u64::MAX)),
+        surface_position: Some((WIDEST_F64, WIDEST_F64)),
+        heard: false,
+    };
+    let fingers = vec![finger; MAX_FINGERS];
+    let touch = touch_done_json(&fingers, &fingers, u64::MAX);
+    let mut answer = match text_block_cost(&touch) > text_block_cost(&pointer) {
+        true => touch,
+        false => pointer,
+    };
     answer["changed"] = changed_json(&Changed {
         opened: windows.clone(),
         closed: windows,

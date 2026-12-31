@@ -127,9 +127,10 @@ impl Server {
                 vrr_min,
                 hdr,
                 floating,
+                touch,
             } => match self.mode_of(width, height, rate, scale, vrr_min, hdr) {
                 Ok(mode) => match self.check_output_size(&mode) {
-                    Ok(()) => self.create_seat(mode, floating),
+                    Ok(()) => self.create_seat(mode, floating, touch),
                     Err(failed) => failed,
                 },
                 Err(failed) => failed,
@@ -149,10 +150,10 @@ impl Server {
         })
     }
 
-    /// Makes the seat, whose windows open floating if `floating`: its output and, with programs,
+    /// Makes the seat, whose windows open floating if `floating`, with a touchscreen if `touch`: its output and, with programs,
     /// its socket. Refused once it was made. The seat is closed when a step fails, nothing left
     /// of it.
-    fn create_seat(&mut self, mode: OutputMode, floating: bool) -> ToolResult {
+    fn create_seat(&mut self, mode: OutputMode, floating: bool, touch: bool) -> ToolResult {
         let seat = self.seat;
         if self.seat_stage != SeatStage::NotMade {
             return ToolResult::failed(format!(
@@ -164,7 +165,9 @@ impl Server {
             .compositor
             .add_output(mode)
             .and_then(|_| {
-                // Before its socket: no window opens before the seat knows how.
+                // Before its socket: no window opens before the seat knows how, and no program before it
+                // knows what the seat has.
+                self.compositor.set_seat_has_touch(touch)?;
                 self.compositor
                     .set_seat_opens_floating(floating)
                     .map_err(|refused| yuna_core::Error::Refused(refused.to_string()))
