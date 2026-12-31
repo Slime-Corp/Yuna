@@ -45,7 +45,8 @@ pub(crate) enum Attached {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Asked {
     pub number: UpdateNumber,
-    /// For a synchronised subsurface, its parent and the commit of its parent that takes this one.
+    /// For a synchronised subsurface, the surface above it whose commit takes this one, and which: the
+    /// nearest that is not synchronised itself. None once a commit took it.
     pub taken_by: Option<(ObjectId, UpdateNumber)>,
 }
 
@@ -96,6 +97,15 @@ impl<T> Default for Record<T> {
             release: None,
             waiting: VecDeque::new(),
             shown: None,
+        }
+    }
+}
+
+impl<T> Record<T> {
+    /// Every commit asked is on its way to show.
+    fn taken(&mut self) {
+        for (commit, _) in &mut self.waiting {
+            commit.taken_by = None;
         }
     }
 }
@@ -214,6 +224,10 @@ impl<T: Clone + PartialEq> ExplicitSync<T> {
             return Ok(None);
         };
         let mut commit = commit();
+        if commit.taken_by.is_none() {
+            // This commit takes what waited for one above, and shows it.
+            record.taken();
+        }
         let points = (record.acquire.take(), record.release.take());
         // A window's commit takes what its synchronised subsurface attached and did not commit yet
         // (`docs/debt.md`): the points are that buffer's, shown already.
@@ -244,13 +258,26 @@ impl<T: Clone + PartialEq> ExplicitSync<T> {
                 given_back: Rc::clone(&self.given_back),
             })
         });
-        // A synchronised subsurface's image that its parent has not taken never shows.
+        // A synchronised subsurface's image that no commit above has taken never shows.
         let is_replaced = |(before, _): &mut (Asked, Held<T>)| {
             commit.taken_by.is_some() && before.taken_by == commit.taken_by
         };
         record.waiting.pop_back_if(is_replaced);
         record.waiting.push_back((commit, held));
         Ok(acquire.filter(|_| !taken_early))
+    }
+
+    /// A commit of a surface above `surface` takes what `surface` committed, before the one named in
+    /// [`Asked::taken_by`]: it is to show, whatever `surface` commits next.
+    pub(crate) fn taken_from_above(&mut self, surface: &ObjectId) {
+        if let Some(record) = self.by_surface.get_mut(surface) {
+            record.taken();
+        }
+    }
+
+    /// Whether it keeps a record of no surface.
+    pub(crate) fn has_no_surface(&self) -> bool {
+        self.by_surface.is_empty()
     }
 
     /// The state of `surface` applied through its commit `commit`, asked only for a surface that has had

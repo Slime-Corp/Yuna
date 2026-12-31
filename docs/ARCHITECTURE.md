@@ -988,7 +988,7 @@ Smithay's surface data ([`waits.rs`](../crates/yuna-core/src/waits.rs),
   the core applies them before the request returns. Its checks of a commit run before Smithay applies it,
   but for a viewport's source, checked against the buffer that the commit brought.
 - When the surface is destroyed, each module drops its record.
-- On it: colour management, the X11 shell, layer-shell, the session's lock, presentation and viewporter, whose state of a commit the core gives
+- On it: colour management, the X11 shell, layer-shell, the session's lock, presentation, explicit synchronisation and viewporter, whose state of a commit the core gives
   Smithay before it takes the buffer, until M2.16. Xdg-shell is still Smithay's, until M2.13.
 
 ### Colours
