@@ -3,6 +3,7 @@
 //! (Random batches that never panic and keep the scene's invariants are a unit test:
 //! `src/tests.rs`, which reads the scene's insides.)
 
+use yuna_colour::video::VideoCoding;
 use yuna_scene::{
     BufferSize, Colour, Content, NewBuffer, NodeId, NodeState, Owner, Refusal, ZOrder,
 };
@@ -56,6 +57,7 @@ fn each_kind_is_created_and_each_property_set() {
                 height: 30,
             },
             bytes: 4800,
+            coding: VideoCoding::default(),
         }),
         1,
         &[],
@@ -497,6 +499,7 @@ fn bad_values_are_refused() {
                             height: 5,
                         },
                         bytes: 0,
+                        coding: VideoCoding::default(),
                     }),
                     9,
                     &[BufferRect::default()],

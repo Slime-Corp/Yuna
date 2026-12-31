@@ -29,9 +29,9 @@
 //! module its number ([`applied_commit`]), and the module's state of that commit becomes current.
 //! Smithay counts the commits as it takes its own state, so a module's applies exactly when
 //! Smithay's does. When the surface is destroyed, each module drops its record. Colour management
-//! (`colour/`), the X11 shell (`xwayland/shell.rs`), viewporter (`viewporter.rs`), presentation
-//! (`presentation.rs`), explicit synchronisation (`explicit_sync.rs`), xdg-shell (`xdg_shell/`),
-//! layer-shell (`layer_shell/`) and the session's lock (`session_lock/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
+//! (`colour/`), the X11 shell (`xwayland/shell.rs`), viewporter (`viewporter.rs`), colour
+//! representation (`colour_representation.rs`), presentation (`presentation.rs`), explicit
+//! synchronisation (`explicit_sync.rs`), xdg-shell (`xdg_shell/`), layer-shell (`layer_shell/`) and the session's lock (`session_lock/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
 //! ([`State::viewport_applied`]).
 
 use std::collections::HashMap;
@@ -54,6 +54,7 @@ use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_surfaces::UpdateNumber;
 use yuna_wayland::xdg_shell::{POPUP_ROLE, TOPLEVEL_ROLE};
 
+use crate::colour_representation::Contents;
 use crate::dmabuf::{ClientDmabuf, is_video, shows_nothing};
 use crate::drawing::fences::{FenceId, Fences, is_done, pending_drawing, pending_use};
 use crate::explicit_sync::{Asked, Attached, Awaited};
@@ -105,6 +106,21 @@ pub(crate) fn next_commit(surface: &WlSurface) -> UpdateNumber {
     with_states(surface, |states| {
         UpdateNumber(states.cached_state.get::<Commits>().pending().number + 1)
     })
+}
+
+/// What the last commit of `surface` left in it; none while a commit of it waits, whose buffer is not
+/// looked for.
+pub(crate) fn contents(surface: &WlSurface) -> Option<Contents> {
+    if next_commit(surface).0 != applied_commit(surface).0 + 1 {
+        return None;
+    }
+    let held = with_renderer_surface_state(surface, |state| {
+        state.buffer().map(|buffer| match is_video(buffer) {
+            true => Contents::Video,
+            false => Contents::Colours,
+        })
+    });
+    Some(held.flatten().unwrap_or(Contents::Nothing))
 }
 
 /// The number of the last commit of `surface` applied.
@@ -352,6 +368,20 @@ impl State {
         self.post_viewport_error(self.viewporter.check_applied(&id, buffer));
     }
 
+    /// A commit of `surface`, of `id`, applied: the scene is told what its client says of its picture's
+    /// coding.
+    pub(crate) fn representation_applied(
+        &mut self,
+        surface: &WlSurface,
+        id: &yuna_wayland::ObjectId,
+    ) {
+        let commit = || applied_commit(surface);
+        let Some(coding) = self.colour_representation.surface_applied(id, commit) else {
+            return;
+        };
+        self.drawing.surface_coded(surface, coding);
+    }
+
     /// The client of `surface` asks for a commit, which Smithay has not taken yet: it is held until
     /// its buffer is drawn. The waits that must not last once it is asked are let go first: Smithay
     /// applies what they held just before it, or once this round's requests are handled if it is a
@@ -369,6 +399,14 @@ impl State {
         let id = yuna_wayland::ObjectId::from_raw(surface.id());
         if self.viewport_pre_commit(&id) {
             return;
+        }
+        let contents = || match &buffer {
+            Some(buffer) if is_video(buffer) => Some(Contents::Video),
+            Some(_) => Some(Contents::Colours),
+            None => removed.then_some(Contents::Nothing),
+        };
+        if let Some(error) = self.colour_representation.pre_commit(&id, contents) {
+            return self.post(&error);
         }
         let change = match (&buffer, removed) {
             (Some(_), _) => BufferChange::Attached,

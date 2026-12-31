@@ -2,6 +2,7 @@
 
 use proptest::prelude::*;
 use yuna_colour::steps::BlendFormat;
+use yuna_colour::video::VideoCoding;
 use yuna_scene::{BufferSize, Content, Damage, Latch, NewBuffer, Placement, RenderList, SceneId};
 use yuna_types::{
     BufferId, BufferRect, BufferSourceRect, ClientId, DeviceRect, FrameId, PixelRect, WindowId,
@@ -116,6 +117,7 @@ fn write(picture: &mut Picture, windows: &[Window]) {
                         height: 10,
                     },
                     bytes: 400,
+                    coding: VideoCoding::default(),
                 },
                 generation: surface.generation,
                 damaged_since: surface.generation - 1,

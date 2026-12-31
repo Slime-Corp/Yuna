@@ -1252,6 +1252,7 @@ impl Scene {
         let taken = buffer.map(|buffer| ShownBuffer {
             slot: self.buffers.take(buffer.id, buffer.bytes),
             size: buffer.size,
+            coding: buffer.coding,
         });
         let Some(Kind::Surface(surface)) = self.nodes.at_mut(slot).map(|node| &mut node.kind)
         else {
@@ -1259,7 +1260,7 @@ impl Scene {
         };
         let old = std::mem::replace(&mut surface.buffer, taken);
         let changed = match (old, taken) {
-            (Some(old), Some(new)) if old.size == new.size => {
+            (Some(old), Some(new)) if (old.size, old.coding) == (new.size, new.coding) => {
                 damage_box(damage, new.size.width, new.size.height)
             }
             _ => Changed::Whole,

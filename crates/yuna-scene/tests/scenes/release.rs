@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
+use yuna_colour::video::VideoCoding;
 use yuna_scene::{
     BufferSize, Content, Effects, Latch, NewBuffer, NodeId, RenderList, SnapshotLoad, ViewId,
     ZOrder,
@@ -26,6 +27,7 @@ fn buffer(id: u64) -> Option<NewBuffer> {
             height: 4,
         },
         bytes: 64,
+        coding: VideoCoding::default(),
     })
 }
 
@@ -221,6 +223,7 @@ fn a_paused_session_returns_its_lists_later_and_each_buffer_is_released_once() {
                 w: 4.0,
                 h: 4.0
             },
+            coding: VideoCoding::default(),
         })
     );
     released.extend(give_back(&mut stage.scene, list));

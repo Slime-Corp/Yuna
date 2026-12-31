@@ -31,6 +31,7 @@ use wayland_server::Resource;
 use wayland_server::backend::ObjectId;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_surface::WlSurface;
+use yuna_colour::video::VideoCoding;
 use yuna_motion::Drawn;
 use yuna_scene::{BufferSize, NewBuffer, Owner, Placement};
 use yuna_types::{
@@ -43,7 +44,7 @@ use super::copies::{Copies, SharedMemory, ShownDmabuf};
 use super::picture::{
     Bounds, GroupKey, Picture, Place, ShownGroup, ShownSurface, popup_place, whole_of,
 };
-use crate::dmabuf::{plane_bytes, shows_nothing};
+use crate::dmabuf::{is_video, plane_bytes, shows_nothing};
 use crate::drawing::named_cursors::NamedShown;
 use crate::drawing::render;
 use crate::explicit_sync::{ExplicitSync, Release};
@@ -62,6 +63,8 @@ pub(super) struct Reader {
     device: DeviceId,
     /// Each surface read and not destroyed.
     surfaces: HashMap<ObjectId, ReadSurface>,
+    /// What the client of a surface says of its videos' coding, where it says something.
+    codings: HashMap<ObjectId, VideoCoding>,
     /// Each dmabuf read and not destroyed: it keeps its name for its life, so that the surfaces
     /// that show one share its import.
     dmabufs: HashMap<ObjectId, ReadBuffer>,
@@ -108,6 +111,7 @@ struct ReadBuffer {
     alpha: bool,
     /// Its format, for shared memory.
     shm_format: Option<DrmFourcc>,
+    is_video: bool,
 }
 
 /// A surface's content at this frame.
@@ -125,6 +129,7 @@ impl Reader {
             longest_side,
             device,
             surfaces: HashMap::new(),
+            codings: HashMap::new(),
             dmabufs: HashMap::new(),
             copies: Copies::default(),
             named: None,
@@ -141,10 +146,21 @@ impl Reader {
         self.surfaces
             .keys()
             .chain(self.dmabufs.keys())
+            .chain(self.codings.keys())
             .all(is_alive)
     }
 
+    /// The client of `surface` says `coding` of the videos that it shows, from now on.
+    pub(super) fn surface_coded(&mut self, surface: &WlSurface, coding: VideoCoding) {
+        if coding == VideoCoding::default() {
+            self.codings.remove(&surface.id());
+        } else {
+            self.codings.insert(surface.id(), coding);
+        }
+    }
+
     pub(super) fn surface_destroyed(&mut self, surface: &WlSurface) {
+        self.codings.remove(&surface.id());
         if let Some(read) = self.surfaces.remove(&surface.id()) {
             self.ended.extend(read.shared.map(|shared| shared.new.id));
         }
@@ -425,6 +441,7 @@ impl Reader {
                         id: BufferId(self.last_buffer),
                         size,
                         bytes: cursor.pixels.len() as u64,
+                        coding: VideoCoding::default(),
                     },
                 }
             }
@@ -704,13 +721,22 @@ impl Reader {
             Some((last, buffer, seen)) => ((*last == object).then_some(*buffer), Some(*seen)),
             None => (None, None),
         };
-        let buffer = match last_buffer {
+        let last_coding = read
+            .content
+            .as_ref()
+            .map(|(_, buffer, _)| buffer.new.coding);
+        let mut buffer = match last_buffer {
             Some(buffer) => buffer,
             None => {
                 let shared = read.shared;
                 self.read_buffer(surface, held, shared)?
             }
         };
+        if buffer.is_video {
+            let coding = self.codings.get(&surface.id());
+            buffer.new.coding = coding.copied().unwrap_or_default();
+        }
+        let is_coded_anew = last_coding.is_some_and(|last| last != buffer.new.coding);
         if buffer.shm_format.is_none() {
             let device = self.device;
             self.copies.show(buffer.new.id, surface, || {
@@ -728,7 +754,7 @@ impl Reader {
         let read = self.surfaces.get_mut(&surface.id())?;
         let damage = picture.damage.len();
         let damaged_since = read.generation;
-        if last_buffer.is_none() || seen != Some(now) {
+        if last_buffer.is_none() || seen != Some(now) || is_coded_anew {
             read.generation += 1;
             let size = buffer.new.size;
             let changed = data.damage_since(seen);
@@ -800,9 +826,11 @@ impl Reader {
                             // Yuna's own copy of shared memory, 4 bytes a pixel.
                             u64::from(size.width) * u64::from(size.height) * 4
                         }),
+                        coding: VideoCoding::default(),
                     },
                     alpha: buffer_has_alpha(held).unwrap_or(true),
                     shm_format: format,
+                    is_video: is_video(held),
                 }
             }
         };

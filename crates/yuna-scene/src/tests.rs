@@ -5,6 +5,7 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 use yuna_colour::description::sdr_description;
 use yuna_colour::steps::{BlendFormat, BlendTarget, FinalSteps};
+use yuna_colour::video::VideoCoding;
 use yuna_types::{
     BufferId, BufferRect, BufferSourceRect, ClientId, FrameId, Point, Rect, Scale, Size, Transform,
 };
@@ -692,6 +693,7 @@ fn new_buffer(id: u8, (width, height): (u32, u32)) -> NewBuffer {
         id: BufferId(u64::from(id % 8)),
         size: BufferSize { width, height },
         bytes: 1 + u64::from(id % 8),
+        coding: VideoCoding::default(),
     }
 }
 
@@ -1655,6 +1657,7 @@ fn frames_in_flight_lowered_keep_the_lists_out_counted() {
                 height: 10,
             },
             bytes: 400,
+            coding: VideoCoding::default(),
         }),
         1,
         &[],

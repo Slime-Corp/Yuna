@@ -31,6 +31,7 @@ wl_registry#1 = wl_display#1.get_registry
   <- global(name of wl_shm#1, "wl_shm", 2)
   <- global(name of wl_subcompositor#1, "wl_subcompositor", 1)
   <- global(name of wp_color_manager_v1, "wp_color_manager_v1", 3)
+  <- global(name of wp_color_representation_manager_v1, "wp_color_representation_manager_v1", 1)
   <- global(name of wp_cursor_shape_manager_v1, "wp_cursor_shape_manager_v1", 2)
   <- global(name of wp_fractional_scale_manager_v1#1, "wp_fractional_scale_manager_v1", 1)
   <- global(name of wp_presentation#1, "wp_presentation", 2)

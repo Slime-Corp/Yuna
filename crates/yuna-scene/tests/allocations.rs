@@ -144,6 +144,7 @@ fn a_warm_latch_allocates_nothing_in_any_case_of_the_example() {
 /// each batch, past the check map's capacity kept for any batch, then one far larger batch and
 /// back, reuse what they made.
 fn steady_large_batches_allocate_nothing_once_warm() {
+    use yuna_colour::video::VideoCoding;
     use yuna_scene::{Batch, BufferSize, Effects, NewBuffer, Owner, Scene, SceneId, ZOrder};
     use yuna_types::{BufferId, BufferRect, ClientId, Point, Size};
 
@@ -172,6 +173,7 @@ fn steady_large_batches_allocate_nothing_once_warm() {
                 height: 4,
             },
             bytes: 64,
+            coding: VideoCoding::default(),
         };
         batch.set_buffer(surface, Some(buffer), 1, &[]);
         surfaces.push(surface);
@@ -259,6 +261,7 @@ struct Latched {
 
 impl Captured {
     fn new(frames_in_flight: u8) -> Captured {
+        use yuna_colour::video::VideoCoding;
         use yuna_scene::{
             Batch, BufferSize, Colour, Effects, Filter, NewBuffer, Owner, Scene, SceneId,
             ViewConfig, ZOrder,
@@ -302,6 +305,7 @@ impl Captured {
                     height: 390,
                 },
                 bytes: 889200,
+                coding: VideoCoding::default(),
             };
             batch.set_buffer(surface, Some(buffer), 1, &[]);
             windows.push((group, surface));
@@ -317,6 +321,7 @@ impl Captured {
                 height: 90,
             },
             bytes: 205_200,
+            coding: VideoCoding::default(),
         };
         batch.set_buffer(subsurface, Some(buffer), 1, &[]);
         let never_captured = windows[3].0;
@@ -378,6 +383,7 @@ impl Captured {
                 height: 36,
             },
             bytes: 5184,
+            coding: VideoCoding::default(),
         };
         batch.set_buffer(pointer, Some(pointer_buffer), 1, &[]);
         scene.apply(&batch, &mut effects).expect("the session");

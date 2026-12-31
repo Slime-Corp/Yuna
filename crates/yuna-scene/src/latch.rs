@@ -1294,6 +1294,7 @@ impl<'a> Walk<'a> {
                         size: shown.size,
                         generation: surface.generation,
                         source,
+                        coding: shown.coding,
                     },
                     compose(self.transform, surface.transform),
                     surface.generation,

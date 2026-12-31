@@ -7,6 +7,7 @@
 
 mod activation;
 mod colour;
+mod colour_representation;
 mod drm_syncobj;
 mod fractional_scale;
 mod image_capture;
@@ -26,6 +27,7 @@ mod xdg_shell;
 
 pub use activation::create_activation_global;
 pub use colour::create_colour_global;
+pub use colour_representation::create_colour_representation_global;
 pub use drm_syncobj::create_drm_syncobj_global;
 pub use fractional_scale::create_fractional_scale_global;
 pub use image_capture::create_image_capture_globals;

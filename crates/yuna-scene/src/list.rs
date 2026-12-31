@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use yuna_colour::description::Description;
 use yuna_colour::steps::{BlendTarget, FinalSteps};
+use yuna_colour::video::VideoCoding;
 use yuna_types::{
     BufferId, BufferRect, BufferSourceRect, DeviceRect, FrameId, PixelRect, Transform,
 };
@@ -88,6 +89,8 @@ pub enum Content {
         generation: u64,
         /// The part of the buffer shown, in buffer pixels before its transform.
         source: BufferSourceRect,
+        /// How its picture is coded, for a video's, as its surface's client says.
+        coding: VideoCoding,
     },
     /// A solid fill.
     Fill(Colour),

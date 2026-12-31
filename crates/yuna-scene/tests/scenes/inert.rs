@@ -6,6 +6,7 @@
 //! close a cycle. An id handed out past a bound names no slot, but what a batch hangs under it
 //! hangs there, undrawn, and goes when it is destroyed.
 
+use yuna_colour::video::VideoCoding;
 use yuna_scene::{
     BufferSize, DESCRIPTIONS, GROUP_DEPTH, NODES_PER_CLIENT, NewBuffer, NodeId, NodeState, Owner,
     Refusal, ZOrder,
@@ -260,6 +261,7 @@ fn a_content_generation_that_does_not_grow_is_refused_for_an_inert_surface_too()
             height: 8,
         },
         bytes: 256,
+        coding: VideoCoding::default(),
     });
     // Accepted and ignored: the buffer is released at once.
     stage.batch.set_buffer(surface, buffer, 5, &[]);
@@ -307,6 +309,7 @@ fn surface_of(stage: &mut Stage, owner: Owner, parent: NodeId, buffer: u64) -> N
                 height: 10,
             },
             bytes: 400,
+            coding: VideoCoding::default(),
         }),
         1,
         &[],

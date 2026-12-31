@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use yuna_colour::description::Description;
+use yuna_colour::video::VideoCoding;
 use yuna_types::{BufferId, BufferRect, BufferSourceRect, Point, Rect, Size, Transform};
 
 use crate::NodeId;
@@ -96,6 +97,9 @@ pub struct NewBuffer {
     /// by it ([`Batch::create_snapshot`]). One buffer has one figure: while the scene uses it, the
     /// first given holds.
     pub bytes: u64,
+    /// What the surface's client says of how its picture is coded, for a video's: the renderer's to
+    /// read. A change of it alone changes every pixel shown.
+    pub coding: VideoCoding,
 }
 
 /// The kinds of node a batch creates.

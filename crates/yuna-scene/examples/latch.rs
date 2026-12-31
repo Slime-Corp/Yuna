@@ -66,6 +66,7 @@
 #[cfg(not(test))]
 use std::process::ExitCode;
 
+use yuna_colour::video::VideoCoding;
 use yuna_scene::{
     Axis, Batch, BufferSize, Effects, Latch, NewBuffer, NodeId, Owner, Placement, RenderList,
     Scene, SceneId, ViewConfig, ViewId, ZOrder,
@@ -270,6 +271,7 @@ impl Bench {
             id: BufferId(self.next_buffer),
             size,
             bytes: 4 * u64::from(size.width) * u64::from(size.height),
+            coding: VideoCoding::default(),
         }
     }
 

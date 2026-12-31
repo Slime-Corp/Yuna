@@ -26,6 +26,7 @@ use rustc_hash::FxHashMap;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_colour::steps::{BlendFormat, BlendTarget};
+use yuna_colour::video::VideoCoding;
 use yuna_motion::Drawn;
 use yuna_render::{Frame, RenderError, Renderer};
 use yuna_scene::{
@@ -128,6 +129,11 @@ impl SceneFeed {
     /// Forgets `surface`, which its client destroyed.
     pub(crate) fn surface_destroyed(&mut self, surface: &WlSurface) {
         self.reader.surface_destroyed(surface);
+    }
+
+    /// The client of `surface` says `coding` of the videos that it shows, from now on.
+    pub(crate) fn surface_coded(&mut self, surface: &WlSurface, coding: VideoCoding) {
+        self.reader.surface_coded(surface, coding);
     }
 
     /// Forgets the content of `surface`, whose client took its buffer away.
@@ -480,6 +486,13 @@ impl Drawing {
         self.buffers_changed = true;
         if let Some(feed) = &mut self.scene_feed {
             feed.surface_destroyed(surface);
+        }
+    }
+
+    /// A commit of `surface` applied: its client says `coding` of the videos that it shows.
+    pub(crate) fn surface_coded(&mut self, surface: &WlSurface, coding: VideoCoding) {
+        if let Some(feed) = &mut self.scene_feed {
+            feed.surface_coded(surface, coding);
         }
     }
 

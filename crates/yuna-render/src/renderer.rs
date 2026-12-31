@@ -1330,9 +1330,9 @@ impl Entries<'_> {
                 image.map(|image| (Some(image.set), None))
             }
             (Source::Entry(_), Some(Content::Fill(_))) => Some((None, None)),
-            (Source::Entry(_), Some(Content::Buffer { buffer, .. })) => {
+            (Source::Entry(_), Some(Content::Buffer { buffer, coding, .. })) => {
                 let used = self.textures.use_set(*buffer, self.submission);
-                used.map(|(set, video)| (Some(set), video.map(|format| format.numbers())))
+                used.map(|(set, video)| (Some(set), video.map(|format| format.numbers(*coding))))
             }
             (Source::Entry(_), None) => None,
         };

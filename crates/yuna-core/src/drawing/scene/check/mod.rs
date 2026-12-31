@@ -11,7 +11,8 @@
 //!    shared memory is all that changed in it ([`contents`]);
 //! 3. every pixel that shows another part of a surface than at the output's last frame, or another
 //!    surface, lies in the list's damage;
-//! 4. a frame in which Smithay finds nothing to draw gives no list, but in two cases where the scene
+//! 4. a frame in which Smithay finds nothing to draw gives no list, but where a video is coded otherwise,
+//!    which Smithay does not know of, and in two cases where the scene
 //!    draws for nothing: nodes went, slid off the output or moved in the stack, all behind opaque
 //!    ones, the scene drawing the old place of a node it no longer draws again without looking
 //!    whether it showed; and a line of pixels too many, beside a surface that its viewport crops.
@@ -54,7 +55,7 @@ use std::collections::HashMap;
 
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Id;
-use smithay::utils::Transform;
+use smithay::utils::{Rectangle, Transform};
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_motion::Drawn;
 use yuna_scene::{Damage, Latch, NodeId, RenderList};
@@ -69,8 +70,8 @@ use crate::xwayland::ShownMenus;
 use contents::Contents;
 use elements::NoDrawing;
 use places::{
-    Showing, ToldOpaque, changed_outside, check_places, drawn_in_sight, drawn_on, same_showing,
-    showing,
+    Showing, ToldOpaque, changed_outside, check_places, coded_anew, drawn_in_sight, drawn_on,
+    same_showing, showing,
 };
 
 /// How far from its window's corner a surface may lie, in pixels, for Smithay to place it.
@@ -158,7 +159,7 @@ impl FrameCheck {
             return;
         }
         let elements = elements::elements(&mut self.renderer, state, output, shown);
-        let drawn = drawn_on(output, checked, &elements);
+        let drawn = drawn_on((state, output), checked, &elements);
         if let Some(list) = list {
             check_places(output, checked, list, &drawn, &mut self.contents);
         }
@@ -173,7 +174,15 @@ impl FrameCheck {
         if let Some(last) = compared {
             check_changes(output, list, &last.showing, &now);
         }
-        let is_compared = compared.is_some();
+        let is_known = compared.zip(list).is_none_or(|(last, list)| {
+            let coded_anew = coded_anew(&last.showing, &now);
+            drawn_in_sight(list).is_some_and(|rects| match rects.is_empty() {
+                true => checked.tree.rearranged() || node_left || !coded_anew.is_empty(),
+                false => Rectangle::subtract_rects_many(rects, coded_anew)
+                    .iter()
+                    .all(|rect| rect.size.w <= 1 || rect.size.h <= 1),
+            })
+        });
         let (mut damage, age) = match last {
             Some(last) => (last.damage, 1),
             None => (damage_tracker(output.mode), 0),
@@ -182,13 +191,7 @@ impl FrameCheck {
             Ok((damaged, _)) => damaged.is_none(),
             Err(error) => panic!("output {} has no mode: {error}", output.id.0),
         };
-        if let Some(list) = list.filter(|_| is_compared && nothing_to_draw) {
-            let is_known = drawn_in_sight(list).is_some_and(|rects| match rects.is_empty() {
-                true => checked.tree.rearranged() || node_left,
-                false => rects
-                    .iter()
-                    .all(|rect| rect.size.w == 1 || rect.size.h == 1),
-            });
+        if let Some(list) = list.filter(|_| nothing_to_draw) {
             assert!(
                 is_known,
                 "output {}: Smithay finds nothing to draw, the scene {:?} of {:#?}",

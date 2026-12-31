@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 use drm_fourcc::DrmFourcc;
 use yuna_bench::machine::{MachineState, MachineWatch};
 use yuna_colour::steps::{BlendFormat, BlendTarget, ChannelGains, FinalSteps};
+use yuna_colour::video::VideoCoding;
 use yuna_render::{
     BufferInfo, BufferPixels, Canvas, ClientBuffers, FrameTimes, QueuePriority, Renderer, Vulkan,
 };
@@ -186,6 +187,7 @@ impl Bench {
                 id: BufferId(*buffers),
                 size: BufferSize { width, height },
                 bytes: 4 * u64::from(width) * u64::from(height),
+                coding: VideoCoding::default(),
             };
             batch.set_buffer(node, Some(buffer), 1, &[]);
             windows.push((node, buffer));
