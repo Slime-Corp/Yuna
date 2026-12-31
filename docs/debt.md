@@ -171,7 +171,13 @@ read again.
 - A sandbox that ends while Yuna is out of descriptors loses the programs that had connected and waited: its socket goes at once,
   where a living one tries again. That last round takes 256 connections: any more are closed, and no refusal is told. And many
   sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs took about 25 ms. Kept: both are rare, and end nothing else.
-- The rectangles of a `wl_region`, a client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
+- A `wl_region` takes any number of rectangles, kept, and copied at each commit of the surface that has it; those that say where a surface takes
+  the pointer are read one by one at each motion. No bound is decided: a pointer's region cut short would take clicks from a program. To weigh at
+  [M2.16](plan/m2.16-the-store.md), whose store holds them. A region of 256 crossed rectangles, within
+  [its bound](rules/a-clients-share.md), is still cut into 16,512 pieces at each new buffer.
+- The planes that clients describe are bounded for each connection, not together: 256 connections of one program hold 65,536 descriptors. Paid
+  at [M2.25](plan/m2.25-waylands-wire.md), which counts descriptors.
+- A client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
   subsurfaces and a client's windows not yet mapped are unbounded: their protocols refuse only by
   ending the client. The owner kept them so on 2026-11-18, until Stage 2's core and its queue of
   pending commits bound them
@@ -1306,6 +1312,8 @@ and Yuna drawing with it
   ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 - Videos are not measured: neither what a frame that shows one costs, on a GPU or on the processor, where each pixel reads two textures and is computed; nor how long the
   first one waits for its pipelines. Measured on a quiet machine, with Stage 2b's first films.
+- Videos' pipelines that fail to compile are tried three times in all, so in two frames after the first failure, or in one refresh if two outputs show a video; then videos
+  are missing until the GPU is opened again. And a still video is not tried again until its output is drawn. Never seen: it takes a GPU short of memory for a few megabytes.
 - A film in `P010` shows without its wide colours nor its HDR: Yuna applies its matrix alone, and reads its pixels as sRGB's. KWin takes such a film for BT.2020 in PQ,
   and converts it. Paid at Stage 5, with the conversions, or with `color-representation` for what its client says.
 - On one GPU, Yuna's drawing starts after what clients gave the GPU before it: a frame comes as late as

@@ -14,7 +14,7 @@ use std::time::Duration;
 use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::PopupManager;
-use smithay::utils::SERIAL_COUNTER;
+use smithay::utils::{Rectangle, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
@@ -715,8 +715,7 @@ impl State {
 const MAX_DAMAGE_RECTS: usize = 256;
 
 /// Joins `damage` past [`MAX_DAMAGE_RECTS`]: what its client gave on its surface into one
-/// rectangle, what it gave on its buffer into another. More is drawn again than changed, never less, but
-/// for a rectangle whose place no surface reaches, near the last numbers: its joined size stops there.
+/// rectangle, what it gave on its buffer into another. More is drawn again than changed, never less.
 fn bound_damage(damage: &mut Vec<Damage>) {
     if damage.len() <= MAX_DAMAGE_RECTS {
         return;
@@ -725,9 +724,11 @@ fn bound_damage(damage: &mut Vec<Damage>) {
     for given in damage.drain(..) {
         match given {
             Damage::Surface(rect) => {
+                let rect = where_pixels_are(rect);
                 on_surface = Some(on_surface.map_or(rect, |joined| rect.merge(joined)));
             }
             Damage::Buffer(rect) => {
+                let rect = where_pixels_are(rect);
                 on_buffer = Some(on_buffer.map_or(rect, |joined| rect.merge(joined)));
             }
         }
@@ -738,9 +739,22 @@ fn bound_damage(damage: &mut Vec<Damage>) {
     damage.shrink_to(MAX_DAMAGE_RECTS);
 }
 
+/// What of `rect` may hold pixels: none are at negative places. A size cannot tell how far the last place is
+/// from the first below 0: joined with one there, damage would stop short.
+fn where_pixels_are<Kind>(rect: Rectangle<i32, Kind>) -> Rectangle<i32, Kind> {
+    let along = |start: i32, length: i32| {
+        let end = start.saturating_add(length).max(0);
+        (start.max(0), end - start.max(0).min(end))
+    };
+    let (x, width) = along(rect.loc.x, rect.size.w);
+    let (y, height) = along(rect.loc.y, rect.size.h);
+    Rectangle::new((x, y).into(), (width, height).into())
+}
+
 /// The most rectangles, added or taken away, of what a client says is opaque of a surface. Smithay
-/// compares each with all those before it, at each new buffer: 100,000 are billions of comparisons, on the
-/// loop. A toolkit gives a few, for a window's rounded corners; the scene keeps eight.
+/// compares each with all those before it, and with the pieces that they cut one another into, at each new
+/// buffer, on the loop: billions of comparisons for 100,000, two million for the worst 256. A toolkit gives
+/// a few, for a window's rounded corners; the scene keeps eight.
 const MAX_OPAQUE_RECTS: usize = 256;
 
 /// Takes a surface past [`MAX_OPAQUE_RECTS`] for one whose client says nothing opaque: it is drawn right,
@@ -1187,8 +1201,6 @@ yuna_wayland::delegate_layer_shell!(State);
 
 #[cfg(test)]
 mod tests {
-    use smithay::utils::Rectangle;
-
     use super::*;
 
     fn on_buffer(x: i32, y: i32, side: i32) -> Damage {
@@ -1217,5 +1229,13 @@ mod tests {
         let to_the_end = i32::MAX - 5;
         assert_eq!(damage, [on_buffer(5, 5, to_the_end)]);
         assert!(damage.capacity() <= 2 * MAX_DAMAGE_RECTS);
+
+        // One far below 0, wherever it comes, takes nothing from the others.
+        for at in [0, 300] {
+            let mut damage: Vec<Damage> = (0..300).map(|n| on_buffer(n, n, 1)).collect();
+            damage.insert(at, on_buffer(i32::MIN, i32::MIN, 10));
+            bound_damage(&mut damage);
+            assert_eq!(damage, [on_buffer(0, 0, 300)]);
+        }
     }
 }

@@ -38,7 +38,7 @@ the shares that M2.15 set; the older bounds are still in [ADR-0131](../adr/0131-
 - **A client's requests are read once a round, as much as one read gives, then the next client's**, and the descriptors that it sends are counted, those that no request
   takes too: with [Yuna's own wire](../plan/m2.25-waylands-wire.md). Until then wayland-backend reads a client until its socket is empty: one that writes as fast as
   Yuna reads holds the loop, and one that attaches descriptors to requests that take none has them kept until it leaves.
-- **The bounds of the surfaces, of a region's rectangles, of shared-memory pools and of the buffers made** ([ADR-0164](../adr/0164-the-bounds-of-the-queue-and-the-surfaces-a-merge-at-32-inert-objects.md)), and
+- **The bounds of the surfaces, of shared-memory pools and of the buffers made** ([ADR-0164](../adr/0164-the-bounds-of-the-queue-and-the-surfaces-a-merge-at-32-inert-objects.md)), and
   of damage given without a commit that applies: with the store, [M2.16](../plan/m2.16-the-store.md).
 - **What the frozen clients of a seat keep of Yuna's memory, together**: with [Yuna's own wire](../plan/m2.25-waylands-wire.md), which counts each client's bytes, where
   libwayland does not tell them. Until then each keeps 1 MiB, and a seat's 256 clients 256 MiB

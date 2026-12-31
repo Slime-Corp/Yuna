@@ -739,6 +739,7 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
         reader.client.send();
     }
     mcp.replies();
+    let last_asked = Instant::now();
     let refused = other.receive(offered, TEXT);
     other.client.send();
     assert_eq!(
@@ -754,7 +755,7 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
         pipes.iter().all(|pipe| !pipe.writer_closed()),
         "every write still open before the limit"
     );
-    let deadline = asked + CLIPBOARD_TIMEOUT + Duration::from_secs(2);
+    let deadline = last_asked + CLIPBOARD_TIMEOUT + Duration::from_secs(2);
     while !pipes.iter().all(Pipe::writer_closed) {
         assert!(
             Instant::now() < deadline,
