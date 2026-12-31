@@ -171,7 +171,7 @@ read again.
 - A sandbox that ends while Yuna is out of descriptors loses the programs that had connected and waited: its socket goes at once,
   where a living one tries again. That last round takes 256 connections: any more are closed, and no refusal is told. And many
   sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs took about 25 ms. Kept: both are rare, and end nothing else.
-- A client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
+- The rectangles of a `wl_region`, a client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
   subsurfaces and a client's windows not yet mapped are unbounded: their protocols refuse only by
   ending the client. The owner kept them so on 2026-11-18, until Stage 2's core and its queue of
   pending commits bound them
@@ -180,6 +180,12 @@ read again.
   ([ADR-0164](adr/0164-the-bounds-of-the-queue-and-the-surfaces-a-merge-at-32-inert-objects.md)):
   modelled at M2.6 (the queue and the store, alone), paid when wired, at M2.16 (the store, wired
   behind a switch), the buffers' memory a client set then.
+- A client that writes as fast as Yuna reads holds the loop: wayland-backend reads it until its socket is empty, before any other
+  client, deadline or frame. And one that attaches descriptors to requests that take none has them kept until it leaves: 28 a request, without
+  end. Neither ends by accident; a program of the seat's own user can do both. Kept: `wayland-server` offers no bound. Paid at
+  [M2.25](plan/m2.25-waylands-wire.md), whose wire reads a client once a round and counts its descriptors.
+- The flood of damage is tested on the manual clock: that each commit makes its frame, not what the flood costs the frame. Timed on a quiet
+  machine, with the owner's leave.
 - The queue's worst cases at its bounds take about a frame at 240 Hz: a client gone with 4,096
   surfaces each holding 32 updates, 4.1 ms at the median and 4.7 at the longest, and a window
   destroyed whose held updates reach 1,023 children's full queues, 3.8 ms

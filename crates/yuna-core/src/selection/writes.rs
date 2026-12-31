@@ -30,8 +30,8 @@ pub const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(5);
 pub const MAX_CLIPBOARD_WRITES_PER_CLIENT: usize = 8;
 
 /// How many run at once on a seat, for all its clients: each holds two descriptors and may keep a
-/// text alive. Four clients that read nothing are needed to delay another's paste, and each for
-/// [`CLIPBOARD_TIMEOUT`].
+/// text alive. Four clients that ask and read nothing, again each time their reads end, keep the others from
+/// pasting: one program may open four connections. No program does so by accident.
 pub const MAX_CLIPBOARD_WRITES: usize = 4 * MAX_CLIPBOARD_WRITES_PER_CLIENT;
 
 /// Yuna's writes of its agent's texts.

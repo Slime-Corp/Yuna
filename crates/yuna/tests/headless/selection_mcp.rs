@@ -24,8 +24,8 @@ use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, PropMode, Wind
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
 use yuna_core::{
-    CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES_PER_CLIENT, X11Display,
-    XwaylandConfig,
+    CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES, MAX_CLIPBOARD_WRITES_PER_CLIENT,
+    X11Display, XwaylandConfig,
 };
 use yuna_ipc::{Caller, Command};
 use yuna_mcp::{
@@ -681,7 +681,7 @@ fn a_waiting_get_counts_among_the_waiting_calls_and_is_cancelled() {
 }
 
 /// A client's readers that never read the agent's text: at most 8 are written at once, the 9th's pipe
-/// ending at once, empty; another client pastes the whole text meanwhile; the others hold what their pipe takes, their pipe still open just
+/// ending at once, empty; another client pastes the whole text meanwhile, until four hold the seat's 32; the others hold what their pipe takes, their pipe still open just
 /// before [`CLIPBOARD_TIMEOUT`] without progress, and closed soon after. A reader after them gets
 /// the whole text, and Yuna then rests.
 #[test]
@@ -720,6 +720,29 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
     assert!(
         read_to_end(&mut mcp, pasted) == text,
         "whole, while another client's readers wait"
+    );
+    // Clients enough take every write of the seat: the next reader is refused.
+    let mut others: Vec<SelectionClient> = (1..MAX_CLIPBOARD_WRITES
+        / MAX_CLIPBOARD_WRITES_PER_CLIENT)
+        .map(|_| SelectionClient::connect_data_control(mcp.server.compositor()))
+        .collect();
+    for reader in &mut others {
+        reader.roundtrip(mcp.server.compositor());
+        let offered = reader.state.events.iter().find_map(|event| match event {
+            SelectionEvent::ControlClipboard(offer) => *offer,
+            _ => None,
+        });
+        let offered = offered.expect("each client is offered the text");
+        pipes.extend((0..MAX_CLIPBOARD_WRITES_PER_CLIENT).map(|_| reader.receive(offered, TEXT)));
+        reader.client.send();
+    }
+    mcp.replies();
+    let refused = other.receive(offered, TEXT);
+    other.client.send();
+    assert_eq!(
+        read_to_end(&mut mcp, refused),
+        b"",
+        "past the seat's bound, refused"
     );
     pump_until(
         &mut mcp,

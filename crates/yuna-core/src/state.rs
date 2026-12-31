@@ -18,8 +18,8 @@ use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
-    SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent, get_role, give_role,
-    is_sync_subsurface, with_states, with_surface_tree_downward,
+    RegionAttributes, SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,
+    get_role, give_role, is_sync_subsurface, with_states, with_surface_tree_downward,
 };
 use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
@@ -626,6 +626,7 @@ impl State {
                 }
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
                 bound_damage(&mut attributes.current().damage);
+                bound_opaque_region(&mut attributes.current().opaque_region);
                 let assigned = &attributes.current().buffer;
                 content |= assigned.is_some();
                 if matches!(assigned, Some(BufferAssignment::Removed)) {
@@ -708,13 +709,14 @@ impl State {
 }
 
 /// The most rectangles of damage that a surface's state holds once applied: past it they are joined
-/// ([`bound_damage`]). Each is compared with those that a frame gathered already, so that a client that
-/// damages its window piece by piece, 100,000 a second, would cost the others their frame. A
-/// toolkit gives a few, a terminal one a line.
+/// ([`bound_damage`]). Each is turned into the output's pixels in the frame that shows it, which all
+/// share, and kept until then: a client that damages its window piece by piece would have it turn and keep
+/// as many as it likes. A toolkit gives a few, a terminal one a line.
 const MAX_DAMAGE_RECTS: usize = 256;
 
 /// Joins `damage` past [`MAX_DAMAGE_RECTS`]: what its client gave on its surface into one
-/// rectangle, what it gave on its buffer into another. More is drawn again than changed, never less.
+/// rectangle, what it gave on its buffer into another. More is drawn again than changed, never less, but
+/// for a rectangle whose place no surface reaches, near the last numbers: its joined size stops there.
 fn bound_damage(damage: &mut Vec<Damage>) {
     if damage.len() <= MAX_DAMAGE_RECTS {
         return;
@@ -734,6 +736,22 @@ fn bound_damage(damage: &mut Vec<Damage>) {
     damage.extend(on_buffer.map(Damage::Buffer));
     // The room that the flood took.
     damage.shrink_to(MAX_DAMAGE_RECTS);
+}
+
+/// The most rectangles, added or taken away, of what a client says is opaque of a surface. Smithay
+/// compares each with all those before it, at each new buffer: 100,000 are billions of comparisons, on the
+/// loop. A toolkit gives a few, for a window's rounded corners; the scene keeps eight.
+const MAX_OPAQUE_RECTS: usize = 256;
+
+/// Takes a surface past [`MAX_OPAQUE_RECTS`] for one whose client says nothing opaque: it is drawn right,
+/// with what lies behind it.
+fn bound_opaque_region(opaque: &mut Option<RegionAttributes>) {
+    if opaque
+        .as_ref()
+        .is_some_and(|region| region.rects.len() > MAX_OPAQUE_RECTS)
+    {
+        *opaque = None;
+    }
 }
 
 /// The highest surface of the tree of `surface`, itself or above it, whose state applied with that
