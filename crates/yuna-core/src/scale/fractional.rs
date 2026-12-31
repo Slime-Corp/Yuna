@@ -2,8 +2,7 @@
 //! ([the rules](../../../../docs/rules/protocol-modules.md)): which object tells each surface its
 //! scale. The scale itself, and when it is told, are the core's (`scale.rs`).
 
-use std::collections::HashMap;
-
+use rustc_hash::FxHashMap;
 use yuna_wayland::fractional_scale::{ManagerError, ManagerRequest};
 use yuna_wayland::{ObjectHandle, ObjectId, ProtocolError};
 
@@ -21,9 +20,9 @@ pub(crate) enum FractionalScaleChange {
 pub(crate) struct FractionalScale {
     /// The surfaces whose client asked their scale, until they go, each with its object while it has
     /// one. A client that destroys it keeps drawing as it chose, which its next commits show.
-    by_surface: HashMap<ObjectId, Option<ObjectId>>,
+    by_surface: FxHashMap<ObjectId, Option<ObjectId>>,
     /// The surface of each object, that may have gone before it.
-    surface_of: HashMap<ObjectId, ObjectId>,
+    surface_of: FxHashMap<ObjectId, ObjectId>,
 }
 
 impl FractionalScale {
