@@ -676,9 +676,10 @@ pub fn definitions() -> Value {
                 fingers are down at most. The result gives fingers, those down, and those that this \
                 call lifted with down false: each with its output, x and y in its logical units, its \
                 window, surface_position, the position on the surface that it was put on, and \
-                heard, false for one that no program hears: it is on none, or on one that does not \
-                read touch, which needs pointer; and call, this call's number, which the inputs it \
-                sent give in frames. {changed}"),
+                heard, false for one that no program hears: it is on none, on one that does not read \
+                touch, which needs pointer, or on one that began to read it only since, which hears \
+                the next finger put down; and call, this call's number, which the inputs it sent \
+                give in frames. {changed}"),
             "inputSchema": {
                 "type": "object",
                 "properties": {

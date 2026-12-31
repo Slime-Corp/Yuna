@@ -259,9 +259,8 @@ fn a_call_is_done_whole_or_not_at_all() {
     let (zero, one, two) = (at(0), at(1), at(2));
     let off = FingerPlace { x: 5_000.0, ..one };
     let nan = FingerPlace { y: f64::NAN, ..one };
-    let many: Vec<FingerPlace> = (1..=u32::try_from(yuna_core::MAX_FINGERS).expect("a few"))
-        .map(|finger| FingerPlace { finger, ..one })
-        .collect();
+    // One name, again and again: refused for their number, before each is looked at.
+    let many = [one; yuna_core::MAX_FINGERS];
     scene.touch(TouchStep::Down(&[zero]));
     scene.lines(&mut program);
     for (step, why) in [

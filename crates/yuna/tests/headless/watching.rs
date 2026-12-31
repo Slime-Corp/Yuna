@@ -542,6 +542,17 @@ fn a_finger_aimed_at_a_stale_capture_is_refused() {
     let fresh = aimed(&story, "tap", 30);
     let done = story.mcp.call("touch", fresh);
     assert_eq!(done["json"]["fingers"][0]["x"], json!(30.0), "{done}");
+    // One of the window alone, whose first pixel is not the output's: its place is the image's.
+    let ask = json!({"seat": story.seat, "window": 1});
+    let (of_window, _) = story.act("capture", ask, |_, _, _| {});
+    let tap = json!({"action": "tap", "seat": story.seat, "x": 10, "y": 40, "capture": of_window["json"]["capture"]});
+    let done = story.mcp.call("touch", tap);
+    let finger = &done["json"]["fingers"][0];
+    assert_eq!(
+        (&finger["x"], &finger["y"]),
+        (&json!(26.0), &json!(56.0)),
+        "{done}"
+    );
 
     // The program draws (26, 36) to (66, 66) again, in the output's units.
     story.draw((10, 20, 40, 30));

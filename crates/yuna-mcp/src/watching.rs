@@ -354,7 +354,7 @@ impl Server {
         Err(yuna_core::Error::Refused(format!(
             "nothing was pressed: what capture {capture} shows at ({x}, {y}) may have been drawn \
              again since, as was {region}, in whole or in part. Look at a new capture. If what you \
-             aim at is still there, press it by its name, or by its place, whatever it shows then: \
+             aim at is still there, press it by its name (pointer), or by its place, whatever it shows then: \
              x {at_x}, y {at_y}, output {}, without capture. A window with a blinking caret may \
              draw itself whole all the time, and refuse every capture's",
             output.0

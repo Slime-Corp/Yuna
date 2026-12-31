@@ -22,7 +22,7 @@ reading is owed, is [the seat's](seat.md). No real touchscreen is read yet: fing
 - **It stays with the surface that it was put on until it is lifted**, wherever it goes, and one put on nothing touches nothing
   until then. Checked by `a_finger_stays_with_the_surface_it_was_put_on`.
 - **It never moves the pointer**, nor makes a program believe that it did. A program that does not read `wl_touch` is told nothing, and
-  the tool says so (`heard`): an agent then uses `pointer`. Refused: a pointer imitated for it, which hides from a test
+  the tool says so (`heard`): an agent then uses `pointer`. One that began to read it only since hears the next finger. Refused: a pointer imitated for it, which hides from a test
   that the program knows no touch.
 - **Put down, it counts as a button pressed**: it focuses the window under it, its serial opens a
   menu or activates a window, and, put outside the menus open, it dismisses them, then touches what is there. Its lift opens
