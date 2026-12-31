@@ -65,6 +65,7 @@ mod sources;
 mod state;
 pub mod tasks;
 mod text_input;
+mod touch;
 mod virtual_input;
 mod waits;
 mod wlr_screencopy;
@@ -104,8 +105,8 @@ pub use frame_record::{
     KEPT_COMMITS, KEPT_FRAMES, KEPT_INPUTS, PageLimits,
 };
 pub use input::{
-    BUTTON_BACK, BUTTON_FORWARD, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, MAX_HELD_BUTTONS,
-    MAX_HELD_KEYS, MAX_SCROLL_STEPS, MAX_TYPED, PointerDescription,
+    BUTTON_BACK, BUTTON_FORWARD, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, MAX_FINGERS,
+    MAX_HELD_BUTTONS, MAX_HELD_KEYS, MAX_SCROLL_STEPS, MAX_TYPED, PointerDescription,
 };
 pub use layer_shell::{MAX_LAYER_SURFACES, MAX_LAYER_SURFACES_PER_CLIENT};
 pub use locking::LOCKED;
@@ -119,6 +120,7 @@ pub use shell::{MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT};
 pub use sources::Sources;
 pub use state::{AGENT_SEAT, OWNER_SEAT};
 pub use text_input::MAX_TEXT_BYTES;
+pub use touch::{FingerDescription, FingerPlace, TouchStep};
 pub use virtual_input::MAX_VIRTUAL_DEVICES_PER_CLIENT;
 pub use xwayland::{
     DrawnX11Menu, FAILURE_MEMORY, FIRST_PAUSE, HeldPress, IDLE_SECONDS, LONGEST_PAUSE,

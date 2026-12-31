@@ -54,8 +54,9 @@ Concerns: `crates/yuna-core/src/session_lock`, `crates/yuna-core/src/locking.rs`
 ## The input
 
 - **The seat lets go of everything as the session locks**: menus are dismissed, a drag is cancelled without a drop, a button
-  pressed is let go to nobody. Refused: letting them end by themselves, which leaves the pointer to a program behind until then.
-  Checked by `the_lock_takes_the_input_from_what_held_it` and `the_lock_cancels_a_drag`.
+  pressed is let go to nobody, the fingers down are [cancelled](touch.md#when-what-is-under-a-finger-goes). Refused: letting them
+  end by themselves, which leaves the pointer to a program behind until then. Checked by
+  `the_lock_takes_the_input_from_what_held_it` and `the_lock_cancels_a_drag`.
 - **Then the lock surfaces alone are found under the pointer, and one has the keyboard**: the one pressed last, else the first
   shown. No menu's grab, bar, window that opens nor command takes it. Text and virtual devices follow it.
   Checked by `text_and_virtual_devices_reach_the_locker_alone` and `a_menu_behind_does_not_take_the_keyboard_from_the_lock`.

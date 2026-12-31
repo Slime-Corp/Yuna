@@ -196,6 +196,17 @@ pub(crate) fn told(program: &mut InputClient) -> Vec<String> {
             InputEvent::DragMotion { .. } => "drag motion".to_owned(),
             InputEvent::DragLeave => "drag off".to_owned(),
             InputEvent::Drop => "drop".to_owned(),
+            InputEvent::TouchDown {
+                surface,
+                finger,
+                x,
+                y,
+                ..
+            } => format!("finger {finger} on {} at {x},{y}", of(surface)),
+            InputEvent::TouchMotion { finger, x, y } => format!("finger {finger} at {x},{y}"),
+            InputEvent::TouchUp { finger } => format!("finger {finger} lifted"),
+            InputEvent::TouchFrame => "touch frame".to_owned(),
+            InputEvent::TouchCancel => "touch cancelled".to_owned(),
         })
         .collect()
 }

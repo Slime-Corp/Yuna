@@ -37,7 +37,7 @@ pub use wp_cursor_shape_device_v1::Shape;
 /// The newest version of `wl_seat` the client reads.
 const NEWEST_SEAT: u32 = 8;
 
-/// One event of the seat's pointer, keyboard or data device, in the order it came.
+/// One event of the seat's pointer, keyboard, touchscreen or data device, in the order it came.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InputEvent {
     PointerEnter {
@@ -115,6 +115,23 @@ pub enum InputEvent {
     },
     DragLeave,
     Drop,
+    TouchDown {
+        surface: wl_surface::WlSurface,
+        finger: i32,
+        x: f64,
+        y: f64,
+        serial: u32,
+    },
+    TouchMotion {
+        finger: i32,
+        x: f64,
+        y: f64,
+    },
+    TouchUp {
+        finger: i32,
+    },
+    TouchFrame,
+    TouchCancel,
 }
 
 /// One event of the client's text field, in the order it came.
@@ -922,7 +939,40 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for InputState {
     }
 }
 
-wayland_client::delegate_noop!(InputState: ignore wl_touch::WlTouch);
+impl Dispatch<wl_touch::WlTouch, ()> for InputState {
+    fn event(
+        state: &mut Self,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        state.events.push(match event {
+            wl_touch::Event::Down {
+                serial,
+                surface,
+                id,
+                x,
+                y,
+                ..
+            } => InputEvent::TouchDown {
+                surface,
+                finger: id,
+                x,
+                y,
+                serial,
+            },
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                InputEvent::TouchMotion { finger: id, x, y }
+            }
+            wl_touch::Event::Up { id, .. } => InputEvent::TouchUp { finger: id },
+            wl_touch::Event::Frame => InputEvent::TouchFrame,
+            wl_touch::Event::Cancel => InputEvent::TouchCancel,
+            _ => return,
+        });
+    }
+}
 wayland_client::delegate_noop!(InputState: ignore wl_data_device_manager::WlDataDeviceManager);
 wayland_client::delegate_noop!(InputState: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 wayland_client::delegate_noop!(InputState: ignore wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use yuna_seat::{
     Device, DragId, DragRequest, Event, KeyInput, KeyboardId, KeyboardTarget, KeymapId,
-    MAX_HELD_BUTTONS, MAX_HELD_KEYS, Modifiers, Origin, PopupRefusal, PopupRequest, Refusal,
-    Scroll, ScrollSource, Seat, Space, Stamp, Target,
+    MAX_FINGERS, MAX_HELD_BUTTONS, MAX_HELD_KEYS, Modifiers, Origin, PopupRefusal, PopupRequest,
+    Refusal, Scroll, ScrollSource, Seat, Space, Stamp, Target,
 };
 use yuna_types::{ClientId, Point, SurfaceId};
 
@@ -78,6 +78,12 @@ struct Client {
     drops: Vec<(DragId, SurfaceId, Point)>,
     /// How far each surface was scrolled down, by source, since the pointer entered it.
     scrolled: BTreeMap<u8, f64>,
+    /// The fingers on it, by the names that it was told.
+    fingers: BTreeMap<u32, At>,
+    touch_unframed: bool,
+    /// The fingers put down and lifted, with the surface and the place it knew then.
+    touches: Vec<(bool, At)>,
+    cancels: u32,
 }
 
 impl Client {
@@ -189,6 +195,35 @@ impl Client {
                 assert_eq!((over.0, over.1), (*drag, *surface));
                 self.drops.push(over);
             }
+            Event::TouchDown {
+                surface, id, at, ..
+            } => {
+                let put = (*surface, *at);
+                assert_eq!(self.fingers.insert(*id, put), None, "its name is taken");
+                self.touches.push((true, put));
+                self.touch_unframed = true;
+            }
+            Event::TouchMotion { id, at, .. } => {
+                let (_, place) = self.fingers.get_mut(id).expect("a finger down");
+                assert_ne!(place, at, "a motion to where it is");
+                *place = *at;
+                self.touch_unframed = true;
+            }
+            Event::TouchUp { id, .. } => {
+                let lifted = self.fingers.remove(id).expect("a finger down");
+                self.touches.push((false, lifted));
+                self.touch_unframed = true;
+            }
+            Event::TouchFrame { .. } => {
+                assert!(self.touch_unframed, "a frame of nothing");
+                self.touch_unframed = false;
+            }
+            Event::TouchCancel { .. } => {
+                assert!(!self.fingers.is_empty(), "nothing to cancel");
+                self.fingers.clear();
+                self.touch_unframed = false;
+                self.cancels += 1;
+            }
             Event::Keymap(_) | Event::DismissPopups(_) | Event::DragEnded { .. } => {}
         }
         assert!(
@@ -234,7 +269,12 @@ fn client_of(event: &Event) -> Option<ClientId> {
         | Event::DragEnter { client, .. }
         | Event::DragMotion { client, .. }
         | Event::DragLeave { client, .. }
-        | Event::DragDrop { client, .. } => Some(*client),
+        | Event::DragDrop { client, .. }
+        | Event::TouchDown { client, .. }
+        | Event::TouchMotion { client, .. }
+        | Event::TouchUp { client, .. }
+        | Event::TouchFrame { client }
+        | Event::TouchCancel { client } => Some(*client),
         Event::Keymap(_) | Event::DismissPopups(_) | Event::DragEnded { .. } => None,
     }
 }
@@ -250,6 +290,9 @@ pub struct Reach {
     pub enters_again: u32,
     pub ends: u32,
     pub withheld: u32,
+    pub pinches: u32,
+    pub cancels: u32,
+    pub touches_that_dismiss: u32,
 }
 
 impl Reach {
@@ -262,6 +305,9 @@ impl Reach {
         self.enters_again += other.enters_again;
         self.ends += other.ends;
         self.withheld += other.withheld;
+        self.pinches += other.pinches;
+        self.cancels += other.cancels;
+        self.touches_that_dismiss += other.touches_that_dismiss;
     }
 }
 
@@ -304,6 +350,7 @@ struct World {
     /// Who holds which key of which keyboard, and which button, by the steps alone.
     keys_held: Vec<(u64, Device, u32)>,
     buttons_held: Vec<(Device, u32)>,
+    fingers_down: Vec<(Device, u32)>,
     keymap_told: KeymapId,
     /// The latest serials given: those a client may answer.
     serials: Vec<(ClientId, u32)>,
@@ -335,6 +382,7 @@ impl World {
             keyboards: BTreeMap::from([(OWN.0, 0)]),
             keys_held: Vec::new(),
             buttons_held: Vec::new(),
+            fingers_down: Vec::new(),
             keymap_told: KeymapId(0),
             serials: Vec::new(),
             last_press: None,
@@ -412,6 +460,10 @@ impl World {
         let device = World::device(a);
         // What a client that stopped reading must not be sent, however long it lasts.
         let mut silent = false;
+        if (224..=253).contains(&what) {
+            self.touch(what, device, (a >> 3, b));
+            return;
+        }
         match what % 32 {
             0..=5 => {
                 silent = true;
@@ -611,6 +663,57 @@ impl World {
         }
     }
 
+    /// Two fingers of `device` at most, `a` saying which, do at once what `what` says, at or near `b`.
+    fn touch(&mut self, what: u8, device: Device, (a, b): (u8, u8)) {
+        // A finger that moves alone tells a frozen client nothing.
+        let silent = (232..=241).contains(&what);
+        let first = u32::from(a & 3);
+        let place = |finger: u32| Point {
+            x: f64::from(b & 15) * 14.0 + 30.0 * f64::from(finger - first),
+            y: f64::from(b >> 4) * 14.0,
+        };
+        let count = 1 + u32::from(a >> 2 & 1);
+        for finger in first..first + count {
+            let held = (device, finger);
+            let holds = self.fingers_down.contains(&held);
+            let full = self.fingers_down.len() >= MAX_FINGERS;
+            let (stamp, mut events) = (self.stamp(), Vec::new());
+            let out = &mut events;
+            let (seat, space, at) = (&mut self.seat, &mut self.desktop, place(finger));
+            match what {
+                224..=231 => {
+                    let had_popups = !seat.popups().is_empty();
+                    let done = seat.finger_down(device, finger, at, stamp, space, out);
+                    assert_eq!(done, answer(holds, true, full));
+                    if done.is_ok() {
+                        self.fingers_down.push(held);
+                        let dismissed = had_popups && self.seat.popups().is_empty();
+                        self.reach.touches_that_dismiss += u32::from(dismissed);
+                    }
+                }
+                232..=241 => {
+                    let done = seat.finger_moves(device, finger, at, stamp, space, out);
+                    assert_eq!(done, answer(holds, false, full));
+                    self.reach.pinches += u32::from(done.is_ok() && finger > first);
+                }
+                242..=251 => {
+                    let done = seat.finger_up(device, finger, stamp, out);
+                    assert_eq!(done, answer(holds, false, full));
+                    self.fingers_down.retain(|it| *it != held);
+                }
+                _ => {
+                    seat.cancel_touch(device, out);
+                    self.fingers_down.retain(|(of, _)| *of != device);
+                    self.reach.cancels += 1;
+                }
+            }
+            self.take(&events, silent);
+        }
+        let mut out = Vec::new();
+        self.seat.end_touch_frame(&mut out);
+        self.take(&out, silent);
+    }
+
     fn key(&mut self, device: Device, b: u8, pressed: bool, stamp: Stamp, out: &mut Vec<Event>) {
         let id = u64::from(b >> 6) % 3;
         let key = u32::from(b & 7);
@@ -710,6 +813,14 @@ impl World {
             self.button(device, button, false, stamp, &mut out);
             self.take(&out, false);
         }
+        for finger in self.seat.fingers_of(device) {
+            let (stamp, mut out) = (self.stamp(), Vec::new());
+            let lifted = self.seat.finger_up(device, finger, stamp, &mut out);
+            assert_eq!(lifted, Ok(()));
+            self.seat.end_touch_frame(&mut out);
+            self.take(&out, false);
+        }
+        self.fingers_down.retain(|(holder, _)| *holder != device);
         for (keyboard, key) in self.seat.keys_of(device) {
             let (stamp, mut out) = (self.stamp(), Vec::new());
             self.key(
@@ -736,8 +847,9 @@ impl World {
     fn drain(&mut self, client: ClientId) {
         let (stamp, mut out) = (self.stamp(), Vec::new());
         self.seat.drained(client, stamp, &mut out);
-        // One surface entered at most, a scroll for each source on two surfaces: whatever happened.
-        assert!(out.len() <= 40, "{} events", out.len());
+        // One surface entered at most, a scroll for each source on two surfaces, a motion for each
+        // finger: whatever happened.
+        assert!(out.len() <= 40 + MAX_FINGERS + 1, "{} events", out.len());
         self.take(&out, false);
     }
 
@@ -769,6 +881,8 @@ impl World {
                 match event {
                     Event::PointerButton { serial, .. }
                     | Event::Key { serial, .. }
+                    | Event::TouchDown { serial, .. }
+                    | Event::TouchUp { serial, .. }
                     | Event::KeyboardEnter { serial, .. } => self.serials.push((client, *serial)),
                     _ => {}
                 }
@@ -801,14 +915,22 @@ impl World {
                 _ => {}
             }
         }
-        // The popups dismissed no longer take the pointer.
-        if events
-            .iter()
-            .any(|it| matches!(it, Event::DismissPopups(_)))
-        {
+        // The popups dismissed no longer take the pointer, then their client destroys them.
+        let dismissed = events.iter().filter_map(|it| match it {
+            Event::DismissPopups(popups) => Some(popups),
+            _ => None,
+        });
+        for popups in dismissed {
             let (stamp, mut out) = (self.stamp(), Vec::new());
             self.seat.look_again(stamp, &mut self.desktop, &mut out);
             self.take(&out, false);
+            for popup in popups {
+                self.forget(*popup);
+                let (stamp, mut out) = (self.stamp(), Vec::new());
+                self.seat
+                    .surface_gone(*popup, stamp, &mut self.desktop, &mut out);
+                self.take(&out, false);
+            }
         }
     }
 
@@ -828,6 +950,22 @@ impl World {
         assert!(on.is_none_or(|on| exists(on.surface)));
         assert!(keyboard.is_none_or(|on| exists(on.surface)));
         assert!(self.seat.popups().iter().all(|popup| exists(*popup)));
+
+        let fingers: Vec<_> = self.seat.fingers().collect();
+        let down: Vec<_> = fingers.iter().map(|it| (it.device, it.number)).collect();
+        assert_eq!(down, self.fingers_down);
+        for (id, client) in &self.clients {
+            assert!(!client.touch_unframed, "a frame ends each group");
+            let touches = fingers.iter().filter_map(|finger| finger.on);
+            let touches: Vec<_> = touches.filter(|(on, _)| on.client == *id).collect();
+            assert_eq!(client.fingers.len(), touches.len());
+            for (on, name) in touches {
+                assert!(exists(on.surface));
+                let (surface, at) = client.fingers[&name];
+                assert_eq!(surface, on.surface);
+                assert!(at == on.at || self.congested.contains(id), "it knows where");
+            }
+        }
 
         for (id, client) in &self.clients {
             let mut pressed = client.pressed.iter().filter(|(_, stays)| **stays);
