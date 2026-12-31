@@ -1,0 +1,267 @@
+//! The popups of layer surfaces: a bar's menu, a wallpaper's.
+
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_protocols::xdg::shell::client::xdg_popup::XdgPopup;
+use wayland_protocols::xdg::shell::client::xdg_positioner::{
+    Anchor as MenuAnchor, ConstraintAdjustment, Gravity,
+};
+use wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface;
+
+use super::*;
+
+/// The size of the menus.
+const SIZE: (i32, i32) = (100, 200);
+const NO_KEYBOARD: KeyboardInteractivity = KeyboardInteractivity::None;
+
+pub(super) struct Menu {
+    surface: WlSurface,
+    role: XdgSurface,
+    popup: XdgPopup,
+}
+
+impl LayerClient {
+    /// Makes a menu that has no parent yet, below the middle of `of`, a rectangle of its parent to be.
+    fn make_menu(&self, (x, y, width, height): (i32, i32, i32, i32)) -> Menu {
+        let handle = self.queue.handle();
+        let shell = self.state.xdg_wm_base.as_ref().expect("xdg_wm_base");
+        let positioner = shell.create_positioner(&handle, ());
+        positioner.set_size(SIZE.0, SIZE.1);
+        positioner.set_anchor_rect(x, y, width, height);
+        positioner.set_anchor(MenuAnchor::Bottom);
+        positioner.set_gravity(Gravity::Bottom);
+        positioner
+            .set_constraint_adjustment(ConstraintAdjustment::SlideX | ConstraintAdjustment::FlipY);
+        let compositor = self.state.compositor.as_ref().expect("wl_compositor");
+        let surface = compositor.create_surface(&handle, ());
+        let role = shell.get_xdg_surface(&surface, &handle, ());
+        let popup = role.get_popup(None, &positioner, &handle, ());
+        positioner.destroy();
+        Menu {
+            surface,
+            role,
+            popup,
+        }
+    }
+
+    /// Asks a menu of the layer surface `index`, with a grab if it answers the press `grab`.
+    pub(super) fn ask_menu(
+        &self,
+        (index, of): (usize, (i32, i32, i32, i32)),
+        grab: Option<u32>,
+    ) -> Menu {
+        let menu = self.make_menu(of);
+        let layer_surface = &self.state.surfaces[index].layer_surface;
+        layer_surface.get_popup(&menu.popup);
+        if let Some(serial) = grab {
+            let seat = self.state.seat.as_ref().expect("wl_seat");
+            menu.popup.grab(seat, serial);
+        }
+        menu.surface.commit();
+        menu
+    }
+
+    /// Draws the random steps' menu, if a configure came for it.
+    pub(super) fn draw_menu(&mut self) {
+        let configured = self.state.window_serial.take();
+        if let (Some(menu), Some(serial)) = (&self.menu, configured) {
+            self.draw(menu, serial);
+        }
+    }
+
+    fn draw(&self, menu: &Menu, configured: u32) {
+        menu.role.ack_configure(configured);
+        let buffer = self.buffer(SIZE.0, SIZE.1, MAGENTA);
+        menu.surface.attach(Some(&buffer), 0, 0);
+        menu.surface.damage_buffer(0, 0, SIZE.0, SIZE.1);
+        menu.surface.commit();
+    }
+
+    /// Shows a menu that [`LayerClient::ask_menu`] asks.
+    fn show_menu(
+        &mut self,
+        compositor: &mut Compositor,
+        of: (usize, (i32, i32, i32, i32)),
+        grab: Option<u32>,
+    ) -> Menu {
+        let menu = self.ask_menu(of, grab);
+        self.roundtrip(compositor);
+        let configured = self.state.window_serial.take();
+        self.draw(&menu, configured.expect("a configure"));
+        self.roundtrip(compositor);
+        settle(compositor);
+        self.roundtrip(compositor);
+        menu
+    }
+
+    /// Presses and lets go the button at `at`: the serial of its press.
+    fn press_at(&mut self, compositor: &mut Compositor, output: OutputId, at: (f64, f64)) -> u32 {
+        move_to(compositor, output, at);
+        let press = |compositor: &mut Compositor, pressed| {
+            let done = compositor.pointer_button(BUTTON_LEFT, pressed);
+            done.expect("the button moves");
+        };
+        press(compositor, true);
+        self.roundtrip(compositor);
+        let serial = self.state.button_serial;
+        press(compositor, false);
+        self.roundtrip(compositor);
+        serial
+    }
+}
+
+/// A press on a bar that takes no keyboard opens its menu: it shows below its button, over the window,
+/// takes the pointer and the keys, and a click elsewhere closes it and gives the window its keyboard back.
+#[test]
+fn a_bars_menu_has_the_keyboard_until_a_click_elsewhere() {
+    let (mut compositor, output) = agents_output(full_hd());
+    let mut app = Client::connect(&mut compositor);
+    app.bind_keyboard(&mut compositor);
+    let window = show_window(&mut compositor, &mut app, RED);
+    let mut shell = LayerClient::connect(&mut compositor);
+    shell.bind_seat_devices(&mut compositor);
+    let bar = (Layer::Top, TOP_LEFT, (400, 40));
+    let bar = show_layer(&mut compositor, &mut shell, bar, NO_KEYBOARD, GREEN);
+    let pressed = shell.press_at(&mut compositor, output, (75.0, 20.0));
+
+    let button = (50, 0, 50, 40);
+    let menu = shell.show_menu(&mut compositor, (bar, button), Some(pressed));
+    assert_eq!(shell.state.popup_configures, [(25, 40, 100, 200)]);
+    assert_eq!(pixel_at(&mut compositor, output, 75, 100), MAGENTA);
+    app.roundtrip(&mut compositor);
+    assert_eq!(app.keyboard_focus().surface, None);
+    assert_eq!(shell.state.keyboard_surface.as_ref(), Some(&menu.surface));
+    compositor.key("a", true).expect("press");
+    compositor.key("a", false).expect("release");
+    move_to(&mut compositor, output, (75.0, 100.0));
+    shell.roundtrip(&mut compositor);
+    assert_eq!(shell.state.keys_pressed, [KEY_A]);
+    assert_eq!(shell.state.pointer_surface.as_ref(), Some(&menu.surface));
+    compositor.check_popups_and_keyboard().expect("they agree");
+
+    click(&mut compositor, output, (900.0, 500.0));
+    settle(&mut compositor);
+    shell.roundtrip(&mut compositor);
+    app.roundtrip(&mut compositor);
+    assert_eq!(shell.state.popup_done_count, 1);
+    assert_eq!(shell.state.keyboard_surface, None);
+    assert_eq!(
+        app.keyboard_focus().surface.as_ref(),
+        Some(&app.window(window).surface)
+    );
+    assert_eq!(pixel_at(&mut compositor, output, 75, 100), RED);
+    compositor.check_popups_and_keyboard().expect("they agree");
+}
+
+/// A bar's menu is kept within the output: that of a bar at the bottom opens upwards.
+#[test]
+fn a_bars_menu_is_kept_within_its_output() {
+    let (mut compositor, output) = agents_output(full_hd());
+    let mut shell = LayerClient::connect(&mut compositor);
+    let corner = Anchor::Bottom | Anchor::Right;
+    let bar = (Layer::Top, corner, (400, 40));
+    let bar = show_layer(&mut compositor, &mut shell, bar, NO_KEYBOARD, GREEN);
+    shell.show_menu(&mut compositor, (bar, (380, 0, 20, 40)), None);
+    assert_eq!(shell.state.popup_configures, [(300, -200, 100, 200)]);
+    assert_eq!(pixel_at(&mut compositor, output, 1900, 1000), MAGENTA);
+}
+
+/// A menu of the wallpaper, which the windows cover, shows over them, else it would open unseen; and under
+/// a bar. The pointer finds it as it shows.
+#[test]
+fn a_wallpapers_menu_shows_over_the_windows() {
+    let (mut compositor, output) = agents_output(full_hd());
+    let mut app = Client::connect(&mut compositor);
+    show_window(&mut compositor, &mut app, RED);
+    let mut shell = LayerClient::connect(&mut compositor);
+    shell.bind_seat_devices(&mut compositor);
+    let wallpaper = (Layer::Background, EVERY_EDGE, (0, 0));
+    let wallpaper = show_layer(&mut compositor, &mut shell, wallpaper, NO_KEYBOARD, CYAN);
+    let panel = (Layer::Top, TOP_LEFT, (400, 40));
+    show_layer(&mut compositor, &mut shell, panel, NO_KEYBOARD, GREEN);
+    let menu = shell.show_menu(&mut compositor, (wallpaper, (100, 10, 10, 10)), None);
+    assert_eq!(pixel_at(&mut compositor, output, 100, 30), GREEN);
+    assert_eq!(pixel_at(&mut compositor, output, 100, 100), MAGENTA);
+    assert_eq!(pixel_at(&mut compositor, output, 400, 100), RED);
+    move_to(&mut compositor, output, (100.0, 100.0));
+    shell.roundtrip(&mut compositor);
+    assert_eq!(shell.state.pointer_surface.as_ref(), Some(&menu.surface));
+}
+
+/// A layer surface's menu does not outlive what shows it: its surface unmapped or destroyed, a fullscreen
+/// window over it. That of an `Overlay` surface, which a fullscreen window does not hide,
+/// stays.
+#[test]
+fn a_menu_goes_with_the_layer_surface_it_is_on() {
+    let (mut compositor, output) = agents_output(full_hd());
+    let mut app = Client::connect(&mut compositor);
+    let window = show_window(&mut compositor, &mut app, RED);
+    let button = (0, 0, 100, 40);
+    let mut shell = LayerClient::connect(&mut compositor);
+    let bar = (Layer::Top, TOP_LEFT, (400, 40));
+    let show_bar = |compositor: &mut Compositor, shell: &mut LayerClient| {
+        let bar = show_layer(compositor, shell, bar, NO_KEYBOARD, GREEN);
+        shell.show_menu(compositor, (bar, button), None);
+        assert_eq!(pixel_at(compositor, output, 50, 100), MAGENTA);
+        bar
+    };
+    let mut done = 0;
+    let mut is_dismissed = |compositor: &mut Compositor, shell: &mut LayerClient| {
+        settle(compositor);
+        shell.roundtrip(compositor);
+        done += 1;
+        assert_eq!(shell.state.popup_done_count, done);
+        compositor.check_popups_and_keyboard().expect("they agree");
+    };
+
+    let unmapped = show_bar(&mut compositor, &mut shell);
+    let surface = &shell.state.surfaces[unmapped].surface;
+    surface.attach(None, 0, 0);
+    surface.commit();
+    shell.roundtrip(&mut compositor);
+    is_dismissed(&mut compositor, &mut shell);
+    assert_eq!(pixel_at(&mut compositor, output, 50, 100), RED);
+
+    let destroyed = show_bar(&mut compositor, &mut shell);
+    shell.state.surfaces[destroyed].layer_surface.destroy();
+    shell.roundtrip(&mut compositor);
+    is_dismissed(&mut compositor, &mut shell);
+
+    let hidden = show_bar(&mut compositor, &mut shell);
+    let mut above = LayerClient::connect(&mut compositor);
+    let corner = Anchor::Top | Anchor::Right;
+    let overlay = (Layer::Overlay, corner, (400, 40));
+    let overlay = show_layer(&mut compositor, &mut above, overlay, NO_KEYBOARD, GREEN);
+    above.show_menu(&mut compositor, (overlay, button), None);
+    let window = (window, WindowId(1));
+    show_fullscreen(&mut compositor, &mut app, window, (1920, 1080), BLUE);
+    is_dismissed(&mut compositor, &mut shell);
+    assert_eq!(pixel_at(&mut compositor, output, 50, 100), BLUE);
+    assert_eq!(pixel_at(&mut compositor, output, 1570, 100), MAGENTA);
+    // One that opens there meanwhile is dismissed at once.
+    let menu = shell.make_menu(button);
+    let layer_surface = &shell.state.surfaces[hidden].layer_surface;
+    layer_surface.get_popup(&menu.popup);
+    menu.surface.commit();
+    shell.roundtrip(&mut compositor);
+    is_dismissed(&mut compositor, &mut shell);
+
+    above.roundtrip(&mut compositor);
+    assert_eq!(above.state.popup_done_count, 0);
+}
+
+/// A popup made without a parent, which no protocol then gives one, is its client's error at its first
+/// commit.
+#[test]
+fn a_popup_that_nothing_gives_a_parent_is_an_error() {
+    let (mut compositor, _) = agents_output(full_hd());
+    let mut shell = LayerClient::connect(&mut compositor);
+    let menu = shell.make_menu((0, 0, 1, 1));
+    shell.roundtrip(&mut compositor);
+    menu.surface.commit();
+    let ended = shell.try_roundtrip(&mut compositor);
+    let error = ProtocolError {
+        interface: "xdg_surface".to_owned(),
+        code: 1,
+    };
+    assert_eq!(ended, Err(error));
+}

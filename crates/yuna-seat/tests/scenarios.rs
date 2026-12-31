@@ -183,12 +183,33 @@ impl Stage {
         parent: SurfaceId,
         serial: u32,
     ) -> (Result<(), PopupRefusal>, Vec<Event>) {
+        self.popup_that(false, popup, parent, serial)
+    }
+
+    /// [`Stage::popup`], where `A` is a bar, which takes no keyboard.
+    fn popup_of_bar(
+        &mut self,
+        popup: SurfaceId,
+        parent: SurfaceId,
+        serial: u32,
+    ) -> (Result<(), PopupRefusal>, Vec<Event>) {
+        self.popup_that(true, popup, parent, serial)
+    }
+
+    fn popup_that(
+        &mut self,
+        borrows_keyboard: bool,
+        popup: SurfaceId,
+        parent: SurfaceId,
+        serial: u32,
+    ) -> (Result<(), PopupRefusal>, Vec<Event>) {
         let x = if popup == MENU { 0.0 } else { 100.0 };
         self.desktop.0.push((popup, ONE, point(x, 100.0)));
         let request = PopupRequest {
             popup,
             parent,
             root: A,
+            borrows_keyboard,
             client: ONE,
             serial,
         };
@@ -619,6 +640,7 @@ fn a_popup_without_a_right_to_the_seat_is_refused() {
         popup: SurfaceId(9),
         parent: MENU,
         root: A,
+        borrows_keyboard: false,
         client: ONE,
         serial: stage.serial,
     };
@@ -694,6 +716,58 @@ fn a_press_on_a_menu_that_it_closes_opens_another() {
     stage.desktop.0.retain(|(surface, ..)| *surface != MENU);
     stage.call(|seat, stamp, space, out| seat.surface_gone(MENU, stamp, space, out));
     assert_eq!(stage.popup(SUBMENU, A, pressed).0, Ok(()));
+}
+
+/// A bar takes no keyboard, but its menu needs one: the menu borrows it, and gives it back.
+#[test]
+fn a_menu_of_a_bar_borrows_the_keyboard() {
+    let mut stage = Stage::new();
+    stage.focus(C, TWO);
+    stage.go(50.0, 50.0);
+    stage.press();
+    let pressed = stage.serial;
+    let (opened, events) = stage.popup_of_bar(MENU, A, pressed);
+    assert_eq!(opened, Ok(()));
+    let entered = ["keyboard leave 3", "keyboard enter 4 []", "modifiers 0"];
+    assert_eq!(told(&events), entered);
+    stage.release();
+
+    // A key pressed in it opens another under it, which gives the keyboard back to it.
+    stage.key(PERSON, OWN, 30, true);
+    let key = stage.serial;
+    assert_eq!(stage.popup_of_bar(SUBMENU, MENU, key).0, Ok(()));
+    stage.key(PERSON, OWN, 30, false);
+    let on = |stage: &Stage| stage.seat.keyboard_on().map(|on| on.surface);
+    assert_eq!(on(&stage), Some(SUBMENU));
+    for (closed, then) in [(SUBMENU, MENU), (MENU, C)] {
+        stage.call(|seat, stamp, space, out| seat.popup_closed(closed, stamp, space, out));
+        assert_eq!(on(&stage), Some(then));
+    }
+
+    // The keyboard asked elsewhere, it closes.
+    stage.press();
+    let pressed = stage.serial;
+    assert_eq!(stage.popup_of_bar(MENU, A, pressed).0, Ok(()));
+    stage.focus(C, TWO);
+    assert_eq!(on(&stage), Some(MENU));
+    let moved = [
+        "dismiss [4]",
+        "keyboard leave 4",
+        "keyboard enter 2 []",
+        "modifiers 0",
+    ];
+    assert_eq!(told(&stage.focus(B, ONE)), moved);
+    stage.release();
+
+    // The window that lent it goes: the menu keeps it, and gives it back to none.
+    stage.focus(C, TWO);
+    stage.press();
+    let pressed = stage.serial;
+    assert_eq!(stage.popup_of_bar(MENU, A, pressed).0, Ok(()));
+    stage.call(|seat, stamp, space, out| seat.surface_gone(C, stamp, space, out));
+    assert_eq!(on(&stage), Some(MENU));
+    stage.call(|seat, stamp, space, out| seat.popup_closed(MENU, stamp, space, out));
+    assert_eq!(on(&stage), None);
 }
 
 #[test]
