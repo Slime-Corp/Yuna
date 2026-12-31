@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+yuna-types = { path = "../yuna-types" }
 # `net`: a client's socket, whose messages carry descriptors.
 rustix = { workspace = true, features = ["net"] }
 # The Wayland server types wrapped here until M2.25 replaces them with Yuna's own wire.

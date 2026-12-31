@@ -327,8 +327,8 @@ what it holds. Each module's documentation gives its contracts.
 | [`captures_out.rs`](../crates/yuna-core/src/drawing/captures_out.rs), [`capture_task.rs`](../crates/yuna-core/src/drawing/capture_task.rs) | captures from their frame's end to their answer: the copies given to the GPU; the task that finishes them |
 | [`at_pointer.rs`](../crates/yuna-core/src/drawing/at_pointer.rs) | what shows at the pointer, a cursor or a drag's icon, for the captures that ask it |
 | [`named_cursors.rs`](../crates/yuna-core/src/drawing/named_cursors.rs) | the cursors that programs only name: read from the theme on the task `yuna-cursors`, kept, and which picture shows |
-| [`screencopy.rs`](../crates/yuna-core/src/screencopy.rs) | `ext-image-copy-capture-v1`, on captures |
-| [`wlr_screencopy.rs`](../crates/yuna-core/src/wlr_screencopy.rs) | `wlr-screencopy-unstable-v1`, on captures |
+| [`screencopy.rs`](../crates/yuna-core/src/screencopy.rs) | `ext-image-copy-capture-v1`, a module [in the new shape](#the-boundary), on captures |
+| [`wlr_screencopy.rs`](../crates/yuna-core/src/wlr_screencopy.rs) | `wlr-screencopy-unstable-v1`, a module in that shape too, on captures |
 | [`colour/`](../crates/yuna-core/src/colour/mod.rs) | `color-management-v1`: what outputs announce and surfaces declare |
 | [`rest.rs`](../crates/yuna-core/src/rest.rs) | the rest auditor, which counts what wakes Yuna, by the name of its source |
 | [`events.rs`](../crates/yuna-core/src/events.rs) | the compositor's events: the marks at each change point, and their build into `yuna_ipc::Event`s |
