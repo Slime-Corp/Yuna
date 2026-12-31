@@ -108,6 +108,7 @@ nix develop -c scripts/check.sh only references   # Yuna's own Wayland messages 
 nix develop -c cargo run -p yuna-wayland-generator   # writes the protocols' code again from their descriptions
 nix develop .#parity -c references/wayland/cost.sh   # what one message costs on each, in instructions
 nix develop .#fuzz -c scripts/fuzz.sh     # the fuzz targets, a minute each, on a nightly toolchain
+scripts/desktop-tests.sh                  # the test machine, a virtual one with played screens; its rules say when it may run
 nix develop -c cargo fmt --all            # formats, as the check's `format` step wants
 nix develop -c cargo run --release -p yuna-layout --example timing   # the layout's timings
 ```
