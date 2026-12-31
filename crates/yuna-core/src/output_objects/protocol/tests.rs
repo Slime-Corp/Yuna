@@ -73,6 +73,8 @@ fn an_output_bound_tells_what_its_version_has() {
     let second = module.bound(ONE, &object(4, 2), 1.0);
     let scale_and_done = [OutputEvent::Scale(2), OutputEvent::Done];
     assert_eq!(to_outputs(second)[2..], scale_and_done);
+    let in_x11_pixels = module.bound(ONE, &object(6, 2), 2.0);
+    assert_eq!(to_outputs(in_x11_pixels)[2], OutputEvent::Scale(1));
     let fourth = module.bound(ONE, &object(5, 4), 1.0);
     let named = [
         OutputEvent::Name("A-1".to_owned()),

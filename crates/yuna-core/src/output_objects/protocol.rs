@@ -3,8 +3,8 @@
 //! output, what they are told of it, and the surfaces that it shows, each told which outputs it is on.
 //!
 //! An output that goes keeps its record until its global is destroyed, for a client that binds it
-//! before it reads that it went; no request names it any more. Past that, its clients' objects are
-//! told nothing.
+//! before it reads that it went, or that asks its `zxdg_output_v1`; no request of another protocol finds it
+//! any more. Past that, its clients' objects are told nothing.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use yuna_types::OutputId;
@@ -136,7 +136,7 @@ impl OutputObjects {
         self.by_output.insert(output, record);
     }
 
-    /// `output` is gone: it shows nothing, and no request names it.
+    /// `output` is gone: it shows nothing, and no request of another protocol finds it.
     pub(crate) fn output_removed(&mut self, output: OutputId) {
         if let Some(record) = self.by_output.get_mut(&output) {
             record.is_gone = true;
