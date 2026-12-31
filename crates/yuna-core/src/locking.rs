@@ -13,7 +13,6 @@
 //!   its screen tells (`showing.rs`).
 
 use smithay::backend::renderer::buffer_dimensions;
-use smithay::desktop::utils::with_surfaces_surface_tree;
 use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::compositor::{
     BufferAssignment, SurfaceAttributes, get_role, give_role, with_states,
@@ -33,7 +32,7 @@ use crate::rest::DrawCause;
 use crate::session_lock::{
     BufferAsked, CommitAsked, LockNumber, SessionLock, SessionLockChange, SessionLockView,
 };
-use crate::state::{State, has_pending_buffer, live_wl_surface, output_of_object};
+use crate::state::{State, has_pending_buffer, live_wl_surface};
 
 /// Why a window cannot be captured, read or acted on.
 pub const LOCKED: &str =
@@ -43,6 +42,7 @@ pub const LOCKED: &str =
 struct CoreView<'a> {
     display: &'a DisplayHandle,
     outputs: &'a [OutputState],
+    output_objects: &'a crate::output_objects::OutputObjects,
 }
 
 impl SessionLockView for CoreView<'_> {
@@ -60,7 +60,7 @@ impl SessionLockView for CoreView<'_> {
     }
 
     fn output_of(&self, output: &ObjectId) -> Option<OutputId> {
-        output_of_object(self.display, self.outputs, output)
+        self.output_objects.output_of(output)
     }
 
     fn size_of(&self, output: OutputId) -> Option<(u32, u32)> {
@@ -86,6 +86,7 @@ impl State {
         let view = CoreView {
             display: &self.display_handle,
             outputs: &self.outputs,
+            output_objects: &self.output_objects,
         };
         let changes = ask(&mut self.session_lock, &view);
         self.apply_session_lock_changes(changes)
@@ -125,19 +126,13 @@ impl State {
                     }
                 }
                 SessionLockChange::EnterOutput { surface, output } => {
-                    if let Some(surface) = self.wl_surface_of(&surface)
-                        && let Some(index) = self.output_index(output)
-                    {
-                        let shown = &self.outputs[index].output;
-                        with_surfaces_surface_tree(&surface, |it, _| shown.enter(it));
+                    if let Some(surface) = self.wl_surface_of(&surface) {
+                        self.tree_enters(output, &surface);
                     }
                 }
                 SessionLockChange::LeaveOutput { surface, output } => {
-                    if let Some(surface) = self.wl_surface_of(&surface)
-                        && let Some(index) = self.output_index(output)
-                    {
-                        let shown = &self.outputs[index].output;
-                        with_surfaces_surface_tree(&surface, |it, _| shown.leave(it));
+                    if let Some(surface) = self.wl_surface_of(&surface) {
+                        self.tree_leaves(output, &surface);
                         self.discard_feedback_of_tree(&surface);
                         self.unshown_lock_surface_waits(&surface);
                     }
@@ -266,10 +261,10 @@ impl State {
         let content = std::mem::take(&mut self.committed_content);
         let has_buffer = crate::shell::has_buffer(root);
         if let Some(output) = self.session_lock.output_of(&id)
-            && let Some(index) = self.output_index(output)
+            && self.output_index(output).is_some()
         {
             for surface in surfaces {
-                self.outputs[index].output.enter(surface);
+                self.surface_enters(output, &ObjectId::from_raw(surface.id()));
             }
         } else {
             self.discard_feedback_of_tree(root);

@@ -23,11 +23,10 @@ use yuna_types::{FrameId, OutputId};
 
 use crate::clock::Deadline;
 use crate::drawing::flights::{Ended, NOT_DRAWN, Refreshed};
-use crate::drawing::frames::outputs_of_client;
 use crate::output::OutputState;
 use crate::presentation::TakenFeedback;
 use crate::session_lock::LockNumber;
-use crate::state::State;
+use crate::state::{State, live_wl_surface};
 
 /// How long a frame waits for a busy screen before it counts as refused: far beyond the refresh or two
 /// that a sound one takes.
@@ -305,9 +304,10 @@ impl State {
                 return true;
             }
             if let Some(feedback) = held.feedback.take() {
-                let (display, shown_by) = (&self.display_handle, &output.output);
+                let (display, objects) = (&self.display_handle, &self.output_objects);
                 feedback.presented(held.at, length, |surface| {
-                    outputs_of_client(display, shown_by, surface)
+                    live_wl_surface(display, surface)?;
+                    Some(objects.of_client(output.id, surface).cloned().collect())
                 });
             }
             showed_lock = held.lock.or(showed_lock);

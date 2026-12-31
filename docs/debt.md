@@ -147,6 +147,9 @@ read again.
   (`set_reactive`) is not placed again when its window moves or resizes. A popup of a window
   shown on no output is placed without constraint. Taken up with Yuna's own popups at Stage 2a,
   M2.13 (xdg-shell and popups).
+- A popup's or a subsurface's surface that loses its role and lives on is not told that it left its output, and counts as shown there:
+  shown again elsewhere, it is told the new output and still not that it left the old (`popup_gone`, `subsurface_gone`). A client may
+  then draw it for the finer of the two scales. Taken up with Yuna's own popups at Stage 2a, M2.13 (xdg-shell and popups).
 - Smithay resets a popup's role when it commits without a buffer, its parent included, before
   Yuna sees the commit. Yuna dismisses that popup, but cannot let its client show it again: any
   later commit of it is a protocol error for its client (Smithay `8fd9fe0`,
@@ -1116,7 +1119,7 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 50 fields implements 11 of Smithay's handler traits on
+- One `State` of 50 fields implements 9 of Smithay's handler traits on
   2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).

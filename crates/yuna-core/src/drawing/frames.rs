@@ -82,13 +82,12 @@ use std::time::Duration;
 use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::desktop::utils::with_surfaces_surface_tree;
-use smithay::output::Output;
 use smithay::wayland::compositor::{
     SurfaceAttributes, SurfaceData, TraversalAction, with_surface_tree_downward,
 };
+use wayland_server::Resource;
 use wayland_server::backend::ObjectId;
 use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{DisplayHandle, Resource};
 use yuna_layout::Placed;
 use yuna_motion::{Change, Drawn, Frame};
 use yuna_output::{Aim, Ask, RefreshAt, later};
@@ -104,7 +103,7 @@ use crate::presentation::TakenFeedback;
 use crate::rest::{DrawCause, Source, Wake};
 use crate::shell::Told;
 use crate::showing::Presented;
-use crate::state::{State, live_wl_surface};
+use crate::state::State;
 use crate::xwayland::ShownMenus;
 
 /// The shortest time between two frame callbacks of a hidden window.
@@ -294,11 +293,11 @@ impl State {
             toplevel.shown_on,
             toplevel.is_unseen(),
         );
-        if let Some(index) = shown_on.and_then(|output| self.output_index(output)) {
+        if let Some(output) = shown_on {
             // A subsurface committed for the first time enters its window's output, even when
             // the layout waits: an arrangement that keeps the window there sends no `enter`.
             for surface in surfaces {
-                self.outputs[index].output.enter(surface);
+                self.surface_enters(output, &yuna_wayland::ObjectId::from_raw(surface.id()));
             }
         }
         // A commit is a cause of the frame that shows it only when it brought something new.
@@ -683,10 +682,8 @@ impl State {
         if self.presentation.is_idle() {
             return;
         }
-        let mut trees = Vec::new();
-        self.for_each_window_tree(root, |tree| trees.push(tree.clone()));
-        for tree in &trees {
-            self.discard_feedback_of_tree(tree);
+        for tree in self.window_trees(root) {
+            self.discard_feedback_of_tree(&tree);
         }
     }
 
@@ -924,25 +921,42 @@ impl State {
             self.leave_output(root, before);
         }
         if let Some(output) = output
-            && let Some(index) = self.output_index(output)
+            && self.output_index(output).is_some()
         {
-            let smithay_output = &self.outputs[index].output;
-            self.for_each_window_tree(root, |tree| {
-                with_surfaces_surface_tree(tree, |surface, _| smithay_output.enter(surface));
-                self.tell_preferred_scale(tree, output);
-            });
+            for tree in self.window_trees(root) {
+                self.tree_enters(output, &tree);
+                self.tell_preferred_scale(&tree, output);
+            }
         }
     }
 
     /// Sends `wl_surface.leave` for `output` to every surface of the toplevel of `root` and of
     /// its popups.
     pub(crate) fn leave_output(&mut self, root: &WlSurface, output: OutputId) {
-        if let Some(index) = self.output_index(output) {
-            let smithay_output = &self.outputs[index].output;
-            self.for_each_window_tree(root, |tree| {
-                with_surfaces_surface_tree(tree, |surface, _| smithay_output.leave(surface));
-            });
+        for tree in self.window_trees(root) {
+            self.tree_leaves(output, &tree);
         }
+    }
+
+    /// Every surface of `tree` shows on `output`.
+    pub(crate) fn tree_enters(&mut self, output: OutputId, tree: &WlSurface) {
+        with_surfaces_surface_tree(tree, |surface, _| {
+            self.surface_enters(output, &yuna_wayland::ObjectId::from_raw(surface.id()));
+        });
+    }
+
+    /// No surface of `tree` shows on `output` any more.
+    pub(crate) fn tree_leaves(&mut self, output: OutputId, tree: &WlSurface) {
+        with_surfaces_surface_tree(tree, |surface, _| {
+            self.surface_leaves(output, &yuna_wayland::ObjectId::from_raw(surface.id()));
+        });
+    }
+
+    /// The trees of [`State::for_each_window_tree`], to change the state as they are gone through.
+    fn window_trees(&self, root: &WlSurface) -> Vec<WlSurface> {
+        let mut trees = Vec::new();
+        self.for_each_window_tree(root, |tree| trees.push(tree.clone()));
+        trees
     }
 
     /// Gives the seat's keyboard to the layer surface that takes it, else to the window the seat
@@ -1366,21 +1380,6 @@ fn is_drawn(states: &SurfaceData) -> bool {
         .get::<RendererSurfaceStateUserData>()
         .and_then(|state| state.lock().ok().map(|state| state.view().is_some()))
         .unwrap_or(false)
-}
-
-/// The objects of `output` that the client of `surface` has; none once the surface is gone.
-pub(crate) fn outputs_of_client(
-    display: &DisplayHandle,
-    output: &Output,
-    surface: &yuna_wayland::ObjectId,
-) -> Option<Vec<yuna_wayland::ObjectId>> {
-    let client = live_wl_surface(display, surface)?.client()?;
-    let outputs = output.client_outputs(&client);
-    Some(
-        outputs
-            .map(|output| yuna_wayland::ObjectId::from_raw(output.id()))
-            .collect(),
-    )
 }
 
 /// What the arrangement tells a window of the layout's states, read once for all windows.

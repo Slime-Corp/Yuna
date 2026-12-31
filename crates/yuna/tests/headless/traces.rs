@@ -29,7 +29,7 @@
 mod diff;
 mod manual;
 mod normalise;
-mod output_client;
+pub(crate) mod output_client;
 mod real;
 
 #[path = "../common/application_environment.rs"]

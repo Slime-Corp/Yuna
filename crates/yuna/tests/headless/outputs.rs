@@ -13,6 +13,7 @@ use yuna_ipc::Command;
 use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::client::{Client, Feedback, Kind};
+use crate::traces::output_client::OutputsClient;
 use crate::{
     BLUE, LEAD, OUTPUT, RED, advance_to, agents_compositor, manual_compositor, open_and_commit,
     owner, run_armed_deadlines,
@@ -241,6 +242,35 @@ fn a_removed_outputs_global_is_destroyed_after_its_lifetime_on_yunas_clock() {
         client.try_roundtrip(&mut compositor).is_err(),
         "the global was destroyed: binding it is a protocol error"
     );
+}
+
+/// A client may name an output long after it went, its `wl_output` outliving the global: what it asks of
+/// it is answered by nothing, and Yuna goes on.
+#[test]
+fn an_xdg_output_asked_of_an_output_long_gone_says_nothing() {
+    let mut compositor = manual_compositor();
+    let second = compositor
+        .add_output(full_hd())
+        .expect("an output is added");
+    let mut outputs = OutputsClient::connect(&mut compositor);
+    compositor
+        .remove_output(second)
+        .expect("the output is removed");
+    compositor
+        .advance(RETIRED_GLOBAL_LIFETIME)
+        .expect("the manual clock moves");
+    outputs.client.roundtrip(&mut compositor);
+    outputs.ask_xdg_output_of_the_last();
+    outputs.client.roundtrip(&mut compositor);
+
+    // And nothing is kept of a client that leaves.
+    let (known, _, _) = compositor.output_records();
+    assert_eq!(known, 1, "the output gone is forgotten");
+    drop(outputs);
+    let mut other = Client::connect(&mut compositor);
+    other.roundtrip(&mut compositor);
+    let kept = compositor.output_records();
+    assert_eq!(kept, (1, 1, 0), "the `wl_output` of the other alone");
 }
 
 /// A compositor on the manual clock whose owner's seat has one output of `mode`.

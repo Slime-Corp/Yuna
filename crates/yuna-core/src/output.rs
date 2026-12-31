@@ -10,8 +10,6 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Scale, Subpixel};
-use smithay::utils::Transform;
 use wayland_server::Resource;
 use wayland_server::backend::GlobalId;
 use wayland_server::protocol::wl_surface::WlSurface;
@@ -31,6 +29,7 @@ use crate::drawing::capture::Failure;
 use crate::drawing::flights::Flight;
 use crate::drawing::frames::FailedDrawings;
 use crate::drawing::render::Target;
+use crate::output_objects::{OutputName, OutputPlace};
 use crate::session_lock::LockNumber;
 use crate::showing::{HeldFeedback, ToShow};
 use crate::state::State;
@@ -315,8 +314,8 @@ pub(crate) struct OutputState {
     pub id: OutputId,
     /// The seat it belongs to, whose workspaces it shows.
     pub seat: SeatId,
-    /// Smithay's output: what `wl_output` and `xdg-output` tell clients.
-    pub output: Output,
+    /// Its name, which clients and agents are told.
+    pub name: String,
     /// Its `wl_output` global.
     pub global: GlobalId,
     pub mode: OutputMode,
@@ -490,7 +489,7 @@ impl OutputState {
         OutputDescription {
             id: self.id,
             seat: self.seat,
-            name: self.output.name(),
+            name: self.name.clone(),
             mode: self.mode,
             rect: self.rect,
         }
@@ -541,25 +540,14 @@ impl State {
         self.events.output_added_or_removed(id);
         let rect = self.layout.output_rect(id).map_err(refusal)?;
         let identity = screen.identity();
-        let output = Output::new(
-            identity.name.clone(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: identity.make.clone(),
-                model: identity.model.clone(),
-                serial_number: identity.serial.clone(),
-            },
-        );
-        let smithay_mode = smithay_mode(&mode);
-        output.change_current_state(
-            Some(smithay_mode),
-            Some(Transform::Normal),
-            Some(Scale::Fractional(mode.scale().get())),
-            Some((rect.x.round() as i32, rect.y.round() as i32).into()),
-        );
-        output.set_preferred(smithay_mode);
-        let global = output.create_global::<State>(&self.display_handle);
+        let name = OutputName {
+            name: identity.name.clone(),
+            make: identity.make.clone(),
+            model: identity.model.clone(),
+        };
+        self.output_objects
+            .output_added(id, name.clone(), output_place(rect, &mode));
+        let global = yuna_wayland::create_output_global::<State>(&self.display_handle, id.0);
         let colour = self.colour.record(
             mode.hdr()
                 .map_or_else(sdr_description, |monitor| monitor.hdr_description()),
@@ -575,7 +563,7 @@ impl State {
         self.outputs.list.push(OutputState {
             id,
             seat,
-            output,
+            name: name.name,
             global,
             mode,
             rect,
@@ -740,22 +728,11 @@ impl State {
         let output = &mut self.outputs[index];
         if let Some(colour) = colour {
             output.colour = colour;
-            crate::colour::protocol::tell_output_colours_changed(&self.colour, &output.output);
+            crate::colour::protocol::tell_output_colours_changed(&self.colour, id);
         }
-        let (new_mode, old_mode) = (smithay_mode(&mode), smithay_mode(&old));
-        if new_mode != old_mode {
-            // An output announces one mode, the one it has, so that changes in a loop
-            // never grow the list every new client is sent.
-            output.output.delete_mode(old_mode);
-            output.output.set_preferred(new_mode);
-        }
+        let place = output_place(output.rect, &mode);
         // `done` ends what changed, colours included, and is sent even when only they did.
-        output.output.change_current_state(
-            (new_mode != old_mode).then_some(new_mode),
-            None,
-            rescaled.then_some(Scale::Fractional(mode.scale().get())),
-            None,
-        );
+        self.tell_output_changed(id, place);
         self.move_outputs_to_their_places();
         if rescaled {
             self.tell_scale_of(id);
@@ -793,20 +770,19 @@ impl State {
     /// Gives each output the rectangle the layout has for it, and tells the clients of those
     /// that moved their new place.
     fn move_outputs_to_their_places(&mut self) {
-        for output in &mut self.outputs {
-            let Ok(rect) = self.layout.output_rect(output.id) else {
+        for index in 0..self.outputs.len() {
+            let output = &mut self.outputs[index];
+            let (id, mode) = (output.id, output.mode);
+            let Ok(rect) = self.layout.output_rect(id) else {
                 continue;
             };
-            let corner = |rect: Rect| (rect.x.round() as i32, rect.y.round() as i32);
-            let moved = corner(rect) != corner(output.rect);
-            if rect != output.rect {
-                self.events.output_changed(output.id);
+            let before = std::mem::replace(&mut output.rect, rect);
+            if rect != before {
+                self.events.output_changed(id);
             }
-            output.rect = rect;
-            if moved {
-                output
-                    .output
-                    .change_current_state(None, None, None, Some(corner(rect).into()));
+            let place = output_place(rect, &mode);
+            if place != output_place(before, &mode) {
+                self.tell_output_changed(id, place);
             }
         }
     }
@@ -894,8 +870,9 @@ impl State {
         }
         self.display_handle
             .disable_global::<State>(removed.global.clone());
+        self.output_objects.output_removed(id);
         self.retired_globals
-            .push((self.clock.now(), removed.global));
+            .push((self.clock.now(), id, removed.global));
         tracing::info!(output = id.0, "virtual output removed");
         // The outputs left, which take its workspaces, show the change at once (ADR-0052).
         self.mark_layout_changed(Change::InstantFor(BTreeSet::from([seat])));
@@ -914,10 +891,12 @@ impl State {
     pub(crate) fn destroy_retired_globals(&mut self) {
         let now = self.clock.now();
         let display_handle = &self.display_handle;
-        self.retired_globals.retain(|(retired_at, global)| {
+        let output_objects = &mut self.output_objects;
+        self.retired_globals.retain(|(retired_at, output, global)| {
             let keep = now.saturating_sub(*retired_at) < RETIRED_GLOBAL_LIFETIME;
             if !keep {
                 display_handle.remove_global::<State>(global.clone());
+                output_objects.global_destroyed(*output);
             }
             keep
         });
@@ -975,15 +954,17 @@ fn refused_by_screen(why: Refused) -> Refusal {
 /// would be for binding a global that no longer exists.
 pub const RETIRED_GLOBAL_LIFETIME: Duration = Duration::from_secs(10);
 
-/// `mode`'s size and rate as `wl_output` tells them.
-fn smithay_mode(mode: &OutputMode) -> WlMode {
-    WlMode {
-        size: (to_i32(mode.width()), to_i32(mode.height())).into(),
+/// What clients are told of an output of `mode` whose place is `rect`.
+fn output_place(rect: Rect, mode: &OutputMode) -> OutputPlace {
+    OutputPlace {
+        position: (rect.x.round() as i32, rect.y.round() as i32),
+        size: (to_i32(mode.width()), to_i32(mode.height())),
         refresh: to_i32(mode.refresh_millihertz()),
+        scale: mode.scale().get(),
     }
 }
 
-/// A side or a rate as Smithay takes it, as an `i32`: sides are checked against the renderer's
+/// A side or a rate as Wayland tells it, as an `i32`: sides are checked against the renderer's
 /// limit, and rates against 1,000 Hz, far below `i32::MAX`, before they get here.
 pub(crate) fn to_i32(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)

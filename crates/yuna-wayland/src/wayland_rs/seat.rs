@@ -37,13 +37,6 @@ where
     display.create_global::<D, WpCursorShapeManagerV1, _>(CURSOR_SHAPE_VERSION, Global::for_all());
 }
 
-impl Display {
-    /// The object of `id`, while it lives.
-    fn resource<R: Resource>(&self, id: &ObjectId) -> Option<R> {
-        R::from_id(&self.handle, id.raw()?.clone()).ok()
-    }
-}
-
 impl SeatOutbox for Display {
     fn seat_event(&mut self, object: &ObjectId, event: SeatEvent<'_>) {
         let Some(seat) = self.resource::<WlSeat>(object) else {
