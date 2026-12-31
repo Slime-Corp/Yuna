@@ -1215,7 +1215,8 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   column of pixels too many: drawn for nothing, never wrong. Accepted.
 - The scene is fed no colour description: every surface is taken as sRGB. Paid
   at Stage 5. A video's coding shares its place in the scene's table with the description: a batch that then changes both on one
-  node passes through a pair that nobody asked, which a full table would refuse, the node no longer drawn. To set at once by then.
+  node passes through a pair that nobody asked, which a full table would refuse if other nodes share
+  the old one, the node no longer drawn. To set at once by then.
 - The scene trusts the core with the lock: a client's node the core puts under a group marked
   shown while locked shows while locked. The scene refuses only a client's node marked so itself
   ([ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md)).
