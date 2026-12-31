@@ -600,7 +600,7 @@ impl State {
         pointer_of: Option<FrameId>,
         presented: RefreshAt,
     ) {
-        let mut into = match dmabuf.copy_target(&self.drawing.renderer, self.dmabuf_offer) {
+        let mut into = match dmabuf.copy_target(&self.drawing.renderer, self.dmabufs.offer) {
             Ok(into) => into,
             Err(error) => {
                 let output = self.outputs[index].id.0;

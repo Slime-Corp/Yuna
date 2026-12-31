@@ -28,12 +28,6 @@ read again.
   previous state back.
 - Smithay's connector property patch has debt to pay before main uses it
   ([patches](smithay-patches.md)).
-- Smithay's `create_dmabuf` posts `invalid_dimensions` for a width or a height under 1, then goes
-  on: with a height of 0, a plane's offset and stride added past `u32::MAX` panic in a debug
-  build (`src/wayland/dmabuf/mod.rs`, `plane.offset + plane.stride`), which stops Yuna as any
-  panic of its state, and wrap in a release build, where the driver then refuses the buffer. Seen with
-  a test client, in a test not kept since it panics; its fix is a patch to the fork, not made
-  yet.
 
 ## The layout model
 
@@ -89,11 +83,11 @@ read again.
   cannot map: the `dev_t` 0 of the feedback steers only clients that compare it with their GPU,
   as Mesa does, which the protocol tells them not to rely on
   ([ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)).
-  Yuna refuses such a buffer, which ends that client, all its windows with it, if it used
-  `create_immed`. Chromium, by its source, binds version 4, logs an error for device 0, and uses
+  Yuna refuses such a buffer, and its client lives; one that used `create_immed` and does not
+  listen for `failed`, as Mesa does not, shows an empty window without knowing why. Chromium, by its
+  source, binds version 4, logs an error for device 0, and uses
   `create_immed`; what Chromium, Firefox, VA-API's video decoders and NVIDIA's driver send is not
-  verified. Paid at Stage 2a, M2.15 (the other protocols), with Yuna's own `linux-dmabuf`, under
-  [ADR-0131](adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)'s rule.
+  verified. Kept: only where Yuna draws on the processor beside a GPU that programs use.
 - On llvmpipe, `linux-dmabuf` offers no YUV format: a program that shares decoded video as YUV
   dmabufs must draw another way there. Offering them needs each plane's layout checked, as the
   one plane of an RGB format's is. Paid with the GPU's
@@ -105,7 +99,7 @@ read again.
   cannot map (`dri_sw_displaytarget_from_handle`). Yuna refuses such a file before the import;
   only a client that seals its file against writing while Mesa imports it reaches that path,
   and Yuna then refuses the buffer, but the size leaks each time. Not read for lavapipe, which shares
-  that code in part. Looked at again at M2.15, with Yuna's own `linux-dmabuf`.
+  that code in part. Kept: a client that does so harms the Yuna of its own seat alone, and slowly.
 - On the processor, Yuna's default output, 3840 × 2160 at 240 Hz and scale 1.5, does not hold its rate
   when all of it changes at each frame. Windows at the output's scale take 4.2 ms a frame, the period
   4.17; clients that ignore the scale, as `vkcube` does, are resampled: 6 ms, 120 frames a second, 6.7
@@ -1104,7 +1098,7 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 49 fields implements 7 of Smithay's handler traits on
+- One `State` of 48 fields implements 6 of Smithay's handler traits on
   2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).
@@ -1318,10 +1312,6 @@ and Yuna drawing with it
   the processor: a video player must convert its images itself. GLES took YUV on a GPU until M2.9.
   Paid at M2.15, with Yuna's own `linux-dmabuf`: a YUV image needs its matrix and range, which
   `color-representation` gives, and a sampler of its own.
-- Smithay drops the device a client names for its buffer (`set_sampling_device`, of `linux-dmabuf`
-  version 6) unless its DRM backend is built: Yuna takes each dmabuf as one of its own device, and
-  the driver refuses what it cannot read. One device a Yuna today. Paid at M2.15, with Yuna's own
-  `linux-dmabuf`.
 - On one GPU, Yuna's drawing starts after what clients gave the GPU before it: a frame comes as late as
   they are slow ([measurements](measurements.md)). Mesa refuses Yuna a higher priority without a
   privilege (ADR-0226). Agents' Yunas stay so, by ADR-0135; the session's is weighed at Stage 2b.

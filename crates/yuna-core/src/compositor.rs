@@ -570,7 +570,7 @@ impl Compositor {
             (config.seat, config.first_id),
             (config.layout, config.animations),
         )?;
-        let device = state.dmabuf_offer.device;
+        let device = state.dmabufs.offer.device;
         state.drawing.feed_scene(device, config.check_scene);
         let handle = event_loop.handle();
         let (told, source) = waker().map_err(|e| Error::EventLoop(e.to_string()))?;
@@ -1424,7 +1424,7 @@ impl Compositor {
     /// `linux-dmabuf`: those its renderer imports. 0 when the renderer imports none, and Yuna
     /// offers no `linux-dmabuf` global.
     pub fn dmabuf_format_count(&self) -> usize {
-        self.state.dmabuf_offer.formats
+        self.state.dmabufs.offer.formats
     }
 
     /// What it did so far.
@@ -1709,6 +1709,12 @@ impl Compositor {
             self.state.screencopy.records(),
             self.state.wlr_copies.records(),
         ]
+    }
+
+    /// How many buffers being described are kept for `linux-dmabuf`. For tests.
+    #[doc(hidden)]
+    pub fn dmabuf_records(&self) -> usize {
+        self.state.dmabufs.records()
     }
 
     /// The layout model, to read. Windows' ids start at 1 and increase in the order they map.
