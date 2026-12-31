@@ -76,6 +76,13 @@ impl OutputsClient {
         self.dispatch();
     }
 
+    /// Asks one more `xdg-output` of the output bound last, whose removal it may not have read yet.
+    pub fn ask_xdg_output_of_the_last(&mut self) {
+        let manager = self.state.manager.as_ref().expect("zxdg_output_manager_v1");
+        let (_, output, _) = self.state.outputs.last().expect("an output");
+        manager.get_xdg_output(output, &self.queue.handle(), ());
+    }
+
     fn dispatch(&mut self) {
         self.queue
             .dispatch_pending(&mut self.state)

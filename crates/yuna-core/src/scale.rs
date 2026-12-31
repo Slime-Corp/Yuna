@@ -105,7 +105,7 @@ impl State {
         let output = &self.outputs[self.output_index(output)?];
         Some(Preferred {
             scale: output.mode.scale().get(),
-            transform: output.output.current_transform(),
+            transform: Transform::Normal,
         })
     }
 

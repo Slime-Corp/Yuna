@@ -1693,6 +1693,13 @@ impl Compositor {
         self.state.presentation.records()
     }
 
+    /// How many outputs, objects of them and surfaces on them are kept for `wl_output` and
+    /// `xdg-output`. For tests.
+    #[doc(hidden)]
+    pub fn output_records(&self) -> (usize, usize, usize) {
+        self.state.output_objects.records()
+    }
+
     /// The layout model, to read. Windows' ids start at 1 and increase in the order they map.
     pub fn layout(&self) -> &Layout {
         &self.state.layout
@@ -2135,10 +2142,6 @@ impl Compositor {
         }
         // Smithay's popup trees and grabs forget their destroyed popups.
         self.state.popups.cleanup();
-        // Each output forgets the surfaces destroyed since, which it keeps to send `enter` once.
-        for output in &self.state.outputs {
-            output.output.cleanup();
-        }
         self.state.drawing.release_textures();
         self.state.destroy_retired_globals();
         self.state.screencopy.cleanup();
