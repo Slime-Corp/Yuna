@@ -133,7 +133,8 @@ pub const MANAGER_STALL: Duration = Duration::from_secs(10);
 /// counts. A manager that is stalled takes nothing in either.
 pub const STALL_RECHECK: Duration = Duration::from_secs(1);
 
-/// How long Yuna gives turns to its managers and handles their events in one round of its loop, at most: a burst of
+/// How long Yuna gives turns to its managers and handles their events at a time, at most: as a round of its loop
+/// begins, when a manager's time limit comes, and once commands went to them. A burst of
 /// thousands, a program opening its windows, never keeps its loop from its clients for long.
 /// Within it, the slice ends sooner, 1 ms before the earliest deadline armed when the round
 /// began, a frame most often, on the real clock.
@@ -790,7 +791,8 @@ impl Xwayland {
     }
 
     /// Has Yuna's clock give each manager a turn at its earliest time limit, once: one that waits for X11 then looks
-    /// at it once X11 answers. A limit already passed stays armed, or is: its turn comes in this round.
+    /// at it once X11 answers. A limit already passed stays armed, or is: its turn comes in this round, or in the
+    /// next, at once.
     fn follow_limits(&mut self, state: &mut State) {
         for xserver in self.servers.values_mut() {
             let limit = xserver.manager.as_ref().and_then(X11Manager::limit);
