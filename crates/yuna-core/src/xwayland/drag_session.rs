@@ -3,8 +3,8 @@
 //! alone, as the layout's are. `drags.rs` feeds a seat's [`SeatDrags`] what happens, the
 //! pointer's picks and release, the X11 manager's events and the Wayland side's answers, and
 //! carries out the [`Effect`]s it returns: a Wayland target's offer (`selection/drag.rs`), commands for
-//! the seat's X11 manager, events to a Wayland source. `xdnd.rs` speaks XDND on X11's side, on the
-//! manager's thread, and answers the X11 peer at once from what Yuna last told it.
+//! the seat's X11 manager, events to a Wayland source. `xdnd.rs` speaks XDND on X11's side, in the
+//! manager, and answers the X11 peer at once from what Yuna last told it.
 //!
 //! **What a drag is over** ([`Pick`]): among the seat's layout windows shown under the pointer,
 //! never a menu, a tooltip or an X11 drag icon, never a hidden window: a Wayland surface, an X11
@@ -28,7 +28,7 @@
 //! the source's drop or leave, when the drag ends, at [`X11_DROP_TIMEOUT`], and once the pointer
 //! comes over an X11 window, after the release too, so that it never takes an X11 window's
 //! pointer: an InputOnly window, it takes X11's pointer only while the pointer is over an X11
-//! window. Two races are left there, Yuna's loop never waiting for the manager's thread: a source that
+//! window. Two races are left there, Yuna's loop never waiting for Xwayland: a source that
 //! looks for its target before the manager has mapped the proxy, the move and the release in one
 //! round, finds the X11 window under the pointer; and a press that reaches Xwayland before the
 //! manager has unmapped the proxy, in the round of the motion over an X11 window that hid it,

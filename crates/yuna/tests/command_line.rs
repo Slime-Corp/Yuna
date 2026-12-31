@@ -14,12 +14,12 @@ mod scripts;
 
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write as _};
 use std::os::fd::AsFd;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -847,37 +847,26 @@ fn headless_raises_its_open_files_limit_but_not_its_programs() {
     stop_cleanly(&mut running, &socket_path);
 }
 
-/// The stop order at exit (ADR-0152): an X11 connection starts the seat's Xwayland and its
-/// manager, a thread named `yuna-x11-1`; SIGTERM lets the manager go, ends Xwayland and joins
-/// the manager, each within its bound, and the log warns of none left behind.
+/// The stop order at exit (ADR-0152): an X11 connection starts the seat's Xwayland, a child of Yuna's; SIGTERM
+/// ends it within its bound, and the log warns of nothing left behind.
 #[test]
-fn sigterm_ends_xwayland_and_joins_its_manager_within_their_bounds() {
+fn sigterm_ends_xwayland_and_its_manager_within_their_bounds() {
     let (mut running, log, socket_path) =
         start_headless("stop-order", &["--output", "640x360@60,1"]);
     let pid = running.child.id();
     let display = x11_display_number(&mut running);
     let address = SocketAddr::from_abstract_name(format!("/tmp/.X11-unix/X{display}"))
         .expect("an abstract address");
-    let _x11 = UnixStream::connect_addr(&address).expect("the X display takes a connection");
-    let threads = || -> Vec<String> {
-        std::fs::read_dir(format!("/proc/{pid}/task"))
-            .map(|tasks| {
-                tasks
-                    .filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("comm")).ok())
-                    .map(|name| name.trim_end().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !threads().iter().any(|name| name == "yuna-x11-1") {
-        assert!(
-            Instant::now() < deadline,
-            "no manager's thread: {:?}",
-            threads()
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let mut x11 = UnixStream::connect_addr(&address).expect("the X display takes a connection");
+    // Answered, a refusal without the cookie too, once the manager let X11's clients in.
+    x11.set_read_timeout(Some(Duration::from_secs(30)))
+        .expect("a time limit");
+    x11.write_all(&[b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        .expect("X11's opening is sent");
+    x11.read_exact(&mut [0; 8]).expect("Xwayland answers");
+    let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .expect("Yuna's children");
+    assert!(!children.trim().is_empty(), "no Xwayland runs");
     let stopping = Instant::now();
     stop_cleanly(&mut running, &socket_path);
     assert!(
@@ -885,6 +874,12 @@ fn sigterm_ends_xwayland_and_joins_its_manager_within_their_bounds() {
         "stopped in {:?}",
         stopping.elapsed()
     );
+    for child in children.split_whitespace() {
+        assert!(
+            !Path::new(&format!("/proc/{child}")).exists(),
+            "process {child} outlived Yuna"
+        );
+    }
     let log = log.join().expect("the log's reader").expect("the log");
     for left in [
         "not torn down within its bound",

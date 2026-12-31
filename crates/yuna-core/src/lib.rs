@@ -15,13 +15,13 @@
 //! **Threads.** Everything the compositor holds runs on one thread, the *state thread*: the thread
 //! that made it, which runs its event loop, and with it the server around it: MCP's in `yuna mcp`, the
 //! command socket's in `yuna --headless`. It never waits on a client, a program's pipe or an X server:
-//! each source only notes what came, and the loop reads it when it is ready. Beside it run one X11
-//! window manager for each running Xwayland, on a thread of its own (`yuna-x11-<seat>`,
-//! `xwayland/manager/`), which waits on X11 so that the loop never does; and, in `yuna mcp`, the
+//! each source only notes what came, and the loop reads it when it is ready. The X11
+//! window manager of each running Xwayland (`xwayland/manager/`) moves there too, in turns, and gives its turn
+//! back wherever it would wait on X11. Beside it run, in `yuna mcp`, the
 //! threads that encode captures (`yuna-capture`, `yuna-mcp/src/captures.rs`). `yuna mcp`'s front
 //! (`yuna-mcp/src/front/`) holds no compositor: it runs on its process's first thread, and sweeps old
-//! folders on another (`yuna-sweep`). A panic of the state thread is fatal; one of another thread
-//! ends that thread's work alone (`yuna/src/fatal.rs`). Every thread starts through one spawner, and
+//! folders on another (`yuna-sweep`). A panic of the state thread is fatal; one of an X11 manager or of
+//! another thread ends that work alone (`yuna/src/fatal.rs`). Every thread starts through one spawner, and
 //! the table of tasks in `tasks.rs` gives each its owner, its inbox, its stop and its failure.
 //!
 //! **Failures and limits.** What a caller asks and cannot have is an [`Error`], which changes nothing.
