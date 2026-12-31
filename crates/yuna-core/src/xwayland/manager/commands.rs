@@ -7,17 +7,19 @@
 //! between X11's events, and `x11_events.rs` before it answers a selection request; what Yuna
 //! owes is `owed.rs`'s; the state they change is the parent module's.
 
-use x11rb::connection::Connection;
-use x11rb::protocol::sync::{ConnectionExt as _, CreateAlarmAux, Int64, TESTTYPE, VALUETYPE};
-use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConfigureNotifyEvent, ConfigureWindowAux, ConnectionExt as _,
-    EventMask, InputFocus, PropMode, StackMode, Window,
+use uwui_x11::protocol::sync::{
+    CreateAlarm, CreateAlarmValues, Int64, SetCounter, Testtype, Valuetype,
 };
-use x11rb::wrapper::ConnectionExt as _;
+use uwui_x11::protocol::xproto::{
+    ConfigureNotify, ConfigureWindow, ConfigureWindowValues, DeleteProperty, EventMask, InputFocus,
+    KillClient, MapWindow, SetInputFocus, StackMode, Window, atom,
+};
 
 use super::messages::{Command, ManagerEvent};
 use super::owed::Sent;
-use super::{Failure, GoOn, ICONIC_STATE, Manager, ManagerConnection, NORMAL_STATE, lock};
+use super::{
+    CURRENT_TIME, Failure, GoOn, ICONIC_STATE, Manager, ManagerConnection, NONE, NORMAL_STATE, lock,
+};
 use crate::xwayland::properties::X11Rect;
 
 /// The variable that, in a debug build, makes an X11 manager's thread panic when Yuna asks it to
@@ -91,23 +93,21 @@ impl Manager<'_> {
                 if let Some(tracked) = self.windows.get_mut(&window)
                     && std::mem::take(&mut tracked.commits_held)
                 {
-                    connection.change_property32(
-                        PropMode::REPLACE,
+                    connection.set32(
                         window,
                         atoms._XWAYLAND_ALLOW_COMMITS,
-                        AtomEnum::CARDINAL,
+                        atom::CARDINAL,
                         &[1],
                     )?;
                 }
             }
             Command::Ping(window) => {
-                let message = ClientMessageEvent::new(
-                    32,
+                connection.send_message(
+                    window,
                     window,
                     atoms.WM_PROTOCOLS,
-                    [atoms._NET_WM_PING, x11rb::CURRENT_TIME, window, 0, 0],
-                );
-                connection.send_event(false, window, EventMask::NO_EVENT, message)?;
+                    [atoms._NET_WM_PING, CURRENT_TIME, window, 0, 0],
+                )?;
             }
             Command::State { window, state } => {
                 // A command sent before Yuna learnt of a withdrawal would set again the states
@@ -129,13 +129,7 @@ impl Manager<'_> {
                     } else {
                         NORMAL_STATE
                     };
-                    connection.change_property32(
-                        PropMode::REPLACE,
-                        window,
-                        atoms.WM_STATE,
-                        atoms.WM_STATE,
-                        &[wm_state, x11rb::NONE],
-                    )?;
+                    connection.set32(window, atoms.WM_STATE, atoms.WM_STATE, &[wm_state, NONE])?;
                 }
                 let mut names = Vec::new();
                 if state.fullscreen {
@@ -148,13 +142,7 @@ impl Manager<'_> {
                 if state.hidden || state.minimised {
                     names.push(atoms._NET_WM_STATE_HIDDEN);
                 }
-                connection.change_property32(
-                    PropMode::REPLACE,
-                    window,
-                    atoms._NET_WM_STATE,
-                    AtomEnum::ATOM,
-                    &names,
-                )?;
+                connection.set32(window, atoms._NET_WM_STATE, atom::ATOM, &names)?;
             }
             Command::Focus(window) => self.focus(window)?,
             Command::Close(window) => {
@@ -170,15 +158,14 @@ impl Manager<'_> {
                     return Ok(true);
                 };
                 if tracked.properties.protocols.delete_window {
-                    let message = ClientMessageEvent::new(
-                        32,
+                    connection.send_message(
+                        window,
                         window,
                         atoms.WM_PROTOCOLS,
-                        [atoms.WM_DELETE_WINDOW, x11rb::CURRENT_TIME, 0, 0, 0],
-                    );
-                    connection.send_event(false, window, EventMask::NO_EVENT, message)?;
+                        [atoms.WM_DELETE_WINDOW, CURRENT_TIME, 0, 0, 0],
+                    )?;
                 } else {
-                    connection.kill_client(window)?;
+                    connection.send(&KillClient { resource: window })?;
                 }
             }
             Command::Restack(order) => {
@@ -195,12 +182,14 @@ impl Manager<'_> {
                     lower(connection, bottom)?;
                 }
                 for pair in order.windows(2).skip(kept.saturating_sub(1)) {
-                    connection.configure_window(
-                        pair[1],
-                        &ConfigureWindowAux::new()
-                            .sibling(pair[0])
-                            .stack_mode(StackMode::ABOVE),
-                    )?;
+                    connection.send(&ConfigureWindow {
+                        window: pair[1],
+                        value_list: ConfigureWindowValues {
+                            sibling: Some(pair[0]),
+                            stack_mode: Some(StackMode::ABOVE),
+                            ..Default::default()
+                        },
+                    })?;
                 }
                 // The windows past their client's limit, which went below the old bottom, are
                 // above the new one: they go below it again. A restack from a window above the
@@ -293,29 +282,30 @@ impl Manager<'_> {
         if let Some(tracked) = self.windows.get_mut(&window)
             && std::mem::take(&mut tracked.commits_held)
         {
-            connection.delete_property(window, atoms._XWAYLAND_ALLOW_COMMITS)?;
+            connection.send(&DeleteProperty {
+                window,
+                property: atoms._XWAYLAND_ALLOW_COMMITS,
+            })?;
         }
         // Xwayland finds the window under the pointer through X11's stacking: one Yuna never
         // shows must lie below those it does, or it would take their clicks.
         if past_limit {
             lower(connection, window)?;
         }
-        connection.change_property32(
-            PropMode::REPLACE,
+        connection.set32(
             window,
             atoms.WM_STATE,
             atoms.WM_STATE,
-            &[NORMAL_STATE, x11rb::NONE],
+            &[NORMAL_STATE, NONE],
         )?;
         // Yuna draws no frame: none is added around the window.
-        connection.change_property32(
-            PropMode::REPLACE,
+        connection.set32(
             window,
             atoms._NET_FRAME_EXTENTS,
-            AtomEnum::CARDINAL,
+            atom::CARDINAL,
             &[0, 0, 0, 0],
         )?;
-        connection.map_window(window)?;
+        connection.send(&MapWindow { window })?;
         if let Some(tracked) = self.windows.get_mut(&window) {
             tracked.managed = true;
             if !past_limit && !self.clients.contains(&window) {
@@ -364,45 +354,42 @@ impl Manager<'_> {
             return Ok(());
         };
         if tracked.alarm.is_none() {
-            connection.sync_set_counter(counter, Int64 { hi: 0, lo: 0 })?;
+            connection.send(&SetCounter {
+                counter,
+                value: Int64 { hi: 0, lo: 0 },
+            })?;
             // Relative 1, delta 1, positive comparison: the alarm fires at each increase of the
             // counter, as Smithay's (`xwayland/xwm/surface.rs`, MIT) does.
-            let alarm = connection.generate_id()?;
+            let alarm = connection.new_id()?;
             let one = Int64 { hi: 0, lo: 1 };
-            connection.sync_create_alarm(
-                alarm,
-                &CreateAlarmAux::new()
-                    .counter(counter)
-                    .value_type(VALUETYPE::RELATIVE)
-                    .value(one)
-                    .test_type(TESTTYPE::POSITIVE_COMPARISON)
-                    .delta(one)
-                    .events(1),
-            )?;
+            connection.send(&CreateAlarm {
+                id: alarm,
+                value_list: CreateAlarmValues {
+                    counter: Some(counter),
+                    value_type: Some(Valuetype::RELATIVE),
+                    value: Some(one),
+                    test_type: Some(Testtype::POSITIVE_COMPARISON),
+                    delta: Some(one),
+                    events: Some(1),
+                },
+            })?;
             tracked.alarm = Some((alarm, counter));
             self.alarms.insert(alarm, window);
         }
         tracked.commits_held = true;
-        connection.change_property32(
-            PropMode::REPLACE,
+        connection.set32(window, atoms._XWAYLAND_ALLOW_COMMITS, atom::CARDINAL, &[0])?;
+        connection.send_message(
             window,
-            atoms._XWAYLAND_ALLOW_COMMITS,
-            AtomEnum::CARDINAL,
-            &[0],
-        )?;
-        let message = ClientMessageEvent::new(
-            32,
             window,
             atoms.WM_PROTOCOLS,
             [
                 atoms._NET_WM_SYNC_REQUEST,
-                x11rb::CURRENT_TIME,
+                CURRENT_TIME,
                 value as u32,
                 (value >> 32) as u32,
                 0,
             ],
-        );
-        connection.send_event(false, window, EventMask::NO_EVENT, message)?;
+        )?;
         Ok(())
     }
 
@@ -426,28 +413,34 @@ impl Manager<'_> {
                     )
                 });
                 if input {
-                    connection.set_input_focus(InputFocus::NONE, window, x11rb::CURRENT_TIME)?;
+                    connection.send(&SetInputFocus {
+                        revert_to: InputFocus::NONE,
+                        focus: window,
+                        time: CURRENT_TIME,
+                    })?;
                 }
                 if take_focus {
-                    let message = ClientMessageEvent::new(
-                        32,
+                    connection.send_message(
+                        window,
                         window,
                         atoms.WM_PROTOCOLS,
-                        [atoms.WM_TAKE_FOCUS, x11rb::CURRENT_TIME, 0, 0, 0],
-                    );
-                    connection.send_event(false, window, EventMask::NO_EVENT, message)?;
+                        [atoms.WM_TAKE_FOCUS, CURRENT_TIME, 0, 0, 0],
+                    )?;
                 }
             }
             None => {
-                connection.set_input_focus(InputFocus::NONE, x11rb::NONE, x11rb::CURRENT_TIME)?;
+                connection.send(&SetInputFocus {
+                    revert_to: InputFocus::NONE,
+                    focus: NONE,
+                    time: CURRENT_TIME,
+                })?;
             }
         }
-        connection.change_property32(
-            PropMode::REPLACE,
+        connection.set32(
             self.root,
             atoms._NET_ACTIVE_WINDOW,
-            AtomEnum::WINDOW,
-            &[window.unwrap_or(x11rb::NONE)],
+            atom::WINDOW,
+            &[window.unwrap_or(NONE)],
         )?;
         Ok(())
     }
@@ -455,11 +448,13 @@ impl Manager<'_> {
 
 /// Puts `window` at the bottom of X11's stacking, below every sibling.
 fn lower(connection: &ManagerConnection, window: Window) -> Result<(), Failure> {
-    connection.configure_window(
+    connection.send(&ConfigureWindow {
         window,
-        &ConfigureWindowAux::new().stack_mode(StackMode::BELOW),
-    )?;
-    Ok(())
+        value_list: ConfigureWindowValues {
+            stack_mode: Some(StackMode::BELOW),
+            ..Default::default()
+        },
+    })
 }
 
 /// Moves and sizes `window` to `rect`, without a border, and tells it with a synthetic
@@ -471,21 +466,21 @@ fn configure(connection: &ManagerConnection, window: Window, rect: X11Rect) -> R
     let y = i16::try_from(rect.y).unwrap_or(if rect.y < 0 { i16::MIN } else { i16::MAX });
     let side = |value: u32| u16::try_from(value.clamp(1, 32_767)).unwrap_or(u16::MAX);
     let (width, height) = (side(rect.width), side(rect.height));
-    connection.configure_window(
+    connection.send(&ConfigureWindow {
         window,
-        &ConfigureWindowAux::new()
-            .x(i32::from(x))
-            .y(i32::from(y))
-            .width(u32::from(width))
-            .height(u32::from(height))
-            .border_width(0),
-    )?;
-    let notify = ConfigureNotifyEvent {
-        response_type: x11rb::protocol::xproto::CONFIGURE_NOTIFY_EVENT,
-        sequence: 0,
+        value_list: ConfigureWindowValues {
+            x: Some(i32::from(x)),
+            y: Some(i32::from(y)),
+            width: Some(u32::from(width)),
+            height: Some(u32::from(height)),
+            border_width: Some(0),
+            ..Default::default()
+        },
+    })?;
+    let notify = ConfigureNotify {
         event: window,
         window,
-        above_sibling: x11rb::NONE,
+        above_sibling: NONE,
         x,
         y,
         width,
@@ -493,6 +488,5 @@ fn configure(connection: &ManagerConnection, window: Window, rect: X11Rect) -> R
         border_width: 0,
         override_redirect: false,
     };
-    connection.send_event(false, window, EventMask::STRUCTURE_NOTIFY, notify)?;
-    Ok(())
+    connection.send_event(window, EventMask::STRUCTURE_NOTIFY, notify.packet()?)
 }
