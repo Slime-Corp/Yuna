@@ -192,7 +192,7 @@ impl WlrScreencopyView for State {
     }
 
     fn copies_into_dmabufs(&self) -> bool {
-        self.dmabuf_offer.copied_into
+        self.dmabufs.offer.copied_into
     }
 
     /// The renderer may still refuse a dmabuf, when it is copied into.
@@ -201,7 +201,7 @@ impl WlrScreencopyView for State {
         let (width, height) = (to_i32(part.width), to_i32(part.height));
         if let Ok(dmabuf) = get_dmabuf(&buffer) {
             let size = dmabuf.size();
-            let fits = self.dmabuf_offer.copied_into
+            let fits = self.dmabufs.offer.copied_into
                 && (size.w, size.h) == (width, height)
                 && dmabuf.format().code as u32 == DMABUF_FORMAT;
             let dmabuf = dmabuf.clone();

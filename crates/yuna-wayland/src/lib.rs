@@ -39,6 +39,7 @@ pub mod colour;
 pub mod fractional_scale;
 pub mod image_capture;
 pub mod layer_shell;
+pub mod linux_dmabuf;
 pub mod listening;
 pub mod output;
 pub mod presentation;
@@ -57,8 +58,8 @@ pub use types::{ClientId, NewObject, ObjectHandle, ObjectId, ProtocolError, Seri
 pub use wayland_rs::{
     ClientWriter, Display, Global, create_activation_global, create_colour_global,
     create_cursor_shape_global, create_fractional_scale_global, create_image_capture_globals,
-    create_layer_shell_global, create_output_global, create_presentation_global,
-    create_seat_global, create_security_context_global, create_session_lock_global,
+    create_layer_shell_global, create_linux_dmabuf_global, create_output_global,
+    create_presentation_global, create_seat_global, create_security_context_global, create_session_lock_global,
     create_viewporter_global, create_virtual_keyboard_global, create_virtual_pointer_global,
     create_wlr_screencopy_global, create_xdg_output_global,
 };
@@ -101,6 +102,11 @@ pub mod __wayland_rs {
     pub use wayland_protocols::wp::fractional_scale::v1::server::{
         wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
         wp_fractional_scale_v1::WpFractionalScaleV1,
+    };
+    pub use wayland_protocols::wp::linux_dmabuf::zv1::server::{
+        zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
+        zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1,
+        zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     };
     pub use wayland_protocols::wp::presentation_time::server::{
         wp_presentation::WpPresentation, wp_presentation_feedback::WpPresentationFeedback,

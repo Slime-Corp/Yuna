@@ -568,7 +568,7 @@ impl Compositor {
             (config.seat, config.first_id),
             (config.tiling, config.animations),
         )?;
-        let device = state.dmabuf_offer.device;
+        let device = state.dmabufs.offer.device;
         state.drawing.feed_scene(device, config.check_scene);
         let handle = event_loop.handle();
         let (told, source) = waker().map_err(|e| Error::EventLoop(e.to_string()))?;
@@ -1401,7 +1401,7 @@ impl Compositor {
     /// `linux-dmabuf`: those its renderer imports. 0 when the renderer imports none, and Yuna
     /// offers no `linux-dmabuf` global.
     pub fn dmabuf_format_count(&self) -> usize {
-        self.state.dmabuf_offer.formats
+        self.state.dmabufs.offer.formats
     }
 
     /// What it did so far.

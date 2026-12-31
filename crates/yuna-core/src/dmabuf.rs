@@ -4,8 +4,8 @@
 //! when the compositor names no GPU: they never send a dmabuf.
 //!
 //! The global offers the formats the renderer imports (`Renderer::dmabuf_formats`), each a
-//! fourcc code and a modifier, with default feedback, which Smithay offers as version 6: one
-//! tranche of the formats, for the feedback's main device. With `--gpu`, that device is the
+//! fourcc code and a modifier, at version 6, whose feedback is one tranche of the formats, for one
+//! device ([`protocol`]). With `--gpu`, that device is the
 //! render node. On the software device, llvmpipe, it is no device, `dev_t` 0: llvmpipe reads a
 //! buffer with the processor, through a mapping of its file, and no GPU's video memory is its
 //! own ([ADR-0123](../../../docs/adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)).
@@ -16,15 +16,14 @@
 //! cannot map, which Yuna refuses. Without feedback, Mesa's Vulkan takes the compositor to be on
 //! its own GPU, and shares buffers in video memory the processor cannot map. On llvmpipe, only
 //! formats of one plane whose pixels Yuna knows the size of are offered; on any device, at most
-//! [`MAX_OFFERED_FORMATS`], so that the tranche's event fits 4,096 bytes. If the feedback cannot
-//! be made, the global is version 3, the formats alone. A renderer that imports no format gets
-//! no global, and Mesa's clients use `wl_shm`.
+//! [`MAX_OFFERED_FORMATS`], so that the tranche's event fits 4,096 bytes. A renderer that imports
+//! no format gets no global, and Mesa's clients use `wl_shm`.
 //!
-//! Each buffer a client creates is imported at once, so that the client learns at `create`
-//! whether it can be used (`created` or `failed`; with `create_immed`, a failure is the
-//! protocol's error, which ends the client). Parameters that break the protocol (no plane, a
-//! plane past its file's end, parameters used twice) are refused by Smithay with a protocol
-//! error, which ends that client only. A plane must lie in a file that can never shrink, a real
+//! Each buffer a client creates is imported at once, so that the client learns whether it can be
+//! used. One that cannot is refused and its client lives, however it asked
+//! ([the rules](../../../docs/rules/clients-dmabufs.md)): with `create_immed`, whose client has a
+//! `wl_buffer` already, that buffer names no memory and is never drawn ([`shows_nothing`]). A plane
+//! must lie in a file that can never shrink, a real
 //! dma-buf or a file sealed against shrinking: any other fails, since a file shrunk under the
 //! renderer would kill Yuna at drawing. On llvmpipe, a buffer must also lie in its file row by
 //! row, and each plane's file map as llvmpipe maps it, checked before the import and the mapping
@@ -39,26 +38,32 @@
     reason = "a client's dmabuf mapped and unmapped at once, to check that it maps"
 )]
 
-use std::os::fd::BorrowedFd;
-use std::ptr;
+mod protocol;
 
-use drm_fourcc::{DrmFormat, DrmFourcc};
+use std::fs::File;
+use std::io;
+use std::os::fd::{BorrowedFd, OwnedFd};
+use std::ptr;
+use std::sync::Arc;
+
+use drm_fourcc::{DrmFormat, DrmFourcc, DrmModifier};
 use rustix::fs::{FsWord, SealFlags, SeekFrom, fcntl_get_seals, fstatfs, seek};
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use smithay::backend::allocator::Buffer;
-use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::backend::allocator::dmabuf::{Dmabuf, DmabufFlags};
 use smithay::backend::allocator::format::get_bpp;
-use smithay::wayland::dmabuf::{
-    DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier, get_dmabuf,
-};
+use smithay::wayland::dmabuf::get_dmabuf;
 use wayland_server::DisplayHandle;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_render::{DmabufPlane, DmabufTarget, Renderer};
 use yuna_types::DeviceId;
+use yuna_wayland::linux_dmabuf::{DmabufRequest, Image, LinuxDmabufDispatch, ParamsRequest};
+use yuna_wayland::{Display, ObjectHandle, ObjectId};
 
 use crate::drawing::Drawing;
 use crate::drawing::fences::is_unused;
+use crate::dmabuf::protocol::{Described, LinuxDmabuf};
 use crate::state::State;
 
 /// What the `linux-dmabuf` global offers, and how the renderer reads the buffers it takes.
@@ -66,8 +71,7 @@ use crate::state::State;
 pub(crate) struct Offer {
     /// How many formats clients are offered; 0 when there is no global.
     pub formats: usize,
-    /// The device every buffer made through the global is for: the renderer's. Smithay keeps no
-    /// device a client names for one (`zwp_linux_buffer_params_v1.set_sampling_device`).
+    /// The device every buffer made through the global is for: the renderer's.
     pub device: DeviceId,
     /// Whether the renderer reads each plane through a mapping of its file, as llvmpipe does: a
     /// buffer is then offered and taken only in a format of one plane whose pixels Yuna knows the
@@ -76,6 +80,29 @@ pub(crate) struct Offer {
     pub planes_mapped: bool,
     /// Whether the renderer copies an output's frames into clients' dmabufs (`wlr_screencopy.rs`).
     pub copied_into: bool,
+}
+
+/// `linux-dmabuf`: what is offered, and what clients make through it.
+#[derive(Debug)]
+pub(crate) struct Dmabufs {
+    pub offer: Offer,
+    /// None when no global is offered.
+    global: Option<OfferedGlobal>,
+}
+
+#[derive(Debug)]
+struct OfferedGlobal {
+    protocol: LinuxDmabuf,
+    /// The file of the buffers refused, `/dev/null`: there is nothing in it to map or read.
+    nothing: Arc<OwnedFd>,
+}
+
+impl Dmabufs {
+    /// How many buffers being described it keeps a record of.
+    pub(crate) fn records(&self) -> usize {
+        let global = self.global.as_ref();
+        global.map_or(0, |global| global.protocol.records())
+    }
 }
 
 /// The `dev_t` that names no device: Linux gives none the number 0, and DRM's nodes have major
@@ -96,6 +123,17 @@ fn device_number(device: DeviceId) -> u64 {
     match device {
         DeviceId::Processor => NO_DEVICE,
         DeviceId::Gpu { major, minor } => rustix::fs::makedev(major, minor),
+    }
+}
+
+/// The device that a client names by `number`, a `dev_t`: [`device_number`] turned back.
+fn named_device(number: u64) -> DeviceId {
+    match number {
+        NO_DEVICE => DeviceId::Processor,
+        _ => DeviceId::Gpu {
+            major: rustix::fs::major(number),
+            minor: rustix::fs::minor(number),
+        },
     }
 }
 
@@ -189,12 +227,15 @@ pub(crate) fn plane_bytes(buffer: &WlBuffer) -> Option<u64> {
     )
 }
 
-/// Creates the `linux-dmabuf` global for `renderer`, and returns what it offers.
-pub(crate) fn create_global(
-    display: &DisplayHandle,
-    dmabuf_state: &mut DmabufState,
-    renderer: &Renderer,
-) -> Offer {
+/// Whether `dmabuf`, a client's, is one that Yuna refused after its client had its `wl_buffer`: it has
+/// a size and no memory, and is not drawn.
+pub(crate) fn shows_nothing(dmabuf: &Dmabuf) -> bool {
+    // No other has it: a device imports images of modifiers it knows alone.
+    dmabuf.format().modifier == DrmModifier::Invalid
+}
+
+/// Creates the `linux-dmabuf` global for `renderer`, if it imports a format.
+pub(crate) fn create_global(display: &DisplayHandle, renderer: &Renderer) -> Dmabufs {
     let device = renderer.device();
     let planes_mapped = device == DeviceId::Processor;
     let imported = renderer.dmabuf_formats();
@@ -202,11 +243,15 @@ pub(crate) fn create_global(
     let formats = formats_to_offer(imported.into_iter(), planes_mapped);
     let count = formats.len();
     let left_out = left_out - count;
-    let offer = Offer {
+    let offer = |count| Offer {
         formats: count,
         device,
         planes_mapped,
         copied_into: count > 0 && !renderer.dmabuf_copy_formats().is_empty(),
+    };
+    let without = Dmabufs {
+        offer: offer(0),
+        global: None,
     };
     if count == 0 {
         // Lavapipe imports a file through this device alone (ADR-0210).
@@ -219,23 +264,35 @@ pub(crate) fn create_global(
             why,
             "the renderer imports no dmabuf Yuna can offer: no linux-dmabuf global, clients use wl_shm"
         );
-        return offer;
+        return without;
     }
-    match DmabufFeedbackBuilder::new(device_number(device), formats.clone()).build() {
-        Ok(feedback) => {
-            dmabuf_state.create_global_with_default_feedback::<State>(display, &feedback);
-        }
+    let global = match offered(&formats, device) {
+        Ok(global) => global,
         Err(error) => {
             tracing::warn!(
                 %error,
-                "the dmabuf feedback's format table cannot be written; linux-dmabuf is offered \
-                 without it"
+                "the table of the dmabuf formats cannot be written: no linux-dmabuf global, clients \
+                 use wl_shm"
             );
-            dmabuf_state.create_global::<State>(display, formats);
+            return without;
         }
-    }
+    };
+    yuna_wayland::create_linux_dmabuf_global::<State>(display);
     tracing::info!(formats = count, left_out, ?device, "linux-dmabuf offered");
-    offer
+    Dmabufs {
+        offer: offer(count),
+        global: Some(global),
+    }
+}
+
+fn offered(formats: &[DrmFormat], device: DeviceId) -> io::Result<OfferedGlobal> {
+    let formats = formats
+        .iter()
+        .map(|format| (format.code as u32, format.modifier.into()));
+    Ok(OfferedGlobal {
+        protocol: LinuxDmabuf::new(formats.collect(), device_number(device))?,
+        nothing: Arc::new(File::open("/dev/null")?.into()),
+    })
 }
 
 /// The formats of `imported` the global offers: on a device whose planes the processor maps, only
@@ -269,7 +326,7 @@ const TMPFS_MAGIC: FsWord = 0x0102_1994;
 /// Whether every plane of `dmabuf` lies in a file that the renderer may always read: one that
 /// never shrinks and, when the renderer maps planes (`planes_mapped`), a buffer whose rows lie
 /// in its file, in a file that maps as llvmpipe maps it. A renderer may map a plane's file and
-/// read it each time it draws; Smithay checks the plane against the file's size at `create`
+/// read it each time it draws; the plane is checked against the file's size as it is made
 /// only, and catches SIGBUS for `wl_shm` alone. A file shrunk since would kill Yuna with SIGBUS
 /// at drawing (ADR-0080). llvmpipe takes a plain memfd as a plane.
 fn planes_are_safe_to_read(dmabuf: &Dmabuf, planes_mapped: bool) -> bool {
@@ -420,47 +477,140 @@ fn maps_as_llvmpipe_maps_it(fd: BorrowedFd<'_>) -> bool {
     true
 }
 
-impl DmabufHandler for State {
-    fn dmabuf_state(&mut self) -> &mut DmabufState {
-        &mut self.dmabuf_state
+impl LinuxDmabufDispatch for State {
+    type Buffer = Dmabuf;
+
+    fn linux_dmabuf_bound(&mut self, object: &ObjectHandle) {
+        let Some(global) = &self.dmabufs.global else {
+            return;
+        };
+        let display = Display::from_wayland(self.display_handle.clone());
+        for format in global.protocol.told_at_bind(object.version()) {
+            display.send_dmabuf_format(object.id(), format);
+        }
     }
 
-    fn dmabuf_imported(
-        &mut self,
-        _global: &DmabufGlobal,
-        dmabuf: Dmabuf,
-        notifier: ImportNotifier,
-    ) {
+    fn linux_dmabuf_request(&mut self, _object: &ObjectHandle, request: DmabufRequest) {
+        let Some(global) = &mut self.dmabufs.global else {
+            return;
+        };
+        match request {
+            DmabufRequest::Destroy => {}
+            DmabufRequest::CreateParams { id } => global.protocol.params_created(id.id()),
+            // One device reads the buffers of every surface.
+            DmabufRequest::GetDefaultFeedback { id }
+            | DmabufRequest::GetSurfaceFeedback { id, .. } => {
+                let feedback = global.protocol.feedback(id.version());
+                Display::from_wayland(self.display_handle.clone())
+                    .send_dmabuf_feedback(id.id(), &feedback);
+            }
+        }
+    }
+
+    fn dmabuf_params_request(&mut self, params: &ObjectHandle, request: ParamsRequest) {
+        let Some(global) = &mut self.dmabufs.global else {
+            return;
+        };
+        let described = match global.protocol.handle_params_request(params, request) {
+            Ok(Some(described)) => described,
+            Ok(None) => return,
+            Err(error) => return self.post(&error),
+        };
+        let display = Display::from_wayland(self.display_handle.clone());
+        match self.take_dmabuf(described) {
+            Some(dmabuf) => display.send_dmabuf_created::<State>(params.id(), dmabuf),
+            None => display.send_dmabuf_failed(params.id()),
+        }
+    }
+
+    fn dmabuf_created_at_once(&mut self, params: &ObjectHandle, image: Image) -> Option<Dmabuf> {
+        let global = self.dmabufs.global.as_mut()?;
+        let nothing = Arc::clone(&global.nothing);
+        let described = match global.protocol.described(params, image) {
+            Ok(described) => described,
+            Err(error) => {
+                self.post(&error);
+                return None;
+            }
+        };
+        let (size, format) = (described.size, described.format);
+        self.take_dmabuf(described).or_else(|| {
+            Display::from_wayland(self.display_handle.clone()).send_dmabuf_failed(params.id());
+            // No larger than any buffer drawn: what is computed from its size holds.
+            let longest = i32::try_from(self.drawing.longest_side()).unwrap_or(i32::MAX);
+            let size = (size.0.min(longest), size.1.min(longest));
+            let planes = [(nothing, 0, 0)];
+            dmabuf_of(size, format, DrmModifier::Invalid, 0, planes)
+        })
+    }
+
+    fn dmabuf_params_destroyed(&mut self, params: &ObjectId) {
+        if let Some(global) = &mut self.dmabufs.global {
+            global.protocol.params_destroyed(params);
+        }
+    }
+}
+
+yuna_wayland::delegate_linux_dmabuf!(State);
+
+impl State {
+    /// The buffer that a client describes, which the renderer can read for as long as it lives; none,
+    /// said in the log, for any other.
+    fn take_dmabuf(&mut self, described: Described) -> Option<Dmabuf> {
         let Offer {
             device,
             planes_mapped,
             ..
-        } = self.dmabuf_offer;
+        } = self.dmabufs.offer;
+        // One that names no device is for any that Yuna draws on.
+        let device = described.device.map_or(device, named_device);
+        let planes = described
+            .planes
+            .into_iter()
+            .map(|plane| (Arc::new(plane.file), plane.offset, plane.stride));
+        let dmabuf = dmabuf_of(
+            described.size,
+            described.format,
+            described.modifier.into(),
+            described.flags,
+            planes,
+        )?;
         if !planes_are_safe_to_read(&dmabuf, planes_mapped) {
             tracing::debug!("a client's dmabuf lies in a file the renderer cannot always read");
-            notifier.failed();
-            return;
+            return None;
         }
         self.counters.dmabuf_imports += 1;
-        match try_import(&mut self.drawing, &dmabuf, device) {
-            // Its client may have sealed a plane's file against writing while Mesa imported it. A seal is never
-            // taken off, nor a descriptor's mode changed, and the file never shrinks: whatever
-            // its client does, a file that maps now mapped when Mesa mapped it.
-            Ok(()) if planes_mapped && !dmabuf.handles().all(maps_as_llvmpipe_maps_it) => {
-                tracing::debug!("a client's dmabuf stopped mapping while it was imported");
-                notifier.failed();
-            }
-            Ok(()) => {
-                if notifier.successful::<State>().is_err() {
-                    tracing::debug!("a client left before its dmabuf's buffer was created");
-                }
-            }
-            Err(error) => {
-                tracing::debug!(%error, "a client's dmabuf could not be imported");
-                notifier.failed();
-            }
+        if let Err(error) = try_import(&mut self.drawing, &dmabuf, device) {
+            tracing::debug!(%error, "a client's dmabuf could not be imported");
+            return None;
         }
+        // Its client may have sealed a plane's file against writing while Mesa imported it. A seal is never
+        // taken off, nor a descriptor's mode changed, and the file never shrinks: whatever
+        // its client does, a file that maps now mapped when Mesa mapped it.
+        if planes_mapped && !dmabuf.handles().all(maps_as_llvmpipe_maps_it) {
+            tracing::debug!("a client's dmabuf stopped mapping while it was imported");
+            return None;
+        }
+        Some(dmabuf)
     }
+}
+
+/// A buffer as Smithay holds one, which its surfaces read until the core's own store holds them
+/// (M2.16); none without a plane, or of a format DRM does not know.
+fn dmabuf_of(
+    size: (i32, i32),
+    format: u32,
+    modifier: DrmModifier,
+    flags: u32,
+    planes: impl IntoIterator<Item = (Arc<OwnedFd>, u32, u32)>,
+) -> Option<Dmabuf> {
+    let format = DrmFourcc::try_from(format).ok()?;
+    let flags = DmabufFlags::from_bits_retain(flags);
+    let mut dmabuf = Dmabuf::builder(size, format, modifier, flags);
+    for (file, offset, stride) in planes {
+        dmabuf.add_plane(file, offset, stride);
+    }
+    dmabuf.build()
 }
 
 #[cfg(test)]
@@ -500,6 +650,9 @@ mod tests {
         };
         // Linux's `makedev(226, 128)`.
         assert_eq!(device_number(gpu), 226 << 8 | 128);
+        for device in [DeviceId::Processor, gpu] {
+            assert_eq!(named_device(device_number(device)), device);
+        }
     }
 
     /// The bytes of a pixel are known for formats of one plane alone: never for YUV, packed or
