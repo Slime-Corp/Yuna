@@ -15,7 +15,7 @@ A client copies an output by `ext-image-copy-capture-v1` or by `wlr-screencopy-u
 - **Every frame asked is answered**: a client may wait for that answer alone. Asked once its session or its output is gone, it fails as
   `stopped`; asked before its session is destroyed, it is still copied, and counts among its client's. Checked by
   `a_frame_captured_once_its_session_is_over_fails` and `a_frame_that_cannot_be_had_fails_and_says_why`.
-- **A frame's buffer has the size its session was told**, or it fails as `buffer_constraints`. Refused: a larger one, whose edges would
+- **A frame's buffer has the size its session was told**, or it fails for its buffer. Refused: a larger one, whose edges would
   keep what they held. Checked by `a_buffer_of_another_size_fails`.
 - **A client keeps 4 captures at once, all clients 16**, both protocols together (`MAX_CAPTURE_SESSIONS_PER_CLIENT`, `MAX_CAPTURE_SESSIONS`).
   One more is stopped or fails at once, and its client goes on. Checked by `the_capture_bounds_count_both_protocols_together`.
