@@ -4,7 +4,7 @@
 //! `dmabuf.rs`, the preferred scale in `scale.rs`, captures in `capture.rs` and
 //! `screencopy.rs`.
 
-use crate::colour::ColourState;
+use crate::colour::Colour;
 use crate::command::refusal;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -174,8 +174,8 @@ pub(crate) struct State {
     pub committing_client: Option<u64>,
     /// What woke Yuna and what made it draw (`rest.rs`).
     pub rest: crate::rest::RestAudit,
-    /// `color-management-v1`'s identities and feedback objects (`colour/`).
-    pub colour: ColourState,
+    /// `color-management-v1`'s objects, and what each surface declares (`colour/`).
+    pub colour: Colour,
     /// Every Xwayland's X11 windows, and the commands for their managers (`xwayland/windows.rs`).
     pub x11: crate::xwayland::X11Windows,
     /// The commits that wait for their buffer to be drawn.
@@ -228,14 +228,8 @@ impl State {
         yuna_wayland::create_cursor_shape_global::<State>(dh);
         if matches!(served, ServedSeat::Agent(_)) {
             // Shown to every client but the sandboxed ones.
-            yuna_wayland::create_virtual_keyboard_global::<State>(
-                dh,
-                crate::security_context::is_trusted,
-            );
-            yuna_wayland::create_virtual_pointer_global::<State>(
-                dh,
-                crate::security_context::is_trusted,
-            );
+            yuna_wayland::create_virtual_keyboard_global::<State>(dh, is_trusted);
+            yuna_wayland::create_virtual_pointer_global::<State>(dh, is_trusted);
         }
         let mut dmabuf_state = DmabufState::new();
         let dmabuf_offer = crate::dmabuf::create_global(dh, &mut dmabuf_state, &renderer);
@@ -265,7 +259,7 @@ impl State {
             motion: Motion::new(animations),
             counters: Counters::default(),
             sandboxes: {
-                crate::security_context::manager_global(dh);
+                yuna_wayland::create_security_context_global::<State>(dh, is_trusted);
                 Sandboxes::default()
             },
             departed_clients: DepartedClients::default(),
@@ -329,8 +323,8 @@ impl State {
             committed_content: false,
             committing_client: None,
             colour: {
-                crate::colour::protocol::manager_global(dh);
-                ColourState::new()
+                yuna_wayland::create_colour_global::<State>(dh);
+                Colour::default()
             },
             x11: {
                 // Seen by the seat's Xwayland alone (`xwayland/shell.rs`).
@@ -339,17 +333,11 @@ impl State {
             },
             waits: crate::waits::Waits::new().map_err(|e| Error::EventLoop(e.to_string()))?,
             layer_shell: {
-                yuna_wayland::create_layer_shell_global::<State>(
-                    dh,
-                    crate::security_context::is_trusted,
-                );
+                yuna_wayland::create_layer_shell_global::<State>(dh, is_trusted);
                 crate::layer_shell::LayerShell::default()
             },
             session_lock: {
-                yuna_wayland::create_session_lock_global::<State>(
-                    dh,
-                    crate::security_context::is_trusted,
-                );
+                yuna_wayland::create_session_lock_global::<State>(dh, is_trusted);
                 crate::session_lock::SessionLock::default()
             },
         };
@@ -380,6 +368,14 @@ pub(crate) enum Access {
     Full,
     /// All but the sensitive ones: a program its sandbox isolates (`security_context.rs`).
     Sandboxed,
+}
+
+/// Whether `client` may see the sensitive globals: every client but a sandboxed one, and one
+/// Yuna did not insert, which cannot happen.
+pub(crate) fn is_trusted(client: &Client) -> bool {
+    client
+        .get_data::<ClientState>()
+        .is_some_and(|state| state.access != Access::Sandboxed)
 }
 
 /// What Yuna keeps for each client.
@@ -547,8 +543,8 @@ impl CompositorHandler for State {
             self.subsurface_gone(surface, &parent);
         }
         // The boundary: each module of Yuna's own drops its record of the surface.
-        self.colour.surface_destroyed(&surface.id());
         let id = yuna_wayland::ObjectId::from_raw(surface.id());
+        self.colour.surface_destroyed(&id);
         self.viewporter.surface_destroyed(&id);
         self.fractional_scale.surface_destroyed(&id);
         self.output_objects.surface_destroyed(&id);
@@ -654,8 +650,8 @@ impl State {
             // serial pairs the surface with its X11 window here, so that its window takes this very
             // commit.
             let commit = || crate::waits::applied_commit(surface);
-            self.colour.surface_applied(&surface.id(), commit);
             let id = yuna_wayland::ObjectId::from_raw(surface.id());
+            self.colour.surface_applied(&id, commit);
             let never_shown = self.presentation.surface_applied(&id, commit);
             self.discard_feedback(never_shown);
             if get_role(surface) == Some(crate::xwayland::SURFACE_ROLE)

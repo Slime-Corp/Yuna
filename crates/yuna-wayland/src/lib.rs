@@ -35,6 +35,7 @@
 //! - Never uses `unsafe` code.
 
 pub mod activation;
+pub mod colour;
 pub mod fractional_scale;
 pub mod layer_shell;
 pub mod listening;
@@ -42,6 +43,7 @@ pub mod output;
 pub mod presentation;
 pub mod protocol;
 pub mod seat;
+pub mod security_context;
 pub mod session_lock;
 mod types;
 pub mod viewporter;
@@ -51,11 +53,11 @@ pub mod wire;
 
 pub use types::{ClientId, NewObject, ObjectHandle, ObjectId, ProtocolError, Serial};
 pub use wayland_rs::{
-    ClientWriter, Display, Global, create_activation_global, create_cursor_shape_global,
-    create_fractional_scale_global, create_layer_shell_global, create_output_global,
-    create_presentation_global, create_seat_global, create_session_lock_global,
-    create_viewporter_global, create_virtual_keyboard_global, create_virtual_pointer_global,
-    create_xdg_output_global,
+    ClientWriter, Display, Global, create_activation_global, create_colour_global,
+    create_cursor_shape_global, create_fractional_scale_global, create_layer_shell_global,
+    create_output_global, create_presentation_global, create_seat_global,
+    create_security_context_global, create_session_lock_global, create_viewporter_global,
+    create_virtual_keyboard_global, create_virtual_pointer_global, create_xdg_output_global,
 };
 
 /// What each protocol's `delegate_…!` expands to; not part of the public interface, and no file of
@@ -68,6 +70,17 @@ pub mod __wayland_rs {
         ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
         ext_session_lock_v1::ExtSessionLockV1,
     };
+    pub use wayland_protocols::wp::color_management::v1::server::{
+        wp_color_management_output_v1::WpColorManagementOutputV1,
+        wp_color_management_surface_feedback_v1::WpColorManagementSurfaceFeedbackV1,
+        wp_color_management_surface_v1::WpColorManagementSurfaceV1,
+        wp_color_manager_v1::WpColorManagerV1,
+        wp_image_description_creator_icc_v1::WpImageDescriptionCreatorIccV1,
+        wp_image_description_creator_params_v1::WpImageDescriptionCreatorParamsV1,
+        wp_image_description_info_v1::WpImageDescriptionInfoV1,
+        wp_image_description_reference_v1::WpImageDescriptionReferenceV1,
+        wp_image_description_v1::WpImageDescriptionV1,
+    };
     pub use wayland_protocols::wp::cursor_shape::v1::server::{
         wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
         wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
@@ -78,6 +91,10 @@ pub mod __wayland_rs {
     };
     pub use wayland_protocols::wp::presentation_time::server::{
         wp_presentation::WpPresentation, wp_presentation_feedback::WpPresentationFeedback,
+    };
+    pub use wayland_protocols::wp::security_context::v1::server::{
+        wp_security_context_manager_v1::WpSecurityContextManagerV1,
+        wp_security_context_v1::WpSecurityContextV1,
     };
     pub use wayland_protocols::wp::viewporter::server::{
         wp_viewport::WpViewport, wp_viewporter::WpViewporter,

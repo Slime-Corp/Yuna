@@ -51,7 +51,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | fractional-scale-v1 | `wp_fractional_scale_manager_v1` | Offered, every client | SDL3, Aerith | Y | Y1 | Y1 |
 | linux-drm-syncobj-v1 | — | Planned, 2a, M2.15, in the queue of commits; NVIDIA's driver needs it ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)) | Mesa's Vulkan WSI, Xwayland, Chromium | N | Y1 | Y1 |
 | pointer-warp-v1 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Wine, Godot, SDL3 | N (main: Y) | Y1 | Y1 |
-| security-context-v1 | `wp_security_context_manager_v1` | Offered, every client outside a sandbox; what it hides from the others, the rows say ([ADR-0220](adr/0220-sensitive-protocols-hidden-from-sandboxed-programs-data-control-on-every-seat.md)) | Flatpak | Y | Y1 | Y1 |
+| security-context-v1 | `wp_security_context_manager_v1` | Offered, every client outside a sandbox; what it hides from the others, the rows say ([rules](rules/sandboxes.md)) | Flatpak | Y | Y1 | Y1 |
 | single-pixel-buffer-v1 | — | Planned, 2c | mpv, SDL3 | N (in its tests alone) | Y1 | Y1 |
 | tearing-control-v1 | — | Planned, Stage 4 | Mesa's Vulkan WSI, Xwayland | N | Y1 | Y1 |
 | xdg-activation-v1 | `xdg_activation_v1` | Offered, every client | SDL3, Firefox | Y | Y1 | Y1 |

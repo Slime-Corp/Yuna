@@ -239,8 +239,9 @@ read again.
 
 ## Colours
 
-- A client may make any number of `color-management-v1` feedback objects: each is a map entry,
-  made and dropped in constant time, which Yuna checks after every arrangement. Kept: the
+- A client may make any number of `color-management-v1` objects: each is a map entry, made and
+  dropped in constant time, and a feedback object is checked after every arrangement. The maps
+  keep their greatest size until the seat closes, M2.15's last part. Kept: the
   protocol has no graceful refusal, wayland-server bounds no count of objects, and a cap per
   client would end the client ([ADR-0047](adr/0047-color-management-v1-kwins-list.md)).
 - An HDR output's captures show its clients' values unconverted: nothing is drawn in its
@@ -1115,11 +1116,10 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).
-- The boundary's modules, colour management and the X11 shell, keep their records of surfaces
-  and return their notices
+- The X11 shell keeps its records of surfaces and returns its notices
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md)),
-  but their request handlers still receive the whole `State`, as wayland-server's `Dispatch`
-  gives it: that a module reads the core alone and changes it only by what it returns is kept by
+  but its request handler still receives the whole `State`, as wayland-server's `Dispatch`
+  gives it: that it reads the core alone and changes it only by what it returns is kept by
   review, not by a type. Paid with the entry above, at M2.19.
 - wayland-rs grows a client's outgoing buffer, up to its 1 MiB, before it flushes it, and never
   shrinks it, where libwayland flushes at 4 KiB and gives the room back: a healthy client keeps the

@@ -6,19 +6,23 @@
 //! a submodule each.
 
 mod activation;
+mod colour;
 mod fractional_scale;
 mod output;
 mod presentation;
 mod seat;
+mod security_context;
 mod session_lock;
 mod viewporter;
 mod virtual_input;
 
 pub use activation::create_activation_global;
+pub use colour::create_colour_global;
 pub use fractional_scale::create_fractional_scale_global;
 pub use output::{create_output_global, create_xdg_output_global};
 pub use presentation::create_presentation_global;
 pub use seat::{create_cursor_shape_global, create_seat_global};
+pub use security_context::create_security_context_global;
 pub use session_lock::create_session_lock_global;
 pub use viewporter::create_viewporter_global;
 pub use virtual_input::{create_virtual_keyboard_global, create_virtual_pointer_global};
