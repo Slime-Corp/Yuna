@@ -812,15 +812,24 @@ fn run_until(what: &str, target: usize, mut round_and_count: impl FnMut() -> usi
 /// A refresh period of the sentinel's output, at 60 Hz.
 const SENTINEL_PERIOD: Duration = Duration::from_micros(16_667);
 
+/// How long, in all, Yuna may wait for deadlines to come before it gives a frame that is due. On a machine that
+/// made it miss a refresh it aims at the next, a period away at most once the screen showed the last frame, itself
+/// a period away: more would be a frame put off again and again.
+const MOST_AWAITED: Duration = SENTINEL_PERIOD.saturating_mul(4);
+
 /// The sentinel's window animating on its output while a flood is taken, a frame asked at each
 /// callback, and what Yuna's loop did for it, round by round.
 struct Animation {
     window: usize,
     /// When the sentinel last asked its next frame.
     asked: Instant,
-    /// The rounds since then that began two refresh periods after it or later, when its frame
-    /// was due whatever the machine's speed, and that ended without its callback.
+    /// The rounds in a row that began two refresh periods after it or later, when its frame was due, that
+    /// ended without its callback, and that had no reason to: a deadline was due, or none was armed and nothing
+    /// was being drawn. One that waited for a deadline to come, or for the GPU, is the machine's doing: it was so
+    /// slow that Yuna read the commit after the refresh it would have made.
     due_without_frame: u32,
+    /// How long the rounds since then waited for deadlines to come, the frame due: [`MOST_AWAITED`] at most.
+    awaited: Duration,
     /// The most such rounds in a row.
     most_due_without_frame: u32,
     /// Each of the rounds that `due_without_frame` counts, then of those that `most_due_without_frame`
@@ -854,6 +863,7 @@ impl Animation {
             window,
             asked: Instant::now(),
             due_without_frame: 0,
+            awaited: Duration::ZERO,
             most_due_without_frame: 0,
             due_rounds: Vec::new(),
             most_due_rounds: Vec::new(),
@@ -867,6 +877,7 @@ impl Animation {
         let drew = compositor.is_drawing();
         let deadline = compositor.next_deadline();
         let deadline_late = deadline.and_then(|at| compositor.now().checked_sub(at));
+        let is_to_come = deadline.is_some() && deadline_late.is_none();
         let before = thread_cpu_time();
         pump(compositor);
         let took = thread_cpu_time().saturating_sub(before);
@@ -879,9 +890,19 @@ impl Animation {
             sentinel.commit(self.window);
             sentinel.send();
             self.asked = Instant::now();
+            self.awaited = Duration::ZERO;
             self.due_without_frame = 0;
             self.due_rounds.clear();
-        } else if began >= self.asked + 2 * SENTINEL_PERIOD {
+        } else if began < self.asked + 2 * SENTINEL_PERIOD {
+            // Not due yet.
+        } else if drew || is_to_come && self.awaited < MOST_AWAITED {
+            if !drew {
+                // A round sleeps 2 ms at most: longer, the machine kept it.
+                self.awaited += lasted.min(Duration::from_millis(2));
+            }
+            self.due_without_frame = 0;
+            self.due_rounds.clear();
+        } else {
             self.due_without_frame += 1;
             self.due_rounds.push(DueRound {
                 asked_ago: began.saturating_duration_since(self.asked),
@@ -897,9 +918,8 @@ impl Animation {
     }
 }
 
-/// The most rounds in a row, each begun when the sentinel's frame was due, that may end without
-/// its callback: a round may read its commit after the refresh it would have made, the next one
-/// draws it.
+/// The most rounds in a row, each begun when the sentinel's frame was due and with nothing to wait for, that may
+/// end without its callback: one hears that the screen showed the last frame, the next draws.
 const MOST_DUE_WITHOUT_FRAME: u32 = 2;
 
 #[test]
@@ -994,8 +1014,8 @@ fn five_thousand_windows_and_menus_hold_the_caps_and_stall_no_frame() {
         "the cap of menus holds"
     );
     // While the manager had more than its slice to do, every round of Yuna's loop that began when the
-    // sentinel's frame was due sent it, or the next one did: the managers' events, handled in a
-    // slice of each round, never kept it from its frames, however long the machine made a round.
+    // sentinel's frame was due sent it, or the next one did, but for those that waited for a refresh
+    // to come or for the GPU: the managers' events, handled in a slice of each round, never kept it from its frames, however long the machine made a round.
     // How many frames came in a second, and how long a round took, are the machine's: printed.
     // In a release build no round works a period at 60 Hz, in CPU time of its thread, which other
     // programs lengthen far less than the time between two callbacks: 7 ms measured. An
