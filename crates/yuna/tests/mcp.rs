@@ -5392,10 +5392,11 @@ fn a_program_frozen_or_thawed_late_is_as_it_is_told_in(mode: Mode) {
             let frozen = yuna.call("spawn", pace("freeze"));
             assert_eq!(frozen["isError"], json!(false), "{frozen}");
         }
-        let slept = times_slept(pid);
         signal(Signal::STOP);
         let given_up = yuna.call("spawn", pace(late));
         assert_eq!(given_up["isError"], json!(true), "{given_up}");
+        // The call's limit later, it has long been asleep, or stopped, and its init has sent nothing yet.
+        let slept = times_slept(pid);
         signal(Signal::CONT);
         // The init takes the late request before this start, and answers both.
         let after = yuna.call(
@@ -5405,7 +5406,7 @@ fn a_program_frozen_or_thawed_late_is_as_it_is_told_in(mode: Mode) {
         assert_eq!(after["isError"], json!(false), "{after}");
         wait_for(&format!("the program running after a late {late}"), || {
             let told = program(&mut yuna, 0)["run_percent"] == json!(100);
-            // Asleep since it started, it stops or goes on only by the late signal, which it counts.
+            // It stops or goes on only by the late signal, which it counts.
             (told && times_slept(pid) > slept && state_of(pid) == Some('S')).then_some(())
         });
     }
