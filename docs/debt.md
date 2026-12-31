@@ -133,10 +133,6 @@ read again.
   with the keeper that restarts Yuna, at Stage 2b.
 - The development shell's `LD_LIBRARY_PATH` (Vulkan's loader, and libglvnd for EGL) applies to every
   program run in it. Kept: the clients that the tests run need both.
-- A toplevel made again on a surface that kept its old buffer is mapped at its next commit, never
-  configured; xdg-shell calls that its client's error, and wlroots refuses it. Yuna should end
-  that client with a protocol error. Taken up with Yuna's own xdg-shell at Stage 2a, M2.13
-  (xdg-shell and popups).
 - A popup is placed when it is created and when it asks again; a reactive popup
   (`set_reactive`) is not placed again when its window moves or resizes. A popup of a window
   shown on no output is placed without constraint. Taken up with Yuna's own popups at Stage 2a,
@@ -145,19 +141,6 @@ read again.
   Smithay cuts it from its parent before Yuna hears of it. Shown again elsewhere, it is told the new output and still not that it left
   the old: its client may draw it for the finer of the two scales. Taken up with the surfaces' own store at Stage 2a, M2.16 (the store,
   wired).
-- Smithay resets a popup's role when it commits without a buffer, its parent included, before
-  Yuna sees the commit. Yuna dismisses that popup, but cannot let its client show it again: any
-  later commit of it is a protocol error for its client (Smithay `8fd9fe0`,
-  `src/wayland/shell/xdg/mod.rs:1974`), which xdg-shell does not ask. Clients destroy their
-  popups rather than unmap them.
-- `MAX_POPUPS_PER_WINDOW` bounds the popups Yuna tracks on a window, not every `xdg_popup` a
-  client keeps: Smithay lists every live one, dismissed or not, and walks that list, all clients
-  together, when a popup is destroyed or asks a grab. A client that keeps thousands of dismissed
-  popups slows those two requests for every client, until it destroys them.
-- Smithay `8fd9fe0` gives a surface the role it has again: a second `xdg_toplevel` or
-  `xdg_popup` while the first lives, which xdg-shell forbids. Yuna refuses it itself, with
-  `xdg_surface.already_constructed`; for a second `xdg_surface` on the surface, xdg-shell names
-  `xdg_wm_base.role`, which Yuna cannot send: Smithay keeps the `xdg_wm_base` to itself.
 - The owner's seat has no pointer headless, and takes no input: its clients' tokens and popup
   grabs carry a keyboard `enter` serial alone, and they start no drag. Its input comes with the
   desktop's libinput, at Stage 2b.
@@ -796,13 +779,8 @@ Yuna's code were not traced, but where one is named.
   `*_dragged_off_surface/6`, `input_hits_parent_after_falling_through_subsurface/6` and eight of
   `RegionSurfaceInputCombinations`. Kept: Yuna cuts a window to its rectangle as it draws it, and what is
   not seen takes no click ([the seat](rules/seat.md#in-yuna)).
-- **A popup anchored to a rectangle of no size** is refused by Smithay, where xdg-shell allows it
-  (`XdgPopupTest.zero_size_anchor_rect_stable`). Paid at M2.13 (xdg-shell and popups).
 - **Popups whose parent moves** (`XdgPopupTest.when_parent_surface_is_moved_*`): the tests move it by
   hand, which Yuna has not. Paid at Stage 2c, with the interactive move.
-- **A cursor's surface is given an `xdg_surface`**, and refused only as it asks to be a window
-  (`a_cursor_surface_cannot_be_given_a_different_role`): `get_xdg_surface` checks no role, as below. Paid
-  at M2.13 (xdg-shell and popups).
 - **Subsurfaces.** These are the `*Subsurfaces/Subsurface*Test` tests.
   - A desynchronised subsurface's position is applied at its own commit, not its parent's
     (`subsurface_extends_parent_input_region` among others).
@@ -816,14 +794,11 @@ Yuna's code were not traced, but where one is named.
   - Paid at M2.16 (the store, wired behind a switch), which moves the surfaces' own state: M2.5's
     boundary moved the protocol modules' state alone
     ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md)).
-- **xdg-shell.** These are `XdgSurfaceStableTest`, `XdgToplevelStableTest` and
-  `XdgToplevelStableConfigurationTest`.
-  - `get_xdg_surface` on a surface with a role or a buffer raises no error.
-  - A wrong `ack_configure` ends its client with `xdg_wm_base`'s error, not `xdg_surface`'s; one
-    sent before any configure, with `not_constructed`, not `invalid_serial`.
-  - A buffer attached before the configure errors at the commit rather than at once.
-  - A window unmapped and mapped again opens as a new one, centred.
-  - Paid at M2.13 (xdg-shell and popups).
+- **xdg-shell.**
+  - A buffer attached before the first configure is an error at the commit, not at once
+    (`XdgSurfaceStableTest.attaching_buffer_to_unconfigured_xdg_surface_is_an_error`): Smithay keeps what a surface
+    attaches. Paid at M2.16 (the store, wired behind a switch).
+  - A window unmapped and mapped again opens as a new one, centred. Kept: xdg-shell has it start again.
 - **The WLCS seat's windows cannot maximise**, since floating windows do not:
   the four tests of `XdgToplevelStableConfigurationTest` that maximise fail, and the 32 of
   `maximized_xdg_toplevel_is_shrunk_for_exclusive_zone`; that a bar shrinks the tiled windows is held
@@ -840,9 +815,6 @@ Yuna's code were not traced, but where one is named.
 - **A viewport's source out of a buffer whose scale changed without a new one**
   (`source_rectangle_out_of_buffer_bounds_raises_protocol_error`) gets `bad_size`, not `out_of_buffer`:
   the test's source breaks both rules, and Smithay takes a scale with the next buffer. Paid at M2.16.
-- **Decorations.** xdg-decoration's `set_mode` and `unset_mode` are answered with no configure; the two
-  tests that make a decoration again stop there. A decoration asked of version 1 after a buffer raises
-  no error. Paid at M2.13 (xdg-shell and popups), which takes decorations off Smithay.
 - **Captures** (`ExtImageCopyCaptureTest`). A cursor's session tells no place and no image: kept until the
   share picker of Stage 2c, whose programs may ask them. `second_capture_after_damage` gives its surface
   a buffer and tells no damage: Yuna, for which nothing changed then, keeps the frame waiting. Kept.
@@ -922,6 +894,9 @@ Yuna's code were not traced, but where one is named.
   row ended without the sentinel's frame, due, and it passed on its next try. Its cause is not known. 33 runs on GitHub's
   machines and about twelve on a loaded processor showed no such round; neither did a frame held 100 ms in flight, nor
   the loop stopped from 20 to 155 ms. It now tells of each such round when it fails. Looked at again at its next failure.
+- `a_capture_that_waits_for_a_cursor_ends_as_any_other` failed once in CI (2026-12-31), its GPU lost: a deadline was still
+  armed 50 ms after the capture ended, and it passed on its next try. It runs on the real clock, so a slow machine may still
+  be drawing again by then; that this is the cause is not proven. Looked at again at its next failure.
 
 ## XWayland
 

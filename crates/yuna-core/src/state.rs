@@ -21,11 +21,7 @@ use smithay::wayland::compositor::{
     with_states, with_surface_tree_downward,
 };
 use smithay::wayland::dmabuf::get_dmabuf;
-use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
-use smithay::wayland::shell::xdg::dialog::XdgDialogState;
-use smithay::wayland::shell::xdg::{PopupSurface, XDG_POPUP_ROLE, XdgShellState};
 use smithay::wayland::shm::{ShmHandler, ShmState};
-use wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities;
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId, ObjectId};
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_surface::WlSurface;
@@ -43,6 +39,7 @@ use yuna_wayland::layer_shell::{
 };
 use yuna_wayland::seat::CURSOR_ROLE;
 use yuna_wayland::session_lock::SURFACE_ROLE as LOCK_SURFACE_ROLE;
+use yuna_wayland::xdg_shell::POPUP_ROLE;
 
 use crate::clock::{Clock, monotonic_now};
 use crate::compositor::Counters;
@@ -134,8 +131,8 @@ pub(crate) struct State {
     /// compositor ([`ClientProcess::accepted`]).
     pub pidfd_refusal_warned: bool,
     pub compositor_state: CompositorState,
-    pub xdg_shell_state: XdgShellState,
-    _xdg_decoration_state: XdgDecorationState,
+    /// xdg-shell, with xdg-decoration and xdg-dialog: what clients say of their windows and popups.
+    pub xdg_shell: crate::xdg_shell::XdgShell,
     pub shm_state: ShmState,
     /// The seat it serves, and what follows it.
     pub serving: Serving,
@@ -151,10 +148,9 @@ pub(crate) struct State {
     /// `wp_fractional_scale_v1`: who tells each surface its scale (`scale.rs`).
     pub fractional_scale: crate::scale::FractionalScale,
     /// The popups that are open (`popups/tree.rs`).
-    pub popups: Popups<PopupSurface>,
+    pub popups: Popups<WlSurface>,
     /// `xdg-activation-v1`: the tokens asked and given (`activation.rs`).
     pub activation: crate::activation::Activation,
-    _xdg_dialog_state: XdgDialogState,
     /// `ext-image-copy-capture-v1` and its sessions (`screencopy.rs`).
     pub screencopy: Screencopy,
     /// `wlr-screencopy`'s frames, and what each manager last copied (`wlr_screencopy.rs`).
@@ -266,13 +262,12 @@ impl State {
             pidfd_refusal_warned: false,
             // Version 6, so that surfaces are told their preferred buffer scale (`scale.rs`).
             compositor_state: CompositorState::new_v6::<State>(dh),
-            // What Yuna does for every toplevel, which clients show controls for: not minimising,
-            // until the shell shows the minimised windows (ADR-0173).
-            xdg_shell_state: XdgShellState::new_with_capabilities::<State>(
-                dh,
-                [WmCapabilities::Fullscreen, WmCapabilities::Maximize],
-            ),
-            _xdg_decoration_state: XdgDecorationState::new::<State>(dh),
+            xdg_shell: {
+                yuna_wayland::create_xdg_shell_global::<State>(dh);
+                yuna_wayland::create_xdg_decoration_global::<State>(dh);
+                yuna_wayland::create_xdg_dialog_global::<State>(dh);
+                crate::xdg_shell::XdgShell::default()
+            },
             shm_state: ShmState::new::<State>(dh, Vec::new()),
             serving: Serving {
                 served,
@@ -309,7 +304,6 @@ impl State {
                 yuna_wayland::create_activation_global::<State>(dh);
                 crate::activation::Activation::default()
             },
-            _xdg_dialog_state: XdgDialogState::new::<State>(dh),
             screencopy: {
                 yuna_wayland::create_image_capture_globals::<State>(dh, is_trusted);
                 Screencopy::default()
@@ -555,9 +549,10 @@ impl CompositorHandler for State {
         // A client may destroy a toplevel's surface before the toplevel: its window closes then.
         if self.toplevels.contains_key(&surface.id()) {
             self.toplevel_gone(surface);
-        } else if get_role(surface) == Some(XDG_POPUP_ROLE) {
+        } else if get_role(surface) == Some(POPUP_ROLE) {
             self.popup_gone(&id);
         }
+        self.xdg_shell.surface_destroyed(&id);
         if get_role(surface) == Some(crate::xwayland::SURFACE_ROLE) {
             self.x11.shell_surfaces.destroyed(&surface.id());
             self.x11_surface_destroyed(surface);
@@ -664,7 +659,7 @@ impl State {
         }
         if self.toplevels.contains_key(&root.id()) {
             self.toplevel_committed(&root, &surfaces);
-        } else if get_role(&root) == Some(XDG_POPUP_ROLE) {
+        } else if get_role(&root) == Some(POPUP_ROLE) {
             self.popup_committed(&root, &surfaces);
         } else if get_role(&root) == Some(crate::xwayland::SURFACE_ROLE) {
             // An override-redirect window's: a menu or a tooltip.

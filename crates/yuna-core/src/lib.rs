@@ -38,7 +38,6 @@ pub mod colour;
 mod command;
 mod compositor;
 mod congestion;
-mod dialog;
 mod dmabuf;
 mod drawing;
 mod events;
@@ -72,6 +71,7 @@ mod viewporter;
 mod virtual_input;
 mod waits;
 mod wlr_screencopy;
+mod xdg_shell;
 mod xwayland;
 
 use std::ffi::OsString;

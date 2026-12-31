@@ -410,7 +410,7 @@ type Breach = fn(&mut Client, usize);
 /// or `wl_surface` names: an acknowledgement of a serial never sent; the `xdg_surface` destroyed
 /// before its toplevel; a second role on the toplevel's surface, a popup's or a second toplevel's,
 /// on its `xdg_surface` or on a second one; a buffer attached at an offset by a `wl_surface` of
-/// version 6. A buffer before the first acknowledgement is one too.
+/// version 6; a toplevel made again on a surface that kept its buffer. A buffer before the first acknowledgement is one too.
 #[test]
 fn protocol_breaches_end_their_client_alone() {
     let mut compositor = manual_compositor();
@@ -420,23 +420,20 @@ fn protocol_breaches_end_their_client_alone() {
         interface: interface.to_owned(),
         code,
     };
-    let breaches: [(Breach, ProtocolError); 7] = [
+    let breaches: [(Breach, ProtocolError); 9] = [
         (
             |client, w| client.ack_serial(w, u32::MAX),
-            error(
-                "xdg_wm_base",
-                xdg_wm_base::Error::InvalidSurfaceState as u32,
-            ),
+            error("xdg_surface", xdg_surface::Error::InvalidSerial as u32),
         ),
         (
             |client, w| client.destroy_xdg_surface(w),
-            error("xdg_wm_base", xdg_wm_base::Error::Role as u32),
+            error("xdg_surface", xdg_surface::Error::DefunctRoleObject as u32),
         ),
         (
             |client, w| {
                 client.create_popup_on_window_surface(w, Parent::Window(w));
             },
-            error("xdg_wm_base", xdg_wm_base::Error::Role as u32),
+            error("xdg_surface", xdg_surface::Error::AlreadyConstructed as u32),
         ),
         (
             |client, w| {
@@ -456,7 +453,7 @@ fn protocol_breaches_end_their_client_alone() {
             |client, w| {
                 client.create_second_toplevel(w, false);
             },
-            error("xdg_surface", xdg_surface::Error::AlreadyConstructed as u32),
+            error("xdg_wm_base", xdg_wm_base::Error::Role as u32),
         ),
         (
             |client, w| {
@@ -464,6 +461,24 @@ fn protocol_breaches_end_their_client_alone() {
                 client.attach_at_offset(&surface, (100, 100), RED, (5, 0));
             },
             error("wl_surface", wl_surface::Error::InvalidOffset as u32),
+        ),
+        (
+            |client, w| {
+                client.destroy_decoration(w);
+                client.destroy_toplevel(w);
+                client.create_second_toplevel(w, true);
+            },
+            error("xdg_surface", xdg_surface::Error::UnconfiguredBuffer as u32),
+        ),
+        (
+            |client, w| {
+                client.close(w);
+                client.create_second_toplevel(w, false);
+            },
+            error(
+                "xdg_wm_base",
+                xdg_wm_base::Error::InvalidSurfaceState as u32,
+            ),
         ),
     ];
     for (breach, expected) in breaches {

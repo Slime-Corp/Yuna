@@ -9,6 +9,19 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.13 — Menus in Yuna's own store (2026-12-31)
+
+The parity script's CI tier on GitHub's runner (AMD EPYC 7763), 400 runs (seed `1798735814540072497`), the pinned baseline
+`910898b`, where Smithay keeps the menus, against `90b78b5`. **Parity holds**: no figure is worse. `menus` is a window that draws
+under two menus and a submenu; `scaled` has no menu, and shows what the other work since the baseline is worth.
+
+| Scenario | Figure, Yuna's part of a frame | Base | Head | Change |
+|---|---|---:|---:|---:|
+| `menus` | instructions | 141,658 | 119,741 | -15.5 % |
+| `menus` | allocations | 34.9 | 24.6 | -29.4 % |
+| `scaled` | instructions | 107,252 | 97,359 | -9.2 % |
+| `scaled` | allocations | 20 | 19 | -5.0 % |
+
 ## M2.24 — Yuna on its own event loop (2026-12-30)
 
 `nix develop .#parity -c cargo run --release -p yuna-bench -- parity run --base 62a08b3 --head 921530e --scenario idle,partial,many,input`,

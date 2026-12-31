@@ -401,9 +401,9 @@ fn popups_misused_take_nothing_down() {
     let second = client.map_popup(&mut compositor, Parent::Popup(first), menu(), BLUE);
     assert!(!client.popup(second).done);
     client.destroy_popup_role(first);
-    // On the surface of the popup on it: `xdg_wm_base.not_the_topmost_popup`.
+    // `xdg_wm_base.not_the_topmost_popup`.
     let error = client.protocol_error(&mut compositor);
-    assert_eq!((error.interface.as_str(), error.code), ("wl_surface", 2));
+    assert_eq!((error.interface.as_str(), error.code), ("xdg_wm_base", 2));
     drop(client);
     next_boundary(&mut compositor, &mut other);
     next_boundary(&mut compositor, &mut other);
@@ -571,12 +571,12 @@ fn a_popup_dismissed_with_the_older_grab_takes_no_grab() {
     assert_rests(&mut compositor);
 }
 
-/// A popup that commits without a buffer is unmapped, which Smithay takes as the end of its role,
-/// its parent forgotten, before Yuna sees the commit. Yuna dismisses it with the popup over it,
-/// sends neither a configure, gives the keyboard its grab held back to the window, and the next
-/// boundary draws the window without them.
+/// A popup that commits without a buffer is unmapped: the popup over it is dismissed, neither is told a
+/// configure, the keyboard its grab held goes back to the window, and the next boundary draws the
+/// window without them. It is not dismissed itself: a commit without a buffer has it configured
+/// again, and it shows again.
 #[test]
-fn a_popup_that_commits_without_a_buffer_is_dismissed_and_drawn_away() {
+fn a_popup_that_commits_without_a_buffer_is_drawn_away_and_may_show_again() {
     let mut compositor = manual_compositor();
     let mut client = Client::connect(&mut compositor);
     let start = compositor.now();
@@ -603,7 +603,7 @@ fn a_popup_that_commits_without_a_buffer_is_dismissed_and_drawn_away() {
 
     client.unmap_popup(p);
     client.roundtrip(&mut compositor);
-    assert!(client.popup(p).done);
+    assert!(!client.popup(p).done);
     assert!(client.popup(over).done);
     assert_eq!(
         (
@@ -618,8 +618,20 @@ fn a_popup_that_commits_without_a_buffer_is_dismissed_and_drawn_away() {
     assert_eq!(pixel(&mut compositor, 41, 41), RED_PIXEL);
     assert_eq!(pixel(&mut compositor, 60, 60), RED_PIXEL);
     client.destroy_popup(over);
+
+    client.commit_popup(p);
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.popup(p).configures.len(), configures.0 + 1);
+    client.ack_popup(p);
+    client.attach_popup(p, 200, 100, GREEN);
+    client.commit_popup(p);
+    client.roundtrip(&mut compositor);
+    advance_to(&mut compositor, &mut client, boundary(start, 4));
+    assert_eq!(pixel(&mut compositor, 41, 41), GREEN_PIXEL);
     client.destroy_popup(p);
     client.roundtrip(&mut compositor);
+    advance_to(&mut compositor, &mut client, boundary(start, 5));
+    assert_eq!(pixel(&mut compositor, 41, 41), RED_PIXEL);
     assert_rests(&mut compositor);
 }
 

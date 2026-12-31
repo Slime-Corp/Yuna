@@ -1,4 +1,4 @@
-//! `xdg-shell` and `xdg-decoration` in front of the layout model
+//! xdg-shell's windows in front of the layout model
 //! ([ADR-0024](../../../docs/adr/0024-no-title-bars.md),
 //! [ADR-0111](../../../docs/adr/0111-the-layout-models-shape-plain-ids-a-branch-per-seat-asked-and-committed-sizes.md)), and the record of windows
 //! both shells share, [`Toplevel`]: an `xdg_toplevel`, or an X11 window paired with its
@@ -19,36 +19,35 @@
 //! and maximise requests always get a configure, as xdg-shell asks, even when the layout refuses
 //! them or nothing changes. A window the layout refuses to open, or that would pass a cap on
 //! windows ([`MAX_WINDOWS_PER_CLIENT`], [`MAX_WINDOWS`]), is not shown; its client gets frame
-//! callbacks at the hidden windows' rate. A second `xdg_toplevel` on a surface whose first lives
-//! ends its client with xdg-shell's `already_constructed`, which Smithay does not send; one on a
-//! surface its client destroyed is ignored. Popups are in `popups.rs`; activation requests, in
-//! `activation.rs`.
+//! callbacks at the hidden windows' rate. What clients say of their windows, and the protocol's rules,
+//! are in `xdg_shell/`, whose changes are applied here ([`State::ask_xdg_shell`]). Popups are in
+//! `popups.rs`; activation requests, in `activation.rs`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Bound;
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::desktop::utils::bbox_from_surface_tree;
-use smithay::utils::{Logical, Rectangle, Serial};
-use smithay::wayland::compositor::with_states;
-use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
-use smithay::wayland::shell::xdg::{
-    PopupSurface, PositionerState, SurfaceCachedState, ToplevelStateSet, ToplevelSurface,
-    XdgShellHandler, XdgShellState, XdgShellSurfaceUserData, XdgToplevelSurfaceData,
-};
-use wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode;
-use wayland_protocols::xdg::shell::server::{xdg_surface, xdg_toplevel};
-use wayland_server::Resource;
+use smithay::utils::{Logical, Rectangle, SERIAL_COUNTER, Serial};
+use smithay::wayland::compositor::{get_role, give_role};
 use wayland_server::backend::ClientId;
-use wayland_server::protocol::{wl_output, wl_seat, wl_surface::WlSurface};
+use wayland_server::protocol::wl_surface::WlSurface;
+use wayland_server::{DisplayHandle, Resource};
 use yuna_ipc::{Refusal, cut_text};
 use yuna_layout::{MAX_SIZE, OpenOptions, WindowInfo};
 use yuna_motion::Change;
+use yuna_surfaces::UpdateNumber;
 use yuna_types::{OutputId, Rect, Size, WindowId, WindowShell};
+use yuna_wayland::xdg_decoration::{self, DecorationDispatch, DecorationRequest};
+use yuna_wayland::xdg_dialog::{self, DialogDispatch, DialogRequest};
+use yuna_wayland::xdg_shell::{
+    POPUP_ROLE, PopupRequest, PositionerRequest, TOPLEVEL_ROLE, ToplevelConfigure, ToplevelRequest,
+    ToplevelStates, WmBaseRequest, XdgShellDispatch, XdgSurfaceRequest,
+};
+use yuna_wayland::{Display, ObjectHandle, ObjectId};
 
 use crate::activation::TokenOrigin;
 use crate::command::refusal;
@@ -56,12 +55,13 @@ use crate::compositor::{PageAsk, WindowDescription, WindowFrame, WindowPage};
 use crate::drawing::frames::HiddenWait;
 use crate::drawing::render::x11_surface_size;
 use crate::events::cut_in_place;
+use crate::layer_shell::BufferChange;
+use crate::popups::{Place, Popups};
 use crate::rest::DrawCause;
-use crate::state::{ClientState, State, client_number};
+use crate::state::{ClientState, State, client_number, has_pending_buffer, live_wl_surface};
+use crate::waits::{applied_commit, next_commit};
+use crate::xdg_shell::{StateAsked, SurfaceRole, XdgShell, XdgShellChange, XdgShellView};
 use crate::xwayland::{X11Client, X11Toplevel};
-
-/// The `xdg_toplevel` version that has the `suspended` state.
-const SUSPENDED_SINCE: u32 = 6;
 
 /// The most windows one client may have in the layout, so that one client cannot fill it alone
 /// (see [`MAX_WINDOWS`]). A window over the cap is not shown, never a protocol error, so that its
@@ -145,8 +145,8 @@ pub(crate) enum WindowOwner {
 /// The shell behind a window: what its client speaks.
 #[derive(Debug)]
 pub(crate) enum Shell {
-    /// An `xdg_toplevel`.
-    Xdg(ToplevelSurface),
+    /// An `xdg_toplevel`, by its surface: `xdg_shell/` keeps the rest.
+    Xdg(WlSurface),
     /// An X11 window, through its seat's Xwayland.
     X11(X11Toplevel),
 }
@@ -175,17 +175,14 @@ impl Toplevel {
 
     pub fn wl_surface(&self) -> &WlSurface {
         match &self.shell {
-            Shell::Xdg(surface) => surface.wl_surface(),
+            Shell::Xdg(surface) => surface,
             Shell::X11(x11) => &x11.surface,
         }
     }
 
-    /// Its `xdg_toplevel`, for an xdg-shell window.
-    pub fn xdg(&self) -> Option<&ToplevelSurface> {
-        match &self.shell {
-            Shell::Xdg(surface) => Some(surface),
-            Shell::X11(_) => None,
-        }
+    /// Whether it is an xdg-shell window.
+    pub fn is_xdg(&self) -> bool {
+        matches!(self.shell, Shell::Xdg(_))
     }
 
     /// Its X11 window, for an X11 window.
@@ -227,52 +224,22 @@ pub(crate) struct Told {
     pub minimised: bool,
 }
 
-/// The states a toplevel is told: tiled on all four edges always (ADR-0024), then fullscreen,
-/// activated and suspended as given. Built in one order, so that equal sets compare equal and
-/// an unchanged state sends no configure.
-fn toplevel_states(fullscreen: bool, activated: bool, suspended: bool) -> ToplevelStateSet {
-    let mut states = ToplevelStateSet::default();
-    for state in [
-        xdg_toplevel::State::TiledLeft,
-        xdg_toplevel::State::TiledRight,
-        xdg_toplevel::State::TiledTop,
-        xdg_toplevel::State::TiledBottom,
-    ] {
-        states.set(state);
-    }
-    if fullscreen {
-        states.set(xdg_toplevel::State::Fullscreen);
-    }
-    if activated {
-        states.set(xdg_toplevel::State::Activated);
-    }
-    if suspended {
-        states.set(xdg_toplevel::State::Suspended);
-    }
-    states
-}
-
 /// A size the layout asked, in whole logical units, as a configure carries it.
-fn configure_size(size: Size) -> smithay::utils::Size<i32, Logical> {
-    (size.w.round() as i32, size.h.round() as i32).into()
+fn configure_size(size: Size) -> (i32, i32) {
+    (size.w.round() as i32, size.h.round() as i32)
 }
 
 /// A client's minimum and maximum sizes as the layout takes them: 0 on an axis for none, never
 /// above the layout's limit, and a maximum below its minimum dropped, so that a client's
 /// nonsense never keeps its window from opening.
-fn size_limits(surface: &WlSurface) -> (Size, Size) {
-    let (min, max) = with_states(surface, |states| {
-        let mut cached = states.cached_state.get::<SurfaceCachedState>();
-        let current = cached.current();
-        (current.min_size, current.max_size)
-    });
+fn size_limits((min, max): ((i32, i32), (i32, i32))) -> (Size, Size) {
     let axis = |min: i32, max: i32| {
         let min = f64::from(min).clamp(0.0, MAX_SIZE);
         let max = f64::from(max).clamp(0.0, MAX_SIZE);
         (min, if max < min { 0.0 } else { max })
     };
-    let (min_w, max_w) = axis(min.w, max.w);
-    let (min_h, max_h) = axis(min.h, max.h);
+    let (min_w, max_w) = axis(min.0, max.0);
+    let (min_h, max_h) = axis(min.1, max.1);
     (Size { w: min_w, h: min_h }, Size { w: max_w, h: max_h })
 }
 
@@ -301,21 +268,6 @@ fn x11_window_frame(
     })
 }
 
-/// A toplevel's window geometry: the one it set, within its surfaces' bounding box, or that
-/// box.
-fn window_geometry(surface: &WlSurface) -> Rectangle<i32, Logical> {
-    let bbox = bbox_from_surface_tree(surface, (0, 0));
-    let set = with_states(surface, |states| {
-        states
-            .cached_state
-            .get::<SurfaceCachedState>()
-            .current()
-            .geometry
-    });
-    set.and_then(|geometry| geometry.intersection(bbox))
-        .unwrap_or(bbox)
-}
-
 /// The window geometry's size as the layout takes it; none when empty or beyond its limit.
 fn committed_size(geometry: Rectangle<i32, Logical>) -> Option<Size> {
     let size = Size {
@@ -326,32 +278,44 @@ fn committed_size(geometry: Rectangle<i32, Logical>) -> Option<Size> {
     (valid(size.w) && valid(size.h)).then_some(size)
 }
 
-/// The serial of the configure `surface`'s client had acknowledged when it made its current
-/// commit; none before its first acknowledgement.
-fn acked_serial(surface: &ToplevelSurface) -> Option<Serial> {
-    surface.with_cached_state(|state| state.last_acked.as_ref().map(|configure| configure.serial))
+/// The core's name for `surface`, as the protocol modules know it.
+pub(crate) fn id_of(surface: &WlSurface) -> ObjectId {
+    ObjectId::from_raw(surface.id())
 }
 
-/// The size of the configure that `surface`'s client had acknowledged when it made its current
-/// commit; none before its first acknowledgement, and for a configure that let it choose.
-fn acked_size(surface: &ToplevelSurface) -> Option<Size> {
-    let size = surface.with_cached_state(|state| state.last_acked.as_ref()?.state.size)?;
-    Some(Size {
-        w: f64::from(size.w),
-        h: f64::from(size.h),
-    })
+/// What xdg-shell's module reads of the core.
+struct CoreView<'a> {
+    display: &'a DisplayHandle,
+    popups: &'a Popups<WlSurface>,
 }
 
-/// Ends the client that gave a surface a second role object of a kind it has a live one of
-/// already, an `xdg_toplevel` or an `xdg_popup`, with xdg-shell's `already_constructed` on the
-/// new object's `xdg_surface`. Smithay refuses a surface another role, but gives it the one it
-/// has again, while xdg-shell allows one role object at a time.
-pub(crate) fn refuse_second_role(role: &impl Resource) {
-    if let Some(data) = role.data::<XdgShellSurfaceUserData>() {
-        data.xdg_surface().post_error(
-            xdg_surface::Error::AlreadyConstructed,
-            "the surface has a live role object of this kind already",
-        );
+impl XdgShellView for CoreView<'_> {
+    fn role_of(&self, surface: &ObjectId) -> SurfaceRole {
+        let surface = live_wl_surface(self.display, surface);
+        match surface.and_then(|surface| get_role(&surface)) {
+            None => SurfaceRole::None,
+            Some(TOPLEVEL_ROLE) => SurfaceRole::Toplevel,
+            Some(POPUP_ROLE) => SurfaceRole::Popup,
+            Some(_) => SurfaceRole::Other,
+        }
+    }
+
+    fn has_buffer(&self, surface: &ObjectId) -> bool {
+        let surface = live_wl_surface(self.display, surface);
+        surface.is_some_and(|surface| has_buffer(&surface) || has_pending_buffer(&surface))
+    }
+
+    fn has_popup_on(&self, surface: &ObjectId) -> bool {
+        self.popups.on(surface).is_some()
+    }
+
+    fn next_commit(&self, surface: &ObjectId) -> UpdateNumber {
+        let surface = live_wl_surface(self.display, surface);
+        surface.map_or(UpdateNumber(1), |surface| next_commit(&surface))
+    }
+
+    fn next_serial(&self) -> yuna_wayland::Serial {
+        yuna_wayland::Serial(SERIAL_COUNTER.next_serial().into())
     }
 }
 
@@ -439,18 +403,21 @@ impl State {
         };
         let mapped = toplevel.window.is_some();
         let buffer = has_buffer(root);
-        let Some(xdg) = toplevel.xdg() else {
+        if !toplevel.is_xdg() {
             self.x11_toplevel_committed(root, mapped, buffer);
             self.schedule_for_commit(root, surfaces);
             return;
-        };
+        }
+        let id = id_of(root);
+        self.xdg_shell
+            .toplevel_applied(&id, || applied_commit(root));
         match (mapped, buffer) {
             (true, true) => self.update_window(root),
             (true, false) => self.unmap(root),
             (false, true) => self.map(root),
             (false, false) => {
                 // The initial commit, or one again after the client unmapped its window.
-                let opening = !xdg.is_initial_configure_sent();
+                let opening = !self.xdg_shell.is_configured(&id);
                 if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
                     toplevel.refused = false;
                 }
@@ -471,7 +438,7 @@ impl State {
             return None;
         }
         let parent = match &toplevel.shell {
-            Shell::Xdg(surface) => surface.parent(),
+            Shell::Xdg(surface) => self.wl_surface_of(self.xdg_shell.parent(&id_of(surface))?),
             Shell::X11(x11) => self.x11_parent(x11),
         }?;
         self.toplevels
@@ -487,11 +454,12 @@ impl State {
         let Some(toplevel) = self.toplevels.get(&root.id()) else {
             return OpenOptions::default();
         };
-        let (min_size, max_size) = size_limits(root);
-        let parent = toplevel
-            .xdg()
-            .and_then(ToplevelSurface::parent)
-            .and_then(|parent| self.toplevels.get(&parent.id()))
+        let id = id_of(root);
+        let (min_size, max_size) = size_limits(self.xdg_shell.size_limits(&id));
+        let parent = self
+            .xdg_shell
+            .parent(&id)
+            .and_then(|parent| self.toplevels.get(parent.raw()?))
             .and_then(|parent| parent.window);
         let floating = self
             .serving
@@ -522,16 +490,11 @@ impl State {
         let Some(toplevel) = self.toplevels.get(&root.id()) else {
             return;
         };
-        let Some(surface) = toplevel.xdg().cloned() else {
-            return;
+        let states = ToplevelStates {
+            fullscreen: toplevel.wants_fullscreen,
+            ..ToplevelStates::default()
         };
-        let fullscreen = toplevel.wants_fullscreen;
-        surface.with_pending_state(|state| {
-            state.size = Some(configure_size(size));
-            state.states = toplevel_states(fullscreen, false, false);
-        });
-        surface.send_configure();
-        self.counters.configures += 1;
+        self.configure(root, Some(size), states, true);
     }
 
     /// The toplevel's first buffer: it opens in the layout, its size known, unless it would pass
@@ -552,14 +515,14 @@ impl State {
         let (options, geometry) = match x11 {
             Some(x11) => (self.x11_open_options(&x11), Rectangle::default()),
             None => {
-                let geometry = window_geometry(root);
+                let geometry = self.window_geometry(root);
                 let mut options = self.open_options(root);
                 options.committed = committed_size(geometry);
-                options.foretold = self
-                    .toplevels
-                    .get(&root.id())
-                    .and_then(Toplevel::xdg)
-                    .and_then(acked_size);
+                let acknowledged = self.xdg_shell.acknowledged(&id_of(root));
+                options.foretold = acknowledged.map(|(_, (w, h))| Size {
+                    w: f64::from(w),
+                    h: f64::from(h),
+                });
                 (options, geometry)
             }
         };
@@ -672,8 +635,9 @@ impl State {
     /// changed, and its geometry, changed or not, when the commit answers a size that the layout
     /// awaits ([`Toplevel::size_asked`]).
     fn update_window(&mut self, root: &WlSurface) {
-        let geometry = window_geometry(root);
-        let limits = size_limits(root);
+        let geometry = self.window_geometry(root);
+        let id = id_of(root);
+        let limits = size_limits(self.xdg_shell.size_limits(&id));
         let Some(toplevel) = self.toplevels.get_mut(&root.id()) else {
             return;
         };
@@ -694,12 +658,10 @@ impl State {
         // the commit's frame redraws, not the layout.
         let resized = geometry.size != toplevel.geometry.size;
         toplevel.geometry = geometry;
-        let answers = match (&toplevel.shell, toplevel.size_asked) {
-            (Shell::Xdg(surface), Some(asked)) => {
-                acked_serial(surface).is_some_and(|acked| acked.is_no_older_than(&asked))
-            }
-            _ => false,
-        };
+        let answers = toplevel.size_asked.is_some_and(|asked| {
+            let acknowledged = self.xdg_shell.acknowledged(&id);
+            acknowledged.is_some_and(|(serial, _)| Serial::from(serial.0).is_no_older_than(&asked))
+        });
         if (resized || answers)
             && let Some(size) = committed_size(geometry)
         {
@@ -793,7 +755,12 @@ impl State {
             Shell::Xdg(surface) => {
                 let surface = surface.clone();
                 let window = toplevel.window;
-                let sent = self.configure(&surface, told, owed);
+                let states = ToplevelStates {
+                    fullscreen: told.fullscreen,
+                    activated: told.activated,
+                    suspended: told.hidden,
+                };
+                let sent = self.configure(&surface, told.size, states, owed);
                 let awaits = window.is_some_and(|window| self.layout.awaits_commit(window));
                 if let (Some(serial), Some(_), true) = (sent, told.size, awaits)
                     && let Some(toplevel) = self.toplevels.get_mut(&root.id())
@@ -810,37 +777,52 @@ impl State {
         }
     }
 
-    /// Tells an `xdg_toplevel` its size and states, if they changed since its last configure, or
+    /// Tells the `xdg_toplevel` of `root` its size and states, if they changed since its last configure, or
     /// if a request of its client is owed one, and returns the configure's serial; none when
-    /// nothing was sent. A size of none keeps the last one. `suspended` reaches only clients
-    /// whose version has it.
-    fn configure(&mut self, surface: &ToplevelSurface, told: Told, owed: bool) -> Option<Serial> {
-        let suspended = told.hidden && surface.version() >= SUSPENDED_SINCE;
-        surface.with_pending_state(|state| {
-            if let Some(size) = told.size {
-                state.size = Some(configure_size(size));
-            }
-            state.states = toplevel_states(told.fullscreen, told.activated, suspended);
-        });
-        let sent = surface
-            .send_pending_configure()
-            .or_else(|| owed.then(|| surface.send_configure()));
-        if sent.is_some() {
-            self.counters.configures += 1;
-        }
-        sent
+    /// nothing was sent. A size of none keeps the last one.
+    fn configure(
+        &mut self,
+        root: &WlSurface,
+        size: Option<Size>,
+        states: ToplevelStates,
+        is_owed: bool,
+    ) -> Option<Serial> {
+        let view = CoreView {
+            display: &self.display_handle,
+            popups: &self.popups,
+        };
+        let size = size.map(configure_size);
+        let configure =
+            self.xdg_shell
+                .configure_toplevel(&view, &id_of(root), size, states, is_owed)?;
+        self.send_configure(&configure);
+        Some(configure.serial.0.into())
     }
 
-    /// Makes the decoration server side, and tells the client so when it is past its first
-    /// configure: xdg-decoration asks for a configure after each request (ADR-0024).
-    fn decorate_on_server_side(&mut self, toplevel: &ToplevelSurface) {
-        toplevel.with_pending_state(|state| {
-            state.decoration_mode = Some(DecorationMode::ServerSide);
-        });
-        if toplevel.is_initial_configure_sent() {
-            toplevel.send_configure();
+    fn send_configure(&mut self, configure: &ToplevelConfigure) {
+        Display::from_wayland(self.display_handle.clone()).configure_toplevel(configure);
+        self.counters.configures += 1;
+    }
+
+    /// Tells the popup `surface` its `place`.
+    pub(crate) fn tell_popup_place(&mut self, surface: &ObjectId, place: Place) {
+        let view = CoreView {
+            display: &self.display_handle,
+            popups: &self.popups,
+        };
+        if let Some(configure) = self.xdg_shell.configure_popup(&view, surface, place) {
+            Display::from_wayland(self.display_handle.clone()).configure_popup(&configure);
             self.counters.configures += 1;
         }
+    }
+
+    /// A window's geometry: the one its client set, within its surfaces' bounding box, or that box.
+    fn window_geometry(&self, surface: &WlSurface) -> Rectangle<i32, Logical> {
+        let bbox = bbox_from_surface_tree(surface, (0, 0));
+        let set = self.xdg_shell.geometry(&id_of(surface));
+        set.map(|area| Rectangle::new(area.at.into(), area.size.into()))
+            .and_then(|geometry| geometry.intersection(bbox))
+            .unwrap_or(bbox)
     }
 
     /// Asks `window`'s client to close it, whichever its shell (the command `CloseWindow`).
@@ -851,7 +833,11 @@ impl State {
             .and_then(|surface| self.toplevels.get(surface))
             .ok_or(Refusal::UnknownWindow(window))?;
         match &toplevel.shell {
-            Shell::Xdg(surface) => surface.send_close(),
+            Shell::Xdg(surface) => {
+                if let Some(object) = self.xdg_shell.toplevel_of(&id_of(surface)) {
+                    Display::from_wayland(self.display_handle.clone()).close_toplevel(object);
+                }
+            }
             Shell::X11(x11) => {
                 let x11 = x11.clone();
                 self.close_x11(&x11);
@@ -1184,20 +1170,12 @@ impl State {
             };
         }
         let root = toplevel.wl_surface();
-        let (app_id, title) = with_states(root, |states| {
-            states
-                .data_map
-                .get::<XdgToplevelSurfaceData>()
-                .map(|data| {
-                    let data = data.lock().unwrap_or_else(PoisonError::into_inner);
-                    (data.app_id.clone(), data.title.clone())
-                })
-                .unwrap_or_default()
-        });
+        let id = id_of(root);
+        let (app_id, title) = self.xdg_shell.texts(&id);
         WindowFacts {
             shell: WindowShell::Xdg,
-            app_id,
-            title,
+            app_id: app_id.map(str::to_owned),
+            title: title.map(str::to_owned),
             pid: self.client_pid(root),
         }
     }
@@ -1209,11 +1187,8 @@ impl State {
         if let Some(x11) = toplevel.x11() {
             return self.x11.describe(x11).0;
         }
-        with_states(toplevel.wl_surface(), |states| {
-            let data = states.data_map.get::<XdgToplevelSurfaceData>()?;
-            let data = data.lock().unwrap_or_else(PoisonError::into_inner);
-            data.app_id.clone()
-        })
+        let id = id_of(toplevel.wl_surface());
+        self.xdg_shell.texts(&id).0.map(str::to_owned)
     }
 
     /// The process of the window of `toplevel`'s client, as [`State::window_facts`] gives it,
@@ -1232,46 +1207,48 @@ impl State {
             .map(|credentials| credentials.pid)
     }
 
-    fn window_of(&self, surface: &ToplevelSurface) -> Option<WindowId> {
-        self.toplevels
-            .get(&surface.wl_surface().id())
-            .and_then(|toplevel| toplevel.window)
+    fn window_of(&self, surface: &WlSurface) -> Option<WindowId> {
+        self.toplevels.get(&surface.id())?.window
+    }
+
+    /// Whether the client of `window` said it is a modal dialog, and has not taken it back.
+    pub(crate) fn is_modal(&self, window: WindowId) -> bool {
+        let toplevel = self.toplevel_of_window(window);
+        toplevel.is_some_and(|it| self.xdg_shell.is_modal(&id_of(it.wl_surface())))
     }
 
     /// Fullscreen asked by a client. Mapped, the layout decides: the next arrangement answers
     /// with a configure, changed or not; a refusal is logged and answered at once with the
     /// configure it has. Before it is mapped, the window will open so, and a configure says it
     /// if the first one is past.
-    fn request_fullscreen(&mut self, surface: &ToplevelSurface, fullscreen: bool) {
-        let root = surface.wl_surface().clone();
-        let result = self.window_of(surface).map(|window| {
+    fn request_fullscreen(&mut self, root: &WlSurface, fullscreen: bool) {
+        let result = self.window_of(root).map(|window| {
             self.events.window_state_changed(window);
             (window, self.layout.set_fullscreen(window, fullscreen))
         });
         match result {
-            Some((window, outcome)) => self.answer_request(&root, window, outcome),
+            Some((window, outcome)) => self.answer_request(root, window, outcome),
             None => {
                 if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
                     toplevel.wants_fullscreen = fullscreen;
                 }
-                self.answer_before_mapping(&root);
+                self.answer_before_mapping(root);
             }
         }
     }
 
     /// Maximised asked by a client: full width in the layout, answered as fullscreen is.
-    fn request_full_width(&mut self, surface: &ToplevelSurface, full_width: bool) {
-        let root = surface.wl_surface().clone();
+    fn request_full_width(&mut self, root: &WlSurface, full_width: bool) {
         let result = self
-            .window_of(surface)
+            .window_of(root)
             .map(|window| (window, self.layout.set_full_width(window, full_width)));
         match result {
-            Some((window, outcome)) => self.answer_request(&root, window, outcome),
+            Some((window, outcome)) => self.answer_request(root, window, outcome),
             None => {
                 if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
                     toplevel.wants_full_width = full_width;
                 }
-                self.answer_before_mapping(&root);
+                self.answer_before_mapping(root);
             }
         }
     }
@@ -1380,8 +1357,14 @@ impl State {
                 };
                 match &toplevel.shell {
                     Shell::Xdg(surface) => {
-                        surface.send_configure();
-                        self.counters.configures += 1;
+                        let view = CoreView {
+                            display: &self.display_handle,
+                            popups: &self.popups,
+                        };
+                        let configure = self.xdg_shell.configure_again(&view, &id_of(surface));
+                        if let Some(configure) = configure {
+                            self.send_configure(&configure);
+                        }
                     }
                     Shell::X11(x11) => {
                         let x11 = x11.clone();
@@ -1436,7 +1419,7 @@ impl State {
         }
         for (surface, toplevel) in &self.toplevels {
             let alive = match &toplevel.shell {
-                Shell::Xdg(xdg) => xdg.alive(),
+                Shell::Xdg(root) => root.is_alive() && self.xdg_shell.is_toplevel(&id_of(root)),
                 Shell::X11(x11) => x11.surface.is_alive(),
             };
             if !alive {
@@ -1458,7 +1441,7 @@ impl State {
             // is ready once X11 maps it, Yuna having managed it.
             let buffer = has_buffer(toplevel.wl_surface());
             let configured = match &toplevel.shell {
-                Shell::Xdg(xdg) => xdg.is_initial_configure_sent(),
+                Shell::Xdg(root) => self.xdg_shell.is_configured(&id_of(root)),
                 Shell::X11(x11) => self.x11.is_mapped(x11),
             };
             let mapped = toplevel.window.is_some();
@@ -1552,134 +1535,198 @@ impl State {
     /// Answers a request made before the window is mapped: after its first configure, with a new
     /// one that carries what it asked; before, the first configure will.
     fn answer_before_mapping(&mut self, root: &WlSurface) {
-        let opened = self
-            .toplevels
-            .get(&root.id())
-            .and_then(Toplevel::xdg)
-            .is_some_and(ToplevelSurface::is_initial_configure_sent);
-        if opened {
+        if self.xdg_shell.is_configured(&id_of(root)) {
             self.send_opening_configure(root);
         }
     }
 }
 
-impl XdgShellHandler for State {
-    fn xdg_shell_state(&mut self) -> &mut XdgShellState {
-        &mut self.xdg_shell_state
-    }
-
-    /// Its title is read where windows are described; this marks that it may have changed. A
-    /// window not yet mapped is read as it opens.
-    fn title_changed(&mut self, surface: ToplevelSurface) {
-        if let Some(window) = self.window_of(&surface) {
-            self.events.window_texts_changed(window);
-        }
-    }
-
-    /// As [`XdgShellHandler::title_changed`], for its application id.
-    fn app_id_changed(&mut self, surface: ToplevelSurface) {
-        if let Some(window) = self.window_of(&surface) {
-            self.events.window_texts_changed(window);
-        }
-    }
-
-    fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        let id = surface.wl_surface().id();
-        // A second toplevel would replace Yuna's record of the first, whose window would then
-        // stay in the layout for ever.
-        if self.toplevels.contains_key(&id) {
-            refuse_second_role(surface.xdg_toplevel());
-            return;
-        }
-        // Smithay makes a toplevel on an `xdg_surface` whose surface its client destroyed: there
-        // is nothing to show, and a record of it would outlive the surface.
-        if !surface.wl_surface().is_alive() {
-            tracing::debug!("a toplevel on a destroyed surface is ignored");
-            return;
-        }
-        // The configure waits for the initial commit, where the client's limits are known.
-        self.toplevels
-            .insert(id, Toplevel::new(Shell::Xdg(surface)));
-    }
-
-    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        // A second toplevel Yuna refused is not the one it keeps for the surface.
-        let kept = self
-            .toplevels
-            .get(&surface.wl_surface().id())
-            .and_then(Toplevel::xdg)
-            .is_some_and(|kept| kept.xdg_toplevel() == surface.xdg_toplevel());
-        if kept {
-            self.toplevel_gone(surface.wl_surface());
-            // What it asked before is not its surface's next window's.
-            self.apply_waiting(surface.wl_surface());
-        }
-    }
-
-    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
-        self.popup_created(surface, positioner);
-    }
-
-    fn grab(&mut self, surface: PopupSurface, _seat: wl_seat::WlSeat, serial: Serial) {
-        self.popup_grab_requested(surface, serial);
-    }
-
-    fn reposition_request(
+impl State {
+    /// Runs `ask` on xdg-shell's module, then applies what it answers. True if one ends its client for an
+    /// error.
+    fn ask_xdg_shell(
         &mut self,
-        surface: PopupSurface,
-        positioner: PositionerState,
-        token: u32,
-    ) {
-        self.popup_reposition_requested(surface, positioner, token);
+        ask: impl FnOnce(&mut XdgShell, &CoreView<'_>) -> Vec<XdgShellChange>,
+    ) -> bool {
+        let view = CoreView {
+            display: &self.display_handle,
+            popups: &self.popups,
+        };
+        let changes = ask(&mut self.xdg_shell, &view);
+        let mut is_error = false;
+        for change in changes {
+            is_error |= matches!(change, XdgShellChange::PostError(_));
+            self.apply_xdg_shell_change(change);
+        }
+        is_error
     }
 
-    fn popup_destroyed(&mut self, surface: PopupSurface) {
-        self.popup_destroyed(&surface);
-        self.apply_waiting(surface.wl_surface());
+    fn apply_xdg_shell_change(&mut self, change: XdgShellChange) {
+        match change {
+            XdgShellChange::PostError(error) => {
+                Display::from_wayland(self.display_handle.clone()).post_error(&error);
+            }
+            XdgShellChange::ToplevelMade { surface } => {
+                if let Some(surface) = self.wl_surface_of(&surface) {
+                    // It has none, or this one.
+                    let _ = give_role(&surface, TOPLEVEL_ROLE);
+                    // The configure waits for the initial commit, where the client's limits are known.
+                    let toplevel = Toplevel::new(Shell::Xdg(surface.clone()));
+                    self.toplevels.insert(surface.id(), toplevel);
+                }
+            }
+            XdgShellChange::PopupMade { surface } => {
+                if let Some(surface) = self.wl_surface_of(&surface) {
+                    let _ = give_role(&surface, POPUP_ROLE);
+                    self.open_popup(&surface);
+                }
+            }
+            XdgShellChange::ConfigureToplevel(configure) => self.send_configure(&configure),
+            XdgShellChange::ConfigureOwed { surface } => {
+                let toplevel = surface.raw().and_then(|it| self.toplevels.get_mut(it));
+                let Some(toplevel) = toplevel else {
+                    return;
+                };
+                if toplevel.window.is_some() {
+                    toplevel.configure_owed = true;
+                    self.mark_layout_changed(Change::Animated);
+                } else {
+                    let root = toplevel.wl_surface().clone();
+                    self.send_opening_configure(&root);
+                }
+            }
+            // They are read where windows are described; this marks that they may have changed. A window
+            // not yet mapped is read as it opens.
+            XdgShellChange::TextsChanged { surface } => {
+                let toplevel = surface.raw().and_then(|it| self.toplevels.get(it));
+                if let Some(window) = toplevel.and_then(|toplevel| toplevel.window) {
+                    self.events.window_texts_changed(window);
+                }
+            }
+            XdgShellChange::StateAsked { surface, state } => {
+                if let Some(root) = self.wl_surface_of(&surface) {
+                    match state {
+                        StateAsked::Fullscreen(is_so) => self.request_fullscreen(&root, is_so),
+                        StateAsked::Maximised(is_so) => self.request_full_width(&root, is_so),
+                        StateAsked::Minimised => self.request_minimise(&root),
+                    }
+                }
+            }
+            XdgShellChange::Reposition { surface } => self.place_and_configure_popup(&surface),
+            XdgShellChange::Grab { surface, serial } => {
+                if let Some(surface) = self.wl_surface_of(&surface) {
+                    self.popup_grab_requested(&surface, serial.0.into());
+                }
+            }
+        }
     }
 
-    fn fullscreen_request(
+    /// The client of `surface` asks for a commit that does `buffer`, which nothing took yet. True if it is
+    /// ended for an error of xdg-shell.
+    pub(crate) fn xdg_shell_pre_commit(
         &mut self,
-        surface: ToplevelSurface,
-        _output: Option<wl_output::WlOutput>,
-    ) {
-        self.request_fullscreen(&surface, true);
-    }
-
-    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        self.request_fullscreen(&surface, false);
-    }
-
-    fn maximize_request(&mut self, surface: ToplevelSurface) {
-        self.request_full_width(&surface, true);
-    }
-
-    fn minimize_request(&mut self, surface: ToplevelSurface) {
-        self.request_minimise(surface.wl_surface());
-    }
-
-    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        self.request_full_width(&surface, false);
+        surface: &WlSurface,
+        buffer: BufferChange,
+    ) -> bool {
+        self.ask_xdg_shell(|module, view| module.pre_commit(view, &id_of(surface), buffer))
     }
 }
 
-impl XdgDecorationHandler for State {
-    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
-        self.decorate_on_server_side(&toplevel);
+impl XdgShellDispatch for State {
+    fn wm_base_request(&mut self, object: &ObjectHandle, request: WmBaseRequest) {
+        self.ask_xdg_shell(|module, view| module.handle_wm_base_request(view, object, request));
     }
 
-    fn request_mode(&mut self, toplevel: ToplevelSurface, _mode: DecorationMode) {
-        self.decorate_on_server_side(&toplevel);
+    fn positioner_request(&mut self, object: &ObjectHandle, request: PositionerRequest) {
+        self.ask_xdg_shell(|module, _| module.handle_positioner_request(object, request));
     }
 
-    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
-        self.decorate_on_server_side(&toplevel);
+    fn xdg_surface_request(&mut self, object: &ObjectHandle, request: XdgSurfaceRequest) {
+        self.ask_xdg_shell(|module, view| module.handle_xdg_surface_request(view, object, request));
     }
 
-    /// Nothing to undo: Yuna draws no decorations in either mode (ADR-0024), and a client that
-    /// destroys its decoration object draws its own from then on.
-    fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {}
+    fn toplevel_request(&mut self, object: &ObjectHandle, request: ToplevelRequest) {
+        self.ask_xdg_shell(|module, view| module.handle_toplevel_request(view, object, request));
+    }
+
+    fn popup_request(&mut self, object: &ObjectHandle, request: PopupRequest) {
+        self.ask_xdg_shell(|module, view| module.handle_popup_request(view, object, request));
+    }
+
+    fn positioner_destroyed(&mut self, object: &ObjectId) {
+        self.xdg_shell.positioner_destroyed(object);
+    }
+
+    fn xdg_surface_destroyed(&mut self, object: &ObjectId) {
+        self.xdg_shell.xdg_surface_destroyed(object);
+    }
+
+    fn toplevel_destroyed(&mut self, object: &ObjectId) {
+        let surface = self.xdg_shell.surface_of(object).and_then(ObjectId::raw);
+        let toplevel = surface.and_then(|surface| self.toplevels.get(surface));
+        let Some(root) = toplevel.map(|toplevel| toplevel.wl_surface().clone()) else {
+            return;
+        };
+        // Before its texts are forgotten: its closing tells them.
+        self.toplevel_gone(&root);
+        self.xdg_shell.role_destroyed(object);
+        // What it asked before is not its surface's next window's.
+        self.apply_waiting(&root);
+    }
+
+    fn popup_destroyed(&mut self, object: &ObjectId) {
+        let Some(surface) = self.xdg_shell.surface_of(object).cloned() else {
+            return;
+        };
+        self.popup_gone(&surface);
+        self.xdg_shell.role_destroyed(object);
+        if let Some(surface) = self.wl_surface_of(&surface) {
+            self.apply_waiting(&surface);
+        }
+    }
 }
+
+impl DecorationDispatch for State {
+    fn decoration_manager_request(
+        &mut self,
+        object: &ObjectHandle,
+        request: xdg_decoration::ManagerRequest,
+    ) {
+        self.ask_xdg_shell(|module, view| {
+            module.handle_decoration_manager_request(view, object, request)
+        });
+    }
+
+    fn decoration_request(&mut self, object: &ObjectHandle, request: DecorationRequest) {
+        self.ask_xdg_shell(|module, view| module.handle_decoration_request(view, object, request));
+    }
+
+    fn decoration_destroyed(&mut self, object: &ObjectId) {
+        self.xdg_shell.decoration_destroyed(object);
+    }
+}
+
+impl DialogDispatch for State {
+    fn dialog_manager_request(
+        &mut self,
+        object: &ObjectHandle,
+        request: xdg_dialog::ManagerRequest,
+    ) {
+        self.ask_xdg_shell(|module, _| module.handle_dialog_manager_request(object, request));
+    }
+
+    fn dialog_request(&mut self, object: &ObjectHandle, request: DialogRequest) {
+        self.xdg_shell.handle_dialog_request(object, request);
+    }
+
+    fn dialog_destroyed(&mut self, object: &ObjectId) {
+        self.xdg_shell.dialog_destroyed(object);
+    }
+}
+
+yuna_wayland::delegate_xdg_shell!(State);
+yuna_wayland::delegate_xdg_decoration!(State);
+yuna_wayland::delegate_xdg_dialog!(State);
 
 #[cfg(test)]
 mod tests;

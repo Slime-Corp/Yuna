@@ -53,6 +53,9 @@ pub mod virtual_input;
 mod wayland_rs;
 pub mod wire;
 pub mod wlr_screencopy;
+pub mod xdg_decoration;
+pub mod xdg_dialog;
+pub mod xdg_shell;
 
 pub use types::{ClientId, NewObject, ObjectHandle, ObjectId, ProtocolError, Serial};
 pub use wayland_rs::{
@@ -61,7 +64,8 @@ pub use wayland_rs::{
     create_layer_shell_global, create_linux_dmabuf_global, create_output_global,
     create_presentation_global, create_seat_global, create_security_context_global,
     create_session_lock_global, create_viewporter_global, create_virtual_keyboard_global,
-    create_virtual_pointer_global, create_wlr_screencopy_global, create_xdg_output_global,
+    create_virtual_pointer_global, create_wlr_screencopy_global, create_xdg_decoration_global,
+    create_xdg_dialog_global, create_xdg_output_global, create_xdg_shell_global,
 };
 
 /// What each protocol's `delegate_…!` expands to; not part of the public interface, and no file of
@@ -120,6 +124,17 @@ pub mod __wayland_rs {
     };
     pub use wayland_protocols::xdg::activation::v1::server::{
         xdg_activation_token_v1::XdgActivationTokenV1, xdg_activation_v1::XdgActivationV1,
+    };
+    pub use wayland_protocols::xdg::decoration::zv1::server::{
+        zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+        zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
+    };
+    pub use wayland_protocols::xdg::dialog::v1::server::{
+        xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1,
+    };
+    pub use wayland_protocols::xdg::shell::server::{
+        xdg_popup::XdgPopup, xdg_positioner::XdgPositioner, xdg_surface::XdgSurface,
+        xdg_toplevel::XdgToplevel, xdg_wm_base::XdgWmBase,
     };
     pub use wayland_protocols::xdg::xdg_output::zv1::server::{
         zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1::ZxdgOutputV1,

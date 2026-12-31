@@ -25,7 +25,6 @@ use smithay::backend::renderer::{
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::{SurfaceData, with_states};
 use smithay::wayland::dmabuf::get_dmabuf;
-use smithay::wayland::shell::xdg::PopupSurface;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_surface::WlSurface;
@@ -248,7 +247,7 @@ fn window_elements(
 /// window: a menu may overflow it.
 fn popup_elements(
     renderer: &mut NoDrawing,
-    popups: &[Popup<PopupSurface>],
+    popups: &[Popup<WlSurface>],
     rect: Rect,
     alpha: f32,
     output: &OutputState,
@@ -257,7 +256,7 @@ fn popup_elements(
     let mut elements = Vec::new();
     for popup in popups.iter().rev() {
         let corner = popup_surface_corner(rect, (popup.at, popup.geometry), output);
-        let surface = popup.shown.wl_surface();
+        let surface = &popup.shown;
         elements.extend(tree_elements(
             renderer,
             surface,
