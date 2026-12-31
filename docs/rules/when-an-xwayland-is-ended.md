@@ -12,7 +12,7 @@ Every X11 program of a seat ends with its Xwayland, and what the user did not sa
   `a_stalled_managers_xwayland_ends_and_the_next_program_gets_a_new_one`, the minute by
   `a_stall_is_looked_at_again_while_xwayland_works_for_a_minute_at_most`.
 - **The kernel tells that Xwayland works, not that it works for its manager.** A manager that would never be answered, a program holding the
-  server for itself (`GrabServer`), is so left the minute too as long as any X11 program draws. Accepted: a minute frozen costs less than
+  X11 server for itself, is so left the minute too as long as any X11 program draws. Accepted: a minute frozen costs less than
   programs closed for being many.
 - **What Yuna owes its manager past the bound ends it at once**, at work or not: the memory is all programs'. Checked by
   `a_manager_owed_past_its_bound_ends_its_xwayland_and_the_next_program_gets_a_new_one`.

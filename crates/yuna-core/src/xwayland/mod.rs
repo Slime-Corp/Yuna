@@ -425,11 +425,15 @@ impl Suspicion {
         let Some(before) = before.filter(|before| before.since == self.since) else {
             return true;
         };
-        let at_work = match (self.work, before.work) {
+        self.is_at_work_since(before) && now.saturating_duration_since(self.since) < LONGEST_ANSWER
+    }
+
+    /// Whether its Xwayland worked since `before`.
+    fn is_at_work_since(self, before: Suspicion) -> bool {
+        match (self.work, before.work) {
             (Some(work), Some(earlier)) => work.went_on_since(earlier),
             _ => false,
-        };
-        at_work && now.saturating_duration_since(self.since) < LONGEST_ANSWER
+        }
     }
 }
 
@@ -864,18 +868,20 @@ impl Xwayland {
         };
         let before = xserver.stall_suspected.replace(seen);
         if seen.asks_another_look(before, now) {
-            tracing::debug!(
-                seat = xserver.seat.0,
-                owed_for = ?since.elapsed(),
-                "Xwayland's manager takes none of Yuna's commands: it is looked at again"
-            );
+            if before.is_none_or(|before| before.since != since) {
+                tracing::info!(
+                    seat = xserver.seat.0,
+                    owed_for = ?since.elapsed(),
+                    "Xwayland is slow to answer its manager: it is looked at again until it does"
+                );
+            }
             xserver.arm_watchdog(id, now + STALL_RECHECK, handle);
             return;
         }
         tracing::warn!(
             seat = xserver.seat.0,
             owed_for = ?since.elapsed(),
-            hung = since.elapsed() < LONGEST_ANSWER,
+            at_work = before.is_some_and(|before| seen.is_at_work_since(before)),
             "Xwayland's manager takes none of Yuna's commands: it is stalled, and Xwayland ends"
         );
         xserver.end(handle);
