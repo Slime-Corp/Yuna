@@ -879,11 +879,12 @@ Yuna's code were not traced, but where one is named.
   and no budget holds with programs open
   ([ADR-0100](adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)). Paid at Stage 2b, with
   the owner's runs on the laptop.
-- A frame of a client's makes Yuna's own code allocate nothing, once warm; a change of the layout
-  and an answer to an agent still allocate, some 5 blocks a frame in the parity script's
-  `motion`, whose windows are moved every few frames. The target is none on a moving frame too, counted at each push
-  ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). Paid with the layout's lists read
-  without a copy, at M2.13 (xdg-shell and popups).
+- A frame of a client's makes Yuna's own code allocate nothing, once warm, nor does following a change of
+  the layout: its arrangement, its motion and its drawing. The parity script's `motion`, whose windows are moved every few frames, still counts 2.4 blocks a frame, some 57 a change:
+  what wayland-server makes to read the clients' answers and Smithay's buffer handler to take their buffers, and an agent's call with the
+  events and the answer it reads, where the layout's operation itself was not told apart. The target is none on a moving frame too, counted at each push
+  ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). Smithay's part is paid when it leaves (M2.19), wayland-server's by M2.25
+  (Wayland's wire); the call's stay.
 - The parity script's "context switches at rest" is not free of the machine's load, though its
   threshold rests on a spread of 0: on 2026-12-24, beside other builds, 4 runs of 17 read 3 in
   place of 2, the pinned baseline's `idle` among them, and the verdict was "worse". Repeated 7
