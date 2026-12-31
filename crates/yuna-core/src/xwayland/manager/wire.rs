@@ -191,11 +191,12 @@ impl ManagerConnection {
     pub(in crate::xwayland) fn new_id(&self) -> Result<u32, Failure> {
         use uwui_x11::connection::NoId;
         loop {
+            // First: what came already may be what it waits for.
+            self.keep_messages()?;
             let id = self.wire.borrow_mut().new_id();
             match id {
                 Err(NoId::Waiting | NoId::Unsent(Unsent::Full)) => {
                     self.exchange(true)?;
-                    self.keep_messages()?;
                 }
                 id => return Ok(id?),
             }
@@ -653,14 +654,17 @@ mod tests {
     fn a_server_that_closes_before_it_opened_the_connection_is_a_failure() {
         for said in [0, 7, 60] {
             let (ours, mut theirs) = UnixStream::pair().expect("a socket pair");
-            theirs
-                .write_all(&setup()[..said])
-                .expect("the setup's start");
-            drop(theirs);
+            let server = thread::spawn(move || {
+                theirs.read_exact(&mut [0; 12]).expect("who connects");
+                theirs
+                    .write_all(&setup()[..said])
+                    .expect("the setup's start");
+            });
             let Err(failure) = ManagerConnection::open(ours) else {
                 panic!("{said} bytes open a connection");
             };
             assert!(!is_closed(&*failure), "{said} bytes: {failure}");
+            server.join().expect("the server ends");
         }
     }
 }
