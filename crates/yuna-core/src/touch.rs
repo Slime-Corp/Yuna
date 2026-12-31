@@ -6,14 +6,13 @@
 //! each client that they are on. `yuna-seat` says who is told what (`touch.rs` there); a finger put
 //! down focuses the window under it, as a button pressed does (`input.rs`).
 
-use smithay::utils::{Logical, Point};
-use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_input::Act;
 use yuna_seat::{Device, FingerDown, MAX_FINGERS};
-use yuna_types::{OutputId, WindowId};
+use yuna_types::{OutputId, SurfaceId, WindowId};
 
 use crate::Error;
 use crate::frame_record::InputKind;
+use crate::seat_events::on_layout;
 use crate::state::State;
 
 /// A finger, and the place it is put at or moves to: `x` and `y`, logical units from the top-left
@@ -108,7 +107,8 @@ impl State {
             }
             if let Act::FingerDown { finger, .. } = act {
                 // Before the client is told, as for a button.
-                self.focus_what_is_pressed(self.surface_touched(device, finger));
+                let touched = self.surface_touched(device, finger);
+                self.focus_what_is_pressed(touched.and_then(|name| self.surface_named(name)));
             }
             self.deliver();
         }
@@ -138,13 +138,7 @@ impl State {
             };
             Err(Error::Refused(format!("finger {finger} {refused}")))
         };
-        let place = |it: &FingerPlace| -> Result<yuna_types::Point, Error> {
-            let place = self.place_on_output(it.output, (it.x, it.y))?;
-            Ok(yuna_types::Point {
-                x: place.x,
-                y: place.y,
-            })
-        };
+        let place = |it: &FingerPlace| self.place_on_output(it.output, (it.x, it.y));
         let mut acts = Vec::new();
         match step {
             TouchStep::Down(fingers) => {
@@ -193,11 +187,11 @@ impl State {
     }
 
     /// The surface that `finger` of `device` is on.
-    fn surface_touched(&self, device: Device, finger: u32) -> Option<WlSurface> {
+    fn surface_touched(&self, device: Device, finger: u32) -> Option<SurfaceId> {
         let fingers = self.fingers_down();
         let named = |it: &&FingerDown| (it.device, it.number) == (device, finger);
         let (on, _) = fingers.iter().find(named)?.on?;
-        self.surface_named(on.surface)
+        Some(on.surface)
     }
 
     /// The fingers down, by their numbers.
@@ -210,8 +204,8 @@ impl State {
     }
 
     fn describe_finger(&self, finger: &FingerDown) -> FingerDescription {
-        let place = Point::<f64, Logical>::from((finger.place.x, finger.place.y));
-        let output = self.output_at(place);
+        let place = finger.place;
+        let output = self.output_at(on_layout(place));
         let on = finger.on.map(|(on, _)| on);
         let surface = on.and_then(|on| self.surface_named(on.surface));
         let protocol = self.seat().map(|data| &data.protocol);

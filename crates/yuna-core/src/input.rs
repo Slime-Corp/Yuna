@@ -487,7 +487,7 @@ impl State {
         self.check_is_agents()?;
         let place = self.place_on_output(output, (x, y))?;
         self.record_input(InputKind::Motion);
-        self.move_pointer(place);
+        self.move_pointer(on_layout(place));
         Ok(())
     }
 
@@ -498,7 +498,7 @@ impl State {
         &self,
         output: Option<OutputId>,
         (x, y): (f64, f64),
-    ) -> Result<Point<f64, Logical>, Error> {
+    ) -> Result<yuna_types::Point, Error> {
         let seat = self.seat_id();
         let output = match output {
             Some(output) => output,
@@ -522,7 +522,10 @@ impl State {
                 output.0, rect.w, rect.h
             )));
         }
-        Ok(Point::from((rect.x + x, rect.y + y)))
+        Ok(yuna_types::Point {
+            x: rect.x + x,
+            y: rect.y + y,
+        })
     }
 
     /// Moves the seat's pointer to `location`, in the layout's logical coordinates. Refused for a
