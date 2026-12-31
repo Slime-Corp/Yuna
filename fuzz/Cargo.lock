@@ -926,6 +926,7 @@ dependencies = [
  "yuna-clock",
  "yuna-config",
  "yuna-core",
+ "yuna-layout",
  "yuna-mcp",
  "yuna-seat",
  "yuna-socket",

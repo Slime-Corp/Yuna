@@ -33,6 +33,7 @@ wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 xkbcommon = "0.9.0"
 yuna-clock = { path = "../crates/yuna-clock" }
+yuna-layout = { path = "../crates/yuna-layout" }
 yuna-seat = { path = "../crates/yuna-seat" }
 yuna-types = { path = "../crates/yuna-types" }
 yuna-wayland = { path = "../crates/yuna-wayland" }
