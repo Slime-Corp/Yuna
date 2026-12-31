@@ -247,6 +247,9 @@ fn a_session_without_an_output_or_past_the_bounds_is_over_at_once() {
     }
     let past = session(&mut captures, &core, (1, 24), 0);
     assert_eq!(past, over(24, Some(SIZE)));
+    // Those over are not looked through again, however many their client keeps.
+    let live: Vec<_> = captures.live.iter().map(|live| &live.session).collect();
+    assert_eq!(live, [&id(1, 20), &id(1, 22), &id(1, 23)]);
 
     // Another client has its own places, until all are taken.
     source(&mut captures, &core, 2, 10);

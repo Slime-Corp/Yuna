@@ -315,8 +315,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)).
 - A capture waiting on an output whose size or scale changes fails, an agent's with a reason, an
   `ext-image-copy-capture-v1` frame as `unknown` rather than `buffer_constraints`, after its
-  session is told its new size. Kept: the client asks again either way. A frame whose buffer is
-  larger than the new size is not refused.
+  session is told its new size. Kept: the client asks again either way.
 - `png` and `flate2` build two versions of `miniz_oxide`, 0.8 and 0.9, until `png` moves to 0.9:
   looked at again when the crates are raised, at each field watch.
 - A commit that brings nothing new, made while the frame before it is late, is told the clock's refresh, not the
@@ -843,10 +842,9 @@ Yuna's code were not traced, but where one is named.
 - **Decorations.** xdg-decoration's `set_mode` and `unset_mode` are answered with no configure; the two
   tests that make a decoration again stop there. A decoration asked of version 1 after a buffer raises
   no error. Paid at M2.13 (xdg-shell and popups), which takes decorations off Smithay.
-- **Captures** (`ExtImageCopyCaptureTest`). A frame asked without a buffer raises no error; one of the
-  wrong size, and a second one after damage, are never answered in the tests' time; a cursor's
-  session tells no place and no image. Paid at M2.15 (the other protocols), which takes the
-  captures' protocols off Smithay.
+- **Captures** (`ExtImageCopyCaptureTest`). A cursor's session tells no place and no image: kept until the
+  share picker of Stage 2c, whose programs may ask them. `second_capture_after_damage` gives its surface
+  a buffer and tells no damage: Yuna, for which nothing changed then, keeps the frame waiting. Kept.
 
 **The module and its runner.**
 

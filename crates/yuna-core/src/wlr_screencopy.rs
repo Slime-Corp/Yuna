@@ -269,6 +269,7 @@ impl State {
                 self.queue_capture(output, None, Destination::Wlr(frame, buffer));
             }
             WlrScreencopyChange::Failed(frame) => {
+                tracing::debug!("a frame of no pixel, or past the captures' bounds, fails");
                 display.send_screencopy_frame_event(&frame, FrameEvent::Failed);
             }
             WlrScreencopyChange::Gone { frame, manager } => {
