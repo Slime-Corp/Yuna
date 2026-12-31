@@ -1,8 +1,8 @@
 //! Yuna's former client of D-Bus beside `uwui-dbus`, which took its place: what each reads of the same bytes, told in
 //! the same words, so that the tests compare them.
 //!
-//! `uwui-dbus` was written from the former client. Where the two differ, it is on purpose, and `tests/differences.rs`
-//! shows each:
+//! `uwui-dbus` was written from the former client. Where the two differ, it is on purpose. `tests/differences.rs` shows
+//! these:
 //!
 //! - The former client reads one structure, `(so)`, and its fields as arguments, `so`, alike, since zbus parses both to the
 //!   same type; uwui's tells them apart. Where Yuna reads one structure it asks for either, as [`Reading::of_uwui`]
@@ -16,7 +16,18 @@
 //! - When a stream can be followed no further, uwui's gives first the messages that came before; the former client lost
 //!   those of the same read.
 //! - uwui's refuses to write a string that holds a zero, for which a bus disconnects its sender.
-//! - uwui's says all of its authentication at once, and asks for file descriptors, which it then refuses.
+//! - Arguments sent as one structure, `(ss)` for two strings, are no longer read as two.
+//! - uwui's reads 262,144 values of a body at most: a node of an interface's tree that says it has more than some 87,000
+//!   children is shown with none, and the walk says that something is left out.
+//!
+//! And these are tested in uwui's repository alone:
+//!
+//! - uwui's says all of its authentication at once, and asks for file descriptors, which it then refuses. The system
+//!   closes them as they are read, which may wait: `yuna-mcp`'s buses let none through to Yuna.
+//! - A bus that refuses `Hello` ends the connection, with its reason; the former client waited for ever.
+//! - A write that fails is told only once what the bus had sent before it left is read.
+//! - The user's bus is `XDG_RUNTIME_DIR`'s when `DBUS_SESSION_BUS_ADDRESS` is empty too. Of a list of addresses, each is
+//!   tried, abstract sockets among them, and a malformed one refuses the list; the former client took the first path.
 
 pub mod replaced;
 

@@ -526,6 +526,38 @@ mod tests {
         assert!(told.contains("NoReply"), "{told}");
     }
 
+    /// A bus that fails after a message that no step waits for: its socket may say nothing more.
+    #[test]
+    fn a_bus_that_fails_after_a_message_is_told_at_once() {
+        use std::io::Write;
+        let (ours, mut theirs) = std::os::unix::net::UnixStream::pair().expect("a pair of sockets");
+        let signal = Message::signal("/a", "a.b", "Changed", Body::empty());
+        let mut bytes = signal.encode(1).expect("written");
+        theirs
+            .write_all(b"OK 00\r\nAGREE_UNIX_FD\r\n")
+            .expect("a write");
+        theirs.write_all(&bytes).expect("a write");
+        // A byte order that is none: nothing after it can be followed.
+        bytes[0] = b'x';
+        theirs.write_all(&bytes).expect("a write");
+        let mut asking = Asking {
+            bus: Connection::over(ours, uwui_dbus::Descriptors::Refused).expect("a connection"),
+            wanted: Wanted {
+                name: "yuna-seat-1.scope".to_owned(),
+                processes: vec![1],
+                slice: None,
+                bound: None,
+            },
+            step: Step::Welcome,
+            call: Called::default(),
+            systemd: String::new(),
+            came: Vec::new(),
+        };
+        let told = asking.started().expect_err("the bus failed");
+        assert!(told.contains("byte order"), "{told}");
+        assert_eq!(asking.came.len(), 1, "what came before is taken");
+    }
+
     #[test]
     fn a_scope_goes_in_the_deepest_slice_of_the_users_systemd() {
         let slice = |group: &str| slice_of(Path::new(group)).map(str::to_owned);

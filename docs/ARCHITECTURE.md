@@ -1426,6 +1426,9 @@ and each test file's documentation says what the file covers.
   modifiers and go; its keymaps are tested beside their code.
 - **The event loop**: `crates/yuna-loop/tests/rounds.rs`, one test per behaviour; `references/loop/` plays random scripts on calloop and
   on `yuna-loop`, and compares what ran, in which order.
+- **D-Bus**: `uwui-dbus` is tested in uwui's repository. `references/dbus/` gives it and Yuna's former client the same messages, streams
+  and faults, and shows where they differ. `crates/yuna-mcp/src/dbus/sent.txt` holds the bytes of Yuna's answers and questions as the
+  former client wrote them, which its accessibility's tests still ask for.
 - **The cursor themes**: `crates/yuna-cursor/tests/`: `pictures.rs`, a cursor's file, right, faulty or hostile; `themes.rs`, which
   theme's cursor is found. `references/cursor/` gives `yuna-cursor` and libXcursor the same random files and folders, and by hand the
   machine's own themes. In the captures: `tests/headless/named_cursors.rs`, with a theme made for the tests.
@@ -1552,7 +1555,7 @@ To add a test:
   (`crates/yuna/tests/headless/input_fuzzing.rs`). `scripts/fuzz.sh` runs them in the `fuzz` shell,
   on a pinned nightly toolchain, and `fuzz.yml` weekly.
 - [`references/`](../references/wayland/Cargo.toml): the libraries that judge what Yuna writes itself, in projects of their own as
-  `fuzz/` is. `cursor/` gives libXcursor and `yuna-cursor` the same cursor themes. `loop/` plays the same scripts on calloop and on
+  `fuzz/` is. `cursor/` gives libXcursor and `yuna-cursor` the same cursor themes. `dbus/` keeps Yuna's former client of D-Bus beside `uwui-dbus`. `loop/` plays the same scripts on calloop and on
   `yuna-loop`. `wayland/` sends the same bytes to libwayland
   and to `yuna-wayland`, and measures what a message costs on each.
 - `deny.toml`: the dependency policy. `clippy.toml`: the rule that every thread goes through

@@ -11,8 +11,9 @@
 //!
 //! What comes from a bus is not trusted: `uwui-dbus`'s documentation says what it refuses, and its
 //! bounds. A message is 4 MiB at most ([`MAX_MESSAGE`]), as the seats' buses' own limit; 8 MiB wait to
-//! be written at most. Its owner looks at `Connection::failure` after each read: the messages that came
-//! before an end are given first, and the socket of a connection that failed may stay silent.
+//! be written at most. Its owner calls `Connection::flush` after each read, which says that it failed: the
+//! messages that came before an end are given first, and the socket of a connection that failed may stay
+//! silent.
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -71,7 +72,8 @@ pub(crate) fn invalid(error: MessageError) -> Refusal {
 }
 
 /// Connects to the bus at `address`, without waiting. File descriptors that come are closed: nothing
-/// that Yuna asks answers with one.
+/// that Yuna asks answers with one. A bus of Yuna's own sends it none, since closing one may wait
+/// (`accessibility/bus.rs`).
 pub(crate) fn connect(address: &Address) -> Result<Connection, ConnectionError> {
     Connection::connect(address, uwui_dbus::Descriptors::Refused)
 }

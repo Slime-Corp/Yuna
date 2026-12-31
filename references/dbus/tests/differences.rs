@@ -119,6 +119,33 @@ fn a_string_with_a_zero_is_not_sent() {
     assert!(Body::new(("a\0b",)).is_err());
 }
 
+#[test]
+fn arguments_in_one_structure_are_not_two() {
+    let body = Body::new((("a", "b"),)).expect("a body");
+    let bytes = Message::signal("/a", "a.b", "c", body)
+        .encode(1)
+        .expect("written");
+    let old = replaced::Message::decode(&bytes).expect("read");
+    let new = Message::decode(&bytes).expect("read");
+    assert!(old.body::<(String, String)>("ss").is_ok());
+    assert!(new.body::<(String, String)>().is_err());
+}
+
+#[test]
+fn a_body_of_too_many_values_is_not_read() {
+    // Two bytes each, the padding aside: 300,000 numbers, more than 262,144 values.
+    let bytes = {
+        let old = replaced::Body::new("aq", &vec![7_u16; 300_000]).expect("a body");
+        replaced::Message::signal("/a", "a.b", "c", old)
+            .encode(1)
+            .expect("written")
+    };
+    let old = replaced::Message::decode(&bytes).expect("read");
+    let new = Message::decode(&bytes).expect("read");
+    assert!(old.body::<Vec<u16>>("aq").is_ok());
+    assert!(new.body::<(Vec<u16>,)>().is_err());
+}
+
 /// A connection of each client, authenticated, and its bus.
 fn connections() -> (
     (replaced::Connection, UnixStream),

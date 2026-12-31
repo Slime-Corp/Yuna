@@ -208,8 +208,8 @@ Environment:
   DBUS_SESSION_BUS_ADDRESS
                      With mcp or --agent-seat: the user's session bus, on which their
                      systemd is asked for a control group that holds each program to its
-                     memory; bus in XDG_RUNTIME_DIR if unset. Without a systemd there,
-                     each process of a program is held alone.
+                     memory; bus in XDG_RUNTIME_DIR if unset or empty. Without a systemd
+                     there, each process of a program is held alone.
   XCURSOR_THEME, XCURSOR_SIZE, XCURSOR_PATH
                      The cursor theme that captures show, its size and the folders it is
                      looked for in, as programs read them; the theme named default, at 24,

@@ -9,12 +9,14 @@ use std::process::{Child, Command, Stdio};
 
 use super::*;
 
-/// What Yuna sent before it took uwui's D-Bus: a label, then the message's bytes, escaped as Rust writes
-/// them, each on a line.
+/// What Yuna sent before it took uwui's D-Bus, of its registry's answers, its session bus's, a walk's
+/// questions and a scope's: a label, then the message's bytes, escaped as Rust writes them, each on a line.
+/// Its calls to the bus itself are not here: the tests over a real one make them.
 const SENT: &str = include_str!("sent.txt");
 
 /// Whether each of `messages` goes as it was recorded under its label, byte for byte, the bytes of its
-/// serial, 11, among them. A program reads what comes from these bytes alone.
+/// serial, 11, among them, and nothing recorded under the same first word is left out. A program reads what
+/// comes from these bytes alone.
 pub(crate) fn assert_sent_as_recorded(messages: &[(String, Message)]) {
     let recorded = |label: &str| {
         SENT.lines()
@@ -32,6 +34,14 @@ pub(crate) fn assert_sent_as_recorded(messages: &[(String, Message)]) {
         }
     }
     assert!(others.is_empty(), "sent, and not as recorded:\n{others}");
+    let kind = |label: &str| label.split(' ').next().map(str::to_owned);
+    let compared = messages.first().and_then(|(label, _)| kind(label));
+    let recorded = SENT.lines().filter(|line| kind(line) == compared).count();
+    assert_eq!(
+        recorded,
+        messages.len(),
+        "of {compared:?}, recorded and compared"
+    );
 }
 
 /// zbus writes the fields of a structure given alone as so many arguments: they are read all

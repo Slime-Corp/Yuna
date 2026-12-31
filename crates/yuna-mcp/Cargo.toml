@@ -33,6 +33,8 @@ yuna-types = { path = "../yuna-types" }
 
 [dev-dependencies]
 proptest.workspace = true
+# A file descriptor sent to Yuna.
+rustix = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true

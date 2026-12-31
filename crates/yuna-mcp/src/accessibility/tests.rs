@@ -1138,13 +1138,13 @@ fn a_connection_that_fails_after_a_message_ends_its_bus_at_once() {
     theirs
         .write_all(b"OK 00\r\nAGREE_UNIX_FD\r\n")
         .expect("a write");
-    let mut signal = Message::signal("/a", "a.b", "Changed", Body::empty())
-        .encode(1)
-        .expect("written");
-    theirs.write_all(&signal).expect("a write");
+    let mut embed = socket_call("Embed", ":1.9", "/root");
+    embed.sender = Some(":1.9".to_owned());
+    let mut bytes = embed.encode(1).expect("written");
+    theirs.write_all(&bytes).expect("a write");
     // A byte order that is none: nothing after it can be followed.
-    signal[0] = b'x';
-    theirs.write_all(&signal).expect("a write");
+    bytes[0] = b'x';
+    theirs.write_all(&bytes).expect("a write");
     let seat = bus.seat;
     let daemon = bus
         .accessibility
@@ -1166,7 +1166,116 @@ fn a_connection_that_fails_after_a_message_ends_its_bus_at_once() {
             .is_some_and(|why| why.contains("byte order")),
         "{failure:?}"
     );
+    let embedded = bus.apps();
+    assert!(
+        matches!(&embedded[..], [app] if app.bus_name == ":1.9"),
+        "what came before is taken: {embedded:?}"
+    );
     drop(theirs);
+}
+
+/// The bytes of `message`, which has no body, saying that a file descriptor comes with it.
+fn announcing_a_descriptor(message: &Message) -> Vec<u8> {
+    let mut bytes = message.encode(1000).expect("written");
+    // `UNIX_FDS`, the header's field 9: one. The fields before it end on 8 bytes, their padding now counted.
+    bytes.extend([9, 1, b'u', 0, 1, 0, 0, 0]);
+    let fields = u32::try_from(bytes.len() - 16).expect("a short header");
+    bytes[12..16].copy_from_slice(&fields.to_le_bytes());
+    bytes
+}
+
+/// The first message `wanted` of those that `connection` is sent.
+#[track_caller]
+fn wait_for(connection: &mut Connection, wanted: impl Fn(&Message) -> bool) -> Message {
+    let until = Instant::now() + PATIENCE;
+    loop {
+        assert!(Instant::now() < until, "not in {PATIENCE:?}");
+        connection.flush().expect("the connection holds");
+        let came = connection.read().expect("the connection holds");
+        if let Some(found) = came.into_iter().find(&wanted) {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// No file descriptor reaches Yuna by its seats' buses: the system closes the one that a socket's reader has
+/// no room for as it reads, and closing a TCP socket set to linger waits for as long as its sender chose,
+/// which would hold the thread that serves every seat. The bus refuses the message to its sender, a call, a
+/// signal or a reply, by either of Yuna's names. Programs still pass theirs to each other on the session bus,
+/// as GLib does for an application's second start.
+#[test]
+fn a_file_descriptor_never_reaches_yuna() {
+    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+    let mut bus = Bus::both_starting("descriptors");
+    bus.run_until("both buses are ready", &mut [], |bus, _| {
+        bus.is_ready(BusKind::Accessibility) && bus.is_ready(BusKind::Session)
+    });
+    let sockets = [
+        (BusKind::Accessibility, bus.socket()),
+        (
+            BusKind::Session,
+            bus.session_folder.clone().expect("asked").join("bus"),
+        ),
+    ];
+    for (kind, socket) in sockets {
+        let connected = || {
+            let mut connection =
+                Connection::connect(&Address::unix(&socket), uwui_dbus::Descriptors::Accepted)
+                    .expect("a connection");
+            wait_for(&mut connection, |message| {
+                message.member.as_deref() == Some("NameAcquired")
+            });
+            connection
+        };
+        let (mut program, mut other) = (connected(), connected());
+        let other_name = other.unique_name().expect("named").to_owned();
+        let Some(Stage::Ready(link)) = bus
+            .accessibility
+            .buses
+            .get(bus.seat, kind)
+            .map(|daemon| &daemon.stage)
+        else {
+            panic!("the {} is not ready", kind.words());
+        };
+        let own_name = link.connection.unique_name().expect("named").to_owned();
+        let send = |program: &Connection, message: &Message| {
+            let bytes = announcing_a_descriptor(message);
+            let file = fs::File::open("/dev/null").expect("a file");
+            let files = [std::os::fd::AsFd::as_fd(&file)];
+            let mut space = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+            let mut control = SendAncillaryBuffer::new(&mut space);
+            assert!(control.push(SendAncillaryMessage::ScmRights(&files)));
+            let slices = [std::io::IoSlice::new(&bytes)];
+            let sent = sendmsg(program.as_fd(), &slices, &mut control, SendFlags::empty());
+            assert_eq!(sent, Ok(bytes.len()));
+        };
+        for to in [kind.name(), own_name.as_str()] {
+            let call = Message::method_call(to, "/a", "a.b", "Take", Body::empty());
+            let mut signal = Message::signal("/a", "a.b", "Taken", Body::empty());
+            signal.destination = Some(to.to_owned());
+            for message in [call, signal] {
+                send(&program, &message);
+                let answer = wait_for(&mut program, |message| message.reply_serial == Some(1000));
+                assert_eq!(
+                    answer.error_name.as_deref(),
+                    Some("org.freedesktop.DBus.Error.AccessDenied"),
+                    "{:?} to {to} on the {}: {answer:?}",
+                    message.kind,
+                    kind.words()
+                );
+            }
+        }
+        let mut signal = Message::signal("/a", "a.b", "Taken", Body::empty());
+        signal.destination = Some(other_name);
+        send(&program, &signal);
+        let taken = wait_for(&mut other, |message| {
+            message.member.as_deref() == Some("Taken")
+        });
+        assert_eq!(taken.into_descriptors().len(), 1);
+    }
+    bus.round(&mut []);
+    assert!(bus.ended.is_empty(), "{:?}", bus.ended);
 }
 
 /// A reply is taken only from the connection its call went to, or from the bus, which answers

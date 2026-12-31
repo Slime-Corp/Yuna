@@ -710,6 +710,10 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   drawn there. Kept: no toolkit tells it; the answer's `changed` and the next read show it.
 - A Flatpak program's connection is its D-Bus proxy's, whose process is not the program's: its
   nodes would get no window. Kept: no agent runs a Flatpak program.
+- A program on the user's own session bus can hold Yuna's loop for as long as it likes, by sending it a TCP socket set to linger while a
+  seat's control group is asked for, 1 s at most of waiting on that bus: `uwui-dbus` tells the bus that it takes file descriptors, which the
+  system then closes as they are read. The seats' buses let none through to Yuna; the user's is not Yuna's to set. Such a program runs
+  as the user, outside every seat. Paid in `uwui-dbus` ([its issue](https://github.com/Slime-Corp/uwui/issues/71)), before `yuna-portal` takes descriptors at Stage 2c.
 
 ## Motion
 
