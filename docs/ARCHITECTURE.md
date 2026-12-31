@@ -729,7 +729,7 @@ above S. The pointer on an X11 window is measured from where this element draws 
 Clients' buffers come through `wl_shm` or `linux-dmabuf`
 ([`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs),
 [ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md)).
-`linux-dmabuf` is offered only when the renderer imports a format, with feedback that names one main
+`linux-dmabuf` is offered only when the renderer imports a format, with feedback that names one
 device: the render node with `--gpu`; on the processor, no device (`dev_t` 0), since
 lavapipe reads a buffer through a mapping of its file. Mesa's clients on the processor
 then draw through `wl_shm`, and a GPU client shares buffers the processor can map, or has its buffer
@@ -740,8 +740,9 @@ Each dmabuf is checked and imported when its client creates its buffer, so that 
 learns at once whether it can be used. Yuna takes only buffers that cannot make it fault when it
 draws: each plane in a file that can never shrink, and on the processor, laid out row by row within
 its file and mapping as llvmpipe maps it; neither turned nor interlaced, and as large
-as the driver lays it out. Anything else is refused: `failed`, or for `create_immed` the protocol's
-error, which ends that client alone. The module says why each check exists.
+as the driver lays it out. Anything else is refused, and [its client lives](rules/clients-dmabufs.md): it
+hears `failed`, and shows nothing with a buffer that it made without waiting. The module says why each
+check exists.
 
 ### A commit whose buffer is not drawn
 

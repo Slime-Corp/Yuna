@@ -26,7 +26,8 @@ and the single-owner library rule of
   rewritten at M2.25.
 - **Module state lives in Yuna's own stores, keyed by handle (owner)**, never inside wayland-rs's
   user-data objects. Wayland objects carry `()` user data so ownership, lifetimes and bounds stay
-  explicit in Yuna.
+  explicit in Yuna. One exception, until M2.16 holds the surfaces: a `wl_buffer` made by `linux-dmabuf` carries Smithay's
+  `Dmabuf`, which Smithay's surfaces read there ([the page](clients-dmabufs.md)).
 - **A module checks a request and returns its changes; the core applies them before the request
   returns (owner).** `wl_display.sync` is answered as it is read, so any change put off until
   after the dispatch would arrive after the `done` it must precede. Only what the library forbids
