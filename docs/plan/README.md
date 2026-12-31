@@ -34,7 +34,7 @@ opens that code. The sizes are rough estimates in milestones, added to those pla
 | When | Part | Size |
 |---|---|---|
 | M2.21 | modules name Yuna's own types alone, so that the wire changes under them | 0 to 1 |
-| M2.17 | X11's wire, in the place of x11rb | 2 to 3 |
+| M2.17 | X11's wire, in the place of x11rb: written in uwui, the manager's move left | 2 to 3 in all |
 | M2.24, done | the event loop, in the place of calloop | 1 |
 | M2.25, after Smithay, which names the library too | Wayland's wire, in the place of wayland-rs | 4 to 6 |
 | M2.12e, done | the binding of libxkbcommon, in the place of the crate `xkbcommon` | under 1 |
@@ -47,7 +47,7 @@ That is 12 to 22 milestones, of which some 10 to 18 before the owner first logs 
 the owner's own desktop.
 
 Yuna needs D-Bus's module when 2b opens. The best for it is that uwui makes the module at its Stage 1; else Yuna writes it, in
-uwui's repository, for both. X11's wire, which Yuna needs first, goes the same way. The reader of KDL has [its own rule](#the-configurations-reader).
+uwui's repository, for both. X11's wire went the same way, and is ready. The reader of KDL has [its own rule](#the-configurations-reader).
 
 ## What every milestone of Stage 2a keeps
 
