@@ -621,12 +621,13 @@ impl World {
             _ if b & 3 == 0 => {
                 self.reach.ends += 1;
                 // As after a drag's start; but the pointer may enter again the surface that it was
-                // on, which it leaves for the client that a button is taken from.
-                let on = self.seat.pointer_on().map(|on| on.client);
-                let is_taken_from = on.is_some_and(|on| {
-                    let pressed = self.clients.get(&on).map(|client| &client.pressed);
-                    pressed.is_some_and(|pressed| pressed.values().any(|stays| *stays))
-                        && !self.taken_from.contains(&on)
+                // on, which it leaves for the client that a button is taken from, if that one knew
+                // it there: one frozen since before enters it once, with what is scrolled there.
+                let is_taken_from = self.seat.pointer_on().is_some_and(|on| {
+                    self.clients.get(&on.client).is_some_and(|client| {
+                        client.pointer.is_some_and(|(known, _)| known == on.surface)
+                            && client.pressed.values().any(|stays| *stays)
+                    }) && !self.taken_from.contains(&on.client)
                 });
                 if is_taken_from {
                     self.was_on = None;
