@@ -198,6 +198,11 @@ read again.
   ([measurements](measurements.md)). Only a client gone wrong fills its queues so. Once M2.16 runs
   the store on the state thread, such a client can cost the other clients a frame. To weigh at
   Stage 2a, M2.16 (the store, wired behind a switch), where it runs there.
+- Yuna tells by its parent's commits what took a synchronised subsurface's image, where Smithay moves it from transaction to transaction, which it does not tell. So
+  in a subsurface of a synchronised subsurface, an image that another replaces is given back, and waited for no more, with the window's commit alone: a client that waits for a free buffer
+  before it commits its window would wait for good. And one moved from a window to another while its image waits has it taken for replaced: the image may show before it is
+  drawn. No program is known to do either. Refused: counting by the nearest surface above that is not synchronised, tried on 2026-12-31, which gave images back too early. Paid at
+  [M2.16](plan/m2.16-the-store.md), whose store holds the queue.
 - A synchronised subsurface's state set without its own commit, an image attached too, which then shows before its acquire point, applies with its desynchronised
   parent's commit: Smithay's behaviour (`compositor/tree.rs:257` at `4b54d2f`), which Yuna's
   protocol modules follow

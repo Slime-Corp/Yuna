@@ -453,46 +453,6 @@ fn a_file_that_is_no_timeline_and_a_buffer_that_carries_no_point_are_errors() {
         .expect("the compositor lives");
 }
 
-/// The same in a subsurface of a synchronised subsurface, whose own commits show nothing: only the window's
-/// does.
-#[test]
-fn a_nested_subsurfaces_replaced_images_come_back_at_once() {
-    let mut compositor = manual_compositor();
-    let timelines = Timelines::default();
-    compositor.offer_explicit_sync(timelines.clone());
-    let Some(mut client) = Explicit::connect(&mut compositor) else {
-        return;
-    };
-    timelines.drawn(DRAWN, 100);
-    client.commit(&mut compositor, GREEN, (0, 1));
-    let (middle, _) = client.add_subsurface(&mut compositor);
-    let inner = client.client.add_subsurface_to(&middle, (0, 0));
-    client.client.subsurface(inner).role.set_sync();
-    let surface = client.client.subsurface(inner).surface.clone();
-    let manager = client.client.bind_explicit_sync();
-    let points = client.client.points_of(&manager, &surface);
-    let inner = (surface, points);
-    for point in 2..=9 {
-        client.attach_to(&inner, BLUE);
-        client.give_points(&inner.1, point);
-        inner.0.commit();
-        middle.commit();
-        client.settle(&mut compositor);
-        for before in 2..point {
-            let before = u64::from(before);
-            assert!(
-                timelines.is_reached(GIVEN_BACK[1], before),
-                "{before}, {point}"
-            );
-        }
-        assert!(!timelines.is_reached(GIVEN_BACK[1], point.into()));
-    }
-    client.client.commit(client.window);
-    client.settle(&mut compositor);
-    assert!(!timelines.is_reached(GIVEN_BACK[1], 9));
-    assert_eq!(shown(&mut compositor), BLUE);
-}
-
 /// An image on its way to show is not given back for the next one, though its surface, or the one above it,
 /// is synchronised again meanwhile.
 #[test]

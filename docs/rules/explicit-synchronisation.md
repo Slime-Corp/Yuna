@@ -15,8 +15,9 @@ reaches the second. NVIDIA's driver needs it, since its buffers may carry no fen
 - **A release point is reached once nobody holds the buffer**: neither a commit that waits, nor the surface that shows it, nor a frame that reads it. A commit that never
   shows reaches its own too, or its client would wait for ever. It is a value that its holders share, and whose end reaches the point, so that no case has to be thought of.
   A synchronised subsurface's image is given back as the next one replaces it, though its window has taken neither; one that a commit took is held until it goes from the
-  screen, even if its surface was synchronised again meanwhile. What takes an image is the commit of the nearest surface above that is not synchronised itself: that of a synchronised one shows nothing.
-  Checked by `a_buffer_that_never_shows_is_given_back`, `a_synchronised_subsurfaces_replaced_images_come_back_at_once`, `a_nested_subsurfaces_replaced_images_come_back_at_once`,
+  screen, even if its surface was synchronised again meanwhile. In a subsurface of a synchronised subsurface, replaced images come
+  back with the window's commit alone ([debt](../debt.md#the-headless-compositor)).
+  Checked by `a_buffer_that_never_shows_is_given_back`, `a_synchronised_subsurfaces_replaced_images_come_back_at_once`,
   `an_image_queued_while_desynchronised_is_held_until_it_goes` and `a_late_frame_keeps_the_point_of_the_buffer_it_reads`.
 - **Points that come after their buffer was taken are no error**: Smithay has a window's commit take what its synchronised subsurface attached and
   did not commit yet ([debt](../debt.md#the-headless-compositor)), so that the subsurface's own commit finds points and no buffer. Its client did nothing wrong: the points are taken for
