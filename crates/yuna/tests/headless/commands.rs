@@ -3,7 +3,7 @@
 //! what a command with no window acts on, and what a caller sees when one is refused. Each
 //! operation's own behaviour is the layout model's, tested there and in the stories that use it.
 
-use yuna_core::{OWNER_SEAT, OutputMode};
+use yuna_core::{MAX_WORKSPACES, OWNER_SEAT, OutputMode};
 use yuna_ipc::{Caller, Command, Event, Refusal};
 use yuna_types::{Direction, OutputId, WindowId};
 
@@ -469,4 +469,27 @@ fn a_move_to_an_output_with_no_window_focused_is_refused_and_arms_nothing() {
         );
         assert_eq!(compositor.next_deadline(), None, "{command:?} arms nothing");
     }
+}
+
+/// A seat keeps so many named workspaces: the command that would make one more is refused, whichever way
+/// it names it, and one that names a workspace there is not.
+#[test]
+fn a_seat_keeps_a_bounded_number_of_named_workspaces() {
+    let mut compositor = manual_compositor();
+    let owner = owner();
+    let add = |name: String| Command::AddWorkspace { name, output: None };
+    for number in 0..MAX_WORKSPACES {
+        let added = compositor.command(owner, add(number.to_string()));
+        added.expect("a workspace within the bound");
+    }
+    let refused = Err(Refusal::TooManyWorkspaces(MAX_WORKSPACES));
+    assert_eq!(compositor.command(owner, add("more".to_owned())), refused);
+    let focus = |name: &str| Command::FocusWorkspace(name.to_owned());
+    assert_eq!(compositor.command(owner, focus("more")), refused);
+    compositor.command(owner, focus("7")).expect("it is there");
+    let remove = Command::RemoveWorkspace("8".to_owned());
+    compositor.command(owner, remove).expect("one less");
+    compositor
+        .command(owner, focus("more"))
+        .expect("a workspace in its place");
 }

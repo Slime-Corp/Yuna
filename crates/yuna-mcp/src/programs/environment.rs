@@ -10,7 +10,8 @@
 //! and an `XDG_RUNTIME_DIR` of its own, empty, so that it finds neither the user's D-Bus nor
 //! their sound server there. With a `DISPLAY`, `DBUS_SESSION_BUS_ADDRESS=disabled:`, so that
 //! D-Bus's library does not launch a bus of its own through X11, which would hold the seat's
-//! Xwayland. Nothing else: not Yuna's own `DISPLAY`, not the user's bus, not the user's `HOME`
+//! Xwayland, and `_JAVA_AWT_WM_NONREPARENTING=1`, without which Java's windows stay blank. Nothing
+//! else: not Yuna's own `DISPLAY`, not the user's bus, not the user's `HOME`
 //! nor their XDG base folders. The agent's own variables come next and win, but for
 //! `YUNA_SEAT`, its seat's id, which comes last. Then its seat's throwaway home, `HOME` and the
 //! XDG base folders in it, each one the agent did not give (`homes.rs`,
@@ -122,6 +123,9 @@ pub fn program_environment(
         // program started with accessibility gets its seat's session bus instead
         // (`add_accessibility_variables`).
         environment.insert(SESSION_BUS_VARIABLE.into(), "disabled:".into());
+        // Java's AWT waits for a window manager that puts each window in a frame, as Yuna does not:
+        // its windows would stay blank.
+        environment.insert("_JAVA_AWT_WM_NONREPARENTING".into(), "1".into());
     }
     for (name, value) in added {
         environment.insert(name.into(), value.into());
