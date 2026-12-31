@@ -12,13 +12,14 @@ socket where clients come in `yuna_wayland::listening`. Their documentation give
 - **Each fault gives its client libwayland's answer**: the same code on the same object, found in the same order, so that a
   message with two faults says the same one. The words are Yuna's own. Checked by
   `each_faulty_message_has_libwaylands_answer`, and by random sessions beside libwayland.
-- **A request that makes two objects of one number is refused**, the one message that Yuna refuses and libwayland lets pass:
+- **A request that makes two objects of one number is refused**. libwayland lets it pass:
   it puts the second in the place of the first. No request of the published protocols makes two objects.
 - **An error that the compositor finds ends its client at once.** While a request is handled, libwayland does the same; between
   two rounds, it waits for one more request of that client and has it handled: nothing can rely on it.
 - **A round reads a client's socket once, 4,096 bytes at most**, then the others have their turn. libwayland reads until its
-  buffer is full, 4,096 bytes too unless the compositor asks for more. So a message whose descriptor comes after it ends its client,
-  where libwayland may have read both: its own clients send descriptors first. Checked by
+  buffer is full, 4,096 bytes too unless the compositor asks for more. A read also stops at the first send that brings
+  descriptors: a message whose descriptor comes in a later read than its last byte ends its client, where libwayland, which reads
+  on, may have both. Its own clients send descriptors first. Checked by
   `a_descriptor_that_comes_after_its_message_is_too_late`.
 - **The last requests of a client that left are handled**, up to its last whole message: they were sent. libwayland forgets
   them when the socket's end is seen with them. A client that shuts its reading side alone ends the same way, at the first
