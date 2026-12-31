@@ -11,100 +11,100 @@
 //! An activation with a valid token asks the layout ([`Layout::request_activation`]): the window
 //! takes the focus at the next refresh, unless a fullscreen window holds the screen.
 //! Refused, or with a token that is not valid, the window is marked urgent and nothing else
-//! changes, so that no program takes a game's screen. Urgent is the compositor's state, kept on
+//! changes, so that no program takes a game's screen; a token that Yuna does not keep does nothing at
+//! all. Urgent is the compositor's state, kept on
 //! the toplevel: it ends when the window gets its seat's focus, or closes. A request for a
 //! toplevel not mapped yet waits for its mapping, and is judged then: a token that expired
 //! meanwhile only marks the window urgent.
 //!
+//! The requests and the tokens are `protocol.rs`'s; what an activation does is here.
+//!
 //! [`Layout::request_activation`]: yuna_layout::Layout::request_activation
+
+mod protocol;
 
 use std::time::Duration;
 
-use smithay::wayland::xdg_activation::{
-    XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
-};
-use wayland_server::Resource;
-use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_motion::Change;
 use yuna_types::WindowId;
+use yuna_wayland::activation::{ActivationDispatch, ActivationRequest, TokenRequest};
+use yuna_wayland::{ClientId, Display, ObjectHandle, ObjectId, Serial};
 
 use crate::command::refusal;
 use crate::state::State;
+pub(crate) use protocol::{Activation, TokenOrigin};
+use protocol::{ActivationChange, ActivationView, Token};
+pub use protocol::{MAX_KEPT_TOKENS_OF_CLIENTS_GONE, TOKEN_LIFETIME};
 
-/// How long a valid token stays valid after it was asked, on Yuna's clock.
-pub const TOKEN_LIFETIME: Duration = Duration::from_secs(10);
+impl ActivationView for State {
+    fn now(&self) -> Duration {
+        self.clock.now()
+    }
 
-/// The most tokens kept for one client. A token is kept until it is used or its client asked
-/// this many newer ones, so that a client asking tokens in a loop can neither fill memory nor
-/// push out another client's tokens; and without a timer, so that nothing runs at rest. Until
-/// then an expired token is still known, and marks its window urgent.
-const MAX_KEPT_TOKENS_PER_CLIENT: usize = 64;
+    fn answers_the_user(&self, serial: Serial, surface: &ObjectId) -> bool {
+        self.wl_surface_of(surface)
+            .is_some_and(|surface| State::answers_the_user(self, serial.0, &surface))
+    }
 
-/// The most tokens kept for clients that have left, all together. A launcher's token outlives
-/// its launcher, as the program it starts reads it after; but a client that connects again and
-/// again, asking its 64 each time, would otherwise grow them without end. Past it the oldest of
-/// clients gone is forgotten: four launchers' worth, far more than programs start at once.
-pub const MAX_KEPT_TOKENS_OF_CLIENTS_GONE: usize = 256;
+    fn has_left(&self, client: &ClientId) -> bool {
+        client.raw().is_none_or(|client| {
+            let backend = self.display_handle.backend_handle();
+            backend.get_client_data(client.clone()).is_err()
+        })
+    }
 
-/// What Yuna noted of a token it gave, kept in the token's data, and on a toplevel whose
-/// activation waits for its mapping.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct TokenOrigin {
-    /// When it was asked, on Yuna's clock.
-    asked_at: Duration,
-    /// Whether it was asked as a valid token must be.
-    asked_validly: bool,
-}
-
-impl TokenOrigin {
-    /// A token Yuna noted nothing of: never valid.
-    const UNKNOWN: TokenOrigin = TokenOrigin {
-        asked_at: Duration::ZERO,
-        asked_validly: false,
-    };
-
-    /// Whether an activation with this token at `now` may take the focus: asked validly, less
-    /// than [`TOKEN_LIFETIME`] before `now`.
-    fn is_valid_at(&self, now: Duration) -> bool {
-        self.asked_validly && now < self.asked_at.saturating_add(TOKEN_LIFETIME)
+    fn new_token(&self) -> Option<Token> {
+        let mut bytes = [0; 16];
+        match yuna_process::fill_random(&mut bytes) {
+            Ok(()) => Some(Token(u128::from_ne_bytes(bytes))),
+            Err(error) => {
+                tracing::warn!(%error, "an activation token is given that activates nothing");
+                None
+            }
+        }
     }
 }
 
-impl XdgActivationHandler for State {
-    fn activation_state(&mut self) -> &mut XdgActivationState {
-        &mut self.xdg_activation_state
+impl ActivationDispatch for State {
+    fn activation_request(&mut self, _: &ObjectHandle, request: ActivationRequest) {
+        let change = self.activation.handle_request(request);
+        self.apply_activation_change(change);
     }
 
-    /// Notes when and how the token was asked. Every token is kept: one asked wrongly must still
-    /// reach [`XdgActivationHandler::request_activation`], which marks its window urgent; Smithay
-    /// passes on only the tokens it keeps.
-    fn token_created(&mut self, _token: XdgActivationToken, data: XdgActivationTokenData) -> bool {
-        let origin = TokenOrigin {
-            asked_at: self.clock.now(),
-            asked_validly: self.token_asked_validly(&data),
-        };
-        // The data is shared with the copy Smithay keeps.
-        data.user_data.insert_if_missing_threadsafe(|| origin);
-        self.forget_oldest_tokens_of(data.client_id.as_ref());
-        self.forget_oldest_tokens_of_clients_gone();
-        true
+    fn activation_token_request(&mut self, object: &ObjectHandle, request: TokenRequest) {
+        // Lent out, so that it can read the rest of the state.
+        let mut activation = std::mem::take(&mut self.activation);
+        let change = activation.handle_token_request(self, object, request);
+        self.activation = activation;
+        self.apply_activation_change(change);
     }
 
-    fn request_activation(
-        &mut self,
-        token: XdgActivationToken,
-        token_data: XdgActivationTokenData,
-        surface: WlSurface,
-    ) {
-        let origin = token_data
-            .user_data
-            .get::<TokenOrigin>()
-            .copied()
-            .unwrap_or(TokenOrigin::UNKNOWN);
-        // A token is used once.
-        self.xdg_activation_state.remove_token(&token);
-        let Some(toplevel) = self.toplevels.get_mut(&surface.id()) else {
+    fn activation_token_destroyed(&mut self, object: &ObjectId) {
+        self.activation.object_destroyed(object);
+    }
+}
+
+yuna_wayland::delegate_activation!(State);
+
+impl State {
+    fn apply_activation_change(&mut self, change: Option<ActivationChange>) {
+        let display = || Display::from_wayland(self.display_handle.clone());
+        match change {
+            None => {}
+            Some(ActivationChange::PostError(error)) => display().post_error(&error),
+            Some(ActivationChange::Give { object, token }) => {
+                display().send_activation_token(&object, token.to_string());
+            }
+            Some(ActivationChange::Activate { surface, origin }) => {
+                self.activate_surface(&surface, origin);
+            }
+        }
+    }
+
+    /// An activation of the window of `surface`, asked with a token of this `origin`.
+    fn activate_surface(&mut self, surface: &ObjectId, origin: TokenOrigin) {
+        let toplevel = surface.raw().and_then(|raw| self.toplevels.get_mut(raw));
+        let Some(toplevel) = toplevel else {
             tracing::debug!("an activation of a surface that is not a toplevel is ignored");
             return;
         };
@@ -114,9 +114,7 @@ impl XdgActivationHandler for State {
             None => toplevel.waiting_activation = Some(origin),
         }
     }
-}
 
-impl State {
     /// An activation of a mapped window with `token`: the layout decides if the token is valid
     /// now; refused, or without a valid token, the window is urgent.
     pub(crate) fn activate(&mut self, window: WindowId, token: TokenOrigin) {
@@ -137,19 +135,10 @@ impl State {
         self.mark_urgent(window);
     }
 
-    /// The activation `token` carries, if Yuna gave it and it was not used: it is now. An X11
-    /// window's `_NET_STARTUP_ID` may name one (`xwayland/windows.rs`).
+    /// The origin of the token whose text is `token`, if Yuna gave it and it was not used: it is now.
+    /// An X11 window's `_NET_STARTUP_ID` may name one (`xwayland/windows.rs`).
     pub(crate) fn take_activation_token(&mut self, token: &str) -> Option<TokenOrigin> {
-        let token = XdgActivationToken::from(token.to_owned());
-        let origin = self
-            .xdg_activation_state
-            .data_for_token(&token)?
-            .user_data
-            .get::<TokenOrigin>()
-            .copied()
-            .unwrap_or(TokenOrigin::UNKNOWN);
-        self.xdg_activation_state.remove_token(&token);
-        Some(origin)
+        self.activation.take(token)
     }
 
     /// Whether `window` is urgent: an activation of it was refused, or came without a valid
@@ -185,77 +174,6 @@ impl State {
         if let Some(toplevel) = toplevel {
             toplevel.urgent = true;
             tracing::debug!(window = window.0, "window marked urgent");
-        }
-    }
-
-    /// Whether a token was asked as a valid one must be: for a surface that lives, with a serial
-    /// the seat sent there (see the module's documentation).
-    fn token_asked_validly(&self, data: &XdgActivationTokenData) -> bool {
-        let (Some((serial, _)), Some(surface)) = (&data.serial, &data.surface) else {
-            return false;
-        };
-        surface.is_alive() && self.answers_the_user((*serial).into(), surface)
-    }
-
-    /// Forgets the oldest tokens of `client`, the client asking a new one, until it has room for
-    /// one more within [`MAX_KEPT_TOKENS_PER_CLIENT`]. Other clients' tokens are left alone.
-    fn forget_oldest_tokens_of(&mut self, client: Option<&ClientId>) {
-        let asked_at = |data: &XdgActivationTokenData| {
-            data.user_data
-                .get::<TokenOrigin>()
-                .map_or(Duration::ZERO, |origin| origin.asked_at)
-        };
-        let of_client = |data: &XdgActivationTokenData| data.client_id.as_ref() == client;
-        let kept =
-            |state: &XdgActivationState| state.tokens().filter(|(_, data)| of_client(data)).count();
-        while kept(&self.xdg_activation_state) >= MAX_KEPT_TOKENS_PER_CLIENT {
-            let oldest = self
-                .xdg_activation_state
-                .tokens()
-                .filter(|(_, data)| of_client(data))
-                .min_by_key(|(_, data)| asked_at(data))
-                .map(|(token, _)| token.clone());
-            match oldest {
-                Some(token) => {
-                    self.xdg_activation_state.remove_token(&token);
-                }
-                None => break,
-            }
-        }
-    }
-
-    /// Forgets the oldest tokens of clients that have left, until they are
-    /// [`MAX_KEPT_TOKENS_OF_CLIENTS_GONE`] at most. Run when a token is asked, so that nothing
-    /// runs at rest.
-    fn forget_oldest_tokens_of_clients_gone(&mut self) {
-        let display = self.display_handle.clone();
-        let gone = |data: &XdgActivationTokenData| {
-            data.client_id.as_ref().is_some_and(|client| {
-                display
-                    .backend_handle()
-                    .get_client_data(client.clone())
-                    .is_err()
-            })
-        };
-        let mut of_gone: Vec<(Duration, XdgActivationToken)> = self
-            .xdg_activation_state
-            .tokens()
-            .filter(|(_, data)| gone(data))
-            .map(|(token, data)| {
-                let asked_at = data
-                    .user_data
-                    .get::<TokenOrigin>()
-                    .map_or(Duration::ZERO, |origin| origin.asked_at);
-                (asked_at, token.clone())
-            })
-            .collect();
-        if of_gone.len() <= MAX_KEPT_TOKENS_OF_CLIENTS_GONE {
-            return;
-        }
-        of_gone.sort_by_key(|(asked_at, _)| *asked_at);
-        let past = of_gone.len() - MAX_KEPT_TOKENS_OF_CLIENTS_GONE;
-        for (_, token) in of_gone.into_iter().take(past) {
-            self.xdg_activation_state.remove_token(&token);
         }
     }
 }

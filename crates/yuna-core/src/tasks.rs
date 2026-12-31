@@ -29,7 +29,8 @@
 //!   - Owner: its seat's Xwayland, in `xwayland/mod.rs`.
 //!   - Inbox: what Yuna owes it (`yuna-xwm/src/owed.rs`), bounded at `MAX_OWED_BYTES`, 8 MiB. Past it, or once the
 //!     manager has taken nothing for `MANAGER_STALL`, Yuna ends that Xwayland. What it posts is handled before
-//!     its next turn; the managers' turns and events take `MANAGER_SLICE` of a round at most.
+//!     its next turn; the managers' turns and events take slices of a round, of `MANAGER_SLICE` at most each: as it
+//!     begins, at a manager's time limit, and once commands went to the managers.
 //!   - Stop: dropped, its Xwayland killed and reaped within `REAP_BOUND`, 1 s.
 //!   - Failure: contained ([`X11Manager::advance`](yuna_xwm::X11Manager::advance)). Its end, a panic too, ends its Xwayland and that seat's X11 programs; the
 //!     seat's next X11 connection starts another.

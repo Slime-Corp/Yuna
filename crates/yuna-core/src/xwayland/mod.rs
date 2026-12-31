@@ -346,7 +346,7 @@ pub(crate) struct Xwayland {
     notes: Notes,
     /// What the managers posted and Yuna has not handled yet, in order, each with its Xwayland.
     posted: VecDeque<(u64, ManagerEvent)>,
-    /// Xwaylands ended whose end the event loop could not watch: reaped later, without waiting.
+    /// Xwaylands ended whose end the event loop could not watch: each is reaped at a round that finds it gone.
     unwatched: Vec<OwnedFd>,
     /// Whether `/tmp`'s refusal of a lock or a file socket was said: once.
     tmp_logged: bool,
@@ -392,7 +392,8 @@ struct XServer {
     manager: Option<X11Manager>,
     /// Whether its manager wants a turn.
     wants_a_turn: bool,
-    /// Its manager's earliest time limit, as Yuna's clock holds it.
+    /// Its manager's earliest time limit, as Yuna's clock was last given it. Kept once it came: a manager that waits
+    /// for X11 still says it, and it is not armed again.
     limit: Option<Duration>,
     /// Its manager's source.
     sources: Vec<SourceKey>,
@@ -707,6 +708,7 @@ impl Xwayland {
     /// frames first, run on time. A manager without a turn reads nothing, and X11's own buffers hold what comes.
     pub(crate) fn handle_notes(&mut self, state: &mut State, handle: &LoopHandle<State>) {
         let slice = Slice::of_round(state);
+        self.unwatched.retain(|pidfd| reap(pidfd.as_fd()).is_none());
         let notes = self.notes.take();
         for note in notes {
             match note {
@@ -737,7 +739,6 @@ impl Xwayland {
     ) {
         for xserver in self.servers.values_mut() {
             if xserver.seat == seat {
-                xserver.limit = None;
                 xserver.wants_a_turn = true;
             }
         }
@@ -782,16 +783,11 @@ impl Xwayland {
         any
     }
 
-    /// Has Yuna's clock wake the loop at each manager's earliest time limit. One that passed while its manager
-    /// waits for X11 wakes nothing: the manager looks at it once X11 answers.
+    /// Has Yuna's clock give each manager a turn at its earliest time limit, once: one that waits for X11 then looks
+    /// at it once X11 answers. A limit already passed stays armed, or is: its turn comes in this round.
     fn follow_limits(&mut self, state: &mut State) {
-        let now = state.clock.now();
         for xserver in self.servers.values_mut() {
-            let limit = xserver
-                .manager
-                .as_ref()
-                .and_then(X11Manager::limit)
-                .filter(|&limit| limit > now);
+            let limit = xserver.manager.as_ref().and_then(X11Manager::limit);
             if limit == xserver.limit {
                 continue;
             }
@@ -892,7 +888,6 @@ impl Xwayland {
                 tracing::warn!(%error, "an X11 socket cannot stop being watched");
             }
         }
-        self.unwatched.retain(|pidfd| reap(pidfd.as_fd()).is_none());
         let scale = largest_scale(state, seat);
         let spawned = match server::spawn(
             &self.program,
@@ -1033,6 +1028,10 @@ impl Xwayland {
             }
             ManagerEvent::Stopped(stop) => {
                 xserver.manager = None;
+                // Nothing would take its wakes any more: one still there would wake the loop again and again.
+                for source in xserver.sources.drain(..) {
+                    handle.remove(source);
+                }
                 match stop {
                     Stop::Closed => xserver.arm_overdue(id, MANAGER_GRACE, handle),
                     Stop::Panicked => {

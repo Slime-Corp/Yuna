@@ -199,7 +199,6 @@ SETUP = { kind = "fatal-or-signal", reason = "the panic hook that aborts, and Yu
 # Smithay's types (ADR-0151).
 [smithay]
 files = [
-    "crates/yuna-core/src/activation.rs",
     "crates/yuna-core/src/drawing/capture.rs",
     "crates/yuna-core/src/colour/mod.rs",
     "crates/yuna-core/src/colour/protocol.rs",
@@ -237,7 +236,6 @@ files = [
 # protocol modules move to `yuna-wayland`'s types (M2.21, docs/rules/protocol-modules.md).
 [wayland-rs]
 files = [
-    "crates/yuna-core/src/activation.rs",
     "crates/yuna-core/src/drawing/capture.rs",
     "crates/yuna-core/src/drawing/capture_task.rs",
     "crates/yuna-core/src/drawing/captures_out.rs",
@@ -282,6 +280,8 @@ files = [
 # may name `State`, Smithay or wayland-rs, whatever the lists above say.
 [protocol-modules]
 paths = [
+    "crates/yuna-core/src/activation/protocol.rs",
+    "crates/yuna-core/src/activation/protocol",
     "crates/yuna-core/src/layer_shell",
     "crates/yuna-core/src/session_lock",
     "crates/yuna-core/src/seat_protocol.rs",
@@ -327,7 +327,7 @@ dmabuf_offer = { crate = "yuna-wayland", until = "M2.15" }
 _viewporter_state = { crate = "yuna-core", until = "M2.15" }
 _fractional_scale_state = { crate = "yuna-core", until = "M2.15" }
 popups = { crate = "yuna-core", until = "M2.13" }
-xdg_activation_state = { crate = "yuna-core", until = "M2.15" }
+activation = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 _xdg_dialog_state = { crate = "yuna-core", until = "M2.13" }
 screencopy = { crate = "yuna-output", until = "M2.15" }
 wlr_copies = { crate = "yuna-output", until = "M2.15" }
