@@ -34,7 +34,7 @@ opens that code. The sizes are rough estimates in milestones, added to those pla
 | When | Part | Size |
 |---|---|---|
 | M2.21 | modules name Yuna's own types alone, so that the wire changes under them | 0 to 1 |
-| M2.17 | X11's wire, in the place of x11rb: written in uwui, the manager's move left | 2 to 3 in all |
+| M2.17 | X11's wire, in the place of x11rb: written in uwui, the manager moved onto it, the trial left | 2 to 3 in all |
 | M2.24, done | the event loop, in the place of calloop | 1 |
 | M2.25, after Smithay, which names the library too | Wayland's wire, in the place of wayland-rs | 4 to 6 |
 | M2.12e, done | the binding of libxkbcommon, in the place of the crate `xkbcommon` | under 1 |

@@ -53,7 +53,7 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 png = "0.18.1"
 # The X11 protocol, in Rust without libxcb (`RustConnection`), for the tests' X11 clients alone: what they
 # say is not made by the code under test. Only the extensions they use.
-x11rb = { version = "0.14.0", default-features = false, features = ["composite", "xfixes", "randr", "res", "sync"] }
+x11rb = { version = "0.14.0", default-features = false, features = ["randr", "sync"] }
 # The D-Bus wire format of the accessibility bus's messages, zbus's `wire` module alone: without
 # its default features it holds no connection, no runtime and no executor (crates/yuna-mcp/src/dbus/).
 # zvariant, its former home, is unmaintained (RUSTSEC-2026-0370). 6.10.0 at least: before it, a

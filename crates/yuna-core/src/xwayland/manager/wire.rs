@@ -60,8 +60,14 @@ pub(crate) struct ManagerConnection {
 }
 
 impl ManagerConnection {
-    /// Opens a connection on `stream`, Xwayland's `-wm` socket, which asks for no cookie.
-    pub(in crate::xwayland) fn open(stream: UnixStream) -> Result<ManagerConnection, Failure> {
+    /// Opens a connection on `stream`, Xwayland's `-wm` socket, which asks for no cookie. A server that closes
+    /// meanwhile is a failure as any other, not the end of a manager that served.
+    pub(super) fn open(stream: UnixStream) -> Result<ManagerConnection, Failure> {
+        Self::opened(stream)
+            .map_err(|failure| format!("the X11 connection does not open: {failure}").into())
+    }
+
+    fn opened(stream: UnixStream) -> Result<ManagerConnection, Failure> {
         stream.set_nonblocking(true)?;
         let wanted = [
             &xfixes::EXTENSION,
@@ -187,12 +193,8 @@ impl ManagerConnection {
         loop {
             let id = self.wire.borrow_mut().new_id();
             match id {
-                Err(NoId::Waiting) => {
+                Err(NoId::Waiting | NoId::Unsent(Unsent::Full)) => {
                     self.exchange(true)?;
-                    self.keep_messages()?;
-                }
-                Err(NoId::Unsent(Unsent::Full)) => {
-                    self.flush()?;
                     self.keep_messages()?;
                 }
                 id => return Ok(id?),
@@ -385,6 +387,280 @@ fn read_some<'b>(stream: &UnixStream, bytes: &'b mut [u8]) -> io::Result<&'b [u8
             Err(Errno::AGAIN) => return Ok(&[]),
             Err(Errno::INTR) => {}
             Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// Beside an Xwayland that the test plays, over a socket pair: what it says is laid out by hand, from X11's
+/// specification. `uwui-x11`'s own tests, and its comparison with x11rb, are in uwui's repository.
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test's threads are not Yuna's tasks (ADR-0152)"
+)]
+mod tests {
+    use std::io::{Read as _, Write as _};
+    use std::ops::ControlFlow::{self, Break, Continue};
+    use std::thread;
+
+    use uwui_x11::protocol::Event;
+    use uwui_x11::protocol::xproto::{GetProperty, InternAtom, MapWindow};
+
+    use super::super::is_closed;
+    use super::*;
+
+    /// The first bytes of the requests that the tests make.
+    const MAP_WINDOW: u8 = 8;
+    const CHANGE_PROPERTY: u8 = 18;
+    const GET_PROPERTY: u8 = 20;
+    const GET_INPUT_FOCUS: u8 = 43;
+    const QUERY_EXTENSION: u8 = 98;
+    /// Those of the two extensions that the server has, which every connection asks for.
+    const BIG_REQUESTS: u8 = 133;
+    const XC_MISC: u8 = 136;
+
+    /// The first of the four ids that the server gives.
+    const FIRST_ID: u32 = 0x20_0000;
+
+    const INTERN: InternAtom<'_> = InternAtom {
+        only_if_exists: false,
+        name: b"WM_S0",
+    };
+
+    fn put(bytes: &mut [u8], at: usize, value: &[u8]) {
+        bytes[at..at + value.len()].copy_from_slice(value);
+    }
+
+    /// A packet of 32 bytes that starts with `first`, said after request `number`, with `value` at `at`.
+    fn packet(first: u8, number: u16, at: usize, value: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0; 32];
+        bytes[0] = first;
+        put(&mut bytes, 2, &number.to_ne_bytes());
+        put(&mut bytes, at, value);
+        bytes
+    }
+
+    /// The answer to request `number`, whose own bytes are `data`.
+    fn reply(number: u16, data: &[u8]) -> Vec<u8> {
+        packet(1, number, 8, data)
+    }
+
+    /// That request `number` failed, for a window that does not exist.
+    fn refusal(number: u16) -> Vec<u8> {
+        let mut bytes = packet(0, number, 4, &7_u32.to_ne_bytes());
+        bytes[1] = 3;
+        bytes
+    }
+
+    /// That `window` was destroyed, said after request `number`.
+    fn destroyed(number: u16, window: u32) -> Vec<u8> {
+        packet(17, number, 8, &window.to_ne_bytes())
+    }
+
+    /// What the server says of itself: four ids to give, and one screen.
+    fn setup() -> Vec<u8> {
+        let mut bytes = vec![0; 80];
+        bytes[0] = 1;
+        put(&mut bytes, 2, &11_u16.to_ne_bytes());
+        put(&mut bytes, 6, &18_u16.to_ne_bytes());
+        put(&mut bytes, 12, &FIRST_ID.to_ne_bytes());
+        put(&mut bytes, 16, &3_u32.to_ne_bytes());
+        put(&mut bytes, 26, &u16::MAX.to_ne_bytes());
+        bytes[28] = 1;
+        put(&mut bytes, 40, &99_u32.to_ne_bytes());
+        bytes
+    }
+
+    /// Runs `story` with a connection to a server that says what `answer` gives for each request and its
+    /// number, then closes if it breaks.
+    fn beside_a_server(
+        answer: impl FnMut(u16, &[u8]) -> ControlFlow<Vec<u8>, Vec<u8>> + Send + 'static,
+        story: impl FnOnce(&ManagerConnection),
+    ) {
+        let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+        let server = thread::spawn(move || serve(theirs, answer));
+        let connection = ManagerConnection::open(ours).expect("it opens");
+        story(&connection);
+        drop(connection);
+        server.join().expect("the server ends");
+    }
+
+    fn serve(
+        mut stream: UnixStream,
+        mut answer: impl FnMut(u16, &[u8]) -> ControlFlow<Vec<u8>, Vec<u8>>,
+    ) {
+        stream.read_exact(&mut [0; 12]).expect("who connects");
+        stream.write_all(&setup()).expect("the setup is sent");
+        let (mut number, mut head) = (0_u16, [0; 4]);
+        while stream.read_exact(&mut head).is_ok() {
+            let mut request = head.to_vec();
+            let units = usize::from(u16::from_ne_bytes([head[2], head[3]]));
+            request.resize(units * 4, 0);
+            stream.read_exact(&mut request[4..]).expect("its rest");
+            number = number.wrapping_add(1);
+            let said = match (head[0], head[1]) {
+                (QUERY_EXTENSION, _) => {
+                    let numbers = match &request[8..] {
+                        name if name.starts_with(b"BIG-REQUESTS") => [1, BIG_REQUESTS, 0, 0],
+                        name if name.starts_with(b"XC-MISC") => [1, XC_MISC, 0, 0],
+                        _ => [0; 4],
+                    };
+                    Continue(reply(number, &numbers))
+                }
+                // Their versions, as the connection opens.
+                (BIG_REQUESTS, 0) => Continue(reply(number, &0x3f_ffff_u32.to_ne_bytes())),
+                (XC_MISC, 0) => Continue(reply(number, &request[4..8])),
+                _ => answer(number, &request),
+            };
+            let (Continue(bytes) | Break(bytes)) = &said;
+            // The connection may be gone by then.
+            if stream.write_all(bytes).is_err() || said.is_break() {
+                return;
+            }
+        }
+    }
+
+    /// The windows that the events and the failures kept name, in order: 0 for what names none.
+    fn windows_that_came(connection: &ManagerConnection) -> Vec<u32> {
+        let mut windows = Vec::new();
+        while let Some(came) = connection.next().expect("the server is true") {
+            windows.push(match came {
+                Came::Happened(happened) => match happened.event {
+                    Event::DestroyNotify(gone) => gone.window,
+                    _ => 0,
+                },
+                Came::Refused(refusal) => refusal.value,
+            });
+        }
+        windows
+    }
+
+    #[test]
+    fn each_answer_goes_to_its_question_and_what_came_meanwhile_is_kept_in_order() {
+        let mut asked = 0;
+        let answer = move |number, _: &[u8]| {
+            asked += 1;
+            Continue(if asked == 1 {
+                // A `KeymapNotify` that a client made up says no number: those bytes are the client's.
+                let made_up = vec![0x80 | 11; 32];
+                let events = [destroyed(number, 1), made_up];
+                [events.concat(), reply(number, &42_u32.to_ne_bytes())].concat()
+            } else {
+                [destroyed(number, 2), refusal(number)].concat()
+            })
+        };
+        beside_a_server(answer, |connection| {
+            let first = connection.ask(&INTERN).expect("asked");
+            let second = connection.ask(&INTERN).expect("asked");
+            let atom = connection.answer(first, |reply| reply.atom);
+            assert_eq!(atom.expect("the server is true"), Some(42));
+            let refused = connection.answer(second, |reply| reply.atom);
+            assert_eq!(refused.expect("the server is true"), None);
+            assert_eq!(windows_that_came(connection), [1, 0, 2]);
+        });
+    }
+
+    #[test]
+    fn a_checked_request_that_x11_refuses_fails() {
+        let answer = |number, request: &[u8]| {
+            Continue(match request[0] {
+                MAP_WINDOW if request[4..8] == 7_u32.to_ne_bytes() => refusal(number),
+                GET_INPUT_FOCUS => reply(number, &[]),
+                _ => Vec::new(),
+            })
+        };
+        beside_a_server(answer, |connection| {
+            let refused = connection.send_checked(&MapWindow { window: 7 });
+            assert!(refused.is_err(), "{refused:?}");
+            let made = connection.send_checked(&MapWindow { window: 8 });
+            assert!(made.is_ok(), "{made:?}");
+        });
+    }
+
+    /// 70 properties of 256 KB are more than the 16 MiB that may wait to be sent: some are sent, and none is lost.
+    #[test]
+    fn requests_past_what_may_wait_are_made_once_some_are_sent() {
+        let mut set = 0_u32;
+        let answer = move |number, request: &[u8]| {
+            set += u32::from(request[0] == CHANGE_PROPERTY);
+            Continue(match request[0] {
+                GET_INPUT_FOCUS => reply(number, &set.to_ne_bytes()),
+                _ => Vec::new(),
+            })
+        };
+        beside_a_server(answer, |connection| {
+            let data = vec![0; 256_000];
+            for _ in 0..70 {
+                connection.set8(1, 2, 3, &data).expect("made");
+            }
+            let asked = connection.ask(&GetInputFocus).expect("asked");
+            let set = connection.answer(asked, |reply| reply.focus);
+            assert_eq!(set.expect("the server is true"), Some(70));
+        });
+    }
+
+    #[test]
+    fn ids_used_up_are_asked_of_the_server_again() {
+        let answer = |number, request: &[u8]| {
+            assert_eq!(request[..2], [XC_MISC, 1]);
+            let free = [FIRST_ID + 1, 2].map(u32::to_ne_bytes);
+            Continue([destroyed(number, 5), reply(number, free.as_flattened())].concat())
+        };
+        beside_a_server(answer, |connection| {
+            let ids: Vec<u32> = (0..6)
+                .map(|_| connection.new_id().expect("an id") - FIRST_ID)
+                .collect();
+            assert_eq!(ids, [0, 1, 2, 3, 1, 2]);
+            assert_eq!(windows_that_came(connection), [5]);
+        });
+    }
+
+    #[test]
+    fn a_server_that_closes_within_an_answer_ends_the_wait() {
+        let answer = |number, _: &[u8]| Break(reply(number, &[])[..20].to_vec());
+        beside_a_server(answer, |connection| {
+            let asked = connection.ask(&INTERN).expect("asked");
+            let failure = connection.answer(asked, |reply| reply.atom).unwrap_err();
+            assert!(is_closed(&*failure), "{failure}");
+        });
+    }
+
+    /// Its length alone is told: the rest might never come.
+    #[test]
+    fn an_answer_past_the_limit_ends_the_wait() {
+        let answer = |number, request: &[u8]| {
+            assert_eq!(request[0], GET_PROPERTY);
+            let mut bytes = reply(number, &[]);
+            put(&mut bytes, 4, &(5_u32 << 20).to_ne_bytes());
+            Continue(bytes)
+        };
+        beside_a_server(answer, |connection| {
+            let question = GetProperty {
+                delete: false,
+                window: 1,
+                property: 2,
+                type_: 0,
+                long_offset: 0,
+                long_length: 1,
+            };
+            let asked = connection.ask(&question).expect("asked");
+            let failure = connection.answer(asked, |_| ()).unwrap_err();
+            assert!(!is_closed(&*failure), "{failure}");
+        });
+    }
+
+    #[test]
+    fn a_server_that_closes_before_it_opened_the_connection_is_a_failure() {
+        for said in [0, 7, 60] {
+            let (ours, mut theirs) = UnixStream::pair().expect("a socket pair");
+            theirs
+                .write_all(&setup()[..said])
+                .expect("the setup's start");
+            drop(theirs);
+            let Err(failure) = ManagerConnection::open(ours) else {
+                panic!("{said} bytes open a connection");
+            };
+            assert!(!is_closed(&*failure), "{said} bytes: {failure}");
         }
     }
 }
