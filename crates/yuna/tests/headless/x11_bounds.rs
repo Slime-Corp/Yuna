@@ -19,13 +19,13 @@ use rustix::process::{Pid, Signal, kill_process};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, EventMask,
-    KEYMAP_NOTIFY_EVENT, PropMode, StackMode, Window,
+    Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, CreateGCAux,
+    EventMask, Gcontext, KEYMAP_NOTIFY_EVENT, Pixmap, PropMode, Rectangle, StackMode, Window,
 };
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
 use yuna_core::rest::{RestCounts, Source};
-use yuna_core::{Compositor, MANAGER_SLICE, MANAGER_STALL, STALL_RECHECK};
+use yuna_core::{Compositor, LONGEST_ANSWER, MANAGER_SLICE, MANAGER_STALL, STALL_RECHECK};
 use yuna_ipc::{Caller, Command};
 use yuna_xwm::MAX_PROPERTIES_PER_CLIENT;
 #[cfg(debug_assertions)]
@@ -293,6 +293,122 @@ fn a_stalled_managers_xwayland_ends_and_the_next_program_gets_a_new_one() {
     let second = xwayland_of(&seat).expect("a new Xwayland serves");
     assert_ne!(second, first, "the next X11 program gets a new Xwayland");
     drop(again);
+}
+
+/// Has Xwayland fill `picture`, of [`FILLED`] pixels, `times` times in one request, which it carries out
+/// whole before it serves anyone, then notes on `window` that it is done, a `PropertyNotify`.
+fn fill(client: &X11Client, window: Window, picture: Pixmap, gc: Gcontext, times: usize) {
+    let whole = Rectangle {
+        x: 0,
+        y: 0,
+        width: FILLED,
+        height: FILLED,
+    };
+    let connection = &client.connection;
+    connection
+        .poly_fill_rectangle(picture, gc, &vec![whole; times])
+        .expect("the fill is asked");
+    connection
+        .change_property8(
+            PropMode::REPLACE,
+            window,
+            AtomEnum::WM_COMMAND,
+            AtomEnum::STRING,
+            b"done",
+        )
+        .expect("its end is asked");
+    connection.flush().expect("both are sent");
+}
+
+/// The side of the picture that [`fill`] fills.
+const FILLED: u16 = 2_048;
+
+/// Whether what [`fill`] asked is done.
+fn filled(client: &X11Client) -> bool {
+    let next = || {
+        client
+            .connection
+            .poll_for_event()
+            .expect("an Xwayland at work was ended")
+    };
+    std::iter::from_fn(next).any(|event| {
+        matches!(event, Event::PropertyNotify(changed) if changed.atom == u32::from(AtomEnum::WM_COMMAND))
+    })
+}
+
+/// An Xwayland that computes is not a hung one: a program's request that takes it longer than
+/// [`MANAGER_STALL`] and [`STALL_RECHECK`] keeps the manager waiting, and Yuna owed, but it ends, and the same
+/// Xwayland serves on. The seat's Wayland client changes its clipboard meanwhile, as for an Xwayland that is stopped
+/// ([`a_stalled_managers_xwayland_ends_and_the_next_program_gets_a_new_one`]).
+#[test]
+fn an_xwayland_that_computes_for_long_is_not_taken_as_stalled() {
+    const PAST_THE_STALL: Duration = MANAGER_STALL.saturating_add(Duration::from_secs(3));
+    let mut seat = X11Seat::new("computes", &[at_1_5()], ClockMode::Real, off());
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
+    open_wayland_window(&mut seat, &mut wl);
+    let client = seat.client();
+    let (client, (window, picture, gc)) = step(&mut seat.compositor, client, |client| {
+        let window = client.create(&WindowSpec::named("computes"))?;
+        let connection = &client.connection;
+        let picture = connection.generate_id().map_err(|e| e.to_string())?;
+        let gc = connection.generate_id().map_err(|e| e.to_string())?;
+        connection
+            .create_pixmap(24, picture, client.root, FILLED, FILLED)
+            .map_err(|e| e.to_string())?;
+        connection
+            .create_gc(gc, picture, &CreateGCAux::new().foreground(0x0020_4060))
+            .map_err(|e| e.to_string())?;
+        client.sync()?;
+        Ok((window, picture, gc))
+    });
+    let first = xwayland_of(&seat).expect("Xwayland runs");
+    // How long a fill takes is the machine's: twice as many again until they last past the stall.
+    let mut times = 64;
+    let lasted = loop {
+        let before = seat.compositor.rest_counts();
+        let began = Instant::now();
+        fill(&client, window, picture, gc, times);
+        let mut changed = began;
+        while !filled(&client) {
+            assert!(
+                began.elapsed() < LONGEST_ANSWER,
+                "{times} fills last longer than an Xwayland at work is left"
+            );
+            if changed.elapsed() >= Duration::from_millis(100) {
+                churn_clipboard(&mut seat, &mut wl, 1);
+                changed = Instant::now();
+            }
+            pump(&mut seat.compositor);
+            assert_eq!(
+                xwayland_of(&seat),
+                Some(first),
+                "an Xwayland at work was ended {:?} after {times} fills were asked",
+                began.elapsed()
+            );
+        }
+        let lasted = began.elapsed();
+        if lasted >= PAST_THE_STALL {
+            let woke = seat.compositor.rest_counts().since(&before);
+            assert!(
+                woke.whole.wakes_by(Source::XwaylandTimeout) >= 2,
+                "the manager was not owed all along, and its watchdog looked at nothing"
+            );
+            break lasted;
+        }
+        // Straight to a little past the stall once a fill's length is known, the double at least.
+        let wanted = PAST_THE_STALL.as_secs_f64() * 1.3 / lasted.as_secs_f64();
+        times = (times as f64
+            * if lasted.as_millis() < 200 {
+                8.0
+            } else {
+                wanted.max(2.0)
+            }) as usize;
+    };
+    println!("{times} fills in one request took {lasted:?}, the same Xwayland all along");
+    // The manager takes what it was owed: a window opens.
+    let (client, _, _, _) = open_drawn(&mut seat.compositor, client, &WindowSpec::named("after"));
+    assert_eq!(xwayland_of(&seat), Some(first));
+    drop(client);
 }
 
 /// A seat whose manager owes Yuna commands, its watchdog armed: its Xwayland is stopped

@@ -42,7 +42,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::launch::UNSHARE_OPTIONS;
-use super::lockstep::Counts;
+use super::lockstep::{Counts, MENU_STEPS};
 use super::mcp::{CallError, Mcp};
 use super::valgrind::{self, Tool};
 use crate::procfs::{self, Proc};
@@ -83,6 +83,8 @@ pub enum Action {
     CopiedSquare,
     /// Every window changes whole.
     Full,
+    /// A window's menu stays open; its submenu changes, and opens anew every [`MENU_STEPS`].
+    Menus,
     /// A workspace switch, then a window moved to the other workspace, both ways, on springs.
     Motion,
     /// The pointer moves [`POINTER_MOTIONS`] times across the windows.
@@ -115,7 +117,7 @@ pub struct Scenario {
 }
 
 /// Every scenario, in the order the report gives them.
-pub const SCENARIOS: [Scenario; 8] = [
+pub const SCENARIOS: [Scenario; 9] = [
     Scenario {
         name: "idle",
         summary: "two still windows; each period an advance alone, what the others subtract",
@@ -190,6 +192,16 @@ pub const SCENARIOS: [Scenario; 8] = [
         animations: false,
         action: Action::CopiedSquare,
         periods: 120,
+    },
+    Scenario {
+        name: "menus",
+        summary: "1080p, two windows, one with a menu and its submenu, whose 64 × 64 square changes \
+                  each frame and which opens anew every 8",
+        output: (1920, 1080, 1.0),
+        windows: 2,
+        animations: false,
+        action: Action::Menus,
+        periods: 15 * MENU_STEPS,
     },
 ];
 
@@ -958,6 +970,7 @@ impl Run {
             Action::Square => format!("step square {}", self.square_window),
             Action::CopiedSquare => format!("step copied {}", self.square_window),
             Action::Full => "step full".to_owned(),
+            Action::Menus => format!("step menus {}", self.square_window),
             Action::Input => {
                 let (width, height, scale) = scenario.output;
                 let logical_width = f64::from(width) / scale;
@@ -1567,6 +1580,10 @@ mod tests {
         let motion = named("motion").unwrap();
         assert_eq!(motion.periods % (4 * MOTION_STEP), 0);
         assert_eq!(warm_up(motion, Instrument::Native) % MOTION_STEP, 8);
+        // As menus' are whole openings of its submenu, from the first of their steps.
+        let menus = named("menus").unwrap();
+        assert_eq!(menus.periods % MENU_STEPS, 0);
+        assert_eq!(warm_up(menus, Instrument::Native) % MENU_STEPS, 0);
         // Every scenario that draws ends its shorter run with Yuna's drawings kept at their most,
         // as its longer run does, so that their difference holds none of the queue's growth;
         // `full`'s measured periods start so.

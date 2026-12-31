@@ -179,8 +179,8 @@ impl Manager<'_> {
             Command::OwnSelection {
                 selection,
                 serial,
-                mime_types,
-            } => self.bridge.own(selection, serial, mime_types).await?,
+                offered,
+            } => self.bridge.own(selection, serial, offered).await?,
             Command::SendToWayland {
                 selection,
                 owner,
@@ -226,12 +226,12 @@ impl Manager<'_> {
             Command::ForgetX11Drag(drag) => self.xdnd.forget(drag)?,
             Command::StartWaylandDrag {
                 drag,
-                mime_types,
+                offered,
                 action,
             } => {
                 return self
                     .xdnd
-                    .start_wayland(drag, &mime_types, action, &mut self.bridge)
+                    .start_wayland(drag, &offered, action, &mut self.bridge)
                     .await;
             }
             Command::WaylandDragOver { drag, over } => {

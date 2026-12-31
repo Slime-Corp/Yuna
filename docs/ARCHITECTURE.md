@@ -310,7 +310,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell` and `xdg-decoration` in front of the layout; `Toplevel`, the record both shells' windows share |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
 | [`session_lock/`](../crates/yuna-core/src/session_lock/mod.rs), [`locking.rs`](../crates/yuna-core/src/locking.rs) | `ext-session-lock-v1` ([rules](rules/session-lock.md)): who holds the lock and its surfaces, a module [in the new shape](#the-boundary); what a lock does to the picture, the captures and the input |
-| [`popups.rs`](../crates/yuna-core/src/popups.rs) | `xdg_popup`: placement, grabs, dismissal |
+| [`popups.rs`](../crates/yuna-core/src/popups.rs) | `xdg_popup`: the store of those open, placement, grabs, dismissal |
 | [`activation.rs`](../crates/yuna-core/src/activation.rs) | `xdg-activation-v1`: tokens, activation, urgent windows |
 | [`dialog.rs`](../crates/yuna-core/src/dialog.rs) | `xdg-dialog-v1`: the modal hint, read and not used yet |
 | [`seats.rs`](../crates/yuna-core/src/seats.rs) | the seat served, the owner's or an agent's, and its clients |
@@ -638,9 +638,9 @@ window told unresponsive, then responsive, is a story of `x11_windows.rs`.
 
 ### Popups
 
-Popups ([`popups.rs`](../crates/yuna-core/src/popups.rs)) are not windows of the layout: Smithay's
-`PopupManager` keeps each window's popups in a tree on its toplevel's surface. A popup is placed
-by its positioner within the output its window is shown on, drawn just above its window, called
+Popups ([`popups.rs`](../crates/yuna-core/src/popups.rs), [the rules](rules/popups.md)) are not windows of the layout:
+`popups/tree.rs` keeps each window's in the order that they opened, each with its place, by surface ids alone. A popup is placed
+by its positioner (`popups/place.rs`) within the output its window is shown on, drawn just above its window, called
 back with it, and dismissed with it. An explicit grab is granted only in answer to the user, by a serial the seat sent
 ([the seat](rules/seat.md#popups)). Between refreshes, the keyboard moves only within the window it is on. A popup past
 a bound (`MAX_POPUPS_PER_WINDOW`, `MAX_POPUP_DEPTH`), or with a nonsense positioner, is dismissed
@@ -846,7 +846,7 @@ its own copy before its next request is answered.
   ([`xwayland/selections.rs`](../crates/yuna-core/src/xwayland/selections.rs)) and never touches X11's
   data. X11 reads the seat's Wayland selections only while one of the seat's X11 windows has the
   keyboard. Transfers are bounded in time, size and number (`X11_TRANSFER_TIMEOUT`,
-  `MAX_X11_TRANSFER_BYTES`, `MAX_X11_TRANSFERS`); each failure ends its own transfer alone. X11's
+  `MAX_X11_TRANSFER_BYTES`, and [each program's share](rules/a-clients-share.md)); each failure ends its own transfer alone. X11's
   `STRING` is Latin-1, converted both ways; a selection cleared on Wayland's side is lost in X11
   too; and the MIME types made known to X11 are bounded (`MAX_X11_MIME_ATOMS`;
   [ADR-0221](adr/0221-between-x11-and-wayland-text-in-its-encoding-a-clear-for-both-a-refusal-told-atoms-bounded.md)).
@@ -923,8 +923,8 @@ it. The X11 window manager is a crate, [`yuna-xwm`](../crates/yuna-xwm/src/lib.r
   (`yuna-xwm/src/owed.rs`). A watchdog is armed only while a manager that waits for X11 owes commands.
 - **On llvmpipe**, Xwayland draws in shared memory and has no GLX, so that it touches no GPU.
 - **How it fails.** Xwayland may crash or be killed. Yuna ends it, with SIGKILL through its
-  pidfd, when its start fails, when its manager fails, panics or stalls, when what Yuna owes the
-  manager passes its bound, and when it outlives its manager's connection by `MANAGER_GRACE`. Its
+  pidfd, when its start fails, when its manager fails, panics or stalls (Xwayland hung, [not slow](rules/when-an-xwayland-is-ended.md)), when what
+  Yuna owes the manager passes its bound, and when it outlives its manager's connection by `MANAGER_GRACE`. Its
   seat's X11 programs end with it, and the display is watched again. Its pidfd reaps it; in
   `yuna mcp`, whose reaping of every child may take it first, `Compositor::child_reaped` hands its
   status over. When the compositor drops, it lets its X11 managers go, ends its Xwaylands,
@@ -1740,11 +1740,12 @@ advance alone), `partial` (a 64 × 64 square at 1080p), `full` (two whole window
 shorter than the half second of drawings Yuna keeps to predict its lead, start after 121 periods
 of a square, which fill the drawings Yuna keeps), `motion` (workspaces switched and a window
 moved on springs), `scaled` (a square at 4K and scale 1.5), `many` (a square among 30 windows),
-`input` (8 pointer motions) and `captured` (`partial`'s square, a client given a copy of each frame, whole, in
-`wl_shm`: on the manual clock, so that the loop makes it, with new memory each time, and not the captures' task). Their
+`input` (8 pointer motions), `captured` (`partial`'s square, a client given a copy of each frame, whole, in
+`wl_shm`: on the manual clock, so that the loop makes it, with new memory each time, and not the captures' task) and `menus` (a
+square in the submenu of a window's menu, opened anew every 8 periods). Their
 windows tile in scrolling columns, which the script asks of both builds, whatever their default, and ask for half of the
-output at most. Popups
-and X11 are not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
+output at most. X11
+is not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
 `crates/yuna-motion/examples/motion_operations.rs` and `crates/yuna-scene/examples/latch.rs`,
 print a digest of the work they did; two builds whose digests differ are not compared. The
 latch's cases are ADR-0189's seven on its four scenes: 15, 150 and 1,500 windows drawn in a grid,

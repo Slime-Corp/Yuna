@@ -29,8 +29,6 @@ use yuna_wayland::colour::{
 };
 use yuna_wayland::{Display, ObjectHandle, ObjectId};
 
-use crate::input::window_of_surface;
-use crate::popups::for_each_window_surface;
 use crate::state::State;
 pub(crate) use protocol::Colour;
 pub use protocol::Record;
@@ -51,7 +49,8 @@ impl ColourView for State {
         let Some(surface) = self.wl_surface_of(surface) else {
             return Preferred::NoSurface;
         };
-        let window = window_of_surface(&surface)
+        let window = self
+            .window_of_surface(&surface)
             .and_then(|root| self.toplevels.get(&root.id()))
             .and_then(|toplevel| toplevel.window);
         // Its place alone: the layout reads no window's state, which each arrangement asking it
@@ -203,7 +202,7 @@ impl State {
             return Vec::new();
         };
         let mut found = Vec::new();
-        for_each_window_surface(&root, |tree| {
+        self.for_each_window_surface(&root, |tree| {
             let tree_role = if get_role(tree) == Some(XDG_POPUP_ROLE) {
                 SurfaceRole::Popup
             } else {

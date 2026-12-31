@@ -137,7 +137,7 @@ pub use xwayland::{
     MAX_MENUS_PER_XWAYLAND, START_TIMEOUT, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT, X11Display,
     XwaylandConfig, remove_displays_after_panic,
 };
-pub use xwayland::{MANAGER_STALL, STALL_RECHECK};
+pub use xwayland::{LONGEST_ANSWER, MANAGER_STALL, STALL_RECHECK};
 pub use yuna_input::{AGENT_KEYBOARD_LAYOUT, KeyboardLayout, MAX_LAYOUT_NAME};
 #[doc(hidden)]
 pub use yuna_render::Fault;

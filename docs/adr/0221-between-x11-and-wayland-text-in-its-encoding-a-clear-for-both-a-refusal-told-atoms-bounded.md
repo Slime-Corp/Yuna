@@ -33,7 +33,7 @@ four debts, due when Yuna's own code took the selections:
 - **`clipboard get` fails, and says why**, when the bridge or the X11 program refuses the data, or
   the transfer ends short. The manager tells how a transfer ended before it closes the pipe.
 - **Xwayland makes 4,096 atoms at most for Wayland's MIME types**, for as long as it runs
-  (`MAX_X11_MIME_ATOMS`). Past them, a new type is not offered to X11; text and every type X11
+  (`MAX_X11_MIME_ATOMS`), [512 of them for one program](../rules/a-clients-share.md). Past them, a new type is not offered to X11; text and every type X11
   knows already still are.
 
 These hold for a drag's data as for a selection's: both use the same transfers.

@@ -89,7 +89,7 @@ jobs:
       # A machine whose figures fail does not hide what the others find.
       fail-fast: false
       matrix:
-        scenarios: ["motion_operations", "operations,latch,captured", "idle,partial", "motion,full", "scaled,many,input"]
+        scenarios: ["motion_operations", "operations,latch,captured", "idle,partial", "motion,full", "scaled,many,input,menus"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # The whole history: the baseline is a commit of it, checked out beside HEAD.
@@ -117,10 +117,10 @@ jobs:
           --tier ci --scenario ${{ matrix.scenarios }}
           --before "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event_name == 'schedule' && github.sha || github.event.before }}"
           --work /home/runner/parity --keep
-      # The report's verdicts in the log, so that a figure flagged here can be read, and where the
-      # head allocates more a frame than the base, from the DHAT files the work folder kept.
-      - if: failure()
+      # The report in the log, so that its figures can be read and recorded, whatever the verdicts.
+      - if: ${{ !cancelled() }}
         run: cat target/parity/parity-*.md
+      # Where the head allocates more a frame than the base, from the DHAT files the work folder kept.
       - if: failure()
         run: python3 -I scripts/parity-alloc-sites.py /home/runner/parity
 

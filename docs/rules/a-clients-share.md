@@ -1,7 +1,8 @@
 # What one client may take of what all share
 
 Concerns: `crates/yuna-core/src/dmabuf/protocol.rs`, `crates/yuna-core/src/selection/writes.rs`,
-`crates/yuna-core/src/presentation/protocol.rs`, `crates/yuna-core/src/state.rs`
+`crates/yuna-core/src/presentation/protocol.rs`, `crates/yuna-core/src/state.rs`, `crates/yuna-xwm/src/bridge.rs`,
+`crates/yuna-core/src/xwayland/selections.rs`, `crates/yuna-core/src/xwayland/drags.rs`
 
 A client that asks too much, broken or hostile, must cost the others nothing: not their frame, not a descriptor, not their turn. This page has the rule, and
 the shares that M2.15 set; the older bounds are still in [ADR-0131](../adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md) and
@@ -22,6 +23,14 @@ the shares that M2.15 set; the older bounds are still in [ADR-0131](../adr/0131-
   them fails, as any that Yuna cannot use. Checked by `a_client_describes_so_many_planes_at_once_and_no_more`.
 - **A client has 8 reads of an agent's text at once, and a seat 32** (`MAX_CLIPBOARD_WRITES_PER_CLIENT`, `MAX_CLIPBOARD_WRITES`): one that starts reads and takes nothing
   keeps no other from pasting. Checked by `readers_that_never_read_are_bounded_and_closed_in_time`.
+- **Between X11 and Wayland, a program has 8 transfers at once each way, and a seat 32** (`MAX_X11_TRANSFERS_PER_CLIENT`,
+  `MAX_X11_TRANSFERS`), counted for the program that reads: a Wayland client, an X11 one, or the agents together; a drag's count with the
+  clipboard's. An X11 program is the client of the window it names to receive, which X11 lets it choose. Its reads of an agent's text
+  are its own too (`an_x11_program_has_its_own_share_of_the_reads_of_an_agents_text`). Checked by `a_program_with_all_its_reads_waiting_keeps_no_other_from_an_x11_copy` and
+  `an_x11_program_that_takes_nothing_keeps_no_other_from_an_agents_text`.
+- **A Wayland client makes 512 MIME types known to X11, and a seat's clients 4,096** (`MAX_X11_MIME_ATOMS_PER_CLIENT`, `MAX_X11_MIME_ATOMS`):
+  Xwayland never forgets one, so that they stay counted once the client left. Past them a new type is not offered to X11; text, and every type X11 knows,
+  still are. Checked by `ever_new_mime_types_make_a_bounded_number_of_atoms`.
 - **A surface has 128 presentation feedbacks that wait** (`MAX_FEEDBACK_PER_SURFACE`): one more is discarded at once, which the protocol allows of
   any content. Checked by `feedback_past_a_surfaces_bound_is_discarded_at_once`.
 
@@ -35,6 +44,5 @@ the shares that M2.15 set; the older bounds are still in [ADR-0131](../adr/0131-
 - **What the frozen clients of a seat keep of Yuna's memory, together**: with [Yuna's own wire](../plan/m2.25-waylands-wire.md), which counts each client's bytes, where
   libwayland does not tell them. Until then each keeps 1 MiB, and a seat's 256 clients 256 MiB
   ([ADR-0147](../adr/0147-a-seat-connects-256-clients-at-most.md)).
-- **The share of each X11 program** in the transfers and in the types made known to X11: with [the X11 manager](../plan/m2.17-the-x11-manager.md).
 
 This page was written with M2.15; the older bounds were not checked again.
