@@ -17,7 +17,9 @@ socket where clients come in `yuna_wayland::listening`. Their documentation give
 - **An error that the compositor finds ends its client at once.** While a request is handled, libwayland does the same; between
   two rounds, it waits for one more request of that client and has it handled: nothing can rely on it.
 - **A round reads a client's socket once, 4,096 bytes at most**, then the others have their turn. libwayland reads until its
-  buffer is full, 4,096 bytes too unless the compositor asks for more.
+  buffer is full, 4,096 bytes too unless the compositor asks for more. So a message whose descriptor comes after it ends its client,
+  where libwayland may have read both: its own clients send descriptors first. Checked by
+  `a_descriptor_that_comes_after_its_message_is_too_late`.
 - **The last requests of a client that left are handled**, up to its last whole message: they were sent. libwayland forgets
   them when the socket's end is seen with them. A client that shuts its reading side alone ends the same way, at the first
   event that it cannot be told: Yuna shuts the other.
