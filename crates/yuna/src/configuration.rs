@@ -508,6 +508,9 @@ mod tests {
         }
     }
 
+    /// What happened to a file, and what makes it so at its path.
+    type Damage<'a> = (&'a str, &'a dyn Fn(&Path));
+
     const GAPS_OF_6: &str = "layout { gaps 6; }\n";
 
     /// What `yuna_config` and Yuna's parts hold when nothing is set is written twice, in each: this is
@@ -663,7 +666,7 @@ mod tests {
         let folder = Folder::new("config-damaged");
         let places = folder.places();
         let huge = format!("// {}\n", "x".repeat(yuna_config::MAX_TEXT));
-        let damage: [(&str, &dyn Fn(&Path)); 7] = [
+        let damage: [Damage<'_>; 7] = [
             ("empty", &|file| fs::write(file, "").expect("written")),
             ("cut", &|file| {
                 fs::write(file, "layout { gaps 6").expect("written")
@@ -703,7 +706,7 @@ mod tests {
         assert_eq!(good.report.source, ConfigurationSource::File);
         assert_eq!(good.settings.layout.gaps.inner, 6.0);
 
-        let missing: (&str, &dyn Fn(&Path)) = ("missing", &|_| {});
+        let missing: Damage<'_> = ("missing", &|_| {});
         for (what, damaged) in damage.iter().chain([&missing]) {
             write(damaged);
             let loaded = load_from(&places);
