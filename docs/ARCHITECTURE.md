@@ -138,7 +138,7 @@ One Cargo workspace; its crates live in `crates/`.
   [patches](smithay-patches.md)), with only its `wayland_frontend` and `desktop`
   features. Beside it, named directly though Smithay depends on them too: wayland-server,
   the server side of wayland-protocols and wayland-protocols-wlr, xkbcommon, drm-fourcc, and rustix
-  for the system calls; rustc-hash for its maps of ids; x11rb for the X11 window manager; `tracing` for the
+  for the system calls; rustc-hash for its maps of ids; uwui's `uwui-x11`, at an exact commit, for the X11 window manager's messages; `tracing` for the
   logs. `yuna-mcp` takes zbus's wire format for D-Bus and `png` for captures; it and `yuna-socket`, `serde` and `serde_json`.
   The program's tests and measuring examples add proptest,
   the Wayland client crates, and `yuna-bench`'s readers of `/proc` and the DRM statistics.
@@ -942,8 +942,8 @@ end.
   ([ADR-0131](adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)). A malformed property is
   taken as unset (`properties.rs`).
 - It takes no event another X11 client sent with `SendEvent` but client messages and selection
-  answers, so that a made-up event of another program's window changes nothing; its connection's
-  stream keeps a made-up `KeymapNotify` from making x11rb lose its place (`manager/stream.rs`).
+  answers, so that a made-up event of another program's window changes nothing. `manager/wire.rs` carries
+  its connection's bytes, which `uwui-x11` reads and writes.
   Only Xwayland's own `WL_SURFACE_SERIAL` pairs a window with its surface.
 - Its sync requests and pings share one clock deadline, armed only while one waits.
 - A client minimises its window with `WM_CHANGE_STATE` and `IconicState`, or by adding

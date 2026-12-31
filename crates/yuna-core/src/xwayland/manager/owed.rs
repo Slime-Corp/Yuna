@@ -23,7 +23,7 @@
 use std::mem::size_of;
 use std::time::{Duration, Instant};
 
-use x11rb::protocol::xproto::Window;
+use uwui_x11::protocol::xproto::Window;
 
 use super::messages::Command;
 use crate::xwayland::bridge::Selection;
