@@ -1118,7 +1118,8 @@ for [ADR-0207](adr/0207-intel-and-nvidia-supported-by-design-said-unverified-unt
 - **Colour**: `DEGAMMA_LUT`, `CTM` and `GAMMA_LUT` on a CRTC; no `COLOR_ENCODING` nor `COLOR_RANGE`
   on a plane.
 - **Display buffers**: the KMS page says that submitting GBM's buffers "is not currently supported",
-  while the same README has a chapter on GBM. *To settle at Stage 2b's design.*
+  while the same README has a chapter on GBM. Nothing in its pages settles it: its driver is
+  tried when one of the owner's machines has one ([M2.31](plan/m2.31-the-kernels-display.md)).
 - **KMS** is on by default.
 
 ## The uses of a desktop, read on 2026-12-25
@@ -1495,7 +1496,7 @@ Steam and Discord.
 - The kernel's input: 7.5 gives a pen's twist an axis of its own, `ABS_TWIST`, that Wacom's driver now
   reports, and wakes a `hidraw` reader whose access is revoked
   ([pull](https://github.com/torvalds/linux/commit/2bab49aaa), 2026-12-21); the rest is drivers and
-  fixes. *Nothing: a tablet's axes reach Yuna through libinput, at Stage 2b.*
+  fixes. *Nothing: a tablet's axes reach Yuna through libinput, at Stage 2c.*
 - [Mesa 26.3.3](https://docs.mesa3d.org/relnotes/26.3.3.html) (2026-12-21): two overflows of llvmpipe,
   on which Yuna draws without a GPU, a dmabuf of Intel's driver that KWin refused, AMD's anti-lag that
   held a game at 20 frames a second. llvmpipe's shortcut that reads the wrong colour is not among its
