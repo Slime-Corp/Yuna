@@ -712,9 +712,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   refreshing until it ends, about 80 refreshes at 240 Hz: each feeds the scene, which finds nothing to
   draw. Accepted: it ends with the motion, and to tell sooner that nothing will enter the output
   would mean solving each spring ahead.
-- `SpringParams::time_to_rest` and `Motion::set_settings` have no caller but tests: the 1.5 s
-  refusal of [ADR-0053](adr/0053-springs-in-closed-form-keeping-their-velocity.md) comes with the
-  configuration file at Stage 2b, settings changed live at Stage 2c.
+- `Motion::set_settings` has no caller but tests: settings are changed live at Stage 2c.
 - On a VRR output, a motion that starts after a pause shows its second frame about 12 ms after
   its first, amdgpu's insertion of refreshes after a pause, as `vrr.rs` emulates it; then every
   shortest refresh. Kept: it is what amdgpu does, and the desktop runs at a fixed rate

@@ -6,6 +6,7 @@
     { "kind": "workspaces" },
     { "kind": "windows", "after": 12, "limit": 64, "app_id": "org.example.app", "pid": 4242 },
     { "kind": "focused" },
+    { "kind": "configuration" },
     { "kind": "subscribe", "kinds": ["window_opened", "window_closed"] },
     { "kind": "call", "tool": "pointer", "arguments": { "action": "click", "x": 120.0, "y": 40.0 } },
     { "kind": "focus_window", "window": 12 },
@@ -141,6 +142,24 @@
           "fullscreen": false,
           "minimised": false,
           "unresponsive": false
+        }
+      }
+    },
+    "configuration": {
+      "ok": {
+        "configuration": {
+          "source": "file",
+          "file": "/etc/yuna/config.kdl",
+          "messages": [
+            {
+              "severity": "error",
+              "line": 3,
+              "column": 5,
+              "message": "`layout` has no setting \"gasp\"",
+              "fix": "write `gaps`"
+            }
+          ],
+          "errors_left_out": 0
         }
       }
     },

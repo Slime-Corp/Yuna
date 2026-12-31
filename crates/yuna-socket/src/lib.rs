@@ -8,6 +8,7 @@
 //! - `shapes.rs`: the requests, replies and a subscription's messages, JSON lines, written once;
 //!   MCP's results use them for windows, outputs, workspaces and events. Their contract is
 //!   `tests/contracts/socket.json`.
+//! - `configuration.rs`: what the `configuration` read answers, which Yuna's program tells.
 //! - `lines.rs`: the framing MCP and the socket share: lines of [`MAX_LINE`] at most, and the
 //!   replies' queue.
 //! - `log.rs`: a seat's log of events, the one MCP's `events` and the socket's subscribers read
@@ -20,12 +21,14 @@
 //! - `server.rs`: what holds that socket, with its subscribers' log, on the owner's seat. On an
 //!   agent's, the seat's server does (`yuna_mcp`), and runs its tools for the socket's `call`.
 
+mod configuration;
 pub mod lines;
 mod log;
 mod server;
 mod shapes;
 mod socket;
 
+pub use configuration::{Configuration, ConfigurationMessage, ConfigurationSource};
 pub use lines::MAX_LINE;
 pub use log::{EventLog, Kind, LoggedEvent, MAX_EVENTS, Reading, outputs_described_for};
 pub use server::Server;

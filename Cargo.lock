@@ -936,6 +936,7 @@ dependencies = [
  "yuna-bench",
  "yuna-clock",
  "yuna-colour",
+ "yuna-config",
  "yuna-core",
  "yuna-cursor",
  "yuna-headless",

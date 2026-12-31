@@ -81,9 +81,9 @@ yuna-socket = { level = 4, level-4-edges = ["yuna-layout", "yuna-loop", "yuna-pr
 # The MCP server, its seats' programs, and their D-Bus. The seat's socket hosts its tools for scripts
 # and shares its lines and its shapes; the rest is what the core's descriptions name.
 yuna-mcp = { level = 4, level-4-edges = ["yuna-clock", "yuna-colour", "yuna-layout", "yuna-loop", "yuna-output", "yuna-process", "yuna-socket"] }
-# The program: its command line, which reads the settings that the core takes in their own types, and
+# The program: its command line and the configuration file, which it turns into the settings that the core takes in their own types, and
 # its fatal path, its one module of `unsafe` code.
-yuna = { level = 4, level-4-edges = ["yuna-clock", "yuna-colour", "yuna-cursor", "yuna-input", "yuna-mcp", "yuna-motion", "yuna-process", "yuna-socket"], unsafe-code = true }
+yuna = { level = 4, level-4-edges = ["yuna-clock", "yuna-colour", "yuna-config", "yuna-cursor", "yuna-input", "yuna-layout", "yuna-mcp", "yuna-motion", "yuna-process", "yuna-socket"], unsafe-code = true }
 # ADR-0151's rule: types and IPC only. Nothing checks it yet: it is checked when the crate is
 # made, when its entry gets a restriction of its own.
 yuna-keeper = { level = 4 }

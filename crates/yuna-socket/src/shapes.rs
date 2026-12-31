@@ -7,7 +7,7 @@
 //! - **A request** is one JSON object with a snake-case `kind` and flat fields. Fields a kind
 //!   does not take are refused, as MCP refuses unknown arguments
 //!   ([ADR-0079](../../../docs/adr/0079-yunas-contracts-in-0-x-changes-announced-never-silent.md)).
-//!   The reads are `version`, `outputs`, `workspaces`, `windows` and `focused`; `subscribe`
+//!   The reads are `version`, `outputs`, `workspaces`, `windows`, `focused` and `configuration`; `subscribe`
 //!   turns the connection into a stream; `call` calls one of MCP's tools, on an agent's seat alone,
 //!   with that tool's own arguments; each command of [`yuna_ipc::Command`] is a kind of its
 //!   own, mapped to it by [`asked`], whose match names every kind.
@@ -115,6 +115,8 @@ pub enum Read {
     Windows(WindowsAsk),
     /// The window the seat focuses.
     Focused,
+    /// The configuration file that Yuna read, and what is wrong in it.
+    Configuration,
 }
 
 impl Read {
@@ -126,6 +128,7 @@ impl Read {
             Read::Workspaces => "workspaces",
             Read::Windows(_) => "windows",
             Read::Focused => "focused",
+            Read::Configuration => "configuration",
         }
     }
 }
@@ -225,12 +228,13 @@ pub struct Unreadable {
 /// Every kind of request this revision reads, the reads first, then `subscribe` and `call`,
 /// then the commands in [`yuna_ipc::Command`]'s order: a variant of `Request` each, `Unknown` apart. The
 /// contract file holds an example of each.
-pub const KINDS: [&str; 29] = [
+pub const KINDS: [&str; 30] = [
     "version",
     "outputs",
     "workspaces",
     "windows",
     "focused",
+    "configuration",
     "subscribe",
     "call",
     "focus_window",
@@ -273,6 +277,7 @@ enum Request {
         pid: Option<i32>,
     },
     Focused {},
+    Configuration {},
     Subscribe {
         kinds: Option<Vec<Kind>>,
     },
@@ -479,6 +484,7 @@ fn asked(request: Request) -> Result<Asked, Unreadable> {
             })));
         }
         Request::Focused {} => return Ok(Asked::Read(Read::Focused)),
+        Request::Configuration {} => return Ok(Asked::Read(Read::Configuration)),
         Request::Subscribe { kinds } => return subscription_kinds(kinds).map(Asked::Subscribe),
         Request::Call { tool, arguments } => {
             return Ok(Asked::Call(ToolCall {
