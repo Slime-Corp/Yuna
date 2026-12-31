@@ -98,9 +98,7 @@ pub enum Source {
     /// The clock's timer, due when the connections that a seat's socket refused since the last told
     /// are told.
     ClockRefusals,
-    /// The manual clock, stepped past the earliest time limit of a seat's X11 manager, a
-    /// transfer's or a drag's; never on the real clock, where the manager waits for its limits
-    /// on its own thread.
+    /// The clock's timer, due at the earliest time limit of a seat's X11 manager, a transfer's or a drag's.
     ClockX11Manager,
     /// SIGTERM or SIGINT, through its pipe.
     StopSignal,
@@ -142,8 +140,8 @@ pub enum Source {
     XwaylandDisplay,
     /// Xwayland exited: stopped idle, crashed or ended.
     XwaylandExited,
-    /// A seat's X11 window manager sent an event, took the commands a watchdog waited on, or
-    /// ended.
+    /// Something came that a seat's X11 window manager waits for: X11's bytes, room for its own, or a
+    /// transfer's pipe.
     X11Manager,
     /// Yuna's connection to one of a seat's two buses, its accessibility bus or its session bus,
     /// can be read, or written again.

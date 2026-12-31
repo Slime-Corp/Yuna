@@ -3,7 +3,7 @@
 //! `xwayland/xdnd.rs`.
 //!
 //! It is apart from X11's events (`x11_events.rs`), so that what Yuna asks of the manager and
-//! what X11 tells it read one at a time. `serve.rs` takes the commands at each wake-up and
+//! what X11 tells it read one at a time. `serve.rs` takes the commands at each turn and
 //! between X11's events, and `x11_events.rs` before it answers a selection request; what Yuna
 //! owes is `owed.rs`'s; the state they change is the parent module's.
 
@@ -17,12 +17,10 @@ use uwui_x11::protocol::xproto::{
 
 use super::messages::{Command, ManagerEvent};
 use super::owed::Sent;
-use super::{
-    CURRENT_TIME, Failure, GoOn, ICONIC_STATE, Manager, ManagerConnection, NONE, NORMAL_STATE, lock,
-};
+use super::{CURRENT_TIME, Failure, ICONIC_STATE, Manager, ManagerConnection, NONE, NORMAL_STATE};
 use crate::xwayland::properties::X11Rect;
 
-/// The variable that, in a debug build, makes an X11 manager's thread panic when Yuna asks it to
+/// The variable that, in a debug build, makes an X11 manager panic when Yuna asks it to
 /// close a window: what the test of a manager's panic uses
 /// ([ADR-0080](../../../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).
 /// It is read as each manager starts, and passed down to it (`Manager::panic_on_close`). A
@@ -38,54 +36,39 @@ pub(super) fn panic_on_close_asked() -> bool {
 }
 
 impl Manager<'_> {
-    /// Carries out every command Yuna's loop sent so far, in the order sent; false once Yuna let
-    /// them go. On the manual clock, the manager's time moves to each of Yuna's times among them
-    /// as it reaches it, so that each command is carried out at the time Yuna sent it with,
-    /// however late it is taken, and ends at the latest; at each, the transfers' and the drags'
-    /// limits it passed are judged before the commands after it. When Yuna's watchdog waited on
-    /// them, Yuna is told they are taken.
-    pub(super) fn take_commands(&mut self) -> Result<GoOn, Failure> {
-        let taken = {
-            let mut owed = lock(self.owed);
-            if owed.released() {
-                return Ok(false);
-            }
-            owed.take()
-        };
-        if taken.watched {
-            self.taken.wake();
-        }
-        for sent in taken.sent {
+    /// Carries out every command Yuna's loop sent so far, in the order sent, each at the time it was sent at: the
+    /// transfers' and the drags' limits that this time passed are judged before it, so that the commands meet the
+    /// same ends taken late or at once. Gives the turn back after each.
+    pub(super) async fn take_commands(&mut self) -> Result<(), Failure> {
+        let taken = self.shared.owed.borrow_mut().take();
+        for sent in taken {
             match sent {
-                Sent::Time(yunas_now) => {
-                    self.time.move_to(yunas_now);
-                    // The limits this time passed are judged before a later command, which
-                    // would stamp what it moves at a later time, as if the limit had not
-                    // passed: taken late or at once, the commands meet the same ends.
-                    if !self.bridge.run()? || !self.xdnd.run(&self.bridge)? {
-                        return Ok(false);
-                    }
+                Sent::Time(sent_at) => {
+                    self.shared.carry_out_at(Some(sent_at));
+                    self.bridge.run().await?;
+                    self.xdnd.run(&self.bridge)?;
                 }
                 Sent::Command(command) => {
-                    if !self.command(command)? {
-                        return Ok(false);
-                    }
+                    self.command(command).await?;
+                    self.connection.send_much().await?;
+                    self.shared.pause().await;
                 }
             }
         }
-        Ok(true)
+        self.shared.carry_out_at(None);
+        Ok(())
     }
 
-    /// Carries out one of Yuna's commands; false once Yuna's loop is gone. A request on a window
+    /// Carries out one of Yuna's commands. A request on a window
     /// gone meanwhile fails in the event queue, logged there.
-    fn command(&mut self, command: Command) -> Result<GoOn, Failure> {
+    async fn command(&mut self, command: Command) -> Result<(), Failure> {
         let connection = self.connection;
         let atoms = &self.atoms;
         match command {
             Command::Map(window) => self.map(window)?,
             Command::Configure { window, rect, sync } => {
                 if let Some(value) = sync {
-                    self.request_sync(window, value)?;
+                    self.request_sync(window, value).await?;
                 }
                 configure(connection, window, rect)?;
             }
@@ -117,7 +100,7 @@ impl Manager<'_> {
                     .get(&window)
                     .is_some_and(|tracked| tracked.managed)
                 {
-                    return Ok(true);
+                    return Ok(());
                 }
                 // ICCCM 4.1.3.1: a minimised window is iconic, a window back is normal. Only a
                 // change is written, as the map writes it Normal.
@@ -149,13 +132,13 @@ impl Manager<'_> {
                 #[cfg(debug_assertions)]
                 if self.panic_on_close {
                     panic!(
-                        "{PANIC_ON_X11_CLOSE} asks the X11 manager's thread to panic when a window closes"
+                        "{PANIC_ON_X11_CLOSE} asks the X11 manager to panic when a window closes"
                     );
                 }
                 // A window destroyed while the command was on its way: its id may already name
                 // another program's resource, which `KillClient` would end.
                 let Some(tracked) = self.windows.get(&window) else {
-                    return Ok(true);
+                    return Ok(());
                 };
                 if tracked.properties.protocols.delete_window {
                     connection.send_message(
@@ -211,7 +194,7 @@ impl Manager<'_> {
                 selection,
                 serial,
                 mime_types,
-            } => self.bridge.own(selection, serial, mime_types)?,
+            } => self.bridge.own(selection, serial, mime_types).await?,
             Command::SendToWayland {
                 selection,
                 owner,
@@ -220,7 +203,8 @@ impl Manager<'_> {
             } => {
                 return self
                     .bridge
-                    .send_to_wayland(selection, owner, &mime_type, *reader);
+                    .send_to_wayland(selection, owner, &mime_type, *reader)
+                    .await;
             }
             Command::DisownSelection { selection, owner } => {
                 self.bridge.disown(selection, owner)?;
@@ -241,13 +225,18 @@ impl Manager<'_> {
             } => {
                 return self
                     .xdnd
-                    .send_to_wayland(drag, &mime_type, *reader, &mut self.bridge);
+                    .send_to_wayland(drag, &mime_type, *reader, &mut self.bridge)
+                    .await;
             }
             Command::FinishX11Drag {
                 drag,
                 accepted,
                 action,
-            } => self.xdnd.finish(drag, accepted, action, &self.bridge)?,
+            } => {
+                self.xdnd
+                    .finish(drag, accepted, action, &self.bridge)
+                    .await?
+            }
             Command::ForgetX11Drag(drag) => self.xdnd.forget(drag)?,
             Command::StartWaylandDrag {
                 drag,
@@ -256,13 +245,16 @@ impl Manager<'_> {
             } => {
                 return self
                     .xdnd
-                    .start_wayland(drag, &mime_types, action, &mut self.bridge);
+                    .start_wayland(drag, &mime_types, action, &mut self.bridge)
+                    .await;
             }
-            Command::WaylandDragOver { drag, over } => return self.xdnd.wayland_over(drag, over),
+            Command::WaylandDragOver { drag, over } => {
+                return self.xdnd.wayland_over(drag, over).await;
+            }
             Command::DropWaylandDrag(drag) => return self.xdnd.drop_wayland(drag),
             Command::CancelWaylandDrag(drag) => return self.xdnd.cancel_wayland(drag),
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Maps a window that asked to be, its `WM_STATE` Normal, without a frame: when Yuna asks, or
@@ -338,7 +330,7 @@ impl Manager<'_> {
     /// for a window the manager no longer sees mapped, which Yuna asked before it learnt of the
     /// unmapping, the answer is posted at once: nothing waits, and nothing holds the commits of a
     /// window mapped again.
-    fn request_sync(&mut self, window: Window, value: u64) -> Result<(), Failure> {
+    async fn request_sync(&mut self, window: Window, value: u64) -> Result<(), Failure> {
         let connection = self.connection;
         let atoms = &self.atoms;
         let has_sync = self.sync;
@@ -360,7 +352,7 @@ impl Manager<'_> {
             })?;
             // Relative 1, delta 1, positive comparison: the alarm fires at each increase of the
             // counter, as Smithay's (`xwayland/xwm/surface.rs`, MIT) does.
-            let alarm = connection.new_id()?;
+            let alarm = connection.new_id().await?;
             let one = Int64 { hi: 0, lo: 1 };
             connection.send(&CreateAlarm {
                 id: alarm,

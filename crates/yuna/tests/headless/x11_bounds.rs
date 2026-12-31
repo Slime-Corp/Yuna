@@ -5,10 +5,10 @@
 //! made-up event that x11rb misreads, the commands Yuna owes a manager that no longer takes them,
 //! the slice of each round Yuna's loop gives a burst of a manager's events, the windows whose
 //! properties a manager follows, the titles and atom names an X11 client makes Yuna keep,
-//! Xwayland's environment, and a panic of the manager's thread.
+//! Xwayland's environment, and a panic of the manager.
 //!
 //! Each runs the development shell's Xwayland for one agent's seat, on the real clock. The
-//! memory figures are the process's anonymous memory, Yuna's and its managers' threads': a story
+//! memory figures are the process's anonymous memory, Yuna's and its managers': a story
 //! compares its growth with what a bound allows. Such a story runs alone, in a process of its
 //! own ([`in_its_own_process`](crate::in_its_own_process)): the stories that run beside it in one process would change the
 //! figure.
@@ -60,7 +60,7 @@ fn status_kib(pid: &str, field: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// The anonymous memory of this process, which is Yuna's and its managers' threads, in KiB.
+/// The anonymous memory of this process, which is Yuna's and its managers', in KiB.
 fn own_anon_kib() -> u64 {
     status_kib("self", "RssAnon:")
 }
@@ -365,8 +365,8 @@ fn a_manager_that_took_what_it_owed_leaves_no_watchdog_armed() {
 }
 
 /// When Yuna's whole process is stopped while a manager owes it commands (a debugger, SIGSTOP,
-/// a machine swapping hard), the manager's watchdog fires as soon as Yuna runs again, before the
-/// manager's thread, which runs again at the same moment, has taken them: Yuna looks once more
+/// a machine swapping hard), the manager's watchdog fires as soon as Yuna runs again, before
+/// Xwayland, which runs again at the same moment, has answered the manager: Yuna looks once more
 /// [`STALL_RECHECK`] later, and the same Xwayland serves on. Here Yuna's loop does not run for
 /// longer than [`MANAGER_STALL`] while the manager waits on its stopped Xwayland; Yuna then runs
 /// a round, and Xwayland runs again just after.
@@ -439,42 +439,16 @@ fn a_manager_owed_past_its_bound_ends_its_xwayland_and_the_next_program_gets_a_n
     drop(again);
 }
 
-/// How many requests the story of the managers' slice sends at once: well within the channel that
-/// carries a manager's events to Yuna (`EVENT_QUEUE`, 256), so that all of them wait for one
-/// round of Yuna's loop.
+/// How many requests the story of the managers' slice sends at once.
 const BURST: u32 = 200;
-
-/// How many bursts the story of the managers' slice sends at most, while none is answered whole
-/// in its second round. Under 32 copies of the story at once, a load of about 60 on 16 threads,
-/// about one second round in five was slowed past its slice (2026-11-19): three in a row failed
-/// one run in 96.
-const BURST_TRIES: usize = 8;
 
 /// What the two rounds of Yuna's loop after a burst of [`BURST`] requests did: how many requests
 /// each answered, and how long the second took.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct BurstRounds {
     first: u64,
     second: u64,
     second_took: Duration,
-}
-
-impl BurstRounds {
-    /// The two rounds in words, for the story's output.
-    fn described(&self) -> String {
-        let slice = if self.second_took >= MANAGER_SLICE {
-            "past its slice"
-        } else {
-            "within its slice"
-        };
-        format!(
-            "{} answered, then {} of the {} left in {:?}, {slice}",
-            self.first,
-            self.second,
-            BURST - 1,
-            self.second_took
-        )
-    }
 }
 
 /// Runs the compositor's loop until `wayland`'s window `hidden` has had one more frame callback
@@ -495,7 +469,7 @@ fn called_back(seat: &mut X11Seat, wayland: &mut Client, hidden: usize) {
 /// Once the seat rests, `wayland`'s window `hidden`, which no output shows, is called back, then
 /// asks its next frame callback, due [`yuna_core::HIDDEN_FRAME_INTERVAL`] later. Yuna's loop then stands
 /// still while `client` asks [`BURST`] times that its window `asking`, never mapped, be resized,
-/// and its manager posts each request, until the callback is overdue. Then two rounds of the loop
+/// until the callback is overdue. Then two rounds of the loop
 /// run, and the loop runs on until every request is answered. Each answer is one of Yuna's
 /// configures.
 fn burst_after_a_deadline_due(
@@ -568,11 +542,8 @@ fn burst_after_a_deadline_due(
 /// (`manager_slice_end`). An X11 client asks [`BURST`] times at once that a window be resized,
 /// while a frame callback of a hidden Wayland window is overdue: the next round answers one
 /// request, its slice over at once, and sends the callback; the round after it, nothing armed,
-/// answers the [`BURST`] − 1 others, well within its slice. A second round that answers fewer was
-/// slowed past its slice by a loaded machine, or met a manager that had not posted every request
-/// when the first round read its channel: the burst runs again, [`BURST_TRIES`] times at most. A
-/// slice that Yuna ends too soon leaves every burst short, and the story fails; one that ignores
-/// the deadline answers the whole burst in the first round, and the story fails at once.
+/// answers the [`BURST`] − 1 others, unless a loaded machine slowed it past its slice: a round that answers fewer took
+/// that long. A slice that Yuna ends too soon, or one that ignores the deadline, fails the story.
 #[test]
 fn a_burst_of_x11_requests_waits_for_a_deadline_due_then_goes_whole_in_one_round() {
     let mut seat = X11Seat::new("slice", &[at_1_5()], ClockMode::Real, off());
@@ -591,27 +562,15 @@ fn a_burst_of_x11_requests_waits_for_a_deadline_due_then_goes_whole_in_one_round
     wayland.roundtrip(&mut seat.compositor);
     seat.show_workspace("one");
 
-    let mut bursts = Vec::new();
-    loop {
-        let rounds = burst_after_a_deadline_due(&mut seat, &client, asking, &mut wayland, hidden);
-        bursts.push(rounds);
-        assert_eq!(
-            rounds.first, 1,
-            "the round that met an overdue deadline answered {} requests, not one",
-            rounds.first
-        );
-        if rounds.second == u64::from(BURST) - 1 {
-            break;
-        }
-        let described: Vec<String> = bursts.iter().map(BurstRounds::described).collect();
-        assert!(
-            bursts.len() < BURST_TRIES,
-            "{BURST_TRIES} bursts, none answered whole in its second round: {described:?}"
-        );
-    }
-    let described: Vec<String> = bursts.iter().map(BurstRounds::described).collect();
-    println!(
-        "{BURST} X11 requests at once, one round's slice ended by a deadline due: {described:?}"
+    let rounds = burst_after_a_deadline_due(&mut seat, &client, asking, &mut wayland, hidden);
+    println!("{BURST} X11 requests at once, one round's slice ended by a deadline due: {rounds:?}");
+    assert_eq!(
+        rounds.first, 1,
+        "the round that met an overdue deadline answered one request"
+    );
+    assert!(
+        rounds.second == u64::from(BURST) - 1 || rounds.second_took >= MANAGER_SLICE,
+        "the round after it ended its slice too soon: {rounds:?}"
     );
     drop(client);
 }
@@ -985,7 +944,7 @@ fn xwaylands_environment_holds_only_what_it_reads() {
     );
 }
 
-/// A panic of a seat's manager's thread is contained (ADR-0080): Yuna's loop goes on, the
+/// A panic of a seat's manager is contained (ADR-0080): Yuna's loop goes on, the
 /// manager's Xwayland ends, the seat's next X11 program gets a new Xwayland, which serves it,
 /// and once that program leaves, Yuna rests. The panic is asked through
 /// [`PANIC_ON_X11_CLOSE`], which a debug build alone has, and which holds for every manager of

@@ -14,7 +14,7 @@
 //!   with a Wayland connection Yuna records as a client of the seat, at the client scale S, the
 //!   largest of the seat's outputs then, fixed for that Xwayland's life. Yuna stops watching: the
 //!   waiting program stays in the socket's backlog until Xwayland accepts it.
-//! - **Serving**: once `-displayfd` gives the number, the manager's thread connects and takes
+//! - **Serving**: once `-displayfd` gives the number, the manager connects and takes
 //!   charge (`manager/mod.rs`); once it owns `WM_S0`, Xwayland accepts the waiting program. A start
 //!   that has not reached that point within [`START_TIMEOUT`] is ended. Xwayland ends itself
 //!   [`XwaylandConfig::idle_seconds`] after its last X11 client leaves; it may also crash, be
@@ -26,24 +26,22 @@
 //! - **Paused**: after starts that fail in a row, the display waits before it is watched again
 //!   ([`pause_after`]); programs that connect meanwhile wait in the backlog.
 //!
-//! While it serves, its manager posts what X11 windows do, handled in a slice of each round
-//! ([`MANAGER_SLICE`]), and Yuna's state makes windows of the layout of them (`windows.rs`),
+//! While it serves, its manager moves in turns that Yuna's loop gives it, when something it waits for came: what
+//! it posts, what X11 windows do, is handled after each. Turns and events take a slice of each round
+//! ([`MANAGER_SLICE`]). Yuna's state makes windows of the layout of them (`windows.rs`),
 //! menus of its override-redirect windows (`menus.rs`), each paired with its Wayland surface
 //! through xwayland-shell-v1 (`shell.rs`), and waits on their sync requests and pings
 //! (`answers.rs`); what the state decides goes back to the manager as commands, at the round's
-//! end ([`Xwayland::send_commands`]). A manager that owes commands from an earlier round, checked
-//! at each round, has its watchdog armed, and only until it takes them: it then pings Yuna's
-//! loop, which disarms it, so that no watchdog stays armed at rest. A manager that takes them at
-//! once, as one served does, most often never has one. The manager also carries the seat's
-//! clipboard and primary selection between X11 and Wayland, both ways: on its thread
+//! end ([`Xwayland::send_commands`]), and it takes them in a turn at once, unless it waits for X11's answer: then its
+//! watchdog is armed, and only until it takes them, so that none stays armed at rest. The manager also carries the
+//! seat's clipboard and primary selection between X11 and Wayland, both ways
 //! (`bridge.rs`), Yuna's state deciding what the seat's Wayland selections are
-//! (`selections.rs`). And it carries drags between them, both ways: XDND on its thread
+//! (`selections.rs`). And it carries drags between them, both ways: XDND
 //! (`xdnd.rs`), the seat's drags decided on Yuna's side (`drag_session.rs`, carried out by
 //! `drags.rs`).
 //!
 //! Closing the seat ends its Xwayland and removes its display's files; so does the compositor when
-//! it drops, which reaps the Xwayland within `REAP_BOUND` and joins its manager within its bound
-//! (`tasks.rs`). At rest, before the first connection and after Xwayland exits, Yuna holds two
+//! it drops, which reaps the Xwayland within `REAP_BOUND`. At rest, before the first connection and after Xwayland exits, Yuna holds two
 //! sockets and nothing else: no process, no timer.
 
 mod answers;
@@ -61,17 +59,20 @@ mod shell;
 mod windows;
 mod xdnd;
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
+use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rustix::io::Errno;
 use rustix::process::{Pid, WaitStatus};
 use yuna_clock::ClockMode;
-use yuna_loop::{After, LoopHandle, Ready, Rearm, Received, Sender, SourceKey, Waker, waker};
+use yuna_loop::{After, LoopHandle, Ready, Rearm, Received, SourceKey};
 use yuna_process::{End, find_program, kill, kill_and_reap, reap};
 use yuna_types::SeatId;
 
@@ -91,7 +92,7 @@ pub use display::{MAX_DISPLAYS, remove_displays_after_panic};
 pub use drag_session::HeldPress;
 pub(crate) use drags::{DRAG_ICON_ROLE, DragPick, X11DragSource};
 pub use manager::MAX_PROPERTIES_PER_CLIENT;
-use manager::{Commands, ManagerEvent, OverBound, Stop};
+use manager::{ManagerEvent, OverBound, Stop, X11Manager};
 #[cfg(debug_assertions)]
 pub use manager::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
 pub(crate) use menus::ShownMenus;
@@ -119,21 +120,20 @@ pub const MANAGER_GRACE: Duration = Duration::from_secs(5);
 
 /// How long a manager may go without taking any of the commands Yuna owes it before Yuna takes it
 /// as stalled and, after one more look [`STALL_RECHECK`] later, ends its Xwayland, as when it
-/// fails: its X11 programs then start a new one. A manager takes them at each wake-up and between
-/// X11's events, within milliseconds, within a second on a machine loaded far past its cores;
-/// one that waits on an Xwayland stopped or hung never does. Its time counts while Yuna reads the
-/// managers' events, never while Yuna's own backlog keeps a manager waiting to post.
+/// fails: its X11 programs then start a new one. A manager takes them in its next turn and between
+/// X11's events, once X11 answered what it asked, within milliseconds, within a second on a machine loaded far
+/// past its cores; one that waits on an Xwayland stopped or hung never does.
 pub const MANAGER_STALL: Duration = Duration::from_secs(10);
 
 /// How long after a manager's watchdog first finds it stalled Yuna looks once more before it
 /// ends its Xwayland. When Yuna's whole process was stopped (a debugger, `SIGSTOP`, a machine
-/// swapping hard), the watchdog fires as soon as Yuna runs again, while the manager's thread,
-/// which runs again at the same moment, has not yet taken what it owes: it takes it within
+/// swapping hard), the watchdog fires as soon as Yuna runs again, while Xwayland,
+/// which runs again at the same moment, has not yet answered its manager: it does within
 /// milliseconds, within a second on a machine loaded far past its cores, as [`MANAGER_STALL`]
 /// counts. A manager that is stalled takes nothing in either.
 pub const STALL_RECHECK: Duration = Duration::from_secs(1);
 
-/// How long Yuna handles its managers' events in one round of its loop, at most: a burst of
+/// How long Yuna gives turns to its managers and handles their events in one round of its loop, at most: a burst of
 /// thousands, a program opening its windows, never keeps its loop from its clients for long.
 /// Within it, the slice ends sooner, 1 ms before the earliest deadline armed when the round
 /// began, a frame most often, on the real clock.
@@ -143,47 +143,69 @@ pub const MANAGER_SLICE: Duration = Duration::from_millis(8);
 /// then reaches that deadline on time.
 const SLICE_MARGIN: Duration = Duration::from_millis(1);
 
-/// When this round's slice of the managers' events ends: [`MANAGER_SLICE`] from now, or
-/// [`SLICE_MARGIN`] before the earliest deadline armed now, a frame most often, if that comes
-/// first. A deadline the events arm meanwhile, an idle output's refresh at once after a window
-/// opens, does not end it: a burst would otherwise go one event a frame. On the manual clock,
-/// whose deadlines are not real time, the slice is [`MANAGER_SLICE`].
-fn manager_slice_end(state: &State) -> Instant {
-    let started = Instant::now();
-    let longest = started + MANAGER_SLICE;
-    if state.clock.mode() != ClockMode::Real {
-        return longest;
-    }
-    let Some(deadline) = state.clock.next_deadline() else {
-        return longest;
-    };
-    let until = deadline
-        .saturating_sub(state.clock.now())
-        .saturating_sub(SLICE_MARGIN);
-    longest.min(started + until)
+/// How many turns and events a slice holds on the manual clock, which real time never cuts: what a round
+/// does there is the same however slow the machine. A burst past it goes on in the next rounds.
+const MANUAL_SLICE: usize = 4_096;
+
+/// What is left of the time that one round gives its managers.
+struct Slice {
+    /// When it ends, on the real clock.
+    end: Option<Instant>,
+    /// How many turns and events it still holds.
+    left: usize,
 }
 
-/// Hands `notes` to `handle_note`, in order, until this round's slice of the managers' events
-/// ends at `slice_end`, and returns those left, in order, for the next rounds: from the first
-/// manager's note met once the slice is over. One manager's note is handled at least, so that a
-/// backlog always moves; the other notes, a few per Xwayland, do not count against the slice.
-fn handle_within_slice(
-    notes: Vec<Note>,
-    slice_end: Instant,
-    mut handle_note: impl FnMut(Note),
-) -> Vec<Note> {
-    let mut handled_one = false;
-    let mut notes = notes.into_iter();
-    while let Some(note) = notes.next() {
-        if matches!(note, Note::Manager { .. }) {
-            if handled_one && Instant::now() >= slice_end {
-                return std::iter::once(note).chain(notes).collect();
-            }
-            handled_one = true;
+impl Slice {
+    /// This round's: it ends [`MANAGER_SLICE`] from now, or [`SLICE_MARGIN`] before the earliest deadline armed
+    /// now, a frame most often, if that comes first. A deadline the events arm meanwhile, an idle output's refresh
+    /// at once after a window opens, does not end it: a burst would otherwise go one event a frame. On the manual
+    /// clock, whose deadlines are not real time, it is [`MANUAL_SLICE`].
+    fn of_round(state: &State) -> Slice {
+        if state.clock.mode() != ClockMode::Real {
+            return Slice {
+                end: None,
+                left: MANUAL_SLICE,
+            };
         }
-        handle_note(note);
+        let until = state.clock.next_deadline().map(|deadline| {
+            deadline
+                .saturating_sub(state.clock.now())
+                .saturating_sub(SLICE_MARGIN)
+        });
+        let longest = until.map_or(MANAGER_SLICE, |until| until.min(MANAGER_SLICE));
+        Slice {
+            end: Some(Instant::now() + longest),
+            left: usize::MAX,
+        }
     }
-    Vec::new()
+
+    /// Takes the room of a turn or of an event.
+    fn take_one(&mut self) {
+        self.left = self.left.saturating_sub(1);
+    }
+
+    fn is_over(&self) -> bool {
+        self.left == 0 || self.end.is_some_and(|end| Instant::now() >= end)
+    }
+}
+
+/// Takes from `posted`, in order, what it hands to `handle_event`, until `slice` is over: the rest waits for the next
+/// rounds. One is handled at least, so that a backlog always moves. Returns how many were.
+fn handle_within<T>(
+    slice: &mut Slice,
+    posted: &mut VecDeque<T>,
+    mut handle_event: impl FnMut(T),
+) -> usize {
+    let mut handled = 0;
+    while let Some(event) = posted.pop_front() {
+        handle_event(event);
+        handled += 1;
+        slice.take_one();
+        if slice.is_over() {
+            break;
+        }
+    }
+    handled
 }
 
 /// How long a failed start is remembered: the next failure within it is one more in a row.
@@ -197,7 +219,7 @@ pub const FIRST_PAUSE: Duration = Duration::from_secs(1);
 pub const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 
 /// XWayland's settings in the compositor's [`Config`](crate::Config).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct XwaylandConfig {
     /// How long Xwayland stays once its last X11 client has gone, in whole seconds
     /// (`-terminate`); [`IDLE_SECONDS`] by default.
@@ -208,6 +230,10 @@ pub struct XwaylandConfig {
     /// the seat then gets a display from the start, without a Wayland socket. For tests. When it
     /// listens, the folder is beside its socket.
     pub display_folder: Option<PathBuf>,
+    /// Told `true` as an X11 manager's turn starts, and `false` as it ends: a panic meanwhile is the manager's, which
+    /// ends its Xwayland alone, though it runs on the state thread. For a panic hook that stops Yuna at a panic of
+    /// its state; nothing by default.
+    pub contain: fn(bool),
 }
 
 impl Default for XwaylandConfig {
@@ -216,6 +242,7 @@ impl Default for XwaylandConfig {
             idle_seconds: IDLE_SECONDS,
             search_path: None,
             display_folder: None,
+            contain: |_| {},
         }
     }
 }
@@ -247,9 +274,12 @@ pub(crate) fn folder_beside(socket: &Path) -> PathBuf {
     PathBuf::from(folder)
 }
 
-/// What the event loop's sources noted during a round, for [`Xwayland::handle_notes`].
+/// What the event loop's sources noted during a round, for [`Xwayland::handle_notes`]: the callbacks add to it.
+type Notes = Rc<RefCell<Vec<Note>>>;
+
+/// What one of the event loop's sources noted.
 #[derive(Debug)]
-pub(crate) enum Note {
+enum Note {
     /// A seat's display is reserved, or cannot be; none when the thread that was to do it ended without
     /// a word.
     Reserved(SeatId, Option<Reserved>),
@@ -259,19 +289,13 @@ pub(crate) enum Note {
     Connection(SeatId),
     /// An Xwayland wrote its display number on `-displayfd`, or closed it without one.
     Displayed { server: u64, number: Option<u32> },
-    /// An Xwayland's manager posted this.
-    Manager { server: u64, event: ManagerEvent },
-    /// An Xwayland's manager's thread has ended.
-    ManagerGone { server: u64 },
+    /// Something that an Xwayland's manager waits for came.
+    ManagerWoken { server: u64 },
     /// An Xwayland has not started, or not exited, in time.
     Overdue { server: u64 },
     /// An Xwayland's manager's watchdog came due: it may have taken no command for
     /// [`MANAGER_STALL`].
     Stalled { server: u64 },
-    /// An Xwayland's manager took commands its watchdog waited on.
-    CommandsTaken { server: u64 },
-    /// An Xwayland's manager was owed more than its bound, at the last round's end, and let go.
-    OverBound { server: u64 },
     /// An Xwayland has ended, and was reaped.
     Exited { server: u64, end: End },
     /// A seat's pause after failed starts has ended.
@@ -311,6 +335,8 @@ struct Reserving {
 pub(crate) struct Xwayland {
     program: PathBuf,
     idle_seconds: u32,
+    /// [`XwaylandConfig::contain`].
+    contain: fn(bool),
     /// Whether Xwayland draws on the CPU alone, without GLX: when Yuna draws on llvmpipe
     /// (`server.rs`).
     software: bool,
@@ -322,12 +348,14 @@ pub(crate) struct Xwayland {
     /// Every Xwayland from its start until it is reaped, by its id; ids are never reused.
     servers: HashMap<u64, XServer>,
     next_server: u64,
+    /// What the event loop's sources noted since the last round.
+    notes: Notes,
+    /// What the managers posted and Yuna has not handled yet, in order, each with its Xwayland.
+    posted: VecDeque<(u64, ManagerEvent)>,
+    /// Xwaylands ended whose end the event loop could not watch: reaped later, without waiting.
+    unwatched: Vec<OwnedFd>,
     /// Whether `/tmp`'s refusal of a lock or a file socket was said: once.
     tmp_logged: bool,
-    /// Whether the managers' channels are read: not while their events wait in a backlog.
-    reading_managers: bool,
-    /// Since when they are read: a manager's time to take its commands counts from then.
-    reading_since: Instant,
 }
 
 /// A seat's display and where it stands.
@@ -366,20 +394,18 @@ struct XServer {
     ready: bool,
     /// Its `-wm` connection, until `-displayfd` says it is ready and the manager takes it.
     wm: Option<UnixStream>,
-    manager: Option<Commands>,
-    /// Its manager's thread, from its start: joined, within its bound, only when Yuna stops.
-    /// While Yuna serves it never waits on it (M2.17 brings a join that does not block): the
-    /// thread ends once its commands are let go, and its handle goes when its Xwayland is reaped.
-    manager_thread: Option<TaskThread>,
-    /// Whether its manager said why it stopped: an end without it is a panic.
-    manager_stopped: bool,
-    /// Its `-displayfd` and manager's sources.
+    /// Until it stops.
+    manager: Option<X11Manager>,
+    /// Whether its manager wants a turn.
+    wants_a_turn: bool,
+    /// Its manager's earliest time limit, as Yuna's clock holds it.
+    limit: Option<Duration>,
+    /// Its manager's source.
     sources: Vec<SourceKey>,
-    /// Its manager's channel, among `sources`: paused while a backlog waits.
-    manager_events: Option<SourceKey>,
+    notes: Notes,
     /// The timer that ends it if it does not start, or exit, in time.
     overdue: Option<SourceKey>,
-    /// The timer that checks, while its manager owes commands from an earlier round, that it
+    /// The timer that checks, while its manager owes commands, that it
     /// takes them within [`MANAGER_STALL`].
     watchdog: Option<SourceKey>,
     /// When the oldest command its manager owed was sent, once its watchdog found it stalled:
@@ -395,9 +421,8 @@ impl XServer {
         self.release(handle);
     }
 
-    /// Removes its sources but its pidfd's, and lets its manager's thread go.
+    /// Removes its sources but its pidfd's, and lets its manager go.
     fn release(&mut self, handle: &LoopHandle<State>) {
-        self.manager_events = None;
         let timers = self.overdue.take().into_iter().chain(self.watchdog.take());
         for token in self.sources.drain(..).chain(timers) {
             handle.remove(token);
@@ -411,11 +436,12 @@ impl XServer {
         if let Some(token) = self.watchdog.take() {
             handle.remove(token);
         }
+        let notes = self.notes.clone();
         let armed = handle.timer(
             Wake::of_seat(Source::XwaylandTimeout, self.seat),
             due.saturating_duration_since(Instant::now()),
-            move |state| {
-                state.xwayland_notes.push(Note::Stalled { server: id });
+            move |_| {
+                notes.borrow_mut().push(Note::Stalled { server: id });
                 Rearm::Never
             },
         );
@@ -441,11 +467,12 @@ impl XServer {
         if let Some(token) = self.overdue.take() {
             handle.remove(token);
         }
+        let notes = self.notes.clone();
         let armed = handle.timer(
             Wake::of_seat(Source::XwaylandTimeout, self.seat),
             delay,
-            move |state| {
-                state.xwayland_notes.push(Note::Overdue { server: id });
+            move |_| {
+                notes.borrow_mut().push(Note::Overdue { server: id });
                 Rearm::Never
             },
         );
@@ -472,15 +499,17 @@ impl Xwayland {
         Some(Xwayland {
             program,
             idle_seconds: config.idle_seconds,
+            contain: config.contain,
             software: *device == Device::Software,
             seats: HashMap::new(),
             reserving: None,
             removing: Vec::new(),
             servers: HashMap::new(),
             next_server: 1,
+            notes: Notes::default(),
+            posted: VecDeque::new(),
+            unwatched: Vec::new(),
             tmp_logged: false,
-            reading_managers: true,
-            reading_since: Instant::now(),
         })
     }
 
@@ -499,7 +528,7 @@ impl Xwayland {
         handle: &LoopHandle<State>,
     ) {
         if work == FilesWork::OnAThread {
-            match reserve_on_a_thread(seat, folder.to_owned(), handle) {
+            match reserve_on_a_thread(seat, folder.to_owned(), &self.notes, handle) {
                 Ok(reserving) => {
                     self.reserving = Some(reserving);
                     return;
@@ -581,7 +610,7 @@ impl Xwayland {
         }
         let mut watchers = Vec::new();
         for socket in display.sockets() {
-            match watch(socket, seat, handle) {
+            match watch(socket, seat, &self.notes, handle) {
                 Ok(token) => watchers.push(token),
                 Err(error) => {
                     tracing::warn!(%error, seat = seat.0, "no X display for a seat");
@@ -678,54 +707,117 @@ impl Xwayland {
         })
     }
 
-    /// Acts on what the event loop's sources noted, in order: starts, readiness, the managers'
-    /// events, ends. The managers' events take a slice of the round ([`manager_slice_end`]): the
-    /// notes past it wait, in order, for the next rounds, which come at once
-    /// ([`Xwayland::has_backlog`]), so that the deadlines due between, the frames first, run on
-    /// time. Meanwhile the managers' channels are not read: once one is full, its manager waits,
-    /// and X11's own buffers hold what comes.
+    /// Acts on what the event loop's sources noted, in order: starts, readiness, ends. Then gives the managers their
+    /// turns and handles what they posted, for a slice of the round ([`Slice`]): what is left waits
+    /// for the next rounds, which come at once ([`Xwayland::has_backlog`]), so that the deadlines due between, the
+    /// frames first, run on time. A manager without a turn reads nothing, and X11's own buffers hold what comes.
     pub(crate) fn handle_notes(&mut self, state: &mut State, handle: &LoopHandle<State>) {
-        let slice_end = manager_slice_end(state);
-        let notes = std::mem::take(&mut state.xwayland_notes);
-        let mut backlog = handle_within_slice(notes, slice_end, |note| match note {
-            Note::Reserved(seat, reserved) => self.take_reserved(seat, reserved, handle),
-            Note::ReservedLate(seat) => self.reserved_late(seat),
-            Note::Connection(seat) => self.start(seat, state, handle),
-            Note::Displayed { server, number } => self.displayed(server, number, state, handle),
-            Note::Manager { server, event } => self.manager_event(server, event, state, handle),
-            Note::ManagerGone { server } => self.manager_gone(server, handle),
-            Note::Overdue { server } => self.overdue(server, handle),
-            Note::Stalled { server } => self.stalled(server, handle),
-            Note::CommandsTaken { server } => self.commands_taken(server, handle),
-            Note::OverBound { server } => self.over_bound(server, handle),
-            Note::Exited { server, end } => self.exited(server, end, state, handle),
-            Note::PauseEnded(seat) => self.watch(seat, handle),
-        });
-        // Those its sources noted meanwhile come after.
-        backlog.append(&mut state.xwayland_notes);
-        state.xwayland_notes = backlog;
-        self.read_managers(state.xwayland_notes.is_empty(), handle);
+        let slice = Slice::of_round(state);
+        let notes = self.notes.take();
+        for note in notes {
+            match note {
+                Note::Reserved(seat, reserved) => self.take_reserved(seat, reserved, handle),
+                Note::ReservedLate(seat) => self.reserved_late(seat),
+                Note::Connection(seat) => self.start(seat, state, handle),
+                Note::Displayed { server, number } => self.displayed(server, number, state, handle),
+                Note::ManagerWoken { server } => {
+                    if let Some(xserver) = self.servers.get_mut(&server) {
+                        xserver.wants_a_turn = true;
+                    }
+                }
+                Note::Overdue { server } => self.overdue(server, handle),
+                Note::Stalled { server } => self.stalled(server, handle),
+                Note::Exited { server, end } => self.exited(server, end, state, handle),
+                Note::PauseEnded(seat) => self.watch(seat, handle),
+            }
+        }
+        self.move_managers(slice, state, handle);
+    }
+
+    /// The time limit of `seat`'s manager came, on Yuna's clock: it has a turn at that time.
+    pub(crate) fn limit_came(
+        &mut self,
+        seat: SeatId,
+        state: &mut State,
+        handle: &LoopHandle<State>,
+    ) {
+        for xserver in self.servers.values_mut() {
+            if xserver.seat == seat {
+                xserver.limit = None;
+                xserver.wants_a_turn = true;
+            }
+        }
+        self.move_managers(Slice::of_round(state), state, handle);
+    }
+
+    /// Gives a turn to each manager that wants one, and handles what it posted, again and again until none wants
+    /// one or `slice` is over. An event or a turn at least, so that each round moves them.
+    fn move_managers(&mut self, mut slice: Slice, state: &mut State, handle: &LoopHandle<State>) {
+        let mut moved = false;
+        loop {
+            let mut posted = std::mem::take(&mut self.posted);
+            let handled = handle_within(&mut slice, &mut posted, |(id, event)| {
+                self.manager_event(id, event, state, handle);
+            });
+            let is_backlog = !posted.is_empty();
+            self.posted = posted;
+            moved |= handled > 0;
+            if is_backlog || moved && slice.is_over() || !self.give_turns(state.clock.now()) {
+                break;
+            }
+            slice.take_one();
+            moved = true;
+        }
+        self.follow_limits(state);
         self.watch_managers(handle);
     }
 
-    /// Arms the watchdog of each manager that owes commands sent at an earlier round's end, and
-    /// disarms the others': done before this round's commands are sent, so that a manager that
-    /// takes them at once, as one served does, most often has none armed; one armed is disarmed
-    /// when the manager says it took them ([`Note::CommandsTaken`]), so that none stays armed at
-    /// rest. None is armed while the managers' events wait in Yuna's backlog: a manager may be
-    /// waiting to post then.
-    fn watch_managers(&mut self, handle: &LoopHandle<State>) {
+    /// Gives a turn, at `now` on Yuna's clock, to each manager that wants one. Whether any did.
+    fn give_turns(&mut self, now: Duration) -> bool {
+        let mut any = false;
         for (&id, xserver) in &mut self.servers {
-            let owed_since = xserver
+            let Some(manager) = xserver.manager.as_mut().filter(|_| xserver.wants_a_turn) else {
+                continue;
+            };
+            let (posted, goes_on) = manager.advance(now, self.contain);
+            xserver.wants_a_turn = goes_on;
+            self.posted
+                .extend(posted.into_iter().map(|event| (id, event)));
+            any = true;
+        }
+        any
+    }
+
+    /// Has Yuna's clock wake the loop at each manager's earliest time limit. One that passed while its manager
+    /// waits for X11 wakes nothing: the manager looks at it once X11 answers.
+    fn follow_limits(&mut self, state: &mut State) {
+        let now = state.clock.now();
+        for xserver in self.servers.values_mut() {
+            let limit = xserver
                 .manager
                 .as_ref()
-                .filter(|_| self.reading_managers)
-                .and_then(Commands::watch);
-            match owed_since {
+                .and_then(X11Manager::limit)
+                .filter(|&limit| limit > now);
+            if limit == xserver.limit {
+                continue;
+            }
+            xserver.limit = limit;
+            let deadline = Deadline::X11Manager(xserver.seat);
+            state.clock.disarm(deadline);
+            if let Some(limit) = limit {
+                state.clock.arm(deadline, limit);
+            }
+        }
+    }
+
+    /// Arms the watchdog of each manager that owes commands, and disarms the others', so that none stays armed at
+    /// rest.
+    fn watch_managers(&mut self, handle: &LoopHandle<State>) {
+        for (&id, xserver) in &mut self.servers {
+            match xserver.manager.as_ref().and_then(X11Manager::owes_since) {
                 Some(since) => {
                     if xserver.watchdog.is_none() {
-                        let due = since.max(self.reading_since) + MANAGER_STALL;
-                        xserver.arm_watchdog(id, due, handle);
+                        xserver.arm_watchdog(id, since + MANAGER_STALL, handle);
                     }
                 }
                 None => xserver.disarm_watchdog(handle),
@@ -734,7 +826,7 @@ impl Xwayland {
     }
 
     /// Manager `id`'s watchdog came due: if it has taken none of Yuna's commands for
-    /// [`MANAGER_STALL`] while Yuna read its events, it is stalled; it is looked at once more
+    /// [`MANAGER_STALL`], it is stalled; it is looked at once more
     /// [`STALL_RECHECK`] later, and if it still owes the same oldest command, its Xwayland ends
     /// as when it fails. If it took some since, its watchdog counts from the oldest it owes now.
     fn stalled(&mut self, id: u64, handle: &LoopHandle<State>) {
@@ -742,15 +834,11 @@ impl Xwayland {
             return;
         };
         xserver.watchdog = None;
-        // While Yuna's backlog waits, the next round's check arms it again from its end.
-        if !self.reading_managers {
-            return;
-        }
-        let Some(since) = xserver.manager.as_ref().and_then(Commands::watch) else {
+        let Some(since) = xserver.manager.as_ref().and_then(X11Manager::owes_since) else {
             return;
         };
         let now = Instant::now();
-        let due = since.max(self.reading_since) + MANAGER_STALL;
+        let due = since + MANAGER_STALL;
         if now < due {
             xserver.arm_watchdog(id, due, handle);
             return;
@@ -768,61 +856,27 @@ impl Xwayland {
         xserver.end(handle);
     }
 
-    /// Manager `id` took the commands its watchdog waited on: the watchdog is disarmed, and the
-    /// round's check arms it again if the manager owes newer ones.
-    fn commands_taken(&mut self, id: u64, handle: &LoopHandle<State>) {
-        if let Some(xserver) = self.servers.get_mut(&id) {
-            xserver.disarm_watchdog(handle);
-        }
-    }
-
-    /// Manager `id` was owed more than its bound at the last round's end, which let it go with
-    /// what it was owed ([`Xwayland::send_commands`]): it is stalled, and its Xwayland ends as
-    /// when its manager fails.
-    fn over_bound(&mut self, id: u64, handle: &LoopHandle<State>) {
-        if let Some(xserver) = self.servers.get_mut(&id) {
-            xserver.end(handle);
-        }
-    }
-
-    /// Whether notes wait from an earlier round: the loop must not sleep.
-    pub(crate) fn has_backlog(state: &State) -> bool {
-        !state.xwayland_notes.is_empty()
+    /// Whether something waits from an earlier round, noted, posted or a manager's turn: the loop must not sleep.
+    pub(crate) fn has_backlog(&self) -> bool {
+        !self.notes.borrow().is_empty()
+            || !self.posted.is_empty()
+            || self
+                .servers
+                .values()
+                .any(|xserver| xserver.wants_a_turn && xserver.manager.is_some())
     }
 
     /// The process Yuna runs in reaped its child `pid`, which ended with `status`: if it was
     /// an Xwayland, its end is noted, before the end its pidfd, finding it reaped, will note
     /// unknown, and that second note finds it gone already.
-    pub(crate) fn child_reaped(&self, pid: Pid, status: WaitStatus, state: &mut State) {
+    pub(crate) fn child_reaped(&self, pid: Pid, status: WaitStatus) {
         let Some(end) = End::of(status) else {
             return;
         };
         if let Some((&id, _)) = self.servers.iter().find(|(_, xserver)| xserver.pid == pid) {
-            state.xwayland_notes.push(Note::Exited { server: id, end });
-        }
-    }
-
-    /// Reads the managers' channels, or stops reading them while a backlog waits.
-    fn read_managers(&mut self, read: bool, handle: &LoopHandle<State>) {
-        if self.reading_managers == read {
-            return;
-        }
-        self.reading_managers = read;
-        if read {
-            self.reading_since = Instant::now();
-        }
-        for xserver in self.servers.values() {
-            let Some(token) = xserver.manager_events else {
-                continue;
-            };
-            let changed = if read {
-                handle.enable(token)
-            } else {
-                handle.disable(token)
-            };
-            if let Err(error) = changed {
-                tracing::warn!(%error, "a manager's channel cannot be paused or resumed");
-            }
+            self.notes
+                .borrow_mut()
+                .push(Note::Exited { server: id, end });
         }
     }
 
@@ -844,6 +898,7 @@ impl Xwayland {
                 tracing::warn!(%error, "an X11 socket cannot stop being watched");
             }
         }
+        self.unwatched.retain(|pidfd| reap(pidfd.as_fd()).is_none());
         let scale = largest_scale(state, seat);
         let spawned = match server::spawn(
             &self.program,
@@ -860,9 +915,10 @@ impl Xwayland {
         };
         let id = self.next_server;
         self.next_server += 1;
-        if let Err(error) = reap_on_exit(&spawned.pidfd, id, seat, handle) {
+        if let Err(error) = reap_on_exit(&spawned.pidfd, id, seat, &self.notes, handle) {
             tracing::warn!(%error, seat = seat.0, "Xwayland cannot be watched: it ends");
-            kill_and_reap(&spawned.pidfd);
+            kill(&spawned.pidfd);
+            self.unwatched.push(spawned.pidfd);
             self.after_server(seat, true, handle);
             return;
         }
@@ -877,10 +933,10 @@ impl Xwayland {
             ready: false,
             wm: Some(spawned.wm),
             manager: None,
-            manager_thread: None,
-            manager_stopped: false,
+            wants_a_turn: false,
+            limit: None,
             sources: Vec::new(),
-            manager_events: None,
+            notes: self.notes.clone(),
             overdue: None,
             watchdog: None,
             stall_suspected: None,
@@ -902,7 +958,7 @@ impl Xwayland {
                 spawned.pid.as_raw_nonzero().get(),
             )
             .map_err(|error| error.to_string())
-            .and_then(|()| watch_displayfd(spawned.displayfd, id, seat, handle));
+            .and_then(|()| watch_displayfd(spawned.displayfd, id, seat, &self.notes, handle));
         if let Err(reason) = connected {
             tracing::warn!(%reason, seat = seat.0, "Xwayland cannot start: it ends");
             xserver.end(handle);
@@ -938,26 +994,19 @@ impl Xwayland {
             display = number,
             "Xwayland is ready for its manager"
         );
-        let reading = self.reading_managers;
         let seat = xserver.seat;
-        let started = listen_to_manager(id, seat, handle).and_then(|(events, token)| {
-            xserver.sources.push(token);
-            xserver.manager_events = Some(token);
-            if !reading && let Err(error) = handle.disable(token) {
-                tracing::warn!(%error, "a manager's channel cannot be paused");
-            }
-            let (taken, taken_source) = listen_for_taken(id, seat, handle)?;
-            xserver.sources.push(taken_source);
-            manager::start(seat, wm, xserver.scale, &state.clock, events, taken)
-                .map_err(|error| format!("its manager's thread cannot start: {error}"))
+        let started = X11Manager::new(wm, xserver.scale, state.clock.now()).and_then(|manager| {
+            let source = watch_manager(manager.wakes()?, id, seat, &xserver.notes, handle)?;
+            Ok((manager, source))
         });
         match started {
-            Ok((commands, thread)) => {
-                xserver.manager = Some(commands);
-                xserver.manager_thread = Some(thread);
+            Ok((manager, source)) => {
+                xserver.sources.push(source);
+                xserver.manager = Some(manager);
+                xserver.wants_a_turn = true;
             }
-            Err(reason) => {
-                tracing::warn!(%reason, seat = xserver.seat.0, "Xwayland cannot start: it ends");
+            Err(error) => {
+                tracing::warn!(%error, seat = xserver.seat.0, "Xwayland cannot start: it ends");
                 xserver.end(handle);
             }
         }
@@ -988,18 +1037,17 @@ impl Xwayland {
                 );
                 state.x11_selections_ready(id);
             }
-            ManagerEvent::NextLimit(at) => {
-                let deadline = Deadline::X11Manager(xserver.seat);
-                state.clock.disarm(deadline);
-                if let Some(at) = at.filter(|_| xserver.manager.is_some()) {
-                    state.clock.arm(deadline, at);
-                }
-            }
             ManagerEvent::Stopped(stop) => {
-                xserver.manager_stopped = true;
+                xserver.manager = None;
                 match stop {
                     Stop::Closed => xserver.arm_overdue(id, MANAGER_GRACE, handle),
-                    Stop::Released => {}
+                    Stop::Panicked => {
+                        tracing::error!(
+                            seat = xserver.seat.0,
+                            "Xwayland's manager panicked: Xwayland ends"
+                        );
+                        xserver.end(handle);
+                    }
                     Stop::Failed(reason) => {
                         tracing::warn!(
                             %reason,
@@ -1014,28 +1062,16 @@ impl Xwayland {
         }
     }
 
-    /// Passes the commands the state left for the managers to each, in order, then wakes each
-    /// manager that got some: at the round's end, so that the state never holds a manager, whose
-    /// life is its Xwayland's. A command for an Xwayland whose manager is gone is dropped. A
-    /// manager owed more than its bound is taken as stalled: it is let go at once, with what it
-    /// was owed, and its Xwayland ends as when its manager fails once the notes are handled
-    /// again, the next round, which comes at once ([`Note::OverBound`]): ending it takes the
-    /// loop's handle, which a round's end has not.
-    ///
-    /// On the manual clock, each manager that runs is sent Yuna's time first, when it is later
-    /// than the last sent, and woken for it too: the round's commands go after it, so that the
-    /// manager carries them out at that time; and an advance ends with this call, so that the
-    /// manager is sent the time it reaches, past every limit of the manager's it passed
-    /// (`manager/`). The time limit of a manager let go or stopped is disarmed.
-    pub(crate) fn send_commands(&mut self, state: &mut State) {
+    /// Passes the commands the state left for the managers to each, in order, at the round's end, so that the state never
+    /// holds a manager, whose life is its Xwayland's. Each that got some has a turn at once, up to what a
+    /// round's slice allows, unless it is in the middle of others: what it posts waits for the next round, which comes
+    /// at once. A command for an Xwayland whose manager is gone is dropped. A manager owed more than its bound is taken
+    /// as stalled: its Xwayland ends, as when its manager fails.
+    pub(crate) fn send_commands(&mut self, state: &mut State, handle: &LoopHandle<State>) {
         state.x11_selection_commands();
         state.x11_drag_commands();
-        let manual = state.clock.mode() == ClockMode::Manual;
-        let mut woken = if manual {
-            self.send_time(state.clock.now())
-        } else {
-            Vec::new()
-        };
+        let now = state.clock.now();
+        let mut given = Vec::new();
         for (id, command) in state.x11.take_outbox() {
             let Some(xserver) = self.servers.get_mut(&id) else {
                 continue;
@@ -1043,9 +1079,9 @@ impl Xwayland {
             let Some(manager) = &xserver.manager else {
                 continue;
             };
-            match manager.send(command) {
-                Ok(()) if !woken.contains(&id) => woken.push(id),
-                Ok(()) => {}
+            match manager.send(command, now) {
+                Ok(()) if xserver.wants_a_turn || given.contains(&id) => {}
+                Ok(()) => given.push(id),
                 Err(OverBound { bound }) => {
                     tracing::warn!(
                         seat = xserver.seat.0,
@@ -1053,63 +1089,24 @@ impl Xwayland {
                         "Xwayland's manager is owed more commands than its bound: it is \
                          stalled, and Xwayland ends"
                     );
-                    xserver.manager = None;
-                    state.xwayland_notes.push(Note::OverBound { server: id });
+                    xserver.end(handle);
                 }
             }
         }
-        if manual {
-            self.disarm_limits_of_stopped(state);
-        }
-        for id in woken {
-            if let Some(manager) = self
-                .servers
-                .get(&id)
-                .and_then(|xserver| xserver.manager.as_ref())
-            {
-                manager.wake();
-            }
-        }
-    }
-
-    /// On the manual clock, sends Yuna's time `now` to each manager that runs whose last time
-    /// sent is older; returns those sent it, to be woken.
-    fn send_time(&mut self, now: Duration) -> Vec<u64> {
-        let mut sent = Vec::new();
-        for (&id, xserver) in &mut self.servers {
-            let running = !xserver.manager_stopped;
-            if let Some(manager) = xserver.manager.as_mut().filter(|_| running)
-                && manager.send_time(now)
-            {
-                sent.push(id);
-            }
-        }
-        sent
-    }
-
-    /// Disarms the time limit of each seat whose manager no longer runs: let go, its Xwayland
-    /// ended or stalled, or its thread stopped.
-    fn disarm_limits_of_stopped(&self, state: &mut State) {
-        for xserver in self.servers.values() {
-            if xserver.manager.is_none() || xserver.manager_stopped {
-                state.clock.disarm(Deadline::X11Manager(xserver.seat));
-            }
-        }
-    }
-
-    /// Manager `id`'s thread has ended: without saying why, it panicked, and its Xwayland ends.
-    fn manager_gone(&mut self, id: u64, handle: &LoopHandle<State>) {
-        let Some(xserver) = self.servers.get_mut(&id) else {
+        if given.is_empty() {
             return;
-        };
-        xserver.manager = None;
-        if !xserver.manager_stopped {
-            tracing::error!(
-                seat = xserver.seat.0,
-                "Xwayland's manager panicked: Xwayland ends"
-            );
-            xserver.end(handle);
         }
+        for id in &given {
+            if let Some(xserver) = self.servers.get_mut(id) {
+                xserver.wants_a_turn = true;
+            }
+        }
+        let mut slice = Slice::of_round(state);
+        while self.give_turns(now) && !slice.is_over() {
+            slice.take_one();
+        }
+        self.follow_limits(state);
+        self.watch_managers(handle);
     }
 
     fn overdue(&mut self, id: u64, handle: &LoopHandle<State>) {
@@ -1139,7 +1136,9 @@ impl Xwayland {
             return;
         };
         xserver.release(handle);
-        state.clock.disarm(Deadline::X11Manager(xserver.seat));
+        if xserver.limit.is_some() {
+            state.clock.disarm(Deadline::X11Manager(xserver.seat));
+        }
         state.x11_server_gone(id);
         // `-terminate` exits with 0. An end unknown comes from a pidfd that found its process
         // reaped by another, which gave its status first (`child_reaped`): it is known only to be
@@ -1195,11 +1194,12 @@ impl Xwayland {
             ?pause,
             "Xwayland failed in a row: its X11 programs wait"
         );
+        let notes = self.notes.clone();
         let armed = handle.timer(
             Wake::of_seat(Source::XwaylandPause, seat),
             pause,
-            move |state| {
-                state.xwayland_notes.push(Note::PauseEnded(seat));
+            move |_| {
+                notes.borrow_mut().push(Note::PauseEnded(seat));
                 Rearm::Never
             },
         );
@@ -1227,22 +1227,15 @@ impl Xwayland {
 impl Drop for Xwayland {
     /// The stop order at exit (`tasks.rs`): lets every manager go, ends every Xwayland and
     /// reaps each, waiting at most `REAP_BOUND` for each, with no loop left to watch them; then
-    /// joins the managers' threads within their bound, and those of the displays' files. The files of
+    /// joins the threads of the displays' files within their bound. The files of
     /// a display still there go after.
     fn drop(&mut self) {
         for xserver in self.servers.values_mut() {
             xserver.manager = None;
             kill_and_reap(&xserver.pidfd);
         }
-        // One deadline for them all, from when the first is waited on.
-        let mut managers_by = None;
-        for xserver in self.servers.values_mut() {
-            if let Some(thread) = xserver.manager_thread.take() {
-                let task = Task::X11Manager(xserver.seat);
-                thread.join_by(
-                    *managers_by.get_or_insert_with(|| Instant::now() + task.join_bound()),
-                );
-            }
+        for pidfd in &self.unwatched {
+            kill_and_reap(pidfd);
         }
         let files_by = Instant::now() + Task::X11Files.join_bound();
         // A display reserved and not taken waits in its channel: it goes with the loop, its files with it.
@@ -1257,26 +1250,28 @@ impl Drop for Xwayland {
 fn reserve_on_a_thread(
     seat: SeatId,
     folder: PathBuf,
+    notes: &Notes,
     handle: &LoopHandle<State>,
-) -> std::io::Result<Reserving> {
+) -> io::Result<Reserving> {
+    let (answered, late) = (notes.clone(), notes.clone());
     let (sender, answers) = yuna_loop::channel(1)?;
     let answer = handle.on_message(
         Wake::of_seat(Source::XwaylandDisplay, seat),
         answers,
-        move |received, state: &mut State| {
+        move |received, _: &mut State| {
             let reserved = match received {
                 Received::Message(reserved) => Some(reserved),
                 Received::Closed => None,
             };
-            state.xwayland_notes.push(Note::Reserved(seat, reserved));
+            answered.borrow_mut().push(Note::Reserved(seat, reserved));
         },
     )?;
     let limit = handle
         .timer(
             Wake::of_seat(Source::XwaylandTimeout, seat),
             DISPLAY_BOUND,
-            move |state| {
-                state.xwayland_notes.push(Note::ReservedLate(seat));
+            move |_| {
+                late.borrow_mut().push(Note::ReservedLate(seat));
                 Rearm::Never
             },
         )
@@ -1321,15 +1316,21 @@ fn largest_scale(state: &State, seat: SeatId) -> f64 {
 }
 
 /// Watches a display's listening socket for a connection, for `seat`.
-fn watch(socket: &OwnedFd, seat: SeatId, handle: &LoopHandle<State>) -> Result<SourceKey, String> {
+fn watch(
+    socket: &OwnedFd,
+    seat: SeatId,
+    notes: &Notes,
+    handle: &LoopHandle<State>,
+) -> Result<SourceKey, String> {
+    let notes = notes.clone();
     let socket = socket.try_clone().map_err(|error| error.to_string())?;
     handle
         .watch(
             Wake::of_seat(Source::X11Connection, seat),
             socket,
             Ready::ToRead,
-            move |_, state| {
-                state.xwayland_notes.push(Note::Connection(seat));
+            move |_, _| {
+                notes.borrow_mut().push(Note::Connection(seat));
                 After::Continue
             },
         )
@@ -1342,19 +1343,21 @@ fn reap_on_exit(
     pidfd: &OwnedFd,
     id: u64,
     seat: SeatId,
+    notes: &Notes,
     handle: &LoopHandle<State>,
 ) -> Result<SourceKey, String> {
+    let notes = notes.clone();
     let pidfd = pidfd.try_clone().map_err(|error| error.to_string())?;
     handle
         .watch(
             Wake::of_seat(Source::XwaylandExited, seat),
             pidfd,
             Ready::ToRead,
-            move |pidfd, state| {
+            move |pidfd, _| {
                 let Some(end) = reap(pidfd.as_fd()) else {
                     return After::Continue;
                 };
-                state.xwayland_notes.push(Note::Exited { server: id, end });
+                notes.borrow_mut().push(Note::Exited { server: id, end });
                 After::Remove
             },
         )
@@ -1367,15 +1370,17 @@ fn watch_displayfd(
     displayfd: OwnedFd,
     id: u64,
     seat: SeatId,
+    notes: &Notes,
     handle: &LoopHandle<State>,
 ) -> Result<(), String> {
+    let notes = notes.clone();
     let mut line = Vec::new();
     handle
         .watch(
             Wake::of_seat(Source::XwaylandDisplay, seat),
             displayfd,
             Ready::ToRead,
-            move |displayfd, state| {
+            move |displayfd, _| {
                 let mut bytes = [0; 16];
                 let number = loop {
                     match rustix::io::read(displayfd.as_fd(), &mut bytes) {
@@ -1397,8 +1402,8 @@ fn watch_displayfd(
                         Err(_) => break None,
                     }
                 };
-                state
-                    .xwayland_notes
+                notes
+                    .borrow_mut()
                     .push(Note::Displayed { server: id, number });
                 After::Remove
             },
@@ -1407,50 +1412,24 @@ fn watch_displayfd(
         .map_err(|error| error.to_string())
 }
 
-/// The ping manager `id`'s thread, `seat`'s, gives when it takes commands its watchdog waited
-/// on, and the token of its source in Yuna's loop, which notes it. Apart from the events'
-/// channel, which Yuna stops reading while a backlog waits: a watchdog is then disarmed anyway.
-fn listen_for_taken(
+/// Watches `wakes`, what manager `id`, `seat`'s, waits for.
+fn watch_manager(
+    wakes: OwnedFd,
     id: u64,
     seat: SeatId,
+    notes: &Notes,
     handle: &LoopHandle<State>,
-) -> Result<(Waker, SourceKey), String> {
-    let (taken, source) = waker().map_err(|error| error.to_string())?;
-    let token = handle
-        .on_wake(
-            Wake::of_seat(Source::X11Manager, seat),
-            source,
-            move |state| {
-                state
-                    .xwayland_notes
-                    .push(Note::CommandsTaken { server: id });
-            },
-        )
-        .map_err(|error| error.to_string())?;
-    Ok((taken, token))
-}
-
-/// What manager `id`'s thread, `seat`'s, sends its events through, and its source in Yuna's loop.
-fn listen_to_manager(
-    id: u64,
-    seat: SeatId,
-    handle: &LoopHandle<State>,
-) -> Result<(Sender<ManagerEvent>, SourceKey), String> {
-    let (events, messages) =
-        yuna_loop::channel(manager::EVENT_QUEUE).map_err(|error| error.to_string())?;
-    let token = handle
-        .on_message(
-            Wake::of_seat(Source::X11Manager, seat),
-            messages,
-            move |event, state| {
-                state.xwayland_notes.push(match event {
-                    Received::Message(event) => Note::Manager { server: id, event },
-                    Received::Closed => Note::ManagerGone { server: id },
-                });
-            },
-        )
-        .map_err(|error| error.to_string())?;
-    Ok((events, token))
+) -> io::Result<SourceKey> {
+    let notes = notes.clone();
+    handle.watch(
+        Wake::of_seat(Source::X11Manager, seat),
+        wakes,
+        Ready::ToRead,
+        move |_, _| {
+            notes.borrow_mut().push(Note::ManagerWoken { server: id });
+            After::Continue
+        },
+    )
 }
 
 #[cfg(test)]
@@ -1472,69 +1451,45 @@ mod tests {
         assert_eq!(seconds(u32::MAX), Some(30));
     }
 
-    /// What a note is, for the slice's tests: a manager's event, by its server, or another note.
-    fn named(note: &Note) -> String {
-        match note {
-            Note::Manager { server, .. } => format!("manager {server}"),
-            other => format!("{other:?}"),
-        }
-    }
-
-    fn manager_note(server: u64) -> Note {
-        Note::Manager {
-            server,
-            event: ManagerEvent::Ready,
+    /// A slice of `length`, on the real clock.
+    fn slice_of(length: Duration) -> Slice {
+        Slice {
+            end: Some(Instant::now() + length),
+            left: usize::MAX,
         }
     }
 
     #[test]
-    fn a_slice_over_handles_one_managers_note_and_leaves_the_rest_in_order() {
-        let notes = vec![
-            Note::PauseEnded(SeatId(1)),
-            manager_note(1),
-            Note::Overdue { server: 7 },
-            manager_note(2),
-            Note::Stalled { server: 7 },
-            manager_note(3),
-        ];
-        let mut handled = Vec::new();
-        let left = handle_within_slice(notes, Instant::now(), |note| handled.push(named(&note)));
-        assert_eq!(
-            handled,
-            [
-                "PauseEnded(SeatId(1))",
-                "manager 1",
-                "Overdue { server: 7 }"
-            ]
-        );
-        let left: Vec<String> = left.iter().map(named).collect();
-        assert_eq!(left, ["manager 2", "Stalled { server: 7 }", "manager 3"]);
+    fn a_slice_over_handles_one_event_and_leaves_the_rest_in_order() {
+        for mut slice in [slice_of(Duration::ZERO), Slice { end: None, left: 1 }] {
+            let mut posted = VecDeque::from([1, 2, 3]);
+            let mut handled = Vec::new();
+            let count = handle_within(&mut slice, &mut posted, |event| handled.push(event));
+            assert_eq!((count, handled), (1, vec![1]));
+            assert_eq!(posted, [2, 3]);
+        }
     }
 
     #[test]
-    fn the_managers_notes_past_the_slices_end_wait() {
-        // Each note takes a millisecond or more: a slice of 20 ms handles a few dozen at most,
+    fn the_managers_events_past_the_slices_end_wait() {
+        // Each event takes a millisecond or more: a slice of 20 ms handles a few dozen at most,
         // however slow the machine, and one at least.
-        let slice_end = Instant::now() + Duration::from_millis(20);
-        let notes = (0..1_000).map(manager_note).collect();
-        let mut handled = 0;
-        let left = handle_within_slice(notes, slice_end, |_| {
-            handled += 1;
+        let mut slice = slice_of(Duration::from_millis(20));
+        let mut posted: VecDeque<usize> = (0..1_000).collect();
+        let handled = handle_within(&mut slice, &mut posted, |_| {
             std::thread::sleep(Duration::from_millis(1));
         });
         assert!((1..=21).contains(&handled), "{handled} handled");
-        assert_eq!(handled + left.len(), 1_000);
-        assert_eq!(left.first().map(named), Some(format!("manager {handled}")));
+        assert_eq!(handled + posted.len(), 1_000);
+        assert_eq!(posted.front(), Some(&handled));
     }
 
     #[test]
-    fn a_slice_not_over_handles_every_note() {
-        let slice_end = Instant::now() + Duration::from_secs(3600);
-        let notes = (0..1_000).map(manager_note).collect();
-        let mut handled = 0;
-        let left = handle_within_slice(notes, slice_end, |_| handled += 1);
-        assert_eq!(handled, 1_000);
-        assert!(left.is_empty());
+    fn a_slice_not_over_handles_every_event() {
+        let mut slice = slice_of(Duration::from_secs(3600));
+        let mut posted: VecDeque<usize> = (0..1_000).collect();
+        assert_eq!(handle_within(&mut slice, &mut posted, |_| {}), 1_000);
+        assert!(posted.is_empty());
     }
 
     #[test]

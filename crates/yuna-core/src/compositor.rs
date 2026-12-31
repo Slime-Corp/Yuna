@@ -75,7 +75,7 @@ pub const SOCKET_PAUSE: Duration = Duration::from_millis(100);
 const MOST_ACCEPTED_A_ROUND: usize = 16;
 
 /// How to start a compositor.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Config {
     /// The seat it serves
     /// ([ADR-0138](../../../docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)).
@@ -803,7 +803,7 @@ impl Compositor {
     /// reaped. Any other pid is ignored. Handled at the next round, which does not wait.
     pub fn child_reaped(&mut self, pid: Pid, status: WaitStatus) {
         if let Some(xwayland) = &self.xwayland {
-            xwayland.child_reaped(pid, status, &mut self.state);
+            xwayland.child_reaped(pid, status);
         }
     }
 
@@ -1078,7 +1078,7 @@ impl Compositor {
     /// move: only the deadlines armed at its current time run, such as an idle output's refresh.
     pub fn dispatch(&mut self, timeout: Option<Duration>) -> Result<(), Error> {
         // X11 events waiting from the last round are handled now, not after a sleep.
-        let timeout = if Xwayland::has_backlog(&self.state) {
+        let timeout = if self.xwayland.as_ref().is_some_and(Xwayland::has_backlog) {
             Some(Duration::ZERO)
         } else {
             timeout
@@ -1108,7 +1108,7 @@ impl Compositor {
         self.serve_sandboxes();
         let now = self.state.clock.now();
         while let Some((_, deadline)) = self.state.clock.take_due(now) {
-            self.state.fire(deadline);
+            self.fire(deadline);
         }
         // A frame's end, or a capture's, may have told of a loss.
         self.state.recover_from_a_loss();
@@ -1125,6 +1125,16 @@ impl Compositor {
             self.wake_for_the_canary(wakes)?;
         }
         Ok(())
+    }
+
+    /// Runs `deadline`, which came due: an X11 manager's is its turn, any other the state's.
+    fn fire(&mut self, deadline: Deadline) {
+        if let Deadline::X11Manager(seat) = deadline
+            && let Some(xwayland) = &mut self.xwayland
+        {
+            xwayland.limit_came(seat, &mut self.state, &self.event_loop.handle());
+        }
+        self.state.fire(deadline);
     }
 
     /// Inserts `wakes` timers already due, which wake the next round, each counted as a waiting
@@ -1314,7 +1324,7 @@ impl Compositor {
                 self.state.rest.clock_woke(wake);
                 last_wakeup = Some(at);
             }
-            self.state.fire(deadline);
+            self.fire(deadline);
         }
         self.state.check_the_gpu_came_back()?;
         self.state.clock.move_to(target);
@@ -2077,7 +2087,7 @@ impl Compositor {
         // Before the managers' commands: the end of a drag gives them some.
         self.state.end_drags_without_source();
         if let Some(xwayland) = &mut self.xwayland {
-            xwayland.send_commands(&mut self.state);
+            xwayland.send_commands(&mut self.state, &self.event_loop.handle());
         }
         // Smithay's popup trees and grabs forget their destroyed popups.
         self.state.popups.cleanup();

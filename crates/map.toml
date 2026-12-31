@@ -34,7 +34,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 44
+state-fields-from-before = 43
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
@@ -338,7 +338,6 @@ committed_content = { crate = "yuna-core", until = "M2.16" }
 committing_client = { crate = "yuna-core", until = "M2.16" }
 rest = { crate = "yuna-core", until = "M2.19", reason = "it counts commits and frames inside the handlers of `State`, which the core holds whole" }
 colour = { crate = "yuna-output", until = "M2.15" }
-xwayland_notes = { crate = "yuna-xwm", until = "M2.17" }
 x11 = { crate = "yuna-xwm", until = "M2.17" }
 waits = { crate = "yuna-core", until = "M2.16" }
 layer_shell = { crate = "yuna-core", until = "M2.19", reason = "first protocol module in the new shape (M2.21); it leaves with State" }
