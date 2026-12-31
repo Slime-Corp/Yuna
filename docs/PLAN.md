@@ -23,7 +23,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   wraps wayland-rs behind per-protocol traits and one adaptor; `layer-shell` v5 works headless with
   exclusive zones, z-order and keyboard interactivity without naming Smithay, wayland-rs or `State`;
   `crates/map.toml` guards every field of `State` and every file outside `yuna-wayland` naming
-  wayland-rs. Popups of layer surfaces come with M2.13.
+  wayland-rs.
 - **M2.12e, the seat wired**: done on 2026-12-30. Yuna's own rules, `yuna-seat` ([the seat](rules/seat.md)) and `yuna-input`
   ([the keyboards](rules/keyboards.md)), hold the pointer, the keyboard, the menus, the drags and the virtual devices, in the place
   of Smithay's seat. A game frozen under a fast mouse keeps its connection, in a drag too; a client's keymap is read in a
@@ -69,7 +69,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   [code](plan/m2.34-the-configuration.md) waits.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
   ([owner runs](owner-runs.md)).
-- **M2.13, xdg-shell and popups**: under way, in [seven parts](plan/m2.13-xdg-shell-and-popups.md). Parts 1 to 3 are done.
+- **M2.13, xdg-shell and popups**: under way, in [seven parts](plan/m2.13-xdg-shell-and-popups.md). Parts 1 to 4 are done.
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.

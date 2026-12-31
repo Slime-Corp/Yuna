@@ -48,7 +48,7 @@ windowed checks from Weston to Yuna, done on 2026-12-24. "Not decided" rows are 
 | SlimeEngine | To know that Yuna is ready without reading its output file in a loop: a descriptor it writes to, or a socket's name the caller chooses | A comfort, no date; not decided. Today, standard output given as a pipe does it: Yuna writes every line at once when its sockets listen, `YUNA_SOCKET` the last, so a blocking read waits for them |
 | SlimeEngine | An option that starts no Xwayland, so that nothing is written in `/tmp/.X11-unix` | A comfort, no date; not decided. Today, only a Yuna that finds no `Xwayland` starts none, and the package brings its own |
 | SlimeEngine | Drag and drop between two clients with the virtual pointer, on an agent's seat | Not decided with the virtual pointer; `yuna msg call pointer`, a press, moves and a release, drags as `yuna mcp` does |
-| SlimeEngine | `layer-shell` and `session-lock` without a display, for Hollow and Amane, which `agent-headless` still runs in sway | Both offered ([layer shell](rules/layer-shell.md), [the lock](rules/session-lock.md)); the popups of layer surfaces come with M2.13 |
+| SlimeEngine | `layer-shell` and `session-lock` without a display, for Hollow and Amane, which `agent-headless` still runs in sway | Both offered ([layer shell](rules/layer-shell.md), [the lock](rules/session-lock.md)), with the popups of layer surfaces |
 | SlimeEngine | `agent-headless`, the owner's sandbox that starts Yuna, inside its own `nix develop`: the shell's `LD_LIBRARY_PATH` holds D-Bus 1.16.2, and the sandbox's `dbus-daemon`, 1.16.4, did not start with it. Any project whose shell sets another D-Bus there met the same | Done on 2026-12-25, in the owner's configuration, not in Yuna: the sandbox starts its own programs without that variable, which the command alone keeps |
 | SlimeEngine | `wp_fifo_v1` and `wp_commit_timing_v1`, so that FIFO works without frame callbacks; a hidden window not waiting a second for each frame | Stage 2, a hidden game paced at its configured rate ([ADR-0118](adr/0118-frames-presentation-times-and-the-clock.md)) |
 | SlimeEngine | `xdg-foreign`; pointer constraints and relative pointer, checked by hand | `xdg-foreign` offered ([rules](rules/xdg-shell.md)); the others at Stage 2c ([ADR-0061](adr/0061-yunas-uses.md)) |
@@ -111,4 +111,4 @@ fullscreen state (a game, a film), urgent windows, the bell, the wallpaper shown
 window previews ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)).
 
 Useful early, and offered: `wlr-layer-shell` and `ext-session-lock-v1` in headless Yuna, before Hollow's
-surfaces stage. The popups of layer surfaces come with M2.13; what needs them runs in a headless sway until then.
+surfaces stage, with the popups of layer surfaces: nothing there asks for a headless sway any more.

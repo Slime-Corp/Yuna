@@ -811,9 +811,6 @@ Yuna's code were not traced, but where one is named.
   `maximized_xdg_toplevel_is_shrunk_for_exclusive_zone`; that a bar shrinks the tiled windows is held
   by `top_bar_reserves_working_area_and_fullscreen_covers_it`. Kept: the seat opens its windows
   floating by the owner's choice (ADR-0149).
-- **The popups of layer surfaces** are dismissed at once: 84 tests, `simple_popup_positioned_correctly`,
-  `layer_shell_popup_placed_correctly` and `LayerShellPopup/XdgPopupTest`. Paid at M2.13 (xdg-shell and
-  popups).
 - **Selections.** A selection set with serial 0 by a client without the keyboard is not offered to
   the focused client (`CopyCutPaste`, `PrimarySelection`,
   `copy_from_primary_selection_client_reaches_clipboard`). WLCS says its test works only "while Mir

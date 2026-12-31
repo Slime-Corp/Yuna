@@ -636,9 +636,9 @@ window told unresponsive, then responsive, is a story of `x11_windows.rs`.
 ### Popups
 
 Popups ([`popups.rs`](../crates/yuna-core/src/popups.rs), [the rules](rules/popups.md)) are not windows of the layout:
-`popups/tree.rs` keeps each window's in the order that they opened, each with its place, by surface ids alone. A popup is placed
-by its positioner (`popups/place.rs`) within the output its window is shown on, drawn just above its window, called
-back with it, and dismissed with it. An explicit grab is granted only in answer to the user, by a serial the seat sent
+`popups/tree.rs` keeps each window's, and each layer surface's, in the order that they opened, each with its place, by surface ids
+alone. A popup is placed by its positioner (`popups/place.rs`) within the output its window is shown on, drawn just above its
+window, or above the layer of its layer surface, called back with it, and dismissed with it. An explicit grab is granted only in answer to the user, by a serial the seat sent
 ([the seat](rules/seat.md#popups)). Between refreshes, the keyboard moves only within the window it is on. A popup past
 a bound (`MAX_POPUPS_PER_WINDOW`, `MAX_POPUP_DEPTH`), or with a nonsense positioner, is dismissed
 at once.
