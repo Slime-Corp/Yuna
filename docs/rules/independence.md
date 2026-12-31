@@ -15,6 +15,8 @@ objects that they name.
   its new versions. No milestone under way waits for a replacement (owner).
 - **The references are apart, in `references/`**: a project for each part, with its own `Cargo.lock`, as `fuzz/` is, so that
   neither a program nor Yuna's own lock holds them. The step `references` of the check gives a part and its judge the same bytes.
+- **X11's wire is `uwui-x11`**, judged beside x11rb in uwui's repository, on real Xwaylands. A request that Yuna's manager
+  newly makes is added there first. Refused: a second judge here.
 - **How Yuna's messages work, and where they differ from libwayland on purpose**, has [its page](waylands-wire.md).
 
 ## Not built yet
@@ -26,7 +28,6 @@ objects that they name.
   - *the event loop*: its wakes, each named by its source, and its timers;
   - *the display*: the calls to the kernel's DRM and KMS, and the reading of a monitor's EDID;
   - *the session*, asked of logind over D-Bus;
-  - *X11's wire*, for the window manager;
   - *small parts*: cursor themes, the hash of its own ids, the pixel formats' codes; the wire of input emulation when it comes.
 - **It takes from uwui (owner)** D-Bus, JSON, the log, images, the names of Vulkan's functions, the reader of KDL, and the
   text and icons of what uwui draws in Yuna. Until uwui has one, the library in use stays.
