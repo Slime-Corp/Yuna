@@ -1,4 +1,5 @@
-// The configuration of a Yuna desktop, in KDL 2.0. Yuna reads it once, as it starts, and never writes it.
+// The configuration of a Yuna desktop, in KDL 2.0. No Yuna reads it yet: that comes with Stage 2b. Yuna then reads it once,
+// as it starts, and never writes it.
 // A setting left out keeps its default. One that Yuna does not know is an error, and the rest of the file holds.
 // Sizes and positions are in logical pixels.
 
@@ -61,7 +62,7 @@ layout {
     tiling "scrolling" // columns side by side; or "dwindle", where each window splits the focused one
     gaps 6 // or `gaps inner=6 outer=12`, between windows and at the screen's edges
 
-    // Shares of the screen's width. A column alone fills the screen.
+    // Shares of the screen's width; in dwindle, of the split. A column alone fills the screen.
     default-column-width { proportion 0.5; }
     preset-column-widths { // what cycle-width goes through
         proportion 0.33333
@@ -106,6 +107,7 @@ spawn-at-startup "awww-daemon"
 // Mod is the Super key. A key is named by what it types without Shift; if none types it so, it is the one at that
 // place on a US keyboard.
 // Held, a key repeats what begins with `focus`, `move` or `change`, and the rest only with `repeat=#true`.
+// `repeat=#false` stops it.
 // `allow-when-locked=#true` lets it work on the lock screen.
 // Ctrl+Alt+F1 to F12 always change the console: they are not set here.
 
@@ -129,7 +131,7 @@ binds {
     Mod+L { focus "right"; }
     Mod+Ctrl+K { focus "up"; }
     Mod+Ctrl+J { focus "down"; }
-    // With wrap, the last window leads back to the first.
+    // With wrap, in columns, the last window leads back to the first.
     Mod+F1 { focus "right" wrap=#true; }
     Mod+Alt+Right { focus "down" wrap=#true; }
     Mod+Alt+Left { focus "up" wrap=#true; }
@@ -172,13 +174,14 @@ binds {
     Mod+Shift+0 { move-window-to-workspace "10"; }
     Mod+K { focus-workspace-relative "up"; }
     Mod+J { focus-workspace-relative "down"; }
+    // Each notch of the wheel counts as a press, at most one in 150 ms.
     Mod+WheelScrollUp cooldown-ms=150 { focus-workspace-relative "up"; }
     Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-relative "down"; }
     Mod+Shift+K { move-window-to-workspace-relative "up"; }
     Mod+Shift+J { move-window-to-workspace-relative "down"; }
     // A special workspace is hidden, and shows over the others.
     Mod+X { toggle-special "notes"; }
-    Mod+Shift+X { move-window-to-special "notes"; }
+    Mod+Shift+X repeat=#false { move-window-to-special "notes"; }
 
     // One window
     Mod+Q { close-window; }

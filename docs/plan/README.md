@@ -79,7 +79,8 @@ Chosen by the owner on 2026-12-31, at a framing session that built nothing. Rule
 | Then | [M2.38, the lock](m2.38-the-lock-on-the-desktop.md); [M2.40, the package](m2.40-the-package-and-its-modules.md); [M2.39, the owner's shell](m2.39-the-owners-shell.md), which waits for nothing and fits any gap; [M2.37, direct scanout](m2.37-direct-scanout.md); [M2.42, sizes and splits](m2.42-sizes-and-splits.md), in the layout model first, before the evening |
 | Last | [M2.41, the evening](m2.41-the-evening.md), which waits for all but M2.37; the stage's gate waits for it too |
 
-What two sessions at once would both change: the cursor's path (M2.33 and M2.36), who starts programs (M2.32 and M2.40), the build manifests and
+What two sessions at once would both change: the cursor's path (M2.33 and M2.36), who starts programs (M2.32 and M2.40), the commands of `yuna-ipc`
+(M2.32, M2.33 and M2.36, then M2.38 and M2.42), the build manifests and
 `crates/map.toml` at each new crate. The second waits, or they agree first.
 
 ## What serves the move off Smithay leaves with it
