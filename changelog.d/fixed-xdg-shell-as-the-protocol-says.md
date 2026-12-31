@@ -1,0 +1,3 @@
+- A menu that its program hides without destroying it can show again, and one anchored to a point opens.
+- A program that asks who draws its title bar always gets an answer.
+- A program's mistake with its windows is told by the name that xdg-shell gives it.

@@ -39,7 +39,6 @@ use smithay::desktop::WindowSurfaceType;
 use smithay::desktop::utils::under_from_surface_tree;
 use smithay::utils::{Logical, Point};
 use smithay::wayland::compositor::{get_parent, get_role};
-use smithay::wayland::shell::xdg::XDG_POPUP_ROLE;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_input::{Act, Chord, GivenKeymap, InputRefusal, KeyPlanner, Keycode, Keysym, SeatKeymap};
@@ -47,6 +46,7 @@ use yuna_motion::Change;
 use yuna_seat::{AxisScroll, Device, Modifiers, Origin, Refusal, Scroll, ScrollSource};
 use yuna_types::{OutputId, Rect, WindowId};
 use yuna_wayland::layer_shell::Layer;
+use yuna_wayland::xdg_shell::POPUP_ROLE;
 
 pub use yuna_seat::{MAX_FINGERS, MAX_HELD_BUTTONS, MAX_HELD_KEYS};
 
@@ -154,7 +154,7 @@ impl State {
     /// popup's subsurface. None for a popup that is closed.
     pub(crate) fn window_of_surface(&self, surface: &WlSurface) -> Option<WlSurface> {
         let root = tree_root(surface);
-        if get_role(&root) == Some(XDG_POPUP_ROLE) {
+        if get_role(&root) == Some(POPUP_ROLE) {
             self.root_of_popup(&root)
         } else {
             Some(root)
@@ -321,7 +321,7 @@ impl State {
             let root = yuna_wayland::ObjectId::from_raw(toplevel.wl_surface().id());
             for popup in self.popups.of(&root).iter().rev() {
                 let origin = corner + Point::from(popup.surface_corner());
-                if let Some(under) = hit(popup.shown.wl_surface(), origin) {
+                if let Some(under) = hit(&popup.shown, origin) {
                     return Some(found(under));
                 }
             }

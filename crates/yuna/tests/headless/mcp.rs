@@ -2269,7 +2269,7 @@ fn an_output_removed_is_told_with_each_window_it_moved() {
 #[test]
 fn a_protocol_error_is_told_with_its_interface_code_and_message() {
     use crate::client::Parent;
-    use wayland_protocols::xdg::shell::client::xdg_wm_base;
+    use wayland_protocols::xdg::shell::client::xdg_surface;
 
     let mut mcp = Mcp::new(ClockMode::Manual);
     let seat = mcp.seat();
@@ -2278,7 +2278,7 @@ fn a_protocol_error_is_told_with_its_interface_code_and_message() {
     let start = cursor(&mut mcp, seat);
     client.create_popup_on_window_surface(window, Parent::Window(window));
     let error = client.protocol_error(mcp.server.compositor());
-    assert_eq!(error.interface, "xdg_wm_base");
+    assert_eq!(error.interface, "xdg_surface");
     drop(client);
     let told = events(
         &mut mcp,
@@ -2290,8 +2290,11 @@ fn a_protocol_error_is_told_with_its_interface_code_and_message() {
     assert_eq!(left["pid"], json!(std::process::id()));
     assert_eq!(left["program"], Value::Null);
     let sent = &left["error"];
-    assert_eq!(sent["interface"], json!("xdg_wm_base"), "{left}");
-    assert_eq!(sent["code"], json!(xdg_wm_base::Error::Role as u32));
+    assert_eq!(sent["interface"], json!("xdg_surface"), "{left}");
+    assert_eq!(
+        sent["code"],
+        json!(xdg_surface::Error::AlreadyConstructed as u32)
+    );
     assert!(sent["object"].as_u64() > Some(1), "{left}");
     assert!(
         sent["message"]

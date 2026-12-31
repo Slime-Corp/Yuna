@@ -216,6 +216,12 @@ impl Client {
         popup
     }
 
+    /// Acknowledges the first configure of the popup.
+    pub fn ack_first_of_popup(&mut self, popup: usize) {
+        let popup = &self.state.popups[popup];
+        popup.xdg_surface.ack_configure(popup.configures[0].serial);
+    }
+
     /// Acknowledges the popup's last configure.
     pub fn ack_popup(&mut self, popup: usize) {
         let popup = &mut self.state.popups[popup];

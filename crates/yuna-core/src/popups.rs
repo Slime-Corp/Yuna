@@ -4,9 +4,9 @@
 //! [`Popups`] keeps those that are open (`popups/tree.rs`), each with its place from its window's
 //! geometry. Popups are not windows of the layout: they get no `WindowId` and never change it.
 //!
-//! A popup is placed when it is created and when it asks to be placed again (`reposition`): the
+//! A popup is placed at its initial commit and when it asks to be placed again (`reposition`): the
 //! positioner's rules, then its constraint adjustments against the output its window is shown
-//! on (`popups/place.rs`). Its initial commit gets its configure; its first buffer shows it. Its commits arm its
+//! on (`popups/place.rs`). That commit gets its configure; its first buffer shows it. Its commits arm its
 //! window's output, and its frame callbacks and presentation feedback go with its window's
 //! (`frames.rs`), at the hidden windows' rate when the window is hidden, never while it is
 //! minimised.
@@ -18,39 +18,33 @@
 //! which is its client's error. While a layer surface holds the keyboard, none is given: the grab
 //! would take it. A popup dismissed already takes none.
 //!
-//! A popup is dismissed (`popup_done`) when its window unmaps or goes, when it commits without a
-//! buffer, and at once when it is created for a window that is not mapped or has
-//! [`MAX_POPUPS_PER_WINDOW`] popups, a parent popup already dismissed, [`MAX_POPUP_DEPTH`] popups
-//! under it, or a positioner with nonsense values. Those on it go with it. A second `xdg_popup` on a
-//! surface whose first lives ends its client, as a second toplevel does (`shell.rs`).
+//! A popup is dismissed (`popup_done`) when its window unmaps or goes, and at once when it opens on a
+//! window that is not mapped or has [`MAX_POPUPS_PER_WINDOW`] popups, on a parent popup already
+//! dismissed, over [`MAX_POPUP_DEPTH`] popups, or by a positioner with nonsense values. Those on it go
+//! with it. One that its client unmaps, by a commit without a buffer, closes untold, and opens again by
+//! its next commit, as a new one does.
 
 mod place;
 mod tree;
 
-use std::sync::{Mutex, PoisonError};
-
-use smithay::utils::{Rectangle, Serial};
-use smithay::wayland::compositor::{get_role, with_states};
-use smithay::wayland::shell::xdg::{
-    PopupSurface, PositionerState, SurfaceCachedState, XDG_POPUP_ROLE,
-};
-use wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup;
-use wayland_protocols::xdg::shell::server::xdg_positioner::{
-    Anchor, ConstraintAdjustment, Gravity,
-};
-use wayland_protocols::xdg::shell::server::xdg_wm_base;
+use smithay::utils::Serial;
+use smithay::wayland::compositor::get_role;
+use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Resource, Weak};
 use yuna_seat::PopupRefusal;
 use yuna_types::{OutputId, SurfaceId, WindowId};
-use yuna_wayland::ObjectId;
+use yuna_wayland::xdg_shell::POPUP_ROLE;
+use yuna_wayland::{Display, ObjectId};
 
+pub(crate) use self::place::{Adjustments, Along, Place, Positioner, Side, Span};
+use self::tree::Refused;
 pub(crate) use self::tree::{Popup, Popups};
 
-use self::place::{Adjustments, Along, Place, Positioner, Side, Span};
 use crate::seats::SeatData;
-use crate::shell::{Toplevel, has_buffer, refuse_second_role};
+use crate::shell::{Toplevel, has_buffer, id_of};
 use crate::state::State;
+use crate::waits::applied_commit;
+use crate::xdg_shell::PopupCommit;
 
 /// The deepest chain of popups accepted: menus nest a few levels. A deeper chain is a client's
 /// nonsense.
@@ -61,60 +55,51 @@ pub const MAX_POPUP_DEPTH: usize = 32;
 /// end would slow every one. Menus and their submenus stay far below.
 pub const MAX_POPUPS_PER_WINDOW: usize = 64;
 
-/// The `xdg_popup` that holds the popup role of a surface, kept in the surface's data so that a
-/// second one is found at once, without a walk over every popup. Weak: the role object holds its
-/// surface, so a strong reference in the surface's data would make a cycle that is never freed.
-struct PopupRoleHolder(Mutex<Weak<XdgPopup>>);
-
 impl State {
-    /// A new popup: placed, tracked and told its window's scale, or dismissed when its window
-    /// has too many popups or it cannot be placed.
-    pub(crate) fn popup_created(&mut self, popup: PopupSurface, positioner: PositionerState) {
-        if !take_popup_role(&popup) {
-            refuse_second_role(popup.xdg_popup());
-            return;
+    /// A new popup: open, and told its window's scale, or dismissed when its window has too many popups
+    /// or it cannot be placed. Its first commit gets its configure. False when it is dismissed.
+    pub(crate) fn open_popup(&mut self, popup: &WlSurface) -> bool {
+        let opened = self.try_open_popup(popup);
+        if let Err(why) = opened {
+            tracing::debug!(why, "a popup is dismissed");
+            self.tell_popup_done(&id_of(popup));
         }
+        opened.is_ok()
+    }
+
+    /// Opens `popup`, or says why it cannot.
+    fn try_open_popup(&mut self, popup: &WlSurface) -> Result<(), &'static str> {
+        let surface = id_of(popup);
+        let parent = self.xdg_shell.popup_parent(&surface);
         // A layer surface's popup has none yet (M2.13).
-        let Some(parent) = popup.get_parent_surface() else {
-            tracing::debug!("a popup without a parent is dismissed");
-            popup.send_popup_done();
-            return;
-        };
-        let on_popup = get_role(&parent) == Some(XDG_POPUP_ROLE);
+        let parent = parent
+            .and_then(|parent| self.wl_surface_of(parent))
+            .ok_or("it has no parent")?;
+        let on_popup = get_role(&parent) == Some(POPUP_ROLE);
         let root = if on_popup {
             self.root_of_popup(&parent)
         } else {
             Some(parent.clone())
         };
-        let Some(root) = root else {
-            tracing::debug!("a popup whose parent is dismissed is dismissed");
-            popup.send_popup_done();
-            return;
-        };
+        let root = root.ok_or("its parent is dismissed")?;
         // A popup needs its window's place, and never shows without the menu it opens from: a
         // parent whose first image is not drawn yet shows now.
         if !has_buffer(&parent) {
             self.apply_waiting(&parent);
         }
-        let Some(place) = self.place_popup(&root, &id_of(&parent), &positioner) else {
-            tracing::debug!(
-                "a popup without a mapped window, or with nonsense values, is dismissed"
-            );
-            popup.send_popup_done();
-            return;
-        };
-        let surface = id_of(popup.wl_surface());
-        let opened = self
-            .popups
-            .open(surface, popup.clone(), &id_of(&parent), on_popup);
-        if let Err(refused) = opened {
-            tracing::debug!(?refused, "a popup is dismissed");
-            popup.send_popup_done();
-            return;
+        if self.place_popup(&root, &id_of(&parent), &surface).is_none() {
+            return Err("its window is not mapped, or its positioner has nonsense values");
         }
-        set_pending(&popup, place, positioner);
+        self.popups
+            .open(surface, popup.clone(), &id_of(&parent), on_popup)
+            .map_err(|refused| match refused {
+                Refused::ParentClosed => "its parent is dismissed",
+                Refused::TooDeep => "it is over too many popups",
+                Refused::TooMany => "its window has too many popups",
+                Refused::Open => "it is open already",
+            })?;
         // So that its first buffer is drawn at its window's scale (`scale.rs`).
-        self.tell_surface_preferred_scale(popup.wl_surface(), popup.wl_surface());
+        self.tell_surface_preferred_scale(popup, popup);
         // Its surface may wait for a frame callback asked before it was this popup's.
         if self
             .toplevels
@@ -123,63 +108,58 @@ impl State {
         {
             self.hidden_window_may_wait(&root);
         }
+        Ok(())
     }
 
     /// A commit in the popup whose surface is `popup_surface`, `surfaces` those it applied. Its
     /// initial commit gets its configure; every commit arms what its window's commits arm.
     pub(crate) fn popup_committed(&mut self, popup_surface: &WlSurface, surfaces: &[WlSurface]) {
         let surface = id_of(popup_surface);
-        // A dismissed popup is no longer open: its client was told to destroy it.
-        let Some(popup) = self.popups.get(&surface).map(|popup| popup.shown.clone()) else {
-            return;
-        };
-        // Smithay resets the role of a popup that commits without a buffer, its parent included,
-        // before this handler runs: it cannot be shown again, any later commit of it is its client's
-        // protocol error.
-        if popup.get_parent_surface().is_none() {
-            self.dismiss_popup(&surface);
+        let commit = self.xdg_shell.popup_applied(
+            &surface,
+            || applied_commit(popup_surface),
+            has_buffer(popup_surface),
+        );
+        if commit == PopupCommit::Unmaps {
+            self.popup_gone(&surface);
             return;
         }
-        let in_parent = popup
-            .with_committed_state(|state| state.map_or((0, 0), |state| state.geometry.loc.into()));
-        let geometry = with_states(popup_surface, |states| {
-            let mut state = states.cached_state.get::<SurfaceCachedState>();
-            let geometry = state.current().geometry;
-            geometry.map_or((0, 0), |geometry| geometry.loc.into())
-        });
-        self.popups.moved(&surface, in_parent, geometry);
-        if !popup.is_initial_configure_sent() {
-            match popup.send_configure() {
-                Ok(_) => self.counters.configures += 1,
-                Err(error) => tracing::debug!(%error, "a popup's configure was refused"),
-            }
+        let is_open = self.popups.get(&surface).is_some();
+        let opens_again = !is_open && commit == PopupCommit::First;
+        // One dismissed is no longer open: its client was told to destroy it.
+        if !is_open && !(opens_again && self.open_popup(popup_surface)) {
+            return;
+        }
+        let in_parent = self.xdg_shell.popup_corner(&surface);
+        let geometry = self.xdg_shell.geometry(&surface).unwrap_or_default();
+        self.popups.moved(&surface, in_parent, geometry.at);
+        if commit == PopupCommit::First {
+            self.place_and_configure_popup(&surface);
         }
         if let Some(root) = self.root_of_popup(popup_surface) {
             self.schedule_for_commit(&root, surfaces);
         }
     }
 
-    /// A popup asks to be placed again with a new positioner: it is, and told so with `token`.
-    pub(crate) fn popup_reposition_requested(
-        &mut self,
-        popup: PopupSurface,
-        positioner: PositionerState,
-        token: u32,
-    ) {
-        let surface = id_of(popup.wl_surface());
-        let Some(root) = self.root_of_popup(popup.wl_surface()) else {
+    /// Places the popup `surface`, open, by its positioner, and tells it where; or dismisses it, if it
+    /// cannot be placed any more.
+    pub(crate) fn place_and_configure_popup(&mut self, surface: &ObjectId) {
+        let Some(popup) = self.popups.get(surface) else {
             return;
         };
-        let Some(parent) = self.popups.get(&surface).map(|it| it.parent().clone()) else {
-            return;
-        };
-        match self.place_popup(&root, &parent, &positioner) {
-            Some(place) => {
-                set_pending(&popup, place, positioner);
-                popup.send_repositioned(token);
-                self.counters.configures += 1;
-            }
-            None => self.dismiss_popup(&surface),
+        let parent = popup.parent().clone();
+        let root = self.root_of_popup(&popup.shown);
+        let place = root.and_then(|root| self.place_popup(&root, &parent, surface));
+        match place {
+            Some(place) => self.tell_popup_place(surface, place),
+            None => self.dismiss_popup(surface),
+        }
+    }
+
+    /// Tells the client of the popup `surface` that it is dismissed, once.
+    fn tell_popup_done(&mut self, surface: &ObjectId) {
+        if let Some(popup) = self.xdg_shell.popup_dismissed(surface) {
+            Display::from_wayland(self.display_handle.clone()).dismiss_popup(popup);
         }
     }
 
@@ -191,21 +171,8 @@ impl State {
         }
     }
 
-    /// The client destroyed the `xdg_popup` of `popup`. Its error, while a popup on it is open.
-    pub(crate) fn popup_destroyed(&mut self, popup: &PopupSurface) {
-        let surface = id_of(popup.wl_surface());
-        if let Some(on_it) = self.popups.on(&surface) {
-            // On a surface that lives: the `xdg_wm_base` that xdg-shell names is Smithay's alone.
-            on_it.shown.wl_surface().post_error(
-                xdg_wm_base::Error::NotTheTopmostPopup,
-                "xdg_popup was destroyed while it was not the topmost popup",
-            );
-        }
-        self.popup_gone(&surface);
-    }
-
-    /// The `xdg_popup` whose surface is `surface` is gone, or that surface: it closes, untold, and
-    /// those on it are dismissed.
+    /// The `xdg_popup` whose surface is `surface` is gone, or that surface, or its client unmapped it: it
+    /// closes, untold, and those on it are dismissed.
     pub(crate) fn popup_gone(&mut self, surface: &ObjectId) {
         if let Some(root) = self.popups.root_of(surface).cloned() {
             let closed = self.popups.close(surface);
@@ -228,33 +195,37 @@ impl State {
     fn popups_closed(
         &mut self,
         root: &ObjectId,
-        closed: &[Popup<PopupSurface>],
-        dismissed: &[Popup<PopupSurface>],
+        closed: &[Popup<WlSurface>],
+        dismissed: &[Popup<WlSurface>],
     ) {
         for popup in dismissed {
-            popup.shown.send_popup_done();
+            self.tell_popup_done(&id_of(&popup.shown));
         }
         let toplevel = root.raw().and_then(|root| self.toplevels.get(root));
         if let Some(output) = toplevel.and_then(|toplevel| toplevel.shown_on) {
             for popup in closed {
-                self.tree_leaves(output, popup.shown.wl_surface());
+                self.tree_leaves(output, &popup.shown);
             }
             // A popup gone is something new to draw.
             self.schedule_refresh_for_content(output, crate::rest::DrawCause::Popups);
         }
         // The lowest first: its grab ends those of the popups on it, and the keyboard goes back once.
         for popup in closed.iter().rev() {
-            self.popup_leaves_seat(popup.shown.wl_surface());
+            self.popup_leaves_seat(&popup.shown);
         }
     }
 
     /// An explicit grab asked by a popup: granted, or refused by dismissing the popup. See the
     /// module's documentation.
-    pub(crate) fn popup_grab_requested(&mut self, popup: PopupSurface, serial: Serial) {
-        let surface = id_of(popup.wl_surface());
-        // A popup that is not open was told `popup_done` when it was left: at its creation, or with
-        // its parent or its window. It takes no grab.
-        let Some(root) = self.root_of_popup(popup.wl_surface()) else {
+    pub(crate) fn popup_grab_requested(&mut self, popup: &WlSurface, serial: Serial) {
+        let surface = id_of(popup);
+        // One that its client unmapped opens again by the commit that takes this grab: now, for its grab to
+        // be given or refused as a new one's.
+        if self.popups.get(&surface).is_none() && !self.xdg_shell.is_popup_dismissed(&surface) {
+            self.open_popup(popup);
+        }
+        // Any other popup that is not open was told `popup_done`, and takes no grab.
+        let Some(root) = self.root_of_popup(popup) else {
             tracing::debug!("a grab asked by a popup dismissed already is refused");
             return;
         };
@@ -263,17 +234,19 @@ impl State {
             self.dismiss_popup(&surface);
             return;
         }
-        let parent = popup.get_parent_surface();
+        let parent = self.xdg_shell.popup_parent(&surface);
+        let parent = parent.and_then(|parent| self.wl_surface_of(parent));
         let asked = parent.and_then(|parent| {
-            let surfaces = (popup.wl_surface(), &parent, &root);
+            let surfaces = (popup, &parent, &root);
             self.ask_popup_grab(surfaces, serial.into())
         });
         match asked {
             Some(Ok(())) => {}
-            Some(Err(PopupRefusal::ParentWithoutGrab)) => popup.wl_surface().post_error(
-                xdg_wm_base::Error::NotTheTopmostPopup,
-                "xdg_popup was not created on the topmost popup",
-            ),
+            Some(Err(PopupRefusal::ParentWithoutGrab)) => {
+                if let Some(error) = self.xdg_shell.not_the_topmost(&surface) {
+                    Display::from_wayland(self.display_handle.clone()).post_error(&error);
+                }
+            }
             Some(Err(refusal)) => {
                 tracing::debug!(?refusal, "a popup grab is refused");
                 // It may have closed it already, with the popups that it dismissed.
@@ -296,17 +269,12 @@ impl State {
         self.look_again();
     }
 
-    /// Where a popup of the toplevel whose surface is `root` goes, in the window geometry of its
+    /// Where the popup `popup` of the toplevel whose surface is `root` goes, in the window geometry of its
     /// parent, whose surface is `parent`: by its positioner, kept within the output its window is
     /// shown on as its constraint adjustments allow. None when it cannot be placed: nonsense values, no
     /// mapped window, or a parent popup that is closed.
-    fn place_popup(
-        &self,
-        root: &WlSurface,
-        parent: &ObjectId,
-        positioner: &PositionerState,
-    ) -> Option<Place> {
-        let positioner = positioner_of(positioner);
+    fn place_popup(&self, root: &WlSurface, parent: &ObjectId, popup: &ObjectId) -> Option<Place> {
+        let positioner = self.xdg_shell.popup_positioner(popup)?;
         if !positioner.is_sane() {
             return None;
         }
@@ -362,7 +330,7 @@ impl State {
     ) {
         visit(root);
         for popup in self.popups.of(&id_of(root)).iter().rev() {
-            visit(popup.shown.wl_surface());
+            visit(&popup.shown);
         }
     }
 
@@ -379,9 +347,9 @@ impl State {
                 return Err(format!("popups are open on {root:?}, no mapped window"));
             }
             for popup in self.popups.of(root) {
-                let popup = &popup.shown;
-                if !popup.wl_surface().is_alive() || !popup.xdg_popup().is_alive() {
-                    let id = popup.wl_surface().id();
+                let surface = &popup.shown;
+                if !surface.is_alive() || !self.xdg_shell.is_popup(&id_of(surface)) {
+                    let id = surface.id();
                     return Err(format!("the popup {id} is open, but destroyed"));
                 }
             }
@@ -420,92 +388,5 @@ impl State {
             ));
         }
         Ok(())
-    }
-}
-
-fn id_of(surface: &WlSurface) -> ObjectId {
-    ObjectId::from_raw(surface.id())
-}
-
-/// Sets what the next configure of `popup` says.
-fn set_pending(popup: &PopupSurface, place: Place, positioner: PositionerState) {
-    let corner = (place.x.at, place.y.at);
-    let size = (place.x.length, place.y.length);
-    popup.with_pending_state(|state| {
-        state.geometry = Rectangle::new(corner.into(), size.into());
-        state.positioner = positioner;
-    });
-}
-
-/// Records the `xdg_popup` of `popup` as the holder of its surface's popup role, unless another
-/// one that lives holds it: Smithay gives the surface the role again, which xdg-shell forbids, and
-/// tracking both would put the surface twice in its window's tree. False when another holds it.
-/// A surface whose first `xdg_popup` was destroyed may take a new one.
-fn take_popup_role(popup: &PopupSurface) -> bool {
-    let xdg_popup = popup.xdg_popup();
-    with_states(popup.wl_surface(), |states| {
-        let holder = states
-            .data_map
-            .get_or_insert_threadsafe(|| PopupRoleHolder(Mutex::new(xdg_popup.downgrade())));
-        let mut held_by = holder.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if held_by.is_alive() && *held_by != *xdg_popup {
-            return false;
-        }
-        *held_by = xdg_popup.downgrade();
-        true
-    })
-}
-
-/// The rules that a client's positioner gives.
-fn positioner_of(asked: &PositionerState) -> Positioner {
-    let (anchor_x, anchor_y) = match asked.anchor_edges {
-        Anchor::Top => (Side::Middle, Side::Start),
-        Anchor::Bottom => (Side::Middle, Side::End),
-        Anchor::Left => (Side::Start, Side::Middle),
-        Anchor::Right => (Side::End, Side::Middle),
-        Anchor::TopLeft => (Side::Start, Side::Start),
-        Anchor::BottomLeft => (Side::Start, Side::End),
-        Anchor::TopRight => (Side::End, Side::Start),
-        Anchor::BottomRight => (Side::End, Side::End),
-        _ => (Side::Middle, Side::Middle),
-    };
-    let (gravity_x, gravity_y) = match asked.gravity {
-        Gravity::Top => (Side::Middle, Side::Start),
-        Gravity::Bottom => (Side::Middle, Side::End),
-        Gravity::Left => (Side::Start, Side::Middle),
-        Gravity::Right => (Side::End, Side::Middle),
-        Gravity::TopLeft => (Side::Start, Side::Start),
-        Gravity::BottomLeft => (Side::Start, Side::End),
-        Gravity::TopRight => (Side::End, Side::Start),
-        Gravity::BottomRight => (Side::End, Side::End),
-        _ => (Side::Middle, Side::Middle),
-    };
-    let may = |adjustment| asked.constraint_adjustment.contains(adjustment);
-    let rect = asked.anchor_rect;
-    Positioner {
-        x: Along {
-            size: asked.rect_size.w,
-            anchor_rect: Span::new(rect.loc.x, rect.size.w),
-            anchor: anchor_x,
-            gravity: gravity_x,
-            offset: asked.offset.x,
-            adjustments: Adjustments {
-                flip: may(ConstraintAdjustment::FlipX),
-                slide: may(ConstraintAdjustment::SlideX),
-                resize: may(ConstraintAdjustment::ResizeX),
-            },
-        },
-        y: Along {
-            size: asked.rect_size.h,
-            anchor_rect: Span::new(rect.loc.y, rect.size.h),
-            anchor: anchor_y,
-            gravity: gravity_y,
-            offset: asked.offset.y,
-            adjustments: Adjustments {
-                flip: may(ConstraintAdjustment::FlipY),
-                slide: may(ConstraintAdjustment::SlideY),
-                resize: may(ConstraintAdjustment::ResizeY),
-            },
-        },
     }
 }

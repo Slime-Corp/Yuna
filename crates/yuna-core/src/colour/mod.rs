@@ -18,7 +18,6 @@ mod protocol;
 use std::sync::Arc;
 
 use smithay::wayland::compositor::{TraversalAction, get_role, with_surface_tree_downward};
-use smithay::wayland::shell::xdg::XDG_POPUP_ROLE;
 use wayland_server::Resource;
 use yuna_colour::description::Description;
 use yuna_surfaces::UpdateNumber;
@@ -27,6 +26,7 @@ use yuna_wayland::colour::{
     ColourDispatch, CreatorRequest, DescriptionRequest, FeedbackRequest, ManagerRequest,
     ObjectKind, OutputRequest, SurfaceRequest,
 };
+use yuna_wayland::xdg_shell::POPUP_ROLE;
 use yuna_wayland::{Display, ObjectHandle, ObjectId};
 
 use crate::state::State;
@@ -203,7 +203,7 @@ impl State {
         };
         let mut found = Vec::new();
         self.for_each_window_surface(&root, |tree| {
-            let tree_role = if get_role(tree) == Some(XDG_POPUP_ROLE) {
+            let tree_role = if get_role(tree) == Some(POPUP_ROLE) {
                 SurfaceRole::Popup
             } else {
                 SurfaceRole::Window

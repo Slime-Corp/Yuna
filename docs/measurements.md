@@ -29,6 +29,19 @@ heap growing in steps: the gain is one of the four together, not a figure for ea
 One run on each machine, at every commit, takes some 6 MiB more: most likely the first, Mesa's cache of shaders still empty. The
 medians are those of runs that found it full. The real GPUs' drivers were not measured.
 
+## M2.13 — Menus in Yuna's own store (2026-12-31)
+
+The parity script's CI tier on GitHub's runner (AMD EPYC 7763), 400 runs (seed `1798735814540072497`), the pinned baseline
+`910898b`, where Smithay keeps the menus, against `90b78b5`. **Parity holds**: no figure is worse. `menus` is a window that draws
+under two menus and a submenu; `scaled` has no menu, and shows what the other work since the baseline is worth.
+
+| Scenario | Figure, Yuna's part of a frame | Base | Head | Change |
+|---|---|---:|---:|---:|
+| `menus` | instructions | 141,658 | 119,741 | -15.5 % |
+| `menus` | allocations | 34.9 | 24.6 | -29.4 % |
+| `scaled` | instructions | 107,252 | 97,359 | -9.2 % |
+| `scaled` | allocations | 20 | 19 | -5.0 % |
+
 ## M2.24 — Yuna on its own event loop (2026-12-30)
 
 `nix develop .#parity -c cargo run --release -p yuna-bench -- parity run --base 62a08b3 --head 921530e --scenario idle,partial,many,input`,
