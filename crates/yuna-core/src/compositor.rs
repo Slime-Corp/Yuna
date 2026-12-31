@@ -1744,11 +1744,11 @@ impl Compositor {
         self.state.serving.virtual_input.keymaps_being_read()
     }
 
-    /// Checks the popups and the keyboard: every popup tracked is in the tree of the mapped
-    /// window its parents lead to, once; the popup grab, while there is one, holds popups its
-    /// window tracks; and the keyboard is on a live surface, or on none, or an arrangement is
-    /// pending that moves it. For tests, beside [`Compositor::check_windows`]; its cost grows
-    /// with the square of the popups.
+    /// Checks the popups and the keyboard: every popup open is on a mapped window, once, its
+    /// surface and its `xdg_popup` alive; the popup grab, while there is one, holds open popups;
+    /// and the keyboard is on a live surface, or on none, or an arrangement is pending that moves
+    /// it. For tests, beside [`Compositor::check_windows`]; its cost grows with the square of a
+    /// window's popups.
     #[doc(hidden)]
     pub fn check_popups_and_keyboard(&self) -> Result<(), String> {
         self.state.check_popups_and_keyboard()

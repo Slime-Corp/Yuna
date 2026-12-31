@@ -106,11 +106,9 @@ impl Along {
             }
         }
         if self.adjustments.slide {
-            // The end first, then the start: of a popup longer than the area, the start shows.
-            if placed.end() > area.end() {
-                placed.at = area.end().saturating_sub(placed.length);
-            }
-            placed.at = placed.at.max(area.at);
+            // Until it fits; one longer than the area, until it is about to pass the other edge too.
+            let (first, last) = (area.at, area.end().saturating_sub(placed.length));
+            placed.at = placed.at.clamp(first.min(last), first.max(last));
         }
         if self.adjustments.resize {
             let start = placed.at.max(area.at);

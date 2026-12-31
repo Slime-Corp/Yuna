@@ -150,7 +150,7 @@ pub(crate) struct State {
     pub viewporter: crate::viewporter::Viewporter,
     /// `wp_fractional_scale_v1`: who tells each surface its scale (`scale.rs`).
     pub fractional_scale: crate::scale::FractionalScale,
-    /// Every window's popups, in trees kept on their toplevels' surfaces.
+    /// The popups that are open (`popups/tree.rs`).
     pub popups: Popups<PopupSurface>,
     /// `xdg-activation-v1`: the tokens asked and given (`activation.rs`).
     pub activation: crate::activation::Activation,

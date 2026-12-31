@@ -92,7 +92,7 @@ fn a_flip_keeps_its_offset_as_the_protocol_says() {
 }
 
 #[test]
-fn it_slides_until_it_fits_or_its_start_shows() {
+fn it_slides_until_it_fits_and_a_longer_one_no_further_than_it_must() {
     let slide = Adjustments {
         slide: true,
         ..Adjustments::default()
@@ -100,10 +100,24 @@ fn it_slides_until_it_fits_or_its_start_shows() {
     assert_eq!(with(hangs_from(800), slide), Span::new(700, 200));
     assert_eq!(with(hangs_from(-400), slide), Span::new(-100, 200));
     let longer = Along {
-        size: 3000,
+        size: 1200,
         ..hangs_from(10)
     };
-    assert_eq!(with(longer, slide), Span::new(-100, 3000));
+    assert_eq!(with(longer, slide), Span::new(-100, 1200));
+    // From 800 towards the start: its end shows, beside its anchor.
+    let before = Along {
+        anchor_rect: Span::new(800, 40),
+        anchor: Side::Start,
+        gravity: Side::Start,
+        ..longer
+    };
+    assert_eq!(with(before, slide), Span::new(-300, 1200));
+    // Past both edges already.
+    let both = Along {
+        offset: -200,
+        ..longer
+    };
+    assert_eq!(with(both, slide), Span::new(-150, 1200));
 }
 
 #[test]

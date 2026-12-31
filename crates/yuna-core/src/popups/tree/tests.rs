@@ -97,14 +97,16 @@ proptest! {
     /// Whatever opens, moves and closes, in any order, the two indexes agree and each popup is at the
     /// sum of the places from its root.
     #[test]
-    fn it_holds_together(steps in prop::collection::vec((0u8..4, 0u32..12, 0u32..12, any::<i32>()), 0..80)) {
+    fn it_holds_together(steps in prop::collection::vec((0u8..9, 0u32..12, 0u32..12, any::<i32>()), 0..80)) {
         let mut popups = Popups::default();
         for (step, popup, parent, by) in steps {
             match step {
-                0 => drop(open(&mut popups, popup, (parent != popup).then_some(parent))),
-                1 => drop(open(&mut popups, popup, None)),
-                2 => popups.moved(&id(popup), (by, by), (0, 0)),
-                _ => drop(popups.close(&id(popup))),
+                0..3 => drop(open(&mut popups, popup, (parent != popup).then_some(parent))),
+                3..5 => drop(open(&mut popups, popup, None)),
+                5 | 6 => popups.moved(&id(popup), (by, by), (0, 0)),
+                7 => drop(popups.close(&id(popup))),
+                _ if by % 4 == 0 => drop(popups.close_all(&id(ROOT))),
+                _ => {}
             }
             prop_assert_eq!(popups.check(), Ok(()));
         }

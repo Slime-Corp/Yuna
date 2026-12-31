@@ -134,6 +134,12 @@ impl<T> Popups<T> {
         popups.iter().find(|popup| popup.surface == *surface)
     }
 
+    /// A popup that is open on that of `surface`, if any is.
+    pub(crate) fn on(&self, surface: &ObjectId) -> Option<&Popup<T>> {
+        let popups = self.of(self.roots.get(surface)?);
+        popups.iter().find(|popup| popup.parent == *surface)
+    }
+
     /// The popup of `surface` committed: its window geometry's corner is at `in_parent` from its
     /// parent's, and at `geometry` in its own surface. Those that hang from it follow.
     pub(crate) fn moved(

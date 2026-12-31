@@ -400,8 +400,10 @@ fn popups_misused_take_nothing_down() {
     let first = client.map_popup(&mut compositor, Parent::Window(w), menu(), GREEN);
     let second = client.map_popup(&mut compositor, Parent::Popup(first), menu(), BLUE);
     assert!(!client.popup(second).done);
-    client.destroy_popup(first);
-    client.send();
+    client.destroy_popup_role(first);
+    // On the surface of the popup on it: `xdg_wm_base.not_the_topmost_popup`.
+    let error = client.protocol_error(&mut compositor);
+    assert_eq!((error.interface.as_str(), error.code), ("wl_surface", 2));
     drop(client);
     next_boundary(&mut compositor, &mut other);
     next_boundary(&mut compositor, &mut other);
@@ -690,6 +692,33 @@ fn a_nested_popup_is_placed_again_relative_to_its_parent() {
     assert_eq!(pixel(&mut compositor, 839, 60), RED_PIXEL);
     assert_eq!(pixel(&mut compositor, 840, 60), BLUE_PIXEL);
     assert_eq!(pixel(&mut compositor, 3839, 60), BLUE_PIXEL);
+    assert_rests(&mut compositor);
+}
+
+/// A menu that is placed again takes the popup on it along, which its client says nothing of: 30
+/// further each way, the one at 38 logical units is at 68, 102 pixels.
+#[test]
+fn a_popup_follows_its_parent_popup() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    let parent = client.map_popup(&mut compositor, Parent::Window(w), menu(), GREEN);
+    client.map_popup(&mut compositor, Parent::Popup(parent), menu(), BLUE);
+
+    let further = Placement::below_right((200, 100), (40, 40, 1, 1));
+    client.reposition_popup(parent, further, 1);
+    client.roundtrip(&mut compositor);
+    advance_to(&mut compositor, &mut client, boundary(start, 2));
+    // Not before its client answers.
+    assert_eq!(pixel(&mut compositor, 60, 60), BLUE_PIXEL);
+    client.ack_popup(parent);
+    client.commit_popup(parent);
+    client.roundtrip(&mut compositor);
+    advance_to(&mut compositor, &mut client, boundary(start, 3));
+    assert_eq!(pixel(&mut compositor, 60, 60), RED_PIXEL);
+    assert_eq!(pixel(&mut compositor, 101, 101), GREEN_PIXEL);
+    assert_eq!(pixel(&mut compositor, 102, 102), BLUE_PIXEL);
     assert_rests(&mut compositor);
 }
 

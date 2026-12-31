@@ -191,8 +191,21 @@ impl State {
         }
     }
 
-    /// The client destroyed the `xdg_popup` whose surface is `surface`, or that surface: it closes,
-    /// untold, and those on it are dismissed.
+    /// The client destroyed the `xdg_popup` of `popup`. Its error, while a popup on it is open.
+    pub(crate) fn popup_destroyed(&mut self, popup: &PopupSurface) {
+        let surface = id_of(popup.wl_surface());
+        if let Some(on_it) = self.popups.on(&surface) {
+            // On a surface that lives: the `xdg_wm_base` that xdg-shell names is Smithay's alone.
+            on_it.shown.wl_surface().post_error(
+                xdg_wm_base::Error::NotTheTopmostPopup,
+                "xdg_popup was destroyed while it was not the topmost popup",
+            );
+        }
+        self.popup_gone(&surface);
+    }
+
+    /// The `xdg_popup` whose surface is `surface` is gone, or that surface: it closes, untold, and
+    /// those on it are dismissed.
     pub(crate) fn popup_gone(&mut self, surface: &ObjectId) {
         if let Some(root) = self.popups.root_of(surface).cloned() {
             let closed = self.popups.close(surface);

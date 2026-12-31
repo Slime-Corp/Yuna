@@ -1634,7 +1634,7 @@ impl XdgShellHandler for State {
     }
 
     fn popup_destroyed(&mut self, surface: PopupSurface) {
-        self.popup_gone(&yuna_wayland::ObjectId::from_raw(surface.wl_surface().id()));
+        self.popup_destroyed(&surface);
         self.apply_waiting(surface.wl_surface());
     }
 
