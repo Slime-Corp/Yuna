@@ -25,7 +25,7 @@ use x11rb::protocol::xproto::{
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
 use yuna_core::rest::{RestCounts, Source};
-use yuna_core::{Compositor, MANAGER_SLICE, MANAGER_STALL, STALL_RECHECK};
+use yuna_core::{Compositor, LONGEST_ANSWER, MANAGER_SLICE, MANAGER_STALL, STALL_RECHECK};
 use yuna_ipc::{Caller, Command};
 use yuna_xwm::MAX_PROPERTIES_PER_CLIENT;
 #[cfg(debug_assertions)]
@@ -365,11 +365,15 @@ fn an_xwayland_that_computes_for_long_is_not_taken_as_stalled() {
     // How long a fill takes is the machine's: twice as many again until they last past the stall.
     let mut times = 64;
     let lasted = loop {
+        let before = seat.compositor.rest_counts();
         let began = Instant::now();
         fill(&client, window, picture, gc, times);
         let mut changed = began;
         while !filled(&client) {
-            assert!(began.elapsed() < PATIENCE, "{times} fills never end");
+            assert!(
+                began.elapsed() < LONGEST_ANSWER,
+                "{times} fills last longer than an Xwayland at work is left"
+            );
             if changed.elapsed() >= Duration::from_millis(100) {
                 churn_clipboard(&mut seat, &mut wl, 1);
                 changed = Instant::now();
@@ -384,6 +388,11 @@ fn an_xwayland_that_computes_for_long_is_not_taken_as_stalled() {
         }
         let lasted = began.elapsed();
         if lasted >= PAST_THE_STALL {
+            let woke = seat.compositor.rest_counts().since(&before);
+            assert!(
+                woke.whole.wakes_by(Source::XwaylandTimeout) >= 2,
+                "the manager was not owed all along, and its watchdog looked at nothing"
+            );
             break lasted;
         }
         // Straight to a little past the stall once a fill's length is known, the double at least.

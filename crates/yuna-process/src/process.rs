@@ -351,10 +351,10 @@ pub(crate) fn stat_of(pid: i32) -> Option<ProcessStat> {
 }
 
 /// What a process does with the processor, looked at twice: one stopped, or waiting for something that never
-/// comes, has not moved between; one at work has, however slow the machine.
+/// comes, has not moved between; one at work has. One that waits for its GPU looks as one that sleeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Work {
-    /// Whether its first thread runs, or waits for a processor.
+    /// Whether its first thread runs, waits for a processor, or for the disk (state `D`).
     runs: bool,
     /// The processor time its threads took so far, in the kernel's ticks, of 10 ms most often.
     ticks: u64,
@@ -367,7 +367,7 @@ impl Work {
     }
 }
 
-/// The work of process `pid`, as `/proc` gives it now; none once it is gone and reaped.
+/// The work of process `pid`, as `/proc` gives it now; none when it cannot be read, as for one gone and reaped.
 pub fn work_of(pid: Pid) -> Option<Work> {
     let pid = pid.as_raw_nonzero();
     read_work(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
@@ -381,7 +381,7 @@ fn read_work(stat: &str) -> Option<Work> {
     let user: u64 = times.next()?.parse().ok()?;
     let system: u64 = times.next()?.parse().ok()?;
     Some(Work {
-        runs: state == "R",
+        runs: matches!(state, "R" | "D"),
         ticks: user.saturating_add(system),
     })
 }
@@ -555,6 +555,7 @@ mod tests {
             work("R", 30, 5).went_on_since(before),
             "waits for a processor"
         );
+        assert!(work("D", 30, 5).went_on_since(before), "waits for the disk");
         assert!(work("S", 31, 5).went_on_since(before));
         assert!(work("S", 30, 6).went_on_since(before));
         assert_eq!(

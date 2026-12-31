@@ -864,12 +864,18 @@ impl Xwayland {
         };
         let before = xserver.stall_suspected.replace(seen);
         if seen.asks_another_look(before, now) {
+            tracing::debug!(
+                seat = xserver.seat.0,
+                owed_for = ?since.elapsed(),
+                "Xwayland's manager takes none of Yuna's commands: it is looked at again"
+            );
             xserver.arm_watchdog(id, now + STALL_RECHECK, handle);
             return;
         }
         tracing::warn!(
             seat = xserver.seat.0,
             owed_for = ?since.elapsed(),
+            hung = since.elapsed() < LONGEST_ANSWER,
             "Xwayland's manager takes none of Yuna's commands: it is stalled, and Xwayland ends"
         );
         xserver.end(handle);

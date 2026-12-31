@@ -923,8 +923,8 @@ it. The X11 window manager is a crate, [`yuna-xwm`](../crates/yuna-xwm/src/lib.r
   (`yuna-xwm/src/owed.rs`). A watchdog is armed only while a manager that waits for X11 owes commands.
 - **On llvmpipe**, Xwayland draws in shared memory and has no GLX, so that it touches no GPU.
 - **How it fails.** Xwayland may crash or be killed. Yuna ends it, with SIGKILL through its
-  pidfd, when its start fails, when its manager fails, panics or stalls, unless Xwayland is only [slow](rules/when-an-xwayland-is-ended.md), when what Yuna owes the
-  manager passes its bound, and when it outlives its manager's connection by `MANAGER_GRACE`. Its
+  pidfd, when its start fails, when its manager fails, panics or stalls (Xwayland hung, [not slow](rules/when-an-xwayland-is-ended.md)), when what
+  Yuna owes the manager passes its bound, and when it outlives its manager's connection by `MANAGER_GRACE`. Its
   seat's X11 programs end with it, and the display is watched again. Its pidfd reaps it; in
   `yuna mcp`, whose reaping of every child may take it first, `Compositor::child_reaped` hands its
   status over. When the compositor drops, it lets its X11 managers go, ends its Xwaylands,
