@@ -420,7 +420,7 @@ fn protocol_breaches_end_their_client_alone() {
         interface: interface.to_owned(),
         code,
     };
-    let breaches: [(Breach, ProtocolError); 8] = [
+    let breaches: [(Breach, ProtocolError); 9] = [
         (
             |client, w| client.ack_serial(w, u32::MAX),
             error("xdg_surface", xdg_surface::Error::InvalidSerial as u32),
@@ -461,6 +461,14 @@ fn protocol_breaches_end_their_client_alone() {
                 client.attach_at_offset(&surface, (100, 100), RED, (5, 0));
             },
             error("wl_surface", wl_surface::Error::InvalidOffset as u32),
+        ),
+        (
+            |client, w| {
+                client.destroy_decoration(w);
+                client.destroy_toplevel(w);
+                client.create_undecorated_toplevel(w);
+            },
+            error("xdg_surface", xdg_surface::Error::UnconfiguredBuffer as u32),
         ),
         (
             |client, w| {
@@ -786,8 +794,7 @@ fn a_client_that_never_reads_is_dropped() {
 }
 
 /// A client destroys a window's surface, then asks a toplevel again on its `xdg_surface`, which
-/// lives on. Smithay makes one, on the dead surface: Yuna keeps no record of it, which would hold
-/// a dead surface until the toplevel goes, and the client is not ended, since xdg-shell names no
+/// lives on. Yuna keeps no record of it, which would hold a dead surface until the toplevel goes, and the client is not ended, since xdg-shell names no
 /// error for it. Found by the random requests.
 #[test]
 fn a_toplevel_on_a_destroyed_surface_is_ignored() {

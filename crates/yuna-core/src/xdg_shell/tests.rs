@@ -405,6 +405,12 @@ fn the_configures_that_wait_are_bounded() {
     let last = client.configure(WINDOW, (999, 600)).expect("told");
     assert_eq!(last.size, (999, 600));
     assert_eq!(client.acknowledge(WINDOW, told[1].serial), []);
+
+    // The first of a window unmapped is told, however many are on their way; the next is owed again.
+    client.configure(WINDOW, (1, 600)).expect("told");
+    client.commit(WINDOW, BufferChange::Removed);
+    assert!(client.configure(WINDOW, (2, 600)).expect("told").is_first);
+    assert!(client.configure(WINDOW, (3, 600)).is_none());
 }
 
 #[test]
@@ -572,10 +578,60 @@ fn a_grab_is_asked_before_the_popup_shows() {
     let configure = client.configure_popup(OTHER, 0).expect("told");
     client.acknowledge(OTHER, configure.serial);
     client.ask_commit(OTHER, BufferChange::Attached);
-    client.on_popup(OTHER, PopupRequest::Grab { serial });
-    let committed = client.ask_commit(OTHER, BufferChange::Kept);
+    let refused = client.on_popup(OTHER, PopupRequest::Grab { serial });
     let invalid = PopupError::InvalidGrab as u32;
-    assert_eq!(error_of(&committed), Some((id(role(OTHER)), invalid)));
+    assert_eq!(error_of(&refused), Some((id(role(OTHER)), invalid)));
+}
+
+#[test]
+fn a_popup_without_a_parent_is_an_error_but_not_one_whose_parent_is_gone() {
+    let mut client = Client::default();
+    client.window(WINDOW);
+    client.positioner([SIZE, anchor(1, 1)]);
+    client.module.surface_destroyed(&id(WINDOW));
+    client.get_xdg_surface(OTHER);
+    client.get_popup(OTHER, WINDOW);
+    assert_eq!(client.module.popup_parent(&id(OTHER)), None);
+    assert_eq!(client.ask_commit(OTHER, BufferChange::Kept), []);
+
+    client.get_xdg_surface(THIRD);
+    let request = XdgSurfaceRequest::GetPopup {
+        id: NewObject::new(object(role(THIRD))),
+        parent: None,
+        positioner: id(POSITIONER),
+    };
+    assert_eq!(error_of(&client.on_xdg_surface(THIRD, request)), None);
+    let committed = client.ask_commit(THIRD, BufferChange::Kept);
+    let not_constructed = XdgSurfaceError::NotConstructed as u32;
+    let expected = Some((id(xdg_surface(THIRD)), not_constructed));
+    assert_eq!(error_of(&committed), expected);
+}
+
+#[test]
+fn what_needs_a_role_or_an_edge_is_refused_without() {
+    let mut client = Client::default();
+    client.get_xdg_surface(WINDOW);
+    let not_constructed = XdgSurfaceError::NotConstructed as u32;
+    let expected = Some((id(xdg_surface(WINDOW)), not_constructed));
+    let refused = client.acknowledge(WINDOW, Serial(1));
+    assert_eq!(error_of(&refused), expected);
+    let geometry = XdgSurfaceRequest::SetWindowGeometry {
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+    };
+    let refused = client.on_xdg_surface(WINDOW, geometry);
+    assert_eq!(error_of(&refused), expected);
+
+    client.get_toplevel(WINDOW);
+    let resize = |client: &mut Client, edges| {
+        error_of(&client.on_toplevel(WINDOW, ToplevelRequest::Resize { edges }))
+    };
+    // The bottom and the right meet; the top and the bottom do not.
+    assert_eq!(resize(&mut client, 10), None);
+    let invalid = ToplevelError::InvalidResizeEdge as u32;
+    assert_eq!(resize(&mut client, 3), Some((id(role(WINDOW)), invalid)));
 }
 
 #[test]
@@ -622,7 +678,7 @@ fn a_decoration_is_told_the_mode_at_each_request() {
     assert_eq!(error_of(&wrong), Some((id(decoration(WINDOW)), invalid)));
     let twice = client.get_decoration(WINDOW, 2);
     let already = xdg_decoration::DecorationError::AlreadyConstructed as u32;
-    assert_eq!(error_of(&twice), Some((id(3), already)));
+    assert_eq!(error_of(&twice), Some((id(decoration(WINDOW)), already)));
     let orphaned = client.on_toplevel(WINDOW, ToplevelRequest::Destroy);
     let code = xdg_decoration::DecorationError::Orphaned as u32;
     assert_eq!(error_of(&orphaned), Some((id(decoration(WINDOW)), code)));

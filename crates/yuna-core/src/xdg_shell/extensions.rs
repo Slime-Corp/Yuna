@@ -35,10 +35,10 @@ impl XdgShell {
             return Vec::new();
         };
         if toplevel.decoration.is_some() {
-            return error(DecorationError::AlreadyConstructed.on(
-                object.id().clone(),
-                "the xdg_toplevel has a decoration already",
-            ));
+            return error(
+                DecorationError::AlreadyConstructed
+                    .on(id.id().clone(), "the xdg_toplevel has a decoration already"),
+            );
         }
         if object.version() < AFTER_A_BUFFER_SINCE && view.has_buffer(&surface) {
             return error(

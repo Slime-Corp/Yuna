@@ -151,8 +151,10 @@ struct Dialog {
 #[derive(Debug)]
 struct Popup {
     role: Role<Place>,
-    /// The surface it opens from; none until another protocol gives it.
+    /// The surface it opens from; none when that is gone.
     parent: Option<ObjectId>,
+    /// Whether it was made without a parent, for another protocol to give before its first commit.
+    lacks_parent: bool,
     positioner: Positioner,
     /// The serial of the grab that its next commit takes.
     grab: Option<Serial>,
@@ -313,10 +315,12 @@ impl XdgShell {
                     Ok(positioner) => positioner,
                     Err(refused) => return error(refused),
                 };
+                let lacks_parent = parent.is_none();
                 let parent = parent.and_then(|parent| self.xdg_surfaces.get(&parent));
                 let popup = Popup {
                     role: Role::new(id.id().clone(), object.clone(), view.has_buffer(&surface)),
                     parent: parent.and_then(|parent| parent.surface.clone()),
+                    lacks_parent,
                     positioner,
                     grab: None,
                     repositioned: None,
@@ -543,9 +547,16 @@ impl XdgShell {
                 refused.map_or_else(Vec::new, error)
             }
             PopupRequest::Grab { serial } => {
-                if let Some(popup) = self.popups.get_mut(&surface) {
-                    popup.grab = Some(serial);
+                let Some(popup) = self.popups.get_mut(&surface) else {
+                    return Vec::new();
+                };
+                if popup.role.has_buffer {
+                    return error(PopupError::InvalidGrab.on(
+                        object.id().clone(),
+                        "the popup asks a grab once it has a buffer",
+                    ));
                 }
+                popup.grab = Some(serial);
                 Vec::new()
             }
             PopupRequest::Reposition { positioner, token } => {
@@ -617,24 +628,16 @@ impl XdgShell {
             }
             return Vec::new();
         };
-        if popup.parent.is_none() {
+        if popup.lacks_parent {
             return error(XdgSurfaceError::NotConstructed.on(
                 popup.role.xdg_surface.clone(),
                 "the popup is committed without a parent",
             ));
         }
-        let had_buffer = popup.role.has_buffer;
-        let grab = popup.grab.take();
-        if had_buffer && grab.is_some() {
-            return error(PopupError::InvalidGrab.on(
-                popup.role.object.clone(),
-                "the popup asks a grab once it has a buffer",
-            ));
-        }
         if let Err(refused) = popup.role.pre_commit(buffer, commit) {
             return error(refused);
         }
-        let grab = grab.map(|serial| XdgShellChange::Grab {
+        let grab = popup.grab.take().map(|serial| XdgShellChange::Grab {
             surface: surface.clone(),
             serial,
         });
@@ -734,6 +737,11 @@ impl XdgShell {
             return None;
         }
         Some(&popup.role.object)
+    }
+
+    /// Whether the popup `surface` was told `popup_done`.
+    pub(crate) fn is_popup_dismissed(&self, surface: &ObjectId) -> bool {
+        self.popups.get(surface).is_some_and(|it| it.is_dismissed)
     }
 
     pub(crate) fn positioner_destroyed(&mut self, object: &ObjectId) {

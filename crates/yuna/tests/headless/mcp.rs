@@ -2291,7 +2291,10 @@ fn a_protocol_error_is_told_with_its_interface_code_and_message() {
     assert_eq!(left["program"], Value::Null);
     let sent = &left["error"];
     assert_eq!(sent["interface"], json!("xdg_surface"), "{left}");
-    assert_eq!(sent["code"], json!(xdg_surface::Error::AlreadyConstructed as u32));
+    assert_eq!(
+        sent["code"],
+        json!(xdg_surface::Error::AlreadyConstructed as u32)
+    );
     assert!(sent["object"].as_u64() > Some(1), "{left}");
     assert!(
         sent["message"]

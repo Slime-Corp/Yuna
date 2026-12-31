@@ -837,3 +837,87 @@ fn a_surface_that_loses_its_role_leaves_its_output() {
     assert_eq!(client.popup(unmapped).on_outputs, 0);
     assert_eq!(client.subsurface(subsurface).leaves, 1);
 }
+
+/// A menu unmapped, then asked again with a grab, is a new one: it takes the keyboard.
+#[test]
+fn a_popup_shown_again_takes_its_grab() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    client.bind_keyboard(&mut compositor);
+    let p = open_grabbing_popup(&mut compositor, &mut client, Parent::Window(w));
+    let popup_surface = client.popup(p).surface.clone();
+    show(&mut compositor, &mut client, p);
+    assert_eq!(client.keyboard_focus().surface, Some(popup_surface.clone()));
+    client.unmap_popup(p);
+    client.roundtrip(&mut compositor);
+    assert_ne!(client.keyboard_focus().surface, Some(popup_surface.clone()));
+
+    client.grab_popup(p, client.enter_serial());
+    client.commit_popup(p);
+    client.roundtrip(&mut compositor);
+    show(&mut compositor, &mut client, p);
+    assert!(!client.popup(p).done);
+    assert_eq!(client.keyboard_focus().surface, Some(popup_surface));
+}
+
+/// Answers the last configure of `popup` with a first buffer.
+fn show(compositor: &mut Compositor, client: &mut Client, popup: usize) {
+    client.ack_popup(popup);
+    client.attach_popup(popup, 200, 100, GREEN);
+    client.commit_popup(popup);
+    client.roundtrip(compositor);
+}
+
+/// A popup asked on a window whose `wl_surface` is gone is dismissed; its client is not ended.
+#[test]
+fn a_popup_on_a_window_without_its_surface_is_dismissed() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    client.destroy_surface(w);
+    let p = client.create_popup(Parent::Window(w), menu());
+    client.commit_popup(p);
+    client.roundtrip(&mut compositor);
+    assert!(client.popup(p).done);
+}
+
+/// A client that answers no configure is told 64 of them; once it answers one, it is told where its
+/// popup and its window are by then.
+#[test]
+fn configures_past_the_bound_are_told_once_one_is_answered() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    let p = client.open_popup(&mut compositor, Parent::Window(w), menu());
+    for token in 1..=100 {
+        client.reposition_popup(p, menu(), token);
+    }
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.popup(p).configures.len(), 64);
+    client.ack_first_of_popup(p);
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.popup(p).configures.len(), 65);
+    assert_eq!(client.popup(p).repositioned.last(), Some(&100));
+
+    client.ack(w);
+    let answered = client.window(w).configures.len();
+    for k in 0..101 {
+        client.set_fullscreen(w, k % 2 == 0);
+        client.roundtrip(&mut compositor);
+        advance_to(&mut compositor, &mut client, boundary(start, 2 + k));
+    }
+    let configures = &client.window(w).configures;
+    assert_eq!(configures.len(), answered + 64);
+    let first = configures[answered].serial;
+    client.ack_serial(w, first);
+    client.roundtrip(&mut compositor);
+    advance_to(&mut compositor, &mut client, boundary(start, 104));
+    let configures = &client.window(w).configures;
+    assert_eq!(configures.len(), answered + 65);
+    let last = configures.last().expect("the one owed");
+    assert_eq!((last.width, last.height), (2560, 1440));
+}

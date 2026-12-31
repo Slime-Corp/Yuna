@@ -959,7 +959,7 @@ impl State {
                     }
                 }
                 LayerShellChange::DismissPopup { popup: _ } => {
-                    // `State::popup_created` dismissed it already, as it does every popup without a
+                    // `State::open_popup` dismissed it already, as it does every popup without a
                     // parent, the only ones that `get_popup` takes (M2.13).
                 }
             }

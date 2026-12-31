@@ -1437,8 +1437,8 @@ impl State {
                 return Err(format!("{surface}'s window {} is not recorded", window.0));
             }
             // A toplevel made on a surface that kept the buffer of an earlier role object has
-            // that buffer before its first configure: it maps at its next commit. An X11 window
-            // is ready once X11 maps it, Yuna having managed it.
+            // that buffer before its first configure: its client is ended at its next commit. An X11
+            // window is ready once X11 maps it, Yuna having managed it.
             let buffer = has_buffer(toplevel.wl_surface());
             let configured = match &toplevel.shell {
                 Shell::Xdg(root) => self.xdg_shell.is_configured(&id_of(root)),

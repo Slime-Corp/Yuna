@@ -16,7 +16,7 @@ What a menu's grab gives and takes is [the seat's](seat.md#popups); what its cli
 - **A popup destroyed while another on it is open is its client's error**, `not_the_topmost_popup`, at once. One told that it is done is open no
   more: a client may destroy those in any order. Checked by `popups_misused_take_nothing_down`.
 - **A popup unmapped closes untold, and may show again**, as xdg-shell has it: only those on it are dismissed. Checked by
-  `a_popup_that_commits_without_a_buffer_is_drawn_away_and_may_show_again`.
+  `a_popup_that_commits_without_a_buffer_is_drawn_away_and_may_show_again` and `a_popup_shown_again_takes_its_grab`.
 - **What a client asks for is bounded**, in popups on a window, in depth and in distances; past a bound the popup is dismissed, not its
   client ended: a wrong menu is no reason to lose a window. Checked by `a_window_has_at_most_64_popups`,
   `a_popup_nested_past_the_limit_is_dismissed` and `a_positioner_past_i32_max_is_dismissed_not_a_panic`.

@@ -419,7 +419,7 @@ impl State {
             // A subsurface's detach can itself wait behind another drawing. Until it
             // applies, an earlier transaction can still show the image it removes.
             if removed && !synchronised && get_parent(surface).is_none() {
-                // Smithay resets the role of a window or a popup unmapped at once, not when the
+                // A window or a popup unmapped starts again at once (`xdg_shell/`), not when the
                 // commit applies: nothing asked after it may meet the window still shown.
                 self.waits.let_go(&id, |wait| {
                     is_within(&wait.surface, surface)

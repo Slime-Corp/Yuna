@@ -4,9 +4,9 @@
 //! [`Popups`] keeps those that are open (`popups/tree.rs`), each with its place from its window's
 //! geometry. Popups are not windows of the layout: they get no `WindowId` and never change it.
 //!
-//! A popup is placed when it is created and when it asks to be placed again (`reposition`): the
+//! A popup is placed at its initial commit and when it asks to be placed again (`reposition`): the
 //! positioner's rules, then its constraint adjustments against the output its window is shown
-//! on (`popups/place.rs`). Its initial commit gets its configure; its first buffer shows it. Its commits arm its
+//! on (`popups/place.rs`). That commit gets its configure; its first buffer shows it. Its commits arm its
 //! window's output, and its frame callbacks and presentation feedback go with its window's
 //! (`frames.rs`), at the hidden windows' rate when the window is hidden, never while it is
 //! minimised.
@@ -219,8 +219,12 @@ impl State {
     /// module's documentation.
     pub(crate) fn popup_grab_requested(&mut self, popup: &WlSurface, serial: Serial) {
         let surface = id_of(popup);
-        // A popup that is not open was told `popup_done` when it was left: at its creation, or with
-        // its parent or its window. It takes no grab.
+        // One that its client unmapped opens again by the commit that takes this grab: now, for its grab to
+        // be given or refused as a new one's.
+        if self.popups.get(&surface).is_none() && !self.xdg_shell.is_popup_dismissed(&surface) {
+            self.open_popup(popup);
+        }
+        // Any other popup that is not open was told `popup_done`, and takes no grab.
         let Some(root) = self.root_of_popup(popup) else {
             tracing::debug!("a grab asked by a popup dismissed already is refused");
             return;

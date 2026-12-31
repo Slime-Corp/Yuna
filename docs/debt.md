@@ -133,7 +133,12 @@ read again.
   with the keeper that restarts Yuna, at Stage 2b.
 - The development shell's `LD_LIBRARY_PATH` (Vulkan's loader, and libglvnd for EGL) applies to every
   program run in it. Kept: the clients that the tests run need both.
-- A popup is placed when it is created and when it asks again; a reactive popup
+- **A client ended for an error at a commit still has that commit applied**: Smithay's `wl_surface.commit` goes on after the check that
+  posted it. A window may open for the instant that its client has left, and agents be told of it. Paid when Smithay's compositor
+  handling goes, at Stage 2a, M2.16.
+- **A window that opens and unmaps between two rounds of the loop is told to agents without its title nor its application id**: its
+  client's commit forgets them before the window closes. Kept: such a window was never seen.
+- A popup is placed at its first commit and when it asks again; a reactive popup
   (`set_reactive`) is not placed again when its window moves or resizes. A popup of a window
   shown on no output is placed without constraint. Taken up with Yuna's own popups at Stage 2a,
   M2.13 (xdg-shell and popups).

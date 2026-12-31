@@ -50,9 +50,10 @@ impl<S: Copy> Configures<S> {
     }
 
     /// Notes that `state` is told, with the serial that `serial` gives, or that it is owed, when too many
-    /// wait: none is told then.
+    /// wait: none is told then. The first is always told, or a client unmapped with that many on their way
+    /// would wait for ever; one is added so for each buffer it shows, which takes an acknowledgement.
     pub(super) fn tell(&mut self, state: S, serial: impl FnOnce() -> Serial) -> Option<Serial> {
-        self.is_owed = self.sent.len() >= MOST_UNACKNOWLEDGED;
+        self.is_owed = self.told.is_some() && self.sent.len() >= MOST_UNACKNOWLEDGED;
         if self.is_owed {
             return None;
         }
