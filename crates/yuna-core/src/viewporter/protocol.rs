@@ -7,8 +7,7 @@
 //! and that its source lies in the buffer once a commit applied ([`Viewporter::check_applied`]): only
 //! then is the buffer known.
 
-use std::collections::HashMap;
-
+use rustc_hash::FxHashMap;
 use yuna_surfaces::{Buffered, UpdateNumber};
 use yuna_wayland::viewporter::{
     ViewportError, ViewportRequest, ViewporterError, ViewporterRequest,
@@ -60,9 +59,9 @@ struct Record {
 /// The viewports of every client.
 #[derive(Debug, Default)]
 pub(crate) struct Viewporter {
-    by_surface: HashMap<ObjectId, Record>,
+    by_surface: FxHashMap<ObjectId, Record>,
     /// The surface of each `wp_viewport`, that may have gone before it.
-    surface_of: HashMap<ObjectId, ObjectId>,
+    surface_of: FxHashMap<ObjectId, ObjectId>,
 }
 
 impl Viewporter {
