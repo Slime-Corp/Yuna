@@ -201,6 +201,9 @@ fn what_breaks_the_protocol_is_the_error_it_names() {
     // A second plane may have fewer rows than the image: one is all that is known.
     let subsampled = vec![whole(), plane(1, 120, LINEAR), create(FITS)];
     assert!(asked(6, subsampled).is_ok_and(|made| made.is_some()));
+    // Its format is offered, not with this modifier: the renderer refuses it, and its client lives.
+    let not_together = vec![whole(), create(image(10, 4, XRGB))];
+    assert!(asked(6, not_together).is_ok_and(|made| made.is_some()));
     // The first modifier counts, for a client of before the rule.
     let two = vec![whole(), plane(1, 0, TILED), create(FITS)];
     let made = asked(4, two).expect("no error").expect("a buffer");

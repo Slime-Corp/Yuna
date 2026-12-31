@@ -56,7 +56,7 @@ use smithay::wayland::dmabuf::get_dmabuf;
 use wayland_server::DisplayHandle;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_buffer::WlBuffer;
-use yuna_render::{DmabufPlane, DmabufTarget, Renderer};
+use yuna_render::{DmabufPlane, DmabufTarget, RenderError, Renderer};
 use yuna_types::DeviceId;
 use yuna_wayland::linux_dmabuf::{DmabufRequest, Image, LinuxDmabufDispatch, ParamsRequest};
 use yuna_wayland::{Display, ObjectHandle, ObjectId};
@@ -158,15 +158,18 @@ pub(crate) fn described(dmabuf: &Dmabuf, device: DeviceId) -> yuna_render::Dmabu
     }
 }
 
-/// Has the renderer import `dmabuf`, new and for `device`, and let it go, or says why it cannot.
+/// Has the renderer import `dmabuf`, new and for `device`, and let it go, or says why it cannot. A GPU
+/// that is lost says nothing of the buffer, which is taken: each frame that shows it imports it
+/// again, on the GPU opened since, or draws without it.
 fn try_import(drawing: &mut Drawing, dmabuf: &Dmabuf, device: DeviceId) -> Result<(), String> {
     // A flag asks for an image turned upside down or interlaced, which it does not draw.
     if !dmabuf.flags().is_empty() {
         return Err("the renderer draws no turned nor interlaced dmabuf".to_owned());
     }
-    drawing
-        .check_dmabuf(&described(dmabuf, device))
-        .map_err(|error| error.to_string())
+    match drawing.check_dmabuf(&described(dmabuf, device)) {
+        Ok(()) | Err(RenderError::DeviceLost) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// A client's buffer that is a dmabuf.
@@ -271,8 +274,8 @@ pub(crate) fn create_global(display: &DisplayHandle, renderer: &Renderer) -> Dma
         Err(error) => {
             tracing::warn!(
                 %error,
-                "the table of the dmabuf formats cannot be written: no linux-dmabuf global, clients \
-                 use wl_shm"
+                "the table of the dmabuf formats cannot be written, or /dev/null opened: no \
+                 linux-dmabuf global, clients use wl_shm"
             );
             return without;
         }

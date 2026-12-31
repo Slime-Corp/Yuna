@@ -619,6 +619,52 @@ fn a_surface_goes_on_after_a_buffer_refused() {
     assert_eq!(compositor.dmabuf_records(), 0);
 }
 
+/// Nothing is kept of the files of a buffer refused, though its client has it: they are closed.
+#[test]
+fn the_files_of_a_buffer_refused_are_closed() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    if !offers_linear_argb8888(&compositor, &client) {
+        return;
+    }
+    let (reading, writing) = rustix::pipe::pipe().expect("a pipe");
+    let params = client.create_dmabuf_params();
+    add_shared_plane(&params, &File::from(writing));
+    let side = (SHARED_SIDE, SHARED_SIDE);
+    let _buffer = client.create_dmabuf_buffer_at_once(&params, side, ARGB8888);
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.state.dmabuf_results, [false]);
+    // Were an end to write in still open, there would be nothing to read yet, rather than an end.
+    rustix::io::ioctl_fionbio(&reading, true).expect("it no longer waits");
+    assert_eq!(rustix::io::read(&reading, &mut [0; 1]), Ok(0));
+}
+
+/// A buffer refused for its size is held at a smaller one: its client's viewport, which fits what it
+/// described, is no error.
+#[test]
+fn a_viewport_fits_a_buffer_refused_for_its_size() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    if !offers_linear_argb8888(&compositor, &client) {
+        return;
+    }
+    // Wider than any image that lavapipe draws, in a file that holds it.
+    let (width, height, stride) = (40_000, 16, 160_000);
+    let file = sealed_memory_file(&vec![GREEN; 40_000 * 16]);
+    let params = client.create_dmabuf_params();
+    let (modifier_hi, modifier_lo) = ((LINEAR >> 32) as u32, LINEAR as u32);
+    params.add(file.as_fd(), 0, 0, stride, modifier_hi, modifier_lo);
+    let buffer = client.create_dmabuf_buffer_at_once(&params, (width, height), ARGB8888);
+    let window = client.open_window(&mut compositor);
+    client.ack(window);
+    client.get_viewport(window);
+    client.set_viewport_source(window, (0.0, 0.0), (f64::from(width), f64::from(height)));
+    client.set_viewport_destination(window, 100, 100);
+    // Its round trips fail if the client is ended.
+    show(&mut compositor, &mut client, window, &buffer);
+    assert_eq!(client.state.dmabuf_results, [false]);
+}
+
 /// A client may name the device its buffer is for: the one Yuna told is taken; another is refused, and
 /// its client lives, as the protocol asks for a device that went meanwhile. A number of another size
 /// than a `dev_t` ends it.

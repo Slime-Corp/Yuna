@@ -49,7 +49,7 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_surfaces::UpdateNumber;
 
-use crate::dmabuf::ClientDmabuf;
+use crate::dmabuf::{ClientDmabuf, shows_nothing};
 use crate::drawing::fences::{FenceId, Fences, pending_drawing, pending_use};
 use crate::layer_shell::BufferChange;
 use crate::state::{ClientState, State};
@@ -333,11 +333,16 @@ impl State {
     }
 
     /// Smithay has taken the buffer of `surface`, whose commit applied: its client is ended if its
-    /// viewport shows what lies out of it.
+    /// viewport shows what lies out of it. Never for a buffer that Yuna refused, whose size it may have cut.
     pub(crate) fn check_viewport_applied(&self, surface: &WlSurface) {
         let id = yuna_wayland::ObjectId::from_raw(surface.id());
         let buffer = || {
-            let size = with_renderer_surface_state(surface, |state| state.buffer_size())??;
+            let size = with_renderer_surface_state(surface, |state| {
+                let refused = state
+                    .buffer()
+                    .is_some_and(|buffer| get_dmabuf(buffer).is_ok_and(shows_nothing));
+                state.buffer_size().filter(|_| !refused)
+            })??;
             Some((f64::from(size.w), f64::from(size.h)))
         };
         self.post_viewport_error(self.viewporter.check_applied(&id, buffer));

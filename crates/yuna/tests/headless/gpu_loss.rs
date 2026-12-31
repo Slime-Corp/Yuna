@@ -145,6 +145,23 @@ fn every_window_keeps_its_picture() {
     assert_rests(&mut story.compositor);
 }
 
+/// A buffer made while the GPU is lost is not refused for it, which would leave it empty for good: it is
+/// shown once the GPU is opened again.
+#[test]
+fn a_buffer_made_while_the_gpu_is_lost_is_shown() {
+    let mut story = Story::new(ClockMode::Manual);
+    if story.compositor.dmabuf_format_count() == 0 {
+        return;
+    }
+    story.compositor.lose_gpu();
+    let buffer = crate::dmabuf::shared_buffer(&mut story.client, BLUE);
+    crate::dmabuf::show(&mut story.compositor, &mut story.client, 0, &buffer);
+    story.settle();
+    assert!(story.client.state.dmabuf_results.is_empty(), "refused");
+    assert_eq!(story.shown_at(100, 100), BLUE_SHOWN);
+    assert_rests(&mut story.compositor);
+}
+
 /// Lost while a frame is drawn and captures of every kind are copied or wait, the GPU fails them all,
 /// each once, and nothing is written into their buffers; asked again, they are right.
 #[test]

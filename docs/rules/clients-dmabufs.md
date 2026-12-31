@@ -7,11 +7,14 @@ Which formats are offered on the processor, and why each check of a file exists,
 buffer, in [ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md).
 
 - **A buffer that Yuna cannot use never ends its client**, which hears `failed`, however it asked. One that asked with `create_immed` has its
-  `wl_buffer` already: the buffer keeps its size and names no memory, and a surface that takes it shows nothing until its next one. The
+  `wl_buffer` already: the buffer keeps its size, cut to the largest that Yuna draws, and names no memory; a surface that takes it shows nothing until its next one. The
   protocol lets a compositor end the client instead, as Yuna did: refused, since one image missing costs less than the program and its
-  user's work ([ADR-0131](../adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)). Checked by `a_surface_goes_on_after_a_buffer_refused`.
+  user's work ([ADR-0131](../adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)). Checked by `a_surface_goes_on_after_a_buffer_refused`
+  and `a_viewport_fits_a_buffer_refused_for_its_size`.
+- **A lost GPU refuses no buffer**: it says nothing of it, and the buffer would stay empty for its whole life though the GPU comes back within
+  a second. It is taken, and each frame that shows it imports it. Checked by `a_buffer_made_while_the_gpu_is_lost_is_shown`.
 - **Nothing of a refused buffer is kept, its files least of all**: they may shrink, and reading one would then kill Yuna. Refused: keeping them behind a mark,
-  which each reader of buffers would have to look at. Checked by `a_dmabuf_in_a_file_that_may_shrink_is_refused`.
+  which each reader of buffers would have to look at. Checked by `the_files_of_a_buffer_refused_are_closed`.
 - **What the protocol calls an error ends the client**: an object used twice, a plane twice or left out, a format that is not offered, no size, a plane past its file's
   end. A modifier that is not offered for a format that is only fails, though the protocol calls it an error since its version 4: the client
   then shares its image another way. Checked by `what_breaks_the_protocol_is_the_error_it_names`.
