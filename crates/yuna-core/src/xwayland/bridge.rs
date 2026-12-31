@@ -64,19 +64,21 @@ use rustix::buffer::spare_capacity;
 use rustix::event::PollFlags;
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
-use x11rb::connection::Connection;
-use x11rb::errors::{ConnectionError, ReplyError};
-use x11rb::protocol::xfixes::{self, SelectionEvent};
-use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux, EventMask,
-    PropMode, Property, PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent,
-    SelectionRequestEvent, Timestamp, Window, WindowClass,
+use uwui_x11::connection::Asked;
+use uwui_x11::protocol::xfixes::{self, SelectionEvent};
+use uwui_x11::protocol::xproto::{
+    Atom, ChangeWindowAttributes, ChangeWindowAttributesValues, ConvertSelection,
+    CreateWindowValues, DeleteProperty, DestroyWindow, EventMask, GetAtomName, GetProperty,
+    GetSelectionOwner, InternAtom, Property, PropertyNotify, SelectionNotify, SelectionRequest,
+    SetSelectionOwner, Timestamp, Window, atom,
 };
-use x11rb::wrapper::ConnectionExt as _;
 use yuna_loop::Sender;
 
 use super::latin1::{self, FromUtf8};
-use super::manager::{Atoms, Failure, GoOn, ManagerConnection, ManagerEvent, ManagerTime};
+use super::manager::{
+    Atoms, CURRENT_TIME, Failure, GoOn, ManagerConnection, ManagerEvent, ManagerTime, NONE,
+    create_window, values32,
+};
 
 /// How long a transfer of a selection between X11 and Wayland may go without progress, no byte
 /// read or written and no step of its X11 peer, before it ends: as long as a ping waits
@@ -140,8 +142,8 @@ const MAX_NAMES: usize = 4096;
 /// its atom is there already, as those of X11's own names of text always are.
 pub const MAX_X11_MIME_ATOMS: usize = 4096;
 
-/// How many atoms' names the manager asks at once: a name may be 65,535 bytes, which x11rb holds
-/// until the manager reads its answer, so that 16 answers hold 1 MiB at most where an owner's
+/// How many atoms' names the manager asks at once: a name may be 65,535 bytes, which the connection
+/// holds until the manager reads its answer, so that 16 answers hold 1 MiB at most where an owner's
 /// 256 targets asked together would hold 16 MiB. An owner lists a few targets, asked in one go.
 const NAMES_ASKED_AT_ONCE: usize = 16;
 
@@ -165,7 +167,7 @@ impl Selection {
     fn atom(self, atoms: &Atoms) -> Atom {
         match self {
             Selection::Clipboard => atoms.CLIPBOARD,
-            Selection::Primary => AtomEnum::PRIMARY.into(),
+            Selection::Primary => atom::PRIMARY,
         }
     }
 }
@@ -353,6 +355,14 @@ struct ToWayland {
     progress: Duration,
 }
 
+/// A piece of a transfer's property.
+struct Piece {
+    type_: Atom,
+    /// Whether the property goes on after it.
+    more: bool,
+    value: Vec<u8>,
+}
+
 /// Where a transfer to Wayland stands on X11's side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fetch {
@@ -379,14 +389,14 @@ struct Request {
 }
 
 impl Request {
-    fn of(asked: &SelectionRequestEvent) -> Request {
+    fn of(asked: &SelectionRequest) -> Request {
         Request {
             requestor: asked.requestor,
             selection: asked.selection,
             target: asked.target,
             // ICCCM 2.2: a requestor that names no property is an old one, and the target
             // names it.
-            property: if asked.property == x11rb::NONE {
+            property: if asked.property == NONE {
                 asked.target
             } else {
                 asked.property
@@ -501,7 +511,7 @@ impl<'a> Bridge<'a> {
         root: Window,
         own: Window,
     ) -> Bridge<'a> {
-        let maximum_request = usize::from(connection.setup().maximum_request_length) * 4;
+        let maximum_request = connection.core_request;
         Bridge {
             connection,
             events,
@@ -592,15 +602,18 @@ impl<'a> Bridge<'a> {
         };
         let targets = self.intern(&targets_of_offer(&mime_types))?;
         if let Some((window, _)) = self.held(selection).x11.take().and_then(|x11| x11.asking) {
-            self.connection.destroy_window(window)?;
+            self.connection.send(&DestroyWindow { window })?;
         }
         let atom = self.atom_of(selection);
         let held = self.held(selection);
         held.wayland = Some(targets);
         held.taking += 1;
         held.owned_at = None;
-        self.connection
-            .set_selection_owner(self.own, atom, x11rb::CURRENT_TIME)?;
+        self.connection.send(&SetSelectionOwner {
+            owner: self.own,
+            selection: atom,
+            time: CURRENT_TIME,
+        })?;
         Ok(())
     }
 
@@ -615,15 +628,21 @@ impl<'a> Bridge<'a> {
         let time = match held.owned_at.take() {
             Some(time) => time,
             None => {
-                let owner = self.connection.get_selection_owner(atom)?.reply()?.owner;
-                if owner != self.own {
+                let asked = self
+                    .connection
+                    .ask(&GetSelectionOwner { selection: atom })?;
+                let owner = self.connection.answer(asked, |reply| reply.owner)?;
+                if owner != Some(self.own) {
                     return Ok(());
                 }
-                x11rb::CURRENT_TIME
+                CURRENT_TIME
             }
         };
-        self.connection
-            .set_selection_owner(x11rb::NONE, atom, time)?;
+        self.connection.send(&SetSelectionOwner {
+            owner: NONE,
+            selection: atom,
+            time,
+        })?;
         Ok(())
     }
 
@@ -634,8 +653,11 @@ impl<'a> Bridge<'a> {
         let held = self.held(selection);
         if let Some(x11) = held.x11.as_ref().filter(|x11| x11.number == owner) {
             let taken_at = x11.taken_at;
-            self.connection
-                .set_selection_owner(x11rb::NONE, atom, taken_at)?;
+            self.connection.send(&SetSelectionOwner {
+                owner: NONE,
+                selection: atom,
+                time: taken_at,
+            })?;
         }
         Ok(())
     }
@@ -645,7 +667,7 @@ impl<'a> Bridge<'a> {
     /// came before it, in X11's order: that taking ends it, and it is left.
     pub(super) fn owner_changed(
         &mut self,
-        changed: &xfixes::SelectionNotifyEvent,
+        changed: &xfixes::SelectionNotify,
     ) -> Result<GoOn, Failure> {
         let Some(selection) = self.selection_of(changed.selection) else {
             return Ok(true);
@@ -667,7 +689,7 @@ impl<'a> Bridge<'a> {
         let previous = held.x11.take();
         if let Some(previous) = previous {
             if let Some((window, _)) = previous.asking {
-                self.connection.destroy_window(window)?;
+                self.connection.send(&DestroyWindow { window })?;
             }
             // Its client gone, the transfers it served get nothing more.
             if changed.subtype == SelectionEvent::SELECTION_CLIENT_CLOSE {
@@ -690,19 +712,19 @@ impl<'a> Bridge<'a> {
                 }
             }
         }
-        if changed.owner == x11rb::NONE {
+        if changed.owner == NONE {
             return Ok(self.post(ManagerEvent::SelectionDropped(selection)));
         }
         let number = self.next_owner;
         self.next_owner += 1;
         let window = self.transfer_window()?;
-        self.connection.convert_selection(
-            window,
-            changed.selection,
-            self.atoms.TARGETS,
-            self.atoms._YUNA_SELECTION,
-            x11rb::CURRENT_TIME,
-        )?;
+        self.connection.send(&ConvertSelection {
+            requestor: window,
+            selection: changed.selection,
+            target: self.atoms.TARGETS,
+            property: self.atoms._YUNA_SELECTION,
+            time: CURRENT_TIME,
+        })?;
         self.held(selection).x11 = Some(X11Owner {
             number,
             taken_at: changed.selection_timestamp,
@@ -724,21 +746,11 @@ impl<'a> Bridge<'a> {
     /// A window for one conversion: a child of the manager's own, so that the root's
     /// notifications never name it, listening to its properties' changes.
     pub(super) fn transfer_window(&self) -> Result<Window, Failure> {
-        let window = self.connection.generate_id()?;
-        self.connection.create_window(
-            0,
-            window,
-            self.own,
-            0,
-            0,
-            1,
-            1,
-            0,
-            WindowClass::INPUT_ONLY,
-            x11rb::COPY_FROM_PARENT,
-            &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
-        )?;
-        Ok(window)
+        let listens = CreateWindowValues {
+            event_mask: Some(EventMask::PROPERTY_CHANGE),
+            ..Default::default()
+        };
+        create_window(self.connection, self.own, 1, listens)
     }
 
     /// An owner answered a conversion of the manager's: its `TARGETS`, or a transfer's data. Any
@@ -749,7 +761,7 @@ impl<'a> Bridge<'a> {
     /// newer time in `drag_time`, the drag's ([`ask_again`]).
     pub(super) fn converted(
         &mut self,
-        answer: &SelectionNotifyEvent,
+        answer: &SelectionNotify,
         drag_time: impl Fn(u64) -> Option<Timestamp>,
     ) -> Result<GoOn, Failure> {
         let window = answer.requestor;
@@ -760,7 +772,7 @@ impl<'a> Bridge<'a> {
                 && answer.target == targets
         });
         if let Some(selection) = asking {
-            let answered = answer.property != x11rb::NONE;
+            let answered = answer.property != NONE;
             return self.targets_answered(selection, window, answered);
         }
         let atoms = self.atoms;
@@ -786,13 +798,13 @@ impl<'a> Bridge<'a> {
             transfer.asks += 1;
             transfer.progress = self.time.now();
             let (selection, target) = (transfer.selection, transfer.target);
-            self.connection.convert_selection(
-                window,
+            self.connection.send(&ConvertSelection {
+                requestor: window,
                 selection,
                 target,
-                atoms._YUNA_SELECTION,
+                property: atoms._YUNA_SELECTION,
                 time,
-            )?;
+            })?;
             return Ok(true);
         }
         transfer.stage = Fetch::Reading {
@@ -816,7 +828,7 @@ impl<'a> Bridge<'a> {
         } else {
             Vec::new()
         };
-        self.connection.destroy_window(window)?;
+        self.connection.send(&DestroyWindow { window })?;
         let named = self.names_of(&atoms)?;
         let offer = offer_of_targets(&named);
         let held = self.held(selection);
@@ -841,24 +853,16 @@ impl<'a> Bridge<'a> {
     /// The atoms of the list on `window`'s conversion property, at most [`MAX_TARGETS`]: none
     /// when it holds no list of 32-bit values.
     fn read_atoms(&self, window: Window) -> Result<Vec<Atom>, Failure> {
-        let reply = self
-            .connection
-            .get_property(
-                true,
-                window,
-                self.atoms._YUNA_SELECTION,
-                AtomEnum::ANY,
-                0,
-                MAX_TARGETS,
-            )?
-            .reply();
-        let Some(reply) = refused_is_none(reply)? else {
-            return Ok(Vec::new());
-        };
-        Ok(reply
-            .value32()
-            .map(|atoms| atoms.collect())
-            .unwrap_or_default())
+        let asked = self.connection.ask(&GetProperty {
+            delete: true,
+            window,
+            property: self.atoms._YUNA_SELECTION,
+            type_: atom::ANY,
+            long_offset: 0,
+            long_length: MAX_TARGETS,
+        })?;
+        let atoms = self.connection.answer(asked, |reply| values32(&reply))?;
+        Ok(atoms.flatten().unwrap_or_default())
     }
 
     /// The names of `atoms`, those X11 knows and no longer than [`MAX_MIME_TYPE_BYTES`], asked
@@ -875,12 +879,15 @@ impl<'a> Bridge<'a> {
         unknown.sort_unstable();
         unknown.dedup();
         for group in unknown.chunks(NAMES_ASKED_AT_ONCE) {
-            let cookies = group
+            let asked: Vec<(Atom, Asked<GetAtomName>)> = group
                 .iter()
-                .map(|&atom| Ok((atom, self.connection.get_atom_name(atom)?)))
-                .collect::<Result<Vec<_>, ConnectionError>>()?;
-            for (atom, cookie) in cookies {
-                let name = refused_is_none(cookie.reply())?.and_then(|reply| kept_name(reply.name));
+                .map(|&atom| Ok((atom, self.connection.ask(&GetAtomName { atom })?)))
+                .collect::<Result<_, Failure>>()?;
+            for (atom, asked) in asked {
+                let name = self
+                    .connection
+                    .answer(asked, |reply| kept_name(reply.name.to_vec()))?
+                    .flatten();
                 self.names.insert(atom, name);
             }
         }
@@ -899,26 +906,26 @@ impl<'a> Bridge<'a> {
         &mut self,
         targets: &[(String, String)],
     ) -> Result<Vec<(Atom, String)>, Failure> {
-        let mut cookies = Vec::with_capacity(targets.len());
+        let mut asked = Vec::with_capacity(targets.len());
         for (name, mime_type) in targets {
             let only_if_exists = !self.may_make(name);
-            let cookie = self
-                .connection
-                .intern_atom(only_if_exists, name.as_bytes())?;
-            cookies.push((name, mime_type, cookie));
+            let question = InternAtom {
+                only_if_exists,
+                name: name.as_bytes(),
+            };
+            asked.push((name, mime_type, self.connection.ask(&question)?));
         }
-        let mut interned: Vec<(Atom, String)> = Vec::with_capacity(cookies.len());
-        for (name, mime_type, cookie) in cookies {
-            let Some(reply) =
-                refused_is_none(cookie.reply())?.filter(|reply| reply.atom != x11rb::NONE)
-            else {
+        let mut interned: Vec<(Atom, String)> = Vec::with_capacity(asked.len());
+        for (name, mime_type, asked) in asked {
+            let answer = self.connection.answer(asked, |reply| reply.atom)?;
+            let Some(made) = answer.filter(|&atom| atom != NONE) else {
                 continue;
             };
-            if !interned.iter().any(|(atom, _)| *atom == reply.atom) {
-                interned.push((reply.atom, mime_type.clone()));
+            if !interned.iter().any(|(atom, _)| *atom == made) {
+                interned.push((made, mime_type.clone()));
             }
             if self.names.len() <= MAX_NAMES {
-                self.names.insert(reply.atom, Some(name.clone()));
+                self.names.insert(made, Some(name.clone()));
             }
         }
         Ok(interned)
@@ -963,7 +970,7 @@ impl<'a> Bridge<'a> {
             .map(|&(_, target)| target);
         let from = ReadFrom::Selection { selection, owner };
         let atom = self.atom_of(selection);
-        self.start_to_wayland(from, atom, target, x11rb::CURRENT_TIME, reader)
+        self.start_to_wayland(from, atom, target, CURRENT_TIME, reader)
     }
 
     /// A Wayland target reads X11 drag `drag`, its `XdndSelection`, as `target`, the target of
@@ -1009,13 +1016,13 @@ impl<'a> Bridge<'a> {
             }
         };
         let window = self.transfer_window()?;
-        self.connection.convert_selection(
-            window,
+        self.connection.send(&ConvertSelection {
+            requestor: window,
             selection,
             target,
-            self.atoms._YUNA_SELECTION,
+            property: self.atoms._YUNA_SELECTION,
             time,
-        )?;
+        })?;
         self.to_wayland.insert(
             window,
             ToWayland {
@@ -1099,27 +1106,29 @@ impl<'a> Bridge<'a> {
                 Fetch::AwaitingChunk { arrived: true } => (0, true),
                 Fetch::Reading { offset, incr } => (offset, incr),
             };
-            let reply = self
-                .connection
-                .get_property(
-                    false,
-                    window,
-                    property,
-                    AtomEnum::ANY,
-                    offset,
-                    PIECE_BYTES / 4,
-                )?
-                .reply();
-            let Some(piece) = refused_is_none(reply)? else {
+            let asked = self.connection.ask(&GetProperty {
+                delete: false,
+                window,
+                property,
+                type_: atom::ANY,
+                long_offset: offset,
+                long_length: PIECE_BYTES / 4,
+            })?;
+            let piece = self.connection.answer(asked, |reply| Piece {
+                type_: reply.type_,
+                more: reply.bytes_after > 0,
+                value: reply.value.to_vec(),
+            })?;
+            let Some(piece) = piece else {
                 return Ok(Step::Failed(transfer, "its window is gone"));
             };
-            if piece.type_ == x11rb::NONE {
+            if piece.type_ == NONE {
                 return Ok(Step::Failed(transfer, "its owner set no property"));
             }
             transfer.progress = self.time.now();
             if offset == 0 && !incr && piece.type_ == self.atoms.INCR {
                 // ICCCM 2.7.2: deleting the property asks for the first chunk.
-                self.connection.delete_property(window, property)?;
+                self.connection.send(&DeleteProperty { window, property })?;
                 transfer.stage = Fetch::AwaitingChunk { arrived: false };
                 continue;
             }
@@ -1131,7 +1140,7 @@ impl<'a> Bridge<'a> {
                     "it is larger than a transfer may be",
                 ));
             }
-            transfer.stage = if piece.bytes_after > 0 {
+            transfer.stage = if piece.more {
                 // A piece of a property longer than one is whole 4-byte units.
                 let read = u32::try_from(length / 4).unwrap_or(u32::MAX);
                 if read == 0 {
@@ -1142,7 +1151,7 @@ impl<'a> Bridge<'a> {
                     incr,
                 }
             } else {
-                self.connection.delete_property(window, property)?;
+                self.connection.send(&DeleteProperty { window, property })?;
                 // INCR's last chunk is an empty one.
                 let last_chunk = offset == 0 && length == 0;
                 if incr && !last_chunk {
@@ -1164,7 +1173,7 @@ impl<'a> Bridge<'a> {
     /// other character sets it may switch to. Only X11's own names of text are judged so: a
     /// target named as a MIME type is what that type says.
     fn is_latin1(&self, target: Atom, type_: Atom) -> bool {
-        let string = Atom::from(AtomEnum::STRING);
+        let string = atom::STRING;
         (target == string || target == self.atoms.TEXT)
             && (type_ == string || type_ == self.atoms.COMPOUND_TEXT)
     }
@@ -1184,7 +1193,7 @@ impl<'a> Bridge<'a> {
             );
         }
         reader.end(end);
-        self.connection.destroy_window(window)?;
+        self.connection.send(&DestroyWindow { window })?;
         Ok(self.post(ManagerEvent::TransferToWaylandEnded))
     }
 
@@ -1200,7 +1209,7 @@ impl<'a> Bridge<'a> {
     /// An X11 client asks for one of the seat's selections that Yuna holds: served
     /// ([`Bridge::serve`]) while one of the seat's X11 windows has the keyboard, refused
     /// otherwise.
-    pub(super) fn requested(&mut self, asked: &SelectionRequestEvent) -> Result<GoOn, Failure> {
+    pub(super) fn requested(&mut self, asked: &SelectionRequest) -> Result<GoOn, Failure> {
         let Some(selection) = self.selection_of(asked.selection) else {
             return self.refuse(&Request::of(asked));
         };
@@ -1224,7 +1233,7 @@ impl<'a> Bridge<'a> {
     /// one of the manager's own windows as the requestor, or past [`MAX_X11_TRANSFERS`].
     pub(super) fn serve(
         &mut self,
-        asked: &SelectionRequestEvent,
+        asked: &SelectionRequest,
         offered: Option<Vec<(Atom, String)>>,
         owned_at: Option<Timestamp>,
         served: Served,
@@ -1248,34 +1257,23 @@ impl<'a> Bridge<'a> {
         if request.target == atoms.TARGETS {
             let mut list = vec![atoms.TARGETS, atoms.TIMESTAMP];
             list.extend(offered.iter().map(|&(target, _)| target));
-            self.connection.change_property32(
-                PropMode::REPLACE,
-                request.requestor,
-                property,
-                AtomEnum::ATOM,
-                &list,
-            )?;
+            self.connection
+                .set32(request.requestor, property, atom::ATOM, &list)?;
             return self.notify(&request, property);
         }
         if request.target == atoms.TIMESTAMP {
-            self.connection.change_property32(
-                PropMode::REPLACE,
+            self.connection.set32(
                 request.requestor,
                 property,
-                AtomEnum::INTEGER,
-                &[owned_at.unwrap_or(x11rb::CURRENT_TIME)],
+                atom::INTEGER,
+                &[owned_at.unwrap_or(CURRENT_TIME)],
             )?;
             return self.notify(&request, property);
         }
         if request.target == atoms.DELETE && matches!(served, Served::Drag(_)) {
             // ICCCM 2.6.3.1: done, with an empty property of type NULL.
-            self.connection.change_property8(
-                PropMode::REPLACE,
-                request.requestor,
-                property,
-                atoms.NULL,
-                &[],
-            )?;
+            self.connection
+                .set8(request.requestor, property, atoms.NULL, &[])?;
             return self.notify(&request, property);
         }
         let mime_type = offered
@@ -1296,7 +1294,7 @@ impl<'a> Bridge<'a> {
         } else {
             request.target
         };
-        let latin1 = (type_ == Atom::from(AtomEnum::STRING)).then(FromUtf8::default);
+        let latin1 = (type_ == atom::STRING).then(FromUtf8::default);
         self.to_x11.insert(
             transfer,
             ToX11 {
@@ -1327,15 +1325,13 @@ impl<'a> Bridge<'a> {
     }
 
     /// Refuses `asked`, a request none may be served for.
-    pub(super) fn refuse_request(&self, asked: &SelectionRequestEvent) -> Result<GoOn, Failure> {
+    pub(super) fn refuse_request(&self, asked: &SelectionRequest) -> Result<GoOn, Failure> {
         self.refuse(&Request::of(asked))
     }
 
     /// Tells `request`'s requestor its answer is in `property`; none is a refusal.
     fn notify(&self, request: &Request, property: Atom) -> Result<GoOn, Failure> {
-        let answer = SelectionNotifyEvent {
-            response_type: SELECTION_NOTIFY_EVENT,
-            sequence: 0,
+        let answer = SelectionNotify {
             time: request.time,
             requestor: request.requestor,
             selection: request.selection,
@@ -1343,12 +1339,12 @@ impl<'a> Bridge<'a> {
             property,
         };
         self.connection
-            .send_event(false, request.requestor, EventMask::NO_EVENT, answer)?;
+            .send_event(request.requestor, EventMask::NO_EVENT, answer.packet()?)?;
         Ok(true)
     }
 
     fn refuse(&self, request: &Request) -> Result<GoOn, Failure> {
-        self.notify(request, x11rb::NONE)
+        self.notify(request, NONE)
     }
 
     /// Yuna's loop gives transfer `transfer` the read end of the Wayland source's pipe, or
@@ -1448,13 +1444,15 @@ impl<'a> Bridge<'a> {
                     // ICCCM 2.7.2: INCR, the property's value a lower bound of the size. The
                     // requestor deleting it asks for each chunk; a window the manager does not
                     // follow is listened to for it.
-                    self.connection.change_window_attributes(
-                        request.requestor,
-                        &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
-                    )?;
+                    self.connection.send(&ChangeWindowAttributes {
+                        window: request.requestor,
+                        value_list: ChangeWindowAttributesValues {
+                            event_mask: Some(EventMask::PROPERTY_CHANGE),
+                            ..Default::default()
+                        },
+                    })?;
                     let size = u32::try_from(sending.buffer.len()).unwrap_or(u32::MAX);
-                    self.connection.change_property32(
-                        PropMode::REPLACE,
+                    self.connection.set32(
                         request.requestor,
                         request.property,
                         self.atoms.INCR,
@@ -1464,8 +1462,7 @@ impl<'a> Bridge<'a> {
                     sending.stage = Answer::Incr { deleted: false };
                 }
                 Answer::Collecting if sending.ended => {
-                    self.connection.change_property8(
-                        PropMode::REPLACE,
+                    self.connection.set8(
                         request.requestor,
                         request.property,
                         sending.type_,
@@ -1479,8 +1476,7 @@ impl<'a> Bridge<'a> {
                         || (sending.ended && !sending.buffer.is_empty()) =>
                 {
                     let length = sending.buffer.len().min(self.chunk);
-                    self.connection.change_property8(
-                        PropMode::REPLACE,
+                    self.connection.set8(
                         request.requestor,
                         request.property,
                         sending.type_,
@@ -1492,8 +1488,7 @@ impl<'a> Bridge<'a> {
                 }
                 Answer::Incr { deleted: true } if sending.ended => {
                     // The last chunk, an empty one.
-                    self.connection.change_property8(
-                        PropMode::REPLACE,
+                    self.connection.set8(
                         request.requestor,
                         request.property,
                         sending.type_,
@@ -1533,7 +1528,7 @@ impl<'a> Bridge<'a> {
 
     /// A property changed: an INCR chunk set on a transfer's window, or the property a
     /// requestor deleted to ask for the next chunk. Others are not the bridge's.
-    pub(super) fn property(&mut self, changed: &PropertyNotifyEvent) -> Result<GoOn, Failure> {
+    pub(super) fn property(&mut self, changed: &PropertyNotify) -> Result<GoOn, Failure> {
         if changed.state == Property::NEW_VALUE && changed.atom == self.atoms._YUNA_SELECTION {
             let Some(transfer) = self.to_wayland.get_mut(&changed.window) else {
                 return Ok(true);
@@ -1714,17 +1709,7 @@ fn ask_again(asked_with: Timestamp, newest: Option<Timestamp>, asks: u8) -> Opti
 /// milliseconds that wrap around in 49.7 days, compared as X11's server compares them: `time`
 /// is earlier when `than` lies less than half the range after it.
 fn earlier(time: Timestamp, than: Timestamp) -> bool {
-    time != x11rb::CURRENT_TIME && (1..1 << 31).contains(&than.wrapping_sub(time))
-}
-
-/// A reply, or none when X11 refused the request, for a window or an atom that does not exist; a
-/// lost connection fails.
-pub(super) fn refused_is_none<R>(reply: Result<R, ReplyError>) -> Result<Option<R>, Failure> {
-    match reply {
-        Ok(reply) => Ok(Some(reply)),
-        Err(ReplyError::X11Error(_)) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
+    time != CURRENT_TIME && (1..1 << 31).contains(&than.wrapping_sub(time))
 }
 
 #[cfg(test)]
@@ -1777,7 +1762,7 @@ mod tests {
         assert!(earlier(u32::MAX, 0));
         assert!(earlier(1, 1 << 31));
         assert!(!earlier(0, 1 << 31));
-        assert!(!earlier(x11rb::CURRENT_TIME, 5));
+        assert!(!earlier(CURRENT_TIME, 5));
     }
 
     #[test]

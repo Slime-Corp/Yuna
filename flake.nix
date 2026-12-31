@@ -231,6 +231,8 @@
             "smithay-0.7.0" = "sha256-Pi/lupz9XPtEE02DRnISwLgxHe77sRw8NnqxiWYAC5s=";
             # uwui's reader of XML, pinned the same way, for the generator of the protocols' code.
             "uwui-xml-0.6.0" = "sha256-aE2RveGMKgMUcWggwjVImXOl1jYJCfqcLQwovdpCZp8=";
+            # uwui's X11, for the X11 window manager.
+            "uwui-x11-0.6.0" = "sha256-ntqYIkJfqQY1NFAsWrrdWtaXQgoC9eKcEN3dYXH1jos=";
           };
         };
         cargoBuildFlags = [

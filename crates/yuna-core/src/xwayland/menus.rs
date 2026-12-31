@@ -28,9 +28,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use smithay::utils::{Physical, Point};
+use uwui_x11::protocol::xproto::Window;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
-use x11rb::protocol::xproto::Window;
 use yuna_types::{OutputId, WindowId};
 
 use super::properties::X11Rect;

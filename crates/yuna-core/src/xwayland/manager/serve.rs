@@ -26,13 +26,10 @@ use std::time::Duration;
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::io::Errno;
 use rustix::net::RecvFlags;
-use x11rb::connection::Connection;
-use x11rb::errors::ConnectionError;
-use x11rb::protocol::Event;
-use x11rb::protocol::xproto::{AtomEnum, PropMode};
-use x11rb::wrapper::ConnectionExt as _;
+use uwui_x11::protocol::xproto::atom;
 
-use super::{Failure, GoOn, Manager, ManagerConnection, ManagerEvent};
+use super::wire::Came;
+use super::{Failure, GoOn, Manager, ManagerEvent};
 
 impl Manager<'_> {
     /// Reads X11's events and Yuna's commands, and moves the transfers of selections and the
@@ -51,7 +48,7 @@ impl Manager<'_> {
                 |drag| xdnd.follows_wayland(drag),
             );
             // Flushed before the events are read: a flush that would block reads X11's packets
-            // into x11rb's own queue, where `poll` would not see them, so that an event could
+            // into the connection's own queue, where `poll` would not see them, so that an event could
             // wait for unrelated traffic. Handling events sends requests too: flushed again, and
             // the queue read again, until a flush leaves nothing to handle. At the sleep, the
             // queue and the socket are both empty.
@@ -59,12 +56,16 @@ impl Manager<'_> {
                 self.write_lists();
                 self.connection.flush()?;
                 let mut handled = false;
-                while let Some(event) = next_event(self.connection)? {
+                while let Some(came) = self.connection.next()? {
                     handled = true;
                     // Yuna's commands are taken between events too: a flood of events, which
                     // may last seconds, never keeps them waiting, nor reads as the stall Yuna's
                     // watchdog ends (`xwayland/mod.rs`).
-                    if !self.event(event)? || !self.take_commands()? {
+                    let goes_on = match came {
+                        Came::Happened(happened) => self.event(happened)?,
+                        Came::Refused(refusal) => self.refused(refusal)?,
+                    };
+                    if !goes_on || !self.take_commands()? {
                         return Ok(());
                     }
                 }
@@ -86,7 +87,7 @@ impl Manager<'_> {
                 .and_then(|deadline| self.sleep_before(deadline))
                 .and_then(|sleep| Timespec::try_from(sleep).ok());
             let mut sleep = vec![
-                PollFd::new(self.connection.stream(), PollFlags::IN),
+                PollFd::new(self.connection, PollFlags::IN),
                 PollFd::new(woken, PollFlags::IN),
             ];
             sleep.extend(
@@ -151,29 +152,9 @@ impl Manager<'_> {
             (self.atoms._NET_CLIENT_LIST, &self.clients),
             (self.atoms._NET_CLIENT_LIST_STACKING, &self.stacking),
         ] {
-            if let Err(error) = self.connection.change_property32(
-                PropMode::REPLACE,
-                self.root,
-                atom,
-                AtomEnum::WINDOW,
-                list,
-            ) {
+            if let Err(error) = self.connection.set32(self.root, atom, atom::WINDOW, list) {
                 tracing::debug!(%error, "the root's lists of windows cannot be set");
             }
-        }
-    }
-}
-
-/// The next event read, none when none waits. An event x11rb cannot parse, which any X11 client
-/// can make up and send to the root, is logged and skipped: it must not end the manager, and its
-/// seat's every X11 program with it.
-fn next_event(connection: &ManagerConnection) -> Result<Option<Event>, ConnectionError> {
-    loop {
-        match connection.poll_for_event() {
-            Err(ConnectionError::ParseError(error)) => {
-                tracing::debug!(%error, "an X11 event that cannot be read, left");
-            }
-            read => return read,
         }
     }
 }
