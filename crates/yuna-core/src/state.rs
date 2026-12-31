@@ -234,7 +234,10 @@ impl State {
             yuna_wayland::create_virtual_pointer_global::<State>(dh, is_trusted);
         }
         let dmabufs = crate::dmabuf::create_global(dh, &renderer);
-        let explicit_sync = crate::explicit_sync::ExplicitSync::new(dh, dmabufs.offer);
+        let explicit_sync = crate::explicit_sync::ExplicitSync::new(dmabufs.offer);
+        if explicit_sync.takes_timelines() {
+            yuna_wayland::create_drm_syncobj_global::<State>(dh);
+        }
         let drawing = Drawing::new(renderer, device);
         let captures = Captures::new(&drawing);
         let clock = Clock::new(clock_mode, monotonic_now);

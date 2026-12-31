@@ -214,7 +214,7 @@ fn dmabuf_on_the_software_device() {
 }
 
 /// The buffer the stories of shrinking files share: 256 × 256 pixels of ARGB8888, linear.
-const SHARED_SIDE: i32 = 256;
+pub(crate) const SHARED_SIDE: i32 = 256;
 const SHARED_STRIDE: u32 = 256 * 4;
 const SHARED_FILE_SIZE: u64 = 256 * 256 * 4;
 const GREEN: u32 = 0xFF_00_FF_00;
@@ -231,7 +231,7 @@ const GREEN_PIXEL: [u8; 4] = [0, 255, 0, 255];
 /// Whether the compositor offers ARGB8888 in linear layout through `linux-dmabuf`, as lavapipe
 /// does whenever it imports dmabufs, at version 6. A renderer that imports no format gets no
 /// global: this checks that branch, which the story then takes, and returns false.
-fn offers_linear_argb8888(compositor: &Compositor, client: &Client) -> bool {
+pub(crate) fn offers_linear_argb8888(compositor: &Compositor, client: &Client) -> bool {
     let offered = compositor.dmabuf_format_count();
     eprintln!("the software device offers {offered} dmabuf formats (fourcc and modifier pairs)");
     if offered == 0 {

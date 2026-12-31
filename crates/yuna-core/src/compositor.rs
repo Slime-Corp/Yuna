@@ -1965,9 +1965,8 @@ impl Compositor {
     /// Offers `wp_linux_drm_syncobj_v1`, `device` taking clients' timelines in a GPU's place: no test
     /// opens one.
     pub fn offer_explicit_sync(&mut self, device: impl TimelineDevice + 'static) {
-        let display = self.state.display_handle.clone();
-        let device = std::rc::Rc::new(device);
-        self.state.explicit_sync.offer(&display, device);
+        self.state.explicit_sync.set_device(Rc::new(device));
+        yuna_wayland::create_drm_syncobj_global::<State>(&self.state.display_handle);
     }
 
     /// How many surfaces, objects of theirs and timelines are kept for `wp_linux_drm_syncobj_v1`. For

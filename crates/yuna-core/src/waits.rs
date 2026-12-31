@@ -52,7 +52,7 @@ use yuna_surfaces::UpdateNumber;
 
 use crate::dmabuf::{ClientDmabuf, shows_nothing};
 use crate::drawing::fences::{FenceId, Fences, is_done, pending_drawing, pending_use};
-use crate::explicit_sync::Awaited;
+use crate::explicit_sync::{Attached, Awaited};
 use crate::layer_shell::BufferChange;
 use crate::state::{ClientState, State};
 
@@ -362,7 +362,8 @@ impl State {
                 None => (None, false, role),
             }
         });
-        if self.viewport_pre_commit(&yuna_wayland::ObjectId::from_raw(surface.id())) {
+        let id = yuna_wayland::ObjectId::from_raw(surface.id());
+        if self.viewport_pre_commit(&id) {
             return;
         }
         if role == Some(yuna_wayland::layer_shell::SURFACE_ROLE) {
@@ -379,7 +380,14 @@ impl State {
         {
             return;
         }
-        let drawing = match self.explicit_sync_pre_commit(surface, buffer.as_ref(), removed) {
+        let attached = match &buffer {
+            Some(buffer) if get_dmabuf(buffer).is_ok() => Attached::Dmabuf,
+            Some(_) => Attached::Other,
+            None if removed => Attached::Removed,
+            None => Attached::Nothing,
+        };
+        let commit = || next_commit(surface);
+        let drawing = match self.explicit_sync_pre_commit(&id, attached, commit) {
             Ok(Awaited::ItsFences) => buffer
                 .as_ref()
                 .map_or_else(Vec::new, |buffer| self.waits.pending_fences(buffer)),

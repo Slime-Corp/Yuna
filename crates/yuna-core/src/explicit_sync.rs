@@ -12,10 +12,7 @@ mod timelines;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
-use smithay::wayland::dmabuf::get_dmabuf;
-use wayland_server::DisplayHandle;
-use wayland_server::protocol::wl_buffer::WlBuffer;
-use wayland_server::protocol::wl_surface::WlSurface;
+use yuna_surfaces::UpdateNumber;
 use yuna_types::DeviceId;
 use yuna_wayland::drm_syncobj::{
     DrmSyncobjDispatch, ManagerError, ManagerRequest, SyncobjSurfaceRequest,
@@ -24,7 +21,7 @@ use yuna_wayland::{ObjectHandle, ObjectId, ProtocolError};
 
 use crate::dmabuf::Offer;
 use crate::state::State;
-use protocol::Attached;
+pub(crate) use protocol::Attached;
 pub use timelines::TimelineDevice;
 use timelines::{RenderNode, Timeline};
 
@@ -40,15 +37,15 @@ pub(crate) struct ExplicitSync {
 }
 
 impl ExplicitSync {
-    /// Offered on `display` where clients' dmabufs are, `dmabufs`, for a GPU whose timelines tell when
-    /// they reach a point.
-    pub(crate) fn new(display: &DisplayHandle, dmabufs: Offer) -> ExplicitSync {
+    /// With what takes timelines where clients' dmabufs are for a GPU, by what is offered of them,
+    /// `dmabufs`, and where its timelines tell when they reach a point.
+    pub(crate) fn new(dmabufs: Offer) -> ExplicitSync {
         let mut explicit_sync = ExplicitSync::default();
         let (DeviceId::Gpu { major, minor }, 1..) = (dmabufs.device, dmabufs.formats) else {
             return explicit_sync;
         };
         match RenderNode::open(major, minor) {
-            Ok(Some(node)) => explicit_sync.offer(display, Rc::new(node)),
+            Ok(Some(node)) => explicit_sync.device = Some(Rc::new(node)),
             Ok(None) => tracing::info!(
                 "the GPU's timelines tell no point: clients' buffers are waited for by their fences alone"
             ),
@@ -61,11 +58,14 @@ impl ExplicitSync {
         explicit_sync
     }
 
-    /// Offers the protocol on `display`, `device` taking the timelines.
-    pub(crate) fn offer(&mut self, display: &DisplayHandle, device: Rc<dyn TimelineDevice>) {
-        if self.device.replace(device).is_none() {
-            yuna_wayland::create_drm_syncobj_global::<State>(display);
-        }
+    /// Whether something takes clients' timelines: the global is offered then.
+    pub(crate) fn takes_timelines(&self) -> bool {
+        self.device.is_some()
+    }
+
+    /// Has `device` take the timelines. For tests.
+    pub(crate) fn set_device(&mut self, device: Rc<dyn TimelineDevice>) {
+        self.device = Some(device);
     }
 
     /// Holds the release point of the buffer that `surface` shows, if it has one.
@@ -77,7 +77,7 @@ impl ExplicitSync {
     pub(crate) fn surface_applied(
         &mut self,
         surface: &ObjectId,
-        commit: impl FnOnce() -> yuna_surfaces::UpdateNumber,
+        commit: impl FnOnce() -> UpdateNumber,
     ) {
         self.protocol.surface_applied(surface, commit);
     }
@@ -103,24 +103,16 @@ pub(crate) enum Awaited {
 }
 
 impl State {
-    /// The client of `surface` asks for a commit that attaches `buffer`, or takes off the one before
-    /// (`removed`): what it waits for, or a protocol error.
+    /// The client of `surface` asks for the commit numbered `commit`, which does `attached` to its
+    /// buffer: what it waits for, or a protocol error.
     pub(crate) fn explicit_sync_pre_commit(
         &mut self,
-        surface: &WlSurface,
-        buffer: Option<&WlBuffer>,
-        removed: bool,
+        surface: &ObjectId,
+        attached: Attached,
+        commit: impl FnOnce() -> UpdateNumber,
     ) -> Result<Awaited, ProtocolError> {
-        let attached = match buffer {
-            Some(buffer) if get_dmabuf(buffer).is_ok() => Attached::Dmabuf,
-            Some(_) => Attached::Other,
-            None if removed => Attached::Removed,
-            None => Attached::Nothing,
-        };
-        let id = ObjectId::from_raw(wayland_server::Resource::id(surface));
-        let commit = || crate::waits::next_commit(surface);
         let protocol = &mut self.explicit_sync.protocol;
-        let Some(acquire) = protocol.pre_commit(&id, attached, commit)? else {
+        let Some(acquire) = protocol.pre_commit(surface, attached, commit)? else {
             return Ok(Awaited::ItsFences);
         };
         Ok(match acquire.timeline.reached(acquire.value) {

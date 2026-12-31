@@ -36,6 +36,7 @@ mod dialogs;
 mod dmabuf;
 mod drags;
 mod event_stream;
+mod explicit_sync;
 mod flights;
 mod gpu_loss;
 mod input_bounds;
