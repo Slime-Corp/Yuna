@@ -18,4 +18,5 @@ reaches the second. NVIDIA's driver needs it, since its buffers may carry no fen
 - **Offered with `--gpu` alone**, where the kernel tells when a point is reached (Linux 6.6). Timelines are the kernel's, reached through a render node, and Yuna opens
   none when it draws on the processor. Clients of the processor's Yuna are waited for by their fences.
 - **Yuna calls the kernel itself**, five calls in `timelines.rs`, the one module that knows them. Refused: a crate for DRM, of which they are all that this needs.
-- **The tests keep the timelines in the kernel's place** (`TimelineDevice`): no test opens a GPU, and lavapipe has none to give. The kernel's are tried by hand, on a GPU.
+- **The tests keep the timelines in the kernel's place** (`TimelineDevice`): no test opens a GPU, and lavapipe has none to give. The kernel's are tried by hand, on a GPU: on 2026-12-31, on an RX 9070 XT, `vkcube` showed 200 images at 60 Hz on
+  Wayland and 900 through Xwayland, nearly each with its two points, and none waited for good.
