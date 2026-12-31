@@ -110,12 +110,13 @@ pub struct Window {
     pub wm_capabilities: Vec<Vec<u32>>,
 }
 
-/// A subsurface of a window, its role object, and what it received: its `wl_surface.enter`
-/// events, and each `wl_surface.preferred_buffer_scale`.
+/// A subsurface of a window, its role object, and what it received: its `wl_surface.enter` and
+/// `leave` events, and each `wl_surface.preferred_buffer_scale`.
 pub struct Subsurface {
     pub surface: wl_surface::WlSurface,
     pub role: wl_subsurface::WlSubsurface,
     pub enters: u32,
+    pub leaves: u32,
     pub preferred_buffer_scales: Vec<i32>,
 }
 
@@ -608,6 +609,7 @@ impl Client {
             surface: surface.clone(),
             role: subsurface,
             enters: 0,
+            leaves: 0,
             preferred_buffer_scales: Vec::new(),
         });
         index
@@ -1114,6 +1116,9 @@ impl Dispatch<wl_surface::WlSurface, SurfaceOwner> for ClientState {
             }
             (wl_surface::Event::Enter { .. }, SurfaceOwner::Subsurface(index)) => {
                 state.subsurfaces[*index].enters += 1;
+            }
+            (wl_surface::Event::Leave { .. }, SurfaceOwner::Subsurface(index)) => {
+                state.subsurfaces[*index].leaves += 1;
             }
             (wl_surface::Event::PreferredBufferScale { factor }, SurfaceOwner::Window(index)) => {
                 state.windows[*index].preferred_buffer_scales.push(factor);

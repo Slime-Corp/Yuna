@@ -90,8 +90,8 @@ Options:
                               round, layout, motion; for the timed tier, spin-draw (a busy wait
                               in each frame's drawing) and start (a sleep as Yuna starts)
   --scenario <list>           ci and gpu: idle, partial, full, motion, scaled, many, input,
-                              captured, and for ci the counted programs: operations (the
-                              layout's), motion_operations and latch (default: all; with ci,
+                              captured, menus, and for ci the counted programs: operations
+                              (the layout's), motion_operations and latch (default: all; with ci,
                               idle is run with any scenario, the others subtract it); timed:
                               partial, scaled, full-4k,
                               start-1080p, start-4k, soak (default: all)
@@ -1623,7 +1623,7 @@ mod tests {
         let options = read(&[]).unwrap();
         assert_eq!(options.base, None);
         assert_eq!(options.head, Source::Revision("HEAD".to_owned()));
-        assert_eq!(options.scenarios.len(), 11);
+        assert_eq!(options.scenarios.len(), 12);
         assert_eq!(options.repeat, 1);
         let options = read(&[
             "--base",

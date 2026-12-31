@@ -35,7 +35,6 @@ use std::collections::HashSet;
 
 use smithay::backend::input::InputTime;
 use smithay::backend::renderer::utils::with_renderer_surface_state;
-use smithay::desktop::PopupManager;
 use smithay::desktop::WindowSurfaceType;
 use smithay::desktop::utils::under_from_surface_tree;
 use smithay::utils::{Logical, Point};
@@ -56,7 +55,6 @@ use crate::command::refusal;
 use crate::drawing::render;
 use crate::frame_record::{InputDevice, InputKind};
 use crate::output::OutputState;
-use crate::popups::popup_toplevel;
 use crate::seat_events::on_layout;
 use crate::seat_protocol::Cursor;
 use crate::shell::Toplevel;
@@ -142,17 +140,6 @@ pub(crate) struct Hit {
     pub x11: Option<X11Toplevel>,
 }
 
-/// The toplevel surface of the window `surface` belongs to: through its subsurfaces' parents,
-/// then its popups' parents. None for a popup whose chain of parents is broken.
-pub(crate) fn window_of_surface(surface: &WlSurface) -> Option<WlSurface> {
-    let root = tree_root(surface);
-    if get_role(&root) == Some(XDG_POPUP_ROLE) {
-        popup_toplevel(&root)
-    } else {
-        Some(root)
-    }
-}
-
 /// What a step of typed text does: tap a chord, the keys that pick a character's level or lock
 /// its group held before its key; commit characters the keymap's keys do not type to the text
 /// field enabled where the keyboard is; or, with none, type them through an injected keymap.
@@ -163,6 +150,17 @@ enum Typed {
 }
 
 impl State {
+    /// The toplevel surface of the window `surface` belongs to, as one of its subsurfaces, a popup, or a
+    /// popup's subsurface. None for a popup that is closed.
+    pub(crate) fn window_of_surface(&self, surface: &WlSurface) -> Option<WlSurface> {
+        let root = tree_root(surface);
+        if get_role(&root) == Some(XDG_POPUP_ROLE) {
+            self.root_of_popup(&root)
+        } else {
+            Some(root)
+        }
+    }
+
     /// The time input events carry: Yuna's clock's.
     pub(crate) fn input_time(&self) -> InputTime {
         InputTime::from_micros(u64::try_from(self.clock.now().as_micros()).unwrap_or(u64::MAX))
@@ -320,9 +318,10 @@ impl State {
                 }
             }
             // Topmost first; a menu may overflow its window.
-            for (popup, at) in PopupManager::popups_for_surface(toplevel.wl_surface()) {
-                let origin = corner + at.to_f64() - popup.geometry().loc.to_f64();
-                if let Some(under) = hit(popup.wl_surface(), origin) {
+            let root = yuna_wayland::ObjectId::from_raw(toplevel.wl_surface().id());
+            for popup in self.popups.of(&root).iter().rev() {
+                let origin = corner + Point::from(popup.surface_corner());
+                if let Some(under) = hit(popup.shown.wl_surface(), origin) {
                     return Some(found(under));
                 }
             }
@@ -414,7 +413,7 @@ impl State {
             let origin = (output.rect.x + f64::from(x), output.rect.y + f64::from(y));
             return Some(origin.into());
         }
-        let window = window_of_surface(root)?;
+        let window = self.window_of_surface(root)?;
         let toplevel = self.toplevels.get(&window.id())?;
         let output = &self.outputs[self.output_index(toplevel.shown_on?)?];
         let at = output.motion_read_at(self.clock.now());
@@ -426,10 +425,9 @@ impl State {
         if window == *root {
             return self.window_origin(toplevel, rect, output);
         }
-        let mut popups = PopupManager::popups_for_surface(&window);
-        let (popup, at) = popups.find(|(popup, _)| popup.wl_surface() == root)?;
+        let popup = self.popups.get(&id)?;
         let corner = Point::<f64, Logical>::from((rect.x, rect.y));
-        Some(corner + at.to_f64() - popup.geometry().loc.to_f64())
+        Some(corner + Point::from(popup.surface_corner()))
     }
 
     /// Puts the seat's pointer on what is under it as drawn now, after windows or outputs changed:
@@ -637,7 +635,9 @@ impl State {
         if self.layer_shell.clear_on_demand_focus() {
             self.focus_keyboard();
         }
-        let window = pressed.as_ref().and_then(window_of_surface);
+        let window = pressed
+            .as_ref()
+            .and_then(|surface| self.window_of_surface(surface));
         let window = window.and_then(|root| self.toplevels.get(&root.id())?.window);
         if let Some(id) = window
             && self.layout.focused(seat) != Some(id)
@@ -696,7 +696,7 @@ impl State {
         let shown = self.outputs.iter().find(|shown| shown.id == output)?;
         let location = Point::from((shown.rect.x + x, shown.rect.y + y));
         let hit = self.hit_test(location, true)?;
-        let root = window_of_surface(&hit.surface)?;
+        let root = self.window_of_surface(&hit.surface)?;
         self.toplevels.get(&root.id())?.window
     }
 
@@ -745,7 +745,7 @@ impl State {
 
     /// The window that `surface` is part of, by its subsurfaces or a popup of it.
     pub(crate) fn window_showing(&self, surface: &WlSurface) -> Option<WindowId> {
-        let root = window_of_surface(surface)?;
+        let root = self.window_of_surface(surface)?;
         self.toplevels.get(&root.id())?.window
     }
 

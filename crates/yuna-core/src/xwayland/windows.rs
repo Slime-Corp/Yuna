@@ -68,7 +68,6 @@ use super::menus::MenuPlace;
 use crate::activation::TokenOrigin;
 use crate::command::refusal;
 use crate::drawing::render::{x11_buffer_size, x11_surface_size};
-use crate::input::window_of_surface;
 use crate::output::OutputState;
 use crate::shell::{Shell, Told, Toplevel, has_buffer};
 use crate::state::State;
@@ -1579,7 +1578,7 @@ impl State {
     pub(crate) fn focus_x11(&mut self, focus: Option<&WlSurface>) {
         let seat = self.seat_id();
         let target = focus
-            .and_then(window_of_surface)
+            .and_then(|surface| self.window_of_surface(surface))
             .and_then(|root| self.toplevels.get(&root.id()))
             .and_then(Toplevel::x11)
             .map(|x11| (x11.server, x11.window));

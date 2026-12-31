@@ -98,7 +98,6 @@ use crate::clock::Deadline;
 use crate::command::refusal;
 use crate::drawing::flights::{NOT_DRAWN, Refreshed};
 use crate::output::OutputState;
-use crate::popups::for_each_window_surface;
 use crate::presentation::TakenFeedback;
 use crate::rest::{DrawCause, Source, Wake};
 use crate::shell::Told;
@@ -1315,7 +1314,7 @@ impl State {
     /// its own, its popups', and, for an X11 window, its menus' (`xwayland/menus.rs`). They are
     /// drawn, called back, told presented and enter outputs together.
     pub(crate) fn for_each_window_tree(&self, root: &WlSurface, mut visit: impl FnMut(&WlSurface)) {
-        for_each_window_surface(root, &mut visit);
+        self.for_each_window_surface(root, &mut visit);
         self.x11_menus_with(root).for_each(visit);
     }
 

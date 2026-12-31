@@ -123,6 +123,7 @@ wl_surface#2 = wl_compositor#1.create_surface
   -> damage_buffer(0, 0, 300, 120)
   -> frame(new wl_callback#3)
   -> commit()
+  <- leave(wl_output#1)
   -> destroy()
   <- delete_id
 wl_surface#3 = wl_compositor#1.create_surface
@@ -130,6 +131,7 @@ wl_surface#3 = wl_compositor#1.create_surface
   <- preferred_buffer_scale(2)
   <- enter(wl_output#1)
   -> destroy()
+  <- leave(wl_output#1)
   <- delete_id
 wp_fractional_scale_manager_v1#1 = wl_registry#1.bind
 wp_presentation#1 = wl_registry#1.bind

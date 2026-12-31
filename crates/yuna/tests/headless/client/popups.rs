@@ -88,6 +88,8 @@ pub struct Popup {
     pub preferred_scales: Vec<u32>,
     /// Each `wl_surface.preferred_buffer_scale`.
     pub preferred_buffer_scales: Vec<i32>,
+    /// How many outputs its surface is told that it shows on.
+    pub on_outputs: usize,
 }
 
 impl Popup {
@@ -111,6 +113,7 @@ impl Popup {
             fractional_scale: None,
             preferred_scales: Vec::new(),
             preferred_buffer_scales: Vec::new(),
+            on_outputs: 0,
         }
     }
 }
@@ -482,8 +485,14 @@ impl Dispatch<wl_surface::WlSurface, PopupIndex> for ClientState {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_surface::Event::PreferredBufferScale { factor } = event {
-            state.popups[index.0].preferred_buffer_scales.push(factor);
+        let popup = &mut state.popups[index.0];
+        match event {
+            wl_surface::Event::PreferredBufferScale { factor } => {
+                popup.preferred_buffer_scales.push(factor);
+            }
+            wl_surface::Event::Enter { .. } => popup.on_outputs += 1,
+            wl_surface::Event::Leave { .. } => popup.on_outputs -= 1,
+            _ => {}
         }
     }
 }
