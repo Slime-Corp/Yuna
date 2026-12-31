@@ -1190,8 +1190,9 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   display's needed a task of their own. For the owner: its milestone.
 - While a program's start waits for its seat's X display, on a `/tmp` that does not answer, up to 5 s, the front's limits do not know of it
   (`yuna-mcp/src/front/mod.rs`): a `seat list` sent behind it tells the seat as not answering after 2 s, and a `seat close` may have its
-  Yuna killed. An accessibility bus that ends in those 5 s is not looked at again: the program starts without it. Found on 2026-12-31, by
-  reading. Kept: a client that waits for its start's answer never sees it.
+  Yuna killed. An accessibility bus that ends in those 5 s is not looked at again: the program starts with its address. Found on 2026-12-31, by
+  reading. Kept: it takes a disk that slow, and a call sent while a start waits, the client's own or a script's, or a bus that ends in
+  those seconds.
 - The bench does not mark as failed a `game` run in which its client showed no frame: one of
   Mutter's three on 2026-12-23. Until it does, a run's frames are read before its figures. Before
   the rivals are next measured, at Stage 2a's exit.
