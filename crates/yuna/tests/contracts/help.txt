@@ -106,7 +106,8 @@ Environment:
   XCURSOR_THEME, XCURSOR_SIZE, XCURSOR_PATH
                      The cursor theme that captures show, its size and the folders it is
                      looked for in, as programs read them; the theme named default, at 24,
-                     in the usual folders if unset.
+                     in the usual folders if unset. Without a theme there, an arrow of
+                     Yuna's own shows.
   YUNA_LOG           What is logged: error, warn, info (the default), debug or trace.
   TMPDIR             With mcp or --agent-seat: the folder of the programs' throwaway homes,
                      /tmp if unset.

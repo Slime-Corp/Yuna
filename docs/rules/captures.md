@@ -7,21 +7,20 @@ Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawi
 ## When and how
 
 - **A capture shows a frame that was drawn anyway**: the one its output is about to draw, or else the last. At rest, a
-  recorder's next copy waits for the next change, and costs nothing.
+  recorder's next copy waits for a change, and costs nothing.
 - **What shows at the pointer, a cursor or a drag's icon, is drawn for the capture that asks it**, into a small image that its
   copy lays over the output's. A moving pointer costs no frame, and is news to such a capture alone. Refused: in the output's image,
   which others need without it.
 - **That capture comes at the refresh and counts as no frame**: a program's next is not later. Refused: drawing it ahead, as
   a frame, which put the program's off by a refresh. Checked by
   `a_session_that_asks_cursors_delays_no_frame`.
-- **A cursor that a program only names is the machine's theme's (owner)**. A thread reads it for the first
-  capture, which waits 250 ms at most. Animated, it wakes Yuna only while one waits. Refused:
-  one arrow for every name.
+- **A cursor that a program only names is the machine's theme's, else Yuna's own arrow (owner)**. A thread reads it for
+  the first capture, which waits 250 ms at most. Animated, it wakes Yuna only while one waits. Refused: always the arrow.
 - **No frame waits for a capture.** The GPU copies the image between its frame and the next; a task waits for the copy
   and writes it out. Refused: reading on the loop, which cost an agent's program 6 % of its frames; a second
   queue, which not every GPU has, kept for when a measure shows a frame lost.
 - **Clients that ask the same part of one output in `wl_shm` share its copy**, one a refresh at most. A dmabuf
-  has its own copy, written there by the GPU.
+  has its own copy, written by the GPU.
 - **A client's dmabuf is imported for its copy alone, and given to the GPU once no program uses it.** A driver may have every
   frame wait for what a program does in any buffer imported
   ([ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).

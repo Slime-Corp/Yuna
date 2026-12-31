@@ -256,25 +256,28 @@ fn the_arrow_shows_where_no_program_asks_another() {
     }
 }
 
-/// On the real clock the theme is read apart: the capture that needs a cursor first waits for it, and has it.
+/// On the real clock the theme is read apart: the capture that needs a cursor first waits for it, no longer than its read,
+/// and has it.
 #[test]
 fn a_capture_waits_for_the_cursor_to_be_read() {
     let themes = Themes::new("read");
     let mut pointed = themes.story(ClockMode::Real, 1.0);
     let plain = capture(&mut pointed.story, false);
-    for shape in [POINTER, TEXT, POINTER] {
+    let waited = (POINTER..POINTER + 5).map(|shape| {
         name(&mut pointed, shape);
         let began = Instant::now();
-        let mut shown = capture(&mut pointed.story, true);
-        if began.elapsed() >= Duration::from_millis(250) {
-            // A machine under load took as long as a disk that does not answer.
-            std::thread::sleep(Duration::from_secs(1));
-            shown = capture(&mut pointed.story, true);
+        let shown = capture(&mut pointed.story, true);
+        let waited = began.elapsed();
+        // A machine under load may take as long as a disk that does not answer.
+        if waited < Duration::from_millis(250) {
+            let more = difference(plain.mapping.width, &plain.image(), &shown.image());
+            let expected = place(&pointed, (0.0, 0.0), 1.0);
+            assert_eq!(more, Some((expected, colour(shape))));
         }
-        let more = difference(plain.mapping.width, &plain.image(), &shown.image());
-        let expected = place(&pointed, (0.0, 0.0), 1.0);
-        assert_eq!(more, Some((expected, colour(shape))));
-    }
+        waited
+    });
+    let waited = waited.min().expect("five");
+    assert!(waited < Duration::from_millis(200), "{waited:?}");
     pointed.story.assert_over();
 }
 
@@ -292,8 +295,15 @@ fn a_cursor_slow_to_read_is_not_waited_for_long() {
     let waited = began.elapsed();
     assert!(waited >= Duration::from_millis(250), "it waited");
     assert!(waited < Duration::from_secs(5), "{waited:?}");
-    let shown = capture(&mut pointed.story, true);
-    assert_eq!(difference(WHOLE.0, &plain.image(), &shown.image()), None);
+    // The least of four, for a machine under load.
+    let waited = (0..4).map(|_| {
+        let began = Instant::now();
+        let shown = capture(&mut pointed.story, true);
+        assert_eq!(difference(WHOLE.0, &plain.image(), &shown.image()), None);
+        began.elapsed()
+    });
+    let waited = waited.min().expect("four");
+    assert!(waited < Duration::from_millis(200), "once: {waited:?}");
     name(&mut pointed, TEXT);
     let shown = capture(&mut pointed.story, true);
     assert_eq!(
@@ -379,8 +389,8 @@ fn a_picture_that_stays_wakes_nothing() {
     assert!(!recorder.frame(next).ready);
 }
 
-/// A cursor whose files are all faulty does not show, and its capture comes; a name whose own file is faulty has the
-/// theme's arrow.
+/// A name whose own file is faulty has the theme's arrow; where every file is, or none is there, it has Yuna's own, at the
+/// output's scale.
 #[test]
 fn a_faulty_file_costs_its_cursor_alone() {
     let themes = Themes::new("faulty");
@@ -400,9 +410,49 @@ fn a_faulty_file_costs_its_cursor_alone() {
     }
     let mut pointed = themes.story(ClockMode::Manual, 1.0);
     name(&mut pointed, TEXT);
-    let shown = capture(&mut pointed.story, true);
-    assert_eq!(difference(WHOLE.0, &plain.image(), &shown.image()), None);
+    assert_yunas_arrow_shows(&mut pointed, 1.0);
     pointed.story.assert_over();
+
+    let nothing = Themes::new("nothing");
+    fs::remove_dir_all(nothing.0.join("squares")).expect("its theme goes");
+    for scale in [1.0, 1.5, 2.0] {
+        let mut pointed = nothing.story(ClockMode::Manual, scale);
+        name(&mut pointed, TEXT);
+        assert_yunas_arrow_shows(&mut pointed, scale);
+    }
+}
+
+/// That a capture has Yuna's own arrow over what is there, its tip at the pointer, and nothing else.
+#[track_caller]
+fn assert_yunas_arrow_shows(pointed: &mut Pointed, scale: f64) {
+    let plain = capture(&mut pointed.story, false);
+    let shown = capture(&mut pointed.story, true).image();
+    let arrow = yuna_cursor::arrow((f64::from(SIZE) * scale) as u32);
+    let corner = |place: f64, hotspot: u32| (place * scale).round() as u32 - hotspot;
+    let (left, top) = (
+        corner(pointed.at.0, arrow.hotspot.0),
+        corner(pointed.at.1, arrow.hotspot.1),
+    );
+    let mut expected = plain.image();
+    for y in 0..arrow.height {
+        for x in 0..arrow.width {
+            let from = ((y * arrow.width + x) * 4) as usize;
+            let to = (((top + y) * plain.mapping.width + left + x) * 3) as usize;
+            let [blue, green, red, alpha] = arrow.pixels[from..from + 4] else {
+                unreachable!("four bytes");
+            };
+            for (at, its) in [red, green, blue].into_iter().enumerate() {
+                let below = f64::from(expected[to + at]) * f64::from(255 - alpha) / 255.0;
+                expected[to + at] = (f64::from(its) + below).round() as u8;
+            }
+        }
+    }
+    let farthest = shown
+        .iter()
+        .zip(&expected)
+        .map(|(one, other)| one.abs_diff(*other));
+    assert!(farthest.max() <= Some(1), "it is not the arrow, at {scale}");
+    assert_ne!(shown, plain.image());
 }
 
 /// During a drag, the cursor shows over the icon that the program draws.
@@ -455,25 +505,36 @@ fn serve_for(pointed: &mut Pointed, capture: &mut CaptureClient, long: Duration)
     }
 }
 
-/// A capture waits a quarter of a second at most, whatever the cursors that the pointer crosses meanwhile, each slow to read.
+/// A capture waits a quarter of a second at most, whatever the cursors that the pointer crosses meanwhile, each slow to read:
+/// the next is named before the last is read, or once it is.
 #[test]
 fn a_capture_waits_once_for_all_the_cursors_it_crosses() {
-    let themes = Themes::new("crossed");
-    let mut pointed = themes.story(ClockMode::Real, 1.0);
-    let output = pointed.story.name();
-    let mut capture = pointed.story.ext();
-    let session = capture.start_session_with(&output, Options::PaintCursors);
-    pointed.story.compositor.hold_cursor_reads(true);
-    name(&mut pointed, 1);
-    let frame = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
-    let answered = (2..12).find(|&shape| {
-        serve_for(&mut pointed, &mut capture, Duration::from_millis(100));
-        name(&mut pointed, shape);
-        pointed.story.compositor.hold_cursor_reads(false);
+    for is_named_first in [true, false] {
+        let themes = Themes::new("crossed");
+        let mut pointed = themes.story(ClockMode::Real, 1.0);
+        let output = pointed.story.name();
+        let mut capture = pointed.story.ext();
+        let session = capture.start_session_with(&output, Options::PaintCursors);
         pointed.story.compositor.hold_cursor_reads(true);
-        capture.frame(frame).ready
-    });
-    assert!(answered.is_some(), "it still waits after a second");
+        name(&mut pointed, 1);
+        let frame = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+        let crossed = (2..12).find(|&shape| {
+            serve_for(&mut pointed, &mut capture, Duration::from_millis(100));
+            if is_named_first {
+                name(&mut pointed, shape);
+            }
+            pointed.story.compositor.hold_cursor_reads(false);
+            pointed.story.compositor.hold_cursor_reads(true);
+            if !is_named_first {
+                name(&mut pointed, shape);
+            }
+            capture.frame(frame).ready
+        });
+        assert!(
+            crossed.is_some_and(|shape| shape <= 6),
+            "{crossed:?}, named first: {is_named_first}"
+        );
+    }
 }
 
 /// A capture that waits for a cursor ends as any other: cancelled, its output removed or changed, the GPU lost, the cursor
@@ -524,11 +585,57 @@ fn a_capture_that_waits_for_a_cursor_ends_as_any_other() {
             });
             assert_eq!(capture.frame(frame).ready, what == "hidden", "{what}");
         }
-        serve_for(&mut pointed, &mut capture, Duration::from_millis(300));
+        // Not a quarter of a second later: nobody waits for the cursor any more.
+        serve_for(&mut pointed, &mut capture, Duration::from_millis(50));
+        assert_eq!(pointed.story.compositor.next_deadline(), None, "{what}");
         pointed.story.compositor.hold_cursor_reads(false);
         serve_for(&mut pointed, &mut capture, Duration::from_millis(50));
         assert_eq!(pointed.story.compositor.pending_captures(), 0, "{what}");
         assert_eq!(pointed.story.compositor.next_deadline(), None, "{what}");
+    }
+}
+
+/// A capture that waits for a cursor goes on at once when the program hides it, or names one that is read already.
+#[test]
+fn a_capture_waits_for_no_cursor_that_shows_no_more() {
+    let themes = Themes::new("no-more");
+    let mut pointed = themes.story(ClockMode::Real, 1.0);
+    let output = pointed.story.name();
+    let mut shapes = 10..;
+    for hides in [true, false] {
+        name(&mut pointed, POINTER);
+        // Read from here on.
+        capture(&mut pointed.story, true);
+        let mut waits = || {
+            name(&mut pointed, shapes.next().expect("a shape"));
+            pointed.story.compositor.hold_cursor_reads(true);
+            // A new session's first frame waits for nothing new.
+            let mut capture = pointed.story.ext();
+            let session = capture.start_session_with(&output, Options::PaintCursors);
+            let began = Instant::now();
+            let frame = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+            // Until it has its memory, then waits.
+            serve_for(&mut pointed, &mut capture, Duration::from_millis(30));
+            assert!(!capture.frame(frame).ready, "it waits");
+            if hides {
+                let serial = pointed.program.pointer_enter_serial();
+                pointed.program.set_cursor(serial, None);
+                pointed.program.roundtrip(&mut pointed.story.compositor);
+            } else {
+                name(&mut pointed, POINTER);
+            }
+            serve(&mut pointed, &mut capture, |it| it.frame(frame).ready);
+            let waited = began.elapsed();
+            pointed.story.compositor.hold_cursor_reads(false);
+            serve_for(&mut pointed, &mut capture, Duration::from_millis(50));
+            waited
+        };
+        // The least of five, for a machine under load.
+        let waited = (0..5).map(|_| waits()).min().expect("five");
+        assert!(
+            waited < Duration::from_millis(200),
+            "{waited:?}, hides: {hides}"
+        );
     }
 }
 
@@ -639,29 +746,48 @@ fn an_output_far_from_the_pointer_needs_no_cursor() {
     assert_eq!(more.map(|(_, colour)| colour), Some(colour(POINTER)));
 }
 
-/// A cursor that could not be read is looked for again, later.
+/// A cursor that could not be read is looked for again, later; until then the theme's arrow shows in its place, or Yuna's.
 #[test]
 fn a_cursor_not_found_is_looked_for_again() {
-    let themes = Themes::new("later");
-    for css in NAMES {
-        themes.write(css, b"not yet");
+    for has_an_arrow in [true, false] {
+        let themes = Themes::new("later");
+        for css in NAMES.into_iter().filter(|_| !has_an_arrow) {
+            themes.write(css, b"not yet");
+        }
+        themes.write("pointer", b"not yet");
+        let mut pointed = themes.story(ClockMode::Manual, 1.0);
+        name(&mut pointed, POINTER);
+        let assert_arrow = |pointed: &mut Pointed| {
+            if has_an_arrow {
+                assert_eq!(colour_shown(pointed), colour(DEFAULT));
+            } else {
+                assert_yunas_arrow_shows(pointed, 1.0);
+            }
+        };
+        assert_arrow(&mut pointed);
+        let wait = |pointed: &mut Pointed| {
+            let compositor = &mut pointed.story.compositor;
+            compositor
+                .advance(Duration::from_secs(10))
+                .expect("the clock moves");
+        };
+        wait(&mut pointed);
+        assert_arrow(&mut pointed);
+        themes.write("pointer", &file(&[square(SIZE, colour(POINTER), 0)]));
+        // Not at once.
+        assert_arrow(&mut pointed);
+        wait(&mut pointed);
+        assert_eq!(colour_shown(&mut pointed), colour(POINTER));
     }
-    let mut pointed = themes.story(ClockMode::Manual, 1.0);
+}
+
+/// The one colour of the cursor that a capture shows.
+#[track_caller]
+fn colour_shown(pointed: &mut Pointed) -> [u8; 3] {
     let plain = capture(&mut pointed.story, false);
-    name(&mut pointed, POINTER);
-    let shows = |pointed: &mut Pointed| {
-        let shown = capture(&mut pointed.story, true);
-        difference(WHOLE.0, &plain.image(), &shown.image()).is_some()
-    };
-    assert!(!shows(&mut pointed));
-    themes.write("pointer", &file(&[square(SIZE, colour(POINTER), 0)]));
-    assert!(!shows(&mut pointed), "not at once");
-    pointed
-        .story
-        .compositor
-        .advance(Duration::from_secs(10))
-        .expect("the clock moves");
-    assert!(shows(&mut pointed));
+    let shown = capture(&mut pointed.story, true);
+    let more = difference(plain.mapping.width, &plain.image(), &shown.image());
+    more.expect("a cursor").1
 }
 
 /// Nothing of a named cursor stays on the GPU once the program draws its own, whose image is as large.

@@ -7,10 +7,13 @@
 //! the pointer wait, for [`WAIT_BOUND`] at most: a disk that does not answer costs them the cursor, and nothing else. A theme
 //! changed since is not seen for the cursors already read.
 //!
+//! Where no theme has a cursor, Yuna's own arrow shows; it is looked for again [`WRONG_KEPT`] later, once a capture needs it.
+//!
 //! An animated cursor changes by the clock alone. Its next picture is a deadline only while a capture waits for something new:
 //! at rest nothing runs, and the output draws no frame for it.
 
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -28,11 +31,12 @@ use crate::tasks::{Task, TaskThread, spawn};
 /// How long a capture waits for the cursors that it needs, all together, and how long any waits for one read.
 const WAIT_BOUND: Duration = Duration::from_millis(250);
 
-/// How long a cursor that was not found is not looked for again.
-const NOT_FOUND_KEPT: Duration = Duration::from_secs(10);
+/// How long another shows in the place of a cursor that was not found, or a file of which was refused, before it is looked
+/// for again.
+const WRONG_KEPT: Duration = Duration::from_secs(10);
 
 /// The most bytes of pictures kept, but for those that an output needs now: the cursor named, at its scale, of 32 MiB at most
-/// (`yuna-cursor`). One of 48 pixels has 9 KiB, and 38 times that when it moves.
+/// (`yuna-cursor`). What a client is known to have copied may hold one longer. One of 48 pixels has 9 KiB, and 38 times that when it moves.
 const MOST_KEPT: usize = 16 << 20;
 
 /// A cursor's name, and the size wanted, in pixels.
@@ -70,7 +74,7 @@ pub(crate) struct NamedCursors {
     theme: Option<Theme>,
     /// Wakes the loop once a read is over; none when the loop reads itself.
     answered: Option<Waker>,
-    /// The oldest first. One that was not found is here too, without a picture, for [`NOT_FOUND_KEPT`].
+    /// The oldest first. One that was not found is here too, with Yuna's own arrow.
     read: Vec<ReadCursor>,
     /// One at a time.
     reading: Option<Reading>,
@@ -87,6 +91,10 @@ struct ReadCursor {
     pictures: Vec<Arc<NamedPicture>>,
     /// When its first picture began.
     since: Duration,
+    /// The files refused while it was looked for.
+    refused: Vec<PathBuf>,
+    /// From when it is looked for again, if it may not be the right one.
+    again_from: Option<Duration>,
 }
 
 /// A read on its thread.
@@ -146,40 +154,63 @@ impl NamedCursors {
         named
     }
 
-    /// The cursor `asked`, if it was read, or looked for in vain not long before `now`.
-    fn find(&self, asked: Asked, now: Duration) -> Option<&ReadCursor> {
-        let read = self.read.iter().find(|read| read.asked == asked)?;
-        let is_kept = !read.pictures.is_empty() || now.saturating_sub(read.since) < NOT_FOUND_KEPT;
-        is_kept.then_some(read)
+    fn find(&self, asked: Asked) -> Option<&ReadCursor> {
+        self.read.iter().find(|read| read.asked == asked)
+    }
+
+    /// Whether the cursor `asked` is to read: it never was, or in vain and not lately.
+    fn is_to_read(&self, asked: Asked, now: Duration) -> bool {
+        let again_from = self.find(asked).map(|read| read.again_from);
+        again_from.is_none_or(|from| from.is_some_and(|from| from <= now))
     }
 
     /// Keeps `found`, read for `asked`, whose first picture shows from `now` on, and lets go of the oldest past
     /// [`MOST_KEPT`], but for those `in_use`: dropped, they would be read again at once, and drop this one.
     fn keep(&mut self, asked: Asked, found: Found, now: Duration, in_use: &[Asked]) {
         let last = self.read.iter().position(|read| read.asked == asked);
-        // Looked for again, it is not told again.
-        if last.map(|at| self.read.remove(at)).is_none() {
-            for refused in &found.refused {
+        let last = last.map(|at| self.read.remove(at));
+        // Looked for again, the same is not told again.
+        let told = last.as_ref().map_or(&[][..], |last| &last.refused);
+        for refused in &found.refused {
+            if !told.contains(&refused.path) {
                 tracing::warn!(cursor = asked.name, path = ?refused.path, why = %refused.why, "a cursor's file is refused");
             }
-            if found.pictures.is_empty() {
+        }
+        let refused: Vec<PathBuf> = found.refused.into_iter().map(|it| it.path).collect();
+        let is_right = !found.pictures.is_empty() && refused.is_empty();
+        let again_from = (!is_right).then(|| now.saturating_add(WRONG_KEPT));
+        let mut pictures = found.pictures;
+        if pictures.is_empty() {
+            if last.is_none() {
                 tracing::info!(
                     cursor = asked.name,
-                    "no cursor theme has it: it does not show"
+                    "no cursor theme has it: Yuna's own arrow shows"
                 );
             }
+            pictures.push(yuna_cursor::arrow(asked.size));
         }
-        let pictures = found.pictures.into_iter().map(|picture| {
-            self.last_picture += 1;
-            Arc::new(NamedPicture {
-                id: self.last_picture,
-                picture,
-            })
-        });
+        let is_the_same =
+            |last: &ReadCursor| last.pictures.iter().map(|it| &it.picture).eq(&pictures);
+        let (pictures, since) = match last {
+            // No news to those who copied it.
+            Some(last) if is_the_same(&last) => (last.pictures, last.since),
+            _ => {
+                let pictures = pictures.into_iter().map(|picture| {
+                    self.last_picture += 1;
+                    Arc::new(NamedPicture {
+                        id: self.last_picture,
+                        picture,
+                    })
+                });
+                (pictures.collect(), now)
+            }
+        };
         let read = ReadCursor {
             asked,
-            pictures: pictures.collect(),
-            since: now,
+            pictures,
+            since,
+            refused,
+            again_from,
         };
         let mut bytes = read.bytes() + self.read.iter().map(ReadCursor::bytes).sum::<usize>();
         self.read.retain(|kept| {
@@ -262,7 +293,7 @@ impl State {
             .reading
             .as_ref()
             .is_some_and(|reading| reading.until.is_none());
-        (!is_late && named.find(asked, self.clock.now()).is_none()).then_some(asked)
+        (!is_late && named.is_to_read(asked, self.clock.now())).then_some(asked)
     }
 
     /// The cursors that the outputs' captures would show now.
@@ -275,13 +306,11 @@ impl State {
 
     /// Whether the waiting capture at `at`, of output `index`, has a cursor to wait for, as it is told then.
     pub(crate) fn capture_waits_for_cursor(&mut self, at: usize, index: usize) -> bool {
-        let is_read = !self.is_cursor_being_read(index);
-        let now = self.clock.now();
-        let pending = &mut self.captures.pending[at];
-        if is_read {
-            pending.cursor_wait_ends = None;
+        if !self.is_cursor_being_read(index) {
             return false;
         }
+        let now = self.clock.now();
+        let pending = &mut self.captures.pending[at];
         let ends = now.saturating_add(WAIT_BOUND);
         let ends = *pending.cursor_wait_ends.get_or_insert(ends);
         pending.waits_for_cursor = now < ends;
@@ -310,7 +339,7 @@ impl State {
         match named.start_to_read(asked, theme, answered, now) {
             Ok(()) => true,
             Err(error) => {
-                tracing::error!(cursor = asked.name, %error, "no thread to read a cursor on: it does not show");
+                tracing::error!(cursor = asked.name, %error, "no thread to read a cursor on: Yuna's own arrow shows");
                 named.keep(asked, Found::default(), now, &in_use);
                 false
             }
@@ -353,7 +382,7 @@ impl State {
             Err(TryRecvError::Disconnected) => {
                 tracing::error!(
                     cursor = asked.name,
-                    "reading a cursor failed: it does not show"
+                    "reading a cursor failed: Yuna's own arrow shows"
                 );
                 Found::default()
             }
@@ -397,12 +426,21 @@ impl State {
         self.reconsider_waiting_captures();
     }
 
+    /// Has the captures that wait for a cursor go on where none is to read any more: the program hid it, or shows another.
+    pub(crate) fn end_needless_waits_for_cursor(&mut self) {
+        if !self.captures.pending.iter().any(|it| it.waits_for_cursor) {
+            return;
+        }
+        let outputs = 0..self.outputs.len();
+        let needed = outputs.filter(|&index| self.cursor_to_read(index).is_some());
+        let needed: Vec<_> = needed.map(|index| Some(self.outputs[index].id)).collect();
+        self.end_waits_for_cursor(|pending| !needed.contains(&pending.output));
+    }
+
     /// Arms the next time that [`State::cursors_due`] has something to do, and no other.
     pub(crate) fn arm_cursors(&mut self) {
         let named = &self.captures.named;
-        if named.theme.is_none()
-            || (self.captures.pending.is_empty() && !named.is_armed && named.reading.is_none())
-        {
+        if named.theme.is_none() || (self.captures.pending.is_empty() && !named.is_armed) {
             return;
         }
         let read_by = named.reading.as_ref().and_then(|reading| reading.until);
@@ -417,14 +455,14 @@ impl State {
             self.named_at_pointer(index)?;
             self.captures
                 .named
-                .find(self.cursor_named(index)?, self.clock.now())?
+                .find(self.cursor_named(index)?)?
                 .shown_at(self.clock.now())?
                 .1
         });
         let waits = self.captures.pending.iter();
         let waits = waits.filter(|pending| pending.waits_for_cursor);
-        let waits = waits.filter_map(|pending| pending.cursor_wait_ends);
-        let next = next_picture.chain(read_by).chain(waits).min();
+        let waits = waits.flat_map(|pending| [pending.cursor_wait_ends, read_by]);
+        let next = next_picture.chain(waits.flatten()).min();
         if self.captures.named.is_armed {
             self.clock.disarm(Deadline::Cursors);
         }
@@ -437,9 +475,8 @@ impl State {
     /// The cursor named, where it shows on output `index`: its picture pixel for pixel, its hotspot at the pixel nearest to
     /// the pointer. None before it is read, nor where nothing of it is on the output.
     pub(crate) fn named_at_pointer(&self, index: usize) -> Option<NamedShown> {
-        let now = self.clock.now();
-        let read = self.captures.named.find(self.cursor_named(index)?, now)?;
-        let (shown, _) = read.shown_at(now)?;
+        let read = self.captures.named.find(self.cursor_named(index)?)?;
+        let (shown, _) = read.shown_at(self.clock.now())?;
         let output = &self.outputs[index];
         let (place, scale) = (self.pointer_place()?, output.mode.scale().get());
         let along = |place: f64, hotspot: u32| {
@@ -497,7 +534,7 @@ mod tests {
         let mut named = NamedCursors::default();
         let since = Duration::from_secs(5);
         named.keep(CURSOR, pictures(delays), since, &[]);
-        let read = named.find(CURSOR, since).expect("it was read");
+        let read = named.find(CURSOR).expect("it was read");
         let shown_at = |&at: &u64| {
             let now = since + Duration::from_millis(at);
             let (picture, next) = read.shown_at(now).expect("a picture");

@@ -572,7 +572,7 @@ pub(crate) struct PendingCapture {
     pub memory: Memory,
     /// Whether it waits for a cursor being read (`named_cursors.rs`).
     pub waits_for_cursor: bool,
-    /// When it stops waiting for one, since it first did, until it has what it needs.
+    /// When it stops waiting for one, since it first did; none once it waits for something new.
     pub cursor_wait_ends: Option<Duration>,
     pub destination: Destination,
 }
@@ -1102,6 +1102,7 @@ impl State {
     /// what shows at the pointer changed, for those that ask it, or is still to read; or a manager waited behind a copy
     /// that failed or was abandoned, and can still use the current picture.
     pub(crate) fn reconsider_waiting_captures(&mut self) {
+        self.end_needless_waits_for_cursor();
         let may_go = |pending: &&PendingCapture| {
             let index = pending.output.and_then(|id| self.output_index(id));
             pending.new_content

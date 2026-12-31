@@ -583,6 +583,7 @@ impl State {
                 let mut capture = captures.remove(at);
                 capture.frame = None;
                 capture.new_content = true;
+                capture.cursor_wait_ends = None;
                 deferred.push(capture);
             } else {
                 at += 1;

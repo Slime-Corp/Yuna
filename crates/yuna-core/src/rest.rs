@@ -297,7 +297,7 @@ impl Source {
     /// which one of its clients had something. The others are Yuna's own parts: the fences of every
     /// client's drawing, watched together, the ends of every output's frames, the signals,
     /// the test seams' waker, MCP's input and output, its encoders, its waiting calls and its
-    /// captures' timers, the throttle every program shares, the hidden windows', the X11
+    /// captures' timers, the cursors read and their next pictures, the throttle every program shares, the hidden windows', the X11
     /// answers' and the drags' deadlines.
     pub fn serves_a_seat(self) -> bool {
         matches!(

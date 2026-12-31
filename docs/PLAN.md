@@ -32,7 +32,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   connections refused are told, and a drag's icon and the cursor that a program draws
   show in the captures that ask them ([captures](rules/captures.md)).
 - **M2.26, the cursor themes**: done on 2026-12-31, moved here from Stage 2b by the owner. `yuna-cursor` reads what libXcursor
-  reads, and a cursor that a program only names shows in the captures that ask it ([captures](rules/captures.md)).
+  reads, and a cursor that a program only names shows in the captures that ask it, or Yuna's
+  own arrow without a theme ([captures](rules/captures.md)).
 - **M2.22, the outputs**: done on 2026-12-30 ([rules](rules/outputs.md)). Every output's frames go to a screen behind one
   contract, held by `yuna-clock`, `yuna-output` and `yuna-headless`; the headless tests run on the virtual screens, and again
   on played ones that are busy, late, refuse or go away. The drawing and the captures leave `State` with
@@ -54,9 +55,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
-  ([owner runs](owner-runs.md)); what cursor shows where no theme is installed, none until then; whether
-  a capture of an output at rest may delay a program's frame, or be answered a refresh later ([debt](debt.md)); then
-  the go for `ext-session-lock-v1`, which has no file yet, and for touch driven by a test ([the order](plan/README.md)).
+  ([owner runs](owner-runs.md)); whether a capture of an output at rest may delay a program's
+  frame, or be answered a refresh later ([debt](debt.md)); then the go for `ext-session-lock-v1`, which has no file yet,
+  and for touch driven by a test ([the order](plan/README.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.

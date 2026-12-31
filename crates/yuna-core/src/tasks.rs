@@ -81,7 +81,7 @@
 //!     and ends.
 //!   - Stop: joined when the compositor drops, within its bound; past it, detached: it holds the file
 //!     that it reads, and nothing else.
-//!   - Failure: contained; that cursor does not show. One that the disk keeps is waited for a quarter
+//!   - Failure: contained; Yuna's own arrow shows in its place. One that the disk keeps is waited for a quarter
 //!     of a second, then no other is read until it ends.
 //!   - Class: normal. Clock: none; on the manual clock the loop reads in its place.
 //!

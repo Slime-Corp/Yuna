@@ -807,7 +807,7 @@ pub fn definitions() -> Value {
                 clipboard reads and writes, beside Yuna's own parts: \
                 the fences of the clients' drawing, the ends of the outputs' frames, signals, \
                 a test seam's waker, MCP's input and output, encoders, waiting calls, \
-                captures' timers, \
+                captures' timers, the cursors read and their next pictures, \
                 the programs' throttle, the hidden windows' frames, X11 answers and drags' \
                 time limits; wakes and \
                 unnamed_client_wakes are the whole Yuna's, an unnamed wake's client being \
