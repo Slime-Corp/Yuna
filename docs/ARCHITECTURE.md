@@ -935,7 +935,7 @@ itself what ICCCM and EWMH settle alone; Yuna decides, and its `Command`s go bac
 end.
 
 - The manager never reparents: Yuna draws no title bars ([ADR-0024](adr/0024-no-title-bars.md)).
-  Java's AWT then needs `_JAVA_AWT_WM_NONREPARENTING=1` ([debt](debt.md#xwayland)).
+  Java's AWT then needs `_JAVA_AWT_WM_NONREPARENTING=1`, which Yuna gives its programs ([debt](debt.md#xwayland)).
 - What one X11 client may ask is bounded per client, never per Xwayland alone: the windows it
   opens, the properties it is read for, the menus it shows
   ([ADR-0131](adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)). A malformed property is

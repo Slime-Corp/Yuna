@@ -1030,8 +1030,8 @@ Yuna's code were not traced, but where one is named.
   rule.
 - No reparenting (`yuna-xwm`): Yuna draws no frames, so a window stays a child of
   the root. Java's AWT waits for a reparenting manager unless it runs with
-  `_JAVA_AWT_WM_NONREPARENTING=1`; its windows otherwise stay blank. Paid at Stage 2b, with
-  [the configuration](plan/m2.34-the-configuration.md): Yuna sets it for the programs that it starts.
+  `_JAVA_AWT_WM_NONREPARENTING=1`, which Yuna sets for the programs that it starts; the windows of one started
+  outside, on the display that `yuna --headless` prints, stay blank without it. Kept: Yuna cannot reach that program's environment.
 - An X11 window's size hints give its limits alone: its increments and base size (a terminal's
   cells) and its aspect are read and not followed, as tiling managers do; its window type gives
   only whether it is managed: a dialog, a splash or a utility window opens tiled unless it names
