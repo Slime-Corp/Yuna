@@ -4,7 +4,6 @@
 //! and 64 hidden ones; 8 generations of upload history; 16,384 entries. (The 256 descriptions are
 //! in `interning`.)
 
-use yuna_colour::video::VideoCoding;
 use yuna_scene::{
     BUFFER_AGES, Bound, BufferSize, CLIENT_NODES, DAMAGE_RECTS, Damage, ENTRIES_PER_LIST, Effects,
     GROUP_DEPTH, HIDDEN_RECTS, Inert, LISTS_PER_VIEW, Latch, NODES_PER_CLIENT, NewBuffer, NodeId,
@@ -61,7 +60,6 @@ fn a_clients_node_past_its_bound_is_inert_undrawn_and_the_rest_applies() {
                 height: 4,
             },
             bytes: 64,
-            coding: VideoCoding::default(),
         }),
         1,
         &[],

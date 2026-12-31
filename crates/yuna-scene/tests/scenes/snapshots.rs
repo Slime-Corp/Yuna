@@ -3,7 +3,6 @@
 //! content, its marks. The property tests of `rasteriser` and `release` judge them among random
 //! batches.
 
-use yuna_colour::video::VideoCoding;
 use yuna_scene::{
     Bound, Content, Filter, GROUP_DEPTH, NODES_PER_CLIENT, NewBuffer, NodeId, NodeState, Owner,
     Refusal, SNAPSHOT_CLIENT_SHARE, SNAPSHOT_NODES, SNAPSHOTS, SNAPSHOTS_PER_CLIENT, SnapshotLoad,
@@ -56,7 +55,6 @@ fn buffer_of(id: u64, bytes: u64) -> NewBuffer {
             height: 4,
         },
         bytes,
-        coding: VideoCoding::default(),
     }
 }
 

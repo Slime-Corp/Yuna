@@ -6,7 +6,6 @@ use std::ops::Range;
 
 use yuna_colour::description::{Description, sdr_description};
 use yuna_colour::steps::{BlendFormat, BlendTarget, FinalSteps};
-use yuna_colour::video::VideoCoding;
 use yuna_scene::{
     Axis, Batch, BufferSize, Colour, Content, Damage, DescriptionIndex, Effects, Entry, Filter,
     JoinedGroup, Latch, NewBuffer, NodeId, Owner, Placement, Refusal, RenderList, Scene, SceneId,
@@ -128,7 +127,6 @@ impl Stage {
                 id: BufferId(buffer),
                 size: BufferSize { width, height },
                 bytes: 4 * u64::from(width) * u64::from(height),
-                coding: VideoCoding::default(),
             }),
             1,
             &[],

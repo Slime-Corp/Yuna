@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use yuna_colour::video::{Matrix, Range, VideoCoding};
-use yuna_scene::{BufferSize, Content, Damage, NewBuffer, NodeId, ViewConfig};
-use yuna_types::{BufferId, BufferRect, BufferSourceRect, PixelRect, Point, Rect, Transform};
+use yuna_scene::{Damage, NodeId, ViewConfig};
+use yuna_types::{BufferRect, BufferSourceRect, PixelRect, Point, Rect, Transform};
 
 use crate::common::{
     self, Stage, colour, config, covered, damage_rects, entry_of, give_back, latch,
@@ -492,33 +492,23 @@ fn a_change_of_a_videos_coding_damages_all_of_it() {
     stage.apply();
     let view = stage.view(50, 50, 120);
     latch_and_return(&mut stage.scene, view, 1);
-    let coding = VideoCoding {
-        codes: Some((Matrix::Bt601, Range::Full)),
+    let codings = [Range::Full, Range::Limited].map(|range| VideoCoding {
+        codes: Some((Matrix::Bt601, range)),
         site: None,
-    };
-    let coded = NewBuffer {
-        id: BufferId(1),
-        size: BufferSize {
-            width: 20,
-            height: 20,
-        },
-        bytes: 1600,
-        coding,
-    };
+    });
     let part = [buffer_rect(1, 1, 2, 2)];
-    stage.batch.set_buffer(surface, Some(coded), 2, &part);
-    stage.apply();
-    let list = latch(&mut stage.scene, view, 2);
-    assert_eq!(damage_rects(&list), [pixels(4, 4, 20, 20)]);
-    let content = entry_of(&list, surface).expect("drawn").content;
-    assert!(matches!(content, Content::Buffer { coding: shown, .. } if shown == coding));
-    give_back(&mut stage.scene, list);
-    // Said again, it is no change.
-    stage.batch.set_buffer(surface, Some(coded), 3, &part);
-    stage.apply();
-    let list = latch(&mut stage.scene, view, 3);
-    assert_eq!(damage_rects(&list), [pixels(5, 5, 2, 2)]);
-    give_back(&mut stage.scene, list);
+    // The second takes the first's place in the table, freed.
+    let codings = [codings[0], codings[1], VideoCoding::default()];
+    for (frame, coding) in (2..).zip(codings) {
+        stage.batch.set_video_coding(surface, coding);
+        stage.batch.damage_surface(surface, frame, &part);
+        stage.apply();
+        let list = latch(&mut stage.scene, view, frame);
+        assert_eq!(damage_rects(&list), [pixels(4, 4, 20, 20)], "{coding:?}");
+        let entry = entry_of(&list, surface).expect("drawn");
+        assert_eq!(list.video_coding(entry), coding);
+        give_back(&mut stage.scene, list);
+    }
 }
 
 /// A view numbers the lists it gives, and no other: what tells a renderer how old an image is.

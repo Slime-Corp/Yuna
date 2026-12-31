@@ -501,7 +501,7 @@ fn prepare(
             descriptions
                 .entries
                 .iter()
-                .map(|entry| entry.as_ref().map(|interned| interned.description.clone())),
+                .map(|entry| entry.as_ref().map(|interned| interned.meaning.clone())),
         );
         data.descriptions_version = Some(descriptions.version);
     }
@@ -1294,7 +1294,6 @@ impl<'a> Walk<'a> {
                         size: shown.size,
                         generation: surface.generation,
                         source,
-                        coding: shown.coding,
                     },
                     compose(self.transform, surface.transform),
                     surface.generation,

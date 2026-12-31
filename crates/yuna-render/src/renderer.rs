@@ -11,6 +11,7 @@ use ash::vk;
 use drm_fourcc::DrmFormat;
 use yuna_colour::description::TransferFunction;
 use yuna_colour::steps::{AffineFilter, BlendFormat, BlendTarget, FinalSteps};
+use yuna_colour::video::VideoCoding;
 use yuna_scene::{Content, Owner, RenderList};
 use yuna_types::{BufferId, DeviceId, FrameId, PixelRect};
 
@@ -1330,9 +1331,11 @@ impl Entries<'_> {
                 image.map(|image| (Some(image.set), None))
             }
             (Source::Entry(_), Some(Content::Fill(_))) => Some((None, None)),
-            (Source::Entry(_), Some(Content::Buffer { buffer, coding, .. })) => {
+            (Source::Entry(_), Some(Content::Buffer { buffer, .. })) => {
                 let used = self.textures.use_set(*buffer, self.submission);
-                used.map(|(set, video)| (Some(set), video.map(|format| format.numbers(*coding))))
+                let coding =
+                    || entry.map_or_else(VideoCoding::default, |it| self.list.video_coding(it));
+                used.map(|(set, video)| (Some(set), video.map(|format| format.numbers(coding()))))
             }
             (Source::Entry(_), None) => None,
         };

@@ -38,7 +38,6 @@ use std::collections::HashMap;
 
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
-use yuna_colour::video::VideoCoding;
 use yuna_scene::{
     Axis, Batch, BufferSize, Colour, Content, DAMAGE_RECTS, DESCRIPTIONS, Damage, Effects, Filter,
     GROUP_DEPTH, Latch, NewBuffer, NodeId, Owner, Placement, RenderList, Scene, SceneId, Through,
@@ -1099,7 +1098,6 @@ impl Run {
             id: BufferId(self.next_buffer),
             size: BufferSize { width, height },
             bytes: 4 * u64::from(width) * u64::from(height),
-            coding: VideoCoding::default(),
         };
         self.next_buffer += 1;
         self.batch.set_buffer(id, Some(buffer), generation, &rects);

@@ -673,10 +673,10 @@ impl Stage {
             id: self.name(id),
             size: BufferSize { width, height },
             bytes: 2 * u64::from(width) * u64::from(height),
-            coding: video.coding,
         };
         let generation = NEXT.fetch_add(1, Ordering::Relaxed);
         self.batch.set_buffer(node, Some(new), generation, damage);
+        self.batch.set_video_coding(node, video.coding);
         self.buffers.videos.insert(self.name(id), video);
     }
 
@@ -695,7 +695,6 @@ impl Stage {
             id: self.name(id),
             size: BufferSize { width, height },
             bytes: 4 * u64::from(width) * u64::from(height),
-            coding: VideoCoding::default(),
         };
         let generation = NEXT.fetch_add(1, Ordering::Relaxed);
         self.batch.set_buffer(node, Some(new), generation, damage);

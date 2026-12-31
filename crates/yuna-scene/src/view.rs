@@ -186,7 +186,7 @@ impl Record {
 
     /// Whether `self` draws what `old` drew, its content's generation apart: the same place,
     /// region, transform, opacity, corners, description, opaqueness and opaque region, and the same
-    /// source of a buffer of the same size and coding, or the same fill. Floats are compared by their bits.
+    /// source of a buffer of the same size, or the same fill. Floats are compared by their bits.
     /// The buffer itself is not compared: a new one comes with a new generation, whose damage the
     /// surface gives.
     // Always inlined, whatever its callers: called, it cost the walk 2.5 instructions an entry of
@@ -196,21 +196,14 @@ impl Record {
         let (new, old_entry) = (&self.entry, &old.entry);
         let same_content = match (new.content, old_entry.content) {
             (
-                Content::Buffer {
-                    size,
-                    source,
-                    coding,
-                    ..
-                },
+                Content::Buffer { size, source, .. },
                 Content::Buffer {
                     size: old_size,
                     source: old_source,
-                    coding: old_coding,
                     ..
                 },
             ) => {
                 size == old_size
-                    && coding == old_coding
                     && [source.x, source.y, source.w, source.h].map(f64::to_bits)
                         == [old_source.x, old_source.y, old_source.w, old_source.h]
                             .map(f64::to_bits)

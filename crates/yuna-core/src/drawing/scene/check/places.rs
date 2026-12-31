@@ -123,7 +123,10 @@ pub(super) fn check_places(
             contents.check_name(entry, surface);
             (
                 Id::from_wayland_resource(surface),
-                entry_shown(entry, placement, list.opacity_over_all(index)),
+                Shown {
+                    coding: list.video_coding(entry),
+                    ..entry_shown(entry, placement, list.opacity_over_all(index))
+                },
                 entry.opaque,
                 list.opaque_pieces(index).map(pixel_rect).collect(),
             )
@@ -461,9 +464,10 @@ fn far_corner(surface: &WlSurface) -> Option<Point<f64, Buffer>> {
 }
 
 /// What an entry of the list shows, of a surface placed by `placement`, at `opacity`, its groups'
-/// included: Smithay fades each surface alone, by what all of them come to.
+/// included: Smithay fades each surface alone, by what all of them come to. How its video is coded is left
+/// out.
 fn entry_shown(entry: &Entry, placement: Placement, opacity: f32) -> Shown {
-    let Content::Buffer { source, coding, .. } = entry.content else {
+    let Content::Buffer { source, .. } = entry.content else {
         panic!("an entry of a surface draws no buffer: {entry:?}");
     };
     let destination = Rectangle::new(
@@ -502,7 +506,7 @@ fn entry_shown(entry: &Entry, placement: Placement, opacity: f32) -> Shown {
         source: source_of(source, entry.transform, destination, pixels),
         transform: entry.transform,
         opacity,
-        coding,
+        coding: VideoCoding::default(),
         slack,
     }
 }

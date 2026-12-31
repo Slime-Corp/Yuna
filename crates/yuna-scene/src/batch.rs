@@ -97,9 +97,6 @@ pub struct NewBuffer {
     /// by it ([`Batch::create_snapshot`]). One buffer has one figure: while the scene uses it, the
     /// first given holds.
     pub bytes: u64,
-    /// What the surface's client says of how its picture is coded, for a video's: the renderer's to
-    /// read. A change of it alone changes every pixel shown.
-    pub coding: VideoCoding,
 }
 
 /// The kinds of node a batch creates.
@@ -159,6 +156,10 @@ pub(crate) enum Op {
         node: NodeId,
         /// An index into the batch's descriptions.
         description: Option<usize>,
+    },
+    VideoCoding {
+        node: NodeId,
+        coding: VideoCoding,
     },
     Colour {
         node: NodeId,
@@ -223,6 +224,7 @@ impl Op {
             | Op::Radius { node, .. }
             | Op::Opaque { node, .. }
             | Op::Description { node, .. }
+            | Op::VideoCoding { node, .. }
             | Op::Colour { node, .. }
             | Op::Axis { node, .. }
             | Op::SnapsCorner { node, .. }
@@ -244,8 +246,8 @@ impl Op {
 ///
 /// A node is created with its position at the origin of its parent, its size empty, opacity 1, no
 /// corner radius, no clip, no opaque region and no colour description; a surface with no buffer,
-/// the whole buffer as its source, no transform and placed by its edges; a fill transparent
-/// black; a group neither ordered nor snapping its corner. A group's box bounds what it holds
+/// nothing said of its video's coding, the whole buffer as its source, no transform and placed by
+/// its edges; a fill transparent black; a group neither ordered nor snapping its corner. A group's box bounds what it holds
 /// ([`Scene`](crate::Scene)'s documentation): set its size, and a snapshot's or a preview's, which
 /// its window is stretched to.
 #[derive(Debug, Default)]
@@ -462,6 +464,14 @@ impl Batch {
             self.descriptions.len() - 1
         });
         self.ops.push(Op::Description { node, description });
+    }
+
+    /// Sets how the video that a surface shows is coded, as its client says, or nothing
+    /// (`VideoCoding::default()`): the renderer's to read. A change of it changes every pixel shown. It
+    /// is held in the scene's table with the node's description: past [`DESCRIPTIONS`](crate::DESCRIPTIONS)
+    /// distinct pairs, the node is inert.
+    pub fn set_video_coding(&mut self, node: NodeId, coding: VideoCoding) {
+        self.ops.push(Op::VideoCoding { node, coding });
     }
 
     /// Sets a fill's colour.

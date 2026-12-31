@@ -16,6 +16,7 @@ use crate::groups::JoinedGroup;
 use crate::latch::OpaqueRun;
 use crate::nodes::{HistoryStep, changed_since};
 use crate::region::Edges;
+use crate::tables::Meaning;
 use crate::transform::{apply, inverse};
 use crate::{BUFFER_AGES, DescriptionIndex, NodeId, SceneId, ViewId};
 
@@ -60,8 +61,8 @@ pub(crate) struct ListData {
     /// the latch found them. Read only in a list out: a list at home holds older ones.
     pub(crate) opaque_runs: Vec<OpaqueRun>,
     pub(crate) opaque: Vec<Edges>,
-    /// The scene's table of descriptions as it was at the latch, by index.
-    pub(crate) descriptions: Vec<Option<Description>>,
+    /// The scene's table of what colours mean as it was at the latch, by index.
+    pub(crate) descriptions: Vec<Option<Meaning>>,
     /// The version of the table `descriptions` copies.
     pub(crate) descriptions_version: Option<u64>,
     pub(crate) steps: FinalSteps,
@@ -89,8 +90,6 @@ pub enum Content {
         generation: u64,
         /// The part of the buffer shown, in buffer pixels before its transform.
         source: BufferSourceRect,
-        /// How its picture is coded, for a video's, as its surface's client says.
-        coding: VideoCoding,
     },
     /// A solid fill.
     Fill(Colour),
@@ -149,7 +148,8 @@ pub struct Entry {
     /// The radius of its destination's rounded corners, in the view's pixels; through a snapshot or
     /// a preview stretched more along one axis, the lesser stretch's.
     pub corner_radius: f32,
-    /// What its colours mean, in the list's table; none for sRGB.
+    /// What its colours mean, in the list's table: its description and its video's coding; none for sRGB
+    /// whose client says nothing of its coding.
     pub description: Option<DescriptionIndex>,
     /// Whether it covers its whole visible region opaquely: its opacity is 1, its opaque region
     /// covers it, its rounded corners apart, and no group that holds it weighs on it
@@ -347,8 +347,18 @@ impl RenderList {
             .map(|piece| piece.to_pixel_rect())
     }
 
-    /// The colour description at `index` in the scene's table as it was at the latch.
+    /// The colour description at `index` in the scene's table as it was at the latch; none for sRGB.
     pub fn description(&self, index: DescriptionIndex) -> Option<&Description> {
+        self.meaning(index)?.description.as_ref()
+    }
+
+    /// How the video that `entry` shows is coded, as its surface's client says.
+    pub fn video_coding(&self, entry: &Entry) -> VideoCoding {
+        let meaning = entry.description.and_then(|index| self.meaning(index));
+        meaning.map_or_else(VideoCoding::default, |meaning| meaning.coding)
+    }
+
+    fn meaning(&self, index: DescriptionIndex) -> Option<&Meaning> {
         self.data.descriptions.get(index.get())?.as_ref()
     }
 

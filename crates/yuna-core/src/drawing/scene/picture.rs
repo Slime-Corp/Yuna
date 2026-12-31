@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 
+use yuna_colour::video::VideoCoding;
 use yuna_scene::{BufferSize, NewBuffer, Owner, Placement};
 use yuna_types::{
     BufferRect, BufferSourceRect, Point, Rect, Scale, Size, SurfaceId, Transform, WindowId,
@@ -71,6 +72,8 @@ pub(super) struct ShownSurface {
     /// Its opaque region, in [`Picture::opaque`].
     pub opaque: Range<usize>,
     pub buffer: NewBuffer,
+    /// How its video is coded, as its client says; nothing for another picture.
+    pub coding: VideoCoding,
     /// Its content's generation: it grows with each change of its buffer or of what is in it.
     pub generation: u64,
     /// The generation `damage` counts from: what changed since an older one is not known.

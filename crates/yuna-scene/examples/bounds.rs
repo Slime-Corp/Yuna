@@ -23,7 +23,6 @@
 
 use std::process::ExitCode;
 
-use yuna_colour::video::VideoCoding;
 use yuna_scene::{
     Batch, BufferSize, Effects, Latch, NewBuffer, NodeId, Owner, RenderList, Scene, SceneId,
     ViewConfig, ViewId, ZOrder,
@@ -130,7 +129,6 @@ impl Bench {
                 height: 4,
             },
             bytes: 64,
-            coding: VideoCoding::default(),
         }
     }
 

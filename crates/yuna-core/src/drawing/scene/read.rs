@@ -118,6 +118,8 @@ struct ReadBuffer {
 struct ReadContent {
     id: SurfaceId,
     buffer: ReadBuffer,
+    /// What its client says of its video's coding; nothing for another picture.
+    coding: VideoCoding,
     generation: u64,
     damaged_since: u64,
     damage: std::ops::Range<usize>,
@@ -441,7 +443,6 @@ impl Reader {
                         id: BufferId(self.last_buffer),
                         size,
                         bytes: cursor.pixels.len() as u64,
-                        coding: VideoCoding::default(),
                     },
                 }
             }
@@ -469,6 +470,7 @@ impl Reader {
             transform: Transform::Normal,
             opaque: nothing,
             buffer: read.buffer,
+            coding: VideoCoding::default(),
             generation: read.generation,
             damaged_since: read.generation,
             damage: picture.damage.len()..picture.damage.len(),
@@ -638,6 +640,7 @@ impl Reader {
             transform: onto_surface(data.buffer_transform()),
             opaque: opaque..picture.opaque.len(),
             buffer: content.buffer.new,
+            coding: content.coding,
             generation: content.generation,
             damaged_since: content.damaged_since,
             damage: content.damage,
@@ -686,6 +689,7 @@ impl Reader {
                 transform: Transform::Normal,
                 opaque: opaque..picture.opaque.len(),
                 buffer: content.buffer.new,
+                coding: content.coding,
                 generation: content.generation,
                 damaged_since: content.damaged_since,
                 damage: content.damage,
@@ -721,22 +725,17 @@ impl Reader {
             Some((last, buffer, seen)) => ((*last == object).then_some(*buffer), Some(*seen)),
             None => (None, None),
         };
-        let last_coding = read
-            .content
-            .as_ref()
-            .map(|(_, buffer, _)| buffer.new.coding);
-        let mut buffer = match last_buffer {
+        let buffer = match last_buffer {
             Some(buffer) => buffer,
             None => {
                 let shared = read.shared;
                 self.read_buffer(surface, held, shared)?
             }
         };
-        if buffer.is_video {
-            let coding = self.codings.get(&surface.id());
-            buffer.new.coding = coding.copied().unwrap_or_default();
-        }
-        let is_coded_anew = last_coding.is_some_and(|last| last != buffer.new.coding);
+        let coding = match buffer.is_video {
+            true => self.codings.get(&surface.id()).copied(),
+            false => None,
+        };
         if buffer.shm_format.is_none() {
             let device = self.device;
             self.copies.show(buffer.new.id, surface, || {
@@ -754,7 +753,7 @@ impl Reader {
         let read = self.surfaces.get_mut(&surface.id())?;
         let damage = picture.damage.len();
         let damaged_since = read.generation;
-        if last_buffer.is_none() || seen != Some(now) || is_coded_anew {
+        if last_buffer.is_none() || seen != Some(now) {
             read.generation += 1;
             let size = buffer.new.size;
             let changed = data.damage_since(seen);
@@ -783,6 +782,7 @@ impl Reader {
         Some(ReadContent {
             id: read.id,
             buffer,
+            coding: coding.unwrap_or_default(),
             generation: read.generation,
             damaged_since,
             damage: damage..picture.damage.len(),
@@ -826,7 +826,6 @@ impl Reader {
                             // Yuna's own copy of shared memory, 4 bytes a pixel.
                             u64::from(size.width) * u64::from(size.height) * 4
                         }),
-                        coding: VideoCoding::default(),
                     },
                     alpha: buffer_has_alpha(held).unwrap_or(true),
                     shm_format: format,

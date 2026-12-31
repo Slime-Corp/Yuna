@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 use yuna_colour::description::sdr_description;
 use yuna_colour::steps::{BlendFormat, BlendTarget, FinalSteps};
-use yuna_colour::video::VideoCoding;
+use yuna_colour::video::{ChromaSite, VideoCoding};
 use yuna_types::{
     BufferId, BufferRect, BufferSourceRect, ClientId, FrameId, Point, Rect, Scale, Size, Transform,
 };
@@ -474,6 +474,10 @@ enum Raw {
         node: u8,
         which: Option<u8>,
     },
+    VideoCoding {
+        node: u8,
+        which: u8,
+    },
     Colour {
         node: u8,
         alpha: f32,
@@ -587,6 +591,7 @@ fn raw() -> impl Strategy<Value = Raw> {
             .prop_map(|(node, rects)| Raw::Opaque { node, rects }),
         1 => (any::<u8>(), proptest::option::of(any::<u8>()))
             .prop_map(|(node, which)| Raw::Description { node, which }),
+        1 => (any::<u8>(), any::<u8>()).prop_map(|(node, which)| Raw::VideoCoding { node, which }),
         1 => (any::<u8>(), prop_oneof![10 => Just(1.0f32), 10 => Just(0.5), 1 => Just(2.0)])
             .prop_map(|(node, alpha)| Raw::Colour { node, alpha }),
         1 => (any::<u8>(), any::<u8>()).prop_map(|(node, axis)| Raw::Axis { node, axis }),
@@ -693,7 +698,6 @@ fn new_buffer(id: u8, (width, height): (u32, u32)) -> NewBuffer {
         id: BufferId(u64::from(id % 8)),
         size: BufferSize { width, height },
         bytes: 1 + u64::from(id % 8),
-        coding: VideoCoding::default(),
     }
 }
 
@@ -779,6 +783,13 @@ fn write(batch: &mut Batch, scene: &mut Scene, ids: &mut Ids, raw: &Raw) {
             if let Some(node) = ids.pick(scene, *node, NodeState::Live) {
                 let description = which.map(|which| description(80 + u32::from(which % 4)));
                 batch.set_description(node, description.as_ref());
+            }
+        }
+        Raw::VideoCoding { node, which } => {
+            if let Some(node) = ids.pick(scene, *node, NodeState::Live) {
+                let site = ChromaSite::ALL.get(usize::from(which % 3)).copied();
+                let site = site.filter(|_| !which.is_multiple_of(3));
+                batch.set_video_coding(node, VideoCoding { codes: None, site });
             }
         }
         Raw::Colour { node, alpha } => {
@@ -1657,7 +1668,6 @@ fn frames_in_flight_lowered_keep_the_lists_out_counted() {
                 height: 10,
             },
             bytes: 400,
-            coding: VideoCoding::default(),
         }),
         1,
         &[],

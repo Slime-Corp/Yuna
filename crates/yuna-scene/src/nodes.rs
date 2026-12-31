@@ -2,7 +2,6 @@
 //! them, counted by owner against the bounds.
 
 use rustc_hash::FxHashMap;
-use yuna_colour::video::VideoCoding;
 use yuna_types::{BufferRect, BufferSourceRect, ClientId, Point, Rect, Size, Transform};
 
 use crate::batch::{Axis, BufferSize, Colour, Placement};
@@ -136,13 +135,11 @@ pub(crate) struct Surface {
     pub(crate) history: UploadHistory,
 }
 
-/// The buffer a surface shows: its slot in the scene's table of buffers, its size, and what the surface's
-/// client says of its coding.
+/// The buffer a surface shows: its slot in the scene's table of buffers, and its size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ShownBuffer {
     pub(crate) slot: u32,
     pub(crate) size: BufferSize,
-    pub(crate) coding: VideoCoding,
 }
 
 #[derive(Debug, Clone, Default)]
