@@ -797,6 +797,55 @@ fn a_drag_cancelled_gives_the_pointer_back_and_the_next_waits_for_a_motion() {
 }
 
 #[test]
+fn a_button_held_when_all_grabs_end_is_released_to_nobody() {
+    let mut stage = Stage::new();
+    stage.go(50.0, 50.0);
+    stage.press();
+    let press = stage.serial;
+    // The session is locked: only another client's surface is found from now on.
+    stage.desktop.0 = vec![(C, TWO, point(0.0, 0.0))];
+    let (_, events) = stage.call(|seat, stamp, space, out| seat.end_grabs(stamp, space, out));
+    assert_eq!(
+        told(&events),
+        ["leave 1", "frame", "enter 3 50 50", "frame"]
+    );
+    assert_eq!(stage.drag(ONE, press).0, Err(DragRefusal));
+    assert_eq!(told(&stage.release()), [""; 0]);
+    // The next press is the other client's.
+    assert_eq!(stage.press().len(), 2);
+}
+
+#[test]
+fn a_drag_ends_without_a_drop_when_all_grabs_end() {
+    let mut stage = Stage::new();
+    stage.go(50.0, 50.0);
+    stage.press();
+    stage.drag(ONE, stage.serial).0.expect("started");
+    stage.go(250.0, 50.0);
+    stage.desktop.0.clear();
+    let (_, events) = stage.call(|seat, stamp, space, out| seat.end_grabs(stamp, space, out));
+    assert_eq!(told(&events), ["drag leave 3", "drag ended false"]);
+    assert_eq!(told(&stage.release()), [""; 0]);
+}
+
+#[test]
+fn menus_are_dismissed_when_all_grabs_end_and_give_the_keyboard_back() {
+    let mut stage = Stage::new();
+    stage.focus(A, ONE);
+    stage.go(50.0, 50.0);
+    stage.press();
+    let press = stage.serial;
+    stage.popup(MENU, A, press).0.expect("granted");
+    stage.release();
+    let (_, events) = stage.call(|seat, stamp, space, out| seat.end_grabs(stamp, space, out));
+    assert!(events.contains(&Event::DismissPopups(vec![MENU])));
+    assert_eq!(stage.seat.popups(), []);
+    assert_eq!(stage.seat.keyboard_on().map(|on| on.surface), Some(A));
+    // The press that opened it opens no other.
+    assert_eq!(stage.popup(SUBMENU, A, press).0, Err(PopupRefusal::Serial));
+}
+
+#[test]
 fn a_drag_out_of_a_menu_leaves_the_menu_open() {
     let mut stage = Stage::new();
     stage.focus(A, ONE);

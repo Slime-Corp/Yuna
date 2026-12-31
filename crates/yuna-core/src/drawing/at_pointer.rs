@@ -133,7 +133,10 @@ impl State {
             }
             shows
         };
-        for (id, from_pointer) in [self.x11.drags.icon(), cursor].into_iter().flatten() {
+        // A drag that goes on though the session is locked leads nowhere, and its icon is what a program
+        // behind draws.
+        let icon = self.x11.drags.icon().filter(|_| !self.is_locked());
+        for (id, from_pointer) in [icon, cursor].into_iter().flatten() {
             let Some(surface) = self.wl_surface_of(&id) else {
                 continue;
             };

@@ -304,6 +304,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell` and `xdg-decoration` in front of the layout; `Toplevel`, the record both shells' windows share |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
+| [`session_lock/`](../crates/yuna-core/src/session_lock/mod.rs), [`locking.rs`](../crates/yuna-core/src/locking.rs) | `ext-session-lock-v1` ([rules](rules/session-lock.md)): who holds the lock and its surfaces, a module [in the new shape](#the-boundary); what a lock does to the picture, the captures and the input |
 | [`popups.rs`](../crates/yuna-core/src/popups.rs) | `xdg_popup`: placement, grabs, dismissal |
 | [`activation.rs`](../crates/yuna-core/src/activation.rs) | `xdg-activation-v1`: tokens, activation, urgent windows |
 | [`dialog.rs`](../crates/yuna-core/src/dialog.rs) | `xdg-dialog-v1`: the modal hint, read and not used yet |
@@ -436,6 +437,8 @@ step; in short:
   same way, so that no client waits for ever. Those waiting for callbacks are kept in a set
   ordered by when each is due (`HiddenFrames`): the deadline takes the windows due, never walks
   every window.
+- **While the session is locked** ([rules](rules/session-lock.md)), every window, bar and X11 menu counts as hidden, and
+  the scene, locked too, draws the lock's surfaces alone, over black. Each output keeps which lock its screen showed.
 - **Minimised windows** are hidden, told `suspended`, and called back never: their client, or a
   command, asked them to disappear ([ADR-0168](adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)). They count among no
   hidden windows waiting, so nothing of Yuna runs for them until activation or `FocusWindow`
@@ -975,7 +978,7 @@ Smithay's surface data ([`waits.rs`](../crates/yuna-core/src/waits.rs),
   view of what it may ask; the module returns its changes, events and protocol errors among them, and
   the core applies them before the request returns. Its checks of a commit run before Smithay applies it.
 - When the surface is destroyed, each module drops its record.
-- On it: colour management, the X11 shell and layer-shell. Xdg-shell, viewporter and fractional scale are
+- On it: colour management, the X11 shell, layer-shell and the session's lock. Xdg-shell, viewporter and fractional scale are
   still Smithay's, until M2.13 and M2.15.
 
 ### Colours

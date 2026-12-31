@@ -38,6 +38,7 @@ use crate::drawing::captures_out::{ClientEnd, bytes_of};
 use crate::drawing::changes::Watch;
 use crate::drawing::fences::FenceId;
 use crate::drawing::recovery::CAPTURE_AGAIN;
+use crate::locking::LOCKED;
 use crate::output::OutputMode;
 use crate::screencopy::ClientFrame;
 use crate::state::State;
@@ -604,15 +605,18 @@ pub(crate) enum Failure {
     Unwritten,
 }
 
-/// Why window `window` cannot be captured: hidden, with what shows it.
-fn hidden(window: WindowId) -> String {
-    format!(
-        "window {} is hidden: show its workspace with `workspaces focus`, or scroll it into view",
-        window.0
-    )
-}
-
 impl State {
+    /// Why window `window`, on no output, cannot be captured, with what shows it.
+    fn why_hidden(&self, window: WindowId) -> String {
+        if self.is_locked() {
+            return LOCKED.to_owned();
+        }
+        format!(
+            "window {} is hidden: show its workspace with `workspaces focus`, or scroll it into view",
+            window.0
+        )
+    }
+
     /// Asks a capture of `target` on the seat's output, at `size`, scaled down to `most`
     /// pixels a side at most. Refused, with what
     /// to do, for an output or a window it has not, a hidden window, and a region off its
@@ -666,10 +670,11 @@ impl State {
                         Error::Refused(format!("no window {} on seat {}", window.0, seat.0))
                     })?;
                 match toplevel.shown_on {
+                    _ if self.is_locked() => return Err(Error::Refused(LOCKED.to_owned())),
                     // Every output's refresh is armed while the layout waits to be arranged.
                     _ if self.layout_dirty => None,
                     Some(output) => Some(output),
-                    None => return Err(Error::Refused(hidden(window))),
+                    None => return Err(Error::Refused(self.why_hidden(window))),
                 }
             }
         };
@@ -1046,7 +1051,7 @@ impl State {
         let toplevel = surface.and_then(|surface| self.toplevels.get(surface));
         toplevel
             .and_then(|toplevel| toplevel.shown_on)
-            .ok_or_else(|| hidden(window))
+            .ok_or_else(|| self.why_hidden(window))
     }
 
     /// Once a refresh arranged the windows, before it draws: each capture that waited for it takes its
@@ -1128,6 +1133,32 @@ impl State {
             self.capture_ready(capture);
         }
         self.arm_cursors();
+    }
+
+    /// The captures of a frame drawn already, whose output no longer shows it, take the next one.
+    pub(crate) fn captures_take_the_next_frame(&mut self) {
+        for pending in &mut self.captures.pending {
+            pending.frame = None;
+        }
+    }
+
+    /// Fails the captures of a window that wait: the session is locked.
+    pub(crate) fn fail_captures_of_windows(&mut self) {
+        let are_they = |pending: &PendingCapture| {
+            let target = match pending.destination {
+                Destination::Agent { target, .. } => target,
+                _ => return false,
+            };
+            matches!(target, CaptureTarget::Window(_))
+        };
+        for destination in self.withdraw_captures(are_they) {
+            fail(
+                &mut self.captures.done,
+                destination,
+                LOCKED,
+                Failure::ForNow,
+            );
+        }
     }
 
     /// Fails every capture that waits on output `id`, saying `why`.

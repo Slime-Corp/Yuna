@@ -29,7 +29,7 @@ use yuna_colour::steps::{BlendFormat, BlendTarget};
 use yuna_motion::Drawn;
 use yuna_render::{Frame, RenderError, Renderer};
 use yuna_scene::{
-    Batch, Damage, Effects, Inert, Latch, NodeState, RenderList, Scene, SceneId, ViewId,
+    Batch, Damage, Effects, Inert, Latch, NodeState, Refusal, RenderList, Scene, SceneId, ViewId,
     ViewRefusal,
 };
 use yuna_types::{DeviceId, OutputId, PixelRect};
@@ -55,6 +55,8 @@ pub(crate) struct SceneFeed {
     batch: Batch,
     effects: Effects,
     trees: FxHashMap<OutputId, OutputTree>,
+    /// Whether the scene is locked: it then draws the lock's nodes alone, whatever else it was fed.
+    is_locked: bool,
     reader: Reader,
     /// Checks each list, in the tests ([`Config::check_scene`](crate::Config::check_scene)).
     check: Option<FrameCheck>,
@@ -109,6 +111,7 @@ impl SceneFeed {
             batch: Batch::new(),
             effects: Effects::new(),
             trees: FxHashMap::default(),
+            is_locked: false,
             reader: Reader::new(longest_side, device),
             check: is_checked.then(|| FrameCheck::new(longest_side)),
             target: BlendTarget::sdr(BlendFormat::Unorm8),
@@ -246,6 +249,19 @@ impl SceneFeed {
         Ok(drawn)
     }
 
+    /// Locks or unlocks the scene as `state` is, in a batch of its own, which no change of a picture may
+    /// have refused. A feed made anew, after a GPU was lost, is locked here too.
+    fn follow_lock(&mut self, state: &State) -> Result<(), Refusal> {
+        let is_locked = state.is_locked();
+        if self.is_locked != is_locked {
+            self.batch.clear();
+            self.batch.set_locked(is_locked);
+            self.scene.apply(&self.batch, &mut self.effects)?;
+            self.is_locked = is_locked;
+        }
+        Ok(())
+    }
+
     /// Feeds the scene the frame of output `index` of `state`. A batch the scene refused, then took
     /// whole, is logged: the frame is right all the same.
     fn feed_to_draw(
@@ -255,6 +271,8 @@ impl SceneFeed {
         shown: (&[Drawn], &ShownMenus),
     ) -> Result<(), Error> {
         let id = state.outputs[index].id;
+        self.follow_lock(state)
+            .map_err(|refusal| no_frame(id, refusal))?;
         let fed = self.feed(state, index, shown);
         // What the scene refuses is a bug of this feed: in the tests, it fails the test.
         assert!(
@@ -393,6 +411,9 @@ impl SceneFeed {
             return;
         };
         let output = &state.outputs[index];
+        if let Latch::List(list) = latch {
+            assert_eq!(list.locked(), state.is_locked(), "a list of the other side");
+        }
         assert!(
             self.reader
                 .names_only_live(|object| state.display_handle.object_info(object.clone()).is_ok()),

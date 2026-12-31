@@ -303,18 +303,16 @@ impl State {
     /// applies what they held just before it, or once this round's requests are handled if it is a
     /// synchronised subsurface's, which applies nothing by itself.
     pub(crate) fn commit_asked(&mut self, surface: &WlSurface) {
-        let (buffer, removed, is_layer_surface) = with_states(surface, |states| {
-            let is_layer_surface = states.role == Some(yuna_wayland::layer_shell::SURFACE_ROLE);
+        let (buffer, removed, role) = with_states(surface, |states| {
+            let role = states.role;
             let mut attributes = states.cached_state.get::<SurfaceAttributes>();
             match &attributes.pending().buffer {
-                Some(BufferAssignment::NewBuffer(buffer)) => {
-                    (Some(buffer.clone()), false, is_layer_surface)
-                }
-                Some(BufferAssignment::Removed) => (None, true, is_layer_surface),
-                None => (None, false, is_layer_surface),
+                Some(BufferAssignment::NewBuffer(buffer)) => (Some(buffer.clone()), false, role),
+                Some(BufferAssignment::Removed) => (None, true, role),
+                None => (None, false, role),
             }
         });
-        if is_layer_surface {
+        if role == Some(yuna_wayland::layer_shell::SURFACE_ROLE) {
             let change = match (&buffer, removed) {
                 (Some(_), _) => BufferChange::Attached,
                 (None, true) => BufferChange::Removed,
@@ -323,6 +321,10 @@ impl State {
             if self.layer_shell_pre_commit(surface, change) {
                 return;
             }
+        } else if role == Some(yuna_wayland::session_lock::SURFACE_ROLE)
+            && self.lock_surface_pre_commit(surface)
+        {
+            return;
         }
         let drawing = buffer
             .as_ref()

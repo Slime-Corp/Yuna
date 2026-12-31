@@ -31,6 +31,7 @@ use crate::drawing::capture::Failure;
 use crate::drawing::flights::Flight;
 use crate::drawing::frames::FailedDrawings;
 use crate::drawing::render::Target;
+use crate::session_lock::LockNumber;
 use crate::showing::{HeldFeedback, ToShow};
 use crate::state::State;
 use yuna_colour::description::{Monitor, PG32UCDM, sdr_description};
@@ -363,6 +364,9 @@ pub(crate) struct OutputState {
     pub last_late: RefreshAt,
     /// The presentation feedback of frames drawn, held until their refresh.
     pub held_feedback: Vec<HeldFeedback>,
+    /// The last lock of the session that it showed a frame of (`locking.rs`); none for a new output,
+    /// which a locker waits for too.
+    pub showed_lock: Option<LockNumber>,
     /// Its recent drawings, from which its lead is predicted.
     pub drawings: Drawings,
     /// The windows it shows, bottom to top, as the layout last arranged them: their places.
@@ -600,6 +604,7 @@ impl State {
             last_refresh: creation,
             last_late: creation,
             held_feedback: Vec::new(),
+            showed_lock: None,
             drawings: Drawings::default(),
             placed: Vec::new(),
             covered: false,
@@ -714,7 +719,7 @@ impl State {
             self.flight_resized(index, old);
         } else if rescaled {
             output.target.draw_whole();
-            self.flight_rescaled(index);
+            self.supersede_flight(index);
         }
         if retimed {
             // The refresh a frame was promised is still presented as promised.
@@ -758,6 +763,7 @@ impl State {
         // After the scale, so that a bar draws once, at the new one.
         if resized || rescaled {
             self.layer_shell_output_configured(id);
+            self.lock_output_configured(id);
         }
         if resized || rescaled {
             self.fail_captures(
@@ -805,8 +811,8 @@ impl State {
         }
     }
 
-    /// Tells every surface of the windows and layer surfaces shown on output `id`, their popups'
-    /// included, the output's scale.
+    /// Tells every surface of the windows and the layer surfaces shown on output `id`, their popups'
+    /// included, and of its lock surface, shown yet or not, the output's scale.
     fn tell_scale_of(&mut self, id: OutputId) {
         let shown: Vec<WlSurface> = self
             .toplevels
@@ -817,8 +823,9 @@ impl State {
         for root in shown {
             self.for_each_window_tree(&root, |tree| self.tell_preferred_scale(tree, id));
         }
-        for layer_surface in self.mapped_layer_surfaces_on(id) {
-            self.tell_preferred_scale(&layer_surface, id);
+        let of_the_lock = self.lock_surface_made_for(id);
+        for surface in self.mapped_layer_surfaces_on(id).iter().chain(&of_the_lock) {
+            self.tell_preferred_scale(surface, id);
         }
     }
 
@@ -866,6 +873,7 @@ impl State {
             self.hidden_window_may_wait(&root);
         }
         self.layer_shell_output_removed(id);
+        self.lock_output_removed(id);
         self.clock.disarm(Deadline::Refresh(id));
         self.clock.disarm(Deadline::Presentation(id));
         self.clock.disarm(Deadline::ShowAgain(id));
@@ -895,6 +903,7 @@ impl State {
         tracing::info!(output = id.0, "virtual output removed");
         // The outputs left, which take its workspaces, show the change at once (ADR-0052).
         self.mark_layout_changed(Change::InstantFor(BTreeSet::from([seat])));
+        self.lock_waits_for_one_output_less();
     }
 
     /// Every output, in the order they were created.

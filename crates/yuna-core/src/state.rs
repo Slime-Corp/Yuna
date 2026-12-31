@@ -51,6 +51,7 @@ use yuna_wayland::layer_shell::{
     SurfaceEvent, SurfaceRequest,
 };
 use yuna_wayland::seat::CURSOR_ROLE;
+use yuna_wayland::session_lock::SURFACE_ROLE as LOCK_SURFACE_ROLE;
 
 use crate::clock::{Clock, monotonic_now};
 use crate::compositor::Counters;
@@ -187,6 +188,8 @@ pub(crate) struct State {
     pub waits: crate::waits::Waits,
     /// `wlr-layer-shell-unstable-v1`, Yuna's first protocol module in its new shape (M2.21).
     pub layer_shell: crate::layer_shell::LayerShell,
+    /// `ext-session-lock-v1`: whether the session is locked, and by whom (`locking.rs`).
+    pub session_lock: crate::session_lock::SessionLock,
 }
 
 impl State {
@@ -333,6 +336,13 @@ impl State {
                     crate::security_context::is_trusted,
                 );
                 crate::layer_shell::LayerShell::default()
+            },
+            session_lock: {
+                yuna_wayland::create_session_lock_global::<State>(
+                    dh,
+                    crate::security_context::is_trusted,
+                );
+                crate::session_lock::SessionLock::default()
             },
         };
         if served != ServedSeat::Owner {
@@ -544,6 +554,9 @@ impl CompositorHandler for State {
         if get_role(surface) == Some(LAYER_SURFACE_ROLE) {
             self.layer_shell_surface_destroyed(surface);
         }
+        if get_role(surface) == Some(LOCK_SURFACE_ROLE) {
+            self.lock_surface_gone(surface);
+        }
         self.surface_leaves_seat(surface);
     }
 }
@@ -559,8 +572,9 @@ impl State {
             .get(&toplevel.id())
             .and_then(|toplevel| toplevel.shown_on)
             .or_else(|| {
-                self.layer_shell
-                    .output_of(&yuna_wayland::ObjectId::from_raw(root.id()))
+                let root = yuna_wayland::ObjectId::from_raw(root.id());
+                let of_the_lock = || self.session_lock.output_of(&root);
+                self.layer_shell.output_of(&root).or_else(of_the_lock)
             });
         if let Some(output) = shown_on {
             self.schedule_refresh_for_content(output, DrawCause::Commit(client_number(surface)));
@@ -640,6 +654,8 @@ impl State {
             self.x11_menu_committed(&root);
         } else if get_role(&root) == Some(LAYER_SURFACE_ROLE) {
             self.layer_shell_committed(&root, &surfaces);
+        } else if get_role(&root) == Some(LOCK_SURFACE_ROLE) {
+            self.lock_surface_committed(&root, &surfaces);
         } else if matches!(get_role(&root), Some(CURSOR_ROLE | DRAG_ICON_ROLE)) {
             let offset = with_states(&root, |states| {
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
@@ -665,7 +681,7 @@ impl State {
     }
 }
 
-fn output_of_object(
+pub(crate) fn output_of_object(
     display: &DisplayHandle,
     outputs: &[OutputState],
     output: &yuna_wayland::ObjectId,
@@ -731,6 +747,15 @@ impl ShmHandler for State {
 
 impl OutputHandler for State {}
 
+/// Whether `surface` has a buffer attached that no commit took yet.
+pub(crate) fn has_pending_buffer(surface: &WlSurface) -> bool {
+    with_states(surface, |states| {
+        let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+        let pending = &attributes.pending().buffer;
+        matches!(pending, Some(BufferAssignment::NewBuffer(_)))
+    })
+}
+
 /// Narrow read-only view of [`State`] passed to [`crate::layer_shell::LayerShell`].
 struct LayerShellCoreView<'a> {
     display_handle: &'a DisplayHandle,
@@ -741,7 +766,7 @@ struct LayerShellCoreView<'a> {
 
 /// Resolves a `yuna_wayland::ObjectId` to a live `WlSurface` whose Smithay `SurfaceUserData` is
 /// still attached (returns `None` during or after `wl_surface` destruction).
-fn live_wl_surface(
+pub(crate) fn live_wl_surface(
     display_handle: &DisplayHandle,
     id: &yuna_wayland::ObjectId,
 ) -> Option<WlSurface> {
@@ -773,16 +798,7 @@ impl crate::layer_shell::LayerShellView for LayerShellCoreView<'_> {
         let Some(wl) = live_wl_surface(self.display_handle, surface) else {
             return false;
         };
-        with_states(&wl, |states| {
-            matches!(
-                states
-                    .cached_state
-                    .get::<SurfaceAttributes>()
-                    .pending()
-                    .buffer,
-                Some(BufferAssignment::NewBuffer(_))
-            )
-        })
+        has_pending_buffer(&wl)
     }
 
     fn output_of(&self, output: &yuna_wayland::ObjectId) -> Option<OutputId> {
@@ -934,7 +950,7 @@ impl State {
                     let covered = self
                         .output_index(output)
                         .is_some_and(|index| self.outputs[index].covered);
-                    if under_fullscreen && covered {
+                    if self.is_locked() || under_fullscreen && covered {
                         // Nothing to draw, and a refresh would hold back the game's own: what
                         // uncovers it draws it. Its client is called back as a hidden window's.
                         self.arm_hidden_frames();
@@ -990,7 +1006,7 @@ impl State {
             let index = self.output_index(output);
             index.is_some_and(|index| self.outputs[index].covered)
         };
-        if self.layer_shell.is_hidden(&id, covered) {
+        if self.is_locked() || self.layer_shell.is_hidden(&id, covered) {
             crate::drawing::frames::discard_presentation_feedback(root);
         }
     }
@@ -1046,9 +1062,9 @@ impl State {
     }
 
     /// Those that output `index` shows: under a fullscreen window that covers it, the `overlay`
-    /// layer's alone.
+    /// layer's alone; none while the session is locked.
     pub(crate) fn shown_layer_surfaces_on(&self, index: usize) -> Vec<WlSurface> {
-        if self.layer_shell.is_empty() {
+        if self.layer_shell.is_empty() || self.is_locked() {
             return Vec::new();
         }
         let output = &self.outputs[index];
@@ -1060,14 +1076,16 @@ impl State {
             .collect()
     }
 
-    /// The layer surfaces that a fullscreen window hides, with when each was last called back: they
-    /// get their frame callbacks at the hidden windows' rate (`frames.rs`).
+    /// The layer surfaces that a fullscreen window hides, all of them while the session is locked,
+    /// with when each was last called back: they get their frame callbacks at the hidden windows'
+    /// rate (`frames.rs`).
     pub(crate) fn covered_layer_surfaces(&self) -> Vec<(WlSurface, Option<Duration>)> {
+        let is_locked = self.is_locked();
         self.outputs
             .iter()
-            .filter(|output| output.covered)
+            .filter(|output| is_locked || output.covered)
             .flat_map(|output| self.layer_shell.mapped_surfaces_on(output.id))
-            .filter(|(_, under_fullscreen)| *under_fullscreen)
+            .filter(|(_, under_fullscreen)| is_locked || *under_fullscreen)
             .filter_map(|(id, _)| {
                 let last = self.layer_shell.last_called_back(id);
                 self.wl_surface_of(id).map(|surface| (surface, last))

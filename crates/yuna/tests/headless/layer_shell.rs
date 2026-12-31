@@ -26,6 +26,7 @@ use yuna_ipc::Command;
 use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::client::{Client, Feedback, ProtocolError, sealed_memory_file};
+use crate::lock_client::Locker;
 use crate::seats::settle;
 use crate::{
     BLUE, OUTPUT, RED, agents_compositor, assert_rests, manual_compositor, open_and_commit, owner,
@@ -2002,6 +2003,79 @@ fn a_menu_does_not_take_the_keyboard_from_an_exclusive_surface() {
     holder.roundtrip(&mut compositor);
     assert_eq!(app.state.popup_done_count, 1);
     assert_eq!(holder.state.keyboard_surface.as_ref(), Some(&prompt));
+}
+
+/// While the session is locked, a bar shows nowhere, neither the pointer nor the keyboard finds it,
+/// though it asks the keyboard alone, and what it draws is told not shown; it comes back as it was.
+#[test]
+fn a_bar_is_behind_the_sessions_lock() {
+    let (mut compositor, output) = agents_output(full_hd());
+    let mut shell = LayerClient::connect(&mut compositor);
+    shell.bind_seat_devices(&mut compositor);
+    let bar = (Layer::Overlay, Anchor::Top | Anchor::Left, (400, 100));
+    let exclusive = KeyboardInteractivity::Exclusive;
+    let index = show_layer(&mut compositor, &mut shell, bar, exclusive, GREEN);
+    let surface = shell.state.surfaces[index].surface.clone();
+    assert_eq!(shell.state.keyboard_surface.as_ref(), Some(&surface));
+    move_to(&mut compositor, output, (50.0, 50.0));
+    shell.roundtrip(&mut compositor);
+    assert_eq!(shell.state.pointer_surface.as_ref(), Some(&surface));
+
+    let mut locker = Locker::connect(&mut compositor);
+    let draw = |shell: &LayerClient| {
+        let presentation = shell.state.presentation.as_ref().expect("wp_presentation");
+        presentation.feedback(&surface, &shell.queue.handle(), ());
+        surface.frame(&shell.queue.handle(), OfAFrame);
+        shell.attach(index, 400, 100, YELLOW);
+        surface.commit();
+    };
+    // One image that no frame showed yet as the session locks, one drawn since.
+    draw(&shell);
+    shell.roundtrip(&mut compositor);
+    let lock = locker.lock();
+    let covering = locker.add_surface(lock, "HEADLESS-1");
+    locker.roundtrip(&mut compositor);
+    shell.roundtrip(&mut compositor);
+    assert_eq!(shell.state.shown, [false]);
+    settle(&mut compositor);
+    shell.roundtrip(&mut compositor);
+    let called_back = shell.state.called_back;
+    draw(&shell);
+    shell.roundtrip(&mut compositor);
+    locker.show(covering, 0xFF_00_00_00);
+    locker.roundtrip(&mut compositor);
+    let by = Duration::from_millis(100);
+    compositor.advance(by).expect("the clock moves");
+    locker.roundtrip(&mut compositor);
+    shell.roundtrip(&mut compositor);
+    assert_eq!(locker.surface(covering).called_back, 1);
+    let own = shell.state.called_back;
+    assert_eq!(
+        own, called_back,
+        "the locker's frame calls back nobody else"
+    );
+    settle(&mut compositor);
+    shell.roundtrip(&mut compositor);
+    assert_eq!(shell.state.called_back, called_back + 1);
+    click(&mut compositor, output, (60.0, 60.0));
+    compositor.tap_keys("a").expect("a key");
+    shell.roundtrip(&mut compositor);
+    assert_eq!(pixel_at(&mut compositor, output, 50, 50), 0xFF_00_00_00);
+    assert_eq!(shell.state.keyboard_surface, None);
+    assert_eq!(shell.state.pointer_surface, None);
+    assert!(shell.state.keys_pressed.is_empty());
+    assert!(shell.state.pointer_buttons.is_empty());
+    assert_eq!(shell.state.shown, [false, false]);
+    assert_rests(&mut compositor);
+
+    locker.unlock(lock);
+    locker.roundtrip(&mut compositor);
+    settle(&mut compositor);
+    move_to(&mut compositor, output, (50.0, 50.0));
+    shell.roundtrip(&mut compositor);
+    assert_eq!(pixel_at(&mut compositor, output, 50, 50), YELLOW);
+    assert_eq!(shell.state.keyboard_surface.as_ref(), Some(&surface));
+    assert_eq!(shell.state.pointer_surface.as_ref(), Some(&surface));
 }
 
 proptest! {

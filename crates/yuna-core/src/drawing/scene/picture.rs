@@ -31,13 +31,16 @@ pub(super) enum GroupKey {
     Popup(SurfaceId),
     /// A layer surface (`wlr-layer-shell-unstable-v1`), by its root surface.
     Layer(SurfaceId),
+    /// The surface of the session's locker (`ext-session-lock-v1`): it alone shows while the session is
+    /// locked, in a group of Yuna's own.
+    Lock(SurfaceId),
 }
 
 /// A window, a popup or an X11 menu: a group of the scene, whose box cuts what it holds.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ShownGroup {
     pub key: GroupKey,
-    /// Its client, which its nodes count against.
+    /// Its client, which its nodes count against; a lock's group alone is Yuna's.
     pub owner: Owner,
     /// Its box on the output, in logical units from the output's corner.
     pub place: Place,

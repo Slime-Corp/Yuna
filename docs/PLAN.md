@@ -52,11 +52,14 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   `yuna-socket`; the agents' server, `yuna-mcp`; and `yuna`, the program alone. They reach the core by its public interface, and a
   change in one of them no longer builds it. The drawing and the captures are a part apart in it. Each field left in
   `State` names the milestone that takes it out, in `crates/map.toml`.
+- **M2.27, the session lock**: done on 2026-12-31 ([rules](rules/session-lock.md)). A locker locks a headless Yuna through
+  `ext-session-lock-v1`: from its request on nothing of the session shows, in captures neither, and it alone has the input.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
-  ([owner runs](owner-runs.md)); then the go for `ext-session-lock-v1`, which has no file yet,
-  and for touch driven by a test ([the order](plan/README.md)).
+  ([owner runs](owner-runs.md)).
+- **Next: touch driven by a test**, on the owner's go of 2026-12-31, in a session that begins by writing its file
+  ([the order](plan/README.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.
@@ -67,7 +70,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 | Stage | Goal | Status |
 |---|---|---|
 | 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.18, M2.20 to M2.24, M2.26 done |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.18, M2.20 to M2.24, M2.26, M2.27 done |
 | 2b, 2c | A desktop to log in to; the features | After 2a's gate |
 
 ## Ideas

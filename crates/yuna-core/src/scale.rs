@@ -72,14 +72,15 @@ impl State {
         }
     }
 
-    /// The output the toplevel or layer surface whose surface is `window` is shown on.
+    /// The output the toplevel, layer surface or lock surface whose surface is `window` is shown on.
     fn output_showing(&self, window: &WlSurface) -> Option<OutputId> {
         self.toplevels
             .get(&window.id())
             .and_then(|toplevel| toplevel.shown_on)
             .or_else(|| {
-                self.layer_shell
-                    .output_of(&yuna_wayland::ObjectId::from_raw(window.id()))
+                let window = yuna_wayland::ObjectId::from_raw(window.id());
+                let of_the_lock = || self.session_lock.output_of(&window);
+                self.layer_shell.output_of(&window).or_else(of_the_lock)
             })
             .or_else(|| self.output_of_pointer_surface(window))
     }
