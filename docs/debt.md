@@ -303,10 +303,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   captures without pause: 2 in 30 s, over 415 captures, a few frames after a copy; up to 8 in 10 s
   ([measurements](measurements.md#m210--captures-while-two-programs-draw-2026-12-29)). Their cause is not known: the
   copies, the images' encoding and the drawing share the processor. Kept: 4K at 240 Hz is the GPU's.
-- Smithay `8fd9fe0` ignores what `ext-image-copy-capture-v1` calls protocol errors: a buffer
-  attached or damaged after `capture`, a damage of no area, a second `capture`; a `capture`
-  without a buffer fails the frame rather than end the client with `no_buffer`. Fixing it needs
-  a patch to Smithay.
 - No test covers a dmabuf that its client's GPU uses again between Yuna's wait for it and the copy, which refuses it
   (`ClientDmabuf::copy_target`): the tests' dmabufs carry no fence of their own. Kept until a test can hold one busy.
 - On a manual clock, a capture copied has no time limit until the clock reaches its frame's
@@ -1131,7 +1127,7 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 50 fields implements 9 of Smithay's handler traits on
+- One `State` of 50 fields implements 7 of Smithay's handler traits on
   2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).

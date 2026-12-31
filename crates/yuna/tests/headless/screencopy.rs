@@ -18,6 +18,7 @@ use yuna_types::{OutputId, PixelRect};
 use crate::capture_client::{CaptureClient, FailureReason, Format};
 use crate::client::Client;
 use crate::on_output;
+use crate::wlr_capture_client::WlrCaptureClient;
 use crate::{BLUE, RED, agents_compositor, assert_rests, run_armed_deadlines};
 
 pub(crate) fn small_output() -> OutputMode {
@@ -405,4 +406,126 @@ fn a_buffer_with_its_own_stride_and_offset_takes_the_frame() {
     // Past the output's size, the buffer keeps what it held.
     assert_eq!(capture.pixel(frame, 650, 100), [0, 0, 0, 0]);
     assert_eq!(capture.pixel(frame, 100, 380), [0, 0, 0, 0]);
+}
+
+/// The sessions of a cursor alone are stopped, and asking a second of one cursor session ends its client
+/// alone.
+#[test]
+fn a_cursors_session_is_stopped_and_a_second_ends_its_client() {
+    let mut compositor = agents_compositor();
+    let output = compositor.add_output(small_output()).expect("an output");
+    let name = format!("HEADLESS-{}", output.0);
+    let mut capture = CaptureClient::connect(&mut compositor);
+    let session = capture.start_cursor_sessions(&name, 1);
+    capture.roundtrip(&mut compositor);
+    assert!(capture.session(session).stopped);
+
+    capture.start_cursor_sessions(&name, 2);
+    let error = capture.client.protocol_error(&mut compositor);
+    let cursors = "ext_image_copy_capture_cursor_session_v1".to_owned();
+    assert_eq!((error.interface, error.code), (cursors, 1));
+    Client::connect(&mut compositor).roundtrip(&mut compositor);
+}
+
+/// What the protocol does not allow ends its client with the error that it names, and Yuna goes on.
+#[test]
+fn what_a_frame_does_not_allow_ends_its_client_alone() {
+    type Step = fn(&mut CaptureClient, &str, usize);
+    const FRAME: &str = "ext_image_copy_capture_frame_v1";
+    let cases: [(&str, u32, &str, Step); 6] = [
+        (
+            "ext_image_copy_capture_manager_v1",
+            1,
+            "an unknown option",
+            |capture, name, _| {
+                capture.start_session_with_bits(name, 2);
+            },
+        ),
+        (
+            "ext_image_copy_capture_session_v1",
+            1,
+            "a second frame",
+            |capture, _, session| {
+                capture.frame_alone(session);
+                capture.frame_alone(session);
+            },
+        ),
+        (FRAME, 1, "no buffer", |capture, _, session| {
+            capture.frame_alone(session).capture();
+        }),
+        (FRAME, 2, "damage of no size", |capture, _, session| {
+            capture.frame_alone(session).damage_buffer(0, 0, 0, 1);
+        }),
+        (FRAME, 3, "captured twice", |capture, _, session| {
+            let frame = capture.capture(session, Format::Argb8888, 640, 360);
+            capture.request_capture(frame);
+        }),
+        (FRAME, 3, "damage once captured", |capture, _, session| {
+            let frame = capture.capture(session, Format::Argb8888, 640, 360);
+            capture.frame_object(frame).damage_buffer(0, 0, 1, 1);
+        }),
+    ];
+    let mut compositor = agents_compositor();
+    let output = compositor.add_output(small_output()).expect("an output");
+    let name = format!("HEADLESS-{}", output.0);
+    for (interface, code, what, step) in cases {
+        let mut capture = CaptureClient::connect(&mut compositor);
+        let session = capture.start_session(&name);
+        step(&mut capture, &name, session);
+        let error = capture.client.protocol_error(&mut compositor);
+        let given = (error.interface.as_str(), error.code);
+        assert_eq!(given, (interface, code), "{what}");
+    }
+    Client::connect(&mut compositor).roundtrip(&mut compositor);
+}
+
+/// A frame made before its output went, and captured after, is answered.
+#[test]
+fn a_frame_captured_once_its_session_is_over_fails() {
+    let mut compositor = agents_compositor();
+    compositor.add_output(small_output()).expect("an output");
+    let output = compositor.add_output(small_output()).expect("another");
+    let name = format!("HEADLESS-{}", output.0);
+    let mut capture = CaptureClient::connect(&mut compositor);
+    let session = capture.start_session(&name);
+    let frame = capture.attach(session, Format::Argb8888, (640, 360), 640 * 4, 0);
+    capture.roundtrip(&mut compositor);
+    compositor.remove_output(output).expect("removed");
+    capture.request_capture(frame);
+    capture.roundtrip(&mut compositor);
+    assert!(capture.session(session).stopped);
+    assert_eq!(capture.frame(frame).failed, Some(FailureReason::Stopped));
+}
+
+/// Nothing is kept of a client that captured through both protocols and left: neither its objects, nor
+/// what it last copied.
+#[test]
+fn nothing_is_kept_of_a_client_that_captured() {
+    let mut compositor = agents_compositor();
+    let output = compositor.add_output(small_output()).expect("an output");
+    let name = format!("HEADLESS-{}", output.0);
+    let mut capture = CaptureClient::connect(&mut compositor);
+    capture.start_cursor_sessions(&name, 1);
+    let session = capture.start_session(&name);
+    let frame = capture.capture(session, Format::Argb8888, 640, 360);
+    capture.roundtrip(&mut compositor);
+    let mut older = WlrCaptureClient::connect(&mut compositor);
+    let copied = older.frame(&name, None);
+    older.copy(copied, Format::Xrgb8888, (640, 360), false);
+    older.roundtrip(&mut compositor);
+    run_armed_deadlines(&mut compositor);
+    capture.roundtrip(&mut compositor);
+    older.roundtrip(&mut compositor);
+    assert!(capture.frame(frame).ready && older.events(copied).ready());
+    // Two sources, a cursor's session, two sessions, a frame and a last copy; a manager, a frame and a last
+    // copy.
+    assert_eq!(compositor.capture_records(), [7, 3]);
+
+    drop((capture, older));
+    for _ in 0..4 {
+        compositor
+            .dispatch(Some(Duration::ZERO))
+            .expect("dispatched");
+    }
+    assert_eq!(compositor.capture_records(), [0, 0]);
 }

@@ -23,12 +23,10 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use smithay::utils::{Physical, Rectangle};
-use wayland_server::Resource;
-use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_output::RefreshAt;
 use yuna_render::{Readback, RenderError};
 use yuna_types::{FrameId, OutputId, PixelRect, Rect, WindowId};
+use yuna_wayland::{ClientId, ObjectId};
 
 use crate::Error;
 use crate::clock::Deadline;
@@ -40,7 +38,7 @@ use crate::drawing::fences::FenceId;
 use crate::drawing::recovery::CAPTURE_AGAIN;
 use crate::locking::LOCKED;
 use crate::output::OutputMode;
-use crate::screencopy::ClientFrame;
+use crate::screencopy::{ClientFrame, ShmBuffer};
 use crate::state::State;
 use crate::wlr_screencopy::{WlrBuffer, WlrFrame};
 
@@ -494,8 +492,8 @@ pub(crate) enum Destination {
         /// Whether it asks what shows at the pointer.
         with_pointer: bool,
     },
-    /// A Wayland client's frame of `ext-image-copy-capture-v1` (`screencopy.rs`).
-    Client(ClientFrame),
+    /// A Wayland client's frame of `ext-image-copy-capture-v1` (`screencopy.rs`), and where it goes.
+    Client(ClientFrame, ShmBuffer),
     /// A Wayland client's frame of `wlr-screencopy-unstable-v1` (`wlr_screencopy.rs`), and where it
     /// goes.
     Wlr(WlrFrame, WlrBuffer),
@@ -516,7 +514,7 @@ impl Destination {
     pub(crate) fn with_pointer(&self) -> bool {
         match self {
             Destination::Agent { with_pointer, .. } => *with_pointer,
-            Destination::Client(frame) => frame.with_pointer(),
+            Destination::Client(frame, _) => frame.with_pointer(),
             Destination::Wlr(frame, _) => frame.with_pointer(),
             Destination::Nobody(_) => false,
         }
@@ -526,7 +524,7 @@ impl Destination {
     fn withdraw(&mut self) -> Destination {
         let asker = match self {
             Destination::Agent { .. } | Destination::Nobody(Asker::Agent) => Asker::Agent,
-            Destination::Client(frame) => Asker::Client(frame.client().clone()),
+            Destination::Client(frame, _) => Asker::Client(frame.client().clone()),
             Destination::Wlr(frame, _) => Asker::Client(frame.client().clone()),
             Destination::Nobody(Asker::Client(client)) => Asker::Client(client.clone()),
         };
@@ -746,37 +744,43 @@ impl State {
 
     /// A frame may outlive its buffer, even while waiting for damage on an idle output.
     /// Abandon a submitted write under the same lock as each band of pixels.
-    pub(crate) fn capture_buffer_destroyed(&mut self, buffer: &WlBuffer) {
-        let uses_buffer = |pending: &PendingCapture| match &pending.destination {
-            Destination::Client(frame) => frame.buffer() == *buffer,
-            Destination::Wlr(frame, _) => frame.buffer == buffer.id(),
-            Destination::Agent { .. } | Destination::Nobody(_) => false,
-        };
-        if self.captures.pending.iter().any(uses_buffer) {
-            for destination in self.withdraw_captures(uses_buffer) {
-                fail(
-                    &mut self.captures.done,
-                    destination,
-                    "its buffer was destroyed",
-                    Failure::Unwritten,
-                );
-            }
-        }
-        let abandoned = self.captures.out.abandon(|end| match end {
-            ClientEnd::Ext(frame) => frame.buffer() == *buffer,
-            ClientEnd::Wlr(frame) => frame.buffer == buffer.id(),
-        });
-        if !abandoned.is_empty() {
-            for end in abandoned {
+    pub(crate) fn capture_buffer_destroyed(&mut self, buffer: &ObjectId) {
+        let ended =
+            self.take_client_captures(|frame| frame.goes_to(buffer), |frame| frame.goes_to(buffer));
+        if !ended.is_empty() {
+            for end in ended {
                 end.fail(Failure::Unwritten);
             }
             self.reconsider_waiting_captures();
         }
     }
 
-    /// Forgets the clients' frames that `are_they` names, which wait for their frame.
-    pub(crate) fn forget_client_captures(&mut self, are_they: impl Fn(&Destination) -> bool) {
-        self.withdraw_captures(|pending| are_they(&pending.destination));
+    /// Takes out the clients' frames, waiting or copied now, that `is_ext` and `is_wlr` name among each
+    /// protocol's: nothing more is written into their buffers. They are told nothing yet.
+    pub(crate) fn take_client_captures(
+        &mut self,
+        is_ext: impl Fn(&ClientFrame) -> bool,
+        is_wlr: impl Fn(&WlrFrame) -> bool,
+    ) -> Vec<ClientEnd> {
+        let are_they = |pending: &PendingCapture| match &pending.destination {
+            Destination::Client(frame, _) => is_ext(frame),
+            Destination::Wlr(frame, _) => is_wlr(frame),
+            Destination::Agent { .. } | Destination::Nobody(_) => false,
+        };
+        let mut taken = Vec::new();
+        if self.captures.pending.iter().any(are_they) {
+            let withdrawn = self.withdraw_captures(are_they).into_iter();
+            taken.extend(withdrawn.filter_map(|destination| match destination {
+                Destination::Client(frame, _) => Some(ClientEnd::Ext(frame)),
+                Destination::Wlr(frame, _) => Some(ClientEnd::Wlr(frame)),
+                Destination::Agent { .. } | Destination::Nobody(_) => None,
+            }));
+        }
+        taken.extend(self.captures.abandon(|end| match end {
+            ClientEnd::Ext(frame) => is_ext(frame),
+            ClientEnd::Wlr(frame) => is_wlr(frame),
+        }));
+        taken
     }
 
     /// Takes out the captures `are_they` names, which wait for their frame, and gives where each was
@@ -1252,7 +1256,7 @@ fn fail(
 ) {
     match destination {
         Destination::Agent { ticket, .. } => captured.push((ticket, Err(why.to_owned()))),
-        Destination::Client(frame) => frame.fail(failure),
+        Destination::Client(frame, _) => frame.fail(failure),
         Destination::Wlr(frame, _) => frame.fail(),
         Destination::Nobody(_) => {}
     }

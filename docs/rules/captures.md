@@ -1,7 +1,7 @@
 # Captures, and what they hide
 
 Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawing/captures_out.rs`, `crates/yuna-core/src/drawing/capture_task.rs`, `crates/yuna-core/src/drawing/at_pointer.rs`,
-`crates/yuna-core/src/drawing/named_cursors.rs`, `crates/yuna-core/src/screencopy.rs`, `crates/yuna-core/src/wlr_screencopy.rs`, `crates/yuna-mcp/src/captures.rs`,
+`crates/yuna-core/src/drawing/named_cursors.rs`, `crates/yuna-mcp/src/captures.rs`,
 `crates/yuna-scene/src/latch.rs`, `crates/yuna-scene/src/view.rs`
 
 ## When and how
@@ -45,13 +45,7 @@ Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawi
 
 ## What a client gets
 
-- **Both protocols, for every client outside a sandbox, on its own seat's outputs.** `wlr-screencopy` stays while a tool of the
-  owner's speaks it alone. Refused: agents' seats alone, where other projects' tests, which run `yuna --headless`, would
-  lose them.
-- **A failed or abandoned copy consumes no damage**: the next request has the same picture, even at rest. Checked by
-  `only_a_delivered_picture_makes_the_next_copy_wait` and `a_frame_refused_leaves_its_picture_to_the_next`.
-- **Each region has its own damage history.** Checked by `only_the_same_region_asked_again_waits` and
-  `a_region_has_its_own_history_across_submissions`.
+[A page of its own](captures-for-clients.md).
 
 ## What the scene hides from a capture
 
