@@ -115,6 +115,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed ([rules](rules/seat.md)) | `yuna-types` |
 | `yuna-clock` | the time, real or manual, and a set of deadlines, each armed once at most; its user names them | nothing |
 | `yuna-loop` | the event loop: descriptors, timers, wakes and bounded channels, each with its name, served in rounds ([rules](rules/event-loop.md)); level 2 of the map | `yuna-clock`, rustix |
+| `yuna-cursor` | the machine's cursor themes: the pictures of a cursor that a program only names, read from files, so called from a task; not wired yet ([M2.26](plan/m2.26-cursor-themes.md)); level 2 of the map | rustix |
 | `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
 | `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
@@ -145,7 +146,7 @@ One Cargo workspace; its crates live in `crates/`.
   lavapipe, or with `--gpu` the GPU's Vulkan driver, loaded; Xwayland, which draws with EGL on a GPU, found on `PATH`; and `dbus-daemon` for the seats' accessibility
   and session buses, named by `YUNA_DBUS_DAEMON`, else found on `PATH`. The development shell and
   Yuna's package give them all (`flake.nix`).
-- The rules: `yuna-types`, `yuna-clock`, `yuna-colour`, `yuna-headless`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-motion`, `yuna-output`, `yuna-scene`, `yuna-seat` and `yuna-surfaces` hold no
+- The rules: `yuna-types`, `yuna-clock`, `yuna-colour`, `yuna-cursor`, `yuna-headless`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-motion`, `yuna-output`, `yuna-scene`, `yuna-seat` and `yuna-surfaces` hold no
   Wayland or Smithay object;
   `yuna-types` depends on nothing; no crate re-exports another's types, but for a few of `yuna-core`'s: each names the crate
   that defines them ([the core](rules/core.md)); `yuna-bench` depends on nothing of `yuna`, so that it measures Yuna as it measures the
@@ -1403,6 +1404,9 @@ and each test file's documentation says what the file covers.
   modifiers and go; its keymaps are tested beside their code.
 - **The event loop**: `crates/yuna-loop/tests/rounds.rs`, one test per behaviour; `references/loop/` plays random scripts on calloop and
   on `yuna-loop`, and compares what ran, in which order.
+- **The cursor themes**: `crates/yuna-cursor/tests/`: `pictures.rs`, a cursor's file, right, faulty or hostile; `themes.rs`, which
+  theme's cursor is found. `references/cursor/` gives `yuna-cursor` and libXcursor the same random files and folders, and by hand the
+  machine's own themes.
 - **Wayland's messages**: `crates/yuna-wayland/tests/`: `wire/`, one test per behaviour, libwayland's own cases among them;
   `exhausted.rs`, a program of its own, whose limit of open files it changes; `listening.rs`, the socket. `references/wayland/`
   compares random sessions, the generated types and the trace with libwayland's. `crates/yuna-wayland-generator/tests/` reads
@@ -1526,7 +1530,8 @@ To add a test:
   (`crates/yuna/tests/headless/input_fuzzing.rs`). `scripts/fuzz.sh` runs them in the `fuzz` shell,
   on a pinned nightly toolchain, and `fuzz.yml` weekly.
 - [`references/`](../references/wayland/Cargo.toml): the libraries that judge what Yuna writes itself, in projects of their own as
-  `fuzz/` is. `loop/` plays the same scripts on calloop and on `yuna-loop`. `wayland/` sends the same bytes to libwayland
+  `fuzz/` is. `cursor/` gives libXcursor and `yuna-cursor` the same cursor themes. `loop/` plays the same scripts on calloop and on
+  `yuna-loop`. `wayland/` sends the same bytes to libwayland
   and to `yuna-wayland`, and measures what a message costs on each.
 - `deny.toml`: the dependency policy. `clippy.toml`: the rule that every thread goes through
   the table of tasks, and the refusal of `thread_local!`. `crates/map.toml`: the crate map.

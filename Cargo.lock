@@ -992,6 +992,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "yuna-cursor"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rustix",
+]
+
+[[package]]
 name = "yuna-headless"
 version = "0.1.0"
 dependencies = [

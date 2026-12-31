@@ -20,7 +20,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # What Yuna writes itself beside the library that judges it (docs/rules/independence.md).
-REFERENCES=(references/loop references/wayland)
+REFERENCES=(references/cursor references/loop references/wayland)
 
 step() { printf '\n==> %s\n' "$*"; }
 

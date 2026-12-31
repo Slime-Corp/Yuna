@@ -1,0 +1,33 @@
+# libXcursor, in C, beside Yuna's own reading of the cursor themes (crates/yuna-cursor): the tests give both the same
+# files and the same folders, and compare the pictures that each finds (docs/rules/independence.md).
+#
+#   nix develop -c scripts/check.sh only references
+#
+# By hand, every cursor of the themes that this machine has:
+#
+#   nix develop -c cargo run --manifest-path references/cursor/Cargo.toml --example machine
+#
+# A project of its own, outside Yuna's workspace, as references/wayland is, with its own Cargo.lock, which holds Yuna's
+# versions of the rest: `scripts/check.sh only rules` says when it no longer does.
+[package]
+name = "yuna-cursor-reference"
+description = "libXcursor beside Yuna's own reading of the cursor themes"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+yuna-cursor = { path = "../../crates/yuna-cursor" }
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+
+[workspace]

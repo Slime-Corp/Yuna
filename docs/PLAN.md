@@ -31,6 +31,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **M2.12f, the seat's rest**: done on 2026-12-30, and M2.12 with it. The debts left by M2.12e are paid: why a client left and the
   connections refused are told, and a drag's icon and the cursor that a program draws
   show in the captures that ask them ([captures](rules/captures.md)).
+- **M2.26, the cursor themes**: taken on 2026-12-30 ([its file](plan/m2.26-cursor-themes.md)), which the owner moved here from Stage 2b.
+  M2.26a, the crate that reads them, `yuna-cursor`, is written and reads what libXcursor reads. **Next**: M2.26b, wired after M2.23.
 - **M2.22, the outputs**: done on 2026-12-30 ([rules](rules/outputs.md)). Every output's frames go to a screen behind one
   contract, held by `yuna-clock`, `yuna-output` and `yuna-headless`; the headless tests run on the virtual screens, and again
   on played ones that are busy, late, refuse or go away. The drawing and the captures leave `State` with
@@ -52,7 +54,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
-  ([owner runs](owner-runs.md)); what a capture shows of a cursor that a program only names, nothing today ([debt](debt.md)); whether
+  ([owner runs](owner-runs.md)); what cursor shows where no theme is installed; whether
   a capture of an output at rest may delay a program's frame, or be answered a refresh later ([debt](debt.md)); then
   the go for `ext-session-lock-v1`, which has no file yet, and for touch driven by a test ([the order](plan/README.md)).
 - **Field watch** every six weeks

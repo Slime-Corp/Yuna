@@ -166,11 +166,11 @@ read again.
   loop would wait there until another program connects. Linux has no accept that never waits on a
   shared socket. Kept: an engine is no sandboxed program, and already acts as the user.
 - A cursor that a program names (`cursor-shape-v1`: an arrow, a hand) rather than draws is recorded, not
-  drawn: a capture that asks the cursor shows none then. Waits for the owner: a plain arrow now, or
-  nothing until the cursor themes of Stage 2b.
+  drawn: a capture that asks the cursor shows none then. Paid at
+  [M2.26](plan/m2.26-cursor-themes.md).
 - An X11 program's cursor on an output of a fractional scale is as large as whole logical units, so up to
   a pixel larger or smaller than XWayland drew it, and filtered (`scene/read.rs`): seen in the captures
-  that ask the cursor alone. Read in the code, not measured. Paid with the cursor themes, at Stage 2b.
+  that ask the cursor alone. Read in the code, not measured. Paid at M2.26.
 - A cursor whose colour description alone changes is no news to a recorder that waits for some (`scene::shown_in`). No program is
   known to do so. Paid with the scene's colours, which are not fed yet.
 - An X11 drag's icon is a menu, drawn in its output's image, and so in every capture; a Wayland drag's shows

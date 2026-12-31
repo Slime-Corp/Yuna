@@ -185,6 +185,8 @@ expect_stopped references "a faulty message answered otherwise than libwayland d
     "sed -i 's/^const INVALID_METHOD: u32 = .*;$/const INVALID_METHOD: u32 = 2;/' crates/yuna-wayland/src/wire/server.rs"
 expect_stopped references "a source run after another disabled it, otherwise than by calloop" "the_same_callbacks_run_in_the_same_order \\.\\.\\. FAILED" \
     "sed -i 's/.filter(|entry| entry.enabled) else/.filter(|_| true) else/' crates/yuna-loop/src/event_loop.rs"
+expect_stopped references "a cursor taken from another size than by libXcursor" "the_same_file_gives_the_same_pictures \\.\\.\\. FAILED" \
+    "sed -i 's/its_size.abs_diff(size) < nearest/its_size.abs_diff(size) <= nearest/' crates/yuna-cursor/src/pictures.rs"
 expect_stopped rustdoc "a broken link in the code's documentation" "Nowhere" \
     "printf '\n/// See [Nowhere].\npub fn documented() {}\n' >> crates/yuna-layout/src/lib.rs"
 expect_stopped dependencies "a crate under a licence GPL-3.0-or-later cannot take" "BUSL" \

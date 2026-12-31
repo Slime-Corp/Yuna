@@ -128,6 +128,10 @@
         YUNA_LIBWAYLAND_INCLUDE = "${pkgs.lib.getDev pkgs.wayland}/include";
         YUNA_WAYLAND_SCANNER = "${pkgs.lib.getBin pkgs.wayland-scanner}/bin/wayland-scanner";
 
+        # libXcursor, whose answers judge Yuna's own reading of the cursor themes (references/cursor): that project
+        # alone links it.
+        YUNA_LIBXCURSOR = "${pkgs.lib.getLib pkgs.libxcursor}/lib";
+
         # The official descriptions of Wayland's protocols, from which crates/yuna-wayland-generator
         # writes Yuna's code of them: the core's comes with libwayland's sources.
         YUNA_WAYLAND_XML = "${pkgs.wayland-scanner.out}/share/wayland";
