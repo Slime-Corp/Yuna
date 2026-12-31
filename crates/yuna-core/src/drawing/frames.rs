@@ -128,15 +128,13 @@ impl State {
         self.layout_dirty = true;
         self.events.focus_may_have_moved();
         self.layout_change = std::mem::take(&mut self.layout_change).and(change);
-        let ids: Vec<OutputId> = self.outputs.iter().map(|o| o.id).collect();
-        for id in ids {
-            if let Some(index) = self.output_index(id) {
-                let output = &mut self.outputs[index];
-                output.content_pending = true;
-                if let Some(cause) = cause {
-                    output.draw_causes.note(cause);
-                }
+        for index in 0..self.outputs.len() {
+            let output = &mut self.outputs[index];
+            output.content_pending = true;
+            if let Some(cause) = cause {
+                output.draw_causes.note(cause);
             }
+            let id = output.id;
             self.arm_refresh(id);
         }
     }

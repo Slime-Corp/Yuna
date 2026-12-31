@@ -19,10 +19,10 @@
 //!
 //! A window's state (floating, fullscreen, full width, pinned, minimised) is where it lies in its
 //! workspace. Its record keeps it too, so that reading it searches nothing ([`Layout::window_state`]).
-//! One place writes it there: `Layout::record_states`, at the end of every operation, in one walk of
-//! the seat's windows, since an operation on one window may change another's state. It notes the
-//! windows it changed for, for whoever follows them ([`Layout::take_changed`]). The invariants' check
-//! compares the records with the workspaces.
+//! `Layout::record_states` writes it there, at the end of every operation, since an operation on one
+//! window may change another's state; fake fullscreen, which no place in a workspace tells, is written
+//! by the operation that sets it. The windows changed are noted, for whoever follows them
+//! ([`Layout::take_changed`]). The invariants' check compares the records with the workspaces.
 
 use std::collections::{HashMap, HashSet};
 
@@ -50,6 +50,8 @@ pub struct Layout {
     windows: Windows,
     /// The windows whose state changed since they were last taken; none that closed.
     changed: FxHashSet<WindowId>,
+    /// The windows apart before the operation, empty between two: its memory alone is kept.
+    apart_before: Vec<WindowId>,
     /// The ids of the workspaces and columns the model creates, for all seats.
     ids: Ids,
 }
@@ -76,6 +78,23 @@ pub(crate) struct WindowRecord {
     floating_rect: Option<Rect>,
     /// It floated before going fullscreen, and floats again when it leaves fullscreen.
     float_after_fullscreen: bool,
+    /// It is among its seat's windows apart ([`Seat::apart`]).
+    is_apart: bool,
+}
+
+impl WindowRecord {
+    /// Puts `state`, that its workspace gives it, in the record; says whether that changes it.
+    fn set_state(&mut self, state: WindowState) -> bool {
+        // A window floats back on leaving fullscreen only through `set_fullscreen`; fullscreen
+        // ended any other way (focus moving in dwindle, a window joining its column, a tiling
+        // switch) leaves it tiled, so the promise is dropped.
+        self.float_after_fullscreen &= state.fullscreen;
+        let state = WindowState {
+            fake_fullscreen: self.state.fake_fullscreen,
+            ..state
+        };
+        std::mem::replace(&mut self.state, state) != state
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +107,9 @@ struct Seat {
     detached: Vec<Workspace>,
     /// Special workspaces not shown.
     hidden_specials: Vec<Workspace>,
+    /// Its windows whose recorded state is not the default one ([`Layout::record_states`]); one that
+    /// closed, until the operation ends.
+    apart: Vec<WindowId>,
 }
 
 impl Seat {
@@ -181,6 +203,7 @@ impl Layout {
             seats: Vec::new(),
             windows: Windows::default(),
             changed: FxHashSet::default(),
+            apart_before: Vec::new(),
             ids: Ids::default(),
         })
     }
@@ -410,7 +433,7 @@ impl Layout {
 
     /// Runs after every change: removes the workspaces that have no reason to exist, gives every
     /// output the workspaces it must have, puts every view back on its focused window, and records
-    /// every window's state.
+    /// the windows' states.
     fn tidy(&mut self, si: usize) {
         let Options {
             gap,
@@ -466,27 +489,38 @@ impl Layout {
     }
 
     /// Puts each window's state in its record, as its workspace has it, and notes the windows whose
-    /// state changed ([`Layout::take_changed`]).
+    /// state changed ([`Layout::take_changed`]). Only the windows apart are read, those in another state
+    /// than the default now or before: a walk of them all would weigh on every operation.
     fn record_states(&mut self, si: usize) {
+        let mut before = std::mem::take(&mut self.apart_before);
+        let mut now = std::mem::take(&mut self.seats[si].apart);
+        std::mem::swap(&mut before, &mut now);
+        for window in &before {
+            if let Some(record) = self.windows.get_mut(window) {
+                record.is_apart = false;
+            }
+        }
         for workspace in self.seats[si].workspaces() {
-            workspace.window_states(|window, state| {
-                let Some(record) = self.windows.get_mut(&window) else {
-                    return;
-                };
-                let state = WindowState {
-                    fake_fullscreen: record.state.fake_fullscreen,
-                    ..state
-                };
-                if record.state != state {
-                    record.state = state;
-                    self.changed.insert(window);
+            workspace.states_apart(|window, state| {
+                now.push(window);
+                if let Some(record) = self.windows.get_mut(&window) {
+                    record.is_apart = true;
+                    if record.set_state(state) {
+                        self.changed.insert(window);
+                    }
                 }
-                // A window floats back on leaving fullscreen only through `set_fullscreen`;
-                // fullscreen ended any other way (focus moving in dwindle, a window joining its
-                // column, a tiling switch) leaves it tiled, so the promise is dropped.
-                record.float_after_fullscreen &= state.fullscreen;
             });
         }
+        for window in before.drain(..) {
+            if let Some(record) = self.windows.get_mut(&window)
+                && !record.is_apart
+                && record.set_state(WindowState::default())
+            {
+                self.changed.insert(window);
+            }
+        }
+        self.seats[si].apart = now;
+        self.apart_before = before;
     }
 
     /// Records whether `window` is fake fullscreen, which its workspace does not know.
@@ -512,6 +546,7 @@ impl Layout {
             active: 0,
             detached: Vec::new(),
             hidden_specials: Vec::new(),
+            apart: Vec::new(),
         });
         Ok(())
     }
@@ -1285,6 +1320,7 @@ impl Layout {
                 state: WindowState::default(),
                 floating_rect: None,
                 float_after_fullscreen: false,
+                is_apart: false,
             },
         );
         let home = match slot {
@@ -2385,8 +2421,7 @@ impl Layout {
     /// The name of the workspace `workspace`, wherever it is, special ones and those without an
     /// output included; none for an unnamed workspace and for one the model does not hold. Its
     /// cost grows with the workspaces, never with the windows: what names the workspace of a
-    /// window [`Layout::arrange`] placed, from its [`Placed::workspace`], where
-    /// [`Layout::window`] would also read the window's state from its workspace's windows.
+    /// window [`Layout::arrange`] placed, from its [`Placed::workspace`].
     pub fn workspace_name(&self, workspace: WorkspaceId) -> Option<&str> {
         self.seats
             .iter()
@@ -2531,26 +2566,31 @@ impl Layout {
         self.check_ids()
     }
 
-    /// Each window's record has the state that its workspace gives it.
+    /// Each window's record has the state that its workspace gives it, the default one for a window that
+    /// its workspace does not hold apart.
     fn check_window_states(&self) -> Result<(), String> {
-        let mut wrong = None;
+        let mut apart = FxHashMap::default();
         for workspace in self.seats.iter().flat_map(Seat::workspaces) {
-            workspace.window_states(|window, held| {
-                let recorded = self.window_state(window).map(|state| WindowState {
-                    fake_fullscreen: false,
-                    ..state
-                });
-                if recorded != Some(held) {
-                    wrong = Some(format!(
-                        "{window:?} is recorded {recorded:?}, its workspace holds it {held:?}"
-                    ));
-                }
+            workspace.states_apart(|window, state| {
+                apart.insert(window, state);
             });
+        }
+        for (window, record) in self.windows.iter() {
+            let held = WindowState {
+                fake_fullscreen: record.state.fake_fullscreen,
+                ..apart.get(window).copied().unwrap_or_default()
+            };
+            if record.state != held {
+                let recorded = record.state;
+                return Err(format!(
+                    "{window:?} is recorded {recorded:?}, its workspace holds it {held:?}"
+                ));
+            }
         }
         if let Some(closed) = self.changed.iter().find(|w| !self.windows.contains_key(w)) {
             return Err(format!("{closed:?} closed, and is told changed"));
         }
-        wrong.map_or(Ok(()), Err)
+        Ok(())
     }
 
     /// Checks the index of each window's workspace both ways, against `seen`, the seat and the

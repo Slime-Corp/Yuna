@@ -1,9 +1,10 @@
 //! Following the layout allocates nothing, once warm: an operation's update, the arrangement and
 //! the windows told read back, and each frame of the motion it starts, for the operations of the
-//! parity script's `motion` and the others an owner repeats, on two outputs, in every tiling.
+//! parity script's `motion` and the others an owner repeats, on two outputs, in every tiling, with
+//! motion whole and reduced.
 //!
 //! The operations themselves are not counted: one may allocate, as a new column or a workspace
-//! made does. The count comes from a global allocator that counts while the check turns it on: a
+//! made does. Nor is a workspace arranged for the first time, which takes the memory it keeps. The count comes from a global allocator that counts while the check turns it on: a
 //! test binary of its own with no test harness (`Cargo.toml`), so that no other thread allocates
 //! while it counts.
 
@@ -63,7 +64,7 @@ type Operation = fn(&mut Layout) -> Result<(), LayoutError>;
 
 /// One round: each operation with its name. A round ends as it began, but for the order of the
 /// windows of a workspace.
-const ROUND: [(&str, Operation); 14] = [
+const ROUND: [(&str, Operation); 24] = [
     ("two shown", |l| l.focus_workspace(SEAT, "two")),
     ("one shown", |l| l.focus_workspace(SEAT, "one")),
     ("a window moved to two", |l| {
@@ -77,6 +78,10 @@ const ROUND: [(&str, Operation); 14] = [
     ("the focus left", |l| l.focus(SEAT, Direction::Left)),
     ("a window moved", |l| l.move_focused(SEAT, Direction::Right)),
     ("a window floated", |l| l.set_floating(WindowId(1), true)),
+    ("a window pinned", |l| l.set_pinned(WindowId(1), true)),
+    ("a window no longer pinned", |l| {
+        l.set_pinned(WindowId(1), false)
+    }),
     ("a window tiled", |l| l.set_floating(WindowId(1), false)),
     ("a window fullscreen", |l| {
         l.set_fullscreen(WindowId(2), true)
@@ -84,9 +89,30 @@ const ROUND: [(&str, Operation); 14] = [
     ("a window no longer so", |l| {
         l.set_fullscreen(WindowId(2), false)
     }),
+    ("a window to the special", |l| {
+        l.move_to_special(SEAT, "aside")
+    }),
+    ("the special shown", |l| l.toggle_special(SEAT, "aside")),
+    ("the special hidden", |l| l.toggle_special(SEAT, "aside")),
+    ("the special shown again", |l| {
+        l.toggle_special(SEAT, "aside")
+    }),
+    ("its window floated", |l| float_focused(l, true)),
+    ("its window tiled", |l| float_focused(l, false)),
+    ("its window moved back", |l| {
+        l.move_to_workspace(SEAT, "one")
+    }),
+    ("the special left", |l| l.focus_workspace(SEAT, "one")),
     ("a window minimised", |l| l.minimise(WindowId(3))),
     ("a window back", |l| l.focus_window(WindowId(3))),
 ];
+
+fn float_focused(layout: &mut Layout, floating: bool) -> Result<(), LayoutError> {
+    let focused = layout
+        .focused(SEAT)
+        .expect("the special workspace's window");
+    layout.set_floating(focused, floating)
+}
 
 /// The rounds before the counted ones: the memory kept from one update to the next has met every
 /// size the operations ask, on each of the two sides it turns between.
@@ -114,11 +140,15 @@ fn a_layout(tiling: Tiling) -> Layout {
     for name in ["two", "one"] {
         layout.focus_workspace(SEAT, name).expect("a workspace");
     }
-    for n in 1..=6 {
+    for n in 1..=7 {
         layout
             .open_window(SEAT, WindowId(n), OpenOptions::default())
             .expect("a window opened");
     }
+    // One stays on the special workspace, which lasts as the others do.
+    layout
+        .move_to_special(SEAT, "aside")
+        .expect("a window aside");
     layout
 }
 
@@ -128,9 +158,16 @@ fn main() {
     assert_eq!(boxed, 1);
 
     let mut allocating = Vec::new();
-    for tiling in [Tiling::Scrolling, Tiling::Dwindle] {
+    let reduced = [false, true];
+    let cases = [Tiling::Scrolling, Tiling::Dwindle]
+        .into_iter()
+        .flat_map(|tiling| reduced.map(|reduced_motion| (tiling, reduced_motion)));
+    for (tiling, reduced_motion) in cases {
         let mut layout = a_layout(tiling);
-        let mut motion = Motion::new(Settings::default());
+        let mut motion = Motion::new(Settings {
+            reduced_motion,
+            ..Settings::default()
+        });
         let mut now = Duration::from_secs(10);
         motion.update(&layout, now, Change::Instant);
         let mut frame = Frame::default();
@@ -154,7 +191,7 @@ fn main() {
                 });
                 if round >= WARM_ROUNDS && (updating, drawing) != (0, 0) {
                     allocating.push(format!(
-                        "{tiling:?}, {name}, round {round}: {updating} updating, {drawing} \
+                        "{tiling:?}, reduced: {reduced_motion}, {name}, round {round}: {updating} updating, {drawing} \
                          drawing, moving: {moving}"
                     ));
                 }

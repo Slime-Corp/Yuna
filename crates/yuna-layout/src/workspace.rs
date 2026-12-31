@@ -188,28 +188,31 @@ impl Workspace {
         self.is_tiled(window) || self.floating.contains(window)
     }
 
-    /// Every window with its state here, the tiled ones, the floating ones, then the minimised ones,
-    /// in one walk: what its record keeps ([`crate::Layout::window_state`]). Fake fullscreen is no
-    /// place here: always false.
-    pub fn window_states(&self, mut each: impl FnMut(WindowId, WindowState)) {
-        let tiled = |fullscreen, full_width| WindowState {
-            fullscreen,
-            full_width,
-            ..WindowState::default()
+    /// The windows whose state is not that of a tiled window like another, each with its state here:
+    /// what its record keeps ([`crate::Layout::window_state`]). Few in use, whatever the windows. Fake
+    /// fullscreen is no place here: always false.
+    pub fn states_apart(&self, mut each: impl FnMut(WindowId, WindowState)) {
+        let mut tiled = |window, fullscreen, full_width| {
+            let state = WindowState {
+                fullscreen,
+                full_width,
+                ..WindowState::default()
+            };
+            each(window, state);
         };
         match &self.tiling {
             TilingLayout::Scrolling(s) => {
-                for (window, full_width, fullscreen) in s.windows_with_state() {
-                    each(window, tiled(fullscreen, full_width));
+                for (window, full_width, fullscreen) in s.wide_windows() {
+                    tiled(window, fullscreen, full_width);
                 }
             }
             TilingLayout::Dwindle(d) => {
                 let (fullscreen, maximized) = (d.fullscreen_window(), d.maximized_window());
-                for window in d.windows() {
-                    each(
-                        window,
-                        tiled(fullscreen == Some(window), maximized == Some(window)),
-                    );
+                if let Some(window) = fullscreen {
+                    tiled(window, true, maximized == fullscreen);
+                }
+                if let Some(window) = maximized.filter(|_| maximized != fullscreen) {
+                    tiled(window, false, true);
                 }
             }
         }

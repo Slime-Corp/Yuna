@@ -431,10 +431,11 @@ impl Scrolling {
         self.columns.iter().flat_map(|c| c.windows.iter().copied())
     }
 
-    /// Every window with its column's full width and fullscreen, in [`Scrolling::windows`]'s
-    /// order: one walk, where asking each window's costs a search of the strip.
-    pub fn windows_with_state(&self) -> impl Iterator<Item = (WindowId, bool, bool)> + '_ {
-        self.columns.iter().flat_map(|c| {
+    /// The windows of the columns that are full width or fullscreen, in [`Scrolling::windows`]'s order,
+    /// each with both.
+    pub fn wide_windows(&self) -> impl Iterator<Item = (WindowId, bool, bool)> + '_ {
+        let wide = self.columns.iter().filter(|c| c.full_width || c.fullscreen);
+        wide.flat_map(|c| {
             c.windows
                 .iter()
                 .map(move |&window| (window, c.full_width, c.fullscreen))

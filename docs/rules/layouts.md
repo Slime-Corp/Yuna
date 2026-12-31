@@ -44,8 +44,8 @@ Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna-layout/src/layout.rs`, `
   draw one scene whatever their defaults. There, as in a story whose window must leave room beside it, the window has a
   maximum width, as its program would give it. The random requests, the traces of the protocol and the real programs run on the
   default, which is what users meet.
-- **Reading the layout searches and copies nothing.** A window's state is held with its record, written at one place at the end of each
-  operation, which notes the windows it changed for: who tells them (events, agents) asks for these, and guesses none. What a frame or an
+- **Reading a window's state searches nothing, and following the layout copies nothing.** The state is held with the window's record, written at
+  the end of each operation, which notes the windows it changed for: who tells them (events, agents) asks for these, and guesses none. What a frame or an
   arrangement needs is read into memory kept from the one before, so that following a change allocates nothing once warm;
   only the operation itself may. Refused: a caller that keeps its own list of the windows another's operation may change, which each
   new operation could make wrong. Checked by `the_windows_whose_state_an_operation_changed_are_told_once`,
