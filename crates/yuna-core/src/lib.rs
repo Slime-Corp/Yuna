@@ -65,6 +65,7 @@ mod sources;
 mod state;
 pub mod tasks;
 mod text_input;
+mod viewporter;
 mod virtual_input;
 mod waits;
 mod wlr_screencopy;

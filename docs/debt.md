@@ -57,6 +57,9 @@ read again.
   output's physical size through fractional scale and a viewport, is scaled when drawn: where its
   window geometry starts inside its surface, its right and bottom edges may blend up to one pixel
   of its margin ([Scale](ARCHITECTURE.md#scale)). Kept: such a client's pixels are scaled anyway.
+- A buffer scale or a transform committed without a new buffer changes nothing drawn until the next one:
+  Smithay takes them with the buffer. Paid at M2.16
+  ([rules](rules/viewports-and-scales.md)).
 - The lead's floor and margin, 2 ms and 1 ms, are KWin's, kept at M2.8e: shorter ones missed more
   frames of those recorded, at 1080p and 240 Hz ([measurements](measurements.md)). No 4K frame was
   recorded so. On llvmpipe, the lead sits at its cap, one period.
@@ -827,15 +830,9 @@ Yuna's code were not traced, but where one is named.
   `copy_from_primary_selection_client_reaches_clipboard`). WLCS says its test works only "while Mir
   fails to validate the serial". Kept: the owner's rule
   ([ADR-0219](adr/0219-who-sets-a-selection-the-keyboard-or-a-later-action.md)).
-- **Viewporter, fractional scale and decorations.**
-  - A second viewport or fractional scale on one surface raises its error on `wl_surface`, not on
-    its manager.
-  - A source rectangle out of the buffer, or a source of fractional size with no destination,
-    raises nothing.
-  - xdg-decoration's `set_mode` and `unset_mode` are answered with no configure; the two tests that
-    make a decoration again stop there. A decoration asked of version 1 after a buffer raises no
-    error.
-  - Paid at M2.15 (the other protocols).
+- **Decorations.** xdg-decoration's `set_mode` and `unset_mode` are answered with no configure; the two
+  tests that make a decoration again stop there. A decoration asked of version 1 after a buffer raises
+  no error. Paid at M2.13 (xdg-shell and popups), which takes decorations off Smithay.
 - **Captures** (`ExtImageCopyCaptureTest`). A frame asked without a buffer raises no error; one of the
   wrong size, and a second one after damage, are never answered in the tests' time; a cursor's
   session tells no place and no image. Paid at M2.15 (the other protocols), which takes the
@@ -1120,7 +1117,7 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 50 fields implements 12 of Smithay's handler traits on
+- One `State` of 50 fields implements 11 of Smithay's handler traits on
   2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).

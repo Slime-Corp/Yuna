@@ -25,19 +25,26 @@
 //! commit, whose number [`next_commit`] gives; once Smithay applies a commit, `state.rs` tells each
 //! module its number ([`applied_commit`]), and the module's state of that commit becomes current.
 //! Smithay counts the commits as it takes its own state, so a module's applies exactly when
-//! Smithay's does. When the surface is destroyed, each module drops its record. The modules on it:
-//! colour management (`colour/`) and the X11 shell (`xwayland/shell.rs`).
+//! Smithay's does. When the surface is destroyed, each module drops its record. Colour management
+//! (`colour/`), the X11 shell (`xwayland/shell.rs`), viewporter (`viewporter.rs`) and layer-shell
+//! (`layer_shell/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
+//! ([`State::viewport_applied`]).
 
 use std::collections::HashMap;
 use std::os::fd::{AsFd, OwnedFd};
+use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
 use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::backend::renderer::buffer_dimensions;
+use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
+use smithay::utils::Rectangle;
 use smithay::wayland::compositor::{
-    Barrier, BufferAssignment, Cacheable, SurfaceAttributes, add_blocker, get_parent,
+    Barrier, BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_blocker, get_parent,
     is_sync_subsurface, with_states,
 };
 use smithay::wayland::dmabuf::get_dmabuf;
+use smithay::wayland::viewporter::ViewportCachedState;
 use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_surface::WlSurface;
@@ -98,9 +105,12 @@ pub(crate) fn next_commit(surface: &WlSurface) -> UpdateNumber {
 
 /// The number of the last commit of `surface` applied.
 pub(crate) fn applied_commit(surface: &WlSurface) -> UpdateNumber {
-    with_states(surface, |states| {
-        UpdateNumber(states.cached_state.get::<Commits>().current().number)
-    })
+    with_states(surface, applied_commit_of)
+}
+
+/// The number of the last commit applied of the surface whose state is `states`.
+pub(crate) fn applied_commit_of(states: &SurfaceData) -> UpdateNumber {
+    UpdateNumber(states.cached_state.get::<Commits>().current().number)
 }
 
 /// A commit held by one fence. A buffer has one a plane: planes of the same file are not told apart.
@@ -297,7 +307,55 @@ fn log_waits_let_go(client: &Client, waiting: usize) {
     }
 }
 
+/// The size of a surface's buffer at the scale and the transform of its last commit applied. Smithay
+/// takes those with a buffer alone (`RendererSurfaceState::buffer_size`).
+fn buffer_in_surface_units(states: &SurfaceData) -> Option<(f64, f64)> {
+    let size = {
+        let state = states.data_map.get::<RendererSurfaceStateUserData>()?;
+        let state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        buffer_dimensions(state.buffer()?)?
+    };
+    let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+    let attributes = attributes.current();
+    let size = size.to_logical(attributes.buffer_scale, attributes.buffer_transform.into());
+    Some((f64::from(size.w), f64::from(size.h)))
+}
+
 impl State {
+    /// A commit of `surface`, whose state is `states`, applied: Smithay is given the viewport that
+    /// applied with it, before it takes the buffer.
+    pub(crate) fn viewport_applied(&mut self, surface: &WlSurface, states: &SurfaceData) {
+        let id = yuna_wayland::ObjectId::from_raw(surface.id());
+        let commit = || applied_commit_of(states);
+        let Some(viewport) = self.viewporter.surface_applied(&id, commit) else {
+            return;
+        };
+        let source = viewport
+            .source
+            .map(|it| Rectangle::new((it.x, it.y).into(), (it.width, it.height).into()));
+        let destination = viewport.destination.map(|(width, height)| {
+            // Xwayland's are X11 pixels.
+            let client = surface.client();
+            let data = client.as_ref().and_then(|it| it.get_data::<ClientState>());
+            let scale = data.map_or(1.0, |data| data.compositor.client_scale());
+            let logical = |pixels: i32| (f64::from(pixels) / scale).round() as i32;
+            (logical(width), logical(height)).into()
+        });
+        let mut cached = states.cached_state.get::<ViewportCachedState>();
+        *cached.current() = ViewportCachedState {
+            src: source,
+            dst: destination,
+        };
+    }
+
+    /// Smithay has taken the buffer of `surface`, whose commit applied: its client is ended if its
+    /// viewport shows what lies out of it.
+    pub(crate) fn check_viewport_applied(&self, surface: &WlSurface) {
+        let id = yuna_wayland::ObjectId::from_raw(surface.id());
+        let buffer = || with_states(surface, buffer_in_surface_units);
+        self.post_viewport_error(self.viewporter.check_applied(&id, buffer));
+    }
+
     /// The client of `surface` asks for a commit, which Smithay has not taken yet: it is held until
     /// its buffer is drawn. The waits that must not last once it is asked are let go first: Smithay
     /// applies what they held just before it, or once this round's requests are handled if it is a

@@ -710,7 +710,7 @@ hears the scale Yuna draws at and sizes its buffer to Yuna's pixels.
 
 Each surface is told the scale of the output its window is shown on: `wp_fractional_scale_v1`'s
 preferred scale, and `wl_surface.preferred_buffer_scale`
-([`scale.rs`](../crates/yuna-core/src/scale.rs), which says when). A client that follows the
+([`scale.rs`](../crates/yuna-core/src/scale.rs), [the rules](rules/viewports-and-scales.md)). A client that follows the
 fractional scale draws its buffer at its window's physical size and sets its viewport to its
 logical size. Drawn at a rectangle the layout put on the physical grid, its window is then exact:
 one buffer pixel to one physical pixel. A client that draws at an integer buffer scale is scaled
@@ -980,8 +980,8 @@ Smithay's surface data ([`waits.rs`](../crates/yuna-core/src/waits.rs),
   view of what it may ask; the module returns its changes, events and protocol errors among them, and
   the core applies them before the request returns. Its checks of a commit run before Smithay applies it.
 - When the surface is destroyed, each module drops its record.
-- On it: colour management, the X11 shell, layer-shell and the session's lock. Xdg-shell, viewporter and fractional scale are
-  still Smithay's, until M2.13 and M2.15.
+- On it: colour management, the X11 shell, layer-shell, the session's lock and viewporter, whose state of a commit the core gives
+  Smithay before it takes the buffer, until M2.16. Xdg-shell is still Smithay's, until M2.13.
 
 ### Colours
 
