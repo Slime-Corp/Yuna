@@ -881,7 +881,7 @@ impl X11Mcp {
         compositor
             .listen_for_seat(folder.0.join("seat"))
             .expect("the seat listens");
-        let display = compositor.x11_display().expect("the seat's display");
+        let display = crate::xwayland::display_made(compositor);
         X11Mcp {
             mcp,
             seat,

@@ -11,7 +11,8 @@
 //!
 //! What a call asks of its seat's init, a program's start or a signal, is answered once the init has
 //! done it, or its limit passed (`programs/asked.rs`): [`InitCall`]. Like a `release` that waits for
-//! a drag, it holds back the calls that come after it, which may count on it; the loop goes on.
+//! a drag, it holds back the calls that come after it, which may count on it; the loop goes on. A start
+//! first waits, the same way, for its seat's X display while that is made.
 //!
 //! The programs themselves, their environment, logs, pace and processes, are `programs/`'s;
 //! this module is what the server does with them.
@@ -47,12 +48,14 @@ pub(super) struct SpawnWait {
 /// The call whose program's start, or signal, was asked of its seat's init.
 #[derive(Debug)]
 pub(super) struct InitCall {
-    /// Whom to answer: none once cancelled, what it asked going on.
+    /// Whom to answer: none once cancelled, what it asked going on, or never asked if it still waits.
     pub(super) asker: Option<Asker>,
     /// The bytes reserved for its answer's line, if it waited for its seat's buses before.
     pub(super) reserved: Option<usize>,
     seat: SeatId,
     tells: Tells,
+    /// Its program, not asked for yet, while its seat's X display is made.
+    waiting: Option<Start>,
 }
 
 /// What its answer tells, once it is done.
@@ -170,12 +173,18 @@ impl Server {
 
     /// Starts `start` on `seat` for `asker`: a refusal now, or none, answered once it runs.
     fn start_program(&mut self, asker: &Asker, seat: SeatId, start: Start) -> Option<ToolResult> {
-        let call = InitCall {
+        let mut call = InitCall {
             asker: Some(asker.clone()),
             reserved: None,
             seat,
             tells: Tells::Started,
+            waiting: None,
         };
+        if self.compositor.x11_display_is_coming() {
+            call.waiting = Some(start);
+            self.init_call = Some(call);
+            return None;
+        }
         let asked = self.ask_start(seat, start);
         self.wait_for_init(call, asked)
     }
@@ -213,9 +222,20 @@ impl Server {
         None
     }
 
-    /// Answers the call that waited for its seat's init, once that is done; then starts the next
-    /// program whose buses became ready meanwhile.
+    /// Asks for the program that waited for its seat's X display, once that came or will not. Then answers
+    /// the call that waited for its seat's init, once that is done, and starts the next program whose
+    /// buses became ready meanwhile.
     pub(super) fn finish_init_call(&mut self) {
+        if !self.compositor.x11_display_is_coming()
+            && let Some(mut call) = self.init_call.take_if(|call| call.waiting.is_some())
+            && let Some(start) = call.waiting.take()
+        {
+            // Cancelled meanwhile, its program never starts; those behind it do.
+            if call.asker.is_some() {
+                self.start_waited(call, start);
+            }
+            self.start_next_ready();
+        }
         while let Some((programs, _)) = &mut self.programs
             && let Some(done) = programs.take_done()
         {
@@ -248,17 +268,32 @@ impl Server {
                 reserved: Some(wait.reserved),
                 seat: wait.seat,
                 tells: Tells::Started,
+                waiting: None,
             };
-            match self.ask_start(wait.seat, wait.start) {
-                Ok(()) => self.init_call = Some(call),
-                Err(reason) => self.answer_init_call(call, ToolResult::failed(reason)),
-            }
+            self.start_waited(call, wait.start);
+        }
+    }
+
+    /// Asks for `start`, whose `call` waited: kept until its seat's X display came, then until its init
+    /// has done it, or answered with why it was refused.
+    fn start_waited(&mut self, mut call: InitCall, start: Start) {
+        if self.compositor.x11_display_is_coming() {
+            call.waiting = Some(start);
+            self.init_call = Some(call);
+            return;
+        }
+        match self.ask_start(call.seat, start) {
+            Ok(()) => self.init_call = Some(call),
+            Err(reason) => self.answer_init_call(call, ToolResult::failed(reason)),
         }
     }
 
     /// Gives up the starts and the signals not done, as Yuna stops: the one asked is answered so.
     pub(super) fn abandon_init_calls(&mut self) {
         self.starts.clear();
+        if let Some(call) = self.init_call.take_if(|call| call.waiting.is_some()) {
+            self.answer_init_call(call, ToolResult::failed("Yuna stops"));
+        }
         if let Some((programs, _)) = &mut self.programs {
             programs.abandon_asked(&self.compositor.sources());
         }
@@ -441,6 +476,7 @@ impl Server {
             reserved: None,
             seat,
             tells,
+            waiting: None,
         };
         self.wait_for_init(call, asked)
     }

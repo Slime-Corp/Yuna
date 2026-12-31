@@ -128,6 +128,8 @@ fn stop(programs_folder: Option<&PathBuf>) -> ! {
         }
         None => report("yuna: its state panicked: it stops\n"),
     }
+    // Again: a thread may have made a display's files meanwhile.
+    yuna_core::remove_displays_after_panic();
     // SAFETY: `_exit` takes any status and never returns. It runs nothing more: no destructor,
     // so that nothing touches the state the panic left; no `atexit` handler, Mesa's among them,
     // which would tear the renderer down beneath that state while Yuna's other threads run. The
