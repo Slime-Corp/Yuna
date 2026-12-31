@@ -67,11 +67,6 @@ fn a_video_is_drawn_as_its_client_says_that_it_is_coded() {
     client.commit(window);
     client.roundtrip(&mut compositor);
     run_armed_deadlines(&mut compositor);
-    // Luma 173, Cb 42 and Cr 26, by JPEG's formulas: red 30, green past the last, blue 21.
-    let is_jpegs = |pixel: &[u8]| {
-        let near = |(drawn, expected): (&u8, u8)| drawn.abs_diff(expected) <= 2;
-        pixel.iter().zip([30, 255, 21, 255]).all(near)
-    };
     assert!(shows(&mut compositor, is_jpegs));
 
     said.destroy();
@@ -80,6 +75,95 @@ fn a_video_is_drawn_as_its_client_says_that_it_is_coded() {
     run_armed_deadlines(&mut compositor);
     assert!(shows(&mut compositor, is_green));
     assert_rests(&mut compositor);
+}
+
+/// Whether `pixel` is that of [`video_of`]'s codes read as JPEG's: luma 173, Cb 42 and Cr 26 make red 30,
+/// green past the last, blue 21.
+pub(crate) fn is_jpegs(pixel: &[u8]) -> bool {
+    let near = |(drawn, expected): (&u8, u8)| drawn.abs_diff(expected) <= 2;
+    pixel.iter().zip([30, 255, 21, 255]).all(near)
+}
+
+/// What is said holds for the surface, not for a buffer: from before the first one, and once its window was
+/// unmapped and mapped again. An object made in the commit that another left says all anew.
+#[test]
+fn what_is_said_outlives_the_buffers_and_not_its_object() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    if !offers_linear_argb8888(&compositor, &client) {
+        return;
+    }
+    let window = client.open_window(&mut compositor);
+    client.ack(window);
+    let surface = client.window(window).surface.clone();
+    let manager = client.bind_colour_representation();
+    let said = client.colour_representation_of(&manager, &surface);
+    said.set_coefficients_and_range(Coefficients::Bt601, Range::Full);
+    let video = video_of(&mut client, GREEN_CHROMA);
+    show(&mut compositor, &mut client, window, &video);
+    assert!(shows(&mut compositor, is_jpegs), "said before");
+
+    client.unmap(window);
+    client.roundtrip(&mut compositor);
+    run_armed_deadlines(&mut compositor);
+    client.commit(window);
+    client.roundtrip(&mut compositor);
+    client.ack(window);
+    show(&mut compositor, &mut client, window, &video);
+    assert!(shows(&mut compositor, is_jpegs), "mapped again");
+
+    said.destroy();
+    let said = client.colour_representation_of(&manager, &surface);
+    said.set_chroma_location(ChromaLocation::Type2);
+    client.commit(window);
+    client.roundtrip(&mut compositor);
+    run_armed_deadlines(&mut compositor);
+    assert!(shows(&mut compositor, is_green), "another object");
+}
+
+/// A synchronised subsurface that shows colours is given a video, and its client says how that one is coded.
+/// It may do so once the video waits for the window's commit, or as the window's commit took it already:
+/// each time its own commit brings no buffer, and what shows is still the colours.
+#[test]
+fn a_video_that_waits_ends_no_client() {
+    for is_taken_early in [false, true] {
+        let mut compositor = manual_compositor();
+        let mut client = Client::connect(&mut compositor);
+        if !offers_linear_argb8888(&compositor, &client) {
+            return;
+        }
+        let window = client.open_window(&mut compositor);
+        client.ack(window);
+        let video = video_of(&mut client, GREEN_CHROMA);
+        // From here on, a video waits for no pipeline.
+        show(&mut compositor, &mut client, window, &video);
+        let subsurface = client.add_subsurface_at(window, (0, 0));
+        client.commit(window);
+        client.roundtrip(&mut compositor);
+        let surface = client.subsurface(subsurface).surface.clone();
+        client.subsurface(subsurface).role.set_sync();
+        let manager = client.bind_colour_representation();
+        let say = |client: &mut Client| {
+            let said = client.colour_representation_of(&manager, &surface);
+            said.set_coefficients_and_range(Coefficients::Bt601, Range::Full);
+        };
+        if is_taken_early {
+            say(&mut client);
+            surface.attach(Some(&video), 0, 0);
+            client.commit(window);
+        } else {
+            surface.attach(Some(&video), 0, 0);
+            surface.commit();
+            say(&mut client);
+        }
+        surface.damage_buffer(0, 0, 256, 256);
+        surface.commit();
+        client.commit(window);
+        client.roundtrip(&mut compositor);
+        run_armed_deadlines(&mut compositor);
+        client.roundtrip(&mut compositor);
+        assert!(shows(&mut compositor, is_jpegs), "{is_taken_early}");
+    }
 }
 
 /// Whether pixels at each end of the window [`video_of`] fills, and amid it, are each as `is_right` says.

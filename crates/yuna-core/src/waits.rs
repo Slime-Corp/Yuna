@@ -108,21 +108,6 @@ pub(crate) fn next_commit(surface: &WlSurface) -> UpdateNumber {
     })
 }
 
-/// What the last commit of `surface` left in it; none while a commit of it waits, whose buffer is not
-/// looked for.
-pub(crate) fn contents(surface: &WlSurface) -> Option<Contents> {
-    if next_commit(surface).0 != applied_commit(surface).0 + 1 {
-        return None;
-    }
-    let held = with_renderer_surface_state(surface, |state| {
-        state.buffer().map(|buffer| match is_video(buffer) {
-            true => Contents::Video,
-            false => Contents::Colours,
-        })
-    });
-    Some(held.flatten().unwrap_or(Contents::Nothing))
-}
-
 /// The number of the last commit of `surface` applied.
 pub(crate) fn applied_commit(surface: &WlSurface) -> UpdateNumber {
     with_states(surface, applied_commit_of)
@@ -405,7 +390,10 @@ impl State {
             Some(_) => Some(Contents::Colours),
             None => removed.then_some(Contents::Nothing),
         };
-        if let Some(error) = self.colour_representation.pre_commit(&id, contents) {
+        if let Some(error) =
+            self.colour_representation
+                .pre_commit(&id, || next_commit(surface), contents)
+        {
             return self.post(&error);
         }
         let change = match (&buffer, removed) {

@@ -21,11 +21,6 @@ impl RepresentationView for State {
         let surface = self.wl_surface_of(surface)?;
         Some(crate::waits::next_commit(&surface))
     }
-
-    fn contents(&self, surface: &ObjectId) -> Option<Contents> {
-        let surface = self.wl_surface_of(surface)?;
-        crate::waits::contents(&surface)
-    }
 }
 
 impl ColourRepresentationDispatch for State {
@@ -37,16 +32,14 @@ impl ColourRepresentationDispatch for State {
     }
 
     fn representation_manager_request(&mut self, object: &ObjectHandle, request: ManagerRequest) {
-        // Lent out, so that it can read the rest of the state.
-        let mut module = std::mem::take(&mut self.colour_representation);
-        let error = module.handle_manager_request(self, object, request);
-        self.colour_representation = module;
-        if let Some(error) = error {
+        let module = &mut self.colour_representation;
+        if let Some(error) = module.handle_manager_request(object, request) {
             self.post(&error);
         }
     }
 
     fn representation_request(&mut self, object: &ObjectHandle, request: RepresentationRequest) {
+        // Lent out, so that it can read the rest of the state.
         let mut module = std::mem::take(&mut self.colour_representation);
         let error = module.handle_request(self, object, request);
         self.colour_representation = module;

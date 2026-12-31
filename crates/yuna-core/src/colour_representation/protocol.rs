@@ -73,9 +73,6 @@ pub(crate) trait RepresentationView {
     /// The number of the commit that will take what `surface`'s requests write now; none once the
     /// surface goes.
     fn next_commit(&self, surface: &ObjectId) -> Option<UpdateNumber>;
-
-    /// What the last commit of `surface` left in it; none when that is not known, a commit of it waiting.
-    fn contents(&self, surface: &ObjectId) -> Option<Contents>;
 }
 
 /// What a client says of its surface.
@@ -103,8 +100,8 @@ struct Record {
     /// Its `wp_color_representation_surface_v1`, while it has one.
     object: Option<ObjectId>,
     said: Buffered<Said>,
-    /// What its last commit left in it, if that is known.
-    contents: Option<Contents>,
+    /// The last commit whose contents are known, and these.
+    contents: Option<(UpdateNumber, Contents)>,
 }
 
 impl Record {
@@ -133,20 +130,13 @@ impl ColourRepresentation {
     /// A protocol error, if the request is one.
     pub(crate) fn handle_manager_request(
         &mut self,
-        view: &impl RepresentationView,
         object: &ObjectHandle,
         request: ManagerRequest,
     ) -> Option<ProtocolError> {
         let ManagerRequest::GetSurface { id, surface } = request else {
             return None;
         };
-        let record = self
-            .by_surface
-            .entry(surface.clone())
-            .or_insert_with(|| Record {
-                contents: view.contents(&surface),
-                ..Record::default()
-            });
+        let record = self.by_surface.entry(surface.clone()).or_default();
         if record.object.is_some() {
             return Some(ManagerError::SurfaceExists.on(
                 object.id().clone(),
@@ -232,17 +222,28 @@ impl ColourRepresentation {
         }
     }
 
-    /// The client of `surface` asks for a commit, which leaves `attached` in it, or what was there if none: a
-    /// protocol error, if what it says does not go with it. `attached` is asked only for a surface that has
-    /// had an object.
+    /// The client of `surface` asks for the commit `commit`, which leaves `attached` in it, or what was there
+    /// if none: a protocol error, if what it says does not go with it. Both are asked only for a surface that
+    /// has had an object.
+    ///
+    /// What was there is known from the surface's last commit alone. With one between, no client is ended
+    /// for it: a window's commit takes what its synchronised subsurface attached and did not commit yet.
+    /// What was there before the first object is not looked for either: a commit of it may wait.
     pub(crate) fn pre_commit(
         &mut self,
         surface: &ObjectId,
+        commit: impl FnOnce() -> UpdateNumber,
         attached: impl FnOnce() -> Option<Contents>,
     ) -> Option<ProtocolError> {
         let record = self.by_surface.get_mut(surface)?;
-        record.contents = attached().or(record.contents);
-        if record.said.pending().goes_with(record.contents?) {
+        let commit = commit();
+        let last = record
+            .contents
+            .filter(|(last, _)| last.0 + 1 == commit.0)
+            .map(|(_, contents)| contents);
+        let contents = attached().or(last);
+        record.contents = contents.map(|contents| (commit, contents));
+        if record.said.pending().goes_with(contents?) {
             return None;
         }
         Some(RepresentationError::PixelFormat.on(

@@ -42,11 +42,12 @@ buffer, in [ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-sho
   is taken on the left column, as H.264's and most videos' is. Refused: guessing by the picture's size, which changes the colours of one film with its definition. The matrix
   alone is applied: a film in `P010` shows without its wide colours nor its HDR, which KWin shows, until Stage 5 converts them.
 - **What a video's client says of its codes goes before the habits**, by `color-representation`: the matrix and the range, the chroma's place, or one of the two.
-  Offered are KWin's pairs: BT.601, BT.709 and BT.2020, limited or full. A commit that changes them alone redraws the whole surface. Checked by
+  Offered are KWin's pairs: BT.601, BT.709 and BT.2020, limited or full, and colours as they are. A commit that changes them redraws the whole surface. Checked by
   `a_video_is_drawn_as_its_client_says_that_it_is_coded` and `a_video_is_read_as_its_client_says_that_it_is_coded`.
 - **What a client says must go with its buffer**: a video's matrix or a chroma's place on red, green and blue ends it, as does the reverse. It is judged as the commit is
-  asked, on the buffer that comes with it or the one there. KWin forgives the chroma's place: refused, the protocol calls it an error. With no buffer, or
-  one not known since a commit waits, nothing is said. Checked by `what_does_not_go_with_a_buffer_ends_its_client_alone`.
+  asked, on the buffer that comes with it or with the commit just before. KWin forgives the chroma's place: refused, as the protocol does. Any other buffer is not
+  looked for: one that waits, or that a window took from its subsurface, may replace it. Checked by `what_does_not_go_with_a_buffer_ends_its_client_alone`
+  and `a_video_that_waits_ends_no_client`.
 - **A video's change is told to the scene wider than its client gives it** (`recoloured`): two columns and two rows share a chroma, which the filter spreads further, and
   old colours would stay around the change. Checked by `a_video_changed_in_part_leaves_no_old_colour_around_the_change`.
 - **A buffer's planes lie in one file**; two descriptors of one file are one file. Vulkan can bind a video's planes apart, but
