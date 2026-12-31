@@ -355,6 +355,9 @@ fn an_error_of_the_text_itself_is_short() {
             Err(error) => error.to_string(),
         };
         assert!(told.len() < 2_000, "{} bytes", told.len());
+        if text.starts_with("a ") {
+            assert!(told.contains(" is no "), "it says why: {told}");
+        }
     }
 }
 
