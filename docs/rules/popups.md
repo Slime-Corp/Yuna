@@ -49,6 +49,13 @@ A bar, a dock or a wallpaper opens menus too (`get_popup`). The rules above hold
 - **A popup made without a parent waits for the protocol that gives it one**, and is its client's error if it commits before. Checked by
   `a_popup_that_nothing_gives_a_parent_is_an_error`.
 
-## Not built yet
+## Past an edge of the output
 
-- **The popups across two outputs**: M2.13 ([plan](../plan/m2.13-xdg-shell-and-popups.md)). Until then they are cut at their output's edge.
+- **A menu belongs to the output that shows its window**, and is kept within it as its client allows; what goes past an edge all the same
+  shows on the output beside, at that one's own scale, and takes the pointer there. An X11 menu too. Refused: cutting it at the edge, which
+  hides the end of a menu that asks no adjustment. Which output holds the menu of a window seen on two is decided with the interactive move,
+  at Stage 2c: until then a window shows on one alone. Checked by `a_popup_past_the_edge_shows_on_the_output_beside`,
+  `a_bars_menu_past_the_edge_takes_the_pointer_on_the_output_beside` and
+  `an_x11_menu_past_the_edge_shows_on_the_output_beside`.
+- **Nothing comes so over a fullscreen window**: a menu of the other screen may not cost a game its frames.
+- **Its own output alone calls it back**, whose frames it follows. Refused: both, which would have a client draw at two rates.

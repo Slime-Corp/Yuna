@@ -212,6 +212,7 @@ impl Reader {
         // Most outputs of an agent's: its frames cost nothing more than their windows.
         if state.layer_shell.is_empty() {
             self.read_windows(state, output, shown, menus, picture, surfaces);
+            self.read_from_beside(state, output, picture, surfaces);
             self.read_lone_menus(output, menus, picture, surfaces);
             return;
         }
@@ -229,9 +230,23 @@ impl Reader {
             self.read_popups_of(state, output, &[Layer::Top], picture, surfaces);
         }
         self.read_windows(state, output, stack.over_top, menus, picture, surfaces);
+        self.read_from_beside(state, output, picture, surfaces);
         self.read_lone_menus(output, menus, picture, surfaces);
         self.read_layers(state, output, Layer::Overlay, picture, surfaces);
         self.read_popups_of(state, output, &[Layer::Overlay], picture, surfaces);
+    }
+
+    /// Reads what `output` shows of the popups of the outputs beside it, back to front.
+    fn read_from_beside(
+        &mut self,
+        state: &State,
+        output: &OutputState,
+        picture: &mut Picture,
+        surfaces: &mut Vec<WlSurface>,
+    ) {
+        for (root, popup) in state.popups_from_beside(output) {
+            self.read_popup(popup, (root, 1.0), output, picture, surfaces);
+        }
     }
 
     /// Reads the popups of the layer surfaces on `output` in `layers`, back to front.
@@ -468,7 +483,7 @@ impl Reader {
         self.ended.extend(named.map(|named| named.buffer.id));
     }
 
-    /// Reads lone X11 menus, back to front.
+    /// Reads the X11 menus of the outputs beside, then the lone ones, back to front.
     fn read_lone_menus(
         &mut self,
         output: &OutputState,
@@ -476,7 +491,7 @@ impl Reader {
         picture: &mut Picture,
         surfaces: &mut Vec<WlSurface>,
     ) {
-        for lone in menus.lone.iter().rev() {
+        for lone in menus.over_windows().rev() {
             let corner = (lone.corner.x, lone.corner.y);
             self.read_menu(
                 &lone.surface,

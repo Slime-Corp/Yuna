@@ -77,11 +77,20 @@ pub(crate) enum MenuPlace {
 pub(crate) struct ShownMenus {
     /// Those over no window that show on the output, topmost first.
     pub lone: Vec<LoneMenu>,
+    /// Those of windows of the seat's outputs beside this one that go past an edge onto it, topmost first:
+    /// each with its window, whose output's frames call it back.
+    beside: Vec<(WindowId, LoneMenu)>,
     /// Each window's, topmost first.
     with: HashMap<WindowId, Vec<AnchoredMenu>>,
 }
 
 impl ShownMenus {
+    /// The menus drawn over every window, topmost first.
+    pub(crate) fn over_windows(&self) -> impl DoubleEndedIterator<Item = &LoneMenu> {
+        let beside = self.beside.iter().map(|(_, menu)| menu);
+        self.lone.iter().chain(beside)
+    }
+
     /// The menus drawn with `window`, topmost first.
     pub(crate) fn with(&self, window: WindowId) -> &[AnchoredMenu] {
         self.with.get(&window).map_or(&[], Vec::as_slice)
@@ -584,6 +593,23 @@ impl State {
                         let Some(id) = self.x11_layout_window(server, parent) else {
                             continue;
                         };
+                        if let Some(corner) = self.x11_corner_from_beside(id, output) {
+                            let corner =
+                                render::x11_offset_on(corner, offset, record.scale, output);
+                            if render::x11_menu_origin(surface, corner, record.scale, output)
+                                .is_some()
+                            {
+                                let menu = LoneMenu {
+                                    server,
+                                    window,
+                                    surface: surface.clone(),
+                                    corner,
+                                    x11_scale: record.scale,
+                                };
+                                shown.beside.push((id, menu));
+                            }
+                            continue;
+                        }
                         shown.with.entry(id).or_default().push(AnchoredMenu {
                             window,
                             surface: surface.clone(),
@@ -594,6 +620,28 @@ impl State {
             }
         }
         shown
+    }
+
+    /// Where on `output`, in its pixels, the surface of the X11 `window` has its corner, past an edge, when
+    /// another output shows that window; none under a fullscreen window: no menu comes over a game.
+    fn x11_corner_from_beside(
+        &self,
+        window: WindowId,
+        output: &OutputState,
+    ) -> Option<Point<i32, Physical>> {
+        // Nearly always: a seat with one output.
+        if self.outputs.len() < 2 {
+            return None;
+        }
+        let toplevel = self.toplevels.get(self.windows.get(&window)?)?;
+        let shown_on = toplevel.shown_on.filter(|it| *it != output.id)?;
+        if output.is_to_be_covered() {
+            return None;
+        }
+        let x11 = toplevel.x11()?;
+        let rect = self.placed_on(shown_on, window)?;
+        let offset = self.x11.geometry_offset(x11);
+        Some(render::x11_surface_corner(offset, rect, x11.scale, output))
     }
 
     /// The surfaces of the menus drawn with the X11 window of `root`, topmost first: part of its
@@ -637,6 +685,12 @@ impl State {
         };
         match place {
             MenuPlace::With { parent, .. } => {
+                if self.committed_content {
+                    let cause = crate::rest::DrawCause::Commit(self.committing_client);
+                    for output in self.x11_outputs_beside(server, window) {
+                        self.schedule_refresh_for_content(output, cause);
+                    }
+                }
                 if let Some(root) = self.x11_root(server, parent) {
                     self.schedule_for_commit(&root, std::slice::from_ref(surface));
                 }
@@ -678,6 +732,20 @@ impl State {
                 }
             }
         }
+    }
+
+    /// The outputs that show the menu `window` beside its window's.
+    fn x11_outputs_beside(&self, server: u64, window: Window) -> Vec<OutputId> {
+        if self.outputs.len() < 2 {
+            return Vec::new();
+        }
+        let shows = |output: &&OutputState| {
+            let menus = self.x11_shown_menus(output).beside;
+            menus
+                .iter()
+                .any(|(_, it)| (it.server, it.window) == (server, window))
+        };
+        self.outputs.iter().filter(shows).map(|it| it.id).collect()
     }
 
     /// The menus drawn alone that no output shows, with when each was last called back: they get
@@ -728,13 +796,14 @@ impl State {
             render::x11_menu_rect(surface, corner, x11_scale, output)
                 .map(|rect| (rect.loc.x, rect.loc.y, rect.size.w, rect.size.h))
         };
-        let mut drawn: Vec<DrawnX11Menu> = menus
-            .lone
-            .iter()
-            .filter_map(|lone| {
+        let lone = menus.lone.iter().map(|menu| (None, menu));
+        let beside = menus.beside.iter().map(|(id, menu)| (Some(*id), menu));
+        let mut drawn: Vec<DrawnX11Menu> = lone
+            .chain(beside)
+            .filter_map(|(parent, lone)| {
                 Some(DrawnX11Menu {
                     window: lone.window,
-                    parent: None,
+                    parent,
                     rect: rect(&lone.surface, lone.corner, lone.x11_scale)?,
                 })
             })

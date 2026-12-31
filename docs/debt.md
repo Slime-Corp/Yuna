@@ -993,12 +993,8 @@ Yuna's code were not traced, but where one is named.
   their menus when their window moves. Paid at Stage 2c, with interactive moves.
 - A menu over a fullscreen game in an emulated mode is placed by its offset in X11 pixels, not
   scaled by the viewport Xwayland gives the game's surface. Paid at Stage 4, with games.
-- A menu drawn with no window enters no output (`wl_surface.enter`): Xwayland's surfaces have one
-  scale, which outputs do not change. Kept: nothing reads it for X11 yet; revisited at Stage 2a,
-  M2.13 (xdg-shell and popups).
-- A menu drawn with its window is drawn only on the outputs its window overlaps: one overflowing
-  onto the next output is cut there, as an xdg popup is. Paid at Stage 2a, M2.13 (xdg-shell and
-  popups), with xdg popups', in Yuna's own scene.
+- An X11 menu drawn with no window enters no output (`wl_surface.enter`), nor one that goes past an edge the output beside:
+  Xwayland's surfaces have one scale, which outputs do not change. Kept: nothing reads it for X11.
 - A menu past its own client's 64 waits for its next map or commit; one past its Xwayland's 256
   shows once another of that Xwayland goes, lowest in X11's stacking first: one program can delay
   another's menus, never for good
@@ -1183,9 +1179,8 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   so its windows share one client's bounds, where ADR-0131 counts per X11 client. Kept: only what
   an output shows has nodes, two for most X11 windows, so that 4,096 are far from any real use.
 - The place Yuna gives a popup's group is a whole number of its output's pixels, so the output's
-  scale is in it: a change of scale moves the group, and one popup seen by two views of different
-  scales would be placed right for one alone. Today each view has its own nodes. Paid at M2.13
-  (xdg-shell and popups), where Yuna places popups itself.
+  scale is in it: a change of scale moves the group. Kept: each output has its own nodes, so that a popup on two of
+  different scales is placed right on both.
 - Windows are fed one by one, each at its place on the output: a workspace that scrolls moves
   every window, where the scene could move one group. Paid when the core feeds the scene from the
   layout, at Stage 2a, M2.16 (the store, wired).

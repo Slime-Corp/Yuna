@@ -139,6 +139,45 @@ fn an_x11_menu_opens_at_its_place_over_its_window() {
     assert!(largest_difference(&pixels, &reference) <= 1);
 }
 
+/// A menu that goes past the edge of its window's output shows on the one beside, at that one's scale: from
+/// X11 pixel 2,780 to 3,080, the last 200 of its 300 are past 2,880, 133 pixels at 1.
+#[test]
+fn an_x11_menu_past_the_edge_shows_on_the_output_beside() {
+    let mut seat = X11Seat::at_both("menu-beside");
+    let (at_one_and_a_half, at_one) = (seat.outputs[0], seat.outputs[1]);
+    let client = seat.client();
+    let (client, _, window, _) =
+        open_drawn(&mut seat.compositor, client, &WindowSpec::named("menus"));
+    let spec = WindowSpec::menu("menu", (X11_SECOND_OUTPUT - 100) as i16, 174, 300, 240);
+    let (client, menu, _) = open_menu(&mut seat.compositor, client, &spec);
+    let drawn = drawn_menu(&mut seat.compositor, at_one_and_a_half, menu);
+    assert_eq!(
+        (drawn.parent, drawn.rect),
+        (Some(window.id), (2780, 174, 300, 240))
+    );
+    let drawn = drawn_menu(&mut seat.compositor, at_one, menu);
+    assert_eq!(
+        (drawn.parent, drawn.rect),
+        (Some(window.id), (-67, 116, 200, 160))
+    );
+    // An image that its client draws again shows there too.
+    let white = Image {
+        width: 300,
+        height: 240,
+        pixels: vec![[255; 3]; 300 * 240],
+    };
+    let (_client, ()) = step(&mut seat.compositor, client, move |client| {
+        client.draw(menu, &white)
+    });
+    let pixels = pixels_until(&mut seat, at_one, (0, 120, 130, 150), |pixels| {
+        pixels.iter().all(|&level| level == 255)
+    });
+    assert!(
+        pixels.iter().all(|&level| level == 255),
+        "the menu shows beside"
+    );
+}
+
 #[test]
 fn a_tooltip_without_a_parent_is_drawn_at_its_position() {
     let mut seat = X11Seat::at_both("tooltip");

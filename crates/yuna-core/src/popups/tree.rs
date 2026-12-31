@@ -9,12 +9,14 @@
 //! It knows surfaces by their ids, and tells nobody anything: `popups.rs` does.
 
 use rustc_hash::FxHashMap;
+use yuna_types::OutputId;
 use yuna_wayland::ObjectId;
 
+use super::beside::Beside;
 use super::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
 
 /// A popup that is open. `T` is what its reader needs of it: its surface, to draw it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Popup<T> {
     pub shown: T,
     surface: ObjectId,
@@ -27,6 +29,10 @@ pub(crate) struct Popup<T> {
     pub at: (i32, i32),
     /// Its window geometry's corner in its own surface.
     pub geometry: (i32, i32),
+    /// How many popups opened before it, of any root.
+    pub opened: u64,
+    /// The outputs that show it beside its own (`popups/beside.rs`).
+    pub beside: Beside,
 }
 
 impl<T> Popup<T> {
@@ -69,6 +75,8 @@ pub(crate) struct Popups<T> {
     of_root: FxHashMap<ObjectId, Vec<Popup<T>>>,
     /// The root of each popup.
     roots: FxHashMap<ObjectId, ObjectId>,
+    /// How many popups opened.
+    opened: u64,
 }
 
 impl<T> Default for Popups<T> {
@@ -76,6 +84,7 @@ impl<T> Default for Popups<T> {
         Popups {
             of_root: FxHashMap::default(),
             roots: FxHashMap::default(),
+            opened: 0,
         }
     }
 }
@@ -114,7 +123,10 @@ impl<T> Popups<T> {
             in_parent: (0, 0),
             at,
             geometry: (0, 0),
+            opened: self.opened,
+            beside: Beside::default(),
         });
+        self.opened += 1;
         Ok(())
     }
 
@@ -180,6 +192,26 @@ impl<T> Popups<T> {
             );
         }
         true
+    }
+
+    /// The popups that `output` shows beside their own.
+    pub(crate) fn beside(&self, output: OutputId) -> impl Iterator<Item = &Popup<T>> {
+        let popups = self.of_root.values().flatten();
+        popups.filter(move |popup| popup.beside.outputs.contains(&output))
+    }
+
+    /// The outputs that show the popup of `surface` beside its own are those of `beside`: the ones before are
+    /// given.
+    pub(crate) fn set_beside(&mut self, surface: &ObjectId, beside: Beside) -> Beside {
+        let popups = self.roots.get(surface);
+        let mut popups = popups
+            .and_then(|root| self.of_root.get_mut(root))
+            .into_iter()
+            .flatten();
+        let popup = popups.find(|popup| popup.surface == *surface);
+        popup.map_or_else(Beside::default, |popup| {
+            std::mem::replace(&mut popup.beside, beside)
+        })
     }
 
     /// Closes the popup of `surface` and those that hang from it: they are given, the topmost first.

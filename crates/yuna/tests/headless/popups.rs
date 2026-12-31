@@ -7,15 +7,16 @@
 
 use std::time::Duration;
 
-use yuna_core::{Compositor, MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW, OWNER_SEAT};
+use yuna_core::{Compositor, MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW, OWNER_SEAT, OutputMode};
 use yuna_ipc::Command;
-use yuna_types::{PixelRect, WindowId};
+use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::client::{Client, ConstraintAdjustment, Feedback, Kind, Parent, Placement};
 use crate::on_output;
 use crate::{
-    BLUE, LEAD, OUTPUT, PERIOD, RED, advance_to, assert_rests, boundary, manual_compositor, millis,
-    open_and_commit, owner, run_armed_deadlines,
+    BLUE, LEAD, OUTPUT, PERIOD, RED, advance_to, assert_rests, boundary,
+    first_boundary_at_or_after, manual_compositor, millis, open_and_commit, owner,
+    run_armed_deadlines,
 };
 
 const GREEN: u32 = 0xFF_00_FF_00;
@@ -815,6 +816,102 @@ fn a_reactive_popup_follows_the_popup_it_is_on() {
     let configures = &client.popup(nested).configures;
     assert_eq!(configures.len(), 2);
     assert_eq!(configures[1].x, 503);
+}
+
+/// The colour at (`x`, `y`), in logical units, of `output`'s last frame, at `scale`: R, G, B, A.
+fn colour_at(
+    compositor: &mut Compositor,
+    output: OutputId,
+    (x, y): (f64, f64),
+    scale: f64,
+) -> [u8; 4] {
+    let pixel = PixelRect::pixel((x * scale) as u32, (y * scale) as u32);
+    let bytes = compositor.read_pixels(output, pixel);
+    bytes.expect("the pixel").try_into().expect("four bytes")
+}
+
+/// A menu that goes past its output's edge shows on the output beside, at that one's own scale: 2,000 wide from
+/// 16 + 1,201 = 1,217, it ends 657 into the second. It enters both, and shows there what its client draws until it
+/// closes; but not over a window that is fullscreen there.
+#[test]
+fn a_popup_past_the_edge_shows_on_the_output_beside() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let mode = OutputMode::new(1920, 1080, 240.0, 1.0).expect("a valid mode");
+    let beside = compositor.add_output(mode).expect("the output fits");
+    let w = mapped_window(&mut compositor, &mut client, start);
+    // From now on: the checks at rest move the clock on by themselves.
+    let settle = |compositor: &mut Compositor, client: &mut Client| {
+        let next = first_boundary_at_or_after(start, compositor.now()) + 1;
+        for turn in next..next + 60 {
+            advance_to(compositor, client, boundary(start, turn));
+        }
+    };
+    settle(&mut compositor, &mut client);
+    let empty = colour_at(&mut compositor, beside, (300.0, 60.0), 1.0);
+
+    let wide = Placement::below_right((2000, 100), (1200, 10, 1, 1));
+    let p = client.map_popup(&mut compositor, Parent::Window(w), wide, GREEN);
+    settle(&mut compositor, &mut client);
+    let shows = |compositor: &mut Compositor, colour| {
+        assert_eq!(colour_at(compositor, OUTPUT, (2559.0, 60.0), 1.5), colour);
+        for (at, shown) in [
+            ((0.0, 27.0), colour),
+            ((656.0, 126.0), colour),
+            ((657.0, 60.0), empty),
+            ((300.0, 26.0), empty),
+            ((300.0, 127.0), empty),
+        ] {
+            assert_eq!(colour_at(compositor, beside, at, 1.0), shown, "{at:?}");
+        }
+    };
+    shows(&mut compositor, GREEN_PIXEL);
+    assert_eq!(client.popup(p).on_outputs, 2);
+
+    client.attach_popup(p, 2000, 100, BLUE);
+    client.commit_popup(p);
+    client.roundtrip(&mut compositor);
+    settle(&mut compositor, &mut client);
+    shows(&mut compositor, BLUE_PIXEL);
+    run_armed_deadlines(&mut compositor);
+    assert_rests(&mut compositor);
+
+    compositor
+        .command(owner(), Command::FocusOutput(beside))
+        .expect("the output takes the focus");
+    let mut game = Client::connect(&mut compositor);
+    let g = game.open_window(&mut compositor);
+    for on in [true, false] {
+        game.set_fullscreen(g, on);
+        game.roundtrip(&mut compositor);
+        settle(&mut compositor, &mut client);
+        game.roundtrip(&mut compositor);
+        game.ack(g);
+        game.attach(g, 1920, 1080, RED);
+        game.commit(g);
+        game.roundtrip(&mut compositor);
+        settle(&mut compositor, &mut client);
+        let shown = if on { RED_PIXEL } else { BLUE_PIXEL };
+        assert_eq!(
+            colour_at(&mut compositor, beside, (300.0, 60.0), 1.0),
+            shown
+        );
+        assert_eq!(client.popup(p).on_outputs, if on { 1 } else { 2 });
+    }
+    game.unmap(g);
+    game.roundtrip(&mut compositor);
+    settle(&mut compositor, &mut client);
+
+    client.destroy_popup(p);
+    client.roundtrip(&mut compositor);
+    settle(&mut compositor, &mut client);
+    assert_eq!(
+        colour_at(&mut compositor, beside, (300.0, 60.0), 1.0),
+        empty
+    );
+    run_armed_deadlines(&mut compositor);
+    assert_rests(&mut compositor);
 }
 
 /// A positioner whose anchor rectangle ends past `i32::MAX`: Yuna's bound on positioner values

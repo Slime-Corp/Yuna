@@ -29,6 +29,7 @@
 //! with it. One that its client unmaps, by a commit without a buffer, closes untold, and opens again by
 //! its next commit, as a new one does.
 
+mod beside;
 mod place;
 mod tree;
 
@@ -141,15 +142,18 @@ impl State {
         }
         let in_parent = self.xdg_shell.popup_corner(&surface);
         let geometry = self.xdg_shell.geometry(&surface).unwrap_or_default();
+        let changed = self.committed_content.then_some(&surface);
         let moves_those_on_it = self.popups.moved(&surface, in_parent, geometry.at);
         if commit == PopupCommit::First {
             self.place_and_configure_popup(&surface);
         }
         if let Some(root) = self.root_of_popup(popup_surface) {
             self.schedule_for_commit(&root, surfaces);
+            let root = id_of(&root);
             if moves_those_on_it {
-                self.place_reactive_popups_of(&id_of(&root));
+                self.place_reactive_popups_of(&root);
             }
+            self.show_popups_beside(&root, changed);
         }
     }
 
@@ -167,19 +171,21 @@ impl State {
         }
     }
 
-    /// Places again the reactive popups whose place changed with that of a window, a layer surface or an
-    /// output. What moves is followed once, to where it goes: a menu told each step would never catch up.
-    pub(crate) fn place_reactive_popups(&mut self) {
+    /// The popups follow the windows, the layer surfaces and the outputs, whose places may have changed:
+    /// reactive ones are placed again, and the outputs beside show what is now past an edge. What moves is
+    /// followed once, to where it goes: a menu told each step would never catch up.
+    pub(crate) fn popups_follow(&mut self) {
         if self.popups.is_empty() {
             return;
         }
         for root in self.popups.roots().cloned().collect::<Vec<_>>() {
             self.place_reactive_popups_of(&root);
+            self.show_popups_beside(&root, None);
         }
     }
 
-    /// As [`State::place_reactive_popups`], those of the window or the layer surface `root`. None while it is
-    /// not shown: they would be placed by nothing, then again as it shows.
+    /// Places again the reactive popups of the window or the layer surface `root` whose place changed. None
+    /// while it is not shown: they would be placed by nothing, then again as it shows.
     fn place_reactive_popups_of(&mut self, root: &ObjectId) {
         let is_reactive = |popup: &&Popup<WlSurface>| {
             let positioner = self.xdg_shell.popup_positioner(popup.surface());
@@ -267,6 +273,9 @@ impl State {
     ) {
         for popup in dismissed {
             self.tell_popup_done(&id_of(&popup.shown));
+        }
+        for popup in closed {
+            self.leaves_beside(&popup.shown, &popup.beside, &[]);
         }
         if let Some(output) = output {
             for popup in closed {
@@ -391,16 +400,19 @@ impl State {
     /// logical units, from the last arrangement.
     fn window_output_area(&self, window: WindowId, shown_on: Option<OutputId>) -> Option<Place> {
         let output = &self.outputs[self.output_index(shown_on?)?];
-        let placed = output
-            .placed
-            .iter()
-            .find(|placed| placed.window == window)?;
+        let placed = self.placed_on(output.id, window)?;
         // `as` saturates: an output far away still gives an area, only a wrong one.
         let span = |at: f64, length: f64| Span::new(at.round() as i32, length.round() as i32);
         Some(Place {
-            x: span(output.rect.x - placed.rect.x, output.rect.w),
-            y: span(output.rect.y - placed.rect.y, output.rect.h),
+            x: span(output.rect.x - placed.x, output.rect.w),
+            y: span(output.rect.y - placed.y, output.rect.h),
         })
+    }
+
+    /// Where the last arrangement put `window` on `output`.
+    pub(crate) fn placed_on(&self, output: OutputId, window: WindowId) -> Option<Rect> {
+        let mut placed = self.outputs[self.output_index(output)?].placed.iter();
+        placed.find(|it| it.window == window).map(|it| it.rect)
     }
 
     /// The output that shows the layer surface `root`, from its corner, in logical units; none while it is
