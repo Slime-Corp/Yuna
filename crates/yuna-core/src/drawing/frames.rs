@@ -81,47 +81,31 @@ use std::time::Duration;
 
 use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
-use smithay::desktop::utils::{
-    OutputPresentationFeedback, SurfacePresentationFeedback,
-    take_presentation_feedback_surface_tree, with_surfaces_surface_tree,
-};
-use smithay::utils::Monotonic;
+use smithay::desktop::utils::with_surfaces_surface_tree;
+use smithay::output::Output;
 use smithay::wayland::compositor::{
     SurfaceAttributes, SurfaceData, TraversalAction, with_surface_tree_downward,
 };
-use smithay::wayland::presentation::{PresentationFeedbackCachedState, Refresh};
-use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
-use wayland_server::Resource;
 use wayland_server::backend::ObjectId;
 use wayland_server::protocol::wl_surface::WlSurface;
+use wayland_server::{DisplayHandle, Resource};
 use yuna_layout::Placed;
 use yuna_motion::{Change, Drawn, Frame};
-use yuna_output::{Aim, Ask, RefreshAt, RefreshLength, later};
+use yuna_output::{Aim, Ask, RefreshAt, later};
 use yuna_types::{FrameId, OutputId, Rect, WindowId};
+use yuna_wayland::Display;
 
 use crate::clock::Deadline;
 use crate::command::refusal;
 use crate::drawing::flights::{NOT_DRAWN, Refreshed};
 use crate::output::OutputState;
 use crate::popups::for_each_window_surface;
+use crate::presentation::TakenFeedback;
 use crate::rest::{DrawCause, Source, Wake};
 use crate::shell::Told;
 use crate::showing::Presented;
-use crate::state::State;
+use crate::state::{State, live_wl_surface};
 use crate::xwayland::ShownMenus;
-
-/// The presentation feedback of what one frame of an output shows, taken to be sent when it is
-/// presented, or discarded.
-pub(crate) type TakenFeedback = OutputPresentationFeedback;
-
-/// Tells the clients of `feedback` that their frame showed at the refresh `at`, of `length`.
-pub(crate) fn tell_presented(feedback: &mut TakenFeedback, at: RefreshAt, length: RefreshLength) {
-    let refresh = match length {
-        RefreshLength::Fixed(period) => Refresh::Fixed(period),
-        RefreshLength::Variable(shortest) => Refresh::Variable(shortest),
-    };
-    feedback.presented::<Duration, Monotonic>(at.at, refresh, at.seq, Kind::Vsync);
-}
 
 /// The shortest time between two frame callbacks of a hidden window.
 pub const HIDDEN_FRAME_INTERVAL: Duration = Duration::from_secs(1);
@@ -337,7 +321,7 @@ impl State {
                 self.arm_refresh(output);
             }
         } else if unseen {
-            self.for_each_window_tree(root, discard_presentation_feedback);
+            self.discard_feedback_of_window(root);
             if self.window_waits_for_frame(root) && !self.is_minimised(root) {
                 self.hidden_window_waits(root);
             }
@@ -562,7 +546,7 @@ impl State {
             // Those it hides may wait for a callback, or for news of an image, asked while they
             // showed.
             for (surface, _) in self.covered_layer_surfaces() {
-                discard_presentation_feedback(&surface);
+                self.discard_feedback_of_tree(&surface);
             }
             self.arm_hidden_frames();
         }
@@ -644,25 +628,26 @@ impl State {
     /// Takes the presentation feedback of what output `index` shows, `shown`, the X11 menus `menus` and
     /// the lock surface `of_the_lock`; none when nobody asked any.
     fn take_feedback(
-        &self,
+        &mut self,
         index: usize,
         shown: &[Drawn],
         menus: &ShownMenus,
         of_the_lock: Option<&WlSurface>,
     ) -> Option<TakenFeedback> {
-        let output = &self.outputs[index].output;
-        let mut feedback = OutputPresentationFeedback::new(output);
-        let mut any = false;
+        if self.presentation.is_idle() {
+            return None;
+        }
+        // Lent out, while the rest of the state says what is shown.
+        let mut presentation = std::mem::take(&mut self.presentation);
+        let mut taken = Vec::new();
         let mut take = |tree: &WlSurface| {
-            take_presentation_feedback_surface_tree(
-                tree,
-                &mut feedback,
-                |_, _| Some(output.clone()),
-                |_, states| {
-                    any |= has_presentation_feedback(states);
-                    Kind::empty()
-                },
-            );
+            with_surfaces_surface_tree(tree, |surface, _| {
+                let surface = yuna_wayland::ObjectId::from_raw(surface.id());
+                let asked = presentation.take(&surface);
+                if !asked.is_empty() {
+                    taken.push((surface, asked));
+                }
+            });
         };
         for root in shown.iter().filter_map(|drawn| self.root_of(drawn.window)) {
             self.for_each_window_tree(&root, &mut take);
@@ -676,7 +661,34 @@ impl State {
         if let Some(surface) = of_the_lock {
             take(surface);
         }
-        any.then_some(feedback)
+        self.presentation = presentation;
+        let display = || Display::from_wayland(self.display_handle.clone());
+        (!taken.is_empty()).then(|| TakenFeedback::new(display(), taken))
+    }
+
+    /// Tells the clients of the surfaces of `tree` that their content updates were not shown.
+    pub(crate) fn discard_feedback_of_tree(&mut self, tree: &WlSurface) {
+        if self.presentation.is_idle() {
+            return;
+        }
+        let mut never_shown = Vec::new();
+        with_surfaces_surface_tree(tree, |surface, _| {
+            let surface = yuna_wayland::ObjectId::from_raw(surface.id());
+            never_shown.extend(self.presentation.take(&surface));
+        });
+        self.discard_feedback(never_shown);
+    }
+
+    /// As [`State::discard_feedback_of_tree`], for every tree of the window of `root`.
+    pub(crate) fn discard_feedback_of_window(&mut self, root: &WlSurface) {
+        if self.presentation.is_idle() {
+            return;
+        }
+        let mut trees = Vec::new();
+        self.for_each_window_tree(root, |tree| trees.push(tree.clone()));
+        for tree in &trees {
+            self.discard_feedback_of_tree(tree);
+        }
     }
 
     /// Logs that output `index`'s frame could not be drawn, or shown, for `error`, at most a line a
@@ -886,7 +898,7 @@ impl State {
                     };
                     self.tell(&root, told);
                     self.move_to_output(&root, None);
-                    self.for_each_window_tree(&root, discard_presentation_feedback);
+                    self.discard_feedback_of_window(&root);
                     self.hidden_window_may_wait(&root);
                 }
             }
@@ -1357,24 +1369,19 @@ fn is_drawn(states: &SurfaceData) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether a surface waits for presentation feedback.
-fn has_presentation_feedback(states: &SurfaceData) -> bool {
-    !states
-        .cached_state
-        .get::<PresentationFeedbackCachedState>()
-        .current()
-        .callbacks
-        .is_empty()
-}
-
-/// Tells the clients of the surfaces of `tree` that their content updates were not shown.
-pub(crate) fn discard_presentation_feedback(tree: &WlSurface) {
-    with_surfaces_surface_tree(tree, |_, states| {
-        if let Some(mut feedback) = SurfacePresentationFeedback::from_states(states, Kind::empty())
-        {
-            feedback.discarded();
-        }
-    });
+/// The objects of `output` that the client of `surface` has; none once the surface is gone.
+pub(crate) fn outputs_of_client(
+    display: &DisplayHandle,
+    output: &Output,
+    surface: &yuna_wayland::ObjectId,
+) -> Option<Vec<yuna_wayland::ObjectId>> {
+    let client = live_wl_surface(display, surface)?.client()?;
+    let outputs = output.client_outputs(&client);
+    Some(
+        outputs
+            .map(|output| yuna_wayland::ObjectId::from_raw(output.id()))
+            .collect(),
+    )
 }
 
 /// What the arrangement tells a window of the layout's states, read once for all windows.

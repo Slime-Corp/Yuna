@@ -34,7 +34,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 41
+state-fields-from-before = 40
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
@@ -283,6 +283,7 @@ paths = [
     "crates/yuna-core/src/activation/protocol.rs",
     "crates/yuna-core/src/activation/protocol",
     "crates/yuna-core/src/layer_shell",
+    "crates/yuna-core/src/presentation/protocol.rs",
     "crates/yuna-core/src/session_lock",
     "crates/yuna-core/src/seat_protocol.rs",
     "crates/yuna-core/src/seat_protocol",
@@ -324,7 +325,7 @@ _xdg_decoration_state = { crate = "yuna-core", until = "M2.13" }
 shm_state = { crate = "yuna-wayland", until = "M2.16" }
 serving = { crate = "yuna-core", until = "M2.19", reason = "the seat with all that follows it, in the place of seven fields, which the core holds whole" }
 _output_manager_state = { crate = "yuna-core", until = "M2.15" }
-_presentation_state = { crate = "yuna-core", until = "M2.15" }
+presentation = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 dmabuf_state = { crate = "yuna-wayland", until = "M2.15" }
 dmabuf_offer = { crate = "yuna-wayland", until = "M2.15" }
 viewporter = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }

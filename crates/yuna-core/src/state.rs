@@ -16,7 +16,7 @@ use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::PopupManager;
 use smithay::desktop::utils::with_surfaces_surface_tree;
 use smithay::output::Output as SmithayOutput;
-use smithay::utils::{ClockSource, Monotonic, SERIAL_COUNTER};
+use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
@@ -25,7 +25,6 @@ use smithay::wayland::compositor::{
 };
 use smithay::wayland::dmabuf::{DmabufState, get_dmabuf};
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
-use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::dialog::XdgDialogState;
 use smithay::wayland::shell::xdg::{XDG_POPUP_ROLE, XdgShellState};
@@ -145,7 +144,8 @@ pub(crate) struct State {
     /// The seat it serves, and what follows it.
     pub serving: Serving,
     _output_manager_state: OutputManagerState,
-    _presentation_state: PresentationState,
+    /// `wp_presentation`: the feedback asked of what no frame has shown yet (`presentation.rs`).
+    pub presentation: crate::presentation::Presentation,
     pub dmabuf_state: DmabufState,
     /// What the `linux-dmabuf` global offers, and how the renderer reads what it takes.
     pub dmabuf_offer: crate::dmabuf::Offer,
@@ -301,7 +301,10 @@ impl State {
                 input_call: None,
             },
             _output_manager_state: OutputManagerState::new_with_xdg_output::<State>(dh),
-            _presentation_state: PresentationState::new::<State>(dh, Monotonic::ID as u32),
+            presentation: {
+                yuna_wayland::create_presentation_global::<State>(dh);
+                crate::presentation::Presentation::default()
+            },
             dmabuf_state,
             dmabuf_offer,
             viewporter: {
@@ -552,6 +555,8 @@ impl CompositorHandler for State {
         let id = yuna_wayland::ObjectId::from_raw(surface.id());
         self.viewporter.surface_destroyed(&id);
         self.fractional_scale.surface_destroyed(&id);
+        let never_shown = self.presentation.surface_destroyed(&id);
+        self.discard_feedback(never_shown);
         self.drawing.surface_destroyed(surface);
         // A client may destroy a toplevel's surface before the toplevel: its window closes then.
         if self.toplevels.contains_key(&surface.id()) {
@@ -653,6 +658,9 @@ impl State {
             // commit.
             let commit = || crate::waits::applied_commit(surface);
             self.colour.surface_applied(&surface.id(), commit);
+            let id = yuna_wayland::ObjectId::from_raw(surface.id());
+            let never_shown = self.presentation.surface_applied(&id, commit);
+            self.discard_feedback(never_shown);
             if get_role(surface) == Some(crate::xwayland::SURFACE_ROLE)
                 && let Some(applied) = self.x11.shell_surfaces.applied(surface, commit())
             {
@@ -922,7 +930,7 @@ impl State {
                         let smithay_output = &self.outputs[index].output;
                         with_surfaces_surface_tree(&wl, |s, _| smithay_output.leave(s));
                         // No frame will show what it last committed.
-                        crate::drawing::frames::discard_presentation_feedback(&wl);
+                        self.discard_feedback_of_tree(&wl);
                     }
                 }
                 LayerShellChange::TellScale { surface, output } => {
@@ -1021,7 +1029,7 @@ impl State {
             index.is_some_and(|index| self.outputs[index].covered)
         };
         if self.is_locked() || self.layer_shell.is_hidden(&id, covered) {
-            crate::drawing::frames::discard_presentation_feedback(root);
+            self.discard_feedback_of_tree(root);
         }
     }
 

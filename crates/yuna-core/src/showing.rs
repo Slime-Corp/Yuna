@@ -23,8 +23,9 @@ use yuna_types::{FrameId, OutputId};
 
 use crate::clock::Deadline;
 use crate::drawing::flights::{Ended, NOT_DRAWN, Refreshed};
-use crate::drawing::frames::{TakenFeedback, tell_presented};
+use crate::drawing::frames::outputs_of_client;
 use crate::output::OutputState;
+use crate::presentation::TakenFeedback;
 use crate::session_lock::LockNumber;
 use crate::state::State;
 
@@ -57,13 +58,6 @@ impl ToShow {
     fn drawn_at(&self) -> Option<Duration> {
         self.drawing.as_ref().map(|drawing| drawing.ended.at)
     }
-
-    /// Its output is gone.
-    pub(crate) fn discard(self) {
-        if let Some(mut feedback) = self.refreshed.feedback {
-            feedback.discarded();
-        }
-    }
 }
 
 /// Which refresh a frame is presented at.
@@ -85,15 +79,6 @@ pub(crate) struct HeldFeedback {
     pub at: RefreshAt,
     /// The frame, while its screen has not told that it showed; none when the clock alone tells.
     pub awaited: Option<FrameId>,
-}
-
-impl HeldFeedback {
-    /// Its output is gone.
-    pub(crate) fn discard(self) {
-        if let Some(mut feedback) = self.feedback {
-            feedback.discarded();
-        }
-    }
 }
 
 impl OutputState {
@@ -319,8 +304,11 @@ impl State {
                 next = Some(next.map_or(at, |next: Duration| next.min(at)));
                 return true;
             }
-            if let Some(feedback) = &mut held.feedback {
-                tell_presented(feedback, held.at, length);
+            if let Some(feedback) = held.feedback.take() {
+                let (display, shown_by) = (&self.display_handle, &output.output);
+                feedback.presented(held.at, length, |surface| {
+                    outputs_of_client(display, shown_by, surface)
+                });
             }
             showed_lock = held.lock.or(showed_lock);
             false

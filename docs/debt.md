@@ -243,6 +243,8 @@ read again.
 - `wp_presentation` is version 2 in wayland-protocols 0.32.13: the `variable_rate` flag of
   version 3, which tells a client its output runs under VRR, cannot be sent yet. Paid at Stage 4,
   with games' VRR, once wayland-protocols has version 3.
+- Presentation feedback of a commit that another replaced before a frame, without asking feedback itself, is told the refresh of
+  that other's content, where the protocol says discarded. As Smithay did, kept when the protocol left it (M2.15).
 
 ## VRR
 

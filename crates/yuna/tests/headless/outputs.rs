@@ -113,6 +113,43 @@ fn a_removed_output_gives_its_windows_to_another_and_discards_its_feedback() {
     assert_eq!(compositor.outputs(), vec![OUTPUT]);
 }
 
+/// The feedback asked of a surface that goes before a frame shows it is discarded, whether its commit
+/// came or not; that of a client that leaves is forgotten with it.
+#[test]
+fn feedback_of_a_surface_gone_is_discarded() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let window = open_and_commit(&mut compositor, &mut client, RED);
+    run_armed_deadlines(&mut compositor);
+    client.roundtrip(&mut compositor);
+    let before = client.window(window).feedback.len();
+    assert_eq!(compositor.presentation_records(), 0);
+
+    client.request_feedback(window);
+    client.commit(window);
+    client.request_feedback(window);
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.window(window).feedback.len(), before);
+    assert_eq!(compositor.presentation_records(), 1);
+    client.close(window);
+    client.window(window).surface.destroy();
+    client.roundtrip(&mut compositor);
+    assert_eq!(
+        client.window(window).feedback[before..],
+        [Feedback::Discarded, Feedback::Discarded]
+    );
+    assert_eq!(compositor.presentation_records(), 0);
+
+    let leaving = open_and_commit(&mut compositor, &mut client, BLUE);
+    client.request_feedback(leaving);
+    client.roundtrip(&mut compositor);
+    assert_eq!(compositor.presentation_records(), 1);
+    drop(client);
+    let mut other = Client::connect(&mut compositor);
+    other.roundtrip(&mut compositor);
+    assert_eq!(compositor.presentation_records(), 0);
+}
+
 /// A window is described as an agent reads it: its application id and title, its client's
 /// process, where it is drawn in logical units, and whether it has the focus.
 #[test]
