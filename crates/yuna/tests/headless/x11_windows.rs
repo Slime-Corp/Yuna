@@ -27,12 +27,13 @@ use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
 use yuna_core::{
     AGENT_SEAT, BUTTON_LEFT, CaptureSize, CaptureTarget, CapturedFrame, Compositor, Config,
-    MAX_WINDOWS_PER_CLIENT, OutputMode, WindowDescription, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT,
-    X11Display, XwaylandConfig, axis_taps,
+    OutputMode, WindowDescription, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT, X11Display, XwaylandConfig,
+    axis_taps,
 };
 use yuna_ipc::{Caller, Command, Event as Told};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_types::{Direction, OutputId, Rect, SeatId, WindowId, WindowShell};
+use yuna_xwm::MAX_PROPERTIES_PER_CLIENT;
 
 use crate::at_pointer::difference;
 use crate::virtual_input_client::VirtualDriver;
@@ -1379,7 +1380,7 @@ fn the_x11_cap_counts_x11_clients_not_xwayland() {
         background: Some(0x0080_8080),
         ..WindowSpec::named(&format!("many-{index}"))
     };
-    let specs: Vec<WindowSpec> = (0..MAX_WINDOWS_PER_CLIENT).map(spec).collect();
+    let specs: Vec<WindowSpec> = (0..MAX_PROPERTIES_PER_CLIENT).map(spec).collect();
     let (many, ()) = step(&mut seat.compositor, many, move |client| {
         let mut windows = HashSet::new();
         for spec in &specs {
@@ -1410,10 +1411,10 @@ fn the_x11_cap_counts_x11_clients_not_xwayland() {
     wait(
         &mut seat.compositor,
         "a thousand windows open",
-        |compositor| (of_class(compositor, "X11Test") == MAX_WINDOWS_PER_CLIENT).then_some(()),
+        |compositor| (of_class(compositor, "X11Test") == MAX_PROPERTIES_PER_CLIENT).then_some(()),
     );
-    // One more of the same X11 client is past its cap, and not shown.
-    let over = spec(MAX_WINDOWS_PER_CLIENT);
+    // One more of the same X11 client is past its limit, and not shown.
+    let over = spec(MAX_PROPERTIES_PER_CLIENT);
     let (_many, _) = step(&mut seat.compositor, many, move |client| client.open(&over));
     // Another X11 client of the same Xwayland, one Wayland client, still opens its own.
     let other = seat.client();
@@ -1436,7 +1437,7 @@ fn the_x11_cap_counts_x11_clients_not_xwayland() {
     }
     assert_eq!(
         of_class(&seat.compositor, "X11Test"),
-        MAX_WINDOWS_PER_CLIENT
+        MAX_PROPERTIES_PER_CLIENT
     );
     assert_eq!(of_class(&seat.compositor, "Other"), 1);
     seat.compositor

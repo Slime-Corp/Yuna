@@ -34,9 +34,10 @@ use yuna_types::{OutputId, WindowId};
 use yuna_xwm::Window;
 
 use super::windows::{X11Server, X11Windows, x11_origin};
+use crate::drawing::frames::waits_for_frame;
 use crate::drawing::render;
 use crate::output::OutputState;
-use crate::shell::has_buffer;
+use crate::shell::{Toplevel, has_buffer};
 use crate::state::State;
 use yuna_xwm::X11Rect;
 
@@ -248,15 +249,15 @@ impl State {
         let Some(x11_window) = record.windows.get(&window) else {
             return;
         };
-        let showable = x11_window.mapped
-            && x11_window.override_redirect
-            && record
-                .pairing
-                .surface(window)
-                .is_some_and(|surface| surface.is_alive() && has_buffer(surface));
+        let showable = record
+            .pairing
+            .surface(window)
+            .filter(|_| x11_window.mapped && x11_window.override_redirect)
+            .filter(|surface| surface.is_alive() && has_buffer(surface))
+            .cloned();
         let client = x11_window.client;
         match (showable, x11_window.menu.is_some()) {
-            (true, false) => {
+            (Some(surface), false) => {
                 if self
                     .x11
                     .servers
@@ -271,8 +272,23 @@ impl State {
                 }
                 self.x11_set_menu(server, window, Some(place));
                 self.x11_redraw(server);
+                // Its frames come as a menu's from now on; no commit may follow to say that it waits for
+                // one, when its pairing or a menu gone shows it.
+                self.unshown_surface_stops_waiting(&surface);
+                if waits_for_frame(&surface) {
+                    if let MenuPlace::With { parent, .. } = place
+                        && let Some(root) = self.x11_root(server, parent)
+                        && self
+                            .toplevels
+                            .get(&root.id())
+                            .is_some_and(Toplevel::is_unseen)
+                    {
+                        self.hidden_window_may_wait(&root);
+                    }
+                    self.arm_hidden_frames();
+                }
             }
-            (false, true) => {
+            (None, true) => {
                 self.x11_set_menu(server, window, None);
                 self.x11_redraw(server);
                 self.x11_show_waiting_menus(server);
@@ -605,19 +621,18 @@ impl State {
     /// A commit of `surface`, an Xwayland surface that is no managed window's: an
     /// override-redirect window's may show or hide it, and arms what its window's commits arm,
     /// or, drawn alone, the refresh of each output that shows it; on none, its content update is
-    /// discarded and its frame callbacks wait for the hidden windows' deadline.
+    /// discarded and its frame callbacks wait for the hidden windows' deadline. So do those of a
+    /// window that Yuna shows nowhere: past a cap, or not known yet.
     pub(crate) fn x11_menu_committed(&mut self, surface: &WlSurface) {
-        let Some((server, window)) = self.x11_window_of_surface(surface) else {
-            return;
-        };
-        self.x11_update_menu(server, window);
-        let Some(place) = self
-            .x11
-            .servers
-            .get(&server)
-            .and_then(|record| record.windows.get(&window))
-            .and_then(|x11_window| x11_window.menu)
-        else {
+        let shown = self
+            .x11_window_of_surface(surface)
+            .and_then(|(server, window)| {
+                self.x11_update_menu(server, window);
+                let record = self.x11.servers.get(&server)?;
+                Some((server, window, record.windows.get(&window)?.menu?))
+            });
+        let Some((server, window, place)) = shown else {
+            self.unshown_surface_waits(surface);
             return;
         };
         match place {
@@ -640,7 +655,7 @@ impl State {
                     .collect();
                 if outputs.is_empty() {
                     self.discard_feedback_of_tree(surface);
-                    if crate::drawing::frames::waits_for_frame(surface) {
+                    if waits_for_frame(surface) {
                         let last = self
                             .x11
                             .servers
