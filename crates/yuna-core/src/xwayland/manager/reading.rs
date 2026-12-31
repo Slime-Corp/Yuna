@@ -6,9 +6,9 @@
 //! properties, the requests and their replies, sits in one place. The bounds, and the decoding of
 //! each property's bytes, are `xwayland/properties.rs`'s.
 
-use x11rb::errors::{ConnectionError, ReplyError};
-use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
-use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, Window};
+use uwui_x11::connection::Asked;
+use uwui_x11::protocol::res::{ClientIdMask, ClientIdSpec, QueryClientIds};
+use uwui_x11::protocol::xproto::{Atom, GetProperty, GetPropertyReply, Window, atom};
 
 use super::{Atoms, Failure, Manager, Tracked};
 use crate::xwayland::properties::{
@@ -58,12 +58,12 @@ impl Read {
     pub(super) fn atom(self, atoms: &Atoms) -> Atom {
         match self {
             Read::NetWmName => atoms._NET_WM_NAME,
-            Read::WmName => AtomEnum::WM_NAME.into(),
-            Read::Class => AtomEnum::WM_CLASS.into(),
-            Read::NormalHints => AtomEnum::WM_NORMAL_HINTS.into(),
-            Read::Hints => AtomEnum::WM_HINTS.into(),
+            Read::WmName => atom::WM_NAME,
+            Read::Class => atom::WM_CLASS,
+            Read::NormalHints => atom::WM_NORMAL_HINTS,
+            Read::Hints => atom::WM_HINTS,
             Read::Protocols => atoms.WM_PROTOCOLS,
-            Read::TransientFor => AtomEnum::WM_TRANSIENT_FOR.into(),
+            Read::TransientFor => atom::WM_TRANSIENT_FOR,
             Read::WindowType => atoms._NET_WM_WINDOW_TYPE,
             Read::Motif => atoms._MOTIF_WM_HINTS,
             Read::FrameExtents => atoms._GTK_FRAME_EXTENTS,
@@ -104,54 +104,47 @@ impl Manager<'_> {
             client: window,
             mask: ClientIdMask::LOCAL_CLIENT_PID,
         };
-        let reply = match self.connection.res_query_client_ids(&[spec])?.reply() {
-            Ok(reply) => reply,
-            Err(ReplyError::X11Error(_)) => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        Ok(reply
-            .ids
-            .iter()
-            .find(|id| id.spec.mask.contains(ClientIdMask::LOCAL_CLIENT_PID))
-            .and_then(|id| id.value.first())
-            .and_then(|&pid| i32::try_from(pid).ok())
-            .filter(|&pid| pid > 0))
+        let asked = self.connection.ask(&QueryClientIds { specs: vec![spec] })?;
+        let pid = self.connection.answer(asked, |reply| {
+            reply
+                .ids
+                .iter()
+                .find(|id| id.spec.mask.contains(ClientIdMask::LOCAL_CLIENT_PID))
+                .and_then(|id| id.value.first())
+                .and_then(|&pid| i32::try_from(pid).ok())
+                .filter(|&pid| pid > 0)
+        })?;
+        Ok(pid.flatten())
     }
 
     /// Every property the manager reads of `window`, asked at once, then waited for: none for a
     /// window gone meanwhile.
     pub(super) fn read_all(&self, window: Window) -> Result<Vec<(Read, Option<Reply>)>, Failure> {
-        let cookies = Read::ALL
+        let mut asked = Vec::with_capacity(Read::ALL.len());
+        for read in Read::ALL {
+            asked.push((read, self.ask_property(window, read)?));
+        }
+        asked
             .into_iter()
-            .map(|read| {
-                let cookie = self.connection.get_property(
-                    false,
-                    window,
-                    read.atom(&self.atoms),
-                    AtomEnum::ANY,
-                    0,
-                    read.bound(),
-                )?;
-                Ok((read, cookie))
-            })
-            .collect::<Result<Vec<_>, ConnectionError>>()?;
-        cookies
-            .into_iter()
-            .map(|(read, cookie)| Ok((read, answered(cookie.reply())?)))
+            .map(|(read, asked)| Ok((read, self.connection.answer(asked, Reply::of)?)))
             .collect()
     }
 
     /// One property of `window`; none for a window gone meanwhile.
     pub(super) fn read_one(&self, window: Window, read: Read) -> Result<Option<Reply>, Failure> {
-        let cookie = self.connection.get_property(
-            false,
+        let asked = self.ask_property(window, read)?;
+        self.connection.answer(asked, Reply::of)
+    }
+
+    fn ask_property(&self, window: Window, read: Read) -> Result<Asked<GetProperty>, Failure> {
+        self.connection.ask(&GetProperty {
+            delete: false,
             window,
-            read.atom(&self.atoms),
-            AtomEnum::ANY,
-            0,
-            read.bound(),
-        )?;
-        answered(cookie.reply())
+            property: read.atom(&self.atoms),
+            type_: atom::ANY,
+            long_offset: 0,
+            long_length: read.bound(),
+        })
     }
 
     /// Decodes `raw`, `read`'s value, into `tracked`'s properties; a property not set, or
@@ -213,11 +206,11 @@ fn decode(
 ) -> Result<Decoding, Malformed> {
     let types = TextTypes {
         utf8_string: atoms.UTF8_STRING,
-        string: AtomEnum::STRING.into(),
+        string: atom::STRING,
         compound_text: atoms.COMPOUND_TEXT,
     };
-    let cardinal: Atom = AtomEnum::CARDINAL.into();
-    let atom: Atom = AtomEnum::ATOM.into();
+    let cardinal = atom::CARDINAL;
+    let list = atom::ATOM;
     match read {
         Read::NetWmName | Read::WmName => {
             let text = properties::decode_text(raw, types)?;
@@ -235,15 +228,13 @@ fn decode(
         Read::Class => properties.class = properties::decode_class(raw, types.string)?,
         Read::NormalHints => {
             properties.size_hints =
-                properties::decode_size_hints(raw, AtomEnum::WM_SIZE_HINTS.into())?
-                    .unwrap_or_default();
+                properties::decode_size_hints(raw, atom::WM_SIZE_HINTS)?.unwrap_or_default();
         }
         Read::Hints => {
-            properties.accepts_input =
-                properties::decode_input_hint(raw, AtomEnum::WM_HINTS.into())?;
+            properties.accepts_input = properties::decode_input_hint(raw, atom::WM_HINTS)?;
         }
         Read::Protocols => {
-            let listed = properties::decode_atoms(raw, atom)?.unwrap_or_default();
+            let listed = properties::decode_atoms(raw, list)?.unwrap_or_default();
             properties.protocols = Protocols {
                 delete_window: listed.contains(&atoms.WM_DELETE_WINDOW),
                 take_focus: listed.contains(&atoms.WM_TAKE_FOCUS),
@@ -252,10 +243,10 @@ fn decode(
             };
         }
         Read::TransientFor => {
-            properties.transient_for = properties::decode_window(raw, AtomEnum::WINDOW.into())?;
+            properties.transient_for = properties::decode_window(raw, atom::WINDOW)?;
         }
         Read::WindowType => {
-            let listed = properties::decode_atoms(raw, atom)?.unwrap_or_default();
+            let listed = properties::decode_atoms(raw, list)?.unwrap_or_default();
             properties.window_type = window_type(atoms, &listed);
         }
         Read::Motif => {
@@ -268,7 +259,7 @@ fn decode(
         }
         Read::Pid => properties.pid = properties::decode_pid(raw, cardinal)?,
         Read::State => {
-            let listed = properties::decode_atoms(raw, atom)?.unwrap_or_default();
+            let listed = properties::decode_atoms(raw, list)?.unwrap_or_default();
             properties.wishes = Wishes {
                 fullscreen: listed.contains(&atoms._NET_WM_STATE_FULLSCREEN),
                 maximized: listed.contains(&atoms._NET_WM_STATE_MAXIMIZED_HORZ),
@@ -296,6 +287,15 @@ pub(super) struct Reply {
 }
 
 impl Reply {
+    fn of(reply: GetPropertyReply<'_>) -> Reply {
+        Reply {
+            type_: reply.type_,
+            format: reply.format,
+            truncated: reply.bytes_after > 0,
+            value: reply.value.to_vec(),
+        }
+    }
+
     fn raw(&self) -> Raw<'_> {
         Raw {
             type_: self.type_,
@@ -303,23 +303,6 @@ impl Reply {
             value: &self.value,
             truncated: self.truncated,
         }
-    }
-}
-
-/// A `GetProperty` reply as the manager keeps it: none when X11 refused the request, for a
-/// window gone; a lost connection fails.
-fn answered(
-    reply: Result<x11rb::protocol::xproto::GetPropertyReply, ReplyError>,
-) -> Result<Option<Reply>, Failure> {
-    match reply {
-        Ok(reply) => Ok(Some(Reply {
-            type_: reply.type_,
-            format: reply.format,
-            truncated: reply.bytes_after > 0,
-            value: reply.value,
-        })),
-        Err(ReplyError::X11Error(_)) => Ok(None),
-        Err(error) => Err(error.into()),
     }
 }
 
