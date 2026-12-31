@@ -21,7 +21,7 @@ reaches the second. NVIDIA's driver needs it, since its buffers may carry no fen
   `an_image_queued_while_desynchronised_is_held_until_it_goes` and `a_late_frame_keeps_the_point_of_the_buffer_it_reads`.
 - **Points that come after their buffer was taken are no error**: Smithay has a window's commit take what its synchronised subsurface attached and
   did not commit yet ([debt](../debt.md#the-headless-compositor)), so that the subsurface's own commit finds points and no buffer. Its client did nothing wrong: the points are taken for
-  that buffer's. So a client that gives points with no buffer there is not told. A frame that read the buffer before
+  that buffer's. Not so yet once the subsurface is synchronised no more ([debt](../debt.md#the-headless-compositor)). So a client that gives points with no buffer there is not told. A frame that read the buffer before
   its points came does not hold them: they are lost sight of for that frame alone, until M2.16 takes only what is committed. Checked by `a_window_that_commits_before_its_subsurface_ends_no_client`.
 - **Points are reached at the end of a round, once the renderer has let the buffer go**, as events are sent. Reached at once, the client could draw in a buffer still
   imported, and the next frame wait for it ([ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)).

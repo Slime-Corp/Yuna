@@ -37,6 +37,9 @@ for target in $targets; do
         limits+=(-ignore_timeouts=0 -ignore_ooms=0)
         sanitizer="detect_leaks=0"
         ;;
+    # 64 KiB, seven times the example: a longer text says nothing more, but for the time it takes,
+    # which crates/yuna-config/tests/hostile.rs checks.
+    configuration) limits=(-max_len=65536 -timeout=5 -rss_limit_mb=1024) ;;
     # 8 KiB: longer than any message Yuna reads of a toolkit but a long list, which says nothing
     # more. 2 s and 1 GiB: a message takes microseconds, and its size bounds its memory.
     *) limits=(-max_len=8192 -timeout=2 -rss_limit_mb=1024) ;;

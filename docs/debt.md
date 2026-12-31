@@ -201,7 +201,11 @@ read again.
 - Yuna tells by its parent's commits what took a synchronised subsurface's image, where Smithay moves it from transaction to transaction, which it does not tell. So
   in a subsurface of a synchronised subsurface, an image that another replaces is given back, and waited for no more, with the window's commit alone: a client that waits for a free buffer
   before it commits its window would wait for good. And one moved from a window to another while its image waits has it taken for replaced: the image may show before it is
-  drawn. No program is known to do either. Refused: counting by the nearest surface above that is not synchronised, tried on 2026-12-31, which gave images back too early. Paid at
+  drawn and, if it comes back to its first window before that one commits, its point is reached too.
+  Three more, found by a review on 2026-12-31. A subsurface whose image its window took early, and which is desynchronised, or loses its role, before its own commit, has its client ended
+  for points with no buffer (`explicit_sync/protocol.rs`, `taken_early`). A desynchronised subsurface in a synchronised one, itself desynchronised while an image waits, shows that image
+  undrawn if it commits again with no buffer: the wait is the transaction's, not the image's, with fences as with points. And one that loses its role while an image waits has the point
+  of the image before reached, which shows again if it is given a role before it commits. No program is known to do any of it. Refused: counting by the nearest surface above that is not synchronised, tried on 2026-12-31, which gave images back too early. Paid at
   [M2.16](plan/m2.16-the-store.md), whose store holds the queue.
 - A synchronised subsurface's state set without its own commit, an image attached too, which then shows before its acquire point, applies with its desynchronised
   parent's commit: Smithay's behaviour (`compositor/tree.rs:257` at `4b54d2f`), which Yuna's
@@ -245,6 +249,12 @@ read again.
 - On the manual clock, removed outputs' globals wait until the clock is
   stepped 10 s. Kept: only a test that makes and removes many and never steps the clock keeps
   them all, disabled.
+- A configuration file on a network mount that no longer answers holds Yuna's start, as the mount
+  holds any program that opens it: a regular file has no read that gives up. By reading alone, not
+  tried. Paid at M2.35, where a login depends on it: read on a thread that the start stops waiting
+  for, then the copy.
+- The copies of the configurations read, one for each file, are never removed: a profile used once
+  leaves its own, 1 MiB at most. Kept: nothing says that a file gone will not come back.
 
 ## Colours
 
@@ -617,10 +627,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   workspace: the oracles compare both as sets (`events.rs`). Kept: telling a position would tell
   again every workspace after one removed; paid if a reader needs the order, with Hollow's
   interface (Stage 2c).
-- The number of workspaces has no bound: an agent may add them without end, by name, each one
-  more entry in what the events told and one more read at each build that compares them. Kept:
-  no bound is decided (ADR-0131 bounds a name's bytes alone); bounded with the configuration's
-  workspaces (Stage 2b).
 - A build that compares the workspaces reads every output's (`Layout::workspaces`), each
   workspace's windows' ids copied and unused, however few changed: after a command that may add,
   rename or empty one, an output added or removed, a window closed on an unnamed workspace not
@@ -717,9 +723,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   refreshing until it ends, about 80 refreshes at 240 Hz: each feeds the scene, which finds nothing to
   draw. Accepted: it ends with the motion, and to tell sooner that nothing will enter the output
   would mean solving each spring ahead.
-- `SpringParams::time_to_rest` and `Motion::set_settings` have no caller but tests: the 1.5 s
-  refusal of [ADR-0053](adr/0053-springs-in-closed-form-keeping-their-velocity.md) comes with the
-  configuration file at Stage 2b, settings changed live at Stage 2c.
+- `Motion::set_settings` has no caller but tests: settings are changed live at Stage 2c.
 - On a VRR output, a motion that starts after a pause shows its second frame about 12 ms after
   its first, amdgpu's insertion of refreshes after a pause, as `vrr.rs` emulates it; then every
   shortest refresh. Kept: it is what amdgpu does, and the desktop runs at a fixed rate
@@ -1037,8 +1041,8 @@ Yuna's code were not traced, but where one is named.
   rule.
 - No reparenting (`yuna-xwm`): Yuna draws no frames, so a window stays a child of
   the root. Java's AWT waits for a reparenting manager unless it runs with
-  `_JAVA_AWT_WM_NONREPARENTING=1`; its windows otherwise stay blank. Paid at Stage 2b, with
-  [the configuration](plan/m2.34-the-configuration.md): Yuna sets it for the programs that it starts.
+  `_JAVA_AWT_WM_NONREPARENTING=1`, which Yuna sets for the programs that it starts; the windows of one started
+  outside, on the display that `yuna --headless` prints, stay blank without it. Kept: Yuna cannot reach that program's environment.
 - An X11 window's size hints give its limits alone: its increments and base size (a terminal's
   cells) and its aspect are read and not followed, as tiling managers do; its window type gives
   only whether it is managed: a dialog, a splash or a utility window opens tiled unless it names

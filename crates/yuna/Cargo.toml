@@ -10,16 +10,21 @@ publish.workspace = true
 default-run = "yuna"
 
 [dependencies]
-rustix = { workspace = true, features = ["event", "process"] }
+rustix = { workspace = true, features = ["event", "fs", "process"] }
 serde_json.workspace = true
 tracing.workspace = true
 yuna-clock = { path = "../yuna-clock" }
 yuna-colour = { path = "../yuna-colour" }
+# The configuration file's meaning.
+yuna-config = { path = "../yuna-config" }
 yuna-core = { path = "../yuna-core" }
 # The theme that the program gives the core.
 yuna-cursor = { path = "../yuna-cursor" }
 # `yuna-keymap`'s work.
 yuna-input = { path = "../yuna-input" }
+# The commands that make the configuration's workspaces, and the layout's sizes that it sets.
+yuna-ipc = { path = "../yuna-ipc" }
+yuna-layout = { path = "../yuna-layout" }
 yuna-mcp = { path = "../yuna-mcp" }
 yuna-motion = { path = "../yuna-motion" }
 # Its signals, and its limit of open files.
@@ -48,8 +53,6 @@ xkbcommon.workspace = true
 yuna-bench = { path = "../yuna-bench" }
 # The screens that a test plays.
 yuna-headless = { path = "../yuna-headless" }
-yuna-ipc = { path = "../yuna-ipc" }
-yuna-layout = { path = "../yuna-layout" }
 # The bounds that the X11 stories reach.
 yuna-xwm = { path = "../yuna-xwm" }
 

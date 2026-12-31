@@ -4,7 +4,8 @@
 //! or, as `yuna mcp`, the front of an MCP server until its client closes its input, which starts a
 //! Yuna for each seat, itself `yuna mcp --seat-server`
 //! ([ADR-0222](../../../docs/adr/0222-yuna-mcp-a-small-front-that-starts-a-yuna-for-each-seat.md));
-//! or, as `yuna msg`, asks a running Yuna through its IPC socket (`msg.rs`). A panic of the thread
+//! or, as `yuna msg`, asks a running Yuna through its IPC socket (`msg.rs`). `--config` has the headless
+//! compositor read the configuration file, which `--check-config` checks (`configuration.rs`). A panic of the thread
 //! that runs either compositor stops it at once (`fatal.rs`). The desktop session does not exist
 //! yet (Stage 2); the work in progress is in `docs/PLAN.md`.
 //!
@@ -40,6 +41,7 @@
     reason = "fatal.rs's `STATE_THREAD`, the panic hook's mark of the state thread"
 )]
 
+mod configuration;
 mod fatal;
 mod msg;
 
@@ -83,7 +85,9 @@ const HELP: &str = "\
 Yuna, a Wayland compositor for Linux.
 
 Usage: yuna --headless [--agent-seat [--floating] [--touch]] [--gpu[=NODE]]
-                       [--animations | --reduced-motion] [--output MODE]... [--rest-audit]
+                       [--config[=FILE]] [--animations | --reduced-motion]
+                       [--output MODE]... [--rest-audit]
+       yuna --check-config[=FILE]
        yuna mcp [--gpu[=NODE]] [--animations | --reduced-motion] [--output MODE]
                 [--manual-clock] [--rest-audit]
        yuna msg [--json] VERB [ARGUMENTS]
@@ -105,6 +109,8 @@ Commands:
                      a line for each output, workspace, window or message, or with --json the
                      reply's JSON as it came. VERB is one of:
                        version, outputs, workspaces, focused
+                       configuration
+                                    the configuration file it read, and what is wrong in it
                        windows [--app-id ID] [--pid PID]
                                     every window, page after page; with --json, one array
                        request JSON one request, sent as written, its reply printed as it came
@@ -151,6 +157,18 @@ Options:
                      in /dev/dri/by-path, or without NODE the primary GPU, the one the
                      firmware showed the boot on, else the first. The log names the node
                      drawn on.
+      --config[=FILE]
+                     With --headless, on the owner's seat: read the configuration FILE as Yuna
+                     starts, or without FILE the user's, yuna/config.kdl in XDG_CONFIG_HOME,
+                     else in ~/.config. The layout, the animations, the cursor's theme and the
+                     workspaces follow it; the monitors, the keyboard, the keys and the
+                     programs are read alone, until the desktop exists. A file that cannot be
+                     read never stops Yuna: Yuna's own defaults take the place of FILE, and a
+                     copy of the last that could be read that of the user's, if there is one.
+                     What is wrong is logged, and yuna msg configuration tells it.
+      --check-config[=FILE]
+                     Print what is wrong in that file, with its line, its column and what to
+                     write instead, and what Yuna has not built yet, without starting.
       --animations   Move windows, the view and workspaces on springs, and fade the special
                      workspace, rather than show each change at once, as without it.
       --reduced-motion
@@ -173,6 +191,10 @@ Options:
   -V, --version      Print the version
 
 Environment:
+  XDG_CONFIG_HOME, XDG_STATE_HOME
+                     With --config or --check-config without FILE: the folder of the
+                     configuration, ~/.config if unset, and of the copy of the last one that
+                     could be read, ~/.local/state if unset, each in yuna there.
   XDG_RUNTIME_DIR    The folder the Wayland and IPC sockets are created in, and with mcp, the
                      folder of its seats' sockets and its programs' logs; required. With
                      msg, where yuna-N is looked for.
@@ -202,11 +224,13 @@ Environment:
 Exit status:
   0                  Success: the help or the version printed, or a stop asked for: SIGTERM
                      or SIGINT, or, with mcp, its input closed; with msg, Yuna answered,
-                     even to a reader that left early, and wait-window found its window.
+                     even to a reader that left early, and wait-window found its window; with
+                     --check-config, no error, even with warnings.
   1                  A failure: the desktop session, which does not exist yet; a start or a
                      loop that failed; an output that could not be written; with mcp, a
                      client that broke the connection; with msg, a request Yuna refused or
-                     could not read, or wait-window's time up with no window found.
+                     could not read, or wait-window's time up with no window found; with
+                     --check-config, an error in the file, or no file.
   2                  A usage error: an argument, or an output's mode, Yuna does not take;
                      with msg, also no socket to ask, a connection that failed or that Yuna
                      closed before wait-window found its window, or a reply it cannot read.
@@ -222,6 +246,8 @@ enum Request {
     /// No argument: the desktop session, which does not exist yet.
     Session,
     Headless(Headless),
+    /// `--check-config`: what is wrong in this file.
+    CheckConfig(configuration::Asked),
     /// `yuna mcp`: the front, its options checked, which each seat's Yuna reads again.
     Mcp(Headless),
     /// `yuna mcp --seat-server`: an MCP server with its compositor.
@@ -238,6 +264,8 @@ struct Headless {
     /// The processor, or a GPU with `--gpu` (ADR-0201).
     device: Device,
     outputs: Vec<OutputMode>,
+    /// The configuration file to read: `--config`.
+    config: Option<configuration::Asked>,
     /// The manual clock, which `mcp` alone takes.
     manual_clock: bool,
     /// Animations on; off without `--animations` (ADR-0055).
@@ -282,12 +310,34 @@ fn read_command_line(arguments: impl IntoIterator<Item = OsString>) -> (Request,
         [] => alone(Request::Session),
         [one] if one == "-h" || one == "--help" => alone(Request::Help),
         [one] if one == "-V" || one == "--version" => alone(Request::Version),
+        [one] if option_with_file(one, "--check-config").is_some() => {
+            alone(match option_with_file(one, "--check-config") {
+                Some(Ok(asked)) => Request::CheckConfig(asked),
+                Some(Err(reason)) => Request::Invalid(reason),
+                None => Request::Session,
+            })
+        }
         [first, rest @ ..] if first == "mcp" => read_headless(rest, true),
         [first, rest @ ..] if first == "msg" => alone(match msg::read_arguments(rest) {
             Ok(ask) => Request::Msg(ask),
             Err(reason) => Request::Invalid(reason),
         }),
         _ => read_headless(&arguments, false),
+    }
+}
+
+/// `argument` read as the option `name`, alone or with `=FILE`, a path that need not be UTF-8; none when it
+/// is another argument.
+fn option_with_file(argument: &OsStr, name: &str) -> Option<Result<configuration::Asked, String>> {
+    let rest = argument.as_bytes().strip_prefix(name.as_bytes())?;
+    match rest {
+        [] => Some(Ok(configuration::Asked::Own)),
+        [b'='] => Some(Err(format!("{name}= needs a file"))),
+        [b'=', file @ ..] => {
+            let file = PathBuf::from(OsStr::from_bytes(file));
+            Some(Ok(configuration::Asked::At(file)))
+        }
+        _ => None,
     }
 }
 
@@ -303,6 +353,7 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
     let invalid = |reason: String| (Request::Invalid(reason), Logging::default());
     let mut headless = mcp;
     let mut device = Device::Software;
+    let mut config = None;
     let mut manual_clock = false;
     let mut animations = false;
     let mut reduced_motion = false;
@@ -315,6 +366,21 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
     let mut outputs = Vec::new();
     let mut arguments = arguments.iter();
     while let Some(argument) = arguments.next() {
+        // Before the others, which are read as text: its file's path may not be UTF-8.
+        match option_with_file(argument, "--config") {
+            None => {}
+            Some(_) if mcp => {
+                return invalid("mcp's seats read no configuration: drop --config".to_owned());
+            }
+            Some(_) if config.is_some() => {
+                return invalid("--config is given twice".to_owned());
+            }
+            Some(Ok(asked)) => {
+                config = Some(asked);
+                continue;
+            }
+            Some(Err(reason)) => return invalid(reason),
+        }
         match argument.to_str() {
             Some("--headless") if !headless => headless = true,
             Some(flag)
@@ -398,19 +464,27 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
             Some(flag @ ("-h" | "--help" | "-V" | "--version")) => {
                 return invalid(format!("{flag} takes no other argument"));
             }
+            _ if option_with_file(argument, "--check-config").is_some() => {
+                return invalid("--check-config takes no other argument".to_owned());
+            }
             // Quoted, so that an empty argument shows, and escaped where it is not UTF-8.
             _ => return invalid(format!("unknown argument {argument:?}")),
         }
     }
     if !headless {
         return invalid(
-            "--agent-seat, --floating, --touch, --gpu, --animations, --reduced-motion, --output \
-             and --rest-audit need --headless"
+            "--agent-seat, --floating, --touch, --gpu, --config, --animations, --reduced-motion, \
+             --output and --rest-audit need --headless"
                 .to_owned(),
         );
     }
     if floating && !agent_seat {
         return invalid("--floating needs --headless --agent-seat".to_owned());
+    }
+    if config.is_some() && agent_seat {
+        return invalid(
+            "an agent's seat reads no configuration: drop --config or --agent-seat".to_owned(),
+        );
     }
     if touch && !agent_seat {
         return invalid("--touch needs --headless --agent-seat".to_owned());
@@ -427,6 +501,7 @@ fn read_headless(arguments: &[OsString], mcp: bool) -> (Request, Logging) {
     let headless = Headless {
         device,
         outputs,
+        config,
         manual_clock,
         animations,
         reduced_motion,
@@ -477,6 +552,7 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
         Request::Headless(headless) => run_headless(headless, &logging),
+        Request::CheckConfig(asked) => configuration::check(&asked),
         // After `mcp`: what each seat's Yuna is started with.
         Request::Mcp(_) => run_mcp(std::env::args_os().skip(2).collect()),
         Request::SeatServer(headless, server) => run_seat_server(headless, &server, &logging),
@@ -510,7 +586,9 @@ fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
         }
     };
     let agent_seat = headless.agent_seat;
-    let (mut compositor, seat, socket) = match start_compositor(headless) {
+    let loaded = headless.config.as_ref().map(configuration::load);
+    let settings = loaded.as_ref().map(|loaded| &loaded.settings);
+    let (mut compositor, seat, socket) = match start_compositor(headless, settings) {
         Ok(started) => started,
         Err(exit) => return exit,
     };
@@ -526,8 +604,14 @@ fn run_headless(headless: Headless, logging: &Logging) -> ExitCode {
         start_script_server(compositor, &runtime_dir, &socket)
             .map(|server| Serving::AgentSeat(Box::new(server)))
     } else {
-        yuna_socket::Server::listen(&compositor, seat, &runtime_dir, &socket)
-            .map(|ipc_socket| Serving::OwnerSeat(Box::new((compositor, ipc_socket))))
+        yuna_socket::Server::listen(&compositor, seat, &runtime_dir, &socket).map(
+            |mut ipc_socket| {
+                if let Some(loaded) = loaded {
+                    ipc_socket.tell_configuration(loaded.report);
+                }
+                Serving::OwnerSeat(Box::new((compositor, ipc_socket)))
+            },
+        )
     };
     let serving = match started {
         Ok(serving) => serving,
@@ -613,18 +697,16 @@ fn adopt_children() -> Result<OwnedFd, Error> {
     Ok(children)
 }
 
-/// The machine's cursor theme, as programs find it from the environment. Nothing is read yet.
-fn cursor_theme() -> Theme {
-    Theme::of_the_environment(|name| std::env::var_os(name))
-}
-
 /// Starts the compositor `yuna --headless` asks for, listening on a socket in `XDG_RUNTIME_DIR`:
-/// it serves the owner's seat, or with `--agent-seat` an agent's. Returns it with its seat and the
-/// socket's name; reports why it cannot.
-fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString), ExitCode> {
+/// it serves the owner's seat, or with `--agent-seat` an agent's, by the configuration's `settings` where it
+/// read one. Returns it with its seat and the socket's name; reports why it cannot.
+fn start_compositor(
+    headless: Headless,
+    settings: Option<&yuna_config::Settings>,
+) -> Result<(Compositor, SeatId, OsString), ExitCode> {
     let config = Config {
         device: headless.device.clone(),
-        animations: animations_of(&headless),
+        animations: animations_of(&headless, settings),
         seat: if headless.agent_seat {
             ServedSeat::Agent(AGENT_SEAT)
         } else {
@@ -634,16 +716,22 @@ fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString)
         outputs: headless.outputs.clone(),
         clock: ClockMode::Real,
         listen: true,
-        tiling: Config::default().tiling,
+        layout: settings.map_or_else(|| Config::default().layout, configuration::layout_options),
         xwayland: Some(XwaylandConfig {
             contain: fatal::contain,
             ..XwaylandConfig::default()
         }),
-        cursor_theme: Some(cursor_theme()),
+        cursor_theme: Some(settings.map_or_else(environments_cursor_theme, |settings| {
+            configuration::cursor_theme(settings, |name| std::env::var_os(name))
+        })),
         check_scene: false,
     };
     let mut compositor = start(config)?;
-    // Before its socket is read, so that no window opens before the seat floats them.
+    // Before its socket is read, so that no window opens elsewhere than on them.
+    if let Some(settings) = settings {
+        configuration::make_workspaces(settings, &mut compositor);
+    }
+    // For the same reason, so that the seat floats every window.
     let seat = compositor.seat().id();
     if headless.floating
         && let Err(refusal) = compositor.set_seat_opens_floating(true)
@@ -667,12 +755,28 @@ fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString)
     }
 }
 
-/// The default animations, off unless `--animations` or `--reduced-motion` turned them on.
-fn animations_of(headless: &Headless) -> Settings {
+/// The machine's cursor theme, as programs find it from the environment. Nothing is read yet.
+fn environments_cursor_theme() -> Theme {
+    Theme::of_the_environment(|name| std::env::var_os(name))
+}
+
+/// How changes move: as the configuration's `settings` say, else not at all; `--animations` and
+/// `--reduced-motion` turn them on whatever they say.
+fn animations_of(headless: &Headless, settings: Option<&yuna_config::Settings>) -> Settings {
+    let configured = settings.map_or_else(
+        || Settings {
+            off: true,
+            ..Settings::default()
+        },
+        configuration::motion_settings,
+    );
+    if !headless.animations && !headless.reduced_motion {
+        return configured;
+    }
     Settings {
-        off: !headless.animations && !headless.reduced_motion,
+        off: false,
         reduced_motion: headless.reduced_motion,
-        ..Settings::default()
+        ..configured
     }
 }
 
@@ -804,14 +908,14 @@ fn start_seat_server(
             ClockMode::Real
         },
         listen: false,
-        tiling: Config::default().tiling,
-        animations: animations_of(&headless),
+        layout: Config::default().layout,
+        animations: animations_of(&headless, None),
         // The seat gets a display with its socket.
         xwayland: Some(XwaylandConfig {
             contain: fatal::contain,
             ..XwaylandConfig::default()
         }),
-        cursor_theme: Some(cursor_theme()),
+        cursor_theme: Some(environments_cursor_theme()),
         check_scene: false,
     };
     let mut compositor = Compositor::new(config)?;
@@ -925,6 +1029,7 @@ mod tests {
             Request::Headless(Headless {
                 device: Device::Software,
                 outputs: vec![mode(3840, 2160, 240.0, 1.5)],
+                config: None,
                 manual_clock: false,
                 animations: false,
                 reduced_motion: false,
@@ -949,6 +1054,7 @@ mod tests {
             Request::Headless(Headless {
                 device: Device::Gpu(None),
                 outputs: vec![mode(1920, 1080, 60.0, 1.0), mode(2560, 1440, 144.0, 1.25)],
+                config: None,
                 manual_clock: false,
                 animations: false,
                 reduced_motion: false,
@@ -966,6 +1072,7 @@ mod tests {
             Request::Headless(Headless {
                 device: Device::Software,
                 outputs: vec![mode(3840, 2160, 240.0, 1.5)],
+                config: None,
                 manual_clock: false,
                 animations: false,
                 reduced_motion: false,
@@ -992,6 +1099,7 @@ mod tests {
             Request::Headless(Headless {
                 device: Device::Software,
                 outputs: vec![mode(3840, 2160, 240.0, 1.5)],
+                config: None,
                 manual_clock: false,
                 animations: false,
                 reduced_motion: false,
@@ -1033,6 +1141,7 @@ mod tests {
             Request::Mcp(Headless {
                 device: Device::Software,
                 outputs: vec![mode(3840, 2160, 240.0, 1.5)],
+                config: None,
                 manual_clock: false,
                 animations: false,
                 reduced_motion: false,
@@ -1052,6 +1161,7 @@ mod tests {
             Request::Mcp(Headless {
                 device: Device::Gpu(None),
                 outputs: vec![mode(1920, 1080, 60.0, 1.0)],
+                config: None,
                 manual_clock: true,
                 animations: false,
                 reduced_motion: false,
@@ -1124,6 +1234,7 @@ mod tests {
                 Request::Headless(Headless {
                     device: Device::Software,
                     outputs: vec![expected],
+                    config: None,
                     manual_clock: false,
                     animations: false,
                     reduced_motion: false,
@@ -1139,6 +1250,7 @@ mod tests {
             Request::Mcp(Headless {
                 device: Device::Software,
                 outputs: vec![vrr_hdr],
+                config: None,
                 manual_clock: false,
                 animations: false,
                 reduced_motion: false,
@@ -1192,6 +1304,7 @@ mod tests {
             let expected = Headless {
                 device: Device::Software,
                 outputs: vec![mode(3840, 2160, 240.0, 1.5)],
+                config: None,
                 manual_clock: false,
                 animations: true,
                 reduced_motion: false,
@@ -1224,7 +1337,7 @@ mod tests {
             panic!("--headless --reduced-motion was refused");
         };
         assert!(headless.reduced_motion && !headless.animations);
-        let settings = animations_of(&headless);
+        let settings = animations_of(&headless, None);
         assert!(!settings.off && settings.reduced_motion);
         assert!(matches!(
             request(&["mcp", "--reduced-motion"]),
@@ -1247,6 +1360,63 @@ mod tests {
                 other => panic!("{bad:?} was accepted: {other:?}"),
             }
         }
+    }
+
+    /// The file is given or not, once, by a path that need not be UTF-8; an agent's seats read none.
+    #[test]
+    fn a_configuration_is_the_owners_seats_alone() {
+        use configuration::Asked;
+        for (option, asked) in [
+            ("--config", Asked::Own),
+            ("--config=a b.kdl", Asked::At("a b.kdl".into())),
+        ] {
+            let Request::Headless(headless) = request(&["--headless", option]) else {
+                panic!("{option} was refused");
+            };
+            assert_eq!(headless.config, Some(asked));
+        }
+        let of_bytes = OsString::from_vec(b"--check-config=\xff.kdl".to_vec());
+        let expected = Asked::At(OsString::from_vec(b"\xff.kdl".to_vec()).into());
+        assert_eq!(read_request([of_bytes]), Request::CheckConfig(expected));
+        assert_eq!(
+            request(&["--check-config"]),
+            Request::CheckConfig(Asked::Own)
+        );
+        for bad in [
+            &["--config"][..],
+            &["--headless", "--config="],
+            &["--headless", "--config", "--config=x.kdl"],
+            &["--headless", "--config", "x.kdl"],
+            &["--headless", "--configure"],
+            &["--headless", "--agent-seat", "--config"],
+            &["mcp", "--config"],
+            &["--check-config="],
+            &["--check-config", "--headless"],
+            &["--headless", "--check-config"],
+        ] {
+            let read = request(bad);
+            assert!(matches!(read, Request::Invalid(_)), "{bad:?}: {read:?}");
+        }
+    }
+
+    /// The file says how changes move; the command line, whether they do.
+    #[test]
+    fn the_command_lines_animations_win_over_the_files() {
+        let mut settings = yuna_config::Settings::default();
+        settings.animations.view_movement.stiffness = 400.0;
+        let motion = |arguments: &[&str], settings: Option<&yuna_config::Settings>| {
+            let Request::Headless(headless) = request(arguments) else {
+                panic!("{arguments:?} was refused");
+            };
+            animations_of(&headless, settings)
+        };
+        assert!(motion(&["--headless"], None).off);
+        let configured = motion(&["--headless", "--config"], Some(&settings));
+        assert!(!configured.off && configured.camera.stiffness() == 400.0);
+        settings.animations.off = true;
+        assert!(motion(&["--headless", "--config"], Some(&settings)).off);
+        let asked = motion(&["--headless", "--config", "--animations"], Some(&settings));
+        assert!(!asked.off && asked.camera.stiffness() == 400.0);
     }
 
     #[test]
