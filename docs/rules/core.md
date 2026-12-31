@@ -52,6 +52,10 @@ Concerns: `crates/yuna-core`, `crates/yuna-socket`, `crates/yuna-mcp`, `crates/y
 - **Every thread starts through `tasks::spawn` and has its line in the table of `crates/yuna-core/src/tasks.rs`**: its owner, its
   inbox and what happens when it is full, its stop, its failure. Threads exchange messages, never the state. Clippy refuses
   the other ways to start one. `yuna-mcp`'s encoders are in the same table.
+- **An X display's files are made and removed off the state's thread while its seat is served on the real clock**: a loaded
+  disk held it 2.5 s. A program's start alone waits for the display, not the seat nor its other calls. On the manual clock the loop does
+  it itself, so that a story runs the same each time. Checked by `a_seat_does_not_wait_for_its_displays_files` and
+  `a_programs_start_alone_waits_for_its_seats_x_display`.
 - **The map's lists have no global that a state passed down could replace**: the kinds allowed are in `crates/map.toml`.
 - **On a frame's path, a map keyed by an id that Yuna gives hashes with rustc-hash**; the others change when a measure asks it. **One keyed by
   what a client chooses keeps the standard hash**, or a client could choose keys that collide.

@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -5419,6 +5419,97 @@ fn times_slept(pid: i32) -> u64 {
     status_field(pid, "voluntary_ctxt_switches")
         .and_then(|count| count.parse().ok())
         .expect("the process's switches")
+}
+
+/// A Yuna with a seat whose X display's files are held up, as by a disk that does not answer, and their folder:
+/// the Xauthority file is written through a pipe, which opens to its writer once [`let_go`] opens it to read.
+fn with_its_display_held_up(name: &str) -> (Yuna, PathBuf) {
+    let mut yuna = Yuna::start_without_seat(name);
+    // Answered once its folder is there.
+    let listed = yuna.call("seat", json!({"action": "list"}));
+    assert_eq!(listed["isError"], json!(false), "{listed}");
+    let folder = yuna.programs_folder().join(format!("seat-{SEAT}.x11"));
+    fs::create_dir(&folder).expect("the display's folder");
+    let made = Command::new("mkfifo")
+        .arg(folder.join("Xauthority.new"))
+        .status();
+    assert!(made.expect("mkfifo runs").success());
+    let created = yuna.call("seat", json!({"action": "create"}));
+    assert_eq!(created["json"]["seat"], json!(SEAT), "{created}");
+    (yuna, folder)
+}
+
+/// The disk answers. What it returns keeps the pipe open.
+fn let_go(folder: &std::path::Path) -> fs::File {
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+        .open(folder.join("Xauthority.new"))
+        .expect("the pipe")
+}
+
+/// While a disk keeps the files of its seat's X display, a program's start alone waits for them, and what comes
+/// after it: a call made before is answered. It is given the display once that came, or starts without one
+/// after its limit.
+#[test]
+fn a_programs_start_alone_waits_for_its_seats_x_display() {
+    std::thread::scope(|scope| {
+        for in_time in [true, false] {
+            scope.spawn(move || a_programs_start_waits_for_its_seats_x_display(in_time));
+        }
+    });
+}
+
+fn a_programs_start_waits_for_its_seats_x_display(in_time: bool) {
+    let (mut yuna, held) = with_its_display_held_up(&format!("x11-files-held-{in_time}"));
+    let begun = Instant::now();
+    let started = yuna.send(
+        "spawn",
+        json!({"action": "start", "seat": SEAT, "command": ["sh", "-c", PRINT_ENVIRONMENT]}),
+    );
+    let after = yuna.send("spawn", json!({"action": "list", "seat": SEAT}));
+    // The start is asked while the file is held up, in both cases.
+    let mut pipe = in_time.then(|| {
+        std::thread::sleep(Duration::from_millis(500));
+        let_go(&held)
+    });
+    let started = yuna.reply_to(started, "a start whose display is made");
+    let waited = begun.elapsed();
+    let started = tool_result::with_json(started["result"].clone());
+    assert_eq!(started["isError"], json!(false), "{started}");
+    let log = started["json"]["program"]["log"].as_str().expect("a log");
+    let display = printed_variable(std::path::Path::new(log), "DISPLAY");
+    assert_eq!(display.is_some(), in_time, "{display:?} after {waited:?}");
+    let least = yuna_core::DISPLAY_BOUND - Duration::from_secs(1);
+    assert!(in_time || waited >= least, "it waited {waited:?} alone");
+    let after = yuna.reply_to(after, "the programs, after the start");
+    let after = tool_result::with_json(after["result"].clone());
+    let programs = after["json"]["programs"].as_array().expect("its programs");
+    assert_eq!(programs.len(), 1, "{after}");
+
+    pipe.get_or_insert_with(|| let_go(&held));
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
+    assert!(!held.exists(), "the display's folder is left");
+}
+
+/// Before a program's start asks for it, the X display of a seat whose disk keeps its files holds no call.
+#[test]
+fn a_seat_whose_x_display_is_not_made_yet_answers_its_calls() {
+    let (mut yuna, display) = with_its_display_held_up("x11-files-held-calls");
+    let asked = Instant::now();
+    let listed = yuna.call("seat", json!({"action": "list"}));
+    assert_eq!(listed["json"]["seats"][0]["seat"], json!(SEAT), "{listed}");
+    let closed = yuna.call("seat", json!({"action": "close", "seat": SEAT}));
+    assert_eq!(closed["isError"], json!(false), "{closed}");
+    let waited = asked.elapsed();
+    assert!(
+        waited < yuna_core::DISPLAY_BOUND / 2,
+        "the calls waited {waited:?} for a display that they do not need"
+    );
+    let _pipe = let_go(&display);
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
 }
 
 /// A `yuna` whose `yuna-init` is not beside it, a binary copied alone, starts no program: `spawn
