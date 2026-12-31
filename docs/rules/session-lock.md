@@ -60,8 +60,9 @@ Concerns: `crates/yuna-core/src/session_lock`, `crates/yuna-core/src/locking.rs`
 - **Then the lock surfaces alone are found under the pointer, and one has the keyboard**: the one pressed last, else the first
   shown. No menu's grab, bar, window that opens nor command takes it. Text and virtual devices follow it.
   Checked by `text_and_virtual_devices_reach_the_locker_alone` and `a_menu_behind_does_not_take_the_keyboard_from_the_lock`.
-- **An X11 drag under way is not ended but finds nothing**: Yuna cannot take back an X11 program's own grab. X11's
-  windows and menus are behind as the others. Checked by `an_x11_program_is_behind_the_lock`.
+- **An X11 drag ends on Yuna's side alone**: its program keeps its grab, the locker has the pointer. X11's
+  windows and menus are behind too. Checked by `an_x11_drag_ends_as_the_session_locks` and
+  `an_x11_program_is_behind_the_lock`.
 - **The clipboard is offered to the locker** as to any client that has the keyboard. A password manager's text can then be pasted.
 
 ## Agents' tools

@@ -73,7 +73,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | relative-pointer-unstable-v1 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Games, SDL3, Wine, Xwayland, Chromium, Magnolia | Y | Y1 | Y1 |
 | text-input-unstable-v3 | `zwp_text_input_manager_v3` | Offered, every client; Yuna is the input method of agents' seats alone ([ADR-0117](adr/0117-an-agents-seat-through-mcp-tools-input-keyboard-text-and-closing.md)) | Wine, SlimeEngine | Y | Y2 | Y1 |
 | xdg-decoration-unstable-v1 | `zxdg_decoration_manager_v1` | Offered, every client | Qt, SlimeEngine | Y | Y2 | Y2 |
-| xdg-foreign-unstable-v2 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Chromium, SlimeEngine, Magnolia | Y | Y | Y |
+| xdg-foreign-unstable-v2 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Chromium, SlimeEngine, Magnolia, uwui | Y | Y | Y |
 | xdg-output-unstable-v1 | `zxdg_output_manager_v1` | Offered, v3, every client | uwui's measures | Y | Y3 | Y3 |
 | xwayland-keyboard-grab-unstable-v1 | — | Planned, Stage 2 ([ADR-0066](adr/0066-yunas-own-x11-window-manager-on-x11rb.md)) | Xwayland | N | Y | N |
 | input-method-unstable-v2 | — | Planned, 2c | Input methods | Y | N | Y1 |

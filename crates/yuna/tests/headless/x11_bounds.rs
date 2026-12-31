@@ -19,8 +19,8 @@ use rustix::process::{Pid, Signal, kill_process};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ConfigureWindowAux, ConnectionExt as _, EventMask, KEYMAP_NOTIFY_EVENT,
-    PropMode, Window,
+    Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, EventMask,
+    KEYMAP_NOTIFY_EVENT, PropMode, StackMode, Window,
 };
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
@@ -661,12 +661,14 @@ fn unmapped_windows_hold_at_most_the_debts_figure() {
 /// [`MAX_PROPERTIES_PER_CLIENT`], ADR-0131's figure for one X11 client's windows in the layout,
 /// 1,000, bounds the windows whose properties Yuna follows: an X11 client makes 1,000 windows it
 /// does not map, then a thousand and first, which it maps. That one is followed without its
-/// properties and counts as past its client's limit: X11 maps it, and it never shows. The first
-/// of the thousand, mapped after it, shows.
+/// properties and counts as past its client's limit: X11 maps it, and it never shows, yet its
+/// surface gets its frame callbacks, by which Xwayland paces its program. The first of the thousand,
+/// mapped after it, shows.
 #[test]
 fn a_window_past_its_clients_thousand_followed_never_shows() {
     let mut seat = X11Seat::new("past-thousand", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
+    let called_back = seat.compositor.counters().frame_callbacks;
     let (client, first) = step(&mut seat.compositor, client, |client| {
         let fail = |e: x11rb::errors::ConnectionError| e.to_string();
         let mut first = None;
@@ -688,6 +690,11 @@ fn a_window_past_its_clients_thousand_followed_never_shows() {
             |event| matches!(event, Event::MapNotify(mapped) if mapped.window == past),
         )?;
         first.ok_or_else(|| "no window made".to_owned())
+    });
+    // No other window is mapped: the callbacks are its own.
+    let what = "the window past the limit gets its frame callbacks";
+    wait(&mut seat.compositor, what, |compositor| {
+        (compositor.counters().frame_callbacks > called_back).then_some(())
     });
     // The manager handles X11's events in their order: once a window mapped after it shows, the
     // one past the limit had its turn.
@@ -715,11 +722,156 @@ fn a_window_past_its_clients_thousand_followed_never_shows() {
     );
 }
 
+/// The root's children, bottom to top.
+fn stacking(client: &X11Client) -> Result<Vec<Window>, String> {
+    let tree = client.connection.query_tree(client.root);
+    let tree = tree.map_err(|e| e.to_string())?.reply();
+    Ok(tree.map_err(|e| e.to_string())?.children)
+}
+
+/// Waits until `window` lies below `other` in X11's stacking.
+fn lies_below(client: &X11Client, window: Window, other: Window) -> Result<(), String> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let stacking = stacking(client)?;
+        let place = |of: Window| stacking.iter().position(|&child| child == of);
+        if matches!((place(window), place(other)), (Some(a), Some(b)) if a < b) {
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            return Err(format!("{window} never lies below {other}: {stacking:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// An X11 window that opens where its program put it, over the whole output, covers no window that
+/// Yuna shows before Yuna has placed it: as X11 maps it, it lies below them. Another X11 program
+/// sees each change of the root's stacking in its order.
+#[test]
+fn an_x11_window_opens_below_those_shown_until_it_is_placed() {
+    let mut seat = X11Seat::new("opens-below", &[at_1_5()], ClockMode::Real, off());
+    let first = seat.client();
+    let (first, shown, _, _) = open_drawn(&mut seat.compositor, first, &WindowSpec::named("shown"));
+    let watcher = seat.client();
+    let (watcher, mut order) = step(&mut seat.compositor, watcher, |client| {
+        let watched = ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY);
+        client
+            .connection
+            .change_window_attributes(client.root, &watched)
+            .map_err(|e| e.to_string())?;
+        stacking(client)
+    });
+    let second = seat.client();
+    let covering = WindowSpec {
+        background: Some(0x0080_4040),
+        rect: (0, 0, 2880, 1620),
+        ..WindowSpec::named("covering")
+    };
+    let (second, opened) = step(&mut seat.compositor, second, move |client| {
+        client.open(&covering)
+    });
+    window_titled(&mut seat.compositor, "covering");
+    let (watcher, events) = step(&mut seat.compositor, watcher, |client| {
+        client.sync()?;
+        client.take_events()
+    });
+    let mut places_as_mapped = None;
+    for event in events {
+        match event {
+            Event::CreateNotify(created) => order.push(created.window),
+            Event::DestroyNotify(gone) => order.retain(|&child| child != gone.window),
+            Event::ConfigureNotify(configured) => {
+                order.retain(|&child| child != configured.window);
+                let above = |&child: &Window| child == configured.above_sibling;
+                let place = order.iter().position(above).map_or(0, |below| below + 1);
+                order.insert(place, configured.window);
+            }
+            Event::MapNotify(mapped) if mapped.window == opened => {
+                let place = |of: Window| order.iter().position(|&child| child == of);
+                places_as_mapped = place(opened).zip(place(shown));
+            }
+            _ => {}
+        }
+    }
+    let (opened_at, shown_at) = places_as_mapped.expect("X11 mapped it");
+    assert!(
+        opened_at < shown_at,
+        "it covers the window shown as it is mapped: {opened_at}, over {shown_at}"
+    );
+    drop((first, second, watcher));
+}
+
+/// Two dialogs open together over a window shown, and their program destroys one after Yuna asked X11
+/// to stack them and before X11 did: X11 refuses to put a window above one gone. The other dialog is
+/// stacked over the window shown all the same, or it would show there and its clicks go to the window
+/// under it. Xwayland is stopped meanwhile (SIGSTOP), after one more round of Yuna's loop each time,
+/// so as to meet the round that stacks them; each dialog goes in turn, since either may be the lower.
+#[test]
+fn a_dialog_that_goes_as_yuna_stacks_two_leaves_the_other_over_the_window_shown() {
+    const ROUNDS: usize = 12;
+    let mut seat = X11Seat::new("gone-as-stacked", &[at_1_5()], ClockMode::Real, off());
+    let client = seat.client();
+    let (mut client, shown, _, _) =
+        open_drawn(&mut seat.compositor, client, &WindowSpec::named("shown"));
+    let xwayland = xwayland_of(&seat).expect("Xwayland runs");
+    let rounds_of = |compositor: &mut Compositor, rounds: usize| {
+        for _ in 0..rounds {
+            compositor
+                .dispatch(Some(Duration::ZERO))
+                .expect("Yuna dispatches");
+            // What the round asked of X11 is done, and read whole by the next.
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    for (rounds, first_goes) in (0..ROUNDS).flat_map(|rounds| [(rounds, false), (rounds, true)]) {
+        let dialog = |title: String| WindowSpec {
+            background: Some(0x0080_4040),
+            transient_for: Some(shown),
+            ..WindowSpec::named(&title)
+        };
+        let titles = ["first", "second"].map(|title| format!("{title}-{rounds}-{first_goes}"));
+        let [first, second] = titles.clone().map(|title| {
+            let window = client.create(&dialog(title));
+            window.expect("a dialog is made")
+        });
+        let [first_title, second_title] = titles;
+        let (gone, left, left_title) = if first_goes {
+            (first, second, second_title)
+        } else {
+            (second, first, first_title)
+        };
+        for window in [first, second] {
+            client.connection.map_window(window).expect("a request");
+        }
+        client.sync().expect("X11 answers");
+        rounds_of(&mut seat.compositor, rounds);
+        // X11 stands still: it has the client's request to read first, then Yuna's.
+        signal(xwayland, Signal::STOP);
+        client.connection.destroy_window(gone).expect("a request");
+        client.connection.flush().expect("sent");
+        rounds_of(&mut seat.compositor, 4);
+        signal(xwayland, Signal::CONT);
+        client.sync().expect("X11 answers");
+        window_titled(&mut seat.compositor, &left_title);
+        let stacked = step(&mut seat.compositor, client, move |client| {
+            lies_below(client, shown, left).map_err(|error| {
+                format!("one gone after {rounds} rounds, the first: {first_goes}: {error}")
+            })?;
+            let fail = |e: x11rb::errors::ConnectionError| e.to_string();
+            client.connection.destroy_window(left).map_err(fail)?;
+            client.sync()
+        });
+        client = stacked.0;
+    }
+}
+
 /// A window past its client's thousand, which the manager maps itself and Yuna is never told
 /// of, lies below every window Yuna stacks, as a window past its client's limit in the layout
 /// does, and is not in `_NET_CLIENT_LIST`: a click where it lies reaches the X11 window Yuna
-/// shows there, another program's. Two such windows cover the whole output: one mapped before
-/// that window opens, which Yuna then stacks, and one made and mapped after Yuna stacked it.
+/// shows there, another program's. Three such windows cover the whole output: one mapped before
+/// that window opens, which Yuna then stacks, one made and mapped after Yuna stacked it, and an
+/// override-redirect one, a menu's, which its program raises above all.
 #[test]
 fn a_window_past_its_clients_thousand_takes_no_click_from_a_window_shown() {
     let mut seat = X11Seat::new("past-click", &[at_1_5()], ClockMode::Real, off());
@@ -751,28 +903,26 @@ fn a_window_past_its_clients_thousand_takes_no_click_from_a_window_shown() {
     // Yuna stacks the window it shows from the bottom up, below the windows it does not list,
     // which a window made earlier, its client's first, shows in X11's own stacking.
     let (hostile, ()) = step(&mut seat.compositor, hostile, move |client| {
-        let deadline = Instant::now() + PATIENCE;
-        loop {
-            let children = client
-                .connection
-                .query_tree(client.root)
-                .map_err(|e| e.to_string())?
-                .reply()
-                .map_err(|e| e.to_string())?
-                .children;
-            let place = |of: Window| children.iter().position(|&child| child == of);
-            if matches!((place(window), place(first_within)), (Some(a), Some(b)) if a < b) {
-                return Ok(());
-            }
-            if Instant::now() > deadline {
-                return Err("Yuna never stacked the window it shows".to_owned());
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        lies_below(client, window, first_within)
+            .map_err(|error| format!("Yuna never stacked the window it shows: {error}"))
     });
     let mapped_after = covering("past-after");
     let (hostile, after) = step(&mut seat.compositor, hostile, move |client| {
         client.open(&mapped_after)
+    });
+    let menu = WindowSpec {
+        background: Some(0x0080_4040),
+        ..WindowSpec::menu("past-menu", 0, 0, 2880, 1620)
+    };
+    let (hostile, menu) = step(&mut seat.compositor, hostile, move |client| {
+        let menu = client.open(&menu)?;
+        let raised = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
+        client
+            .connection
+            .configure_window(menu, &raised)
+            .map_err(|e| e.to_string())?;
+        lies_below(client, menu, window)?;
+        Ok(menu)
     });
     click_at(&mut seat, output, TILE.x + 100.25, TILE.y + 50.25);
     let (shown, _) = button_press_at(&mut seat.compositor, shown, window);
@@ -786,7 +936,7 @@ fn a_window_past_its_clients_thousand_takes_no_click_from_a_window_shown() {
         .collect();
     assert!(
         pressed.is_empty(),
-        "windows past the limit, {before} and {after}, got clicks: {pressed:?}"
+        "windows past the limit, {before}, {after} and {menu}, got clicks: {pressed:?}"
     );
     let (shown, listed) = step(&mut seat.compositor, shown, |client| client.client_list());
     assert_eq!(

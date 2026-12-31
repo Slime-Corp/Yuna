@@ -289,6 +289,11 @@ impl<T> Session<T> {
             Session::FromWayland(session) => session.stage == WaylandStage::Dragging,
         }
     }
+
+    /// Whether it is an X11 program's, whose source has neither dropped nor left yet.
+    fn awaits_x11_source(&self) -> bool {
+        matches!(self, Session::FromX11(session) if session.stage != X11Stage::Dropped)
+    }
 }
 
 impl<T: Clone + PartialEq> Session<T> {
@@ -643,9 +648,17 @@ impl<T: Clone + PartialEq> SeatDrags<T> {
     /// Whether an X11 program's drag is in the hand, or released, its source yet to drop or leave: it
     /// may still look for its target under the pointer.
     pub(crate) fn awaits_x11_source(&self) -> bool {
-        self.sessions.iter().any(|session| {
-            matches!(session, Session::FromX11(session) if session.stage != X11Stage::Dropped)
-        })
+        self.sessions.iter().any(Session::awaits_x11_source)
+    }
+
+    /// The seat waits for no X11 source any more: the X11 programs' drags in the hand, or released
+    /// without a drop yet, end as refused. One dropped goes on: its data is on its way.
+    pub(crate) fn end_awaiting_x11_source(&mut self) -> Vec<Effect<T>> {
+        let mut effects = Vec::new();
+        while let Some(at) = self.sessions.iter().position(Session::awaits_x11_source) {
+            self.sessions.remove(at).refuse(&mut effects);
+        }
+        effects
     }
 
     /// Whether the pointer's motion matters to a drag: one is in the hand, or an X11 program's
@@ -1509,6 +1522,49 @@ mod tests {
                 Effect::Ended(x11_key(1))
             ]
         );
+    }
+
+    /// As the session locks: an X11 program's drag in the hand ends, its target left, and so does one
+    /// released; one dropped goes on until its target's answer.
+    #[test]
+    fn the_drags_that_wait_for_an_x11_source_end_and_one_dropped_goes_on() {
+        let ended = [
+            Effect::Leave {
+                key: x11_key(1),
+                target: 30,
+            },
+            Effect::Answer {
+                server: SERVER,
+                drag: 1,
+                accepted: false,
+                action: DragAction::None,
+            },
+            Effect::Forget {
+                server: SERVER,
+                drag: 1,
+            },
+            Effect::Ended(x11_key(1)),
+        ];
+        let accepted = || {
+            let mut drags = x11_drag_entered();
+            drags.moved(Pick::Wayland(30));
+            drags.target_answered(x11_key(1), true, DragAction::Copy);
+            drags
+        };
+        let mut drags = accepted();
+        assert_eq!(drags.end_awaiting_x11_source(), ended);
+        assert!(drags.is_empty());
+        let mut drags = accepted();
+        drags.released(SECOND);
+        assert_eq!(drags.end_awaiting_x11_source(), ended);
+        assert_eq!(drags.next_deadline(), None);
+
+        let mut drags = accepted();
+        drags.released(SECOND);
+        drags.x11_dropped(SERVER, 1, true);
+        assert!(drags.end_awaiting_x11_source().is_empty());
+        let done = drags.target_finished(x11_key(1), DragAction::Copy);
+        assert_eq!(done.last(), Some(&Effect::Ended(x11_key(1))));
     }
 
     /// R7: released, a drag waits [`X11_DROP_TIMEOUT`] for its source's drop or leave, then
