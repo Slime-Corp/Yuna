@@ -136,6 +136,13 @@ impl SeatInit {
         self.send_signals_again(handle);
     }
 
+    /// Lets go of the SIGCONT still to send to `program`, its own id of it: a freeze asked since
+    /// rules. A SIGKILL stays.
+    pub(super) fn keep_frozen(&mut self, program: u64) {
+        self.to_signal
+            .retain(|&(kept, signal)| kept != program || signal != Signal::CONT);
+    }
+
     /// Sends the signals that it could not take before, and has the loop woken for those it still
     /// cannot. None is kept for one that has ended.
     pub(super) fn send_signals_again(&mut self, handle: &Sources) {

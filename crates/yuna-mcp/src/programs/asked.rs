@@ -361,6 +361,9 @@ impl Programs {
                 return Err(cannot_be_signalled(id, &error.to_string()));
             }
         };
+        if signal == Signal::STOP {
+            init.keep_frozen(in_init);
+        }
         self.asked = Some(Asked {
             seat,
             step: Step::Signal {
