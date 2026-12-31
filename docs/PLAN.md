@@ -52,8 +52,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   `yuna-socket`; the agents' server, `yuna-mcp`; and `yuna`, the program alone. They reach the core by its public interface, and a
   change in one of them no longer builds it. The drawing and the captures are a part apart in it. Each field left in
   `State` names the milestone that takes it out, in `crates/map.toml`.
-- **M2.27, [the session lock](plan/m2.27-the-session-lock.md)**: in progress since 2026-12-31, on the owner's go. A locker locks a
-  headless Yuna through `ext-session-lock-v1`.
+- **M2.27, the session lock**: done on 2026-12-31 ([rules](rules/session-lock.md)). A locker locks a headless Yuna through
+  `ext-session-lock-v1`: from its request on nothing of the session shows, in captures neither, and it alone has the input.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
@@ -68,7 +68,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 | Stage | Goal | Status |
 |---|---|---|
 | 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.18, M2.20 to M2.24, M2.26 done |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.18, M2.20 to M2.24, M2.26, M2.27 done |
 | 2b, 2c | A desktop to log in to; the features | After 2a's gate |
 
 ## Ideas
