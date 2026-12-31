@@ -31,14 +31,16 @@ pub(crate) enum Contents {
 }
 
 impl Contents {
-    pub(crate) const ALL: [Contents; 6] = [
+    /// All but videos', by value.
+    pub(crate) const IMAGES: [Contents; 4] = [
         Contents::Fill,
         Contents::Copy,
         Contents::Linear,
         Contents::Area,
-        Contents::VideoLinear,
-        Contents::VideoArea,
     ];
+
+    /// Videos', by value, after [`Contents::IMAGES`].
+    pub(crate) const VIDEOS: [Contents; 2] = [Contents::VideoLinear, Contents::VideoArea];
 
     /// The same of a buffer that is a video's.
     fn of_video(self) -> Contents {

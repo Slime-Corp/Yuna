@@ -9,6 +9,7 @@ use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
 
 use super::*;
+use crate::input_client::{InputClient, InputEvent};
 
 /// The names of MCP's tools.
 fn tools() -> Vec<String> {
@@ -31,7 +32,7 @@ fn every_tool_is_refused_on_the_owners_seat() {
     let yuna = Yuna::start_owners("owner-calls");
     let mut asker = Asker::connect(&yuna.socket);
     let tools = tools();
-    assert_eq!(tools.len(), 14, "{tools:?}");
+    assert_eq!(tools.len(), 15, "{tools:?}");
     for tool in &tools {
         for arguments in [json!({}), json!({ "action": "list" }), json!({ "seat": 1 })] {
             let refused = asker.ask(&call(tool, arguments));
@@ -346,4 +347,77 @@ fn a_call_waits_for_another_scripts_release_that_waits() {
     let moved = second.ask(&act("move", 150));
     assert_eq!(moved["ok"]["pointer"]["buttons"], json!([]), "{moved}");
     yuna.stop();
+}
+
+/// Fingers put by a script on a seat started with `--touch`, one alone and two at once, are read by a
+/// program at the place given; the same script on a seat without is told what to do.
+#[test]
+fn a_script_touches() {
+    let output = ["--output", "960x720@60,1.5"];
+    let yuna = Yuna::start("call-touch", &[&output[..], &["--touch"]].concat(), &[]);
+    let mut program = InputClient::connect_to_process(&yuna.wayland, "agent-2");
+    program.take_touch("agent-2");
+    let window = program.client.create_window();
+    program.client.commit(window);
+    program.roundtrip_with_process();
+    let asked = program.client.window(window).configures.last().cloned();
+    let asked = asked.expect("a first configure");
+    program.client.ack(window);
+    program
+        .client
+        .attach(window, asked.width, asked.height, RED);
+    program.client.commit(window);
+    program.roundtrip_with_process();
+    let touch = |action: &str, arguments: &[&str]| -> Value {
+        let call = ["call", "touch", action, "--watch-ms", "0"];
+        yuna.msg_json(&[&call[..], arguments].concat())["ok"].clone()
+    };
+    let one = |action: &str, x: &str| touch(action, &["--x", x, "--y", "100"]);
+    yuna.wait_for("the window under the finger", || {
+        let tapped = one("tap", "200");
+        tapped["fingers"][0]["window"].as_u64()
+    });
+    program.roundtrip_with_process();
+    program.state.events.clear();
+    let corner = {
+        let down = one("down", "200");
+        let place = &down["fingers"][0];
+        assert_eq!(place["heard"], json!(true), "{down}");
+        let at = |side: &str| place["surface_position"][side].as_f64().expect("a place");
+        (at("x"), at("y"))
+    };
+    touch("up", &[]);
+    let two = |action: &str, left: &str, right: &str| {
+        touch(action, &["--fingers", left, "--fingers", right])
+    };
+    two("down", "finger=0,x=190,y=100", "finger=1,x=210,y=100");
+    two("move", "finger=0,x=150,y=100", "finger=1,x=250,y=100");
+    let lifted = two("up", "finger=0", "finger=1");
+    assert_eq!(lifted["fingers"][1]["down"], json!(false), "{lifted}");
+    program.roundtrip_with_process();
+    let touches: Vec<(i32, f64, f64)> = program
+        .take_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            InputEvent::TouchDown { finger, x, y, .. }
+            | InputEvent::TouchMotion { finger, x, y } => Some((finger, x, y)),
+            _ => None,
+        })
+        .collect();
+    let (x, y) = corner;
+    let expected = [
+        (0, x, y),
+        (0, x - 10.0, y),
+        (1, x + 10.0, y),
+        (0, x - 50.0, y),
+        (1, x + 50.0, y),
+    ];
+    assert_eq!(touches, expected);
+    yuna.stop();
+
+    let yuna = Yuna::start("call-no-touch", &output, &[]);
+    let refused = yuna.msg(&["call", "touch", "tap", "--x", "1", "--y", "1"]);
+    assert!(!refused.status.success());
+    let why = String::from_utf8_lossy(&refused.stderr);
+    assert!(why.contains("--touch"), "{why}");
 }

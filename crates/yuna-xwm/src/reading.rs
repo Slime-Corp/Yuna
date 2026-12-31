@@ -4,14 +4,14 @@
 //!
 //! It is apart from the events that call for a read (`x11_events.rs`), so that X11's side of the
 //! properties, the requests and their replies, sits in one place. The bounds, and the decoding of
-//! each property's bytes, are `xwayland/properties.rs`'s.
+//! each property's bytes, are `properties.rs`'s.
 
 use uwui_x11::connection::Asked;
 use uwui_x11::protocol::res::{ClientIdMask, ClientIdSpec, QueryClientIds};
 use uwui_x11::protocol::xproto::{Atom, GetProperty, GetPropertyReply, Window, atom};
 
 use super::{Atoms, Failure, Manager, Tracked};
-use crate::xwayland::properties::{
+use crate::properties::{
     self, MAX_EMULATED, MAX_LIST, MAX_STARTUP_ID_BYTES, MAX_TEXT_BYTES, Malformed, Properties,
     Protocols, Raw, TextTypes, WindowType, Wishes,
 };

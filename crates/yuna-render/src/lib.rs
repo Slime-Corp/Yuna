@@ -74,7 +74,9 @@
 //! - **The final steps**, in their order: night light, a filter on decoded light, dimming; then an
 //!   ordered dither to the output's codes.
 //! - **No pipeline is made inside a frame** once [`PipelineCompiler::run`] has: they are a closed
-//!   set, 19 for each output format, and 18 for the images of groups blended in 10 bits. lavapipe
+//!   set, 13 for each output format, and 12 for the images of groups blended in 10 bits, and 6 more for
+//!   each that draw videos, which a caller compiles once there is one
+//!   ([`Renderer::video_compiler`]). lavapipe
 //!   alone still turns one into machine code when it is first drawn with, unless its cache on disk
 //!   holds it.
 //! - **What it asks of the driver without a promise is told.** A queue ahead of other programs'
@@ -179,5 +181,5 @@ pub use gpu::{FrameTimes, QueuePriority};
 pub use pipelines::PipelineCompiler;
 pub use renderer::{Frame, GpuMemory, GpuTimes, GpuWaiter, Renderer, Submission};
 pub use textures::{BufferInfo, BufferPixels, ClientBuffers};
-pub use video::recoloured;
+pub use video::{is_video, recoloured};
 pub use vulkan::{DeviceInfo, DeviceKind, Vulkan};

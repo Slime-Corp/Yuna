@@ -1,7 +1,7 @@
 //! Drag and drop between a seat's X11 programs and its Wayland programs, on X11's side: a part of
-//! the seat's X11 window manager (`manager/`), which alone speaks XDND, version 5
+//! the seat's X11 window manager, which alone speaks XDND, version 5
 //! (<https://www.freedesktop.org/wiki/Specifications/XDND/>), and owns the proxy and
-//! `XdndSelection`. Yuna's loop decides (`drag_session.rs`, carried out by `drags.rs`) and never
+//! `XdndSelection`. Yuna's loop decides (`yuna-core`'s `xwayland/drag_session.rs`, carried out by `drags.rs`) and never
 //! waits on X11; the manager answers each X11 peer at once from what Yuna last told it. A drag's
 //! data moves through the bridge's transfers, within their bounds and count (`bridge.rs`).
 //!
@@ -61,8 +61,8 @@ use uwui_x11::protocol::xproto::{
 use super::bridge::{
     Bridge, Served, WaylandReader, X11_TRANSFER_TIMEOUT, offer_of_targets, targets_of_offer,
 };
-use super::drag_session::DragAction;
-use super::manager::{
+use super::messages::DragAction;
+use super::{
     Atoms, CURRENT_TIME, Failure, ManagerConnection, ManagerEvent, NONE, Shared, create_window,
     values32,
 };
@@ -75,7 +75,7 @@ const XDND_VERSION: u8 = 5;
 const OLDEST_VERSION: u8 = 3;
 
 /// How long the manager waits on a drag's X11 peer or on Yuna, on its time
-/// (`manager/shared.rs`): a target's status at the release; a target's `XdndFinished`, or a
+/// (`shared.rs`): a target's status at the release; a target's `XdndFinished`, or a
 /// Wayland target's finish, after the drop, with no transfer of the drag moving; a source's
 /// answer to a move's `DELETE`. As long as a transfer waits ([`X11_TRANSFER_TIMEOUT`]): KWin
 /// gives a target 2 s, Mutter waits on.

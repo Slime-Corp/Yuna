@@ -16,7 +16,7 @@
 //! that made it, which runs its event loop, and with it the server around it: MCP's in `yuna mcp`, the
 //! command socket's in `yuna --headless`. It never waits on a client, a program's pipe or an X server:
 //! each source only notes what came, and the loop reads it when it is ready. The X11
-//! window manager of each running Xwayland (`xwayland/manager/`) moves there too, in turns, and gives its turn
+//! window manager of each running Xwayland (`yuna-xwm`) moves there too, in turns, and gives its turn
 //! back wherever it would wait on X11. Beside it run, in `yuna mcp`, the
 //! threads that encode captures (`yuna-capture`, `yuna-mcp/src/captures.rs`). `yuna mcp`'s front
 //! (`yuna-mcp/src/front/`) holds no compositor: it runs on its process's first thread, and sweeps old
@@ -68,6 +68,7 @@ mod sources;
 mod state;
 pub mod tasks;
 mod text_input;
+mod touch;
 mod viewporter;
 mod virtual_input;
 mod waits;
@@ -109,8 +110,8 @@ pub use frame_record::{
     KEPT_COMMITS, KEPT_FRAMES, KEPT_INPUTS, PageLimits,
 };
 pub use input::{
-    BUTTON_BACK, BUTTON_FORWARD, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, MAX_HELD_BUTTONS,
-    MAX_HELD_KEYS, MAX_SCROLL_STEPS, MAX_TYPED, PointerDescription,
+    BUTTON_BACK, BUTTON_FORWARD, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, MAX_FINGERS,
+    MAX_HELD_BUTTONS, MAX_HELD_KEYS, MAX_SCROLL_STEPS, MAX_TYPED, PointerDescription,
 };
 pub use layer_shell::{MAX_LAYER_SURFACES, MAX_LAYER_SURFACES_PER_CLIENT};
 pub use locking::LOCKED;
@@ -124,17 +125,15 @@ pub use shell::{MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT};
 pub use sources::Sources;
 pub use state::{AGENT_SEAT, OWNER_SEAT};
 pub use text_input::MAX_TEXT_BYTES;
+pub use touch::{FingerDescription, FingerPlace, TouchStep};
 pub use virtual_input::MAX_VIRTUAL_DEVICES_PER_CLIENT;
 pub use xwayland::{
     DISPLAY_BOUND, DrawnX11Menu, FAILURE_MEMORY, FIRST_PAUSE, HeldPress, IDLE_SECONDS,
     LONGEST_PAUSE, MANAGER_GRACE, MANAGER_SLICE, MAX_DISPLAYS, MAX_MENUS_PER_CLIENT,
-    MAX_MENUS_PER_XWAYLAND, MAX_PROPERTIES_PER_CLIENT, MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES,
-    MAX_X11_TRANSFERS, START_TIMEOUT, Selection, TransferEnd, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT,
-    X11_TRANSFER_TIMEOUT, X11Display, XwaylandConfig, remove_displays_after_panic,
+    MAX_MENUS_PER_XWAYLAND, START_TIMEOUT, X11_PING_TIMEOUT, X11_SYNC_TIMEOUT, X11Display,
+    XwaylandConfig, remove_displays_after_panic,
 };
 pub use xwayland::{MANAGER_STALL, STALL_RECHECK};
-#[cfg(debug_assertions)]
-pub use xwayland::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
 pub use yuna_input::{AGENT_KEYBOARD_LAYOUT, KeyboardLayout, MAX_LAYOUT_NAME};
 #[doc(hidden)]
 pub use yuna_render::Fault;

@@ -39,7 +39,7 @@ pub enum Deadline {
     Cursors,
     /// When the connections refused since the last told are told (`seats.rs`).
     Refusals,
-    /// The earliest time limit of a seat's X11 manager, a transfer's or a drag's (`xwayland/manager/`): the manager has
+    /// The earliest time limit of a seat's X11 manager, a transfer's or a drag's (`yuna-xwm`): the manager has
     /// a turn then.
     X11Manager(SeatId),
     /// When what failed is tried again: an output's drawing, or opening a GPU that was lost

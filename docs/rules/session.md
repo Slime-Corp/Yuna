@@ -48,7 +48,7 @@ What survives a failure is in [ADR-0080](../adr/0080-what-survives-a-failure-and
   never a frame refused.
 - **Sleep waits until no output shows the session**: locked, off or paused. A Yuna on another console answers at once.
 - **Each start and each return sets the display's whole state**, every plane and property: another compositor leaves its own behind.
-- **Yuna changes the console itself**, at Ctrl+Alt+F1 to F12, from the thread that reads the keyboard, through the keeper: logind mutes the kernel's for whoever controls
+- **Yuna changes the console itself**, at Ctrl+Alt+F1 to F12, from the thread that reads the keyboard, through the keeper (logind asks polkit): logind mutes the kernel's for whoever controls
   the session, and a state thread that hangs would hold the owner.
 
 ### Who commands it, and what is beside it

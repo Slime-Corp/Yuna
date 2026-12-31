@@ -1,7 +1,7 @@
 //! The clipboard and the primary selection between a seat's X11 programs and its Wayland
-//! programs, on X11's side: a part of the seat's X11 window manager
-//! (`manager/`), which alone speaks X11 and touches the transfers' pipes. Yuna's loop decides
-//! what the seat's Wayland selections are (`selections.rs`); it never reads nor writes a byte of
+//! programs, on X11's side: a part of the seat's X11 window manager,
+//! which alone speaks X11 and touches the transfers' pipes. Yuna's loop decides
+//! what the seat's Wayland selections are (`yuna-core`'s `xwayland/selections.rs`); it never reads nor writes a byte of
 //! the data, and never waits.
 //!
 //! The manager's window owns the X11 selections it holds for Wayland, and XFixes tells it of
@@ -41,7 +41,7 @@
 //! focus.
 //!
 //! **Bounds.** A transfer that makes no progress for [`X11_TRANSFER_TIMEOUT`], on the manager's
-//! time (`manager/shared.rs`), ends, as does one past [`MAX_X11_TRANSFER_BYTES`];
+//! time (`shared.rs`), ends, as does one past [`MAX_X11_TRANSFER_BYTES`];
 //! [`MAX_X11_TRANSFERS`] run at once each way, and a request past them is refused. A transfer
 //! holds a piece of a property, or a chunk, at a time: its reader's pace sets the next. A reader
 //! or a pipe that closes, a requestor or an owner gone, a reply of the wrong type or too short,
@@ -72,16 +72,17 @@ use uwui_x11::protocol::xproto::{
     GetSelectionOwner, InternAtom, Property, PropertyNotify, SelectionNotify, SelectionRequest,
     SetSelectionOwner, Timestamp, Window, atom,
 };
+use yuna_types::Selection;
 
 use super::latin1::{self, FromUtf8};
-use super::manager::{
+use super::{
     Atoms, CURRENT_TIME, Failure, ManagerConnection, ManagerEvent, NONE, Shared, create_window,
     values32,
 };
 
 /// How long a transfer of a selection between X11 and Wayland may go without progress, no byte
 /// read or written and no step of its X11 peer, before it ends: as long as a ping waits
-/// ([`X11_PING_TIMEOUT`](crate::X11_PING_TIMEOUT)), as KWin waits 5 to 10 s. A transfer that
+/// (`X11_PING_TIMEOUT`), as KWin waits 5 to 10 s. A transfer that
 /// moves is never ended by it, however long it takes.
 pub const X11_TRANSFER_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -104,16 +105,18 @@ fn overdue(progress: Duration, now: Duration) -> bool {
 pub const MAX_X11_TRANSFERS: usize = 8;
 
 /// Why a transfer past [`MAX_X11_TRANSFERS`] is refused.
-pub(super) const TOO_MANY_TRANSFERS: &str = "too many transfers run";
+pub const TOO_MANY_TRANSFERS: &str = "too many transfers run";
 
 /// The most bytes one transfer carries: an uncompressed 8K image is 133 MB. Past it, the
 /// transfer ends. Its bytes go through in pieces, never held whole.
 pub const MAX_X11_TRANSFER_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The most MIME types of a Wayland selection X11 is offered, and the longest, in bytes: a
-/// program offers a dozen, of a few dozen bytes each. The others are left.
-pub(crate) const MAX_MIME_TYPES: usize = 64;
-pub(crate) const MAX_MIME_TYPE_BYTES: usize = 255;
+/// The most MIME types of a Wayland selection X11 is offered: a program offers a dozen. The
+/// others are left.
+pub const MAX_MIME_TYPES: usize = 64;
+/// The longest MIME type of a selection, in bytes: a program's take a few dozen. A longer one is
+/// left.
+pub const MAX_MIME_TYPE_BYTES: usize = 255;
 
 /// The most targets read of an X11 owner's `TARGETS`; the others are left.
 const MAX_TARGETS: u32 = 256;
@@ -149,27 +152,6 @@ const NAMES_ASKED_AT_ONCE: usize = 16;
 /// The MIME types of text, as the rest of the desktop names them.
 const UTF8_TEXT: &str = "text/plain;charset=utf-8";
 const PLAIN_TEXT: &str = "text/plain";
-
-/// One of a seat's two selections.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Selection {
-    /// `CLIPBOARD`, `wl_data_device`'s selection.
-    Clipboard,
-    /// `PRIMARY`, the primary selection's.
-    Primary,
-}
-
-impl Selection {
-    pub(crate) const BOTH: [Selection; 2] = [Selection::Clipboard, Selection::Primary];
-
-    /// Its atom in X11.
-    fn atom(self, atoms: &Atoms) -> Atom {
-        match self {
-            Selection::Clipboard => atoms.CLIPBOARD,
-            Selection::Primary => atom::PRIMARY,
-        }
-    }
-}
 
 /// An atom's name, as the bridge keeps it: none when it is not UTF-8, or longer than any MIME
 /// type it passes on ([`MAX_MIME_TYPE_BYTES`]).
@@ -286,7 +268,7 @@ struct X11Owner {
 /// is told how the transfer ended ([`WaylandReader::told`]), which its pipe's end alone does not
 /// say. Dropped, it closes the pipe.
 #[derive(Debug)]
-pub(crate) struct WaylandReader {
+pub struct WaylandReader {
     pipe: OwnedFd,
     told: Option<Teller<TransferEnd>>,
 }
@@ -296,13 +278,13 @@ pub type TransferEnd = Result<(), &'static str>;
 
 impl WaylandReader {
     /// A client's reader: it sees its pipe end, as with any source.
-    pub(crate) fn of_client(pipe: OwnedFd) -> WaylandReader {
+    pub fn of_client(pipe: OwnedFd) -> WaylandReader {
         WaylandReader { pipe, told: None }
     }
 
     /// A reader of Yuna's own, told how the transfer ended before its pipe closes; told nothing
     /// when the manager itself ends first.
-    pub(crate) fn told(pipe: OwnedFd) -> (WaylandReader, Receiver<TransferEnd>) {
+    pub fn told(pipe: OwnedFd) -> (WaylandReader, Receiver<TransferEnd>) {
         let (told, end) = sync_channel(1);
         (
             WaylandReader {
@@ -314,7 +296,7 @@ impl WaylandReader {
     }
 
     /// Tells how the transfer ended, and closes the pipe.
-    pub(crate) fn end(self, end: TransferEnd) {
+    pub fn end(self, end: TransferEnd) {
         if let Some(told) = &self.told {
             // Its reader may be gone, out of time: no one is left to tell.
             let _ = told.try_send(end);
@@ -537,7 +519,10 @@ impl<'a> Bridge<'a> {
     }
 
     fn atom_of(&self, selection: Selection) -> Atom {
-        selection.atom(&self.atoms)
+        match selection {
+            Selection::Clipboard => self.atoms.CLIPBOARD,
+            Selection::Primary => atom::PRIMARY,
+        }
     }
 
     fn selection_of(&self, atom: Atom) -> Option<Selection> {

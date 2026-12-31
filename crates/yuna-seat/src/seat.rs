@@ -7,6 +7,7 @@ use crate::grabs::{Hold, Popups};
 use crate::keyboard::Keyboard;
 use crate::owed::Told;
 use crate::pointer::HeldButton;
+use crate::touch::Finger;
 use crate::{
     Action, Event, KeyboardId, KeyboardTarget, KeymapId, Modifiers, On, Space, Stamp, Target,
 };
@@ -19,14 +20,14 @@ pub const MAX_HELD_KEYS: usize = 64;
 /// The most buttons held at once, all devices together, one that two hold counted twice.
 pub const MAX_HELD_BUTTONS: usize = 16;
 
-/// Why a key, a button or a keyboard's change did nothing.
+/// Why a key, a button, a finger or a keyboard's change did nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// The device holds it already.
+    /// The device holds it already; the finger is down.
     HeldAlready,
-    /// The device does not hold it.
+    /// The device does not hold it; the finger is not down.
     NotHeld,
-    /// [`MAX_HELD_KEYS`] or [`MAX_HELD_BUTTONS`] are held.
+    /// [`MAX_HELD_KEYS`] or [`MAX_HELD_BUTTONS`] are held, or [`MAX_FINGERS`](crate::MAX_FINGERS) down.
     TooMany,
     /// The seat has no such keyboard.
     NoKeyboard,
@@ -58,9 +59,12 @@ pub struct Seat {
     /// The serial of its `enter`.
     pub(crate) entered_with: Option<u32>,
     pub(crate) actions: Actions,
-    /// The last button press, by its serial, and the window that it was on; none if it was on
-    /// nothing.
-    pub(crate) last_button_press: Option<(u32, SurfaceId)>,
+    pub(crate) fingers: Vec<Finger>,
+    /// The clients that were told of a touch since its last frame.
+    pub(crate) touch_unframed: Vec<ClientId>,
+    /// The last button pressed or finger put down, by its serial, and the window that it was on; none
+    /// if it was on nothing.
+    pub(crate) last_press: Option<(u32, SurfaceId)>,
 }
 
 impl Seat {
@@ -82,13 +86,16 @@ impl Seat {
             focus: None,
             entered_with: None,
             actions: Actions::default(),
-            last_button_press: None,
+            fingers: Vec::new(),
+            touch_unframed: Vec::new(),
+            last_press: None,
         }
     }
 
     /// A surface is destroyed; `space` no longer finds it. A button held on it no longer keeps the
     /// pointer, and a drag that started there ends. The keyboard's client is told that it
-    /// left, as it would repeat a held key; the pointer's is not, as the protocol has it.
+    /// left, as it would repeat a held key, and that the fingers on it are lifted; the pointer's is not,
+    /// as the protocol has it.
     pub fn surface_gone(
         &mut self,
         surface: SurfaceId,
@@ -108,6 +115,7 @@ impl Seat {
             }
         }
         self.forget_told_nothing();
+        self.lift_fingers_from(surface, stamp, out);
         if self.on.is_some_and(|on| on.surface == surface) {
             self.on = None;
             self.forget_scroll_of_the_surface_left();
@@ -134,6 +142,7 @@ impl Seat {
         out: &mut Vec<Event>,
     ) {
         self.told.retain(|told| told.client != client);
+        self.forget_fingers_on(client);
         for held in &mut self.buttons {
             held.told = held.told.filter(|told| *told != client);
         }
@@ -176,19 +185,19 @@ impl Seat {
     }
 
     /// Whether a request on `surface`, part of `window`, answers the user: it names the last button
-    /// pressed, if it was on that window, wherever the keyboard is; or, on the surface that has the
-    /// keyboard, the keyboard's `enter` or the last key pressed. An activation asks so.
+    /// pressed or finger put down, if it was on that window, wherever the keyboard is; or, on the
+    /// surface that has the keyboard, the keyboard's `enter` or the last key pressed. An activation asks so.
     pub fn answers_the_user(
         &self,
         serial: u32,
         surface: SurfaceId,
         window: Option<SurfaceId>,
     ) -> bool {
-        let clicked = window.is_some_and(|it| self.last_button_press == Some((serial, it)));
+        let pressed = window.is_some_and(|it| self.last_press == Some((serial, it)));
         let has_keyboard = self.focus.is_some_and(|focus| focus.surface == surface);
         let last_key = self.actions.last_key_press();
         let key_pressed = last_key.is_some_and(|key| key.serial == serial);
-        clicked || (has_keyboard && (self.entered_with == Some(serial) || key_pressed))
+        pressed || (has_keyboard && (self.entered_with == Some(serial) || key_pressed))
     }
 
     /// The action of `serial` that `client` was sent, if it is remembered, and its number: an action

@@ -61,11 +61,11 @@ pub(crate) struct ManagerConnection {
     /// What came while an answer was waited for, in X11's order.
     came: RefCell<VecDeque<Came>>,
     /// The root of Xwayland's one screen.
-    pub(in crate::xwayland) root: Window,
+    pub(crate) root: Window,
     /// The bits of an id that its client chooses.
-    pub(in crate::xwayland) resource_mask: u32,
+    pub(crate) resource_mask: u32,
     /// The longest request of the core protocol, in bytes.
-    pub(in crate::xwayland) core_request: usize,
+    pub(crate) core_request: usize,
 }
 
 impl ManagerConnection {
@@ -124,33 +124,30 @@ impl ManagerConnection {
     }
 
     /// Whether Xwayland has `extension`.
-    pub(in crate::xwayland) fn has(&self, extension: &Extension) -> bool {
+    pub(crate) fn has(&self, extension: &Extension) -> bool {
         self.wire.borrow().server().extension(extension).is_some()
     }
 
     /// The version of `extension` that Xwayland speaks.
-    pub(in crate::xwayland) fn version(&self, extension: &Extension) -> Option<(u32, u32)> {
+    pub(crate) fn version(&self, extension: &Extension) -> Option<(u32, u32)> {
         self.wire.borrow().version(extension)
     }
 
     /// Makes a request that has no answer: its failure, if it fails, comes by [`ManagerConnection::next`].
-    pub(in crate::xwayland) fn send<O: Order>(&self, order: &O) -> Result<(), Failure> {
+    pub(crate) fn send<O: Order>(&self, order: &O) -> Result<(), Failure> {
         self.wire.borrow_mut().send(order)?;
         Ok(())
     }
 
     /// Makes a request that has an answer, which [`ManagerConnection::answer`] waits for. Several are asked, then
     /// waited for in the order asked.
-    pub(in crate::xwayland) fn ask<Q: Question>(
-        &self,
-        question: &Q,
-    ) -> Result<Asked<Q::Lasting>, Failure> {
+    pub(crate) fn ask<Q: Question>(&self, question: &Q) -> Result<Asked<Q::Lasting>, Failure> {
         Ok(self.wire.borrow_mut().ask(question)?)
     }
 
     /// Waits for `asked`'s answer, and gives what `read` makes of it: none when X11 refused the question, one of
     /// a window gone, most often.
-    pub(in crate::xwayland) async fn answer<Q: Question, T>(
+    pub(crate) async fn answer<Q: Question, T>(
         &self,
         asked: Asked<Q>,
         read: impl FnOnce(Q::Reply<'_>) -> T,
@@ -209,7 +206,7 @@ impl ManagerConnection {
     }
 
     /// Sets `window`'s `property` to these 32-bit `values`, in the place of what it held.
-    pub(in crate::xwayland) fn set32(
+    pub(crate) fn set32(
         &self,
         window: Window,
         property: Atom,
@@ -224,7 +221,7 @@ impl ManagerConnection {
     }
 
     /// Sets `window`'s `property` to these bytes, in the place of what it held.
-    pub(in crate::xwayland) fn set8(
+    pub(crate) fn set8(
         &self,
         window: Window,
         property: Atom,
@@ -255,7 +252,7 @@ impl ManagerConnection {
 
     /// Sends the client message `type_` about `window`, of these 32-bit values, to `to`: to the client that made
     /// it.
-    pub(in crate::xwayland) fn send_message(
+    pub(crate) fn send_message(
         &self,
         to: Window,
         window: Window,
@@ -273,7 +270,7 @@ impl ManagerConnection {
 
     /// Sends `event` to `to`: to the clients that selected one of `mask` on it, or, with none, to the client that
     /// made it.
-    pub(in crate::xwayland) fn send_event(
+    pub(crate) fn send_event(
         &self,
         to: Window,
         mask: EventMask,
@@ -310,7 +307,7 @@ impl ManagerConnection {
     }
 
     /// Sends what was made so far if that is [`MUCH`].
-    pub(in crate::xwayland) async fn send_much(&self) -> Result<(), Failure> {
+    pub(crate) async fn send_much(&self) -> Result<(), Failure> {
         let unsent = self.wire.borrow().to_send().len();
         if unsent > MUCH {
             self.flush().await?;
