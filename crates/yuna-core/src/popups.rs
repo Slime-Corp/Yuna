@@ -145,7 +145,10 @@ impl State {
         }
         let in_parent = self.xdg_shell.popup_corner(&surface);
         let geometry = self.xdg_shell.geometry(&surface).unwrap_or_default();
-        let changed = self.committed_content.then_some(&surface);
+        let committed = beside::Committed {
+            popup: &surface,
+            content: self.committed_content,
+        };
         let moves_those_on_it = self.popups.moved(&surface, in_parent, geometry.at);
         if commit == PopupCommit::First {
             self.place_and_configure_popup(&surface);
@@ -156,7 +159,7 @@ impl State {
             if moves_those_on_it {
                 self.place_reactive_popups_of(&root);
             }
-            self.show_popups_beside(&root, changed);
+            self.show_popups_beside(&root, Some(committed));
         }
     }
 
@@ -174,21 +177,32 @@ impl State {
         }
     }
 
-    /// The popups follow the windows, the layer surfaces and the outputs, whose places may have changed:
-    /// reactive ones are placed again, and the outputs beside show what is now past an edge. What moves is
-    /// followed once, to where it goes: a menu told each step would never catch up.
+    /// The popups follow the windows, the layer surfaces and the outputs, just arranged: reactive ones are
+    /// placed again, and the outputs beside show what is now past an edge. What moves is followed once, to
+    /// where it goes: a menu told each step would never catch up.
     pub(crate) fn popups_follow(&mut self) {
+        self.popups_follow_of(|_, _| true);
+    }
+
+    /// Those of layer surfaces follow alone, before any arrangement: the windows are not in their places yet.
+    pub(crate) fn popups_follow_layer_surfaces(&mut self) {
+        self.popups_follow_of(|state, root| state.layer_shell.is_layer_surface(root));
+    }
+
+    fn popups_follow_of(&mut self, follows: impl Fn(&State, &ObjectId) -> bool) {
         if self.popups.is_empty() {
             return;
         }
-        for root in self.popups.roots().cloned().collect::<Vec<_>>() {
+        let roots = self.popups.roots().filter(|root| follows(self, root));
+        for root in roots.cloned().collect::<Vec<_>>() {
             self.place_reactive_popups_of(&root);
             self.show_popups_beside(&root, None);
         }
     }
 
     /// Places again the reactive popups of the window or the layer surface `root` whose place changed. None
-    /// while it is not shown: they would be placed by nothing, then again as it shows.
+    /// while it is not shown, nor on its way out of view: they would be placed by nothing, then again as it
+    /// shows.
     fn place_reactive_popups_of(&mut self, root: &ObjectId) {
         let is_reactive = |popup: &&OpenPopup| {
             let positioner = self.xdg_shell.popup_positioner(popup.surface());
@@ -198,7 +212,12 @@ impl State {
         if reactive.peek().is_none() {
             return;
         }
-        let Some(area) = self.output_area(root) else {
+        let toplevel = self.windows.get(root);
+        let goes = toplevel.is_some_and(|toplevel| {
+            let place = toplevel.shown_on.zip(toplevel.window);
+            place.is_none_or(|(output, window)| self.placed_in_view(output, window).is_none())
+        });
+        let Some(area) = self.output_area(root).filter(|_| !goes) else {
             return;
         };
         let moved = reactive.filter_map(|popup| {
@@ -416,6 +435,14 @@ impl State {
     pub(crate) fn placed_on(&self, output: OutputId, window: WindowId) -> Option<Rect> {
         let mut placed = self.outputs[self.output_index(output)?].placed.iter();
         placed.find(|it| it.window == window).map(|it| it.rect)
+    }
+
+    /// Where the last arrangement put `window` on `output`, if some of it shows there: none for one that goes
+    /// out of view, though it shows until its motion ends.
+    pub(crate) fn placed_in_view(&self, output: OutputId, window: WindowId) -> Option<Rect> {
+        let shown_on = self.outputs[self.output_index(output)?].rect;
+        let placed = self.placed_on(output, window)?;
+        placed.overlaps(&shown_on).then_some(placed)
     }
 
     /// The output that shows the layer surface `root`, from its corner, in logical units; none while it is
