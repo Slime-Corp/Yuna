@@ -19,7 +19,7 @@ use crate::programs::{DEFAULT_BOUND_MB, MIN_BOUND_MB};
 use crate::{MAX_CLOSING_PIDS, MAX_SEATS, QUIET, WATCH};
 use yuna_core::rest::{Cause, Source};
 use yuna_core::{CLIPBOARD_TIMEOUT, KEPT_COMMITS, KEPT_FRAMES, KEPT_INPUTS, MAX_LAYOUT_NAME};
-use yuna_core::{MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
+use yuna_core::{MAX_FINGERS, MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME};
 use yuna_socket::MAX_LINE;
 
 /// What a seat's id means in a schema: every tool acts on one seat, which `clock` and `rest` may
@@ -69,7 +69,7 @@ pub fn definitions() -> Value {
             "name": "seat",
             "title": "Seats",
             "description": format!("Create a seat of your own, list the seats, or close one. A seat \
-                has its own pointer, keyboard, focus and clipboard, its own outputs and workspaces, \
+                has its own pointer, keyboard, touchscreen if asked, focus and clipboard, its own outputs and workspaces, \
                 and its own Wayland socket, which the programs it starts use; no input, focus \
                 or clipboard of one seat reaches another. Create one first: every other tool takes \
                 its handle, which clock and rest may leave out while one seat alone is live. Each \
@@ -106,6 +106,9 @@ pub fn definitions() -> Value {
                     "floating": { "type": "boolean",
                         "description": "create: true opens Wayland windows floating, at their \
                             own size; by default they tile, one alone filling the output" },
+                    "touch": { "type": "boolean",
+                        "description": "create: true gives the seat a touchscreen, for touch; \
+                            false by default, as some programs look and act otherwise with one" },
                     "seat": { "type": "integer", "minimum": 2, "description": "close: its handle" }
                 },
                 "required": ["action"],
@@ -445,9 +448,9 @@ pub fn definitions() -> Value {
                 and commits it covers, from first to before end: those since the output's \
                 frame before. That is an order, not a cause: which input made which commit is \
                 not known. The reply's inputs give each input those frames cover: seq, time_ns, \
-                kind (motion, button, scroll, key, modifiers, text), device, an object: kind \
-                seat, the seat's own keyboard and pointer, or virtual, with program, the \
-                program of the client whose virtual device sent it (null for none); and call, the pointer or keyboard call that \
+                kind (motion, button, scroll, touch, key, modifiers, text), device, an object: kind \
+                seat, the seat's own keyboard, pointer and touchscreen, or virtual, with program, the \
+                program of the client whose virtual device sent it (null for none); and call, the pointer, touch or keyboard call that \
                 sent it, as its reply numbers it (null for none); commits, each commit: seq, \
                 time_ns (when Yuna applied it, once its buffer was drawn), program (null for none, or a client that left), window (null for \
                 none), surface (its id in its client's protocol) and content (whether it \
@@ -650,6 +653,60 @@ pub fn definitions() -> Value {
                         "description": "press, release, click: left by default" },
                     "dx": { "type": "number", "description": "scroll: wheel steps, right positive" },
                     "dy": { "type": "number", "description": "scroll: wheel steps, down positive" },
+                    "watch_ms": watch_ms
+                },
+                "required": ["action", "seat"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "touch",
+            "title": "Touchscreen",
+            "description": format!("Put fingers on a seat's touchscreen, move them and lift them, or \
+                read which are down. The seat has one only if it was made with touch true (seat \
+                create) or --touch. down puts a finger, move slides it, up lifts it where it is, tap \
+                does down and up; cancel takes every finger away and has the programs forget what \
+                they did, as when a screen finds that they were a palm. One finger: finger, x and y. \
+                Several at once, for a pinch or a swipe: fingers, which the programs read as one \
+                step; a call is done whole or not at all. A slide takes several moves: a program \
+                sees only the places given. x and y are as pointer takes them, with output or \
+                capture; a down or a tap aimed at a capture is refused once what it shows there may \
+                have been drawn again. A finger put down focuses the window under it, and stays with \
+                it until it is lifted, wherever it goes; the pointer does not move. {MAX_FINGERS} \
+                fingers are down at most. The result gives fingers, those down, and those that this \
+                call lifted with down false: each with its output, x and y in its logical units, its \
+                window, surface_position, the position on the surface that it was put on, and \
+                heard, false for one that no program hears: it is on none, on one that does not read \
+                touch, which needs pointer, or on one that began to read it only since, which hears \
+                the next finger put down; and call, this call's number, which the inputs it sent \
+                give in frames. {changed}"),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string",
+                        "enum": ["get", "down", "move", "up", "tap", "cancel"] },
+                    "seat": seat,
+                    "finger": { "type": "integer", "minimum": 0, "maximum": u32::MAX,
+                        "description": "which finger, by a number of your choice; 0 by default" },
+                    "x": { "type": "number", "description": "down, move, tap: its place across" },
+                    "y": { "type": "number", "description": "down, move, tap: its place down" },
+                    "fingers": { "type": "array", "minItems": 1, "maxItems": MAX_FINGERS,
+                        "description": "several fingers at once, instead of finger, x and y; up \
+                            takes no x nor y",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "finger": { "type": "integer", "minimum": 0, "maximum": u32::MAX },
+                                "x": { "type": "number" },
+                                "y": { "type": "number" }
+                            },
+                            "required": ["finger"],
+                            "additionalProperties": false
+                        } },
+                    "output": { "type": "integer", "description": "the output x and y are on" },
+                    "capture": { "type": "integer",
+                        "description": "a capture's id, among the seat's last 16: x and y are \
+                            pixels of its image, instead of an output's units" },
                     "watch_ms": watch_ms
                 },
                 "required": ["action", "seat"],

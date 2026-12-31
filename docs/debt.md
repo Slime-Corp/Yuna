@@ -165,7 +165,9 @@ read again.
 - A cursor whose colour description alone changes is no news to a recorder that waits for some (`scene::shown_in`). No program is
   known to do so. Paid with the scene's colours, which are not fed yet.
 - An X11 drag's icon is a menu, drawn in its output's image, and so in every capture; a Wayland drag's shows
-  only in those that ask it. Touch has no drag: Yuna has no touch.
+  only in those that ask it.
+- A finger starts no drag and drop: a program that asks one by a finger's serial is answered nothing, so a file dragged on
+  a touchscreen stays where it is ([rules](rules/touch.md)). Paid after M2.17, which rewrites the drags between X11 and Wayland.
 - A sandbox that ends while Yuna is out of descriptors loses the programs that had connected and waited: its socket goes at once,
   where a living one tries again. That last round takes 256 connections: any more are closed, and no refusal is told. And many
   sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs took about 25 ms. Kept: both are rare, and end nothing else.
@@ -184,7 +186,7 @@ read again.
   ([measurements](measurements.md)). Only a client gone wrong fills its queues so. Once M2.16 runs
   the store on the state thread, such a client can cost the other clients a frame. To weigh at
   Stage 2a, M2.16 (the store, wired behind a switch), where it runs there.
-- A synchronised subsurface's state set without its own commit applies with its desynchronised
+- A synchronised subsurface's state set without its own commit, an image attached too, which then shows before its acquire point, applies with its desynchronised
   parent's commit: Smithay's behaviour (`compositor/tree.rs:257` at `4b54d2f`), which Yuna's
   protocol modules follow
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md));
@@ -228,7 +230,7 @@ read again.
 
 ## Colours
 
-- A client may make any number of `color-management-v1` objects: each is a map entry, made and
+- A client may make any number of `color-management-v1` objects, and of explicit synchronisation's timelines, which the kernel keeps too: each is a map entry, made and
   dropped in constant time, and a feedback object is checked after every arrangement. The maps
   keep their greatest size until the seat closes, as those of the other protocols do. Kept: the
   protocol has no graceful refusal, wayland-server bounds no count of objects, and a cap per
@@ -738,8 +740,10 @@ paid in the milestone that rewrites its module, which turns its tests to `pass`.
 
 **WLCS's own limits.**
 
-- **Touch.** Yuna has no touch. WLCS's 207 tests that touch are *unsupported*. Paid when touch input
-  comes. No stage plans it yet: the ROADMAP names the Steam Deck's touch only as an idea.
+- **Touch.** Of WLCS's 207 tests that touch, 184 pass. 22 fail as the same test does with a pointer, for the reasons
+  below: 10 of the subsurfaces, 10 of the parts outside a window's rectangle, 2 of the window placed by its corner. One fails
+  alone, `TouchInputSubsurfaces/SubsurfaceTest.subsurface_moves_out_from_under_input_device`: it wants a finger at rest to pass to
+  what is beneath once its subsurface moves away. Kept: a finger [stays with its surface](rules/touch.md#a-finger).
 - **Buffers before the first configure.** WLCS attaches a buffer before the first configure, which
   xdg-shell forbids, and Yuna, through Smithay, refuses it. Yuna's patch of WLCS repairs the two
   places that blinded the pointer's and the popups' tests; two others stay, by the owner's choice.
@@ -795,7 +799,8 @@ Yuna's code were not traced, but where one is named.
     (`subsurface_extends_parent_input_region` among others).
   - `place_above` and `place_below` do not change which surface the pointer hits. Their order is
     applied at once, not at the parent's commit (read in Smithay's code, not tested).
-  - A surface that moves under a still pointer is not entered again.
+  - A surface that moves under a still pointer is not entered again; one that moves under a finger at rest tells it its place at
+    its next motion alone, which `wl_touch` allows.
   - The buffer a synchronised subsurface's newer commit replaces before its parent's is not released
     then.
   - `wl_surface.set_buffer_transform` takes a value that is no transform (`SurfaceTest`).
@@ -1007,7 +1012,7 @@ Yuna's code were not traced, but where one is named.
   another's menus, never for good
   ([ADR-0131](adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)). Kept: it is ADR-0131's
   rule.
-- No reparenting (`xwayland/manager/mod.rs`): Yuna draws no frames, so a window stays a child of
+- No reparenting (`yuna-xwm`): Yuna draws no frames, so a window stays a child of
   the root. Java's AWT waits for a reparenting manager unless it runs with
   `_JAVA_AWT_WM_NONREPARENTING=1`; its windows otherwise stay blank. Paid at Stage 2b, with
   [the configuration](plan/m2.34-the-configuration.md): Yuna sets it for the programs that it starts.
@@ -1309,9 +1314,8 @@ and Yuna drawing with it
   ([measurements](measurements.md)). Timed on a loaded machine alone. Timed again at Stage
   2b, and once uwui draws in Yuna, whose work an unmapping would wait for
   ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
-- Videos are not measured: neither what a frame that shows one costs, on a GPU or on the processor, where each pixel reads two textures and is computed; nor what their
-  six pipelines for each output format add to Yuna's start, whose first frame has [a budget](budgets.md). Measured on a quiet machine, the start first, the frame with
-  Stage 2b's first films.
+- Videos are not measured: neither what a frame that shows one costs, on a GPU or on the processor, where each pixel reads two textures and is computed; nor how long the
+  first one waits for its pipelines. Measured on a quiet machine, with Stage 2b's first films.
 - A film in `P010` shows without its wide colours nor its HDR: Yuna applies its matrix alone, and reads its pixels as sRGB's. KWin takes such a film for BT.2020 in PQ,
   and converts it. Paid at Stage 5, with the conversions, or with `color-representation` for what its client says.
 - On one GPU, Yuna's drawing starts after what clients gave the GPU before it: a frame comes as late as

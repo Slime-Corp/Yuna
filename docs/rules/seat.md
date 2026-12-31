@@ -31,9 +31,9 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 
 ## Popups
 
-- **A popup's grab answers the user**: it names the last button pressed, if that was on its window or a menu of it; or, on the
-  window that has the keyboard, the keyboard's `enter` or the last key pressed. A menu may name again what the one open named, as
-  programs do. Refused: any press remembered, by which an old click on one window opens a menu on another.
+- **A popup's grab answers the user**: it names the last button pressed or finger put down, if on its window or a menu of it; or, on the
+  window that has the keyboard, the keyboard's `enter` or the last key pressed. A menu may name again what the one open named.
+  Refused: any press remembered, by which an old click on one window opens a menu on another.
 - **The keyboard is on the topmost popup, the pointer on their client's surfaces alone.** A press elsewhere dismisses them all,
   then goes to what is there and holds the pointer as any press. A drag out of a menu leaves it open.
 - **A popup on one that does not grab is its client's error**, as xdg-shell has it. One that asks for its grab again loses it.

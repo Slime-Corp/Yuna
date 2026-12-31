@@ -70,7 +70,7 @@ pub enum ServedSeat {
     Owner,
     /// An agent's, of this id, above the owner's: [`AGENT_SEAT`](crate::AGENT_SEAT) where nothing
     /// numbers the agents' seats. It has a keyboard of [`AGENT_KEYBOARD_LAYOUT`](crate::AGENT_KEYBOARD_LAYOUT), a pointer and an
-    /// input method, and its clients may make virtual ones.
+    /// input method, a touchscreen if asked, and its clients may make virtual keyboards and pointers.
     Agent(SeatId),
 }
 
@@ -167,6 +167,8 @@ impl SeatData {
         let capabilities = Capabilities {
             pointer,
             keyboard: true,
+            // `Compositor::set_seat_has_touch` gives it one.
+            touch: false,
         };
         let file = KeymapFile::new(keymap.text()).map_err(|e| Error::Keyboard(e.to_string()))?;
         Ok(SeatData {

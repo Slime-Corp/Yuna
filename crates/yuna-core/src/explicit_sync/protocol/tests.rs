@@ -47,8 +47,22 @@ fn commit(
     attached: Attached,
     number: u64,
 ) -> Result<Option<(u32, u64)>, u32> {
+    commit_taken_by(module, attached, number, None)
+}
+
+/// The commit `number` of a synchronised subsurface, if `parents` is the commit of its parent that takes it.
+fn commit_taken_by(
+    module: &mut ExplicitSync<u32>,
+    attached: Attached,
+    number: u64,
+    parents: Option<u64>,
+) -> Result<Option<(u32, u64)>, u32> {
+    let asked = || Asked {
+        number: UpdateNumber(number),
+        taken_by: parents.map(|commit| (id(1), UpdateNumber(commit))),
+    };
     module
-        .pre_commit(&id(SURFACE), attached, || UpdateNumber(number))
+        .pre_commit(&id(SURFACE), attached, asked)
         .map(|point| point.map(|point| (point.timeline, point.value)))
         .map_err(|error| {
             assert_eq!(error.object, id(OBJECT));
@@ -56,16 +70,17 @@ fn commit(
         })
 }
 
-/// Commits a buffer drawn once the first timeline is at `number`, given back by the second at `number`.
+/// Gives the points of a buffer drawn once the first timeline is at `number`, given back by the second at
+/// `number`.
+fn give_both(module: &mut ExplicitSync<u32>, number: u64) {
+    for (kind, timeline) in [(PointKind::Acquire, 0), (PointKind::Release, 1)] {
+        assert_eq!(give(module, kind, (TIMELINES[timeline], number)), None);
+    }
+}
+
+/// Commits a buffer with the points of [`give_both`].
 fn commit_buffer(module: &mut ExplicitSync<u32>, number: u64) {
-    assert_eq!(
-        give(module, PointKind::Acquire, (TIMELINES[0], number)),
-        None
-    );
-    assert_eq!(
-        give(module, PointKind::Release, (TIMELINES[1], number)),
-        None
-    );
+    give_both(module, number);
     assert_eq!(
         commit(module, Attached::Dmabuf, number),
         Ok(Some((TIMELINES[0], number)))
@@ -112,7 +127,7 @@ fn a_buffer_is_given_back_once_its_surface_and_every_frame_let_it_go() {
     assert_eq!(given_back(&module), [3]);
 }
 
-/// Several commits that applied at once, one that a synchronised subsurface's next one took the place
+/// Several commits that applied at once, those that a synchronised subsurface's next one took the place
 /// of, and those of a surface that goes: each buffer comes back, though it never showed.
 #[test]
 fn a_buffer_that_never_shows_is_given_back() {
@@ -123,22 +138,41 @@ fn a_buffer_that_never_shows_is_given_back() {
     apply(&mut module, 3);
     assert_eq!(given_back(&module), [1, 2]);
 
-    let points = [(PointKind::Acquire, 0), (PointKind::Release, 1)];
-    for release in [4, 5] {
-        for (kind, timeline) in points {
-            assert_eq!(
-                give(&mut module, kind, (TIMELINES[timeline], release)),
-                None
-            );
-        }
-        assert!(commit(&mut module, Attached::Dmabuf, 4).is_ok());
+    // Its parent takes the last two of these with its 8th and its 9th commit.
+    for (number, parents) in [(4, 8), (5, 8), (6, 9)] {
+        give_both(&mut module, number);
+        let asked = commit_taken_by(&mut module, Attached::Dmabuf, number, Some(parents));
+        assert_eq!(asked, Ok(Some((TIMELINES[0], number))));
     }
     assert_eq!(given_back(&module), [4]);
 
     module.surface_destroyed(&id(SURFACE));
     let mut left = given_back(&module);
     left.sort_unstable();
-    assert_eq!(left, [3, 5]);
+    assert_eq!(left, [3, 5, 6]);
+}
+
+/// A synchronised subsurface's buffer that its parent's commit took before its own: its points come with
+/// no buffer, are waited for no more, and give it back once another shows in its place.
+#[test]
+fn points_that_come_after_their_buffer_was_taken_are_its_own() {
+    let mut module = with_surface();
+    give_both(&mut module, 1);
+    let late = commit_taken_by(&mut module, Attached::Nothing, 2, Some(8));
+    assert_eq!(late, Ok(None));
+    give_both(&mut module, 3);
+    assert!(commit_taken_by(&mut module, Attached::Dmabuf, 3, Some(8)).is_ok());
+    assert_eq!(given_back(&module), [0; 0], "it shows");
+    apply(&mut module, 3);
+    assert_eq!(given_back(&module), [1]);
+
+    // One point alone is an error there too.
+    assert_eq!(
+        give(&mut module, PointKind::Release, (TIMELINES[1], 4)),
+        None
+    );
+    let half = commit_taken_by(&mut module, Attached::Nothing, 4, Some(9));
+    assert_eq!(half, Err(SyncobjSurfaceError::NoBuffer as u32));
 }
 
 #[test]

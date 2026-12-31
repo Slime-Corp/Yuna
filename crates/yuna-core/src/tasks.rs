@@ -24,15 +24,15 @@
 //!     [ADR-0080](../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)); the
 //!     keeper that starts Yuna again comes with the desktop, at Stage 2b.
 //!   - Class: normal. Clock: Yuna's [`Clock`](yuna_clock::Clock), real or manual.
-//! - **The X11 manager**, one per running Xwayland (`xwayland/manager/`): no thread, a future that the state thread
+//! - **The X11 manager**, one per running Xwayland (`yuna-xwm`): no thread, a future that the state thread
 //!   moves in turns, the same way in production and in tests.
 //!   - Owner: its seat's Xwayland, in `xwayland/mod.rs`.
-//!   - Inbox: what Yuna owes it (`owed.rs`), bounded at `MAX_OWED_BYTES`, 8 MiB. Past it, or once the
+//!   - Inbox: what Yuna owes it (`yuna-xwm/src/owed.rs`), bounded at `MAX_OWED_BYTES`, 8 MiB. Past it, or once the
 //!     manager has taken nothing for `MANAGER_STALL`, Yuna ends that Xwayland. What it posts is handled before
 //!     its next turn; the managers' turns and events take slices of a round, of `MANAGER_SLICE` at most each: as it
 //!     begins, at a manager's time limit, and once commands went to the managers.
 //!   - Stop: dropped, its Xwayland killed and reaped within `REAP_BOUND`, 1 s.
-//!   - Failure: contained (`contained`, below). Its end, a panic too, ends its Xwayland and that seat's X11 programs; the
+//!   - Failure: contained ([`X11Manager::advance`](yuna_xwm::X11Manager::advance)). Its end, a panic too, ends its Xwayland and that seat's X11 programs; the
 //!     seat's next X11 connection starts another.
 //!   - Class: the state thread's. Clock: Yuna's.
 //! - **[`Task::Encoder`]**, `yuna-capture`, in `yuna mcp` (`yuna-mcp/src/captures.rs`).
@@ -80,6 +80,16 @@
 //!     of a second, then no other is read until it ends.
 //!   - Class: normal. Clock: none; on the manual clock the loop reads in its place.
 //!
+//! - **[`Task::Pipelines`]**, `yuna-pipelines`, on the real clock, one at a time
+//!   (`drawing/video_pipelines.rs`).
+//!   - Owner: the state, once a client made a first video's buffer.
+//!   - Inbox: none; it compiles the pipelines that draw videos, once a renderer, and ends. It says so by an
+//!     eventfd, which the commits that show a video wait for.
+//!   - Stop: joined when the compositor drops, or its renderer is replaced, within its bound; past it, left,
+//!     and the device with it, as for the tasks above.
+//!   - Failure: contained; the commits go on, and the frame that shows a video compiles, or draws without it.
+//!   - Class: normal. Clock: none; on the manual clock the loop compiles in its place.
+//!
 //! - **[`Task::X11Files`]**, `yuna-x11-files`, on the real clock (`xwayland/mod.rs`): one to make the
 //!   files of the seat's X display, one to remove them.
 //!   - Owner: the core's XWayland.
@@ -120,7 +130,6 @@
 
 use std::convert::Infallible;
 use std::io;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -139,6 +148,8 @@ pub enum Task {
     Captures,
     /// What reads a cursor that a program names from its theme's files.
     Cursors,
+    /// What compiles the pipelines that draw videos.
+    Pipelines,
     /// What makes or removes the files of a seat's X display.
     X11Files,
     /// The sweep of the folders that killed Yunas left, in `yuna mcp`'s front.
@@ -153,6 +164,7 @@ impl Task {
             Task::GpuWatch => "yuna-gpu",
             Task::Captures => "yuna-copies",
             Task::Cursors => "yuna-cursors",
+            Task::Pipelines => "yuna-pipelines",
             Task::X11Files => "yuna-x11-files",
             Task::Sweep => "yuna-sweep",
         }
@@ -171,6 +183,8 @@ impl Task {
             Task::Captures => Duration::from_secs(1),
             // Milliseconds; only a disk that does not answer takes longer, for nobody any more.
             Task::Cursors => Duration::from_millis(100),
+            // Tens of milliseconds, more on a loaded processor; nothing cuts it short.
+            Task::Pipelines => Duration::from_secs(1),
             // Milliseconds, a second or two on a loaded disk.
             Task::X11Files => Duration::from_secs(3),
             // Seconds on a loaded disk; the seats' homes may hold anything. Only the front's exit
@@ -198,17 +212,6 @@ pub enum Joined {
     Panicked,
     /// The bound passed first: the thread was detached, and a warning logged.
     Detached,
-}
-
-/// Runs `work`, a task's on the state thread, whose panic ends that task alone, as one on a thread of its own would:
-/// `None` then, the panic hook having logged it. `contain` tells that hook, which stops Yuna at a panic of its state,
-/// when `work` starts and when it has ended ([`XwaylandConfig::contain`](crate::XwaylandConfig::contain)). The caller
-/// drops all that `work` could have left half changed: it must touch nothing of Yuna's state.
-pub(crate) fn contained<T>(contain: fn(bool), work: impl FnOnce() -> T) -> Option<T> {
-    contain(true);
-    let done = catch_unwind(AssertUnwindSafe(work));
-    contain(false);
-    done.ok()
 }
 
 /// Starts `work` on a thread of its own, named for `task`. Fails as `std::thread` does, when the
@@ -273,6 +276,7 @@ mod tests {
             Task::GpuWatch,
             Task::Captures,
             Task::Cursors,
+            Task::Pipelines,
             Task::X11Files,
             Task::Sweep,
         ] {
@@ -303,15 +307,6 @@ mod tests {
         assert_eq!(
             thread.join_by(Instant::now() + Duration::from_secs(10)),
             Joined::Panicked
-        );
-    }
-
-    #[test]
-    fn a_contained_panic_ends_its_work_alone() {
-        assert_eq!(contained(|_| {}, || 1), Some(1));
-        assert_eq!(
-            contained(|_| {}, || -> u8 { panic!("a test's task panics") }),
-            None
         );
     }
 

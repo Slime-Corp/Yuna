@@ -20,7 +20,7 @@ use crate::state::State;
 /// get` waits this long in all for the program that copied, then answers with what came: an
 /// agent waits for that answer. Yuna's write of an agent's text into one reader's pipe ends once
 /// this long passes with no byte taken, as an X11 transfer does
-/// ([`X11_TRANSFER_TIMEOUT`](crate::X11_TRANSFER_TIMEOUT), ADR-0091): a reader that drains a long
+/// ([`X11_TRANSFER_TIMEOUT`](yuna_xwm::X11_TRANSFER_TIMEOUT), ADR-0091): a reader that drains a long
 /// text slowly is never cut. A program answers a paste in milliseconds.
 pub const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(5);
 

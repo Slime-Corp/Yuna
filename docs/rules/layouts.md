@@ -8,7 +8,8 @@ Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna-layout/src/scrolling.rs`
 - **A new workspace tiles in dwindle, on the desktop and on agents' seats alike (owner).** A window alone takes the whole
   output less the gaps, and each one after splits the focused one. Refused: scrolling columns, the default until 2026-12-29. A
   window alone took half of the width, and an agent asked for an output of 2,800 pixels to see one program as wide as its
-  user does. They stay a workspace's choice, `set_tiling`. Checked by
+  user does. They stay a workspace's choice, `set_tiling`, and the desktop's own default can be set
+  by [the configuration](configuration.md#how-it-is-written) once it is read. Checked by
   `a_window_alone_fills_the_output_and_a_second_shares_it`.
 - **In scrolling columns, a column alone fills the output less the gaps (owner).** Beside another it has its own width, half
   by default, and it fills again once alone again. A width that its user gives it while it is alone holds for as long as it

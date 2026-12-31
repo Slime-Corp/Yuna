@@ -33,7 +33,7 @@ use crate::seat_protocol::{Cursor, PointerRight, SeatProtocol};
 use crate::state::{ClientState, State, client_number};
 use crate::xwayland::DragPick;
 
-/// How many events of the pointer, the keys and the drags the seat's clients are sent before they are
+/// How many events of the pointer, the fingers, the keys and the drags the seat's clients are sent before they are
 /// written them, within a round: few kilobytes, so that a burst never grows a client's buffer, which
 /// wayland-rs never shrinks.
 const EVENTS_BETWEEN_FLUSHES: u32 = 64;
@@ -144,6 +144,11 @@ impl Space for CoreSpace<'_> {
         if !data.pointer_moved || self.state.awaits_x11_source() {
             return None;
         }
+        let hit = self.state.hit_test(on_layout(place), true)?;
+        self.target(&hit.surface, hit.origin)
+    }
+
+    fn under_finger(&mut self, place: Point) -> Option<Target> {
         let hit = self.state.hit_test(on_layout(place), true)?;
         self.target(&hit.surface, hit.origin)
     }
@@ -328,17 +333,21 @@ impl State {
             }
             Event::PointerEnter { surface, .. }
             | Event::PointerLeave { surface, .. }
-            | Event::KeyboardLeave { surface, .. } => {
+            | Event::KeyboardLeave { surface, .. }
+            | Event::TouchDown { surface, .. } => {
                 self.tell_client_of_seat(event, Some(*surface), out);
             }
-            Event::PointerFrame { .. } | Event::Key { .. } => {
+            Event::PointerFrame { .. } | Event::Key { .. } | Event::TouchFrame { .. } => {
                 self.tell_client_of_seat(event, None, out);
                 self.write_a_burst();
             }
             Event::PointerMotion { .. }
             | Event::PointerButton { .. }
             | Event::PointerScroll { .. }
-            | Event::Modifiers { .. } => self.tell_client_of_seat(event, None, out),
+            | Event::Modifiers { .. }
+            | Event::TouchMotion { .. }
+            | Event::TouchUp { .. }
+            | Event::TouchCancel { .. } => self.tell_client_of_seat(event, None, out),
         }
     }
 
@@ -457,7 +466,7 @@ impl State {
         });
     }
 
-    /// The session is locked: the seat lets go of the menus, the drag and the buttons that held it,
+    /// The session is locked: the seat lets go of the menus, the drag, the buttons and the fingers that held it,
     /// `Seat::end_grabs`, before it looks at what shows now.
     pub(crate) fn seat_lets_go(&mut self) {
         self.with_seat(|input, space, stamps, out| {
@@ -631,9 +640,9 @@ impl SeatDispatch for State {
                     protocol.keyboard_made(client, scale, object, id.handle(), held, out)
                 })
             }
-            SeatRequest::GetTouch { .. } => {
-                self.with_protocol(|protocol, _| Err(protocol.touch_made(object)))
-            }
+            SeatRequest::GetTouch { id } => self.with_protocol(|protocol, _| {
+                protocol.touch_made(client, scale, object, id.handle())
+            }),
         };
         if let Some(Err(error)) = made {
             self.post(&error);
@@ -697,6 +706,10 @@ impl SeatDispatch for State {
 
     fn keyboard_destroyed(&mut self, object: &yuna_wayland::ObjectId) {
         self.with_protocol(|protocol, _| protocol.keyboard_destroyed(object));
+    }
+
+    fn touch_destroyed(&mut self, object: &yuna_wayland::ObjectId) {
+        self.with_protocol(|protocol, _| protocol.touch_destroyed(object));
     }
 }
 

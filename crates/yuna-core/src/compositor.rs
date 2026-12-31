@@ -27,7 +27,9 @@ use yuna_loop::{After, EventLoop, LoopHandle, Ready, Rearm, SourceKey, waker};
 use yuna_motion::{Change, Drawn, Settings};
 use yuna_output::Backend;
 use yuna_process::{has_exited, lineage_under_yuna};
-use yuna_types::{OutputId, PixelRect, Rect, SeatId, Tiling, WindowId, WindowShell, WorkspaceId};
+use yuna_types::{
+    OutputId, PixelRect, Rect, SeatId, Selection, Tiling, WindowId, WindowShell, WorkspaceId,
+};
 
 use crate::Error;
 use crate::canary::ParityCanary;
@@ -51,9 +53,8 @@ use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
 use crate::sources::Sources;
 use crate::state::{Access, ListeningId, OWNER_SEAT, State};
-use crate::xwayland::{
-    DrawnX11Menu, FilesWork, HeldPress, Selection, X11Display, Xwayland, XwaylandConfig,
-};
+use crate::touch::{FingerDescription, TouchStep};
+use crate::xwayland::{DrawnX11Menu, FilesWork, HeldPress, X11Display, Xwayland, XwaylandConfig};
 
 /// The most bytes of events Yuna keeps for one client that does not read them: 1 MiB, as KWin,
 /// Mutter, sway, Hyprland and niri give libwayland
@@ -977,6 +978,27 @@ impl Compositor {
     /// Where the seat's pointer is and what is under it.
     pub fn pointer(&self) -> PointerDescription {
         self.state.describe_pointer()
+    }
+
+    /// Fingers do `step` on the seat's touchscreen, at once: each program that they are on reads it as
+    /// one frame. A finger put down focuses the window under it, and stays with it until it is lifted.
+    /// Refused whole, with nothing done, for a seat without a touchscreen
+    /// ([`Compositor::set_seat_has_touch`]), a place off its outputs, a finger that is down already or
+    /// is not, and past [`MAX_FINGERS`](crate::MAX_FINGERS).
+    pub fn touch(&mut self, step: TouchStep<'_>) -> Result<(), Error> {
+        self.state.touch(step)
+    }
+
+    /// The fingers down on the seat's touchscreen, by their numbers.
+    pub fn fingers(&self) -> Vec<FingerDescription> {
+        self.state.describe_fingers()
+    }
+
+    /// Whether the seat has a touchscreen, which its programs are told of: none has one unless its
+    /// maker asks, as some programs change how they look and answer with one. Refused for the owner's
+    /// seat, and once the seat has a client.
+    pub fn set_seat_has_touch(&mut self, touch: bool) -> Result<(), Error> {
+        self.state.set_seat_has_touch(touch)
     }
 
     /// Presses or releases the key XKB names `name` ("Return", "a", "F5") on the
@@ -1948,6 +1970,17 @@ impl Compositor {
         self.state.drawing.set_dmabuf_import_hook(Box::new(hook));
     }
 
+    /// Whether the pipelines that draw videos are compiled: once a client made a video's buffer.
+    pub fn is_ready_for_videos(&self) -> bool {
+        self.state.drawing.is_ready_for_videos()
+    }
+
+    /// Sets the hook run on the task that compiles the pipelines that draw videos, before it does: a test
+    /// holds it there.
+    pub fn set_video_compile_hook(&mut self, hook: impl FnOnce() + Send + 'static) {
+        self.state.drawing.video_pipelines.hook = Some(Box::new(hook));
+    }
+
     /// Sets what tells the fence of a client's buffer, by the buffer's id in its client's protocol,
     /// in the kernel's place: a descriptor readable once the buffer is drawn, or none if it is
     /// drawn already. Asked at each commit of a buffer, whatever its kind: only a GPU makes fences
@@ -2137,7 +2170,8 @@ impl Compositor {
 
     /// Ends a round: frees the clients the display ended, goes on with Yuna's writes of agents'
     /// selections (`selection/writes.rs`), ends the drags whose source is gone (`xwayland/drags.rs`),
-    /// frees what closed windows, destroyed popups and surfaces left behind, puts the pointer on what
+    /// frees what closed windows, destroyed popups and surfaces left behind, reaches the release points
+    /// of the buffers that nothing reads any more (`explicit_sync.rs`), puts the pointer on what
     /// is now under it, tells drags' sources what their targets answer, then sends the events written to
     /// every client. A client that takes none is watched until it does (`congestion.rs`).
     pub fn flush(&mut self) {
