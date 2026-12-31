@@ -86,7 +86,10 @@ fn measure(count: usize, rounds: usize) -> Result<(), String> {
         clock: ClockMode::Manual,
         listen: false,
         // As in the figures recorded so far.
-        tiling: Tiling::Scrolling,
+        layout: yuna_layout::Options {
+            default_tiling: Tiling::Scrolling,
+            ..yuna_layout::Options::default()
+        },
         ..Config::default()
     })
     .map_err(|e| failed("the compositor", &e))?;

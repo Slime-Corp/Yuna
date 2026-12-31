@@ -299,7 +299,10 @@ impl Driver {
             },
             clock: ClockMode::Real,
             listen: false,
-            tiling: Tiling::Scrolling,
+            layout: yuna_layout::Options {
+                default_tiling: Tiling::Scrolling,
+                ..yuna_layout::Options::default()
+            },
             seat: ServedSeat::Owner,
             first_id: 1,
             animations: Settings {
@@ -1823,7 +1826,10 @@ mod tests {
         let mut compositor = Compositor::new(Config {
             clock: ClockMode::Manual,
             listen: false,
-            tiling: Tiling::Scrolling,
+            layout: yuna_layout::Options {
+                default_tiling: Tiling::Scrolling,
+                ..yuna_layout::Options::default()
+            },
             ..Config::default()
         })
         .unwrap();
