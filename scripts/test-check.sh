@@ -212,6 +212,8 @@ expect_stopped script-tests "SlimeEngine's job leaving out the drawing path" "fi
 expect_stopped script-tests "Opium's job leaving out the drawing path" "files the job needs" \
     "sed -i 's|      - \"docs/\*\*\"|      - \"docs/**\"\n      - \"crates/yuna-core/src/drawing/render.rs\"|' .github/workflows/opium.yml"
 
+expect_stopped script-tests "the test machine's job left asleep by a change of the machine" "test_every_file_of_the_test_machine_runs_its_job" \
+    "sed -i '/desktop-tests\/\*\*/d' .github/workflows/desktop-tests.yml"
 expect_stopped script-tests "a step that no job of CI runs" "each step runs in one job of CI" \
     "sed -i 's/except first-tests other-tests played-tests wlcs/except first-tests other-tests played-tests wlcs rustdoc/' .github/workflows/ci.yml"
 expect_stopped script-tests "a scenario of the parity script that no job of CI runs" "each scenario runs in one job of CI" \
