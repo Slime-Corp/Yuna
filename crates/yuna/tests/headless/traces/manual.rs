@@ -389,6 +389,9 @@ pub fn capture() {
     let second = capture.capture(session, Format::Xrgb8888, size.0, size.1);
     capture.roundtrip(&mut compositor);
 
+    // Past the refresh that the first frame came at.
+    let later = boundary_at_60_hz(start, 2) + Duration::from_millis(1);
+    advance_to(&mut compositor, &mut client, later);
     mark_client("window");
     redraw(&mut compositor, &mut client, w, BLUE);
     advance_to(&mut compositor, &mut client, boundary_at_60_hz(start, 3));

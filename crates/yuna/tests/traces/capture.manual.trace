@@ -8,7 +8,7 @@ wl_callback#1 = wl_surface#1.frame
   <- done(t+0ms)
   <- delete_id
 wl_callback#2 = wl_surface#1.frame
-  <- done(t+34ms)
+  <- done(t+21ms)
   <- delete_id
 wl_compositor#1 = wl_registry#1.bind
   -> create_surface(new wl_surface#1)
