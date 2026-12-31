@@ -42,8 +42,9 @@ use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::utils::Rectangle;
 use smithay::wayland::compositor::{
-    Barrier, BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_blocker, get_parent,
-    is_sync_subsurface, with_states,
+    Barrier, BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, TraversalAction,
+    add_blocker, get_children, get_parent, is_sync_subsurface, with_states,
+    with_surface_tree_downward,
 };
 use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::viewporter::ViewportCachedState;
@@ -122,8 +123,8 @@ struct Wait {
     fence: FenceId,
     barrier: Barrier,
     surface: WlSurface,
-    /// For a synchronised subsurface, its parent and the commit of its parent that takes this one.
-    /// A subsurface that queues the commit itself after desynchronising clears this field.
+    /// For a synchronised subsurface, what takes this commit ([`commit_that_takes`]). A subsurface not
+    /// synchronised any more, itself or one above it, may take it before: its commit clears this field.
     taken_by: Option<(WlSurface, UpdateNumber)>,
 }
 
@@ -135,6 +136,21 @@ impl Wait {
             .as_ref()
             .is_none_or(|(parent, commit)| next_commit(parent) > *commit)
     }
+}
+
+/// What takes the next commit of `surface`, a synchronised subsurface, and shows it: the nearest surface
+/// above that is not synchronised itself, and its next commit. That of a synchronised one between them
+/// shows nothing. None for a surface that is not synchronised.
+fn commit_that_takes(surface: &WlSurface) -> Option<(WlSurface, UpdateNumber)> {
+    if !is_sync_subsurface(surface) {
+        return None;
+    }
+    let mut above = get_parent(surface)?;
+    while is_sync_subsurface(&above) {
+        above = get_parent(&above)?;
+    }
+    let commit = next_commit(&above);
+    Some((above, commit))
 }
 
 /// A client's waits.
@@ -391,14 +407,10 @@ impl State {
         };
         let commit = || Asked {
             number: next_commit(surface),
-            taken_by: is_sync_subsurface(surface)
-                .then(|| get_parent(surface))
-                .flatten()
-                .map(|parent| {
-                    let id = yuna_wayland::ObjectId::from_raw(parent.id());
-                    (id, next_commit(&parent))
-                }),
+            taken_by: commit_that_takes(surface)
+                .map(|(above, commit)| (yuna_wayland::ObjectId::from_raw(above.id()), commit)),
         };
+        self.points_taken_with(surface);
         let mut drawing = match self.explicit_sync_pre_commit(&id, attached, commit) {
             Ok(Awaited::ItsFences) => buffer
                 .as_ref()
@@ -427,14 +439,19 @@ impl State {
         let waited = self.waits.count(&id);
         if waited > 0 {
             if buffer.is_some() || removed {
-                // Its image before, that its parent has not taken, can never show.
+                // Its image before, that no commit above has taken, can never show.
                 self.waits
                     .let_go(&id, |wait| wait.surface == *surface && !wait.is_taken());
-            } else if !synchronised && let Some(held) = self.waits.clients.get_mut(&id) {
-                // This commit queues the cached image even without attaching a buffer.
-                // A later attachment cannot replace it in that transaction any more.
+            }
+            if !synchronised && let Some(held) = self.waits.clients.get_mut(&id) {
+                // This commit queues the cached images, its own even without attaching a buffer, and
+                // those of the subsurfaces that it takes. A later attachment cannot replace them in
+                // that transaction any more.
+                let is_subsurface = get_parent(surface).is_some();
                 for wait in &mut held.waits {
-                    if wait.surface == *surface && !wait.is_taken() {
+                    let is_queued = wait.surface == *surface
+                        || is_subsurface && is_within(&wait.surface, surface);
+                    if is_queued && !wait.is_taken() {
                         wait.taken_by = None;
                     }
                 }
@@ -476,13 +493,7 @@ impl State {
             log_waits_let_go(&client, waited);
             return;
         }
-        let taken_by = synchronised
-            .then(|| get_parent(surface))
-            .flatten()
-            .map(|parent| {
-                let commit = next_commit(&parent);
-                (parent, commit)
-            });
+        let taken_by = commit_that_takes(surface);
         for fence in drawing {
             let Some(fence) = self.waits.fences.wait(fence) else {
                 continue;
@@ -504,6 +515,29 @@ impl State {
                     taken_by: taken_by.clone(),
                 });
         }
+    }
+
+    /// A commit of `surface` is asked. If it is a subsurface not synchronised, the commit takes what those
+    /// under it committed, which another surface was to take when they did: `surface` may have been
+    /// synchronised then. A window's own next commit is the one they name.
+    fn points_taken_with(&mut self, surface: &WlSurface) {
+        let explicit_sync = &mut self.explicit_sync;
+        if explicit_sync.has_no_surface()
+            || get_parent(surface).is_none()
+            || is_sync_subsurface(surface)
+            || get_children(surface).is_empty()
+        {
+            return;
+        }
+        with_surface_tree_downward(
+            surface,
+            (),
+            |_, _, ()| TraversalAction::DoChildren(()),
+            |under, _, ()| {
+                explicit_sync.taken_from_above(&yuna_wayland::ObjectId::from_raw(under.id()));
+            },
+            |_, _, ()| true,
+        );
     }
 
     /// Whether the commit of `surface` may wait, `waiting` of the surface's waiting already. If too

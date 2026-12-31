@@ -37,6 +37,15 @@ pub(crate) struct ExplicitSync {
 }
 
 impl ExplicitSync {
+    pub(crate) fn has_no_surface(&self) -> bool {
+        self.protocol.has_no_surface()
+    }
+
+    /// A commit of a surface above `surface` takes what `surface` committed ([`Asked::taken_by`]).
+    pub(crate) fn taken_from_above(&mut self, surface: &ObjectId) {
+        self.protocol.taken_from_above(surface);
+    }
+
     /// With what takes timelines where clients' dmabufs are for a GPU, by what is offered of them,
     /// `dmabufs`, and where its timelines tell when they reach a point.
     pub(crate) fn new(dmabufs: Offer) -> ExplicitSync {
