@@ -189,7 +189,11 @@ read again.
 - Yuna tells by its parent's commits what took a synchronised subsurface's image, where Smithay moves it from transaction to transaction, which it does not tell. So
   in a subsurface of a synchronised subsurface, an image that another replaces is given back, and waited for no more, with the window's commit alone: a client that waits for a free buffer
   before it commits its window would wait for good. And one moved from a window to another while its image waits has it taken for replaced: the image may show before it is
-  drawn. No program is known to do either. Refused: counting by the nearest surface above that is not synchronised, tried on 2026-12-31, which gave images back too early. Paid at
+  drawn and, if it comes back to its first window before that one commits, its point is reached too.
+  Three more, found by a review on 2026-12-31. A subsurface whose image its window took early, and which is desynchronised, or loses its role, before its own commit, has its client ended
+  for points with no buffer (`explicit_sync/protocol.rs`, `taken_early`). A desynchronised subsurface in a synchronised one, itself desynchronised while an image waits, shows that image
+  undrawn if it commits again with no buffer: the wait is the transaction's, not the image's, with fences as with points. And one that loses its role while an image waits has the point
+  of the image before reached, which shows again if it is given a role before it commits. No program is known to do any of it. Refused: counting by the nearest surface above that is not synchronised, tried on 2026-12-31, which gave images back too early. Paid at
   [M2.16](plan/m2.16-the-store.md), whose store holds the queue.
 - A synchronised subsurface's state set without its own commit, an image attached too, which then shows before its acquire point, applies with its desynchronised
   parent's commit: Smithay's behaviour (`compositor/tree.rs:257` at `4b54d2f`), which Yuna's
