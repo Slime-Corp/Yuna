@@ -14,8 +14,8 @@ Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawi
 - **That capture comes at the refresh and counts as no frame**: a program's next is not later. Refused: drawing it ahead, as
   a frame, which put the program's off by a refresh. Checked by
   `a_session_that_asks_cursors_delays_no_frame`.
-- **A cursor that a program only names is the machine's theme's, else Yuna's own arrow (owner)**. A thread reads it for
-  the first capture, which waits 250 ms at most. Animated, it wakes Yuna only while one waits. Refused: always the arrow.
+- **A cursor that a program only names is the machine's theme's, else Yuna's arrow (owner)**. A thread reads it when
+  a capture lacks it, which waits 250 ms at most. Animated, it wakes Yuna only while one waits. Refused: always the arrow.
 - **No frame waits for a capture.** The GPU copies the image between its frame and the next; a task waits for the copy
   and writes it out. Refused: reading on the loop, which cost an agent's program 6 % of its frames; a second
   queue, which not every GPU has, kept for when a measure shows a frame lost.

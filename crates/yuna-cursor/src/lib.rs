@@ -5,8 +5,8 @@
 //! compares what they read. Where they differ on purpose, the function's documentation says so. [`arrow`] is Yuna's own, for
 //! where they find nothing.
 //!
-//! The crate knows neither Wayland nor the renderer. **It reads files, and so waits for the disk**: call it from a task,
-//! never from the event loop. It keeps nothing between two calls.
+//! The crate knows neither Wayland nor the renderer. **[`Theme::cursor`] reads files, and so waits for the disk**: call it
+//! from a task, never from the event loop. It keeps nothing between two calls.
 
 mod arrow;
 mod names;

@@ -5,9 +5,10 @@
 //! its files hold every size, megabytes of which one serves. The read waits for the disk, so it has a thread of its own
 //! ([`Task::Cursors`]), which ends with it; on the manual clock the loop reads in its place. Until then the captures that ask
 //! the pointer wait, for [`WAIT_BOUND`] at most: a disk that does not answer costs them the cursor, and nothing else. A theme
-//! changed since is not seen for the cursors already read.
+//! changed since is not seen for the cursors already read right.
 //!
-//! Where no theme has a cursor, Yuna's own arrow shows; it is looked for again [`WRONG_KEPT`] later, once a capture needs it.
+//! Where no theme has a cursor, Yuna's own arrow shows; it is looked for again [`WRONG_KEPT`] later, once a capture needs it,
+//! which has the arrow meanwhile.
 //!
 //! An animated cursor changes by the clock alone. Its next picture is a deadline only while a capture waits for something new:
 //! at rest nothing runs, and the output draws no frame for it.
@@ -296,6 +297,12 @@ impl State {
         (!is_late && named.is_to_read(asked, self.clock.now())).then_some(asked)
     }
 
+    /// Whether the cursor named is still to read for output `index`, and has no picture to show meanwhile.
+    fn lacks_cursor(&self, index: usize) -> bool {
+        let to_read = self.cursor_to_read(index);
+        to_read.is_some_and(|asked| self.captures.named.find(asked).is_none())
+    }
+
     /// The cursors that the outputs' captures would show now.
     fn cursors_in_use(&self) -> Vec<Asked> {
         let outputs = 0..self.outputs.len();
@@ -306,7 +313,8 @@ impl State {
 
     /// Whether the waiting capture at `at`, of output `index`, has a cursor to wait for, as it is told then.
     pub(crate) fn capture_waits_for_cursor(&mut self, at: usize, index: usize) -> bool {
-        if !self.is_cursor_being_read(index) {
+        // One looked for again shows meanwhile as it did.
+        if !self.is_cursor_being_read(index) || !self.lacks_cursor(index) {
             return false;
         }
         let now = self.clock.now();
@@ -432,7 +440,7 @@ impl State {
             return;
         }
         let outputs = 0..self.outputs.len();
-        let needed = outputs.filter(|&index| self.cursor_to_read(index).is_some());
+        let needed = outputs.filter(|&index| self.lacks_cursor(index));
         let needed: Vec<_> = needed.map(|index| Some(self.outputs[index].id)).collect();
         self.end_waits_for_cursor(|pending| !needed.contains(&pending.output));
     }
@@ -575,6 +583,30 @@ mod tests {
     fn the_longest_delays_hold() {
         let longest = [u32::MAX; 3];
         assert_eq!(shown(&longest, &[0]), [(1, Some(u32::MAX.into()))]);
+    }
+
+    /// A cursor looked for again, and found the same, is no news and goes on where it was; another takes its place.
+    #[test]
+    fn the_same_cursor_read_again_stays_as_it_was() {
+        let mut named = NamedCursors::default();
+        let at = Duration::from_secs;
+        let shown = |named: &NamedCursors| {
+            let read = named.find(CURSOR).expect("it was read");
+            let ids: Vec<u64> = read.pictures.iter().map(|it| it.id).collect();
+            (named.read.len(), ids, read.since)
+        };
+        assert!(named.is_to_read(CURSOR, at(1)));
+        named.keep(CURSOR, Found::default(), at(1), &[]);
+        assert!(!named.is_to_read(CURSOR, at(10)));
+        assert!(named.is_to_read(CURSOR, at(11)));
+        named.keep(CURSOR, Found::default(), at(11), &[]);
+        assert_eq!(shown(&named), (1, vec![1], at(1)), "Yuna's arrow");
+        assert!(!named.is_to_read(CURSOR, at(20)));
+        named.keep(CURSOR, pictures(&[100, 200]), at(21), &[]);
+        assert_eq!(shown(&named), (1, vec![2, 3], at(21)));
+        assert!(!named.is_to_read(CURSOR, at(1000)), "found");
+        named.keep(CURSOR, pictures(&[100, 200]), at(1000), &[]);
+        assert_eq!(shown(&named), (1, vec![2, 3], at(21)));
     }
 
     /// The oldest cursors read go first; the last stays however large it is, and those that an output needs.

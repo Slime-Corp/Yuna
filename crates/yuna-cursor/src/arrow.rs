@@ -15,7 +15,8 @@ const OUTLINE: [(f32, f32); 7] = [
 const DRAWN_FOR: f32 = 24.0;
 /// The width of the white edge around it, by which it shows over black too.
 const EDGE: f32 = 1.2;
-/// The largest size that it is drawn at, so that it takes a millisecond or two at most.
+/// The largest size that it is drawn at, so that the event loop may draw it: 1.2 ms on a desktop's processor,
+/// and 0.04 ms at 48.
 const LARGEST_SIZE: u32 = 256;
 
 /// An arrow for a cursor of `size` pixels, black with a white edge, whose tip points.
