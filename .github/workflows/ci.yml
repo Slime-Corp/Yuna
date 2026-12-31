@@ -89,7 +89,7 @@ jobs:
       # A machine whose figures fail does not hide what the others find.
       fail-fast: false
       matrix:
-        scenarios: ["motion_operations", "operations,latch,captured", "idle,partial", "motion,full", "scaled,many,input"]
+        scenarios: ["motion_operations", "operations,latch,captured", "idle,partial", "motion,full", "scaled,many,input,menus"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # The whole history: the baseline is a commit of it, checked out beside HEAD.

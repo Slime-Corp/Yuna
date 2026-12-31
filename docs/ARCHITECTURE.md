@@ -1726,11 +1726,12 @@ advance alone), `partial` (a 64 × 64 square at 1080p), `full` (two whole window
 shorter than the half second of drawings Yuna keeps to predict its lead, start after 121 periods
 of a square, which fill the drawings Yuna keeps), `motion` (workspaces switched and a window
 moved on springs), `scaled` (a square at 4K and scale 1.5), `many` (a square among 30 windows),
-`input` (8 pointer motions) and `captured` (`partial`'s square, a client given a copy of each frame, whole, in
-`wl_shm`: on the manual clock, so that the loop makes it, with new memory each time, and not the captures' task). Their
+`input` (8 pointer motions), `captured` (`partial`'s square, a client given a copy of each frame, whole, in
+`wl_shm`: on the manual clock, so that the loop makes it, with new memory each time, and not the captures' task) and `menus` (a
+square in the submenu of a window's menu, opened anew every 8 periods). Their
 windows tile in scrolling columns, which the script asks of both builds, whatever their default, and ask for half of the
-output at most. Popups
-and X11 are not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
+output at most. X11
+is not covered yet. The counted programs, `crates/yuna-layout/examples/operations.rs`,
 `crates/yuna-motion/examples/motion_operations.rs` and `crates/yuna-scene/examples/latch.rs`,
 print a digest of the work they did; two builds whose digests differ are not compared. The
 latch's cases are ADR-0189's seven on its four scenes: 15, 150 and 1,500 windows drawn in a grid,

@@ -449,7 +449,7 @@ commits not pushed yet, `HEAD` for a tree's uncommitted changes. It tells the sc
 of the baseline are the head's own (below). It is needed against the pinned baseline, whose own
 file cannot hold the move to itself; against a base `--base` names, without it no move is the
 head's own. `--scenario` picks scenarios (`idle`, `partial`, `full`, `motion`,
-`scaled`, `many`, `input`, `captured`, and the counted programs: `operations`, the layout's,
+`scaled`, `many`, `input`, `captured`, `menus`, and the counted programs: `operations`, the layout's,
 `motion_operations`, and `latch`, the scene's), `--repeat <n>` measures each figure `n` times on each
 side; only the programs that the scenarios picked use are built, both sides at once. `--jobs` runs that
 many at once (by default the
