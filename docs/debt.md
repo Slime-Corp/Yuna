@@ -321,7 +321,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   the X11 manager's events of no window, selections and drags, are its seat's alone, and a
   program whose process XRes cannot tell is named without one. Its draws are its seat's
   Xwayland's, the one Wayland client of every X11 program. Kept: what is shown of an X11 program
-  is its windows', and XRes tells no more of a selection than which client took it. Looked at again at M2.17.
+  is its windows'. XRes could name who took a selection or drags, at one more question for each: a wake that comes
+  of its user's copy or drag, never of a program at rest, which is what the auditor looks for.
 - Damage is not followed by client: a commit counts among a frame's causes when it brought a
   buffer, whatever part of the frame it damaged. Kept: the frame record names each commit's
   window, and damage is per output, in Smithay's tracker and in the scene's lists.
@@ -1070,8 +1071,9 @@ Yuna's code were not traced, but where one is named.
   other windows go. Unmapped windows of a Wayland client are left unbounded
   until Stage 2a, M2.16, the owner chose on 2026-11-18 ([above](#the-headless-compositor)).
 - An override-redirect window past the menus' caps, within its client's 1,000, is not lowered: it may lie above
-  windows Yuna shows and take their clicks. Kept: it shows once another menu goes, at its place in X11's
-  stacking, which lowering it would lose; and only a program with 64 menus open reaches a cap.
+  windows Yuna shows and take their clicks. Kept: it may show later, at its place in X11's stacking, which
+  lowering it would lose: one past its client's 64 at its next map or commit, one past its Xwayland's 256 once
+  another menu goes. Four programs with 64 menus open each, or one with as many connections, reach the second.
 - An X11 client's `_NET_ACTIVE_WINDOW` is taken as xdg-activation without a token: the window
   takes the focus only when its client has it already; a pager's request (source 2) is no better.
   Revisited at Stage 2c, with Hollow's taskbar.
