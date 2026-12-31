@@ -523,7 +523,7 @@ fn a_first_video_waits_for_its_pipelines_and_no_frame_does() {
 pub(crate) const GREEN_CHROMA: u32 = 0x1A_2A_1A_2A;
 
 /// Whether `pixel`, as read back, is the green of [`video_of`].
-fn is_green(pixel: &[u8]) -> bool {
+pub(crate) fn is_green(pixel: &[u8]) -> bool {
     let near = |(drawn, green): (&u8, u8)| drawn.abs_diff(green) <= 2;
     pixel.iter().zip(GREEN_PIXEL).all(near)
 }

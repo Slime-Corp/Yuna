@@ -5,13 +5,13 @@ use std::os::fd::AsFd;
 
 use drm_fourcc::DrmFourcc;
 use yuna_colour::steps::BlendFormat;
-use yuna_render::{Dmabuf, RenderError, Renderer, recoloured};
+use yuna_render::{Dmabuf, Fault, RenderError, Renderer, recoloured};
 use yuna_scene::{Content, Entry, RenderList};
 use yuna_types::{BufferRect, BufferSourceRect, Rect, Transform};
 
 use crate::common::{
-    Image, Stage, Video, all, assert_valid, contains, footprint, imports, neighbours, noise,
-    renderer, unnamed_file,
+    Image, PATIENCE, Stage, Video, all, assert_valid, contains, footprint, imports, neighbours,
+    noise, renderer, unnamed_file,
 };
 
 const FORMATS: [DrmFourcc; 2] = [DrmFourcc::Nv12, DrmFourcc::P010];
@@ -213,6 +213,48 @@ fn a_video_of_an_odd_size_shows_its_own_pixels() {
     let memory = renderer.memory();
     assert!(memory.imported > 0 && memory.textures == 0, "{memory:?}");
     drop(renderer);
+    assert_valid();
+}
+
+/// Pipelines that did not compile are tried again by the frames that show a video, which is missing until
+/// then; not for ever.
+#[test]
+fn videos_pipelines_that_failed_are_tried_again() {
+    for (times, missing) in [(2, [2, 0, 0]), (3, [2, 2, 2])] {
+        let mut renderer = renderer(&[BlendFormat::Unorm8]);
+        if !imports(&renderer) {
+            return;
+        }
+        renderer.fail(Fault::NoVideoPipelines(times));
+        let compiler = renderer.video_compiler().expect("a compiler");
+        assert_eq!(compiler.run(), Err(RenderError::OutOfMemory));
+        assert!(!renderer.is_ready_for_videos());
+        let mut stage = Stage::new(VIEW, 120);
+        let video = Video::noise(DrmFourcc::Nv12, SIZE, 7, 24);
+        stage.video(Rect::new(4.0, 3.0, 40.0, 30.0), 1, video);
+        // A second one, which costs its frame no other try.
+        let beside = Video::noise(DrmFourcc::Nv12, SIZE, 8, 24);
+        stage.video(Rect::new(50.0, 3.0, 40.0, 30.0), 2, beside);
+        let list = stage.latch().expect("a list");
+        let mut canvas = renderer
+            .canvas(VIEW, BlendFormat::Unorm8, 1)
+            .expect("a canvas");
+        let missed = missing.map(|_| {
+            let drawn = renderer.draw(&list, &mut canvas, &mut stage.buffers);
+            let frame = drawn.expect("a frame");
+            renderer.wait(&frame, PATIENCE).expect("the frame done");
+            frame.missing
+        });
+        assert_eq!(missed, missing, "{times} failures");
+        assert_eq!(renderer.is_ready_for_videos(), missing[2] == 0);
+        if missing[2] > 0 {
+            // The device compiles again: too late, until the next renderer.
+            renderer.fail(Fault::NoVideoPipelines(0));
+            let compiler = renderer.video_compiler().expect("a compiler");
+            assert!(matches!(compiler.run(), Err(RenderError::Unsupported(_))));
+        }
+        stage.give_back(list);
+    }
     assert_valid();
 }
 
