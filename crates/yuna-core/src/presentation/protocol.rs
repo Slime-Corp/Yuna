@@ -18,8 +18,8 @@ use yuna_wayland::presentation::PresentationRequest;
 use yuna_wayland::{ObjectHandle, ObjectId};
 
 /// The most feedback that waits for the commits of a surface to apply. One past it is discarded at once,
-/// as if its content never showed. A client asks one for each frame, and a surface has 32 commits that
-/// wait at most.
+/// as if its content never showed. A client asks one for each frame, and a window has 32 commits that wait at
+/// most; a synchronised subsurface may commit without end before its window does.
 const MAX_FEEDBACK_PER_SURFACE: usize = 128;
 
 /// What this module reads of the core.
