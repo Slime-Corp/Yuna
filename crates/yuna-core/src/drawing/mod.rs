@@ -12,8 +12,9 @@
 //! - `capture.rs`: the captures asked; `captures_out.rs` and `capture_task.rs`: their copies;
 //!   `changes.rs`: what is drawn again of what a capture showed; `at_pointer.rs`: the cursor and a
 //!   drag's icon, for those that ask them, and `named_cursors.rs`: the cursor's pictures, from the theme;
-//! - `fences.rs`: when a client's buffer is drawn.
+//! - `fences.rs`: when a client's buffer is drawn; `video_pipelines.rs`: when a video can be.
 
+use yuna_clock::ClockMode;
 use yuna_render::{Dmabuf, GpuMemory, RenderError, Renderer};
 use yuna_types::{DeviceId, OutputId, PixelRect};
 
@@ -33,6 +34,7 @@ use named_cursors::NamedCursors;
 use recovery::Recovery;
 use render::{Device, Target};
 use scene::SceneFeed;
+use video_pipelines::VideoPipelines;
 
 pub(crate) mod at_pointer;
 pub(crate) mod capture;
@@ -46,6 +48,7 @@ pub(crate) mod named_cursors;
 pub(crate) mod recovery;
 pub(crate) mod render;
 pub(crate) mod scene;
+pub(crate) mod video_pipelines;
 
 /// A hook run when a frame's drawing has ended, before Yuna reads the time it ended at.
 type DrawHook = Box<dyn FnMut(&mut Clock)>;
@@ -68,6 +71,7 @@ pub(crate) struct Drawing {
     frames_out: FramesOut,
     /// What was tried since the last frame drawn, of what failed (`recovery.rs`).
     recovery: Recovery,
+    pub(crate) video_pipelines: VideoPipelines,
     /// Whether a window closed, a surface or a dmabuf's buffer was destroyed, a commit changed a
     /// surface's buffer or a frame ended since the last round: the textures of what nothing shows
     /// any more wait to be freed, and dmabufs to go back to their clients.
@@ -86,6 +90,7 @@ impl Drawing {
             unshown_frames: UnshownFrames::default(),
             frames_out: FramesOut::new(),
             recovery: Recovery::new(device.clone()),
+            video_pipelines: VideoPipelines::default(),
             buffers_changed: false,
             draw_hook: None,
             dmabuf_import_hook: None,
@@ -128,6 +133,16 @@ impl Drawing {
             hook();
         }
         self.renderer.check_dmabuf(dmabuf)
+    }
+
+    /// A client made a video's buffer: the renderer can draw one soon.
+    pub(crate) fn video_made(&mut self, clock: ClockMode) {
+        self.video_pipelines.need(&self.renderer, clock);
+    }
+
+    /// Whether the renderer draws a video without compiling anything.
+    pub(crate) fn is_ready_for_videos(&self) -> bool {
+        self.renderer.is_ready_for_videos()
     }
 
     /// A window closed, or a commit changed a buffer: what nothing shows any more is let go at the

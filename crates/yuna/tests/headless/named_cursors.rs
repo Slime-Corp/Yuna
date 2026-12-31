@@ -505,6 +505,15 @@ fn serve_for(pointed: &mut Pointed, capture: &mut CaptureClient, long: Duration)
     }
 }
 
+/// Serves the clients until no deadline is armed.
+fn serve_until_rest(pointed: &mut Pointed, capture: &mut CaptureClient) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while pointed.story.compositor.next_deadline().is_some() {
+        assert!(Instant::now() < until, "a deadline stays armed");
+        serve_for(pointed, capture, Duration::from_millis(5));
+    }
+}
+
 /// A capture waits a quarter of a second at most, whatever the cursors that the pointer crosses meanwhile, each slow to read:
 /// the next is named before the last is read, or once it is.
 #[test]
@@ -585,13 +594,21 @@ fn a_capture_that_waits_for_a_cursor_ends_as_any_other() {
             });
             assert_eq!(capture.frame(frame).ready, what == "hidden", "{what}");
         }
-        // Not a quarter of a second later: nobody waits for the cursor any more.
-        serve_for(&mut pointed, &mut capture, Duration::from_millis(50));
-        assert_eq!(pointed.story.compositor.next_deadline(), None, "{what}");
+        capture.roundtrip(&mut pointed.story.compositor);
+        // Nobody waits for the cursor any more: the end of that wait never comes due. What else is under way, such as
+        // drawing all again after a loss, takes the time it takes.
+        let ends_of_waits = |pointed: &Pointed| {
+            let counts = pointed.story.compositor.rest_counts();
+            counts.whole.wakes_by(Source::ClockCursors)
+        };
+        let before = ends_of_waits(&pointed);
+        serve_until_rest(&mut pointed, &mut capture);
+        assert_eq!(ends_of_waits(&pointed), before, "{what}");
         pointed.story.compositor.hold_cursor_reads(false);
         serve_for(&mut pointed, &mut capture, Duration::from_millis(50));
+        serve_until_rest(&mut pointed, &mut capture);
         assert_eq!(pointed.story.compositor.pending_captures(), 0, "{what}");
-        assert_eq!(pointed.story.compositor.next_deadline(), None, "{what}");
+        assert_eq!(ends_of_waits(&pointed), before, "{what}");
     }
 }
 

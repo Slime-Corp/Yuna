@@ -16,8 +16,9 @@ use drm_fourcc::{DrmFormat, DrmFourcc, DrmModifier};
 use yuna_types::DeviceId;
 
 use crate::error::RenderError;
-use crate::gpu::{Gpu, Image, Use, texture_uses};
+use crate::gpu::{Gpu, Image, Pixels, Use, texture_uses};
 use crate::textures::{PIXEL, texture_format};
+use crate::video::{VideoFormat, video_format};
 use crate::vulkan::{Instance, has_extension};
 
 /// The most planes of memory a buffer has, in `linux-dmabuf` and in Vulkan alike.
@@ -31,8 +32,9 @@ pub(crate) const EXTENSIONS: [&CStr; 4] = [
     ext::queue_family_foreign::NAME,
 ];
 
-/// The pixel formats imported, those whose every pixel a texture of the same format would hold.
-const FORMATS: [DrmFourcc; 10] = [
+/// The pixel formats imported: those whose every pixel a texture of the same format would hold, then a
+/// video's, which takes one for each of its planes.
+const FORMATS: [DrmFourcc; 12] = [
     DrmFourcc::Argb8888,
     DrmFourcc::Xrgb8888,
     DrmFourcc::Abgr8888,
@@ -43,6 +45,8 @@ const FORMATS: [DrmFourcc; 10] = [
     DrmFourcc::Xbgr2101010,
     DrmFourcc::Abgr16161616f,
     DrmFourcc::Xbgr16161616f,
+    DrmFourcc::Nv12,
+    DrmFourcc::P010,
 ];
 
 /// Those a frame is copied into: a canvas's own, in 8 bits, its fourth byte meaning nothing.
@@ -116,6 +120,55 @@ struct Importable {
     longest: (u32, u32),
 }
 
+/// How a device makes an image of a format's pixels.
+#[derive(Clone, Copy)]
+enum Kind {
+    Colours { format: vk::Format, has_alpha: bool },
+    Video(&'static VideoFormat),
+}
+
+impl Kind {
+    /// Of the format that DRM names `code`; none for one that is not drawn.
+    fn of(code: DrmFourcc) -> Option<Kind> {
+        let colours = |(format, has_alpha)| Kind::Colours { format, has_alpha };
+        texture_format(code)
+            .map(colours)
+            .or_else(|| video_format(code).map(Kind::Video))
+    }
+
+    fn pixels(self) -> Pixels {
+        match self {
+            Kind::Colours { format, has_alpha } => Pixels::Of { format, has_alpha },
+            Kind::Video(video) => Pixels::Planes {
+                format: video.image,
+                planes: video.planes,
+            },
+        }
+    }
+
+    /// The size of the image of a picture of `size` pixels.
+    fn whole(self, size: (u32, u32)) -> (u32, u32) {
+        match self {
+            Kind::Colours { .. } => size,
+            Kind::Video(_) => VideoFormat::whole(size),
+        }
+    }
+
+    /// The bytes of a row of each plane of a linear picture of `size` pixels, and its rows.
+    fn rows(self, size: (u32, u32)) -> Vec<(u64, u32)> {
+        match self {
+            Kind::Colours { format, .. } => {
+                let pixel = match format {
+                    vk::Format::R16G16B16A16_SFLOAT => 8,
+                    _ => PIXEL as u64,
+                };
+                vec![(u64::from(size.0) * pixel, size.1)]
+            }
+            Kind::Video(video) => video.rows(size).to_vec(),
+        }
+    }
+}
+
 impl Importer {
     /// Whether a device that has `extensions` can import dmabufs.
     pub(crate) fn is_possible(extensions: &[vk::ExtensionProperties]) -> bool {
@@ -166,21 +219,21 @@ impl Importer {
         let Some(importable) = self.known(to).iter().find(known) else {
             return refused("the device does not import its format and modifier");
         };
-        let Some((format, has_alpha)) = texture_format(buffer.format.code) else {
+        let Some(kind) = Kind::of(buffer.format.code) else {
             return refused("its format is not drawn");
         };
         if buffer.planes.len() != importable.planes as usize || buffer.planes.len() > MOST_PLANES {
             return refused("its modifier has another number of planes");
         }
-        let (width, height) = buffer.size;
-        if width == 0 || height == 0 {
+        if buffer.size.0 == 0 || buffer.size.1 == 0 {
             return refused("it has no pixel");
         }
-        if width > importable.longest.0 || height > importable.longest.1 {
+        let whole = kind.whole(buffer.size);
+        if whole.0 > importable.longest.0 || whole.1 > importable.longest.1 {
             return refused("it is larger than the device imports");
         }
         let (file, bytes) = the_one_file(&buffer.planes)?;
-        if buffer.format.modifier == DrmModifier::Linear && !rows_lie_within(buffer, bytes) {
+        if buffer.format.modifier == DrmModifier::Linear && !rows_lie_within(kind, buffer, bytes) {
             return refused("its rows overlap, or end past its file's end");
         }
 
@@ -198,52 +251,76 @@ impl Importer {
             .plane_layouts(&layouts);
         let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(DMA_BUF);
         let (usage, _) = to.uses(gpu.copies);
-        let info = Image::info(buffer.size, format, usage)
+        let pixels = kind.pixels();
+        let views = views_of(pixels);
+        let mut views = vk::ImageFormatListCreateInfo::default().view_formats(&views);
+        let mut info = Image::info(whole, format_of(pixels), usage)
             .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+            .flags(flags(pixels))
             .push_next(&mut modifier)
             .push_next(&mut external);
-        Image::make(
-            gpu,
-            buffer.size,
-            (format, has_alpha),
-            &info,
-            |image, needs| {
-                // The image the driver laid out as the client says must lie whole in the client's file;
-                // lavapipe leaves out where a plane starts, which the check of rows above does not.
-                if needs.size > bytes {
-                    return Err(RenderError::Refused("its file is too short for it"));
-                }
-                let mut of_file = vk::MemoryFdPropertiesKHR::default();
-                // SAFETY: the device is alive and has the extension; the descriptor is open for the
-                // call, and the structure is filled by it.
-                unsafe {
-                    self.calls
-                        .get_memory_fd_properties(DMA_BUF, file.as_raw_fd(), &mut of_file)
-                }
-                .map_err(gpu.at("read a dmabuf's kinds of memory"))?;
-                let needs =
-                    needs.memory_type_bits(needs.memory_type_bits & of_file.memory_type_bits);
-                let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
-                let own = file
-                    .try_clone_to_owned()
-                    .map_err(|_| RenderError::Refused("its file cannot be opened again"))?;
-                let mut import = vk::ImportMemoryFdInfoKHR::default()
-                    .handle_type(DMA_BUF)
-                    .fd(own.as_raw_fd());
-                let info = vk::MemoryAllocateInfo::default()
-                    .push_next(&mut dedicated)
-                    .push_next(&mut import);
-                let memory = gpu.allocate(
-                    needs,
-                    &[vk::MemoryPropertyFlags::empty()],
-                    Use::Imported,
-                    info,
-                )?;
-                // Vulkan owns the descriptor once it has imported it, and closes it.
-                let _ = OwnedFd::into_raw_fd(own);
-                Ok(memory)
-            },
-        )
+        if matches!(pixels, Pixels::Planes { .. }) {
+            info = info.push_next(&mut views);
+        }
+        Image::make(gpu, buffer.size, pixels, &info, |image, needs| {
+            // The image the driver laid out as the client says must lie whole in the client's file;
+            // lavapipe leaves out where a plane starts, which the check of rows above does not.
+            if needs.size > bytes {
+                return Err(RenderError::Refused("its file is too short for it"));
+            }
+            let mut of_file = vk::MemoryFdPropertiesKHR::default();
+            // SAFETY: the device is alive and has the extension; the descriptor is open for the
+            // call, and the structure is filled by it.
+            unsafe {
+                self.calls
+                    .get_memory_fd_properties(DMA_BUF, file.as_raw_fd(), &mut of_file)
+            }
+            .map_err(gpu.at("read a dmabuf's kinds of memory"))?;
+            let needs = needs.memory_type_bits(needs.memory_type_bits & of_file.memory_type_bits);
+            let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
+            let own = file
+                .try_clone_to_owned()
+                .map_err(|_| RenderError::Refused("its file cannot be opened again"))?;
+            let mut import = vk::ImportMemoryFdInfoKHR::default()
+                .handle_type(DMA_BUF)
+                .fd(own.as_raw_fd());
+            let info = vk::MemoryAllocateInfo::default()
+                .push_next(&mut dedicated)
+                .push_next(&mut import);
+            let memory = gpu.allocate(
+                needs,
+                &[vk::MemoryPropertyFlags::empty()],
+                Use::Imported,
+                info,
+            )?;
+            // Vulkan owns the descriptor once it has imported it, and closes it.
+            let _ = OwnedFd::into_raw_fd(own);
+            Ok(memory)
+        })
+    }
+}
+
+/// The format of the whole image that is read as `pixels` says.
+fn format_of(pixels: Pixels) -> vk::Format {
+    match pixels {
+        Pixels::Of { format, .. } | Pixels::Planes { format, .. } => format,
+    }
+}
+
+/// The formats that image is read in.
+fn views_of(pixels: Pixels) -> Vec<vk::Format> {
+    match pixels {
+        Pixels::Of { format, .. } => vec![format],
+        Pixels::Planes { format, planes } => vec![format, planes[0], planes[1]],
+    }
+}
+
+/// What it is made with.
+fn flags(pixels: Pixels) -> vk::ImageCreateFlags {
+    match pixels {
+        Pixels::Of { .. } => vk::ImageCreateFlags::empty(),
+        // Each plane is read in a format of its own.
+        Pixels::Planes { .. } => vk::ImageCreateFlags::MUTABLE_FORMAT,
     }
 }
 
@@ -257,18 +334,31 @@ fn importable(
 ) -> Vec<Importable> {
     let mut formats = Vec::new();
     for &code in codes {
-        let Some((format, _)) = texture_format(code) else {
+        let Some(pixels) = Kind::of(code).map(Kind::pixels) else {
             continue;
         };
-        for modifier in modifiers(vulkan, physical, format) {
-            if !modifier
-                .drm_format_modifier_tiling_features
-                .contains(wanted)
-            {
+        // Each plane read apart must allow it too.
+        let planes: Vec<_> = match pixels {
+            Pixels::Of { .. } => Vec::new(),
+            Pixels::Planes { planes, .. } => planes
+                .map(|plane| modifiers(vulkan, physical, plane))
+                .to_vec(),
+        };
+        for modifier in modifiers(vulkan, physical, format_of(pixels)) {
+            let modifier_code = modifier.drm_format_modifier;
+            let allowed = modifier.drm_format_modifier_tiling_features;
+            let plane_allows = |of_plane: &Vec<vk::DrmFormatModifierPropertiesEXT>| {
+                of_plane.iter().any(|of_plane| {
+                    of_plane.drm_format_modifier == modifier_code
+                        && of_plane
+                            .drm_format_modifier_tiling_features
+                            .contains(wanted)
+                })
+            };
+            if !allowed.contains(wanted) || !planes.iter().all(plane_allows) {
                 continue;
             }
-            let modifier_code = modifier.drm_format_modifier;
-            if let Some(longest) = longest_sides(vulkan, physical, (format, usage), modifier_code) {
+            if let Some(longest) = longest_sides(vulkan, physical, (pixels, usage), modifier_code) {
                 formats.push(Importable {
                     format: DrmFormat {
                         code,
@@ -315,25 +405,31 @@ fn modifiers(
     found
 }
 
-/// The widest and tallest image of `format` and `modifier` that `physical` imports for `usage`; none
-/// if it imports none.
+/// The widest and tallest image read as `pixels` says, of `modifier`, that `physical` imports for
+/// `usage`; none if it imports none.
 fn longest_sides(
     vulkan: &Instance,
     physical: vk::PhysicalDevice,
-    (format, usage): (vk::Format, vk::ImageUsageFlags),
+    (pixels, usage): (Pixels, vk::ImageUsageFlags),
     modifier: u64,
 ) -> Option<(u32, u32)> {
     let mut of_modifier = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
         .drm_format_modifier(modifier)
         .sharing_mode(vk::SharingMode::EXCLUSIVE);
     let mut external = vk::PhysicalDeviceExternalImageFormatInfo::default().handle_type(DMA_BUF);
-    let info = vk::PhysicalDeviceImageFormatInfo2::default()
-        .format(format)
+    let views = views_of(pixels);
+    let mut views = vk::ImageFormatListCreateInfo::default().view_formats(&views);
+    let mut info = vk::PhysicalDeviceImageFormatInfo2::default()
+        .format(format_of(pixels))
         .ty(vk::ImageType::TYPE_2D)
         .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+        .flags(flags(pixels))
         .usage(usage)
         .push_next(&mut of_modifier)
         .push_next(&mut external);
+    if matches!(pixels, Pixels::Planes { .. }) {
+        info = info.push_next(&mut views);
+    }
     let mut shared = vk::ExternalImageFormatProperties::default();
     let mut properties = vk::ImageFormatProperties2::default().push_next(&mut shared);
     // SAFETY: as in `modifiers`; `info` and what it points at live for the call.
@@ -350,25 +446,28 @@ fn longest_sides(
     (answer.is_ok() && importable).then_some((longest.width, longest.height))
 }
 
-/// Whether the rows of `buffer`, linear and of one plane, each lie apart, and all within a file of
-/// `bytes`.
-fn rows_lie_within(buffer: &Dmabuf<'_>, bytes: u64) -> bool {
-    let pixel = match buffer.format.code {
-        DrmFourcc::Abgr16161616f | DrmFourcc::Xbgr16161616f => 8,
-        _ => PIXEL as u64,
-    };
-    let row = u64::from(buffer.size.0) * pixel;
-    let Some((plane, last)) = buffer.planes.first().zip(buffer.size.1.checked_sub(1)) else {
-        return false;
-    };
-    let stride = u64::from(plane.stride);
-    // 32-bit numbers: the product and its two terms hold in 64 bits but for the very largest.
-    let end = (stride * u64::from(last)).checked_add(u64::from(plane.offset) + row);
-    stride >= row && end.is_some_and(|end| end <= bytes)
+/// Whether the rows of each plane of `buffer`, linear, lie apart, and all within its file of `bytes`.
+fn rows_lie_within(kind: Kind, buffer: &Dmabuf<'_>, bytes: u64) -> bool {
+    let rows = kind.rows(buffer.size);
+    rows.len() == buffer.planes.len()
+        && rows
+            .into_iter()
+            .zip(&buffer.planes)
+            .all(|((row, rows), plane)| {
+                let Some(last) = rows.checked_sub(1) else {
+                    return false;
+                };
+                let stride = u64::from(plane.stride);
+                // 32-bit numbers: the product and its two terms hold in 64 bits but for the very
+                // largest.
+                let end = (stride * u64::from(last)).checked_add(u64::from(plane.offset) + row);
+                stride >= row && end.is_some_and(|end| end <= bytes)
+            })
 }
 
-/// The one file every one of `planes` lies in, and its bytes: a driver binds one memory to an image
-/// of one pixel format, and Mesa's drivers share a buffer's planes so.
+/// The one file every one of `planes` lies in, and its bytes: Mesa's drivers share a buffer's planes
+/// so, a video's too. Vulkan binds a memory for each plane of a video where its format and modifier
+/// allow it (`DISJOINT`): on RADV none does, and lavapipe, which says that it does, crashes.
 fn the_one_file<'a>(planes: &[DmabufPlane<'a>]) -> Result<(BorrowedFd<'a>, u64), RenderError> {
     let unread = |_| RenderError::Refused("its file cannot be read");
     let first = planes
@@ -399,7 +498,6 @@ mod tests {
 
     use super::*;
 
-    /// A modifier of several planes is on no device the tests draw on: this alone checks them.
     #[test]
     fn planes_in_several_files_are_refused() {
         let folder = std::env::temp_dir();
@@ -442,7 +540,8 @@ mod tests {
                     stride,
                 }],
             };
-            rows_lie_within(&buffer, bytes)
+            let kind = Kind::of(code).expect("a format drawn");
+            rows_lie_within(kind, &buffer, bytes)
         };
         let argb = DrmFourcc::Argb8888;
         assert!(fits((10, 4), 0, 40, 160, argb));

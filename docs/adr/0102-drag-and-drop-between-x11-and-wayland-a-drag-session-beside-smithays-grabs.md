@@ -58,7 +58,7 @@ Chosen while building M1.12, as implementation within ADR-0066 and ADR-0091:
   are asked again, four asks in all at most, when the source refuses them for a newer position, as Qt
   serves only its latest.
 - **Bounds**, the clipboard's: a wait without progress ends after 5 s; the data goes through the
-  bridge's transfers, their 8 at once each way and their 256 MiB; a type list is read up to 64
+  bridge's transfers, their [share for each program](../rules/a-clients-share.md) and their 256 MiB; a type list is read up to 64
   atoms ([ADR-0070](0070-bounds-on-what-one-x11-client-may-ask.md)); a drag outlives its grab
   while its data or its last answer runs, two at most per seat.
 

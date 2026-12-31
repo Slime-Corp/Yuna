@@ -28,7 +28,7 @@ use yuna_motion::{Change, Drawn, Settings};
 use yuna_output::Backend;
 use yuna_process::{has_exited, lineage_under_yuna};
 use yuna_types::{
-    OutputId, PixelRect, Rect, SeatId, Selection, Tiling, WindowId, WindowShell, WorkspaceId,
+    OutputId, PixelRect, Rect, SeatId, Selection, WindowId, WindowShell, WorkspaceId,
 };
 
 use crate::Error;
@@ -43,6 +43,7 @@ use crate::drawing::flights::HeldFrames;
 use crate::drawing::named_cursors::NamedCursors;
 use crate::drawing::render::Device;
 use crate::drawing::render::vulkan::red_first;
+use crate::explicit_sync::TimelineDevice;
 use crate::frame_record::{FramePage, PageLimits};
 use crate::input::PointerDescription;
 use crate::output::{OutputMode, output_error};
@@ -97,8 +98,9 @@ pub struct Config {
     /// [`Compositor::connect_client`], and for an agent's seat
     /// [`Compositor::listen_for_seat`].
     pub listen: bool,
-    /// The tiling of its new workspaces: dwindle by default ([rules](../../../docs/rules/layouts.md)).
-    pub tiling: Tiling,
+    /// How windows are laid out: the tiling of new workspaces, dwindle by default
+    /// ([rules](../../../docs/rules/layouts.md)), the gaps and the columns' widths.
+    pub layout: yuna_layout::Options,
     /// How the layout's changes move on screen. Off by default, as in both headless modes: an
     /// operation shows its result at once; `--animations` turns them on
     /// ([ADR-0055](../../../docs/adr/0055-what-moves-first-and-animations-off-headless.md)).
@@ -129,7 +131,7 @@ impl Default for Config {
             device: Device::Software,
             clock: ClockMode::Real,
             listen: true,
-            tiling: yuna_layout::Options::default().default_tiling,
+            layout: yuna_layout::Options::default(),
             animations: Settings {
                 off: true,
                 ..Settings::default()
@@ -567,7 +569,7 @@ impl Compositor {
             config.clock,
             (&config.device, backend),
             (config.seat, config.first_id),
-            (config.tiling, config.animations),
+            (config.layout, config.animations),
         )?;
         let device = state.dmabufs.offer.device;
         state.drawing.feed_scene(device, config.check_scene);
@@ -1969,6 +1971,17 @@ impl Compositor {
         self.state.drawing.set_dmabuf_import_hook(Box::new(hook));
     }
 
+    /// Whether the pipelines that draw videos are compiled: once a client made a video's buffer.
+    pub fn is_ready_for_videos(&self) -> bool {
+        self.state.drawing.is_ready_for_videos()
+    }
+
+    /// Sets the hook run on the task that compiles the pipelines that draw videos, before it does: a test
+    /// holds it there.
+    pub fn set_video_compile_hook(&mut self, hook: impl FnOnce() + Send + 'static) {
+        self.state.drawing.video_pipelines.hook = Some(Box::new(hook));
+    }
+
     /// Sets what tells the fence of a client's buffer, by the buffer's id in its client's protocol,
     /// in the kernel's place: a descriptor readable once the buffer is drawn, or none if it is
     /// drawn already. Asked at each commit of a buffer, whatever its kind: only a GPU makes fences
@@ -1981,6 +1994,20 @@ impl Compositor {
     /// GPU, by its buffer's id in its client's protocol, in the kernel's place.
     pub fn set_shown_unfinished(&mut self, unfinished: impl FnMut(u32) -> bool + 'static) {
         self.state.waits.shown_unfinished = Some(Box::new(unfinished));
+    }
+
+    /// Offers `wp_linux_drm_syncobj_v1`, `device` taking clients' timelines in a GPU's place: no test
+    /// opens one.
+    pub fn offer_explicit_sync(&mut self, device: impl TimelineDevice + 'static) {
+        self.state.explicit_sync.set_device(Rc::new(device));
+        yuna_wayland::create_drm_syncobj_global::<State>(&self.state.display_handle);
+    }
+
+    /// How many surfaces, objects of theirs and timelines are kept for `wp_linux_drm_syncobj_v1`. For
+    /// tests.
+    #[doc(hidden)]
+    pub fn explicit_sync_records(&self) -> (usize, usize, usize) {
+        self.state.explicit_sync.records()
     }
 
     /// How many fences of clients' drawing hold a commit.
@@ -2144,7 +2171,8 @@ impl Compositor {
 
     /// Ends a round: frees the clients the display ended, goes on with Yuna's writes of agents'
     /// selections (`selection/writes.rs`), ends the drags whose source is gone (`xwayland/drags.rs`),
-    /// frees what closed windows and surfaces left behind, puts the pointer on what
+    /// frees what closed windows and surfaces left behind, reaches the release points
+    /// of the buffers that nothing reads any more (`explicit_sync.rs`), puts the pointer on what
     /// is now under it, tells drags' sources what their targets answer, then sends the events written to
     /// every client. A client that takes none is watched until it does (`congestion.rs`).
     pub fn flush(&mut self) {
@@ -2157,6 +2185,7 @@ impl Compositor {
             xwayland.send_commands(&mut self.state, &self.event_loop.handle());
         }
         self.state.drawing.release_textures();
+        self.state.give_back_by_points();
         self.state.destroy_retired_globals();
         self.state.pointer_follows_changes();
         // A pointer that moved, a cursor that changed or a drag that ended.

@@ -20,11 +20,14 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use x11rb::connection::Connection;
+use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
 use yuna_core::{
-    CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES, X11Display, XwaylandConfig,
+    CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES, MAX_CLIPBOARD_WRITES_PER_CLIENT,
+    X11Display, XwaylandConfig,
 };
 use yuna_ipc::{Caller, Command};
 use yuna_mcp::{
@@ -32,7 +35,7 @@ use yuna_mcp::{
     MAX_TEXT_REPLY, MAX_WAITING_CALLS,
 };
 use yuna_types::SeatId;
-use yuna_xwm::MAX_X11_TRANSFERS;
+use yuna_xwm::MAX_X11_TRANSFERS_PER_CLIENT;
 
 use crate::mcp::{Mcp, modern};
 use crate::selection_client::{Pipe, SelectionClient, SelectionEvent};
@@ -679,8 +682,8 @@ fn a_waiting_get_counts_among_the_waiting_calls_and_is_cancelled() {
     }
 }
 
-/// Readers that never read the agent's text: at most 8 are written at once, the 9th's pipe
-/// ending at once, empty; the others hold what their pipe takes, their pipe still open just
+/// A client's readers that never read the agent's text: at most 8 are written at once, the 9th's pipe
+/// ending at once, empty; another client pastes the whole text meanwhile, until four hold the seat's 32; the others hold what their pipe takes, their pipe still open just
 /// before [`CLIPBOARD_TIMEOUT`] without progress, and closed soon after. A reader after them gets
 /// the whole text, and Yuna then rests.
 #[test]
@@ -688,6 +691,7 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
     let mut wl = focused_client(&mut mcp);
+    let mut other = SelectionClient::connect_data_control(mcp.server.compositor());
     let text = long_text(256 * 1024);
     let since = wl.state.events.len();
     let set = set_long_text(
@@ -698,7 +702,7 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
     assert_eq!(set["isError"], json!(false), "{set}");
     let offer = new_offer(&mut mcp, &mut wl, since, false);
     let asked = Instant::now();
-    let mut pipes: Vec<Pipe> = (0..=MAX_CLIPBOARD_WRITES)
+    let mut pipes: Vec<Pipe> = (0..=MAX_CLIPBOARD_WRITES_PER_CLIENT)
         .map(|_| wl.receive(offer, TEXT))
         .collect();
     wl.client.send();
@@ -709,6 +713,40 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
         "past the bound, refused"
     );
     assert!(asked.elapsed() < Duration::from_secs(1), "at once");
+    other.roundtrip(mcp.server.compositor());
+    let Some(&SelectionEvent::ControlClipboard(Some(offered))) = other.state.events.last() else {
+        panic!("the other client is offered the text");
+    };
+    let pasted = other.receive(offered, TEXT);
+    other.client.send();
+    assert!(
+        read_to_end(&mut mcp, pasted) == text,
+        "whole, while another client's readers wait"
+    );
+    // Clients enough take every write of the seat: the next reader is refused.
+    let mut others: Vec<SelectionClient> = (1..MAX_CLIPBOARD_WRITES
+        / MAX_CLIPBOARD_WRITES_PER_CLIENT)
+        .map(|_| SelectionClient::connect_data_control(mcp.server.compositor()))
+        .collect();
+    for reader in &mut others {
+        reader.roundtrip(mcp.server.compositor());
+        let offered = reader.state.events.iter().find_map(|event| match event {
+            SelectionEvent::ControlClipboard(offer) => *offer,
+            _ => None,
+        });
+        let offered = offered.expect("each client is offered the text");
+        pipes.extend((0..MAX_CLIPBOARD_WRITES_PER_CLIENT).map(|_| reader.receive(offered, TEXT)));
+        reader.client.send();
+    }
+    mcp.replies();
+    let last_asked = Instant::now();
+    let refused = other.receive(offered, TEXT);
+    other.client.send();
+    assert_eq!(
+        read_to_end(&mut mcp, refused),
+        b"",
+        "past the seat's bound, refused"
+    );
     pump_until(
         &mut mcp,
         asked + CLIPBOARD_TIMEOUT - Duration::from_millis(500),
@@ -717,7 +755,7 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
         pipes.iter().all(|pipe| !pipe.writer_closed()),
         "every write still open before the limit"
     );
-    let deadline = asked + CLIPBOARD_TIMEOUT + Duration::from_secs(2);
+    let deadline = last_asked + CLIPBOARD_TIMEOUT + Duration::from_secs(2);
     while !pipes.iter().all(Pipe::writer_closed) {
         assert!(
             Instant::now() < deadline,
@@ -1046,10 +1084,10 @@ fn a_read_that_the_x11_bridge_or_its_owner_refuses_fails_the_call() {
     let said = refused["content"][0]["text"].as_str().expect("a text");
     assert!(said.contains("its owner refused it"), "{said}");
 
-    let asked: Vec<u64> = (0..=MAX_X11_TRANSFERS)
+    let asked: Vec<u64> = (0..=MAX_X11_TRANSFERS_PER_CLIENT)
         .map(|_| send_clipboard(&mut x.mcp, get.clone()))
         .collect();
-    let ninth = answer_to(&mut x.mcp, asked[MAX_X11_TRANSFERS]);
+    let ninth = answer_to(&mut x.mcp, asked[MAX_X11_TRANSFERS_PER_CLIENT]);
     assert_eq!(ninth["isError"], json!(true), "{ninth}");
     let said = ninth["content"][0]["text"].as_str().expect("a text");
     assert!(said.contains("too many transfers run"), "{said}");
@@ -1116,4 +1154,85 @@ fn an_agents_text_is_pasted_by_an_x11_window_from_either_selection() {
         paste_once_owned(client, window, AtomEnum::PRIMARY.into())
     });
     assert_eq!(pasted, Some((utf8_string, selected.as_bytes().to_vec())));
+}
+
+/// An X11 program asks for a long text of the agent's as often as it may and takes none of it: one
+/// request more is refused, and another X11 program pastes the text whole meanwhile: that is some
+/// milliseconds after, on a machine where the first one's transfers do not end first, 5 s after.
+#[test]
+fn an_x11_program_that_takes_nothing_keeps_no_other_from_an_agents_text() {
+    let mut x = X11Mcp::new("clip-x11-shares");
+    let seat = x.seat;
+    let client = x.client();
+    let (greedy, window, described, _) = open_drawn(
+        x.mcp.server.compositor(),
+        client,
+        &WindowSpec::named("greedy"),
+    );
+    let compositor = x.mcp.server.compositor();
+    compositor
+        .command(
+            Caller::on_seat(SeatId(seat)),
+            Command::FocusWindow(described.id),
+        )
+        .expect("the window takes the focus");
+    let deadline = Instant::now() + PATIENCE;
+    while compositor.keyboard_window() != Some(described.id) {
+        assert!(Instant::now() < deadline, "the keyboard never moves");
+        pump(compositor);
+    }
+    // The longest text of an agent's is longer than one property of X11's: its transfer waits for the
+    // program to take each piece.
+    let text = long_text(MAX_CLIPBOARD_TEXT_BYTES);
+    let set = set_long_text(
+        &mut x.mcp,
+        seat,
+        &String::from_utf8(text.clone()).expect("ASCII"),
+    );
+    assert_eq!(set["isError"], json!(false), "{set}");
+    let (_greedy, refused) = x.step(greedy, move |client| {
+        let atoms = atoms_of(client);
+        owner_becomes(client, atoms.CLIPBOARD, true)?;
+        for n in 0..=MAX_X11_TRANSFERS_PER_CLIENT {
+            let property = client
+                .connection
+                .intern_atom(false, format!("YUNA_TEST_SHARE_{n}").as_bytes())
+                .map_err(|e| e.to_string())?
+                .reply()
+                .map_err(|e| e.to_string())?
+                .atom;
+            client
+                .connection
+                .convert_selection(
+                    window,
+                    atoms.CLIPBOARD,
+                    atoms.UTF8_STRING,
+                    property,
+                    x11rb::CURRENT_TIME,
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        client.connection.flush().map_err(|e| e.to_string())?;
+        let mut refused = 0;
+        for _ in 0..=MAX_X11_TRANSFERS_PER_CLIENT {
+            let answer = client.wait_for("a request's answer", |event| {
+                matches!(event, Event::SelectionNotify(_))
+            })?;
+            if let Event::SelectionNotify(answer) = answer {
+                refused += usize::from(answer.property == x11rb::NONE);
+            }
+        }
+        Ok(refused)
+    });
+    assert_eq!(refused, 1, "the request past its share alone");
+    let mut other = x.client();
+    let window = other
+        .create(&WindowSpec::named("other"))
+        .expect("the other's window");
+    let (_other, pasted) = x.step(other, move |client| {
+        let clipboard = atoms_of(client).CLIPBOARD;
+        paste_once_owned(client, window, clipboard)
+    });
+    let (_, pasted) = pasted.expect("the other program is served");
+    assert!(pasted == text, "whole: {} bytes", pasted.len());
 }

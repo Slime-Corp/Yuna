@@ -39,7 +39,7 @@ fn start_compositor(seat: ServedSeat, outputs: &[OutputMode]) -> (Compositor, Du
         clock: ClockMode::Manual,
         listen: false,
         // The traces hold what clients see of Yuna as it comes.
-        tiling: Config::default().tiling,
+        layout: Config::default().layout,
         ..crate::checked()
     })
     .expect("the compositor starts");

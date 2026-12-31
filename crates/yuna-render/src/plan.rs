@@ -9,9 +9,10 @@ use yuna_scene::{Content, Damage, Entry, JOINED_DEPTH, JoinedGroup, RenderList};
 use yuna_types::{BufferSourceRect, DeviceRect, PixelRect};
 
 use crate::region::{REGION_RECTS, Region, bounding, intersection};
+use crate::video::Numbers;
 
 /// What an entry's pixels show: `CONTENTS` in `shaders/entry.frag`, by value, but for a fill,
-/// which has a shader of its own.
+/// which has a shader of its own, as a video has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Contents {
     /// One colour.
@@ -23,15 +24,31 @@ pub(crate) enum Contents {
     /// A buffer drawn smaller: the area filter
     /// ([ADR-0124](../../../docs/adr/0124-x11-windows-across-outputs-of-different-scales.md)).
     Area = 3,
+    /// A video at its own size or larger.
+    VideoLinear = 4,
+    /// A video drawn smaller.
+    VideoArea = 5,
 }
 
 impl Contents {
-    pub(crate) const ALL: [Contents; 4] = [
+    /// All but videos', by value.
+    pub(crate) const IMAGES: [Contents; 4] = [
         Contents::Fill,
         Contents::Copy,
         Contents::Linear,
         Contents::Area,
     ];
+
+    /// Videos', by value, after [`Contents::IMAGES`].
+    pub(crate) const VIDEOS: [Contents; 2] = [Contents::VideoLinear, Contents::VideoArea];
+
+    /// The same of a buffer that is a video's.
+    fn of_video(self) -> Contents {
+        match self {
+            Contents::Area | Contents::VideoArea => Contents::VideoArea,
+            _ => Contents::VideoLinear,
+        }
+    }
 }
 
 /// How an entry's pixels join what is behind them: `JOIN` in `shaders/entry.frag`, by value.
@@ -49,9 +66,9 @@ impl Join {
     pub(crate) const ALL: [Join; 3] = [Join::Replace, Join::Blend, Join::Rounded];
 }
 
-/// The bytes of a pipeline's constants: those of `shaders/entry.frag`, the larger of the two. Every
+/// The bytes of a pipeline's constants: those of `shaders/entry.frag` for a video, the largest. Every
 /// device has 128.
-pub(crate) const CONSTANTS: usize = 120;
+pub(crate) const CONSTANTS: usize = 124;
 
 /// A shader's constants, as its `push_constant` block lays them out.
 pub(crate) type Constants = [u8; CONSTANTS];
@@ -718,25 +735,33 @@ impl Shown {
 
 impl Draw {
     /// How it is drawn into an image of `size` pixels, and its shader's constants; `entry` is its
-    /// own. None when the part of its buffer the entry names is empty or outside the buffer.
+    /// own, `video` the numbers of its buffer's picture if it is a video's. None when the part of its
+    /// buffer the entry names is empty or outside the buffer.
     pub(crate) fn shown(
         &self,
         entry: Option<&Entry>,
+        video: Option<Numbers>,
         size: (u32, u32),
     ) -> Option<(Contents, Constants)> {
         let shown = match self.source {
             Source::Entry(_) => shown(entry?)?,
             Source::Picture { origin, .. } => Shown::picture(origin, self.origin),
         };
-        Some((shown.contents, self.constants(&shown, size)))
+        Some(match video {
+            Some(numbers) => (
+                shown.contents.of_video(),
+                self.constants(&shown, Some(numbers), size),
+            ),
+            None => (shown.contents, self.constants(&shown, None, size)),
+        })
     }
 
     /// The constants of a black fill in its place, for an entry that lacks its buffer.
     pub(crate) fn black(&self, size: (u32, u32)) -> Constants {
-        self.constants(&Shown::BLACK, size)
+        self.constants(&Shown::BLACK, None, size)
     }
 
-    fn constants(&self, shown: &Shown, size: (u32, u32)) -> Constants {
+    fn constants(&self, shown: &Shown, video: Option<Numbers>, size: (u32, u32)) -> Constants {
         let origin = self.origin.map(|at| at as f64);
         let single = |values: [f64; 4]| values.map(|value| value as f32);
         // From the view's pixels to the image's: whole numbers, so that what the shader counts from
@@ -754,7 +779,15 @@ impl Draw {
         let [left, top, right, bottom] = edges(&shown.corners);
         let around = self.weight.corners.unwrap_or(Corners::NONE);
         let [group_left, group_top, group_right, group_bottom] = edges(&around);
-        let [red, green, blue, alpha] = shown.colour;
+        let solid = if self.solid { 1.0 } else { 0.0 };
+        let ([red, green, blue, alpha], [solid, chroma_gain]) = match video {
+            None => (shown.colour, [solid, 0.0]),
+            // In the same places, for the shader of a video.
+            Some(of) => (
+                [of.black, of.luma_gain, of.red_part, of.blue_part],
+                [of.grey, of.chroma_gain],
+            ),
+        };
         let [u_x, v_x, u_y, v_y] = single(shown.stride);
         let [near_u, near_v, far_u, far_v] = single(shown.bounds);
         // In the order of `shaders/entry.frag`'s block.
@@ -788,7 +821,8 @@ impl Draw {
             group_right,
             group_bottom,
             around.radius as f32,
-            if self.solid { 1.0 } else { 0.0 },
+            solid,
+            chroma_gain,
         ])
     }
 }

@@ -32,8 +32,8 @@ Chosen while building M1.11, as implementation within ADR-0066:
   has the focus. An X11 selection always passes to Wayland, which then gives it to the focused
   client as any selection. A request older than Yuna's taking of the selection is refused, as
   ICCCM asks; `CurrentTime` is answered.
-- **Bounds.** A transfer that makes no progress for 5 s ends. A transfer ends at 256 MiB. At most
-  8 transfers run each way on a seat, the 9th refused. An owner's `TARGETS` is read up to 256
+- **Bounds.** A transfer that makes no progress for 5 s ends. A transfer ends at 256 MiB. Each
+  program has [its share of the transfers](../rules/a-clients-share.md), and one past it is refused. An owner's `TARGETS` is read up to 256
   atoms; at most 64 types of 255 bytes go to X11. Each transfer holds one piece in memory, never
   the whole data. A malformed answer, a pipe closed or a client gone ends its transfer alone.
 - **All X11 work stays on the manager's thread**, pipes included; Yuna's loop only makes pipes
@@ -59,7 +59,7 @@ Chosen while building M1.11, as implementation within ADR-0066:
 
 - X11 and Wayland programs of one seat copy and paste text, images and any type both ways;
   drag and drop between them comes at [M1.12](https://github.com/Slime-Corp/Yuna/blob/34dfee806edd0babd1f5e92c0d1b50d52a90fd6d/docs/history.md#stage-1--the-headless-core--01).
-- The cap of transfers is per seat, not per program; a destroyed `ext-data-control` source is not
+- A destroyed `ext-data-control` source is not
   reported, the patch covering the data device and the primary selection; `STRING` is served
   from UTF-8 without conversion; `MULTIPLE` is refused. All are in [debt](../debt.md).
 - The fork carries one more patch to carry across each raise of Smithay.

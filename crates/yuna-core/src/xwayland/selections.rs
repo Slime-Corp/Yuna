@@ -7,16 +7,16 @@
 //! Yuna's loop never reads nor writes the data of X11, and never waits: a Wayland reader's pipe
 //! goes to the manager with its command, and a pipe to a Wayland source is made, given to the
 //! source, a client or Yuna's own writer of an agent's text, and its read end sent to the
-//! manager. It counts the transfers to Wayland it passed on, so that a client's reads past
-//! [`MAX_X11_TRANSFERS`] are refused here, never queued.
+//! manager. It counts the transfers to Wayland it passed on, so that a client's reads past its share
+//! or the seat's bound ([`may_transfer`]) are refused here, never queued.
 
 use yuna_types::SeatId;
 
-use crate::selection::{SelectionOwner, X11Offer};
+use crate::selection::{Reader, SelectionOwner, X11Offer};
 use crate::state::State;
 use yuna_types::Selection;
 use yuna_xwm::{Command, ManagerEvent};
-use yuna_xwm::{MAX_X11_TRANSFERS, TOO_MANY_TRANSFERS, WaylandReader};
+use yuna_xwm::{TOO_MANY_TRANSFERS, WaylandReader, may_transfer};
 
 impl super::X11Windows {
     /// Whether an Xwayland serves `seat`.
@@ -44,7 +44,7 @@ impl State {
                     .serving
                     .selections
                     .set_on_wayland(selection)
-                    .is_some_and(|set| set.mime_types.is_some() && set.serial != wayland_serial);
+                    .is_some_and(|set| set.offered.is_some() && set.serial != wayland_serial);
                 if newer {
                     return;
                 }
@@ -66,14 +66,19 @@ impl State {
                 selection,
                 mime_type,
                 transfer,
+                client,
             } => {
-                let source = self.read_wayland_selection(selection, mime_type);
+                let reader = Reader::X11 { server, client };
+                let source = self.read_wayland_selection(selection, mime_type, reader);
                 self.x11
                     .send(server, Command::WaylandData { transfer, source });
             }
-            ManagerEvent::TransferToWaylandEnded => {
+            ManagerEvent::TransferToWaylandEnded(client) => {
                 if let Some(record) = self.x11.servers.get_mut(&server) {
-                    record.transfers_to_wayland = record.transfers_to_wayland.saturating_sub(1);
+                    let running = &mut record.transfers_to_wayland;
+                    if let Some(ended) = running.iter().position(|of| *of == client) {
+                        running.swap_remove(ended);
+                    }
                 }
             }
             _ => {}
@@ -100,7 +105,7 @@ impl State {
             let Some(set) = self.serving.selections.set_on_wayland(selection) else {
                 continue;
             };
-            let Some(mime_types) = set.mime_types else {
+            let Some(offered) = set.offered else {
                 continue;
             };
             self.x11.send(
@@ -108,7 +113,7 @@ impl State {
                 Command::OwnSelection {
                     selection,
                     serial: set.serial,
-                    mime_types: Some(mime_types),
+                    offered: Some(Box::new(offered)),
                 },
             );
         }
@@ -138,8 +143,8 @@ impl State {
 
     /// A Wayland client, or an agent through MCP's `clipboard get`, reads a selection Yuna holds
     /// for an X11 owner, as `mime_type`: `reader` goes to the owner's manager, unless its
-    /// Xwayland is gone or [`MAX_X11_TRANSFERS`] run already; then it is told so, and its pipe
-    /// closes.
+    /// Xwayland is gone or too many run already ([`may_transfer`]); then it is told so, and its
+    /// pipe closes.
     pub(crate) fn x11_send_selection(
         &mut self,
         offer: X11Offer,
@@ -150,7 +155,8 @@ impl State {
             reader.end(Err("its Xwayland is gone"));
             return;
         };
-        if record.transfers_to_wayland >= MAX_X11_TRANSFERS {
+        let client = reader.client();
+        if !may_transfer(record.transfers_to_wayland.iter().copied(), &client) {
             tracing::debug!(
                 seat = record.seat.0,
                 "a Wayland client's read of an X11 selection is refused: too many transfers run"
@@ -158,7 +164,7 @@ impl State {
             reader.end(Err(TOO_MANY_TRANSFERS));
             return;
         }
-        record.transfers_to_wayland += 1;
+        record.transfers_to_wayland.push(client);
         self.x11.send(
             offer.server,
             Command::SendToWayland {
@@ -199,7 +205,7 @@ impl State {
                     Command::OwnSelection {
                         selection,
                         serial: set.serial,
-                        mime_types: set.mime_types.clone(),
+                        offered: set.offered.clone().map(Box::new),
                     },
                 );
             }
