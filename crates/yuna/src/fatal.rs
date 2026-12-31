@@ -5,7 +5,8 @@
 //!
 //! The panic hook keeps the standard library's: its message, the crash report for now, comes
 //! first. On any other thread a panic then unwinds that thread alone: an encoder's fails its
-//! capture, an X11 window manager's ends its Xwayland. On the state thread, `yuna mcp` first ends
+//! capture. So does one of an X11 window manager, which moves on the state thread but touches nothing of its
+//! state ([`contain`]): it ends its Xwayland. On the state thread, `yuna mcp` first ends
 //! every process under it and removes its seats' homes and its folder
 //! ([`yuna_mcp::end_after_panic`]), at most `END_GRACE` + `KILL_WAIT`, once it has told the front
 //! that started it the panic's message, when one did
@@ -17,7 +18,7 @@
 //! the compositor nor the server.
 //!
 //! The hook runs before any unwinding, so that a panic a dependency would catch on the state thread
-//! is fatal too.
+//! is fatal too, but for that of a manager.
 //!
 //! Nothing starts Yuna again yet: ADR-0080's keeper, which restarts it within a second, comes
 //! with the desktop at Stage 2b.
@@ -42,8 +43,9 @@ use yuna_mcp::MAX_WHY;
 pub const PANIC_STATUS: c_int = 101;
 
 thread_local! {
-    /// Whether this thread is the state thread: set once, by [`install`]. A constant
-    /// initialiser with no destructor, so that the hook reads it on any thread, at any time.
+    /// Whether this thread runs Yuna's state: set by [`install`], and taken off while an X11 manager runs
+    /// ([`contain`]). A constant initialiser with no destructor, so that the hook reads it on any thread, at any
+    /// time.
     static STATE_THREAD: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -100,7 +102,7 @@ pub fn install() -> OnPanic {
     let standard_hook = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         standard_hook(info);
-        if STATE_THREAD.try_with(Cell::get).unwrap_or(false) {
+        if is_the_states() {
             if let Some(pipe) = front.get() {
                 let message = info.payload_as_str().unwrap_or("no message");
                 match info.location() {
@@ -114,6 +116,17 @@ pub fn install() -> OnPanic {
         }
     }));
     on_panic
+}
+
+/// Whether a panic of this thread, now, is one of Yuna's state.
+fn is_the_states() -> bool {
+    STATE_THREAD.try_with(Cell::get).unwrap_or(false)
+}
+
+/// Says that an X11 manager runs on the state thread until told `false`: a panic meanwhile is its own
+/// ([`XwaylandConfig::contain`](yuna_core::XwaylandConfig::contain)).
+pub fn contain(starts: bool) {
+    STATE_THREAD.set(!starts);
 }
 
 /// Stops Yuna after a panic of its state: ends its programs and removes `programs_folder` when
@@ -141,4 +154,21 @@ fn stop(programs_folder: Option<&PathBuf>) -> ! {
 /// nothing is left to report it to.
 fn report(line: &str) {
     let _ = io::stderr().lock().write_all(line.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `yuna-core` tells a manager's turns from the rest (`xwayland/manager/`); `tests/mcp.rs` panics the state itself.
+    #[test]
+    fn a_panic_is_the_states_but_in_a_managers_turn() {
+        assert!(!is_the_states(), "a thread that runs no state");
+        STATE_THREAD.set(true);
+        assert!(is_the_states());
+        contain(true);
+        assert!(!is_the_states());
+        contain(false);
+        assert!(is_the_states());
+    }
 }

@@ -179,9 +179,6 @@ pub(crate) struct State {
     pub rest: crate::rest::RestAudit,
     /// `color-management-v1`'s identities and feedback objects (`colour/`).
     pub colour: ColourState,
-    /// What XWayland's sources noted in this round, for the compositor to act on after it
-    /// (`xwayland/`).
-    pub xwayland_notes: Vec<crate::xwayland::Note>,
     /// Every Xwayland's X11 windows, and the commands for their managers (`xwayland/windows.rs`).
     pub x11: crate::xwayland::X11Windows,
     /// The commits that wait for their buffer to be drawn.
@@ -326,7 +323,6 @@ impl State {
                 crate::colour::protocol::manager_global(dh);
                 ColourState::new()
             },
-            xwayland_notes: Vec::new(),
             x11: {
                 // Seen by the seat's Xwayland alone (`xwayland/shell.rs`).
                 crate::xwayland::shell_global(dh);
