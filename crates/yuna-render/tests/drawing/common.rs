@@ -20,6 +20,7 @@ use drm_fourcc::{DrmFormat, DrmFourcc, DrmModifier};
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl, opcode};
 use yuna_colour::steps::{BlendFormat, BlendTarget, FinalSteps};
+use yuna_colour::video::VideoCoding;
 use yuna_render::{
     BufferInfo, BufferPixels, Canvas, ClientBuffers, DeviceInfo, Dmabuf, DmabufPlane, Frame,
     FrameTimes, QueuePriority, Renderer, Vulkan,
@@ -230,6 +231,8 @@ impl Shared {
 pub struct Video {
     pub format: DrmFourcc,
     pub size: (u32, u32),
+    /// What its client says of it.
+    pub coding: VideoCoding,
     pub luma: Vec<u16>,
     pub chroma: Vec<[u16; 2]>,
     /// Both planes, the chroma's `chroma_offset` bytes in.
@@ -294,6 +297,7 @@ impl Video {
         Video {
             format,
             size: (width, height),
+            coding: VideoCoding::default(),
             luma,
             chroma,
             memory,
@@ -672,6 +676,7 @@ impl Stage {
         };
         let generation = NEXT.fetch_add(1, Ordering::Relaxed);
         self.batch.set_buffer(node, Some(new), generation, damage);
+        self.batch.set_video_coding(node, video.coding);
         self.buffers.videos.insert(self.name(id), video);
     }
 

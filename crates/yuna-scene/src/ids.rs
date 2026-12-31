@@ -78,7 +78,8 @@ pub struct ViewId {
 /// A colour description's place in the scene's interned table
 /// ([ADR-0186](../../../docs/adr/0186-yuna-colour-made-at-m2-7a-descriptions-and-the-final-steps-shape.md)).
 /// A render list carries the table as it was at its latch: the renderer reads a description by
-/// its index there ([`RenderList::description`](crate::RenderList::description)).
+/// its index there ([`RenderList::description`](crate::RenderList::description)). A video's coding is held
+/// with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DescriptionIndex(pub(crate) u16);
 

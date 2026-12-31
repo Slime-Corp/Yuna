@@ -1,7 +1,8 @@
 # The buffers that clients share through `linux-dmabuf`
 
 Concerns: `crates/yuna-core/src/dmabuf.rs`, `crates/yuna-core/src/dmabuf`, `crates/yuna-wayland/src/linux_dmabuf.rs`,
-`crates/yuna-render/src/dmabuf.rs`, `crates/yuna-render/src/video.rs`, `crates/yuna-core/src/drawing/video_pipelines.rs`
+`crates/yuna-render/src/dmabuf.rs`, `crates/yuna-render/src/video.rs`, `crates/yuna-core/src/drawing/video_pipelines.rs`,
+`crates/yuna-core/src/colour_representation.rs`, `crates/yuna-core/src/colour_representation/protocol.rs`, `crates/yuna-colour/src/video.rs`
 
 Which formats are offered on the processor, and why each check of a file exists, is in
 [ADR-0123](../adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md) and in the module; when the renderer imports a
@@ -40,6 +41,13 @@ buffer, in [ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-sho
 - **A video whose client says nothing has BT.709's matrix in 8 bits and BT.2020's in 10**, of limited range: KWin's matrices, which programs are tried against. Its chroma
   is taken on the left column, as H.264's and most videos' is. Refused: guessing by the picture's size, which changes the colours of one film with its definition. The matrix
   alone is applied: a film in `P010` shows without its wide colours nor its HDR, which KWin shows, until Stage 5 converts them.
+- **What a video's client says of its codes goes before the habits**, by `color-representation`: the matrix and the range, the chroma's place, or one of the two.
+  Offered are KWin's pairs: BT.601, BT.709 and BT.2020, limited or full, and colours as they are. A commit that changes them redraws the whole surface. Checked by
+  `a_video_is_drawn_as_its_client_says_that_it_is_coded` and `a_video_is_read_as_its_client_says_that_it_is_coded`.
+- **What a client says must go with its buffer**: a video's matrix or a chroma's place on red, green and blue ends it, as does the reverse. It is judged as the commit is
+  asked, on the buffer that comes with it, or the last one if no commit but its own came since. KWin forgives the chroma's place: refused, as the protocol does. No other is
+  looked for: a window's commit may take its subsurface's. Checked by `what_does_not_go_with_a_buffer_ends_its_client_alone`
+  and `a_video_that_waits_ends_no_client`.
 - **A video's change is told to the scene wider than its client gives it** (`recoloured`): two columns and two rows share a chroma, which the filter spreads further, and
   old colours would stay around the change. Checked by `a_video_changed_in_part_leaves_no_old_colour_around_the_change`.
 - **A buffer's planes lie in one file**; two descriptors of one file are one file. Vulkan can bind a video's planes apart, but
@@ -47,7 +55,6 @@ buffer, in [ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-sho
 
 ## Not built yet
 
-- **What a video's client says of its colours**, by `color-representation`: when is the owner's to say. Until then, the habits above hold.
 - **A tranche for the screen**, the formats that it shows without a copy, told to the surface that covers it: with
   [direct scanout](../plan/m2.37-direct-scanout.md), at Stage 2b. A headless Yuna has no such screen.
 
