@@ -471,7 +471,7 @@ impl Walk {
 
     /// Adds the children of node `node` of application `app`, those on its own connection, each
     /// seen once, while the budget and the depth allow.
-    fn add_children(&mut self, app: usize, node: usize, children: Vec<(String, OwnedObjectPath)>) {
+    fn add_children(&mut self, app: usize, node: usize, children: Vec<(String, ObjectPath)>) {
         let depth = self.apps[app].nodes[node].depth + 1;
         if depth > MAX_DEPTH {
             self.apps[app].left_out |= !children.is_empty();

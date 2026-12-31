@@ -131,7 +131,7 @@ fn no_property(interface: &str, name: &str) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dbus::NO_REPLY_EXPECTED;
+    use crate::dbus::{INVALID_ARGS, NO_REPLY_EXPECTED};
 
     const ADDRESS: &str = "unix:path=/run/user/1000/yuna-mcp-7/seat-2.a11y/bus";
 
@@ -200,13 +200,13 @@ mod tests {
                 ADDRESS,
             ))
         };
-        let status = get_all(STATUS)
+        let (status,) = get_all(STATUS)
             .body::<(HashMap<String, Variant>,)>()
             .expect("a dictionary");
         assert_eq!(status.len(), 2, "{status:?}");
         assert_eq!(status["IsEnabled"], Variant::new(true));
         assert_eq!(status["ScreenReaderEnabled"], Variant::new(true));
-        let bus = get_all(BUS)
+        let (bus,) = get_all(BUS)
             .body::<(HashMap<String, Variant>,)>()
             .expect("a dictionary");
         assert!(bus.is_empty(), "{bus:?}");

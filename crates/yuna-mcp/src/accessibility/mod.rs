@@ -1237,6 +1237,8 @@ impl Accessibility {
                     outcome,
                 );
             }
+            // The specification has a message of a kind unknown ignored.
+            _ => {}
         }
     }
 
@@ -1259,7 +1261,8 @@ impl Accessibility {
                 };
                 self.take_reply(seat, BusKind::Session, serial, pending, &message, outcome);
             }
-            Kind::Signal => {}
+            // Signals, and the kinds unknown, which the specification has ignored.
+            _ => {}
         }
     }
 
