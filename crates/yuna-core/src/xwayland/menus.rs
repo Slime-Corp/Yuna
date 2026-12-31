@@ -639,7 +639,7 @@ impl State {
             return None;
         }
         let x11 = toplevel.x11()?;
-        let rect = self.placed_on(shown_on, window)?;
+        let rect = self.placed_in_view(shown_on, window)?;
         let offset = self.x11.geometry_offset(x11);
         Some(render::x11_surface_corner(offset, rect, x11.scale, output))
     }
@@ -686,10 +686,7 @@ impl State {
         match place {
             MenuPlace::With { parent, .. } => {
                 if self.committed_content {
-                    let cause = crate::rest::DrawCause::Commit(self.committing_client);
-                    for output in self.x11_outputs_beside(server, window) {
-                        self.schedule_refresh_for_content(output, cause);
-                    }
+                    self.x11_menu_changed_beside(server, window);
                 }
                 if let Some(root) = self.x11_root(server, parent) {
                     self.schedule_for_commit(&root, std::slice::from_ref(surface));
@@ -734,18 +731,29 @@ impl State {
         }
     }
 
-    /// The outputs that show the menu `window` beside its window's.
-    fn x11_outputs_beside(&self, server: u64, window: Window) -> Vec<OutputId> {
+    /// The menu `window`, drawn with its window, has something new to show: the outputs beside that show it
+    /// draw again. The others may have shown it until now, larger: they look, and draw if they did.
+    fn x11_menu_changed_beside(&mut self, server: u64, window: Window) {
         if self.outputs.len() < 2 {
-            return Vec::new();
+            return;
         }
-        let shows = |output: &&OutputState| {
+        let seat = self.x11.servers.get(&server).map(|record| record.seat);
+        let beside =
+            |output: &&OutputState| Some(output.seat) == seat && !output.is_to_be_covered();
+        let shows = |output: &OutputState| {
             let menus = self.x11_shown_menus(output).beside;
-            menus
-                .iter()
-                .any(|(_, it)| (it.server, it.window) == (server, window))
+            let mut menus = menus.iter().map(|(_, it)| (it.server, it.window));
+            (output.id, menus.any(|it| it == (server, window)))
         };
-        self.outputs.iter().filter(shows).map(|it| it.id).collect()
+        let outputs: Vec<_> = self.outputs.iter().filter(beside).map(shows).collect();
+        let cause = crate::rest::DrawCause::Commit(self.committing_client);
+        for (output, shows) in outputs {
+            if shows {
+                self.schedule_refresh_for_content(output, cause);
+            } else {
+                self.arm_refresh(output);
+            }
+        }
     }
 
     /// The menus drawn alone that no output shows, with when each was last called back: they get
