@@ -9,14 +9,13 @@
 //! surfaces move, never by a frame. They draw again as it changes or goes, and its surfaces enter
 //! and leave them. A window that moves has its popups beside at once where it goes.
 
-use smithay::desktop::utils::bbox_from_surface_tree;
-use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_types::{OutputId, Rect};
 use yuna_wayland::ObjectId;
 
-use super::Popup;
+use super::OpenPopup;
 use crate::output::OutputState;
 use crate::rest::DrawCause;
+use crate::shell::bounds_of_tree;
 use crate::state::State;
 
 /// The outputs that show a popup beside its own, and where its root's window geometry is, in the layout.
@@ -29,10 +28,7 @@ pub(crate) struct Beside {
 impl State {
     /// The popups of the seat's other outputs that show on `output` too, back to front, each with where its
     /// root is, as a window has its rectangle.
-    pub(crate) fn popups_from_beside(
-        &self,
-        output: &OutputState,
-    ) -> Vec<(Rect, &Popup<WlSurface>)> {
+    pub(crate) fn popups_from_beside(&self, output: &OutputState) -> Vec<(Rect, &OpenPopup)> {
         let mut shown: Vec<_> = self.popups.beside(output.id).collect();
         // Of several windows, the last to open is on top, as on one.
         shown.sort_unstable_by_key(|popup| popup.opened);
@@ -59,24 +55,24 @@ impl State {
                 || !beside.outputs.is_empty() && beside.root != popup.beside.root;
             // Its tree may have a new surface, which enters them.
             if is_new || changed == Some(popup.surface()) && !beside.outputs.is_empty() {
-                news.push((popup.surface().clone(), popup.shown.clone(), beside));
+                news.push((popup.clone(), beside));
             }
         }
-        for (surface, shown, beside) in news {
+        for (before, beside) in news {
             let outputs = beside.outputs.clone();
-            let before = self.popups.set_beside(&surface, beside);
+            self.popups.set_beside(before.surface(), beside);
             for &output in &outputs {
-                self.tree_enters(output, &shown);
+                self.tree_enters(output, &before.shown);
                 self.schedule_refresh_for_content(output, DrawCause::Popups);
             }
-            self.leaves_beside(&shown, &before, &outputs);
+            self.leaves_beside(&before, &outputs);
         }
     }
 
-    /// The popup whose surface is `shown` shows no more on the outputs of `before`, but for those of `still`.
-    pub(super) fn leaves_beside(&mut self, shown: &WlSurface, before: &Beside, still: &[OutputId]) {
-        for &output in before.outputs.iter().filter(|it| !still.contains(it)) {
-            self.tree_leaves(output, shown);
+    /// `popup` shows no more on the outputs beside where it did, but for those of `still`.
+    pub(super) fn leaves_beside(&mut self, popup: &OpenPopup, still: &[OutputId]) {
+        for &output in popup.beside.outputs.iter().filter(|it| !still.contains(it)) {
+            self.tree_leaves(output, &popup.shown);
             self.schedule_refresh_for_content(output, DrawCause::Popups);
         }
     }
@@ -102,7 +98,7 @@ impl State {
         &self,
         shown_on: OutputId,
         root: (f64, f64),
-        popup: &Popup<WlSurface>,
+        popup: &OpenPopup,
     ) -> Vec<OutputId> {
         let Some(own) = self.output_index(shown_on) else {
             return Vec::new();
@@ -117,13 +113,13 @@ impl State {
         if beside.peek().is_none() {
             return Vec::new();
         }
-        let bounds = bbox_from_surface_tree(&popup.shown, (0, 0));
+        let bounds = bounds_of_tree(&popup.shown);
         let (x, y) = popup.surface_corner();
         let rect = Rect {
-            x: root.0 + x + f64::from(bounds.loc.x),
-            y: root.1 + y + f64::from(bounds.loc.y),
-            w: f64::from(bounds.size.w),
-            h: f64::from(bounds.size.h),
+            x: root.0 + x + bounds.x,
+            y: root.1 + y + bounds.y,
+            w: bounds.w,
+            h: bounds.h,
         };
         beside
             .filter(|output| rect.overlaps(&output.rect) && !output.is_to_be_covered())

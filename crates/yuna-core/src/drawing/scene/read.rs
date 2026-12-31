@@ -48,7 +48,7 @@ use crate::drawing::named_cursors::NamedShown;
 use crate::drawing::render;
 use crate::explicit_sync::{ExplicitSync, Release};
 use crate::output::OutputState;
-use crate::popups::Popup;
+use crate::popups::OpenPopup;
 use crate::state::{State, client_number};
 use crate::xwayland::ShownMenus;
 
@@ -371,7 +371,7 @@ impl Reader {
     /// Reads `popup`, whose root has the rectangle `rect`, at `opacity`.
     fn read_popup(
         &mut self,
-        popup: &Popup<WlSurface>,
+        popup: &OpenPopup,
         (rect, opacity): (Rect, f32),
         output: &OutputState,
         picture: &mut Picture,

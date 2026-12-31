@@ -55,7 +55,7 @@ use crate::command::refusal;
 use crate::drawing::render;
 use crate::frame_record::{InputDevice, InputKind};
 use crate::output::OutputState;
-use crate::popups::Popup;
+use crate::popups::OpenPopup;
 use crate::seat_events::on_layout;
 use crate::seat_protocol::Cursor;
 use crate::shell::Toplevel;
@@ -286,7 +286,7 @@ impl State {
                 hit(&surface, origin.into()).map(found)
             })
         };
-        let hit_popups = |popups: Vec<(Rect, &Popup<WlSurface>)>| {
+        let hit_popups = |popups: Vec<(Rect, &OpenPopup)>| {
             popups.into_iter().rev().find_map(|(at, popup)| {
                 let origin = Point::from((at.x, at.y)) + Point::from(popup.surface_corner());
                 hit(&popup.shown, origin).map(found)

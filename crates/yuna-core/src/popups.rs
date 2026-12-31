@@ -44,8 +44,8 @@ use yuna_wayland::xdg_shell::POPUP_ROLE;
 use yuna_wayland::{Display, ObjectId};
 
 pub(crate) use self::place::{Adjustments, Along, Place, Positioner, Side, Span};
-use self::tree::Refused;
-pub(crate) use self::tree::{Popup, Popups};
+pub(crate) use self::tree::Popups;
+use self::tree::{Popup, Refused};
 
 use crate::output::OutputState;
 use crate::seats::SeatData;
@@ -53,6 +53,9 @@ use crate::shell::{Toplevel, has_buffer, id_of};
 use crate::state::State;
 use crate::waits::applied_commit;
 use crate::xdg_shell::PopupCommit;
+
+/// A popup that is open, with its surface to draw.
+pub(crate) type OpenPopup = Popup<WlSurface>;
 
 /// The deepest chain of popups accepted: menus nest a few levels. A deeper chain is a client's
 /// nonsense.
@@ -187,7 +190,7 @@ impl State {
     /// Places again the reactive popups of the window or the layer surface `root` whose place changed. None
     /// while it is not shown: they would be placed by nothing, then again as it shows.
     fn place_reactive_popups_of(&mut self, root: &ObjectId) {
-        let is_reactive = |popup: &&Popup<WlSurface>| {
+        let is_reactive = |popup: &&OpenPopup| {
             let positioner = self.xdg_shell.popup_positioner(popup.surface());
             positioner.is_some_and(|it| it.is_reactive)
         };
@@ -268,14 +271,14 @@ impl State {
     fn popups_closed(
         &mut self,
         output: Option<OutputId>,
-        closed: &[Popup<WlSurface>],
-        dismissed: &[Popup<WlSurface>],
+        closed: &[OpenPopup],
+        dismissed: &[OpenPopup],
     ) {
         for popup in dismissed {
             self.tell_popup_done(&id_of(&popup.shown));
         }
         for popup in closed {
-            self.leaves_beside(&popup.shown, &popup.beside, &[]);
+            self.leaves_beside(popup, &[]);
         }
         if let Some(output) = output {
             for popup in closed {
@@ -432,7 +435,7 @@ impl State {
         &self,
         output: &OutputState,
         layers: &[Layer],
-    ) -> Vec<(Rect, &Popup<WlSurface>)> {
+    ) -> Vec<(Rect, &OpenPopup)> {
         if self.popups.is_empty() {
             return Vec::new();
         }

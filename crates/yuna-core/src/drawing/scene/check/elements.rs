@@ -38,7 +38,7 @@ use crate::drawing::render::{
     x11_surface_corner, x11_window_shown,
 };
 use crate::output::OutputState;
-use crate::popups::Popup;
+use crate::popups::OpenPopup;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
@@ -155,7 +155,7 @@ fn popups_of(
 /// The elements of `popups`, given back to front, each with its root's rectangle: front to back.
 fn popups_elements(
     renderer: &mut NoDrawing,
-    popups: Vec<(Rect, &Popup<WlSurface>)>,
+    popups: Vec<(Rect, &OpenPopup)>,
     output: &OutputState,
 ) -> Vec<SurfaceElement> {
     let elements = popups.into_iter().rev().flat_map(|(rect, popup)| {
@@ -275,7 +275,7 @@ fn window_elements(
 /// window: a menu may overflow it.
 fn popup_elements(
     renderer: &mut NoDrawing,
-    popups: &[Popup<WlSurface>],
+    popups: &[OpenPopup],
     rect: Rect,
     alpha: f32,
     output: &OutputState,

@@ -200,18 +200,16 @@ impl<T> Popups<T> {
         popups.filter(move |popup| popup.beside.outputs.contains(&output))
     }
 
-    /// The outputs that show the popup of `surface` beside its own are those of `beside`: the ones before are
-    /// given.
-    pub(crate) fn set_beside(&mut self, surface: &ObjectId, beside: Beside) -> Beside {
+    /// The outputs that show the popup of `surface` beside its own are those of `beside`.
+    pub(crate) fn set_beside(&mut self, surface: &ObjectId, beside: Beside) {
         let popups = self.roots.get(surface);
         let mut popups = popups
             .and_then(|root| self.of_root.get_mut(root))
             .into_iter()
             .flatten();
-        let popup = popups.find(|popup| popup.surface == *surface);
-        popup.map_or_else(Beside::default, |popup| {
-            std::mem::replace(&mut popup.beside, beside)
-        })
+        if let Some(popup) = popups.find(|popup| popup.surface == *surface) {
+            popup.beside = beside;
+        }
     }
 
     /// Closes the popup of `surface` and those that hang from it: they are given, the topmost first.
