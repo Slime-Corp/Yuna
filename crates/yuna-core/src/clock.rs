@@ -5,9 +5,7 @@
 //! mode, for tests and for `yuna mcp --manual-clock`, time starts at the real monotonic time and
 //! moves only when [`Compositor::advance`](crate::Compositor::advance) moves it, a test's call or
 //! MCP's `clock` tool, which never moves it past real time; every deadline it passes runs, at its
-//! own time, in order, but an X11 manager's limit: the manager, on a thread of its own, is sent
-//! the time the advance reaches, at its end (`xwayland/manager/`). Either way, nothing is armed
-//! at rest.
+//! own time, in order. Either way, nothing is armed at rest.
 
 use std::time::Duration;
 

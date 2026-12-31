@@ -325,8 +325,8 @@ fn wakes_by_source(woke: &RestCounts) -> Vec<(&'static str, u64)> {
         .collect()
 }
 
-/// A manager that owes Yuna commands at a round's start has its watchdog armed; once it takes
-/// them, it says so, and the watchdog is disarmed: Yuna, sleeping as its loop does until
+/// A manager that owes Yuna commands at a round's start has its watchdog armed; once it has
+/// taken them, the watchdog is disarmed: Yuna, sleeping as its loop does until
 /// something comes, is woken by no watchdog [`MANAGER_STALL`] later, and rests. The manager owes
 /// them while its Xwayland is stopped (SIGSTOP), and takes them once Xwayland runs again.
 #[test]
@@ -537,9 +537,8 @@ fn burst_after_a_deadline_due(
 }
 
 /// debt.md, XWayland: "no story sees the whole flood handled in one round, nor tests
-/// `manager_slice_end`'s wiring". A round of Yuna's loop handles its managers' events in a slice
-/// that ends [`MANAGER_SLICE`] after it starts, or once a deadline armed is near
-/// (`manager_slice_end`). An X11 client asks [`BURST`] times at once that a window be resized,
+/// `manager_slice_end`'s wiring", now `Slice`'s. A round of Yuna's loop handles its managers' events in a slice
+/// that ends [`MANAGER_SLICE`] after it starts, or once a deadline armed is near. An X11 client asks [`BURST`] times at once that a window be resized,
 /// while a frame callback of a hidden Wayland window is overdue: the next round answers one
 /// request, its slice over at once, and sends the callback; the round after it, nothing armed,
 /// answers the [`BURST`] − 1 others, unless a loaded machine slowed it past its slice: a round that answers fewer took

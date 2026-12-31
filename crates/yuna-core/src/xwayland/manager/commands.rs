@@ -7,6 +7,8 @@
 //! between X11's events, and `x11_events.rs` before it answers a selection request; what Yuna
 //! owes is `owed.rs`'s; the state they change is the parent module's.
 
+use std::collections::HashSet;
+
 use uwui_x11::protocol::sync::{
     CreateAlarm, CreateAlarmValues, Int64, SetCounter, Testtype, Valuetype,
 };
@@ -181,9 +183,10 @@ impl Manager<'_> {
                     self.lower_past_limit()?;
                 }
                 self.restacked.clone_from(&order);
+                let clients: HashSet<Window> = self.clients.iter().copied().collect();
                 let listed: Vec<Window> = order
                     .into_iter()
-                    .filter(|window| self.clients.contains(window))
+                    .filter(|window| clients.contains(window))
                     .collect();
                 if listed != self.stacking {
                     self.stacking = listed;

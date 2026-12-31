@@ -49,7 +49,7 @@ of this page that is written again explains its own.
 - **An agent's call** over MCP creates a seat, starts programs, types, clicks, captures and reads
   events, on the agent's own seat only.
 - **An X11 program** connects to its seat's display, which starts Xwayland on demand. Yuna's X11
-  window manager, on a thread of its own, makes windows of the layout of its windows
+  window manager, which its loop moves in turns, makes windows of the layout of its windows
   ([An X11 window's life](#an-x11-windows-life)).
 
 **Who owns which state:**
