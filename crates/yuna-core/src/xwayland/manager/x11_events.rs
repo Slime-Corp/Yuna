@@ -8,24 +8,20 @@
 //! [`Manager::event`]; `reading.rs` reads the properties they call for; the state they change is
 //! the parent module's.
 
-use x11rb::protocol::sync::{Alarm, ConnectionExt as _};
-use x11rb::protocol::xproto::{
-    Atom, ChangeWindowAttributesAux, ClientMessageEvent, ConfigWindow, ConfigureNotifyEvent,
-    ConfigureRequestEvent, ConnectionExt as _, EventMask, Place, PropMode, Window,
+use uwui_x11::connection::{Failure as Refusal, Happened};
+use uwui_x11::protocol::Event;
+use uwui_x11::protocol::sync::{Alarm, DestroyAlarm};
+use uwui_x11::protocol::xproto::{
+    Atom, ChangeWindowAttributes, ChangeWindowAttributesValues, ClientMessage, ConfigWindow,
+    ConfigureNotify, ConfigureRequest, DeleteProperty, EventMask, Place, Window, error,
 };
-use x11rb::protocol::{ErrorKind, Event};
-use x11rb::wrapper::ConnectionExt as _;
 
 use super::messages::{ManagerEvent, StateAction, StateChange};
 use super::reading::Read;
 use super::{
-    Failure, GoOn, ICONIC_STATE, MAX_PROPERTIES_PER_CLIENT, Manager, Tracked, WITHDRAWN_STATE,
+    Failure, GoOn, ICONIC_STATE, MAX_PROPERTIES_PER_CLIENT, Manager, NONE, Tracked, WITHDRAWN_STATE,
 };
 use crate::xwayland::properties::{Properties, X11Rect};
-
-/// The bit of an event's type that says a client sent it with `SendEvent` (X11's protocol,
-/// section 10).
-const SENT_EVENT: u8 = 0x80;
 
 /// `_NET_WM_STATE`'s actions (EWMH, `_NET_WM_STATE`).
 const STATE_REMOVE: u32 = 0;
@@ -33,14 +29,29 @@ const STATE_ADD: u32 = 1;
 const STATE_TOGGLE: u32 = 2;
 
 impl Manager<'_> {
+    /// Handles a request of the manager's that failed: on a window its client destroyed meanwhile, most
+    /// often.
+    pub(super) fn refused(&mut self, refusal: Refusal) -> Result<GoOn, Failure> {
+        tracing::debug!(?refusal, "an X11 request of the manager failed");
+        if refusal.code != error::WINDOW {
+            return Ok(true);
+        }
+        Ok(self.bridge.window_failed(refusal.value)?
+            && self.xdnd.window_destroyed(refusal.value)?)
+    }
+
     /// Handles one X11 event.
-    pub(super) fn event(&mut self, event: Event) -> Result<GoOn, Failure> {
+    pub(super) fn event(&mut self, happened: Happened) -> Result<GoOn, Failure> {
+        let Happened {
+            event,
+            is_from_a_client,
+            ..
+        } = happened;
         // Any X11 client may send any event to any window (`SendEvent`): the server marks it as
         // sent. Only client messages and a selection owner's answers are meant to come so;
         // another sent event, a made-up `DestroyNotify` or `MapRequest` of another program's
         // window, is taken as nothing.
-        if event.sent_event()
-            && !matches!(event, Event::ClientMessage(_) | Event::SelectionNotify(_))
+        if is_from_a_client && !matches!(event, Event::ClientMessage(_) | Event::SelectionNotify(_))
         {
             tracing::trace!(?event, "an event another X11 client made up, left");
             return Ok(true);
@@ -124,7 +135,7 @@ impl Manager<'_> {
             Event::ClientMessage(message) if self.xdnd.takes(&message) => {
                 self.xdnd.client_message(&message, &mut self.bridge)?
             }
-            Event::ClientMessage(message) => self.client_message(&message),
+            Event::ClientMessage(message) => self.client_message(&message, is_from_a_client),
             Event::XfixesSelectionNotify(changed)
                 if changed.selection == self.atoms.XdndSelection =>
             {
@@ -158,16 +169,6 @@ impl Manager<'_> {
                 }
                 None => true,
             },
-            Event::Error(error) => {
-                // A request on a window its client destroyed meanwhile, most often.
-                tracing::debug!(?error, "an X11 request of the manager failed");
-                if error.error_kind == ErrorKind::Window {
-                    self.bridge.window_failed(error.bad_value)?
-                        && self.xdnd.window_destroyed(error.bad_value)?
-                } else {
-                    true
-                }
-            }
             event => {
                 tracing::trace!(?event, "an X11 event the manager leaves");
                 true
@@ -215,10 +216,13 @@ impl Manager<'_> {
         }
         *with_properties += 1;
         // Selected before the properties are read, so that no change between falls through.
-        self.connection.change_window_attributes(
+        self.connection.send(&ChangeWindowAttributes {
             window,
-            &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
-        )?;
+            value_list: ChangeWindowAttributesValues {
+                event_mask: Some(EventMask::PROPERTY_CHANGE),
+                ..Default::default()
+            },
+        })?;
         let pid = self.pid_of(window)?;
         for (read, raw) in self.read_all(window)? {
             self.apply(window, &mut tracked, read, raw.as_ref());
@@ -262,9 +266,9 @@ impl Manager<'_> {
     /// A window moved, changed size or was restacked. An override-redirect window's new
     /// rectangle goes to Yuna, which draws it where its client puts it; so does its new place in
     /// the stacking once it is mapped. A managed window's place is Yuna's own already.
-    fn configured(&mut self, configured: &ConfigureNotifyEvent) -> GoOn {
+    fn configured(&mut self, configured: &ConfigureNotify) -> GoOn {
         let window = configured.window;
-        let above = Some(configured.above_sibling).filter(|&sibling| sibling != x11rb::NONE);
+        let above = Some(configured.above_sibling).filter(|&sibling| sibling != NONE);
         let Some(tracked) = self.windows.get_mut(&window) else {
             // The proxy, raised: its place counts for the menus mapped above it.
             if window == self.xdnd.proxy() {
@@ -341,20 +345,23 @@ impl Manager<'_> {
         tracked.iconic = false;
         let told = !tracked.past_limit;
         if std::mem::take(&mut tracked.managed) {
-            self.connection.change_property32(
-                PropMode::REPLACE,
+            self.connection.set32(
                 window,
                 self.atoms.WM_STATE,
                 self.atoms.WM_STATE,
-                &[WITHDRAWN_STATE, x11rb::NONE],
+                &[WITHDRAWN_STATE, NONE],
             )?;
-            self.connection
-                .delete_property(window, self.atoms._NET_WM_STATE)?;
+            self.connection.send(&DeleteProperty {
+                window,
+                property: self.atoms._NET_WM_STATE,
+            })?;
             // Held for a sync request that will not be answered now: Xwayland reads it again
             // when the window is mapped, and would never commit it.
             if std::mem::take(&mut tracked.commits_held) {
-                self.connection
-                    .delete_property(window, self.atoms._XWAYLAND_ALLOW_COMMITS)?;
+                self.connection.send(&DeleteProperty {
+                    window,
+                    property: self.atoms._XWAYLAND_ALLOW_COMMITS,
+                })?;
             }
             self.unlist(window);
         }
@@ -374,7 +381,7 @@ impl Manager<'_> {
     /// Passes a client's `ConfigureRequest` to Yuna: what it asks, its current place on the axes
     /// it does not name. Its stacking is left: Yuna stacks windows. A window Yuna was not told of
     /// keeps its size.
-    fn configure_request(&self, request: &ConfigureRequestEvent) -> GoOn {
+    fn configure_request(&self, request: &ConfigureRequest) -> GoOn {
         if !self.told(request.window) {
             return true;
         }
@@ -441,9 +448,9 @@ impl Manager<'_> {
 
     /// The client messages the manager takes; others are left. A request to be minimised, by
     /// `WM_CHANGE_STATE` or `_NET_WM_STATE_HIDDEN`, goes to Yuna, which decides.
-    fn client_message(&self, message: &ClientMessageEvent) -> GoOn {
+    fn client_message(&self, message: &ClientMessage, is_from_a_client: bool) -> GoOn {
         let atoms = &self.atoms;
-        let data = message.data.as_data32();
+        let data = message.data.data32();
         let window = message.window;
         if message.format != 32 {
             return true;
@@ -451,7 +458,7 @@ impl Manager<'_> {
         if message.type_ == atoms.WL_SURFACE_SERIAL {
             // Xwayland delivers its own from within the server; a copy with SendEvent's bit came
             // from a client, which could pair its window with another's surface.
-            if message.response_type & SENT_EVENT != 0 {
+            if is_from_a_client {
                 tracing::debug!(window, "a WL_SURFACE_SERIAL sent by a client is ignored");
                 return true;
             }
@@ -517,7 +524,7 @@ impl Manager<'_> {
     /// Destroys a sync alarm; an error, for a client gone, goes to the event queue.
     fn destroy_alarm(&mut self, alarm: Alarm) {
         self.alarms.remove(&alarm);
-        if let Err(error) = self.connection.sync_destroy_alarm(alarm) {
+        if let Err(error) = self.connection.send(&DestroyAlarm { alarm }) {
             tracing::debug!(%error, "a sync alarm cannot be destroyed");
         }
     }

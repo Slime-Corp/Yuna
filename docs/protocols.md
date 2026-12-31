@@ -40,13 +40,13 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | drm-lease-v1 | — | Not planned: no use of VR | SteamVR, Monado, Xwayland | Y | Y1 | Y1 |
 | ext-background-effect-v1 | — | Planned, Stage 6 ([client needs](client-needs.md)) | Hollow | Y | Y1 | Y1 |
 | ext-data-control-v1 | `ext_data_control_manager_v1` | Offered, every client outside a sandbox, its own seat's selections ([ADR-0220](adr/0220-sensitive-protocols-hidden-from-sandboxed-programs-data-control-on-every-seat.md)) | Clipboard managers, SlimeEngine | Y | Y1 | Y1 |
-| ext-foreign-toplevel-list-v1 | — | Planned, 2b: a shell on top ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y1* | N | Y1 |
+| ext-foreign-toplevel-list-v1 | — | Planned, 2c: other shells than the owner's ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y1* | N | Y1 |
 | ext-idle-notify-v1 | — | Planned, 2c: idle is Yuna's ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | Chromium | Y | Y2 | Y2 |
 | ext-image-capture-source-v1 | `ext_output_image_capture_source_manager_v1` | Offered, outputs alone, every client outside a sandbox ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)) | grim, the portals | N (main: Y) | N | Y |
 | ext-image-copy-capture-v1 | `ext_image_copy_capture_manager_v1` | Offered, every client outside a sandbox, its own seat's outputs, `paint_cursors` included; the sessions of a cursor alone are stopped ([rules](rules/captures.md)) | grim, wf-recorder, the portals | N (main: Y) | N | Y1 |
 | ext-session-lock-v1 | `ext_session_lock_manager_v1` | Offered, every client outside a sandbox ([rules](rules/session-lock.md)); the locker that the configuration names, at 2b ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)) | Hollow, Amane | Y | N | Y1 |
 | ext-transient-seat-v1 | — | Not decided: no application needs it | — | N | N | N |
-| ext-workspace-v1 | — | Planned, 2b: a shell on top ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y | N | Y1 |
+| ext-workspace-v1 | — | Planned, 2c: other shells than the owner's ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y | N | Y1 |
 | fifo-v1 | — | Planned, 2c ([ADR-0118](adr/0118-frames-presentation-times-and-the-clock.md)) | Mesa's Vulkan WSI, SDL3, which takes XWayland without it, Aerith, SlimeEngine | N | Y1 | Y1 |
 | fractional-scale-v1 | `wp_fractional_scale_manager_v1` | Offered, every client | SDL3, Aerith | Y | Y1 | Y1 |
 | linux-drm-syncobj-v1 | — | Planned, 2a, M2.15, in the queue of commits; NVIDIA's driver needs it ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)) | Mesa's Vulkan WSI, Xwayland, Chromium | N | Y1 | Y1 |
@@ -81,7 +81,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | wayland-drm | — | Not decided: replaced by `linux-dmabuf-v1` | — | Y2* | N | Y2 |
 | wlr-data-control-unstable-v1 | — | Planned, 2c | Wine, older clipboard managers | Y | N | Y2 |
 | wlr-export-dmabuf-unstable-v1 | — | Not decided: no application needs it | — | N | N | N |
-| wlr-foreign-toplevel-management-unstable-v1 | — | Planned, 2b: a shell on top ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y | N | Y3 |
+| wlr-foreign-toplevel-management-unstable-v1 | — | Planned, 2c: other shells than the owner's ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y | N | Y3 |
 | wlr-gamma-control-unstable-v1 | — | Not decided: Yuna draws the night light itself ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y | N | Y1 |
 | wlr-input-inhibitor-unstable-v1 | — | Not decided: replaced by `ext-session-lock-v1` | — | N | N | N |
 | wlr-layer-shell-unstable-v1 | `zwlr_layer_shell_v1` | Offered, v5, every client outside a sandbox; popups come with M2.13 | Hollow, Amane | Y | Y5 | Y5 |

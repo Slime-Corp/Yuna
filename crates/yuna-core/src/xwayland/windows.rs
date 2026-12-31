@@ -55,9 +55,9 @@ use std::hash::Hash;
 use std::time::Duration;
 
 use smithay::utils::{Buffer, Point};
+use uwui_x11::protocol::xproto::Window;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
-use x11rb::protocol::xproto::Window;
 use yuna_layout::{MAX_SIZE, OpenOptions};
 use yuna_motion::Change;
 use yuna_types::{OutputId, SeatId, Size, WindowId};
@@ -218,7 +218,7 @@ impl X11Window {
 }
 
 /// Which surface each window of one Xwayland is drawn into, in plain Rust: no Smithay,
-/// wayland-server or x11rb type, so that each order in which a window and its surface meet is
+/// wayland-server or X11 type, so that each order in which a window and its surface meet is
 /// tested alone, as `drag_session.rs`'s drags are. `S` names a surface: a `WlSurface` in Yuna, a
 /// number in the tests; a window is its X11 id.
 ///

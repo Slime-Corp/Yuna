@@ -14,7 +14,8 @@ itself](independence.md), [the core and what is built around it](core.md), [capt
 loss](frames-that-fail.md), [Wayland's messages](waylands-wire.md) and [their
 types](wayland-protocols-code.md), [protocol modules and `yuna-wayland`](protocol-modules.md), [layer
 shell](layer-shell.md), [the session lock](session-lock.md), [what activates a window](activation.md), [a surface's scale and its viewport](viewports-and-scales.md), [the colours that programs declare](colours-declared.md), [what a sandboxed program sees](sandboxes.md), [the seat](seat.md), [the keyboards and the chain of inputs](keyboards.md), [the layout by default](layouts.md), [what a program is told of
-accessibility](accessibility.md), and [what wakes Yuna](event-loop.md). For any other topic, the [older
+accessibility](accessibility.md), [what wakes Yuna](event-loop.md), [how it holds its session](session.md) and [what its
+configuration promises](configuration.md), the last two not built yet. For any other topic, the [older
 records of decisions](../adr/README.md#topics-without-a-page), the ADRs, still rule: that table names them. The
 milestone that touches a topic writes its page from them, then takes its row out of the table; where the page covers a
 part of the topic, the row stays, less that part. They are never all written at once: the milestones to come change the
