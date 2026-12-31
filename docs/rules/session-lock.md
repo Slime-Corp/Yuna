@@ -40,11 +40,16 @@ Concerns: `crates/yuna-core/src/session_lock`, `crates/yuna-core/src/locking.rs`
   `no_capture_of_an_agent_shows_the_session`, `no_capture_of_a_program_shows_the_session` and
   `a_capture_of_a_frame_in_flight_as_the_session_locks_waits_for_the_next`; for a cursor behind, by
   `the_cursor_of_a_program_behind_shows_nowhere`.
+- **A frame drawn before the lock, or before the unlock, and not given to its screen yet never is**: a busy screen would show it
+  up to a second later. Its programs are told that it did not show. One that the screen was given already shows until the next
+  refresh. Checked by `a_frame_a_busy_screen_did_not_take_before_the_lock_never_shows`.
 - **A copy already given to the GPU as the lock comes is delivered**: it shows what its asker could see then. Accepted.
 - **Windows, bars and X11 menus are hidden, not closed**: they get their frame callbacks once a second, as any hidden window,
   and their feedback says that they did not show. So the session costs next to nothing, and comes back as it was. Nothing moves at the
   lock nor at the unlock: an animation would show what is behind. Checked by `a_locked_seat_at_rest_does_not_wake` and
   `a_bar_is_behind_the_sessions_lock`.
+- **A lock surface that no output shows any more is called back as they are**, a second after it asks: a locker may wait for that
+  before it hears that its output went. Checked by `a_lock_surface_without_an_output_is_still_called_back`.
 
 ## The input
 

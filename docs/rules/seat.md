@@ -17,8 +17,8 @@ Where a seat's pointer and keyboard are, what they hold, and what each client is
 
 ## The pointer and its buttons
 
-- **A held button keeps the pointer on the surface pressed**, or on nothing, until the last is released or a menu opens. The place
-  is told from where that surface is now.
+- **A held button keeps the pointer on the surface pressed**, or on nothing, until the last is released, a menu opens or
+  [the session locks](session-lock.md#the-input). The place follows that surface.
 - **A button or a key that two devices hold is released by the last that lets it go.**
 - **A release goes to the client that was sent the press, and to no other.** A drag that takes the button ends the press: its
   client is told that the pointer left, and no release.

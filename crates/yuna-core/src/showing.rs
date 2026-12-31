@@ -113,9 +113,19 @@ impl OutputState {
 }
 
 impl State {
-    /// Gives `to_show` to output `index`'s screen. See the module's documentation.
+    /// Gives `to_show` to output `index`'s screen. See the module's documentation. One drawn before
+    /// the session was locked or unlocked is given to none: the next one, already wanted, is drawn
+    /// whole.
     pub(crate) fn show_frame(&mut self, index: usize, to_show: ToShow) {
+        if to_show.refreshed.lock != self.session_lock.number() {
+            let drawn = to_show.drawn_at();
+            let refreshed = to_show.refreshed;
+            let causes = refreshed.causes.clone();
+            self.outputs[index].draw_causes.put_back(causes);
+            return self.withhold_refresh(index, refreshed, drawn);
+        }
         let now = self.clock.now();
+        let shows_the_lock = self.lock_to_show(index).is_some();
         let output = &mut self.outputs[index];
         let running = &to_show.refreshed.running;
         let shown = output.screen.show(Show {
@@ -124,7 +134,7 @@ impl State {
             ready: to_show.ready,
             aimed: running.aimed,
             last: output.last_refresh,
-            tell: to_show.refreshed.feedback.is_some() || to_show.refreshed.lock.is_some(),
+            tell: to_show.refreshed.feedback.is_some() || shows_the_lock,
         });
         match shown {
             Ok(promised) => self.frame_shown(index, to_show, promised),

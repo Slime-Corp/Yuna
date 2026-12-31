@@ -811,8 +811,8 @@ impl State {
         }
     }
 
-    /// Tells every surface of the windows, the layer surfaces and the lock surface shown on output
-    /// `id`, their popups' included, the output's scale.
+    /// Tells every surface of the windows and the layer surfaces shown on output `id`, their popups'
+    /// included, and of its lock surface, shown yet or not, the output's scale.
     fn tell_scale_of(&mut self, id: OutputId) {
         let shown: Vec<WlSurface> = self
             .toplevels
@@ -823,7 +823,7 @@ impl State {
         for root in shown {
             self.for_each_window_tree(&root, |tree| self.tell_preferred_scale(tree, id));
         }
-        let of_the_lock = self.lock_surface_on(id);
+        let of_the_lock = self.lock_surface_made_for(id);
         for surface in self.mapped_layer_surfaces_on(id).iter().chain(&of_the_lock) {
             self.tell_preferred_scale(surface, id);
         }

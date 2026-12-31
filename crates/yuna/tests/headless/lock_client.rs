@@ -9,6 +9,10 @@ use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
     ext_session_lock_v1::{self, ExtSessionLockV1},
 };
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+    wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+};
 use wayland_protocols::wp::presentation_time::client::{
     wp_presentation::WpPresentation,
     wp_presentation_feedback::{self, WpPresentationFeedback},
@@ -45,6 +49,8 @@ pub struct LockSurface {
     pub called_back: usize,
     /// Its presentation feedback, in order: whether each commit was shown.
     pub shown: Vec<bool>,
+    /// Each scale told to it, in 120ths.
+    pub scales: Vec<u32>,
 }
 
 /// A connected locker.
@@ -59,6 +65,7 @@ pub struct Locker {
 pub struct LockerState {
     manager: Option<ExtSessionLockManagerV1>,
     presentation: Option<WpPresentation>,
+    scales: Option<WpFractionalScaleManagerV1>,
     pub locks: Vec<AskedLock>,
     pub surfaces: Vec<LockSurface>,
 }
@@ -156,7 +163,12 @@ impl Locker {
     ) -> usize {
         let index = self.state.surfaces.len();
         let lock = &self.state.locks[lock].lock;
-        let role = lock.get_lock_surface(&surface, output, &self.queue.handle(), index);
+        let handle = self.queue.handle();
+        let role = lock.get_lock_surface(&surface, output, &handle, index);
+        let scales = self.state.scales.as_ref();
+        scales
+            .expect("wp_fractional_scale_manager_v1")
+            .get_fractional_scale(&surface, &handle, index);
         self.state.surfaces.push(LockSurface {
             surface,
             role,
@@ -164,6 +176,7 @@ impl Locker {
             acknowledged: None,
             called_back: 0,
             shown: Vec::new(),
+            scales: Vec::new(),
         });
         index
     }
@@ -248,6 +261,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for LockerState {
             state.manager = Some(registry.bind(name, 1, qh, ()));
         } else if interface == WpPresentation::interface().name {
             state.presentation = Some(registry.bind(name, 1, qh, ()));
+        } else if interface == WpFractionalScaleManagerV1::interface().name {
+            state.scales = Some(registry.bind(name, 1, qh, ()));
         }
     }
 }
@@ -321,5 +336,21 @@ impl Dispatch<WpPresentationFeedback, usize> for LockerState {
     }
 }
 
+impl Dispatch<WpFractionalScaleV1, usize> for LockerState {
+    fn event(
+        state: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        &index: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            state.surfaces[index].scales.push(scale);
+        }
+    }
+}
+
 delegate_noop!(LockerState: ExtSessionLockManagerV1);
+delegate_noop!(LockerState: WpFractionalScaleManagerV1);
 delegate_noop!(LockerState: ignore WpPresentation);

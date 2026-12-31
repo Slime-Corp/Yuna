@@ -74,7 +74,7 @@
 //! A window's popups go with it: drawn just above it, at its rectangle and alpha, called back,
 //! reported presented or discarded, and entering or leaving outputs with its own surfaces.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::ops::Range;
 use std::time::Duration;
@@ -92,6 +92,7 @@ use smithay::wayland::compositor::{
 use smithay::wayland::presentation::{PresentationFeedbackCachedState, Refresh};
 use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
 use wayland_server::Resource;
+use wayland_server::backend::ObjectId;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_layout::Placed;
 use yuna_motion::{Change, Drawn, Frame};
@@ -587,7 +588,7 @@ impl State {
             began,
             on_the_loop,
             feedback: self.take_feedback(index, shown, &menus, of_the_lock.as_ref()),
-            lock: self.lock_to_show(index),
+            lock: self.session_lock.number(),
         };
         match drawing {
             Ok(Some(given)) => self.frame_given(index, refreshed, given),
@@ -990,6 +991,7 @@ impl State {
         let due = menus
             .chain(layers)
             .chain(self.hidden_frames.earliest())
+            .chain(self.drawing.lock_frames.earliest())
             .min();
         self.clock.disarm(Deadline::HiddenFrames);
         if let Some(at) = due {
@@ -1028,7 +1030,55 @@ impl State {
                 self.send_layer_surface_frames(&surface, now);
             }
         }
+        for surface in self.drawing.lock_frames.take_due(now) {
+            self.counters.frame_callbacks += send_frame_callbacks(&surface, now);
+        }
         self.arm_hidden_frames();
+    }
+
+    /// The lock surface `surface`, which no output shows, may wait for frame callbacks: they come
+    /// [`HIDDEN_FRAME_INTERVAL`] later, so that a locker that waits for them before it hears that
+    /// its output went, or that its lock is over, never waits for ever.
+    pub(crate) fn unshown_lock_surface_waits(&mut self, surface: &WlSurface) {
+        let id = surface.id();
+        if self.drawing.lock_frames.waits.contains_key(&id) || !waits_for_frame(surface) {
+            return;
+        }
+        let due = self.clock.now().saturating_add(HIDDEN_FRAME_INTERVAL);
+        let LockFrames { frames, waits } = &mut self.drawing.lock_frames;
+        waits.insert(id, frames.add(due, surface.clone()));
+        self.clock.arm(Deadline::HiddenFrames, due);
+    }
+
+    /// The lock surface `surface` is gone.
+    pub(crate) fn lock_surface_stops_waiting(&mut self, surface: &WlSurface) {
+        let LockFrames { frames, waits } = &mut self.drawing.lock_frames;
+        if let Some(wait) = waits.remove(&surface.id()) {
+            frames.remove(wait);
+        }
+    }
+}
+
+/// The lock surfaces that no output shows any more and that wait for frame callbacks. Each counts
+/// once, until they are sent or it goes: a client makes as many as it likes, and none costs a walk
+/// of the others.
+#[derive(Debug, Default)]
+pub(crate) struct LockFrames {
+    frames: HiddenFrames,
+    waits: HashMap<ObjectId, HiddenWait>,
+}
+
+impl LockFrames {
+    fn earliest(&self) -> Option<Duration> {
+        self.frames.earliest()
+    }
+
+    fn take_due(&mut self, now: Duration) -> Vec<WlSurface> {
+        let due = self.frames.take_due(now);
+        for surface in &due {
+            self.waits.remove(&surface.id());
+        }
+        due
     }
 }
 

@@ -400,3 +400,20 @@ fn the_keyboard_is_on_the_surface_pressed_last_else_on_the_first_shown() {
     module.lock_surface_destroyed(&id(1, 31));
     assert_eq!(module.keyboard_focus(), Some(&id(1, 20)));
 }
+
+/// The first shown, though another was made before it: a password being typed stays on one surface.
+#[test]
+fn the_keyboard_stays_on_the_first_shown_when_one_made_before_it_shows() {
+    let view = two_outputs();
+    let mut module = SessionLock::default();
+    ask(&mut module, 1, 10);
+    for (surface, output) in [(20, FIRST), (30, SECOND)] {
+        let told = configures(&ask_surface(&mut module, &view, (1, 10), surface, output));
+        acknowledge(&mut module, &view, object(1, surface + 1), told[0].serial);
+    }
+    assert_eq!(module.keyboard_focus(), None);
+    module.surface_applied(&id(1, 30), true, true);
+    assert_eq!(module.keyboard_focus(), Some(&id(1, 30)));
+    module.surface_applied(&id(1, 20), true, true);
+    assert_eq!(module.keyboard_focus(), Some(&id(1, 30)));
+}

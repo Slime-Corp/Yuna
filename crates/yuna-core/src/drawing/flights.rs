@@ -87,7 +87,7 @@ pub(crate) struct Refreshed {
     pub on_the_loop: Duration,
     /// The presentation feedback of what it shows; none when nobody asked any.
     pub feedback: Option<TakenFeedback>,
-    /// The session's lock it shows, while its output showed no frame of it yet.
+    /// The session's lock it was drawn under; none while unlocked.
     pub lock: Option<LockNumber>,
 }
 
@@ -646,7 +646,7 @@ impl State {
         };
         let feedback = refreshed.feedback.take();
         // A frame that was not drawn may show one from before the lock.
-        let lock = refreshed.lock.take().filter(|_| drawn.is_some());
+        let lock = drawn.and_then(|_| self.lock_to_show(index));
         let (frame, is_late) = (refreshed.running.frame, refreshed.running.late);
         self.record_frame(index, refreshed, outcome, drawn, Some(at));
         let output = &mut self.outputs[index];
@@ -685,6 +685,20 @@ impl State {
             why
         };
         self.fail_captures(id, why, Failure::ForNow);
+        self.record_frame(index, refreshed, FrameOutcome::Failed, drawn, None);
+    }
+
+    /// Output `index`'s refresh drew a frame that its screen is not to be given: the session was
+    /// locked or unlocked since. The captures that waited for it take the next one already.
+    pub(crate) fn withhold_refresh(
+        &mut self,
+        index: usize,
+        mut refreshed: Refreshed,
+        drawn: Option<Duration>,
+    ) {
+        if let Some(mut feedback) = refreshed.feedback.take() {
+            feedback.discarded();
+        }
         self.record_frame(index, refreshed, FrameOutcome::Failed, drawn, None);
     }
 

@@ -135,7 +135,7 @@ struct Lock {
     number: LockNumber,
     /// None once its locker is dead.
     holder: Option<Holder>,
-    /// The holder's, in the order they were made: one an output at most.
+    /// The holder's, one an output at most: those that show, in the order they came to, then the others.
     surfaces: Vec<LockSurface>,
     /// The surface pressed last, which takes the keyboard.
     pressed: Option<ObjectId>,
@@ -235,6 +235,12 @@ impl SessionLock {
         Some(&shown.surface)
     }
 
+    /// The surface made for `output`, shown yet or not.
+    pub(crate) fn made_for(&self, output: OutputId) -> Option<&ObjectId> {
+        let mut surfaces = self.held.as_ref()?.surfaces.iter();
+        Some(&surfaces.find(|it| it.output == output)?.surface)
+    }
+
     /// The output of the lock surface `surface`, shown yet or not.
     pub(crate) fn output_of(&self, surface: &ObjectId) -> Option<OutputId> {
         let mut surfaces = self.held.as_ref()?.surfaces.iter();
@@ -242,7 +248,7 @@ impl SessionLock {
     }
 
     /// The surface that has the keyboard while the session is locked: the one pressed last, else the
-    /// first made that shows.
+    /// first shown.
     pub(crate) fn keyboard_focus(&self) -> Option<&ObjectId> {
         let lock = self.held.as_ref()?;
         let shown = || lock.surfaces.iter().filter(|it| it.is_shown);
@@ -462,13 +468,19 @@ impl SessionLock {
         has_buffer: bool,
         content: bool,
     ) -> Vec<SessionLockChange> {
-        let Some(shown) = self.surface_mut(|it| it.surface == *surface) else {
+        let Some(Lock { surfaces, .. }) = &mut self.held else {
             return Vec::new();
         };
-        let output = shown.output;
+        let Some(at) = surfaces.iter().position(|it| it.surface == *surface) else {
+            return Vec::new();
+        };
+        let output = surfaces[at].output;
         let mut changes = Vec::new();
-        if has_buffer && !shown.is_shown {
-            shown.is_shown = true;
+        if has_buffer && !surfaces[at].is_shown {
+            // Those that show come first, in the order they came to.
+            let shown = surfaces.iter().filter(|it| it.is_shown).count();
+            surfaces[at].is_shown = true;
+            surfaces[shown..=at].rotate_right(1);
             changes.push(SessionLockChange::EnterOutput {
                 surface: surface.clone(),
                 output,

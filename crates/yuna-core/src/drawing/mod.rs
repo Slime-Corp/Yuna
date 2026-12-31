@@ -28,7 +28,7 @@ use capture::{CaptureTicket, PendingCapture, WatchedFrame};
 use captures_out::{CapturesOut, ClientEnd};
 use changes::{Watch, Watches};
 use flights::FramesOut;
-use frames::FrameLists;
+use frames::{FrameLists, LockFrames};
 use named_cursors::NamedCursors;
 use recovery::Recovery;
 use render::{Device, Target};
@@ -61,6 +61,8 @@ pub(crate) struct Drawing {
     scene_feed: Option<SceneFeed>,
     /// The lists each refresh fills anew (`frames.rs`).
     frame_lists: FrameLists,
+    /// The lock surfaces that no output shows, waiting to be called back (`frames.rs`).
+    lock_frames: LockFrames,
     /// The frames the GPU draws, beside those their outputs hold (`flights.rs`).
     frames_out: FramesOut,
     /// What was tried since the last frame drawn, of what failed (`recovery.rs`).
@@ -80,6 +82,7 @@ impl Drawing {
             renderer,
             scene_feed: None,
             frame_lists: FrameLists::default(),
+            lock_frames: LockFrames::default(),
             frames_out: FramesOut::new(),
             recovery: Recovery::new(device.clone()),
             buffers_changed: false,

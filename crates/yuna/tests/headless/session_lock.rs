@@ -14,8 +14,8 @@ use proptest::prelude::*;
 use serde_json::json;
 use yuna_clock::ClockMode;
 use yuna_core::{
-    BUTTON_LEFT, CaptureSize, CaptureTarget, CaptureTicket, Compositor, HeldFrames, LOCKED,
-    OutputMode,
+    BUTTON_LEFT, CaptureSize, CaptureTarget, CaptureTicket, Compositor, FrameOutcome, HeldFrames,
+    LOCKED, OutputMode, PageLimits,
 };
 use yuna_ipc::Command;
 use yuna_types::{OutputId, PixelRect, WindowId};
@@ -88,6 +88,22 @@ fn distinct(pixels: impl Iterator<Item = u32>) -> BTreeSet<u32> {
     pixels
         .filter(|&pixel| last.replace(pixel) != Some(pixel))
         .collect()
+}
+
+/// The outcomes of `output`'s frames after number `after`.
+fn outcomes_since(compositor: &Compositor, output: OutputId, after: u64) -> Vec<FrameOutcome> {
+    let limits = PageLimits {
+        frames: 100,
+        records: 100,
+    };
+    let page = compositor.frames(output, after, limits);
+    let frames = page.expect("the output's frames").frames;
+    frames.iter().map(|frame| frame.outcome).collect()
+}
+
+/// The number of `output`'s last frame.
+fn last_frame(compositor: &Compositor, output: OutputId) -> u64 {
+    outcomes_since(compositor, output, 0).len() as u64
 }
 
 /// The colours of an image of `R, G, B` pixels.
@@ -485,10 +501,14 @@ fn a_capture_of_a_frame_in_flight_as_the_session_locks_waits_for_the_next() {
     run_armed_deadlines(&mut session.compositor);
     assert!(session.compositor.is_drawing());
     let during = session.capture(session.whole()).expect("a capture");
+    let last = last_frame(&session.compositor, session.output);
     locker.lock();
     locker.roundtrip(&mut session.compositor);
     session.compositor.hold_frames(HeldFrames::Free);
     session.settle();
+    // Nor is that frame given to the output's screen.
+    let outcomes = outcomes_since(&session.compositor, session.output, last);
+    assert_eq!(outcomes, [FrameOutcome::Failed, FrameOutcome::Drawn]);
     let captures = session.compositor.take_captures();
     assert_eq!(captures.len(), 2);
     for (ticket, image) in captures {
@@ -1163,6 +1183,85 @@ fn a_gpu_lost_while_locked_shows_nothing_of_the_session() {
     assert!(session.colours().contains(&RED));
 }
 
+/// A lock surface whose output goes is called back a second after it asks, not never: a locker may wait
+/// for that before it hears that the output went. Nothing wakes Yuna once it asks no more.
+#[test]
+fn a_lock_surface_without_an_output_is_still_called_back() {
+    let mut session = Session::new();
+    let second = session.compositor.add_output(small_output());
+    let second = second.expect("another output");
+    session.settle();
+    let mut locker = Locker::connect(&mut session.compositor);
+    let lock = locker.lock();
+    session.show(&mut locker, lock, FIRST, GREEN);
+    let name = format!("HEADLESS-{}", second.0);
+    session.show(&mut locker, lock, &name, BLUE);
+    // Asked while the output still draws the frame before, so that it goes without an answer.
+    session.compositor.hold_frames(HeldFrames::InFlight);
+    locker.show_again(1, GREEN);
+    locker.roundtrip(&mut session.compositor);
+    run_armed_deadlines(&mut session.compositor);
+    assert!(session.compositor.is_drawing());
+    let before = locker.surface(1).called_back;
+    let told = locker.surface(1).shown.len();
+    locker.ask_frame(1);
+    locker.surface(1).surface.commit();
+    locker.roundtrip(&mut session.compositor);
+    session
+        .compositor
+        .remove_output(second)
+        .expect("it is removed");
+    session.compositor.hold_frames(HeldFrames::Free);
+    locker.roundtrip(&mut session.compositor);
+    assert_eq!(locker.surface(1).called_back, before);
+    session.settle();
+    locker.roundtrip(&mut session.compositor);
+    assert_eq!(locker.surface(1).called_back, before + 1);
+    assert_eq!(locker.surface(1).shown[told..], [false]);
+
+    locker.ask_frame(1);
+    locker.surface(1).surface.commit();
+    locker.roundtrip(&mut session.compositor);
+    session
+        .compositor
+        .advance(Duration::from_millis(990))
+        .expect("the clock moves");
+    locker.roundtrip(&mut session.compositor);
+    assert_eq!(locker.surface(1).called_back, before + 1, "once a second");
+    session.settle();
+    locker.roundtrip(&mut session.compositor);
+    assert_eq!(locker.surface(1).called_back, before + 2);
+    assert_eq!(locker.surface(1).shown[told..], [false, false]);
+
+    // One that goes as it waits leaves nothing to do.
+    locker.ask_frame(1);
+    locker.surface(1).surface.commit();
+    locker.roundtrip(&mut session.compositor);
+    locker.surface(1).role.destroy();
+    locker.surface(1).surface.destroy();
+    locker.roundtrip(&mut session.compositor);
+    session.settle();
+    assert_rests(&mut session.compositor);
+}
+
+/// An output given another scale tells its lock surface, though it has drawn nothing yet: its client
+/// then draws once, at the right one.
+#[test]
+fn a_lock_surface_that_did_not_draw_yet_is_told_a_new_scale() {
+    let mut session = Session::new();
+    let mut locker = Locker::connect(&mut session.compositor);
+    let lock = locker.lock();
+    let index = locker.add_surface(lock, FIRST);
+    locker.roundtrip(&mut session.compositor);
+    let mode = OutputMode::new(WHOLE.0, WHOLE.1, 60.0, 2.0).expect("a mode");
+    let configured = session.compositor.configure_output(session.output, mode);
+    configured.expect("another scale");
+    locker.roundtrip(&mut session.compositor);
+    assert_eq!(locker.surface(index).scales.last(), Some(&240));
+    let half = (WHOLE.0 / 2, WHOLE.1 / 2);
+    assert_eq!(locker.told_size(index), Some(half));
+}
+
 /// A surface may be drawn at its output's own pixels: by its viewport at 1.5, its size told in logical
 /// units.
 #[test]
@@ -1506,16 +1605,11 @@ fn run_story(steps: &[Step]) {
                 "{events:?}"
             );
         }
+        // Told yet or not, and though its locker died.
         if session.compositor.is_locked() {
-            let told = |locker: &Locker| {
-                let mut locks = locker.state.locks.iter();
-                locks.any(|lock| lock.locked > 0 && lock.is_live())
-            };
-            if lockers.0.iter().flatten().any(told) {
-                for output in session.compositor.outputs() {
-                    let shown = session.shown_by_a_capture(output);
-                    assert!(is_locked_image(&shown), "{shown:x?}");
-                }
+            for output in session.compositor.outputs() {
+                let shown = session.shown_by_a_capture(output);
+                assert!(is_locked_image(&shown), "{shown:x?}");
             }
         }
     }

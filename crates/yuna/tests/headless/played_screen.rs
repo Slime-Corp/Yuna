@@ -16,6 +16,7 @@ use yuna_motion::{Change, Motion};
 use yuna_types::{Direction, OutputId, PixelRect, WindowId};
 
 use crate::client::{Client, Feedback, Kind, State};
+use crate::lock_client::Locker;
 use crate::motion::{animations, full_hd, open_full_width_columns, operate_on_idle};
 use crate::{
     BLUE, LEAD, OUTPUT, PERIOD, RED, advance_clock_to, advance_to, assert_rests, boundary,
@@ -390,6 +391,33 @@ fn a_frame_a_busy_screen_did_not_take_is_given_again() {
     assert!(frames[0].is_late());
     assert_eq!(frames[0].drawn, Some(boundary(start, k)));
     assert_eq!(story.shown_on(OUTPUT), RED_SHOWN);
+    assert_rests(&mut story.compositor);
+}
+
+/// A frame of the session that waits for a busy screen as the session locks is never given to it: its
+/// client is told that it did not show, and the next frame is the lock's.
+#[test]
+fn a_frame_a_busy_screen_did_not_take_before_the_lock_never_shows() {
+    let mut story = Story::new(ClockMode::Manual);
+    let mut locker = Locker::connect(&mut story.compositor);
+    story.settle();
+    story.at_a_refresh();
+    let (before, drawn) = (story.last_frame(), story.drawn());
+    story.player.be_busy(OUTPUT, 10);
+    story.commit(BLUE);
+    story.round();
+    assert_eq!(story.drawn(), drawn + 1, "it waits for its screen");
+    let lock = locker.lock();
+    locker.roundtrip(&mut story.compositor);
+    story.settle();
+    locker.roundtrip(&mut story.compositor);
+    assert!(locker.is_told(lock));
+    assert_eq!(story.feedback(), [Feedback::Discarded]);
+    assert_eq!(
+        story.outcomes_since(before),
+        [FrameOutcome::Failed, FrameOutcome::Drawn]
+    );
+    assert_eq!(story.shown_on(OUTPUT), [0, 0, 0, 255]);
     assert_rests(&mut story.compositor);
 }
 

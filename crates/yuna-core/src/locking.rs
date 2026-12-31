@@ -4,7 +4,7 @@
 //!
 //! - **The picture.** From the lock's request on, no image of an output is what it shows: each is
 //!   drawn whole, the scene locked (`scene/mod.rs`), and the captures that waited for a frame drawn
-//!   before take the next one. The windows, the layer surfaces and the X11 menus count as hidden
+//!   before take the next one. One drawn before and not given to its screen yet never is (`showing.rs`). The windows, the layer surfaces and the X11 menus count as hidden
 //!   until the unlock, by the way that hides a window from its outputs (`frames.rs`).
 //! - **The input.** The seat lets go of what held it, a menu, a drag, a button pressed; then the
 //!   keyboard is the lock surface's, and nothing else is found under the pointer
@@ -141,6 +141,7 @@ impl State {
                         let shown = &self.outputs[index].output;
                         with_surfaces_surface_tree(&surface, |it, _| shown.leave(it));
                         discard_presentation_feedback(&surface);
+                        self.unshown_lock_surface_waits(&surface);
                     }
                 }
                 SessionLockChange::UpdateKeyboardFocus => self.focus_keyboard(),
@@ -217,6 +218,11 @@ impl State {
         self.wl_surface_of(self.session_lock.shown_on(id)?)
     }
 
+    /// The lock surface made for output `id`, shown yet or not.
+    pub(crate) fn lock_surface_made_for(&self, id: OutputId) -> Option<WlSurface> {
+        self.wl_surface_of(self.session_lock.made_for(id)?)
+    }
+
     /// The surface that has the keyboard while the session is locked.
     pub(crate) fn lock_keyboard_focus(&self) -> Option<WlSurface> {
         self.wl_surface_of(self.session_lock.keyboard_focus()?)
@@ -268,6 +274,9 @@ impl State {
             for surface in surfaces {
                 self.outputs[index].output.enter(surface);
             }
+        } else {
+            discard_presentation_feedback(root);
+            self.unshown_lock_surface_waits(root);
         }
         self.run_session_lock(|lock, _| lock.surface_applied(&id, has_buffer, content));
     }
@@ -276,6 +285,7 @@ impl State {
     pub(crate) fn lock_surface_gone(&mut self, surface: &WlSurface) {
         let id = ObjectId::from_raw(surface.id());
         self.run_session_lock(|lock, _| lock.surface_destroyed(&id));
+        self.lock_surface_stops_waiting(surface);
     }
 
     /// Output `id` changed size or scale.
