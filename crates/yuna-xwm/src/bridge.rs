@@ -1628,6 +1628,7 @@ impl<'a> Bridge<'a> {
 
     /// Moves every transfer as far as it goes without waiting, and ends those that made no
     /// progress for [`X11_TRANSFER_TIMEOUT`], an owner's `TARGETS` that never came among them.
+    /// Gives the turn back between two: each may copy 256 KiB, and the seat's together a frame's time.
     pub(super) async fn run(&mut self) -> Result<(), Failure> {
         let now = self.shared.now();
         for selection in Selection::BOTH {
@@ -1639,7 +1640,10 @@ impl<'a> Bridge<'a> {
             }
         }
         let windows: Vec<Window> = self.to_wayland.keys().copied().collect();
-        for window in windows {
+        for (nth, window) in windows.into_iter().enumerate() {
+            if nth > 0 {
+                self.shared.pause().await;
+            }
             let late = self
                 .to_wayland
                 .get(&window)
@@ -1651,7 +1655,10 @@ impl<'a> Bridge<'a> {
             }
         }
         let transfers: Vec<u64> = self.to_x11.keys().copied().collect();
-        for transfer in transfers {
+        for (nth, transfer) in transfers.into_iter().enumerate() {
+            if nth > 0 {
+                self.shared.pause().await;
+            }
             let late = self
                 .to_x11
                 .get(&transfer)

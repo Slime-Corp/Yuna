@@ -112,6 +112,13 @@ impl Writes {
         running.chain(self.unstarted.iter().map(|asked| asked.reader))
     }
 
+    /// Whether one more write may run for `reader`: within [`MAX_CLIPBOARD_WRITES_PER_CLIENT`] and
+    /// [`MAX_CLIPBOARD_WRITES`].
+    fn has_room_for(&self, reader: Reader) -> bool {
+        let its_own = self.readers().filter(|of| *of == reader).count();
+        its_own < MAX_CLIPBOARD_WRITES_PER_CLIENT && self.readers().count() < MAX_CLIPBOARD_WRITES
+    }
+
     /// Starts `asked`, a write of an agent's selection of `seat`: as much
     /// as the pipe takes now, then, while some is left, as it takes more. The pipe closes once
     /// the text is written, [`CLIPBOARD_TIMEOUT`] passes without progress, or it fails.
@@ -212,10 +219,7 @@ impl State {
         text: Arc<[u8]>,
     ) -> bool {
         let writes = &mut self.serving.selections.writes;
-        let its_own = |of: &Reader| *of == reader;
-        if writes.readers().count() >= MAX_CLIPBOARD_WRITES
-            || writes.readers().filter(its_own).count() >= MAX_CLIPBOARD_WRITES_PER_CLIENT
-        {
+        if !writes.has_room_for(reader) {
             tracing::debug!("a read of an agent's selection is refused: too many writes run");
             return false;
         }
@@ -267,5 +271,38 @@ impl State {
         for asked in std::mem::take(&mut writes.unstarted) {
             writes.start_write(seat, asked, handle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selection::reader_pipe;
+
+    /// The writes count for the X11 program that reads, not for X11's together: one with its share
+    /// leaves another its own, until the seat's bound.
+    #[test]
+    fn an_x11_program_has_its_own_share_of_the_reads_of_an_agents_text() {
+        let mut writes = Writes::default();
+        let program = |client| Reader::X11 { server: 1, client };
+        let programs = MAX_CLIPBOARD_WRITES / MAX_CLIPBOARD_WRITES_PER_CLIENT;
+        for client in 0..programs as u32 {
+            for _ in 0..MAX_CLIPBOARD_WRITES_PER_CLIENT {
+                assert!(writes.has_room_for(program(client)), "within its share");
+                let Some((_, pipe)) = reader_pipe() else {
+                    panic!("a pipe");
+                };
+                writes.unstarted.push(Asked {
+                    reader: program(client),
+                    pipe,
+                    text: Arc::from(&b"Yuna"[..]),
+                });
+            }
+            assert!(!writes.has_room_for(program(client)), "past its share");
+        }
+        let next = program(programs as u32);
+        assert!(!writes.has_room_for(next), "past the seat's bound");
+        writes.unstarted.pop();
+        assert!(writes.has_room_for(next));
     }
 }

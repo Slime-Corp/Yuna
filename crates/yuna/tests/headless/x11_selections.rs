@@ -1129,11 +1129,11 @@ fn reads_past_the_transfers_at_once_are_refused_and_the_others_end_in_time() {
 }
 
 /// A Wayland program reads an X11 copy as often as it may, and its owner answers none of these reads:
-/// another program's read reaches the owner all the same, and is served whole before the first ones
-/// run out of time.
+/// another program's read reaches the owner all the same, and is served whole while the first ones
+/// wait, the manual clock held so that they never run out of time.
 #[test]
 fn a_program_with_all_its_reads_waiting_keeps_no_other_from_an_x11_copy() {
-    let mut seat = X11Seat::new("clip-shares", &[at_1_5()], ClockMode::Real, off());
+    let mut seat = X11Seat::new("clip-shares", &[at_1_5()], ClockMode::Manual, off());
     let client = seat.client();
     let mut wl = SelectionClient::connect(&mut seat.compositor);
     open_wayland_window(&mut seat, &mut wl);
@@ -1164,29 +1164,26 @@ fn a_program_with_all_its_reads_waiting_keeps_no_other_from_an_x11_copy() {
             last_offer(&wl, clipboard)
         },
     );
-    let asked = Instant::now();
     let pipes: Vec<Pipe> = (0..=MAX_X11_TRANSFERS_PER_CLIENT)
         .map(|_| wl.receive(offer, TEXT))
         .collect();
     wl.client.send();
     let text = b"for the other program".to_vec();
     let expected = text.clone();
-    let (client, ()) = step_pumping(&mut seat.compositor, client, pump, move |client| {
+    let (client, ()) = step_pumping(&mut seat.compositor, client, pump_held, move |client| {
         for _ in 0..MAX_X11_TRANSFERS_PER_CLIENT {
             next_request(client, owner)?;
         }
         Ok(())
     });
-    wait(
-        &mut seat.compositor,
-        "the read past its share is refused",
-        |compositor| {
-            pump(compositor);
-            pipes[MAX_X11_TRANSFERS_PER_CLIENT]
-                .writer_closed()
-                .then_some(())
-        },
-    );
+    let patience = Instant::now() + PATIENCE;
+    while !pipes[MAX_X11_TRANSFERS_PER_CLIENT].writer_closed() {
+        assert!(
+            Instant::now() < patience,
+            "the read past its share is never refused"
+        );
+        pump_held(&mut seat.compositor);
+    }
     let mut paste = WaylandPaste::default();
     let control = |event: &SelectionEvent| match *event {
         SelectionEvent::ControlClipboard(offer) => Some(offer),
@@ -1196,26 +1193,22 @@ fn a_program_with_all_its_reads_waiting_keeps_no_other_from_an_x11_copy() {
         &mut seat.compositor,
         client,
         |compositor| {
-            pump(compositor);
+            pump_held(compositor);
             paste.advance(&mut other, TEXT, control);
         },
         move |client| serve(client, owner, &text, false),
     );
-    wait(
-        &mut seat.compositor,
-        "the other's paste ends",
-        |compositor| {
-            pump(compositor);
-            paste.advance(&mut other, TEXT, control);
-            paste.ended.map(|_| ())
-        },
-    );
+    let patience = Instant::now() + PATIENCE;
+    while paste.ended.is_none() {
+        assert!(Instant::now() < patience, "the other's paste never ends");
+        pump_held(&mut seat.compositor);
+        paste.advance(&mut other, TEXT, control);
+    }
     assert_eq!(paste.data, expected);
-    let waiting = pipes[..MAX_X11_TRANSFERS_PER_CLIENT].iter();
+    let mut waiting = pipes[..MAX_X11_TRANSFERS_PER_CLIENT].iter();
     assert!(
-        waiting.filter(|pipe| !pipe.writer_closed()).count() == MAX_X11_TRANSFERS_PER_CLIENT,
-        "the first program's reads still wait, {:?} after it asked",
-        asked.elapsed()
+        waiting.all(|pipe| !pipe.writer_closed()),
+        "the first program's reads still wait"
     );
 }
 

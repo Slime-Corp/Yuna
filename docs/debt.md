@@ -993,7 +993,8 @@ Yuna's code were not traced, but where one is named.
   time limit, 5 s: XFixes tells of a client gone only while it owns the selection. Kept: XFixes
   tells no more.
 - An X11 program may name another's window as the one that receives a selection, and so spend that program's
-  share of the transfers. Kept: X11 lets any program act on any window, and tells the owner no more.
+  share of the transfers; with the windows of four programs, all 32 of the seat. Kept: X11 lets any program act on any window, and
+  does not say who asked.
 - An X11 requestor window the manager does not follow, given a Wayland selection through INCR,
   keeps the manager's `PropertyChange` mask for its life: its property changes wake the manager,
   which leaves them. Kept: the wakes are harmless.

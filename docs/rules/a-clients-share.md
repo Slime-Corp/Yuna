@@ -1,7 +1,8 @@
 # What one client may take of what all share
 
 Concerns: `crates/yuna-core/src/dmabuf/protocol.rs`, `crates/yuna-core/src/selection/writes.rs`,
-`crates/yuna-core/src/presentation/protocol.rs`, `crates/yuna-core/src/state.rs`, `crates/yuna-xwm/src/bridge.rs`
+`crates/yuna-core/src/presentation/protocol.rs`, `crates/yuna-core/src/state.rs`, `crates/yuna-xwm/src/bridge.rs`,
+`crates/yuna-core/src/xwayland/selections.rs`, `crates/yuna-core/src/xwayland/drags.rs`
 
 A client that asks too much, broken or hostile, must cost the others nothing: not their frame, not a descriptor, not their turn. This page has the rule, and
 the shares that M2.15 set; the older bounds are still in [ADR-0131](../adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md) and
@@ -25,7 +26,7 @@ the shares that M2.15 set; the older bounds are still in [ADR-0131](../adr/0131-
 - **Between X11 and Wayland, a program has 8 transfers at once each way, and a seat 32** (`MAX_X11_TRANSFERS_PER_CLIENT`,
   `MAX_X11_TRANSFERS`), counted for the program that reads: a Wayland client, an X11 one, or the agents together; a drag's count with the
   clipboard's. An X11 program is the client of the window it names to receive, which X11 lets it choose. Its reads of an agent's text
-  are its own too. Checked by `a_program_with_all_its_reads_waiting_keeps_no_other_from_an_x11_copy` and
+  are its own too (`an_x11_program_has_its_own_share_of_the_reads_of_an_agents_text`). Checked by `a_program_with_all_its_reads_waiting_keeps_no_other_from_an_x11_copy` and
   `an_x11_program_that_takes_nothing_keeps_no_other_from_an_agents_text`.
 - **A Wayland client makes 512 MIME types known to X11, and a seat's clients 4,096** (`MAX_X11_MIME_ATOMS_PER_CLIENT`, `MAX_X11_MIME_ATOMS`):
   Xwayland never forgets one, so that they stay counted once the client left. Past them a new type is not offered to X11; text, and every type X11 knows,

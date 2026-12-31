@@ -289,13 +289,15 @@ fn ever_new_mime_types_make_a_bounded_number_of_atoms() {
         programs.push(wl);
     }
 
-    // Together they had all of the seat's made: a program that made none has none left.
+    // Together they had all of the seat's made: a program that made none has none left. The type
+    // known is the last copy's too: that one may answer first.
     let mut last = SelectionClient::connect_data_control(&mut seat.compositor);
-    let (known, refused) = ("application/x-new-0-0-0", "application/x-one-too-many");
-    last.control_set_clipboard(&[refused, known, TEXT]);
+    let known = format!("application/x-new-{}-0-0", programs.len() - 1);
+    let refused = "application/x-one-too-many";
+    last.control_set_clipboard(&[refused, &known, TEXT]);
     last.roundtrip(&mut seat.compositor);
     let (_client, ()) = step_pumping(&mut seat.compositor, client, pump, move |client| {
-        offered_but_the_new(client, window, known, refused)
+        offered_but_the_new(client, window, &known, refused)
     });
 }
 
