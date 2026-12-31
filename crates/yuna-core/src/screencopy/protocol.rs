@@ -41,8 +41,8 @@ pub(crate) trait ImageCaptureView {
     /// The width and height of `output`, in physical pixels; none for one gone.
     fn output_size(&self, output: OutputId) -> Option<(u32, u32)>;
 
-    /// `buffer`, for a frame of `size`; none if it is gone, is not `wl_shm`, is smaller or of
-    /// another format than [`FORMATS`].
+    /// `buffer`, for a frame of `size`; none if it is gone, is not `wl_shm`, or is of another size or
+    /// format than [`FORMATS`].
     fn frame_buffer(&self, buffer: &ObjectId, size: (u32, u32)) -> Option<Self::Buffer>;
 
     /// The frames that the core has of clients: those of `wlr-screencopy`, those abandoned whose copy
@@ -112,14 +112,21 @@ pub(crate) struct FrameAsked {
     pub with_pointer: bool,
 }
 
+/// A session, over or not.
 #[derive(Debug)]
 struct Session {
-    client: ClientId,
-    /// What it shows; none once it is over.
-    output: Option<OutputId>,
     with_pointer: bool,
     /// Its one frame, until that one's object goes.
     frame: Option<ObjectId>,
+}
+
+/// A session that is not over.
+#[derive(Debug)]
+struct LiveSession {
+    session: ObjectId,
+    client: ClientId,
+    /// What it shows.
+    output: OutputId,
 }
 
 #[derive(Debug)]
@@ -137,6 +144,9 @@ pub(crate) struct ImageCapture {
     /// The cursors' sessions, and whether each gave its session.
     cursor_sessions: FxHashMap<ObjectId, bool>,
     sessions: FxHashMap<ObjectId, Session>,
+    /// Those that are not over, [`MAX_CAPTURE_SESSIONS`] at most: a client may keep any number of the
+    /// others, which no request looks through.
+    live: Vec<LiveSession>,
     frames: FxHashMap<ObjectId, Frame>,
 }
 
@@ -226,9 +236,14 @@ impl ImageCapture {
         size: Option<(u32, u32)>,
         with_pointer: bool,
     ) -> ImageCaptureChange<B> {
+        if let Some(output) = output {
+            self.live.push(LiveSession {
+                session: session.id().clone(),
+                client: session.client().clone(),
+                output,
+            });
+        }
         let kept = Session {
-            client: session.client().clone(),
-            output,
             with_pointer,
             frame: None,
         };
@@ -329,7 +344,8 @@ impl ImageCapture {
         into: ObjectId,
     ) -> Result<(FrameAsked, V::Buffer), FailureReason> {
         let session = self.sessions.get(&of).ok_or(FailureReason::Stopped)?;
-        let output = session.output.ok_or(FailureReason::Stopped)?;
+        let live = self.live.iter().find(|live| live.session == of);
+        let output = live.ok_or(FailureReason::Stopped)?.output;
         let size = view.output_size(output).ok_or(FailureReason::Stopped)?;
         let buffer = view.frame_buffer(&into, size);
         let buffer = buffer.ok_or(FailureReason::BufferConstraints)?;
@@ -367,6 +383,7 @@ impl ImageCapture {
             ObjectKind::Session => {
                 // Its frame goes on.
                 self.sessions.remove(object)?;
+                self.live.retain(|live| live.session != *object);
                 Some(ImageCaptureChange::SessionGone(object.clone()))
             }
             ObjectKind::Frame => {
@@ -387,9 +404,7 @@ impl ImageCapture {
         // A frame outlives its session, which counts for it before.
         let is_over = |session: &ObjectId| !self.is_live(session);
         let frames = view.frames_held(client, &is_over);
-        let live = self.sessions.values();
-        let live = live.filter(|session| session.output.is_some());
-        let sessions = Held::count(client, live.map(|session| &session.client));
+        let sessions = Held::count(client, self.live.iter().map(|live| &live.client));
         let held = Held {
             by_client: frames.by_client + sessions.by_client,
             in_all: frames.in_all + sessions.in_all,
@@ -399,26 +414,20 @@ impl ImageCapture {
 
     /// Whether `session` is there, and not over.
     pub(crate) fn is_live(&self, session: &ObjectId) -> bool {
-        let session = self.sessions.get(session);
-        session.is_some_and(|session| session.output.is_some())
+        self.live.iter().any(|live| live.session == *session)
     }
 
     /// The live sessions of `output`, to be told its size.
     pub(crate) fn sessions_of(&self, output: OutputId) -> impl Iterator<Item = &ObjectId> {
-        let sessions = self.sessions.iter();
-        sessions.filter_map(move |(id, session)| (session.output == Some(output)).then_some(id))
+        let live = self.live.iter();
+        live.filter(move |live| live.output == output)
+            .map(|live| &live.session)
     }
 
     /// Ends the sessions of `output`, which goes: those to tell so.
     pub(crate) fn end_sessions_of(&mut self, output: OutputId) -> Vec<ObjectId> {
-        let sessions = self.sessions.iter_mut();
-        let ended = sessions.filter(|(_, session)| session.output == Some(output));
-        ended
-            .map(|(id, session)| {
-                session.output = None;
-                id.clone()
-            })
-            .collect()
+        let ended = self.live.extract_if(.., |live| live.output == output);
+        ended.map(|live| live.session).collect()
     }
 
     /// How many objects it keeps a record of.

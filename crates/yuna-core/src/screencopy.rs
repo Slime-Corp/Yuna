@@ -145,8 +145,8 @@ impl ImageCaptureView for State {
     fn frame_buffer(&self, buffer: &ObjectId, (width, height): (u32, u32)) -> Option<ShmBuffer> {
         let buffer = self.wl_buffer_of(buffer)?;
         let fits = with_buffer_contents(&buffer, |_, _, buffer| {
-            u32::try_from(buffer.width).is_ok_and(|given| given >= width)
-                && u32::try_from(buffer.height).is_ok_and(|given| given >= height)
+            u32::try_from(buffer.width) == Ok(width)
+                && u32::try_from(buffer.height) == Ok(height)
                 && FORMATS.contains(&(buffer.format as u32))
         });
         matches!(fits, Ok(true)).then_some(ShmBuffer(buffer))
@@ -222,6 +222,9 @@ impl State {
                 for event in size.into_iter().flat_map(constraints) {
                     display.send_capture_session_event(&session, event);
                 }
+                if over && size.is_some() {
+                    tracing::debug!("a capture session past the bounds is stopped");
+                }
                 if over {
                     display.send_capture_session_event(&session, SessionEvent::Stopped);
                 }
@@ -236,6 +239,9 @@ impl State {
                 self.queue_capture(output, last_copied, Destination::Client(frame, buffer));
             }
             ImageCaptureChange::Failed(frame, reason) => {
+                if reason == FailureReason::Unknown {
+                    tracing::debug!("a frame past the captures' bounds fails");
+                }
                 display.send_capture_frame_event(&frame, FrameEvent::Failed(reason));
             }
             ImageCaptureChange::FrameGone(gone) => {
