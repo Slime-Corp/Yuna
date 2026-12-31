@@ -602,11 +602,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - A `clipboard get` of a Wayland program that closes its pipe at once answers empty data, as a
   paste would: nothing tells a refusal from an empty copy. Kept: Wayland gives a source no way to
   refuse.
-- The transfers between X11 and Wayland are bounded per seat, not per program: 8 at once each way,
-  each ended after 5 s without progress. A Wayland client that starts 8 reads of X11 data and never
-  drains them holds every other program's paste of it, up to that limit, at a time; an X11 program
-  that starts 8 requests, the same for X11, and for its reads of an agent's text, which count as one
-  client's. It is one seat and one user's programs. Paid at Stage 2a, M2.17 (the X11 manager).
 - An offer that a client keeps keeps the text it offered, an agent's, 256 KiB at most, until the client
   destroys it. Kept: a client's memory of its own is worth as much.
 - A press aimed at a capture is let through when what it aims at changed and is not drawn yet: Yuna
@@ -1008,9 +1003,9 @@ Yuna's code were not traced, but where one is named.
 - An X11 owner that lost its selection, then exits mid-transfer, ends its transfers only at the
   time limit, 5 s: XFixes tells of a client gone only while it owns the selection. Kept: XFixes
   tells no more.
-- The bound on the MIME types made known to X11, 4,096 (`MAX_X11_MIME_ATOMS`), is the seat's, not
-  each program's: one that offers thousands of invented types keeps the others from offering X11 a
-  type it never saw, until Xwayland starts again. Paid at Stage 2a, M2.17 (the X11 manager).
+- An X11 program may name another's window as the one that receives a selection, and so spend that program's
+  share of the transfers; with the windows of four programs, all 32 of the seat. Kept: X11 lets any program act on any window, and
+  does not say who asked.
 - An X11 requestor window the manager does not follow, given a Wayland selection through INCR,
   keeps the manager's `PropertyChange` mask for its life: its property changes wake the manager,
   which leaves them. Kept: the wakes are harmless.

@@ -32,9 +32,9 @@ use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
 
-use super::{DragSource, MAX_DEVICES_PER_CLIENT, SelectionOwner};
+use super::{DragSource, MAX_DEVICES_PER_CLIENT, Reader, SelectionOwner};
 use crate::locks::lock;
-use crate::state::{State, is_trusted};
+use crate::state::{State, client_number, is_trusted, number_of};
 use yuna_types::Selection;
 
 /// How many MIME types a source offers, and how many bytes their names hold together. A program
@@ -187,6 +187,16 @@ pub(crate) enum ClientSource {
 }
 
 impl ClientSource {
+    /// The client it is of: none once that client left.
+    pub(super) fn client(&self) -> Option<yuna_types::ClientId> {
+        let number = match self {
+            ClientSource::Data(source) => client_number(source),
+            ClientSource::Primary(source) => client_number(source),
+            ClientSource::Control(source) => client_number(source),
+        };
+        number.map(yuna_types::ClientId)
+    }
+
     /// What it offers; its data is always there, even once it is destroyed.
     fn data(&self) -> Option<&Offers> {
         match self {
@@ -472,8 +482,11 @@ fn receive(
     pipe: OwnedFd,
 ) {
     if offer.owner.offers(&mime_type) {
-        let reader = yuna_wayland::ClientId::from_raw(client.id());
-        state.send_selection(&offer.owner, mime_type, pipe, Some(reader));
+        // A client always has a number: a read without one would end at once.
+        if let Some(number) = number_of(client) {
+            let reader = Reader::Client(yuna_types::ClientId(number));
+            state.send_selection(&offer.owner, mime_type, pipe, reader);
+        }
     } else {
         tracing::debug!("a read of a selection is left: its type was not offered");
     }

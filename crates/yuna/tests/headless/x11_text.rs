@@ -11,7 +11,7 @@ use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, PropMode, Window};
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
-use yuna_xwm::MAX_X11_MIME_ATOMS;
+use yuna_xwm::{MAX_X11_MIME_ATOMS, MAX_X11_MIME_ATOMS_PER_CLIENT};
 
 use crate::selection_client::SelectionClient;
 use crate::x11_client::{X11Client, step_pumping};
@@ -215,67 +215,89 @@ fn has_atom(client: &X11Client, name: &str) -> Result<bool, String> {
     Ok(reply.atom != x11rb::NONE)
 }
 
-/// A Wayland program copies ever new MIME types, 64 a copy: Xwayland, which never frees an atom,
-/// is asked to make [`MAX_X11_MIME_ATOMS`] at most. Past them, a new type is not offered to X11,
-/// while text, and a type X11 knows already, still are.
+/// The X11 window `window` is offered text and `known`, a type X11 knows already, but not
+/// `refused`, a new one of the same copy, of which Xwayland made no atom.
+fn offered_but_the_new(
+    client: &mut X11Client,
+    window: Window,
+    known: &str,
+    refused: &str,
+) -> Result<(), String> {
+    let utf8_string = atoms_of(client).UTF8_STRING;
+    // The copy before this one, whose types end with no text, may answer first.
+    let offered = loop {
+        let offered = targets(client, window)?;
+        if offered.contains(&utf8_string) {
+            break offered;
+        }
+        thread::yield_now();
+    };
+    if has_atom(client, refused)? {
+        return Err(format!("an atom past the bound is made: {refused}"));
+    }
+    let known = client
+        .connection
+        .intern_atom(true, known.as_bytes())
+        .map_err(|error| error.to_string())?
+        .reply()
+        .map_err(|error| error.to_string())?
+        .atom;
+    offered
+        .contains(&known)
+        .then_some(())
+        .ok_or("a type X11 knows is not offered".to_owned())
+}
+
+/// Wayland programs copy ever new MIME types, 64 a copy: Xwayland, which never frees an atom, is
+/// asked to make [`MAX_X11_MIME_ATOMS_PER_CLIENT`] at most for each, and [`MAX_X11_MIME_ATOMS`] in
+/// all. Past either, a new type is not offered to X11, while text, and a type X11 knows already,
+/// still are; and one program past its share keeps the next from nothing.
 #[test]
 fn ever_new_mime_types_make_a_bounded_number_of_atoms() {
     const A_COPY: usize = 64;
     let mut seat = X11Seat::new("text-mime-atoms", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
     let (mut client, window) = open_x11_window(&mut seat, client, "paster");
-    let x11_id = seat.compositor.keyboard_window().expect("the X11 window");
-    let mut wl = SelectionClient::connect(&mut seat.compositor);
-    open_wayland_window(&mut seat, &mut wl);
-    let copies = MAX_X11_MIME_ATOMS / A_COPY;
-    for copy in 0..copies {
-        let types: Vec<String> = (0..A_COPY)
-            .map(|n| format!("application/x-new-{copy}-{n}"))
-            .collect();
-        let types: Vec<&str> = types.iter().map(String::as_str).collect();
-        wl.set_clipboard(&types, wl.enter_serial());
+    let mut programs = Vec::new();
+    for program in 0..MAX_X11_MIME_ATOMS / MAX_X11_MIME_ATOMS_PER_CLIENT {
+        let mut wl = SelectionClient::connect_data_control(&mut seat.compositor);
+        for copy in 0..MAX_X11_MIME_ATOMS_PER_CLIENT / A_COPY {
+            let types: Vec<String> = (0..A_COPY)
+                .map(|n| format!("application/x-new-{program}-{copy}-{n}"))
+                .collect();
+            let types: Vec<&str> = types.iter().map(String::as_str).collect();
+            wl.control_set_clipboard(&types);
+            wl.roundtrip(&mut seat.compositor);
+            // Each copy reaches X11: the manager takes the latest alone.
+            let last = types[A_COPY - 1].to_owned();
+            let (back, ()) = step_pumping(&mut seat.compositor, client, pump, move |client| {
+                while !has_atom(client, &last)? {
+                    thread::yield_now();
+                }
+                Ok(())
+            });
+            client = back;
+        }
+        let known = format!("application/x-new-{program}-0-0");
+        let refused = format!("application/x-past-the-share-of-{program}");
+        wl.control_set_clipboard(&[refused.as_str(), known.as_str(), TEXT]);
         wl.roundtrip(&mut seat.compositor);
-        // Each copy reaches X11: the manager takes the latest alone.
-        let last = types[A_COPY - 1].to_owned();
         let (back, ()) = step_pumping(&mut seat.compositor, client, pump, move |client| {
-            while !has_atom(client, &last)? {
-                thread::yield_now();
-            }
-            Ok(())
+            offered_but_the_new(client, window, &known, &refused)
         });
         client = back;
+        programs.push(wl);
     }
 
-    wl.set_clipboard(
-        &["application/x-one-too-many", "application/x-new-0-0", TEXT],
-        wl.enter_serial(),
-    );
-    wl.roundtrip(&mut seat.compositor);
-    focus(&mut seat, x11_id);
+    // Together they had all of the seat's made: a program that made none has none left. The type
+    // known is the last copy's too: that one may answer first.
+    let mut last = SelectionClient::connect_data_control(&mut seat.compositor);
+    let known = format!("application/x-new-{}-0-0", programs.len() - 1);
+    let refused = "application/x-one-too-many";
+    last.control_set_clipboard(&[refused, &known, TEXT]);
+    last.roundtrip(&mut seat.compositor);
     let (_client, ()) = step_pumping(&mut seat.compositor, client, pump, move |client| {
-        let utf8_string = atoms_of(client).UTF8_STRING;
-        // The copy before this one, whose types end with no text, may answer first.
-        let offered = loop {
-            let offered = targets(client, window)?;
-            if offered.contains(&utf8_string) {
-                break offered;
-            }
-            thread::yield_now();
-        };
-        if has_atom(client, "application/x-one-too-many")? {
-            return Err("an atom past the bound is made".to_owned());
-        }
-        let known = client
-            .connection
-            .intern_atom(true, b"application/x-new-0-0")
-            .map_err(|error| error.to_string())?
-            .reply()
-            .map_err(|error| error.to_string())?
-            .atom;
-        offered
-            .contains(&known)
-            .then_some(())
-            .ok_or("a type X11 knows is not offered".to_owned())
+        offered_but_the_new(client, window, &known, refused)
     });
 }
 

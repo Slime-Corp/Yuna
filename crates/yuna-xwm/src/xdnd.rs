@@ -61,7 +61,7 @@ use uwui_x11::protocol::xproto::{
 use super::bridge::{
     Bridge, Served, WaylandReader, X11_TRANSFER_TIMEOUT, offer_of_targets, targets_of_offer,
 };
-use super::messages::DragAction;
+use super::messages::{DragAction, Offered};
 use super::{
     Atoms, CURRENT_TIME, Failure, ManagerConnection, ManagerEvent, NONE, Shared, create_window,
     values32,
@@ -1048,12 +1048,12 @@ impl<'a> Xdnd<'a> {
         self.from_wayland.iter().position(|of| of.drag == drag)
     }
 
-    /// Wayland drag `drag` reached an X11 window for the first time, offering `mime_types` and
+    /// Wayland drag `drag` reached an X11 window for the first time, offering `offered` and
     /// proposing `action`.
     pub(super) async fn start_wayland(
         &mut self,
         drag: u64,
-        mime_types: &[String],
+        offered: &Offered,
         action: DragAction,
         bridge: &mut Bridge<'_>,
     ) -> Result<(), Failure> {
@@ -1064,7 +1064,8 @@ impl<'a> Xdnd<'a> {
             let oldest = self.from_wayland[0].drag;
             self.end_wayland(oldest, true)?;
         }
-        let targets = bridge.intern(&targets_of_offer(mime_types)).await?;
+        let targets = targets_of_offer(&offered.mime_types);
+        let targets = bridge.intern(&targets, offered.client).await?;
         self.from_wayland.push(FromWayland {
             drag,
             targets,

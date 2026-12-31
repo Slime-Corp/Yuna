@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use uwui_x11::protocol::xproto::Window;
 use yuna_types::Selection;
 
-use super::messages::Command;
+use super::messages::{Command, Offered};
 
 /// The most bytes, about, the commands Yuna owes one manager may hold: what a stalled manager can
 /// cost Yuna, beside what it held when it stalled. One round owes a manager at most about three
@@ -192,10 +192,11 @@ fn heap_bytes(command: &Command) -> usize {
             .map(|text| size_of::<String>() + text.len())
             .sum()
     };
+    let offer = |offered: &Offered| size_of::<Offered>() + strings(&offered.mime_types);
     match command {
         Command::Restack(windows) => windows.len() * size_of::<Window>(),
-        Command::OwnSelection { mime_types, .. } => mime_types.as_deref().map_or(0, strings),
-        Command::StartWaylandDrag { mime_types, .. } => strings(mime_types),
+        Command::OwnSelection { offered, .. } => offered.as_deref().map_or(0, offer),
+        Command::StartWaylandDrag { offered, .. } => offer(offered),
         Command::SendToWayland { mime_type, .. } | Command::SendX11Drag { mime_type, .. } => {
             mime_type.len()
         }
@@ -217,7 +218,10 @@ mod tests {
         Command::OwnSelection {
             selection: Selection::Clipboard,
             serial,
-            mime_types: Some(vec!["x".repeat(255); types]),
+            offered: Some(Box::new(Offered {
+                client: None,
+                mime_types: vec!["x".repeat(255); types],
+            })),
         }
     }
 
@@ -253,7 +257,7 @@ mod tests {
             Command::OwnSelection {
                 selection: Selection::Primary,
                 serial: 3,
-                mime_types: None,
+                offered: None,
             },
             AT,
             later,
