@@ -22,7 +22,9 @@ use crate::error::RenderError;
 use crate::gpu::{
     Fault, FrameTimes, Gpu, HostBuffer, Image, LAST_WAIT, QueuePriority, Use, WHOLE_IMAGE,
 };
-use crate::pipelines::{PipelineCompiler, Pipelines, STAGES, Set, picture_format, target_format};
+use crate::pipelines::{
+    Part, PipelineCompiler, Pipelines, STAGES, Set, picture_format, target_format,
+};
 use crate::plan::{
     Constants, Contents, Draw, Join, Offset, Picture, Plan, Source, Step, constants, to_clip,
 };
@@ -193,20 +195,39 @@ impl Renderer {
         })
     }
 
-    /// What compiles its pipelines, for the caller to run on a thread of its own before the first
-    /// frame: a frame drawn before then compiles them itself, or waits for that thread.
+    /// What compiles its pipelines but videos', for the caller to run on a thread of its own before the
+    /// first frame: a frame drawn before then compiles them itself, or waits for that thread.
     pub fn compiler(&self) -> Option<PipelineCompiler> {
+        self.compiler_of(Part::Images)
+    }
+
+    /// The same of those that draw videos, before the first frame that shows one.
+    pub fn video_compiler(&self) -> Option<PipelineCompiler> {
+        self.compiler_of(Part::Videos)
+    }
+
+    fn compiler_of(&self, part: Part) -> Option<PipelineCompiler> {
         self.held.as_ref().map(|held| PipelineCompiler {
             pipelines: Arc::clone(&held.pipelines),
+            part,
         })
     }
 
-    /// Whether its pipelines are compiled, so that a frame waits for none; or failed to, which
-    /// every frame then says.
+    /// Whether its pipelines but videos' are compiled, so that a frame waits for none; or failed to,
+    /// which every frame then says.
     pub fn is_ready(&self) -> bool {
+        self.is_part_ready(Part::Images)
+    }
+
+    /// Whether those that draw videos are compiled. While they fail to be, videos are missing from the frames.
+    pub fn is_ready_for_videos(&self) -> bool {
+        self.is_part_ready(Part::Videos)
+    }
+
+    fn is_part_ready(&self, part: Part) -> bool {
         self.held
             .as_ref()
-            .is_some_and(|held| held.pipelines.ready())
+            .is_some_and(|held| held.pipelines.ready(part))
     }
 
     /// The device it draws on.
@@ -461,11 +482,13 @@ impl Renderer {
                 list,
                 plan,
                 pictures,
+                pipelines,
                 sets: (blend_set, picture_set),
                 textures: &mut *textures,
                 regions,
                 submission,
                 missing: 0,
+                videos_failed: false,
             };
             let target = Target {
                 image: into,
@@ -1134,13 +1157,17 @@ struct Entries<'a> {
     list: &'a RenderList,
     plan: &'a Plan,
     pictures: &'a Pictures,
-    /// The pipelines of the target, and of the pictures.
+    pipelines: &'a Pipelines,
+    /// The pipelines of the target, and of the pictures, but for videos'.
     sets: (&'a Set, &'a Set),
     textures: &'a mut Textures,
     regions: &'a mut Vec<vk::ImageCopy>,
     submission: u64,
     /// The draws that lacked their buffer.
     missing: usize,
+    /// Whether videos' pipelines failed to compile in this frame, which tries no more: a first video of
+    /// two draws would use up the tries.
+    videos_failed: bool,
 }
 
 impl Entries<'_> {
@@ -1239,12 +1266,14 @@ impl Entries<'_> {
         let [x, y] = to_clip(target.size);
         let replace = set.entry(Contents::Fill, Join::Replace);
         let recorder = self.recorder;
-        recorder.draw(
-            replace,
-            None,
-            &constants(&[x, y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
-            black,
-        );
+        if let Some(replace) = replace {
+            recorder.draw(
+                replace,
+                None,
+                &constants(&[x, y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
+                black,
+            );
+        }
         let mut end = steps.end;
         // The content of the picture being joined, drawn already.
         let mut content = None;
@@ -1297,26 +1326,40 @@ impl Entries<'_> {
         };
         let texture = match (draw.source, entry.map(|entry| &entry.content)) {
             (Source::Picture { depth, .. }, _) => {
-                self.pictures.image(depth).map(|image| Some(image.set))
+                let image = self.pictures.image(depth);
+                image.map(|image| (Some(image.set), None))
             }
-            (Source::Entry(_), Some(Content::Fill(_))) => Some(None),
+            (Source::Entry(_), Some(Content::Fill(_))) => Some((None, None)),
             (Source::Entry(_), Some(Content::Buffer { buffer, .. })) => {
-                let set = self.textures.use_set(*buffer, self.submission);
-                set.map(Some)
+                let used = self.textures.use_set(*buffer, self.submission);
+                used.map(|(set, video)| (Some(set), video.map(|format| format.numbers())))
             }
             (Source::Entry(_), None) => None,
         };
         let recorder = self.recorder;
-        match (draw.shown(entry, size), texture) {
-            (Some((contents, constants)), Some(texture)) => {
-                let pipeline = set.entry(contents, draw.join);
+        let shown = texture.and_then(|(texture, video)| {
+            let (contents, constants) = draw.shown(entry, video, size)?;
+            let pipeline = match video {
+                Some(_) if self.videos_failed => None,
+                Some(_) => {
+                    let pipeline = self.pipelines.video(set.format, contents, draw.join);
+                    self.videos_failed = pipeline.is_none();
+                    pipeline
+                }
+                None => set.entry(contents, draw.join),
+            };
+            Some((pipeline?, texture, constants))
+        });
+        match shown {
+            Some((pipeline, texture, constants)) => {
                 recorder.draw(pipeline, texture, &constants, draw.rects.clone());
             }
             // The scene counts on what lies behind its opaque pieces not to show.
-            _ => {
+            None => {
                 self.missing += 1;
-                if draw.solid {
-                    let pipeline = set.entry(Contents::Fill, draw.join);
+                if draw.solid
+                    && let Some(pipeline) = set.entry(Contents::Fill, draw.join)
+                {
                     recorder.draw(pipeline, None, &draw.black(size), draw.rects.clone());
                 }
             }

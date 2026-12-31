@@ -14,10 +14,9 @@
 //! That holds for clients that compare the device's number with their GPU's, as Mesa does, which
 //! the protocol tells clients not to rely on; any other may still share a buffer the processor
 //! cannot map, which Yuna refuses. Without feedback, Mesa's Vulkan takes the compositor to be on
-//! its own GPU, and shares buffers in video memory the processor cannot map. On llvmpipe, only
-//! formats of one plane whose pixels Yuna knows the size of are offered; on any device, at most
-//! [`MAX_OFFERED_FORMATS`], so that the tranche's event fits 4,096 bytes. A renderer that imports
-//! no format gets no global, and Mesa's clients use `wl_shm`.
+//! its own GPU, and shares buffers in video memory the processor cannot map. At most
+//! [`MAX_OFFERED_FORMATS`] are offered, so that the tranche's event fits 4,096 bytes. A renderer that
+//! imports no format gets no global, and Mesa's clients use `wl_shm`.
 //!
 //! Each buffer a client creates is imported at once, so that the client learns whether it can be
 //! used. One that cannot is refused and its client lives, however it asked
@@ -51,7 +50,6 @@ use rustix::fs::{FsWord, SealFlags, SeekFrom, fcntl_get_seals, fstatfs, seek};
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use smithay::backend::allocator::Buffer;
 use smithay::backend::allocator::dmabuf::{Dmabuf, DmabufFlags};
-use smithay::backend::allocator::format::get_bpp;
 use smithay::wayland::dmabuf::get_dmabuf;
 use wayland_server::DisplayHandle;
 use wayland_server::Resource;
@@ -74,9 +72,7 @@ pub(crate) struct Offer {
     /// The device every buffer made through the global is for: the renderer's.
     pub device: DeviceId,
     /// Whether the renderer reads each plane through a mapping of its file, as llvmpipe does: a
-    /// buffer is then offered and taken only in a format of one plane whose pixels Yuna knows the
-    /// size of, with rows that lie in its file, and a plane only if its file maps as llvmpipe maps
-    /// it.
+    /// plane is then taken only if its file maps as llvmpipe maps it.
     pub planes_mapped: bool,
     /// Whether the renderer copies an output's frames into clients' dmabufs (`wlr_screencopy.rs`).
     pub copied_into: bool,
@@ -217,6 +213,11 @@ fn copy_target(renderer: &Renderer, dmabuf: &Dmabuf, offer: Offer) -> Result<Dma
     Ok(target)
 }
 
+/// Whether `buffer` holds a video's picture, in luma and chroma.
+pub(crate) fn is_video(buffer: &WlBuffer) -> bool {
+    get_dmabuf(buffer).is_ok_and(|dmabuf| yuna_render::is_video(dmabuf.format().code))
+}
+
 /// The bytes the planes of `buffer` take, if it is a dmabuf: each plane's rows over the buffer's
 /// height, at least what a plane of fewer rows takes.
 pub(crate) fn plane_bytes(buffer: &WlBuffer) -> Option<u64> {
@@ -243,7 +244,7 @@ pub(crate) fn create_global(display: &DisplayHandle, renderer: &Renderer) -> Dma
     let planes_mapped = device == DeviceId::Processor;
     let imported = renderer.dmabuf_formats();
     let left_out = imported.len();
-    let formats = formats_to_offer(imported.into_iter(), planes_mapped);
+    let formats = formats_to_offer(imported);
     let count = formats.len();
     let left_out = left_out - count;
     let offer = |count| Offer {
@@ -298,16 +299,9 @@ fn offered(formats: &[DrmFormat], device: DeviceId) -> io::Result<OfferedGlobal>
     })
 }
 
-/// The formats of `imported` the global offers: on a device whose planes the processor maps, only
-/// those whose pixels Yuna knows the size of; [`MAX_OFFERED_FORMATS`] at most, in the renderer's
-/// order, the rest left out with a warning.
-fn formats_to_offer(
-    imported: impl Iterator<Item = DrmFormat>,
-    planes_mapped: bool,
-) -> Vec<DrmFormat> {
-    let mut formats: Vec<DrmFormat> = imported
-        .filter(|format| !planes_mapped || bytes_per_pixel(format.code).is_some())
-        .collect();
+/// The formats the global offers of those the renderer imports: [`MAX_OFFERED_FORMATS`] at most, in
+/// its order, the rest left out with a warning.
+fn formats_to_offer(mut formats: Vec<DrmFormat>) -> Vec<DrmFormat> {
     if formats.len() > MAX_OFFERED_FORMATS {
         tracing::warn!(
             imported = formats.len(),
@@ -327,96 +321,14 @@ const DMA_BUF_MAGIC: FsWord = 0x444d_4142;
 const TMPFS_MAGIC: FsWord = 0x0102_1994;
 
 /// Whether every plane of `dmabuf` lies in a file that the renderer may always read: one that
-/// never shrinks and, when the renderer maps planes (`planes_mapped`), a buffer whose rows lie
-/// in its file, in a file that maps as llvmpipe maps it. A renderer may map a plane's file and
+/// never shrinks and, when the renderer maps planes (`planes_mapped`), that maps as llvmpipe maps it.
+/// Whether its rows lie in that file, the renderer checks. A renderer may map a plane's file and
 /// read it each time it draws; the plane is checked against the file's size as it is made
 /// only, and catches SIGBUS for `wl_shm` alone. A file shrunk since would kill Yuna with SIGBUS
 /// at drawing (ADR-0080). llvmpipe takes a plain memfd as a plane.
 fn planes_are_safe_to_read(dmabuf: &Dmabuf, planes_mapped: bool) -> bool {
     dmabuf.handles().all(file_is_safe_to_read)
-        && (!planes_mapped
-            || (rows_lie_in_the_file(dmabuf) && dmabuf.handles().all(maps_as_llvmpipe_maps_it)))
-}
-
-/// The bytes of one pixel of `code`, for a format of one plane whose pixels Smithay knows the
-/// size of; none for any other. Smithay's table also gives YUV420 and NV12, of several planes,
-/// their mean bits per pixel: they are left out, as is any whose bits make no whole byte. What
-/// Yuna's renderer imports passes whole today: ten formats of red, green and blue.
-fn bytes_per_pixel(code: DrmFourcc) -> Option<u64> {
-    if matches!(code, DrmFourcc::Yuv420 | DrmFourcc::Nv12) {
-        return None;
-    }
-    let bits = get_bpp(code)?;
-    (bits % 8 == 0).then_some(bits as u64 / 8)
-}
-
-/// Whether llvmpipe reads every pixel of `dmabuf` within its file: one plane, in a format whose
-/// bytes per pixel Yuna knows, whose stride holds a row of its pixels and whose last row ends
-/// within the file. Smithay checks `offset + stride × height` against the file, and Mesa 26.2 the
-/// same (`dri_sw_displaytarget_create_mapped`), never the stride against a row: a shorter stride
-/// makes llvmpipe read each row whole past the plane's end, past the file's mapping, where it
-/// shows whatever Yuna has there or kills it with SIGSEGV.
-fn rows_lie_in_the_file(dmabuf: &Dmabuf) -> bool {
-    let Some(bytes_per_pixel) = bytes_per_pixel(dmabuf.format().code) else {
-        return false;
-    };
-    if dmabuf.num_planes() != 1 {
-        return false;
-    }
-    let (Some(fd), Some(offset), Some(stride)) = (
-        dmabuf.handles().next(),
-        dmabuf.offsets().next(),
-        dmabuf.strides().next(),
-    ) else {
-        return false;
-    };
-    let Some(file_size) = file_size(fd) else {
-        return false;
-    };
-    let size = dmabuf.size();
-    let layout = PlaneLayout {
-        width: size.w,
-        height: size.h,
-        bytes_per_pixel,
-        offset,
-        stride,
-    };
-    layout.rows_fit_in(file_size)
-}
-
-/// Where a plane's pixels lie in its file.
-#[derive(Debug, Clone, Copy)]
-struct PlaneLayout {
-    width: i32,
-    height: i32,
-    bytes_per_pixel: u64,
-    offset: u32,
-    stride: u32,
-}
-
-impl PlaneLayout {
-    /// Whether every row lies whole in a file of `file_size` bytes: the stride holds a row, and
-    /// the last row ends within the file. A plane with no pixel fits nothing.
-    fn rows_fit_in(self, file_size: u64) -> bool {
-        let (Ok(width), Ok(height)) = (u64::try_from(self.width), u64::try_from(self.height))
-        else {
-            return false;
-        };
-        if width == 0 || height == 0 {
-            return false;
-        }
-        let stride = u64::from(self.stride);
-        let end = width
-            .checked_mul(self.bytes_per_pixel)
-            .filter(|&row| stride >= row)
-            .and_then(|row| {
-                stride
-                    .checked_mul(height - 1)?
-                    .checked_add(u64::from(self.offset))?
-                    .checked_add(row)
-            });
-        end.is_some_and(|end| end <= file_size)
-    }
+        && (!planes_mapped || dmabuf.handles().all(maps_as_llvmpipe_maps_it))
 }
 
 /// The size of the file `fd` as Smithay and Mesa read it, the end `lseek` finds, the offset then
@@ -594,6 +506,9 @@ impl State {
             tracing::debug!("a client's dmabuf stopped mapping while it was imported");
             return None;
         }
+        if yuna_render::is_video(dmabuf.format().code) {
+            self.drawing.video_made(self.clock.mode());
+        }
         Some(dmabuf)
     }
 }
@@ -637,10 +552,10 @@ mod tests {
                 modifier: DrmModifier::from(modifier),
             })
             .collect();
-        let offered = formats_to_offer(imported.iter().copied(), false);
+        let offered = formats_to_offer(imported.clone());
         assert_eq!(offered.len(), MAX_OFFERED_FORMATS);
         assert_eq!(offered[..], imported[..MAX_OFFERED_FORMATS]);
-        let few = formats_to_offer(imported[..23].iter().copied(), false);
+        let few = formats_to_offer(imported[..23].to_vec());
         assert_eq!(few.len(), 23);
     }
 
@@ -656,83 +571,6 @@ mod tests {
         for device in [DeviceId::Processor, gpu] {
             assert_eq!(named_device(device_number(device)), device);
         }
-    }
-
-    /// The bytes of a pixel are known for formats of one plane alone: never for YUV, packed or
-    /// of several planes, though Smithay gives NV12 and YUV420 a mean of bits per pixel.
-    #[test]
-    fn bytes_per_pixel_of_formats_of_one_plane_alone() {
-        assert_eq!(bytes_per_pixel(DrmFourcc::R8), Some(1));
-        assert_eq!(bytes_per_pixel(DrmFourcc::Rgb565), Some(2));
-        assert_eq!(bytes_per_pixel(DrmFourcc::Argb8888), Some(4));
-        assert_eq!(bytes_per_pixel(DrmFourcc::Abgr16161616f), Some(8));
-        for code in [
-            DrmFourcc::Nv12,
-            DrmFourcc::Yuv420,
-            DrmFourcc::Nv16,
-            DrmFourcc::P010,
-            DrmFourcc::Yuyv,
-            DrmFourcc::Ayuv,
-        ] {
-            assert_eq!(bytes_per_pixel(code), None, "{code:?}");
-        }
-    }
-
-    /// A plane's rows fit when its stride holds a row and its last row, which needs only its
-    /// own bytes, ends within the file; a plane with no pixel never fits, and no size overflows.
-    #[test]
-    fn rows_fit_with_a_stride_that_holds_a_row_and_the_last_row_in_the_file() {
-        let plane = PlaneLayout {
-            width: 1024,
-            height: 1024,
-            bytes_per_pixel: 4,
-            offset: 0,
-            stride: 4096,
-        };
-        assert!(plane.rows_fit_in(4096 * 1024));
-        assert!(!plane.rows_fit_in(4096 * 1024 - 1));
-
-        let short = PlaneLayout { stride: 4, ..plane };
-        assert!(!short.rows_fit_in(u64::MAX));
-
-        let padded = PlaneLayout {
-            stride: 4096 + 64,
-            ..plane
-        };
-        assert!(padded.rows_fit_in(4160 * 1023 + 4096));
-        assert!(!padded.rows_fit_in(4160 * 1023 + 4095));
-
-        let after_a_header = PlaneLayout {
-            offset: 100,
-            ..plane
-        };
-        assert!(after_a_header.rows_fit_in(100 + 4096 * 1024));
-        assert!(!after_a_header.rows_fit_in(100 + 4096 * 1024 - 1));
-
-        for (width, height) in [(0, 1), (1, 0), (-1, 1), (1, -1)] {
-            let empty = PlaneLayout {
-                width,
-                height,
-                ..plane
-            };
-            assert!(!empty.rows_fit_in(u64::MAX), "{width} × {height}");
-        }
-
-        let tallest = PlaneLayout {
-            width: 1,
-            height: i32::MAX,
-            bytes_per_pixel: 8,
-            offset: u32::MAX,
-            stride: u32::MAX,
-        };
-        let end = u64::from(u32::MAX) * (i32::MAX as u64 - 1) + u64::from(u32::MAX) + 8;
-        assert!(tallest.rows_fit_in(end));
-        assert!(!tallest.rows_fit_in(end - 1));
-        let widest = PlaneLayout {
-            width: i32::MAX,
-            ..tallest
-        };
-        assert!(!widest.rows_fit_in(u64::MAX));
     }
 
     /// A memfd of 4096 bytes, made with `flags`.

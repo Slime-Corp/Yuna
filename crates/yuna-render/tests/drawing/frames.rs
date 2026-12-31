@@ -272,6 +272,11 @@ fn the_pipelines_are_compiled_on_the_callers_thread_before_a_frame() {
         assert_eq!(compiled.join().expect("no panic"), Ok(()));
     });
     assert!(renderer.is_ready());
+    // Those of videos are asked apart.
+    assert!(!renderer.is_ready_for_videos());
+    let compiler = renderer.video_compiler().expect("a compiler");
+    assert_eq!(compiler.run(), Ok(()));
+    assert!(renderer.is_ready_for_videos());
 }
 
 /// A frame's times on the system's clock lie between its giving and its end as the processor sees

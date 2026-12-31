@@ -1,10 +1,11 @@
 //! The renderer's closed set of pipelines (ADR-0082, item 19): every one is compiled from the
-//! shaders before a frame needs it, none inside a frame.
+//! shaders before a frame needs it, none inside a frame. Those of videos are a part of their own,
+//! compiled once a first video is there: most Yunas never show one, and they take megabytes.
 
 #![expect(unsafe_code, reason = "every call of Vulkan's is unsafe")]
 
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use ash::vk;
 use yuna_colour::steps::BlendFormat;
@@ -16,6 +17,7 @@ use crate::plan::{CONSTANTS, Contents, Join, RectInstance};
 const RECTS_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rects.vert.spv"));
 const FILL_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fill.frag.spv"));
 const BUFFER_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/buffer.frag.spv"));
+const VIDEO_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/video.frag.spv"));
 const FINAL_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/final.frag.spv"));
 
 /// Vulkan's name of a format Yuna draws into; none for the float format, Stage 5's. In 8 bits, in the
@@ -39,48 +41,83 @@ pub(crate) fn picture_format(format: BlendFormat) -> Option<vk::Format> {
     }
 }
 
+/// How many times videos' pipelines are tried: what fails for want of memory may pass later, and a
+/// driver that refuses them for good is not asked at every frame.
+const MOST_TRIES: u32 = 3;
+
 /// The pipelines, and what they share: compiled once, by whoever asks first.
 pub(crate) struct Pipelines {
     gpu: Arc<Gpu>,
     formats: Vec<BlendFormat>,
     sampler: vk::Sampler,
-    /// One combined image and sampler, read by the fragment shader.
+    /// Two combined images and samplers, read by the fragment shader: all but a video take the first
+    /// alone.
     pub(crate) set_layout: vk::DescriptorSetLayout,
     pub(crate) layout: vk::PipelineLayout,
+    /// All but videos'.
     compiled: OnceLock<Result<Vec<Set>, RenderError>>,
+    videos: OnceLock<Vec<VideoSet>>,
+    /// How many times they failed; held by whoever compiles them.
+    videos_failed: Mutex<u32>,
 }
 
-/// One target format's pipelines.
+/// One target format's pipelines, but for videos'.
 pub(crate) struct Set {
-    format: vk::Format,
-    /// By [`Contents`], then [`Join`].
-    entries: [[vk::Pipeline; Join::ALL.len()]; Contents::ALL.len()],
+    pub(crate) format: vk::Format,
+    /// By [`Contents::IMAGES`], then [`Join`].
+    entries: Entries<{ Contents::IMAGES.len() }>,
     /// The last pass; null for a format of pictures alone, which none writes.
     pub(crate) last: vk::Pipeline,
 }
 
+/// One target format's pipelines of videos.
+struct VideoSet {
+    format: vk::Format,
+    /// By [`Contents::VIDEOS`], then [`Join`].
+    entries: Entries<{ Contents::VIDEOS.len() }>,
+}
+
+type Entries<const CONTENTS: usize> = [[vk::Pipeline; Join::ALL.len()]; CONTENTS];
+
 impl Set {
-    pub(crate) fn entry(&self, contents: Contents, join: Join) -> vk::Pipeline {
-        self.entries[contents as usize][join as usize]
+    /// None for a video's contents.
+    pub(crate) fn entry(&self, contents: Contents, join: Join) -> Option<vk::Pipeline> {
+        let entries = self.entries.get(contents as usize)?;
+        Some(entries[join as usize])
     }
 }
 
-/// Compiles the renderer's pipelines, on any thread: the caller runs it on one of its own before
-/// the first frame, which otherwise compiles them itself ([`Renderer::draw`](crate::Renderer::draw)).
+/// Which of the pipelines a [`PipelineCompiler`] compiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// All but videos'.
+    Images,
+    Videos,
+}
+
+/// Compiles some of the renderer's pipelines, on any thread: the caller runs it on one of its own before
+/// the first frame that needs them, which otherwise compiles them itself
+/// ([`Renderer::draw`](crate::Renderer::draw)).
 pub struct PipelineCompiler {
     pub(crate) pipelines: Arc<Pipelines>,
+    pub(crate) part: Part,
 }
 
 impl fmt::Debug for PipelineCompiler {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PipelineCompiler").finish_non_exhaustive()
+        f.debug_struct("PipelineCompiler")
+            .field("part", &self.part)
+            .finish_non_exhaustive()
     }
 }
 
 impl PipelineCompiler {
-    /// Compiles every pipeline, or waits for whoever is compiling them.
+    /// Compiles its pipelines, or waits for whoever is compiling them.
     pub fn run(self) -> Result<(), RenderError> {
-        self.pipelines.compiled().map(|_| ())
+        match self.part {
+            Part::Images => self.pipelines.compiled().map(|_| ()),
+            Part::Videos => self.pipelines.videos().map(|_| ()),
+        }
     }
 }
 
@@ -94,6 +131,8 @@ impl Pipelines {
             set_layout: vk::DescriptorSetLayout::null(),
             layout: vk::PipelineLayout::null(),
             compiled: OnceLock::new(),
+            videos: OnceLock::new(),
+            videos_failed: Mutex::new(0),
         };
         let device = &gpu.device;
         let info = vk::SamplerCreateInfo::default()
@@ -106,12 +145,14 @@ impl Pipelines {
         pipelines.sampler = unsafe { device.create_sampler(&info, None) }
             .map_err(RenderError::at("make the sampler"))?;
         let samplers = [pipelines.sampler];
-        let bindings = [vk::DescriptorSetLayoutBinding::default()
-            .binding(0)
-            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(1)
-            .stage_flags(vk::ShaderStageFlags::FRAGMENT)
-            .immutable_samplers(&samplers)];
+        let bindings = [0, 1].map(|binding| {
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(binding)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT)
+                .immutable_samplers(&samplers)
+        });
         let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         // SAFETY: as above; the sampler lives as long as the layout.
         pipelines.set_layout = unsafe { device.create_descriptor_set_layout(&info, None) }
@@ -129,9 +170,12 @@ impl Pipelines {
         Ok(pipelines)
     }
 
-    /// Whether every pipeline is compiled, or failed to.
-    pub(crate) fn ready(&self) -> bool {
-        self.compiled.get().is_some()
+    /// Whether every pipeline of `part` is compiled; or, but for videos', failed to.
+    pub(crate) fn ready(&self, part: Part) -> bool {
+        match part {
+            Part::Images => self.compiled.get().is_some(),
+            Part::Videos => self.videos.get().is_some(),
+        }
     }
 
     fn compiled(&self) -> Result<&[Set], RenderError> {
@@ -141,7 +185,7 @@ impl Pipelines {
         }
     }
 
-    /// The pipelines of targets of `format`; compiled now if none did before.
+    /// The pipelines of targets of `format`, but for videos'; compiled now if none did before.
     pub(crate) fn set(&self, format: Option<vk::Format>) -> Result<&Set, RenderError> {
         self.compiled()?
             .iter()
@@ -149,13 +193,43 @@ impl Pipelines {
             .ok_or(RenderError::Unsupported("a format it was not opened for"))
     }
 
-    fn compile(&self) -> Result<Vec<Set>, RenderError> {
-        let vertex = self.shader(RECTS_VERT)?;
-        let fill = self.shader(FILL_FRAG)?;
-        let buffer = self.shader(BUFFER_FRAG)?;
-        let last = self.shader(FINAL_FRAG)?;
-        let mut sets = Vec::new();
-        // Those drawn into, and their pictures', each once.
+    fn videos(&self) -> Result<&[VideoSet], RenderError> {
+        if let Some(sets) = self.videos.get() {
+            return Ok(sets);
+        }
+        // A count, right even after a panic.
+        let mut failed = self
+            .videos_failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Whoever held it may have compiled them.
+        if let Some(sets) = self.videos.get() {
+            return Ok(sets);
+        }
+        if *failed == MOST_TRIES {
+            return Err(RenderError::Unsupported("videos"));
+        }
+        let sets = self.compile_videos().inspect_err(|_| *failed += 1)?;
+        Ok(self.videos.get_or_init(|| sets))
+    }
+
+    /// The pipeline that draws a video's `contents` into targets of `format`; compiled now if none did
+    /// before. None if it cannot be: the video is missing from this frame, and the next one tries again,
+    /// [`MOST_TRIES`] times in all.
+    pub(crate) fn video(
+        &self,
+        format: vk::Format,
+        contents: Contents,
+        join: Join,
+    ) -> Option<vk::Pipeline> {
+        let sets = self.videos().ok()?;
+        let set = sets.iter().find(|set| set.format == format)?;
+        let at = (contents as usize).checked_sub(Contents::IMAGES.len())?;
+        Some(set.entries.get(at)?[join as usize])
+    }
+
+    /// The formats drawn into, and their pictures', each once.
+    fn target_formats(&self) -> Result<Vec<vk::Format>, RenderError> {
         let mut formats: Vec<vk::Format> = Vec::new();
         for &format in &self.formats {
             for format in [target_format(format), picture_format(format)] {
@@ -165,18 +239,31 @@ impl Pipelines {
                 }
             }
         }
-        for format in formats {
-            let shaders = Shaders {
-                vertex: vertex.handle,
-                fill: fill.handle,
-                buffer: buffer.handle,
-                last: last.handle,
-            };
-            match self.compile_set(format, &shaders) {
-                Ok(set) => sets.push(set),
+        Ok(formats)
+    }
+
+    fn compile(&self) -> Result<Vec<Set>, RenderError> {
+        let vertex = self.shader(RECTS_VERT)?;
+        let fill = self.shader(FILL_FRAG)?;
+        let buffer = self.shader(BUFFER_FRAG)?;
+        let last = self.shader(FINAL_FRAG)?;
+        let drawn_into: Vec<_> = self.formats.iter().map(|&it| target_format(it)).collect();
+        let mut sets = Vec::new();
+        for format in self.target_formats()? {
+            let entries = Contents::IMAGES.map(|contents| match contents {
+                Contents::Fill => (contents, fill.handle),
+                _ => (contents, buffer.handle),
+            });
+            let last = drawn_into.contains(&Some(format)).then_some(last.handle);
+            match self.compile_for(format, vertex.handle, entries, last) {
+                Ok((entries, last)) => sets.push(Set {
+                    format,
+                    entries,
+                    last,
+                }),
                 Err(error) => {
                     for set in &sets {
-                        self.destroy(set);
+                        self.destroy(&set.entries, set.last);
                     }
                     return Err(error);
                 }
@@ -185,16 +272,44 @@ impl Pipelines {
         Ok(sets)
     }
 
-    fn compile_set(&self, format: vk::Format, shaders: &Shaders) -> Result<Set, RenderError> {
+    fn compile_videos(&self) -> Result<Vec<VideoSet>, RenderError> {
+        self.gpu.faults.video_pipelines()?;
+        let vertex = self.shader(RECTS_VERT)?;
+        let video = self.shader(VIDEO_FRAG)?;
+        let mut sets: Vec<VideoSet> = Vec::new();
+        for format in self.target_formats()? {
+            let entries = Contents::VIDEOS.map(|contents| (contents, video.handle));
+            match self.compile_for(format, vertex.handle, entries, None) {
+                Ok((entries, _)) => sets.push(VideoSet { format, entries }),
+                Err(error) => {
+                    for set in &sets {
+                        self.destroy(&set.entries, vk::Pipeline::null());
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(sets)
+    }
+
+    /// The pipelines of targets of `format`: of `entries`, each with the shader beside it, by how they
+    /// join what is behind, and the last pass by the shader `last`, null without one.
+    fn compile_for<const CONTENTS: usize>(
+        &self,
+        format: vk::Format,
+        vertex: vk::ShaderModule,
+        entries: [(Contents, vk::ShaderModule); CONTENTS],
+        last: Option<vk::ShaderModule>,
+    ) -> Result<(Entries<CONTENTS>, vk::Pipeline), RenderError> {
         let target = [format];
         // Each entry pipeline is one pair of the shader's two constants; the last pass has none.
-        let variants: Vec<(Contents, Join)> = Contents::ALL
+        let variants: Vec<(Contents, vk::ShaderModule, Join)> = entries
             .iter()
-            .flat_map(|&contents| Join::ALL.map(|join| (contents, join)))
+            .flat_map(|&(contents, shader)| Join::ALL.map(|join| (contents, shader, join)))
             .collect();
         let data: Vec<[u8; 8]> = variants
             .iter()
-            .map(|&(contents, join)| {
+            .map(|&(contents, _, join)| {
                 let mut bytes = [0; 8];
                 bytes[..4].copy_from_slice(&(contents as u32).to_ne_bytes());
                 bytes[4..].copy_from_slice(&(join as u32).to_ne_bytes());
@@ -228,24 +343,18 @@ impl Pipelines {
         let mut stages: Vec<[vk::PipelineShaderStageCreateInfo<'_>; 2]> = specialisations
             .iter()
             .zip(&variants)
-            .map(|(specialisation, (contents, _))| {
-                let shader = if *contents == Contents::Fill {
-                    shaders.fill
-                } else {
-                    shaders.buffer
-                };
+            .map(|(specialisation, &(_, shader, _))| {
                 [
-                    stage(vk::ShaderStageFlags::VERTEX, shaders.vertex),
+                    stage(vk::ShaderStageFlags::VERTEX, vertex),
                     stage(vk::ShaderStageFlags::FRAGMENT, shader)
                         .specialization_info(specialisation),
                 ]
             })
             .collect();
-        let mut outputs = self.formats.iter().map(|&format| target_format(format));
-        if outputs.any(|output| output == Some(format)) {
+        if let Some(last) = last {
             stages.push([
-                stage(vk::ShaderStageFlags::VERTEX, shaders.vertex),
-                stage(vk::ShaderStageFlags::FRAGMENT, shaders.last),
+                stage(vk::ShaderStageFlags::VERTEX, vertex),
+                stage(vk::ShaderStageFlags::FRAGMENT, last),
             ]);
         }
 
@@ -297,7 +406,7 @@ impl Pipelines {
             .map(|(index, (stages, target))| {
                 let blends = variants
                     .get(index)
-                    .is_some_and(|(_, join)| *join != Join::Replace);
+                    .is_some_and(|(_, _, join)| *join != Join::Replace);
                 vk::GraphicsPipelineCreateInfo::default()
                     .stages(stages)
                     .vertex_input_state(&vertices)
@@ -326,11 +435,8 @@ impl Pipelines {
         })?;
         let mut made = made.into_iter();
         let mut next = || made.next().unwrap_or_default();
-        Ok(Set {
-            format,
-            entries: std::array::from_fn(|_| std::array::from_fn(|_| next())),
-            last: next(),
-        })
+        let entries = std::array::from_fn(|_| std::array::from_fn(|_| next()));
+        Ok((entries, next()))
     }
 
     fn shader(&self, spirv: &[u8]) -> Result<Shader<'_>, RenderError> {
@@ -351,8 +457,8 @@ impl Pipelines {
         })
     }
 
-    fn destroy(&self, set: &Set) {
-        for &pipeline in set.entries.iter().flatten().chain([&set.last]) {
+    fn destroy<const CONTENTS: usize>(&self, entries: &Entries<CONTENTS>, last: vk::Pipeline) {
+        for &pipeline in entries.iter().flatten().chain([&last]) {
             // SAFETY: the pipelines are this device's, and the GPU is done with them: they go with
             // the renderer, after its last frame, or before any was drawn.
             unsafe { self.gpu.device.destroy_pipeline(pipeline, None) };
@@ -364,14 +470,6 @@ impl Pipelines {
 pub(crate) const STAGES: vk::ShaderStageFlags = vk::ShaderStageFlags::from_raw(
     vk::ShaderStageFlags::VERTEX.as_raw() | vk::ShaderStageFlags::FRAGMENT.as_raw(),
 );
-
-/// The shaders one target format's pipelines are made of.
-struct Shaders {
-    vertex: vk::ShaderModule,
-    fill: vk::ShaderModule,
-    buffer: vk::ShaderModule,
-    last: vk::ShaderModule,
-}
 
 struct Shader<'a> {
     gpu: &'a Gpu,
@@ -389,7 +487,12 @@ impl Drop for Pipelines {
     fn drop(&mut self) {
         if let Some(Ok(sets)) = self.compiled.get() {
             for set in sets {
-                self.destroy(set);
+                self.destroy(&set.entries, set.last);
+            }
+        }
+        if let Some(sets) = self.videos.get() {
+            for set in sets {
+                self.destroy(&set.entries, vk::Pipeline::null());
             }
         }
         let device = &self.gpu.device;
