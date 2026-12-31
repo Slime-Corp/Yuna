@@ -1665,6 +1665,12 @@ impl Compositor {
         ]
     }
 
+    /// How many surfaces have presentation feedback that no frame took yet. For tests.
+    #[doc(hidden)]
+    pub fn presentation_records(&self) -> usize {
+        self.state.presentation.records()
+    }
+
     /// The layout model, to read. Windows' ids start at 1 and increase in the order they map.
     pub fn layout(&self) -> &Layout {
         &self.state.layout

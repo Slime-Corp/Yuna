@@ -28,7 +28,6 @@ use yuna_wayland::session_lock::{
 };
 use yuna_wayland::{Display, ObjectHandle, ObjectId, Serial};
 
-use crate::drawing::frames::discard_presentation_feedback;
 use crate::output::OutputState;
 use crate::rest::DrawCause;
 use crate::session_lock::{
@@ -139,7 +138,7 @@ impl State {
                     {
                         let shown = &self.outputs[index].output;
                         with_surfaces_surface_tree(&surface, |it, _| shown.leave(it));
-                        discard_presentation_feedback(&surface);
+                        self.discard_feedback_of_tree(&surface);
                         self.unshown_lock_surface_waits(&surface);
                     }
                 }
@@ -163,7 +162,7 @@ impl State {
         self.outputs_hold_nothing();
         self.fail_captures_of_windows();
         for (surface, _) in self.covered_layer_surfaces() {
-            discard_presentation_feedback(&surface);
+            self.discard_feedback_of_tree(&surface);
         }
         self.seat_lets_go();
         self.focus_keyboard();
@@ -273,7 +272,7 @@ impl State {
                 self.outputs[index].output.enter(surface);
             }
         } else {
-            discard_presentation_feedback(root);
+            self.discard_feedback_of_tree(root);
             self.unshown_lock_surface_waits(root);
         }
         self.run_session_lock(|lock, _| lock.surface_applied(&id, has_buffer, content));
