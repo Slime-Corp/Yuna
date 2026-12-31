@@ -34,9 +34,10 @@ use yuna_types::{OutputId, WindowId};
 use yuna_xwm::Window;
 
 use super::windows::{X11Server, X11Windows, x11_origin};
+use crate::drawing::frames::waits_for_frame;
 use crate::drawing::render;
 use crate::output::OutputState;
-use crate::shell::has_buffer;
+use crate::shell::{Toplevel, has_buffer};
 use crate::state::State;
 use yuna_xwm::X11Rect;
 
@@ -271,8 +272,19 @@ impl State {
                 }
                 self.x11_set_menu(server, window, Some(place));
                 self.x11_redraw(server);
-                // Its frames come as a menu's from now on.
-                if self.unshown_surface_stops_waiting(&surface) {
+                // Its frames come as a menu's from now on; no commit may follow to say that it waits for
+                // one, when its pairing or a menu gone shows it.
+                self.unshown_surface_stops_waiting(&surface);
+                if waits_for_frame(&surface) {
+                    if let MenuPlace::With { parent, .. } = place
+                        && let Some(root) = self.x11_root(server, parent)
+                        && self
+                            .toplevels
+                            .get(&root.id())
+                            .is_some_and(Toplevel::is_unseen)
+                    {
+                        self.hidden_window_may_wait(&root);
+                    }
                     self.arm_hidden_frames();
                 }
             }
@@ -643,7 +655,7 @@ impl State {
                     .collect();
                 if outputs.is_empty() {
                     crate::drawing::frames::discard_presentation_feedback(surface);
-                    if crate::drawing::frames::waits_for_frame(surface) {
+                    if waits_for_frame(surface) {
                         let last = self
                             .x11
                             .servers

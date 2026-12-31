@@ -61,7 +61,8 @@ pub(crate) struct Drawing {
     scene_feed: Option<SceneFeed>,
     /// The lists each refresh fills anew (`frames.rs`).
     frame_lists: FrameLists,
-    /// The lock surfaces that no output shows, waiting to be called back (`frames.rs`).
+    /// The surfaces of no window that no output shows, the lock's and those of X11 windows that Yuna never
+    /// shows, waiting to be called back (`frames.rs`).
     unshown_frames: UnshownFrames,
     /// The frames the GPU draws, beside those their outputs hold (`flights.rs`).
     frames_out: FramesOut,
