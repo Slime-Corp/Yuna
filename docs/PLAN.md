@@ -60,7 +60,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **M2.28, touch driven by a test**: done on 2026-12-31 ([rules](rules/touch.md)). An agent or a test puts fingers on a seat made with
   a touchscreen, by the tool `touch`, and the programs read them by `wl_touch`.
 - **M2.15, the other protocols**: under way since 2026-12-31, on the owner's go, beside M2.17, in ten parts that
-  [its file](plan/m2.15-the-other-protocols.md) lists, each merged alone. The first, activation, is done.
+  [its file](plan/m2.15-the-other-protocols.md) lists, each merged alone. Done: activation, viewporter and fractional scale.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones begin beside

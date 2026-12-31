@@ -18,7 +18,6 @@ use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::compositor::{
     BufferAssignment, SurfaceAttributes, get_role, give_role, with_states,
 };
-use smithay::wayland::viewporter::ViewportCachedState;
 use wayland_server::protocol::wl_output::Transform;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{DisplayHandle, Resource};
@@ -237,11 +236,11 @@ impl State {
     /// The client of the lock surface `surface` asks for a commit (`waits.rs`). True if it is an
     /// error.
     pub(crate) fn lock_surface_pre_commit(&mut self, surface: &WlSurface) -> bool {
+        let id = ObjectId::from_raw(surface.id());
+        let viewport = self.viewporter.pending(&id);
         let asked = with_states(surface, |states| {
             let mut attributes = states.cached_state.get::<SurfaceAttributes>();
             let attributes = attributes.pending();
-            let mut viewport = states.cached_state.get::<ViewportCachedState>();
-            let viewport = viewport.pending();
             CommitAsked {
                 buffer: match &attributes.buffer {
                     Some(BufferAssignment::NewBuffer(buffer)) => {
@@ -255,11 +254,10 @@ impl State {
                     attributes.buffer_transform,
                     Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
                 ),
-                source: viewport.src.map(|it| (it.size.w, it.size.h)),
-                destination: viewport.dst.map(|it| (it.w, it.h)),
+                source: viewport.source.map(|it| (it.width, it.height)),
+                destination: viewport.destination,
             }
         });
-        let id = ObjectId::from_raw(surface.id());
         self.run_session_lock(|lock, _| lock.pre_commit(&id, asked))
     }
 
