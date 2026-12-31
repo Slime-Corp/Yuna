@@ -166,6 +166,8 @@ impl State {
         for (surface, _) in self.covered_layer_surfaces() {
             discard_presentation_feedback(&surface);
         }
+        // Before the pointer looks for what is under it: it would wait for their source.
+        self.x11_drags_end();
         self.seat_lets_go();
         self.focus_keyboard();
         self.mark_layout_changed(Change::Instant);

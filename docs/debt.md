@@ -1236,8 +1236,6 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   ([ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md)).
   Kept: the locker's surfaces are a client's and must show; the core reads one tree for the lock, its
   surface's, and `crates/yuna/tests/headless/session_lock.rs` looks at every pixel it gives.
-- An X11 drag under way as the session locks goes on, finding nothing: the X11 program holds the pointer by a grab of its
-  own. The locker's pointer may then wait up to 5 s for the drag's end. Paid at M2.17 (the X11 manager).
 - A locker that is frozen, not dead, keeps its seat locked until its program is ended. Paid at Stage 2b, with the ping
   ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)).
 - A view holds no rate or priority yet, which
