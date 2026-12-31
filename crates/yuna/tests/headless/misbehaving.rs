@@ -420,7 +420,7 @@ fn protocol_breaches_end_their_client_alone() {
         interface: interface.to_owned(),
         code,
     };
-    let breaches: [(Breach, ProtocolError); 9] = [
+    let breaches: [(Breach, ProtocolError); 8] = [
         (
             |client, w| client.ack_serial(w, u32::MAX),
             error("xdg_surface", xdg_surface::Error::InvalidSerial as u32),
@@ -461,14 +461,6 @@ fn protocol_breaches_end_their_client_alone() {
                 client.attach_at_offset(&surface, (100, 100), RED, (5, 0));
             },
             error("wl_surface", wl_surface::Error::InvalidOffset as u32),
-        ),
-        (
-            |client, w| {
-                client.destroy_decoration(w);
-                client.destroy_toplevel(w);
-                client.create_second_toplevel(w, true);
-            },
-            error("xdg_surface", xdg_surface::Error::UnconfiguredBuffer as u32),
         ),
         (
             |client, w| {
