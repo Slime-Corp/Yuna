@@ -149,6 +149,8 @@ read again.
 - The owner's seat has no pointer headless, and takes no input: its clients' tokens and popup
   grabs carry a keyboard `enter` serial alone, and they start no drag. Its input comes with the
   desktop's libinput, at Stage 2b.
+- A dialog of a pinned window shows under it, when it is not pinned itself: pinned windows are drawn over all the others, and only
+  within each of the two groups does a window stay above its parent. Taken up with the rules per application, at Stage 2c.
 - The modal hint of `xdg-dialog-v1` is read but not used: a modal dialog does not yet keep its
   parent from the focus. Paid at Stage 2c.
 - A sandbox engine shares its listening socket with Yuna (`security_context.rs`), and could make it

@@ -1,10 +1,15 @@
-//! `xdg-dialog-v1`: a toplevel's modal hint is recorded and taken back; its dialog object or its
-//! toplevel may go first.
+//! Dialogs. `xdg-dialog-v1`: a toplevel's modal hint is recorded and taken back; its dialog object or
+//! its toplevel may go first. `xdg-foreign-unstable-v2`: a window whose parent is another program's.
 
+use yuna_core::Compositor;
+use yuna_ipc::Command;
 use yuna_types::WindowId;
 
 use crate::client::Client;
-use crate::{BLUE, RED, advance_to, assert_rests, boundary, manual_compositor, open_and_commit};
+use crate::{
+    BLUE, OUTPUT, RED, advance_to, assert_rests, boundary, manual_compositor, open_and_commit,
+    owner,
+};
 
 /// Story 8: a modal dialog is recorded, then unset. Its dialog object destroyed first takes the
 /// hint back; its toplevel destroyed first, then the dialog object, is survived, and the other
@@ -53,4 +58,81 @@ fn a_modal_hint_is_recorded_and_either_object_may_go_first() {
     advance_to(&mut compositor, &mut client, boundary(start, 2));
     assert_eq!(client.window(parent).frames.len(), 2);
     assert_rests(&mut compositor);
+}
+
+/// The windows shown, the lowest first.
+fn shown(compositor: &Compositor) -> Vec<u64> {
+    let placed = compositor.layout().arrange(OUTPUT).expect("the output");
+    placed.iter().map(|placed| placed.window.0).collect()
+}
+
+fn focus(compositor: &mut Compositor, window: u64) {
+    compositor
+        .command(owner(), Command::FocusWindow(WindowId(window)))
+        .expect("the window takes the focus");
+}
+
+/// A program shows a dialog over its window; another, given the handle of that dialog, opens a file
+/// chooser over it: it floats there, and stays above it whichever has the focus. Once the program takes
+/// the dialog's handle back, the chooser is told, and is above it no more.
+#[test]
+fn a_file_chooser_of_another_program_stays_above_the_window_that_asked_for_it() {
+    let mut compositor = manual_compositor();
+    let mut program = Client::connect(&mut compositor);
+    let mut chooser = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let main = open_and_commit(&mut compositor, &mut program, RED);
+    let asks = program.create_window();
+    program.set_parent(asks, main);
+    map(&mut compositor, &mut program, asks);
+    let (export, handle) = program.export(&mut compositor, asks);
+
+    let file = chooser.create_window();
+    let import = chooser.import(&handle);
+    chooser.set_foreign_parent(import, file);
+    map(&mut compositor, &mut chooser, file);
+    assert_eq!(shown(&compositor), [1, 2, 3]);
+    assert!(
+        compositor
+            .layout()
+            .window(WindowId(3))
+            .expect("open")
+            .floating
+    );
+    focus(&mut compositor, 2);
+    assert_eq!(shown(&compositor), [1, 2, 3]);
+
+    program.unexport(export);
+    program.roundtrip(&mut compositor);
+    chooser.roundtrip(&mut compositor);
+    assert!(chooser.import_ended(import));
+    focus(&mut compositor, 2);
+    assert_eq!(shown(&compositor), [1, 3, 2]);
+
+    // One named once the window is open.
+    let (_, handle) = program.export(&mut compositor, asks);
+    let import = chooser.import(&handle);
+    chooser.set_foreign_parent(import, file);
+    chooser.roundtrip(&mut compositor);
+    assert_eq!(shown(&compositor), [1, 2, 3]);
+    // The program goes: its windows close, and the chooser stays, told so.
+    drop(program);
+    chooser.roundtrip(&mut compositor);
+    chooser.roundtrip(&mut compositor);
+    assert!(chooser.import_ended(import));
+    assert_eq!(shown(&compositor), [3]);
+    for k in 1..=2 {
+        advance_to(&mut compositor, &mut chooser, boundary(start, k));
+    }
+    assert_rests(&mut compositor);
+}
+
+/// Shows `window`, created and not committed yet, at a dialog's size.
+fn map(compositor: &mut Compositor, client: &mut Client, window: usize) {
+    client.commit(window);
+    client.roundtrip(compositor);
+    client.ack(window);
+    client.attach(window, 300, 200, BLUE);
+    client.commit(window);
+    client.roundtrip(compositor);
 }

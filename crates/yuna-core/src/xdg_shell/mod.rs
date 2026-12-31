@@ -1,5 +1,6 @@
 //! `xdg-shell` (version 7), with `xdg-decoration-unstable-v1` and `xdg-dialog-v1`, which add to its
-//! windows (`extensions.rs`), in the shape of a protocol module
+//! windows (`extensions.rs`), and `xdg-foreign-unstable-v2`, which gives one a parent of another
+//! program (`foreign.rs`), in the shape of a protocol module
 //! ([the shape](../../../../docs/rules/protocol-modules.md)).
 //!
 //! It keeps what clients say of their windows and popups, tells them their configures, and holds each to
@@ -15,6 +16,7 @@
 //!   way (`roles.rs`).
 
 mod extensions;
+mod foreign;
 mod positioner;
 mod roles;
 
@@ -29,6 +31,7 @@ use yuna_wayland::{ObjectHandle, ObjectId, ProtocolError, Serial};
 
 use crate::layer_shell::BufferChange;
 use crate::popups::{Place, Positioner};
+pub(crate) use foreign::Handle;
 pub(crate) use roles::Area;
 use roles::Role;
 
@@ -48,6 +51,9 @@ pub(crate) trait XdgShellView {
 
     /// A new serial.
     fn next_serial(&self) -> Serial;
+
+    /// A handle that no program guesses; none if the kernel gives nothing random.
+    fn new_handle(&self) -> Option<Handle>;
 }
 
 /// The role of a surface, as xdg-shell tells them apart.
@@ -74,6 +80,12 @@ pub(crate) enum XdgShellChange {
     ConfigureOwed { surface: ObjectId },
     /// The title or the application id of the window `surface` changed.
     TextsChanged { surface: ObjectId },
+    /// The parent of the window `surface` changed.
+    ParentChanged { surface: ObjectId },
+    /// Tell the `zxdg_exported_v2` `object` its `handle`.
+    Exported { object: ObjectId, handle: Handle },
+    /// Tell the `zxdg_imported_v2` `object` that its window is imported no more.
+    ImportEnded { object: ObjectId },
     /// The client of the window `surface` asks one of its states.
     StateAsked {
         surface: ObjectId,
@@ -126,6 +138,8 @@ struct Toplevel {
     version: u32,
     /// The surface of its parent, another of these.
     parent: Option<ObjectId>,
+    /// The `zxdg_imported_v2` that gave it, if one did.
+    parent_by: Option<ObjectId>,
     title: Option<String>,
     app_id: Option<String>,
     decoration: Option<Decoration>,
@@ -179,6 +193,7 @@ pub(crate) struct XdgShell {
     popups: FxHashMap<ObjectId, Popup>,
     /// The `wl_surface` of each `xdg_toplevel`, `xdg_popup`, decoration and dialog.
     of_object: FxHashMap<ObjectId, ObjectId>,
+    foreign: foreign::Foreign,
 }
 
 /// The changes of an error alone.
@@ -294,6 +309,7 @@ impl XdgShell {
                     role: Role::new(id.id().clone(), object.clone(), view.has_buffer(&surface)),
                     version: id.version(),
                     parent: None,
+                    parent_by: None,
                     title: None,
                     app_id: None,
                     decoration: None,
@@ -447,10 +463,7 @@ impl XdgShell {
                     "the parent is the window itself, or one that has it above",
                 ));
             }
-            if let Some(toplevel) = self.toplevels.get_mut(&surface) {
-                toplevel.parent = parent;
-            }
-            return Vec::new();
+            return self.set_parent(&surface, parent, None);
         }
         let Some(toplevel) = self.toplevels.get_mut(&surface) else {
             return Vec::new();
@@ -514,6 +527,26 @@ impl XdgShell {
             ToplevelRequest::SetFullscreen(is_so) => asks(StateAsked::Fullscreen(is_so)),
             ToplevelRequest::SetMinimised => asks(StateAsked::Minimised),
         }
+    }
+
+    /// Gives the window `surface` the parent `parent`, or none, `by` a `zxdg_imported_v2` or by its own client.
+    fn set_parent(
+        &mut self,
+        surface: &ObjectId,
+        parent: Option<ObjectId>,
+        by: Option<ObjectId>,
+    ) -> Vec<XdgShellChange> {
+        self.forget_import_of(surface);
+        let Some(toplevel) = self.toplevels.get_mut(surface) else {
+            return Vec::new();
+        };
+        toplevel.parent_by = by;
+        if toplevel.parent == parent {
+            return Vec::new();
+        }
+        toplevel.parent = parent;
+        let surface = surface.clone();
+        vec![XdgShellChange::ParentChanged { surface }]
     }
 
     /// Whether the window `surface` is `other`, or has it among its parents.
@@ -609,6 +642,7 @@ impl XdgShell {
                         decoration.is_owed = true;
                     }
                     let parent = toplevel.parent.take();
+                    self.forget_import_of(surface);
                     self.give_children(surface, parent.as_ref());
                 }
                 Err(refused) => return error(refused),
@@ -771,14 +805,15 @@ impl XdgShell {
     }
 
     /// The `xdg_toplevel` or the `xdg_popup` `object` was destroyed.
-    pub(crate) fn role_destroyed(&mut self, object: &ObjectId) {
-        if let Some(surface) = self.of_object.get(object).cloned() {
-            self.forget_role(&surface);
-        }
+    pub(crate) fn role_destroyed(&mut self, object: &ObjectId) -> Vec<XdgShellChange> {
+        let surface = self.of_object.get(object).cloned();
+        surface.map_or_else(Vec::new, |surface| self.forget_role(&surface))
     }
 
     /// Forgets the window or the popup `surface`, with the objects that name it.
-    fn forget_role(&mut self, surface: &ObjectId) {
+    fn forget_role(&mut self, surface: &ObjectId) -> Vec<XdgShellChange> {
+        self.forget_import_of(surface);
+        let changes = self.end_exports_of(surface);
         let toplevel = self.toplevels.remove(surface);
         if let Some(toplevel) = &toplevel {
             self.give_children(surface, toplevel.parent.as_ref());
@@ -793,6 +828,7 @@ impl XdgShell {
         for object in objects.chain(popup.as_ref().map(|it| &it.role.object)) {
             self.of_object.remove(object);
         }
+        changes
     }
 
     /// The windows whose parent is `surface`, unmapped or gone, have `parent` from now on, its own.
@@ -805,13 +841,13 @@ impl XdgShell {
     }
 
     /// The `wl_surface` `surface` was destroyed: what is left of its objects is inert.
-    pub(crate) fn surface_destroyed(&mut self, surface: &ObjectId) {
+    pub(crate) fn surface_destroyed(&mut self, surface: &ObjectId) -> Vec<XdgShellChange> {
         if let Some(xdg_surface) = self.on_surface.remove(surface)
             && let Some(xdg_surface) = self.xdg_surfaces.get_mut(&xdg_surface)
         {
             xdg_surface.surface = None;
         }
-        self.forget_role(surface);
+        self.forget_role(surface)
     }
 
     /// Whether `surface` has an `xdg_toplevel`.

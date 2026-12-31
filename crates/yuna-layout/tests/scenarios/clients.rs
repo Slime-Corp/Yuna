@@ -304,6 +304,47 @@ fn a_dialog_takes_the_focus_only_if_its_parent_has_it() {
     assert_eq!(m.focused(), Some(4));
 }
 
+/// xdg-shell, `set_parent`: a dialog is above its parent, whichever has the focus, and so are its own
+/// dialogs; one that names its parent once open too.
+#[test]
+fn a_floating_window_stays_above_the_parent_it_names() {
+    let mut m = Model::new();
+    let floats = OpenOptions {
+        floating: true,
+        ..OpenOptions::default()
+    };
+    for window in [1, 2, 3] {
+        m.open_with(OWNER, window, floats.clone());
+    }
+    m.open_with(OWNER, 4, dialog(1, size(300.0, 200.0)));
+    m.open_with(OWNER, 5, dialog(4, size(300.0, 200.0)));
+    m.ok(|l| l.focus_window(w(2)));
+    assert_eq!(m.shown(MAIN), [1, 3, 4, 5, 2]);
+    // Its dialogs come with it, and it has the focus.
+    m.ok(|l| l.focus_window(w(1)));
+    assert_eq!(m.shown(MAIN), [3, 2, 1, 4, 5]);
+    assert_eq!(m.focused(), Some(1));
+
+    m.ok(|l| l.set_parent(w(3), Some(w(5))));
+    assert_eq!(m.shown(MAIN), [2, 1, 4, 5, 3]);
+    assert_eq!(m.focused(), Some(1));
+    m.ok(|l| l.focus_window(w(4)));
+    assert_eq!(m.shown(MAIN), [2, 1, 4, 5, 3]);
+    // No longer a dialog, it goes under as any other.
+    m.ok(|l| l.set_parent(w(3), None));
+    m.ok(|l| l.focus_window(w(5)));
+    assert_eq!(m.shown(MAIN), [2, 1, 4, 3, 5]);
+
+    for parent in [1, 5] {
+        m.refused(LayoutError::InvalidValue, |l| {
+            l.set_parent(w(1), Some(w(parent)))
+        });
+    }
+    m.refused(LayoutError::UnknownWindow(w(9)), |l| {
+        l.set_parent(w(1), Some(w(9)))
+    });
+}
+
 /// Yuna's rule (ADR-0020, games first): a fullscreen game's own dialog takes the focus and shows
 /// over it, the game staying fullscreen; another window opening goes behind it.
 #[test]

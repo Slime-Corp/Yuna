@@ -337,6 +337,8 @@ fn headless_serves_its_globals_and_stops_on_sigterm() {
         "ext_data_control_manager_v1",
         "xdg_activation_v1",
         "xdg_wm_dialog_v1",
+        "zxdg_exporter_v2",
+        "zxdg_importer_v2",
         "wp_viewporter",
         "wp_fractional_scale_manager_v1",
         "wp_cursor_shape_manager_v1",

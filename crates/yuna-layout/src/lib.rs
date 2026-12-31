@@ -201,7 +201,8 @@ pub enum LayoutError {
     UnknownWorkspace(String),
     /// The id is already used.
     AlreadyExists,
-    /// A number was not finite, or out of its range.
+    /// A number was not finite, or out of its range; or a window would be a dialog of itself
+    /// ([`Layout::set_parent`]).
     InvalidValue,
     /// It still holds windows.
     NotEmpty,

@@ -1167,6 +1167,9 @@ impl State {
                 .get(&root.id())
                 .is_some_and(|toplevel| toplevel.window.is_some())
         {
+            if parent_changed {
+                self.parent_changed(&root);
+            }
             self.x11_update_window(&root);
         }
     }

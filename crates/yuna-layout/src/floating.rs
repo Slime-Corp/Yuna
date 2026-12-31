@@ -9,6 +9,10 @@
 //! ([ADR-0026](../../../docs/adr/0026-real-clients-in-the-layout.md)); a size a command gives it
 //! is asked once, and the window goes on following its commits
 //! ([ADR-0183](../../../docs/adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)).
+//!
+//! A dialog is always above its parent, whichever has the focus ([`Floating::keep_over_parents`]).
+
+use rustc_hash::FxHashMap;
 
 use crate::area::Area;
 use crate::geometry::nearest_in_direction;
@@ -105,7 +109,8 @@ impl Floating {
         Some((removed.rect, removed.pinned))
     }
 
-    /// Focuses `window` and puts it on top; returns whether it floats here.
+    /// Focuses `window` and puts it on top, its dialogs aside, which the layout puts over it again;
+    /// returns whether it floats here.
     pub fn focus(&mut self, window: WindowId) -> bool {
         let Some(index) = self.index(window) else {
             return false;
@@ -114,6 +119,46 @@ impl Floating {
         self.windows.push(raised);
         self.focused = Some(window);
         true
+    }
+
+    /// Puts each window right above its parent, `parent_of` it, if that floats here above it; the
+    /// others keep their order.
+    pub fn keep_over_parents(&mut self, parent_of: impl Fn(WindowId) -> Option<WindowId>) {
+        let has_dialog = |f: &FloatingWindow| parent_of(f.window).is_some();
+        if !self.windows.iter().any(has_dialog) {
+            return;
+        }
+        let places = self.windows.iter().enumerate();
+        let places: FxHashMap<WindowId, usize> = places.map(|(i, f)| (f.window, i)).collect();
+        let parents: Vec<Option<usize>> = self
+            .windows
+            .iter()
+            .map(|f| places.get(&parent_of(f.window)?).copied())
+            .collect();
+        let is_under = |(place, parent): (usize, &Option<usize>)| parent.is_some_and(|p| p > place);
+        if !parents.iter().enumerate().any(is_under) {
+            return;
+        }
+        let mut order = Vec::with_capacity(self.windows.len());
+        let mut is_placed = vec![false; self.windows.len()];
+        // By their parent, the windows that wait for it to be placed.
+        let mut waiting: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+        for (place, parent) in parents.iter().enumerate() {
+            if let Some(parent) = parent.filter(|&parent| !is_placed[parent]) {
+                waiting.entry(parent).or_default().push(place);
+                continue;
+            }
+            let mut next = vec![place];
+            while let Some(place) = next.pop() {
+                is_placed[place] = true;
+                order.push(self.windows[place]);
+                next.extend(waiting.remove(&place).into_iter().flatten().rev());
+            }
+        }
+        // All are there, since no window is above itself.
+        if order.len() == self.windows.len() {
+            self.windows = order;
+        }
     }
 
     /// `window`'s rectangle, relative to the working area.

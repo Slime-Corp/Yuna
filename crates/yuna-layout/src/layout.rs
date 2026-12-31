@@ -89,6 +89,19 @@ struct Seat {
     hidden_specials: Vec<Workspace>,
 }
 
+impl Seat {
+    /// Every workspace it has, shown or not.
+    fn workspaces_mut(&mut self) -> impl Iterator<Item = &mut Workspace> {
+        let on_outputs = self
+            .outputs
+            .iter_mut()
+            .flat_map(|output| output.workspaces.iter_mut().chain(&mut output.special));
+        on_outputs
+            .chain(&mut self.detached)
+            .chain(&mut self.hidden_specials)
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Output {
     id: OutputId,
@@ -423,6 +436,10 @@ impl Layout {
         }
         seat.hidden_specials.retain(|w| !w.is_empty());
         seat.detached.retain(|w| w.name.is_some() || !w.is_empty());
+        let parent_of = |window| self.windows.get(&window)?.parent;
+        for workspace in seat.workspaces_mut() {
+            workspace.floating.keep_over_parents(parent_of);
+        }
         if seat.active >= seat.outputs.len() {
             seat.active = 0;
         }
@@ -1462,6 +1479,32 @@ impl Layout {
         Ok(())
     }
 
+    /// Makes a window a dialog of `parent`, or of none any more. From then on, one that floats is above
+    /// its parent, and has its rights over a fullscreen one ([`Layout::request_activation`]); it stays
+    /// where it is, tiled if it was. Refused for a parent unknown or on another seat, and for the
+    /// window itself or a dialog of it.
+    pub fn set_parent(
+        &mut self,
+        window: WindowId,
+        parent: Option<WindowId>,
+    ) -> Result<(), LayoutError> {
+        let (si, _) = self.find_window(window)?;
+        if let Some(parent) = parent {
+            match self.find_window(parent) {
+                Ok((parent_seat, _)) if parent_seat == si => {}
+                _ => return Err(LayoutError::UnknownWindow(parent)),
+            }
+            if self.is_dialog_of(parent, window) {
+                return Err(LayoutError::InvalidValue);
+            }
+        }
+        if let Some(record) = self.windows.get_mut(&window) {
+            record.parent = parent;
+        }
+        self.tidy(si);
+        Ok(())
+    }
+
     /// Gives a window its seat's focus, showing its workspace and making its output active. A
     /// hidden special workspace is shown on the seat's active output; a special workspace shown
     /// over the window's own is hidden. A minimised window comes back to its place first
@@ -1767,6 +1810,22 @@ impl Layout {
         }
         self.focus_window(window)?;
         Ok(true)
+    }
+
+    /// Checks that no window that floats on `workspace` is under one that floats there and that it is a
+    /// dialog of.
+    fn check_dialogs(&self, workspace: &Workspace) -> Result<(), String> {
+        let mut under = HashSet::new();
+        for window in workspace.floating.windows() {
+            under.insert(window);
+            let parent = self.windows.get(&window).and_then(|record| record.parent);
+            if let Some(parent) = parent.filter(|it| workspace.floating.contains(*it))
+                && !under.contains(&parent)
+            {
+                return Err(format!("{window:?} is under {parent:?}, its parent"));
+            }
+        }
+        Ok(())
     }
 
     /// Whether `window` is `ancestor` or a dialog of it, directly or through other dialogs: a
@@ -2288,6 +2347,7 @@ impl Layout {
                         return Err("a pinned window is on a workspace not shown".to_owned());
                     }
                     record_windows(&mut seen, seat.id, ws)?;
+                    self.check_dialogs(ws)?;
                 }
                 if let Some(special) = &output.special {
                     special_names.extend(special.name.as_deref());
@@ -2296,6 +2356,7 @@ impl Layout {
                         return Err("a pinned window is on a special workspace".to_owned());
                     }
                     record_windows(&mut seen, seat.id, special)?;
+                    self.check_dialogs(special)?;
                 }
             }
             if !seat.outputs.is_empty() && !seat.detached.is_empty() {
@@ -2308,6 +2369,7 @@ impl Layout {
                 names.extend(ws.name.as_deref());
                 ws.check(None)?;
                 record_windows(&mut seen, seat.id, ws)?;
+                self.check_dialogs(ws)?;
             }
             for ws in &seat.hidden_specials {
                 special_names.extend(ws.name.as_deref());
@@ -2319,6 +2381,7 @@ impl Layout {
                 }
                 ws.check(None)?;
                 record_windows(&mut seen, seat.id, ws)?;
+                self.check_dialogs(ws)?;
             }
             for list in [&mut names, &mut special_names] {
                 let count = list.len();

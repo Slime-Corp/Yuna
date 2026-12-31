@@ -10,6 +10,7 @@
 mod activation;
 mod buffers;
 mod dialog;
+mod foreign;
 mod keyboard;
 mod popups;
 mod process;
@@ -197,6 +198,7 @@ pub struct ClientState {
     tokens: Vec<Option<String>>,
     wm_dialog: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     dialogs: Vec<xdg_dialog_v1::XdgDialogV1>,
+    foreign: foreign::Foreign,
 }
 
 /// What a `wl_callback` is for.
