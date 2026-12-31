@@ -42,7 +42,8 @@
 //!
 //! **Bounds.** A transfer that makes no progress for [`X11_TRANSFER_TIMEOUT`], on the manager's
 //! time (`shared.rs`), ends, as does one past [`MAX_X11_TRANSFER_BYTES`];
-//! [`MAX_X11_TRANSFERS`] run at once each way, and a request past them is refused. A transfer
+//! each client that reads has [`MAX_X11_TRANSFERS_PER_CLIENT`] at once each way, a seat
+//! [`MAX_X11_TRANSFERS`], and a request past them is refused. A transfer
 //! holds a piece of a property, or a chunk, at a time: its reader's pace sets the next. A reader
 //! or a pipe that closes, a requestor or an owner gone, a reply of the wrong type or too short,
 //! each ends its transfer alone: the Wayland reader sees its pipe end, the X11 requestor a
@@ -72,12 +73,12 @@ use uwui_x11::protocol::xproto::{
     GetSelectionOwner, InternAtom, Property, PropertyNotify, SelectionNotify, SelectionRequest,
     SetSelectionOwner, Timestamp, Window, atom,
 };
-use yuna_types::Selection;
+use yuna_types::{ClientId, Selection};
 
 use super::latin1::{self, FromUtf8};
 use super::{
-    Atoms, CURRENT_TIME, Failure, ManagerConnection, ManagerEvent, NONE, Shared, create_window,
-    values32,
+    Atoms, CURRENT_TIME, Failure, ManagerConnection, ManagerEvent, NONE, Offered, Shared,
+    create_window, values32,
 };
 
 /// How long a transfer of a selection between X11 and Wayland may go without progress, no byte
@@ -100,12 +101,28 @@ fn overdue(progress: Duration, now: Duration) -> bool {
     transfer_limit(progress) <= now
 }
 
-/// How many transfers run at once on a seat, each way: a paste asks for a type or two, a
-/// clipboard manager for a few more. One past them is refused.
-pub const MAX_X11_TRANSFERS: usize = 8;
+/// How many transfers of one client run at once, each way, the client being the one that reads: a
+/// paste asks for a type or two, a clipboard manager for a few more. One past them is refused.
+pub const MAX_X11_TRANSFERS_PER_CLIENT: usize = 8;
 
-/// Why a transfer past [`MAX_X11_TRANSFERS`] is refused.
+/// How many run at once on a seat, each way, for all its clients: each holds a descriptor or two,
+/// and about 256 KiB. Four clients that ask and read nothing, again each time their transfers end,
+/// keep the others from pasting: no program does so by accident.
+pub const MAX_X11_TRANSFERS: usize = 4 * MAX_X11_TRANSFERS_PER_CLIENT;
+
+/// Why a transfer past [`MAX_X11_TRANSFERS_PER_CLIENT`] or [`MAX_X11_TRANSFERS`] is refused.
 pub const TOO_MANY_TRANSFERS: &str = "too many transfers run";
+
+/// Whether one more transfer of `client` may run one way, beside those of `running`, the client of
+/// each: within [`MAX_X11_TRANSFERS_PER_CLIENT`] and [`MAX_X11_TRANSFERS`].
+pub fn may_transfer<C: PartialEq>(running: impl Iterator<Item = C>, client: &C) -> bool {
+    let (mut all, mut its_own) = (0, 0);
+    for of in running {
+        all += 1;
+        its_own += usize::from(of == *client);
+    }
+    all < MAX_X11_TRANSFERS && its_own < MAX_X11_TRANSFERS_PER_CLIENT
+}
 
 /// The most bytes one transfer carries: an uncompressed 8K image is 133 MB. Past it, the
 /// transfer ends. Its bytes go through in pieces, never held whole.
@@ -143,6 +160,11 @@ const MAX_NAMES: usize = 4096;
 /// session offer a few hundred types between them. Past them, a type is offered to X11 only when
 /// its atom is there already, as those of X11's own names of text always are.
 pub const MAX_X11_MIME_ATOMS: usize = 4096;
+
+/// The most of them made for one Wayland client, so that one which invents types leaves the others
+/// room: eight of the largest offers ([`MAX_MIME_TYPES`]), all new, where a program offers a dozen
+/// types, the same each time. An atom stays its client's once that client left.
+pub const MAX_X11_MIME_ATOMS_PER_CLIENT: usize = MAX_X11_MIME_ATOMS / 8;
 
 /// How many atoms' names the manager asks at once: a name may be 65,535 bytes, which the connection
 /// holds until the manager reads its answer, so that 16 answers hold 1 MiB at most where an owner's
@@ -269,6 +291,7 @@ struct X11Owner {
 /// say. Dropped, it closes the pipe.
 #[derive(Debug)]
 pub struct WaylandReader {
+    client: Option<ClientId>,
     pipe: OwnedFd,
     told: Option<Teller<TransferEnd>>,
 }
@@ -277,9 +300,19 @@ pub struct WaylandReader {
 pub type TransferEnd = Result<(), &'static str>;
 
 impl WaylandReader {
-    /// A client's reader: it sees its pipe end, as with any source.
-    pub fn of_client(pipe: OwnedFd) -> WaylandReader {
-        WaylandReader { pipe, told: None }
+    /// The reader of `client`: it sees its pipe end, as with any source.
+    pub fn of_client(client: ClientId, pipe: OwnedFd) -> WaylandReader {
+        WaylandReader {
+            client: Some(client),
+            pipe,
+            told: None,
+        }
+    }
+
+    /// The client that reads, for its share of the transfers; none for an agent, whose reads count
+    /// together.
+    pub fn client(&self) -> Option<ClientId> {
+        self.client
     }
 
     /// A reader of Yuna's own, told how the transfer ended before its pipe closes; told nothing
@@ -288,6 +321,7 @@ impl WaylandReader {
         let (told, end) = sync_channel(1);
         (
             WaylandReader {
+                client: None,
                 pipe,
                 told: Some(told),
             },
@@ -467,6 +501,9 @@ pub(super) struct Bridge<'a> {
     names: HashMap<Atom, Option<String>>,
     /// The names the manager asked Xwayland to make atoms of, [`MAX_X11_MIME_ATOMS`] at most.
     made: HashSet<String>,
+    /// How many of them each Wayland client had made, those that left included, none being the
+    /// agents: [`MAX_X11_MIME_ATOMS_PER_CLIENT`] at most each, and no more clients than names.
+    made_for: HashMap<Option<ClientId>, usize>,
     /// When the transfers of the latest drags last moved, once they ended, each way, by drag:
     /// a drag's time limit runs from its last move, ended transfers included.
     drags_to_wayland_moved: Vec<(u64, Duration)>,
@@ -509,6 +546,7 @@ impl<'a> Bridge<'a> {
             next_owner: 1,
             names: HashMap::new(),
             made: HashSet::new(),
+            made_for: HashMap::new(),
             drags_to_wayland_moved: Vec::new(),
             drags_to_x11_moved: Vec::new(),
         }
@@ -575,13 +613,14 @@ impl<'a> Bridge<'a> {
         &mut self,
         selection: Selection,
         serial: u64,
-        mime_types: Option<Vec<String>>,
+        offered: Option<Box<Offered>>,
     ) -> Result<(), Failure> {
         self.held(selection).wayland_serial = serial;
-        let Some(mime_types) = mime_types else {
+        let Some(offered) = offered else {
             return self.release(selection).await;
         };
-        let targets = self.intern(&targets_of_offer(&mime_types)).await?;
+        let targets = targets_of_offer(&offered.mime_types);
+        let targets = self.intern(&targets, offered.client).await?;
         if let Some((window, _)) = self.held(selection).x11.take().and_then(|x11| x11.asking) {
             self.connection.send(&DestroyWindow { window })?;
         }
@@ -888,15 +927,17 @@ impl<'a> Bridge<'a> {
             .collect())
     }
 
-    /// The atoms of `targets`' names, asked at once, each with its MIME type: past
-    /// [`MAX_X11_MIME_ATOMS`] names made, only those X11 has already.
+    /// The atoms of `targets`' names, offered by `client`, none being an agent, asked at once, each
+    /// with its MIME type: past [`MAX_X11_MIME_ATOMS_PER_CLIENT`] names made for it, or
+    /// [`MAX_X11_MIME_ATOMS`] in all, only those X11 has already.
     pub(super) async fn intern(
         &mut self,
         targets: &[(String, String)],
+        client: Option<ClientId>,
     ) -> Result<Vec<(Atom, String)>, Failure> {
         let mut asked = Vec::with_capacity(targets.len());
         for (name, mime_type) in targets {
-            let only_if_exists = !self.may_make(name);
+            let only_if_exists = !self.may_make(name, client);
             let question = InternAtom {
                 only_if_exists,
                 name: name.as_bytes(),
@@ -919,14 +960,27 @@ impl<'a> Bridge<'a> {
         Ok(interned)
     }
 
-    /// Whether Xwayland may make an atom of `name`: one it made for the manager already, or one
-    /// more within [`MAX_X11_MIME_ATOMS`].
-    fn may_make(&mut self, name: &str) -> bool {
+    /// Whether Xwayland may make an atom of `name` for `client`: one it made for the manager
+    /// already, or one more within [`MAX_X11_MIME_ATOMS_PER_CLIENT`] and [`MAX_X11_MIME_ATOMS`].
+    fn may_make(&mut self, name: &str, client: Option<ClientId>) -> bool {
         if self.made.contains(name) {
             return true;
         }
         if self.made.len() >= MAX_X11_MIME_ATOMS {
             return false;
+        }
+        let made_for = self.made_for.entry(client).or_default();
+        if *made_for >= MAX_X11_MIME_ATOMS_PER_CLIENT {
+            return false;
+        }
+        *made_for += 1;
+        if *made_for == MAX_X11_MIME_ATOMS_PER_CLIENT {
+            tracing::warn!(
+                ?client,
+                bound = MAX_X11_MIME_ATOMS_PER_CLIENT,
+                "a Wayland program offered this many MIME types to X11: it is offered no new one of \
+                 this program's"
+            );
         }
         self.made.insert(name.to_owned());
         if self.made.len() == MAX_X11_MIME_ATOMS {
@@ -940,7 +994,7 @@ impl<'a> Bridge<'a> {
 
     /// A Wayland client reads `selection`, offered by X11 owner `owner`, as `mime_type`, for
     /// `reader`: converted onto a new window, or refused, its pipe closed, when that owner no
-    /// longer holds it, its offer lacks the type, or [`MAX_X11_TRANSFERS`] run.
+    /// longer holds it, its offer lacks the type, or too many run ([`may_transfer`]).
     pub(super) async fn send_to_wayland(
         &mut self,
         selection: Selection,
@@ -979,7 +1033,7 @@ impl<'a> Bridge<'a> {
 
     /// Starts a transfer to Wayland: `selection` converted to `target` at `time` onto a new
     /// window, its answer written for `reader`. Refused, its pipe closed, without a target, with
-    /// a pipe that cannot be made non-blocking, or when [`MAX_X11_TRANSFERS`] run. Its end, a
+    /// a pipe that cannot be made non-blocking, or when too many run ([`may_transfer`]). Its end, a
     /// refusal included, is posted.
     async fn start_to_wayland(
         &mut self,
@@ -991,10 +1045,12 @@ impl<'a> Bridge<'a> {
     ) -> Result<(), Failure> {
         let non_blocking = fcntl_getfl(&reader.pipe)
             .and_then(|flags| fcntl_setfl(&reader.pipe, flags | OFlags::NONBLOCK));
+        let client = reader.client();
+        let mut running = self.to_wayland.values().map(|of| of.reader.client());
         let startable = match (target, non_blocking) {
             (None, _) => Err("its owner or type is gone"),
             (_, Err(_)) => Err("its pipe cannot be made non-blocking"),
-            _ if self.to_wayland.len() >= MAX_X11_TRANSFERS => Err(TOO_MANY_TRANSFERS),
+            _ if !may_transfer(&mut running, &client) => Err(TOO_MANY_TRANSFERS),
             (Some(target), Ok(())) => Ok(target),
         };
         let target = match startable {
@@ -1002,7 +1058,7 @@ impl<'a> Bridge<'a> {
             Err(reason) => {
                 tracing::debug!(reason, "X11's data is not sent to Wayland");
                 reader.end(Err(reason));
-                self.post(ManagerEvent::TransferToWaylandEnded);
+                self.post(ManagerEvent::TransferToWaylandEnded(client));
                 return Ok(());
             }
         };
@@ -1186,9 +1242,10 @@ impl<'a> Bridge<'a> {
                 "a transfer of an X11 selection to Wayland ends short"
             );
         }
+        let client = reader.client();
         reader.end(end);
         self.connection.send(&DestroyWindow { window })?;
-        self.post(ManagerEvent::TransferToWaylandEnded);
+        self.post(ManagerEvent::TransferToWaylandEnded(client));
         Ok(())
     }
 
@@ -1225,7 +1282,8 @@ impl<'a> Bridge<'a> {
     /// for `TARGETS` and `TIMESTAMP`, and for a drag's `DELETE`, which a target asks after a move
     /// and Wayland's source carries out itself; through a transfer for a data target. Refused
     /// otherwise: an unknown target, a request named with a time before Yuna took the selection,
-    /// one of the manager's own windows as the requestor, or past [`MAX_X11_TRANSFERS`].
+    /// one of the manager's own windows as the requestor, or too many of its client's transfers
+    /// ([`may_transfer`]).
     pub(super) fn serve(
         &mut self,
         asked: &SelectionRequest,
@@ -1278,8 +1336,15 @@ impl<'a> Bridge<'a> {
         let Some(mime_type) = mime_type else {
             return self.refuse(&request);
         };
-        if self.to_x11.len() >= MAX_X11_TRANSFERS {
-            tracing::debug!("an X11 client's request is refused: too many transfers run");
+        // The client of the window named, which X11 lets any client name: it checks no owner.
+        let client = self.client_of(request.requestor);
+        let running = self.to_x11.values();
+        let mut running = running.map(|of| self.client_of(of.request.requestor));
+        if !may_transfer(&mut running, &client) {
+            tracing::debug!(
+                client,
+                "an X11 client's request is refused: too many transfers run"
+            );
             return self.refuse(&request);
         }
         let transfer = self.next_transfer;
@@ -1310,6 +1375,7 @@ impl<'a> Bridge<'a> {
                 selection,
                 mime_type,
                 transfer,
+                client,
             },
             Served::Drag(drag) => ManagerEvent::ReadWaylandDrag {
                 drag,
@@ -1318,6 +1384,11 @@ impl<'a> Bridge<'a> {
             },
         });
         Ok(())
+    }
+
+    /// The X11 client that made `window`: the bits of its id that name it.
+    fn client_of(&self, window: Window) -> u32 {
+        window & !self.connection.resource_mask
     }
 
     /// Refuses `asked`, a request none may be served for.
@@ -1557,6 +1628,7 @@ impl<'a> Bridge<'a> {
 
     /// Moves every transfer as far as it goes without waiting, and ends those that made no
     /// progress for [`X11_TRANSFER_TIMEOUT`], an owner's `TARGETS` that never came among them.
+    /// Gives the turn back between two: each may copy 256 KiB, and the seat's together a frame's time.
     pub(super) async fn run(&mut self) -> Result<(), Failure> {
         let now = self.shared.now();
         for selection in Selection::BOTH {
@@ -1568,7 +1640,10 @@ impl<'a> Bridge<'a> {
             }
         }
         let windows: Vec<Window> = self.to_wayland.keys().copied().collect();
-        for window in windows {
+        for (nth, window) in windows.into_iter().enumerate() {
+            if nth > 0 {
+                self.shared.pause().await;
+            }
             let late = self
                 .to_wayland
                 .get(&window)
@@ -1580,7 +1655,10 @@ impl<'a> Bridge<'a> {
             }
         }
         let transfers: Vec<u64> = self.to_x11.keys().copied().collect();
-        for transfer in transfers {
+        for (nth, transfer) in transfers.into_iter().enumerate() {
+            if nth > 0 {
+                self.shared.pause().await;
+            }
             let late = self
                 .to_x11
                 .get(&transfer)
@@ -1855,6 +1933,24 @@ mod tests {
         let targets = targets_of_offer(&strings(&[UTF8_TEXT, "UTF8_STRING", "STRING", "TEXT"]));
         let names: Vec<&str> = targets.iter().map(|(target, _)| target.as_str()).collect();
         assert_eq!(names, [UTF8_TEXT, "UTF8_STRING", "STRING", "TEXT"]);
+    }
+
+    /// A client is refused past its share while another still transfers, until the seat's bound.
+    #[test]
+    fn a_client_has_its_share_of_the_transfers_and_a_seat_its_bound() {
+        let clients = MAX_X11_TRANSFERS / MAX_X11_TRANSFERS_PER_CLIENT;
+        let mut running: Vec<usize> = Vec::new();
+        for client in 0..clients {
+            for _ in 0..MAX_X11_TRANSFERS_PER_CLIENT {
+                assert!(may_transfer(running.iter().copied(), &client));
+                running.push(client);
+            }
+            assert!(!may_transfer(running.iter().copied(), &client));
+        }
+        assert_eq!(running.len(), MAX_X11_TRANSFERS);
+        assert!(!may_transfer(running.iter().copied(), &clients));
+        running.swap_remove(0);
+        assert!(may_transfer(running.iter().copied(), &clients));
     }
 
     #[test]

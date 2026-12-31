@@ -96,6 +96,8 @@ pub enum Fault {
     Hang(bool),
     /// The device is lost, and the next piece of memory asked is the call that says so.
     LostAtAllocation,
+    /// The videos' pipelines do not compile, this many times.
+    NoVideoPipelines(u32),
 }
 
 /// The faults asked for ([`Fault`]).
@@ -107,6 +109,7 @@ pub(crate) struct Faults {
     /// The last submission told done, while it hangs.
     hangs_after: AtomicU64,
     allocation: AtomicBool,
+    video_pipelines: AtomicU32,
 }
 
 impl Faults {
@@ -118,6 +121,7 @@ impl Faults {
             targets: AtomicBool::new(false),
             hangs_after: AtomicU64::new(u64::MAX),
             allocation: AtomicBool::new(false),
+            video_pipelines: AtomicU32::new(0),
         }
     }
 
@@ -136,6 +140,9 @@ impl Faults {
                 self.hangs_after.store(after, Ordering::Release);
             }
             Fault::LostAtAllocation => self.allocation.store(true, Ordering::Release),
+            Fault::NoVideoPipelines(times) => {
+                self.video_pipelines.store(times, Ordering::Release);
+            }
         }
     }
 
@@ -150,6 +157,16 @@ impl Faults {
     pub(crate) fn submission(&self) -> Result<(), RenderError> {
         if self.submission.swap(false, Ordering::AcqRel) {
             return Err(RenderError::at("submit a frame")(vk::Result::ERROR_UNKNOWN));
+        }
+        Ok(())
+    }
+
+    /// Whether the videos' pipelines compile. Whoever compiles them does so alone.
+    pub(crate) fn video_pipelines(&self) -> Result<(), RenderError> {
+        let left = self.video_pipelines.load(Ordering::Acquire);
+        if left > 0 {
+            self.video_pipelines.store(left - 1, Ordering::Release);
+            return Err(RenderError::OutOfMemory);
         }
         Ok(())
     }
@@ -563,13 +580,27 @@ impl Drop for Memory {
     }
 }
 
-/// An image of the device's, with its view, on memory of its own. Its owner drops it once the GPU
+/// How an image is read.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Pixels {
+    /// As texels of its format, opaque without alpha.
+    Of { format: vk::Format, has_alpha: bool },
+    /// Of `format`, each of its two planes apart, as texels of its own format.
+    Planes {
+        format: vk::Format,
+        planes: [vk::Format; 2],
+    },
+}
+
+/// An image of the device's, with its views, on memory of its own. Its owner drops it once the GPU
 /// is done with it.
 pub(crate) struct Image {
     pub(crate) handle: vk::Image,
     pub(crate) format: vk::Format,
-    /// Null for an image only copied into.
+    /// Its texels, or its first plane's; null for an image only copied into.
     pub(crate) view: vk::ImageView,
+    /// Its second plane's; null for an image that is not read by its planes.
+    pub(crate) second_view: vk::ImageView,
     pub(crate) width: u32,
     pub(crate) height: u32,
     memory: Memory,
@@ -598,13 +629,10 @@ impl Image {
             vk::MemoryPropertyFlags::empty(),
         ];
         let info = Image::info((width, height), format, usage);
-        Image::make(
-            gpu,
-            (width, height),
-            (format, has_alpha),
-            &info,
-            |_, needs| gpu.allocate(needs, &wanted, held, vk::MemoryAllocateInfo::default()),
-        )
+        let pixels = Pixels::Of { format, has_alpha };
+        Image::make(gpu, (width, height), pixels, &info, |_, needs| {
+            gpu.allocate(needs, &wanted, held, vk::MemoryAllocateInfo::default())
+        })
     }
 
     /// What Vulkan is told of an image of one level and layer.
@@ -628,12 +656,12 @@ impl Image {
             .usage(usage)
     }
 
-    /// Makes the image `info` describes, of `size` and `format`, on the memory `memory` gives for
-    /// it and what it needs.
+    /// Makes the image `info` describes, for a picture of `size` read as `pixels` says, on the memory
+    /// that `memory` gives for it and what it needs.
     pub(crate) fn make(
         gpu: &Arc<Gpu>,
         (width, height): (u32, u32),
-        (format, has_alpha): (vk::Format, bool),
+        pixels: Pixels,
         info: &vk::ImageCreateInfo<'_>,
         memory: impl FnOnce(vk::Image, vk::MemoryRequirements) -> Result<Memory, RenderError>,
     ) -> Result<Image, RenderError> {
@@ -655,46 +683,59 @@ impl Image {
                 return Err(error);
             }
         };
-        let info = vk::ImageViewCreateInfo::default()
-            .image(handle)
-            .view_type(vk::ImageViewType::TYPE_2D)
-            .format(format)
-            .components(vk::ComponentMapping {
-                a: if has_alpha {
+        // From here, what is made goes with the image.
+        let mut image = Image {
+            handle,
+            format: match pixels {
+                Pixels::Of { format, .. } | Pixels::Planes { format, .. } => format,
+            },
+            view: vk::ImageView::null(),
+            second_view: vk::ImageView::null(),
+            width,
+            height,
+            memory,
+        };
+        // SAFETY: the memory is new, of the size and a type the image asked for, and made for this
+        // image alone where it is a client's.
+        unsafe { device.bind_image_memory(handle, image.memory.handle, 0) }
+            .map_err(gpu.at("bind an image's memory"))?;
+        if !viewed {
+            return Ok(image);
+        }
+        let view = |format, aspect_mask, alpha| {
+            let info = vk::ImageViewCreateInfo::default()
+                .image(handle)
+                .view_type(vk::ImageViewType::TYPE_2D)
+                .format(format)
+                .components(vk::ComponentMapping {
+                    a: alpha,
+                    ..Default::default()
+                })
+                .subresource_range(vk::ImageSubresourceRange {
+                    aspect_mask,
+                    ..WHOLE_IMAGE
+                });
+            // SAFETY: the view is of the image, alive and bound, in its own format or in one that it
+            // was made to have its planes read in, for a use that takes one, and `info` lives for the
+            // call.
+            unsafe { device.create_image_view(&info, None) }.map_err(gpu.at("view an image"))
+        };
+        match pixels {
+            Pixels::Of { format, has_alpha } => {
+                let alpha = if has_alpha {
                     vk::ComponentSwizzle::IDENTITY
                 } else {
                     vk::ComponentSwizzle::ONE
-                },
-                ..Default::default()
-            })
-            .subresource_range(WHOLE_IMAGE);
-        // SAFETY: the memory is new, of the size and a type the image asked for, and made for this
-        // image alone where it is a client's; the view is of the
-        // image, once bound, in its own format, for a use that takes one, and `info` lives for the
-        // call.
-        let view = unsafe {
-            device
-                .bind_image_memory(handle, memory.handle, 0)
-                .and_then(|()| match viewed {
-                    true => device.create_image_view(&info, None),
-                    false => Ok(vk::ImageView::null()),
-                })
-        };
-        match view {
-            Ok(view) => Ok(Image {
-                handle,
-                format,
-                view,
-                width,
-                height,
-                memory,
-            }),
-            Err(result) => {
-                // SAFETY: nothing uses the image; its memory goes after it.
-                unsafe { device.destroy_image(handle, None) };
-                Err(gpu.at("make an image")(result))
+                };
+                image.view = view(format, vk::ImageAspectFlags::COLOR, alpha)?;
+            }
+            Pixels::Planes { planes, .. } => {
+                let alpha = vk::ComponentSwizzle::IDENTITY;
+                image.view = view(planes[0], vk::ImageAspectFlags::PLANE_0, alpha)?;
+                image.second_view = view(planes[1], vk::ImageAspectFlags::PLANE_1, alpha)?;
             }
         }
+        Ok(image)
     }
 
     /// The bytes of memory it takes.
@@ -706,11 +747,11 @@ impl Image {
 impl Drop for Image {
     fn drop(&mut self) {
         let device = &self.memory.gpu.device;
-        // SAFETY: the owner drops an image once the GPU is done with it; the view, or none, which
-        // Vulkan ignores, goes before its image, the image before its memory, a field dropped after
-        // this.
+        // SAFETY: the owner drops an image once the GPU is done with it; its views, or none, which
+        // Vulkan ignores, go before it, and it before its memory, a field dropped after this.
         unsafe {
             device.destroy_image_view(self.view, None);
+            device.destroy_image_view(self.second_view, None);
             device.destroy_image(self.handle, None);
         }
     }

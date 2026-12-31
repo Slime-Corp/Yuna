@@ -109,7 +109,8 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-motion` | the motion of the layout's arrangements; its maps of ids hashed by rustc-hash ([ADR-0228](adr/0228-yunas-maps-keyed-by-its-own-ids-hashed-by-rustc-hash.md)) | `yuna-layout`, `yuna-types`, rustc-hash |
 | `yuna-colour` | the colour vocabulary: image descriptions as `color-management-v1` carries them, with no Wayland object; a view's final steps and its blend target, as data ([ADR-0186](adr/0186-yuna-colour-made-at-m2-7a-descriptions-and-the-final-steps-shape.md)) | nothing |
 | `yuna-scene` | the retained scene, fed from each frame ([ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)): nodes changed by batches, refused whole; views that latch recycled render lists and find their damage per entry and per buffer age; occlusion, ordered groups and the release of buffers in two steps; the lock, captures' filters, a capture's copy of its output and views rooted at a window; groups faded or rounded as one picture ([ADR-0217](adr/0217-a-group-faded-or-rounded-one-picture-an-image-only-where-its-layers-overlap.md)); snapshots of windows, within bounds, and live previews ([ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md), [ADR-0188](adr/0188-the-scenes-contract-recycled-lists-two-releases-refusal-and-its-bounds.md), [ADR-0193](adr/0193-the-scene-as-built-a-groups-box-clips-ordered-groups-draw-by-place-lists-name-their-scene.md), [ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md), [ADR-0202](adr/0202-snapshots-and-previews-as-built-a-frozen-copy-walked-as-its-window-yunas-own-bounds.md)) | `yuna-types`, `yuna-colour`, rustc-hash |
-| `yuna-render` | the Vulkan renderer, which alone draws ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)): draws the scene's render lists into images, a group whose layers show through one another apart and then joined once, copies the clients' pixels it is handed, and reads frames back ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)); level 2 of the map, with `unsafe` code | `ash`, `yuna-colour`, `yuna-scene`, `yuna-types`, drm-fourcc, rustc-hash; `glslangValidator` to build |
+| `yuna-render` | the Vulkan renderer, which alone draws ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)): draws the scene's render lists into images, a group whose layers show through one another apart and then joined once, copies the clients' pixels it is handed, turns a video's luma and chroma into colours, and reads frames back ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)); level 2 of the map, with `unsafe` code | `ash`, `yuna-colour`, `yuna-scene`, `yuna-types`, drm-fourcc, rustc-hash; `glslangValidator` to build |
+| `yuna-config` | the configuration's text read into settings, or into errors placed by line and column, from the tables that its [reference](configuration.md) is written from too ([rules](rules/configuration.md)) | `yuna-ipc`, `yuna-types`, uwui-kdl |
 | `yuna-surfaces` | the queue of commits and the surfaces' store, not yet wired ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md) to [ADR-0167](adr/0167-the-content-update-graph-where-the-text-is-silent-drops-and-merges.md)) | `yuna-types`, rustc-hash |
 | `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed ([rules](rules/seat.md)) | `yuna-types` |
 | `yuna-clock` | the time, real or manual, and a set of deadlines, each armed once at most; its user names them | nothing |
@@ -124,7 +125,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-core` | the headless compositor, behind `Compositor` ([rules](rules/core.md)); level 3 of the map | Smithay, every crate above, and the libraries below |
 | `yuna-socket` | [the IPC socket](#the-ipc-socket): its lines and shapes, its server, the seat's log of events | `yuna-core`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-process`, `yuna-types`, serde |
 | `yuna-mcp` | [the MCP server](#the-mcp-server) and its front, the seats' programs, their D-Bus | `yuna-core`, `yuna-socket`, `yuna-clock`, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-output`, `yuna-process`, `yuna-types`, serde, zbus, png |
-| `yuna` | [the program](#the-program), and the tests that drive the whole | `yuna-core`, `yuna-socket`, `yuna-mcp`, and what its options name: `yuna-clock`, `yuna-colour`, `yuna-input`, `yuna-motion`, `yuna-process`, `yuna-types` |
+| `yuna` | [the program](#the-program), and the tests that drive the whole | `yuna-core`, `yuna-socket`, `yuna-mcp`, and what its options and its configuration name: `yuna-clock`, `yuna-colour`, `yuna-config`, `yuna-cursor`, `yuna-input`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-process`, `yuna-types` |
 | `yuna-wlcs` | [WLCS](#wlcs)'s integration module, a shared library WLCS loads, on the core's interface | `yuna-core`, `yuna-types` |
 | `yuna-wayland-generator` | the tool that writes `yuna-wayland`'s types of a protocol from its official description; outside the map, as `yuna-bench`: no program holds it | uwui-xml |
 | `yuna-bench` | the rivals' bench, the parity script and WLCS's runner | nothing of Yuna's |
@@ -139,14 +140,14 @@ One Cargo workspace; its crates live in `crates/`.
   features. Beside it, named directly though Smithay depends on them too: wayland-server,
   the server side of wayland-protocols and wayland-protocols-wlr, xkbcommon, drm-fourcc, and rustix
   for the system calls; rustc-hash for its maps of ids; `tracing` for the
-  logs. `yuna-xwm` takes uwui's `uwui-x11`, at an exact commit, for X11's messages. `yuna-mcp` takes zbus's wire format for D-Bus and `png` for captures; it and `yuna-socket`, `serde` and `serde_json`.
+  logs. `yuna-xwm` takes uwui's `uwui-x11`, at an exact commit, for X11's messages, and `yuna-config` its `uwui-kdl`, for KDL's text. `yuna-mcp` takes zbus's wire format for D-Bus and `png` for captures; it and `yuna-socket`, `serde` and `serde_json`.
   The program's tests and measuring examples add proptest,
   the Wayland client crates, and `yuna-bench`'s readers of `/proc` and the DRM statistics.
 - At run time Yuna needs libxkbcommon, linked; Vulkan's loader, `libvulkan.so.1`, and Mesa's
   lavapipe, or with `--gpu` the GPU's Vulkan driver, loaded; Xwayland, which draws with EGL on a GPU, found on `PATH`; and `dbus-daemon` for the seats' accessibility
   and session buses, named by `YUNA_DBUS_DAEMON`, else found on `PATH`. The development shell and
   Yuna's package give them all (`flake.nix`).
-- The rules: `yuna-types`, `yuna-clock`, `yuna-colour`, `yuna-cursor`, `yuna-headless`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-motion`, `yuna-output`, `yuna-scene`, `yuna-seat` and `yuna-surfaces` hold no
+- The rules: `yuna-types`, `yuna-clock`, `yuna-colour`, `yuna-config`, `yuna-cursor`, `yuna-headless`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-motion`, `yuna-output`, `yuna-scene`, `yuna-seat` and `yuna-surfaces` hold no
   Wayland or Smithay object;
   `yuna-types` depends on nothing; no crate re-exports another's types, but for a few of `yuna-core`'s: each names the crate
   that defines them ([the core](rules/core.md)); `yuna-bench` depends on nothing of `yuna`, so that it measures Yuna as it measures the
@@ -305,6 +306,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`presentation.rs`](../crates/yuna-core/src/presentation.rs) | `wp_presentation`: when the content of a commit showed, asked until a frame takes the question, a module [in the new shape](#the-boundary) |
 | [`viewporter.rs`](../crates/yuna-core/src/viewporter.rs) | `wp_viewporter`: which part of its buffer a surface shows, and how large, a module [in the new shape](#the-boundary) |
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
+| [`explicit_sync.rs`](../crates/yuna-core/src/explicit_sync.rs) | `linux-drm-syncobj`: the points that clients give with their buffers, a module [in the new shape](#the-boundary); the kernel's timelines (`explicit_sync/timelines.rs`) |
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell`'s windows in front of the layout; `Toplevel`, the record both shells' windows share |
 | [`xdg_shell/`](../crates/yuna-core/src/xdg_shell/mod.rs) | `xdg-shell`, with `xdg-decoration`, `xdg-dialog-v1` and `xdg-foreign` ([rules](rules/xdg-shell.md)): what programs say of their windows and menus, and their configures, a module [in the new shape](#the-boundary) |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
@@ -327,6 +329,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`captures_out.rs`](../crates/yuna-core/src/drawing/captures_out.rs), [`capture_task.rs`](../crates/yuna-core/src/drawing/capture_task.rs) | captures from their frame's end to their answer: the copies given to the GPU; the task that finishes them |
 | [`at_pointer.rs`](../crates/yuna-core/src/drawing/at_pointer.rs) | what shows at the pointer, a cursor or a drag's icon, for the captures that ask it |
 | [`named_cursors.rs`](../crates/yuna-core/src/drawing/named_cursors.rs) | the cursors that programs only name: read from the theme on the task `yuna-cursors`, kept, and which picture shows |
+| [`video_pipelines.rs`](../crates/yuna-core/src/drawing/video_pipelines.rs) | the pipelines that draw videos: compiled on the task `yuna-pipelines` once a client makes a first video's buffer |
 | [`screencopy.rs`](../crates/yuna-core/src/screencopy.rs) | `ext-image-copy-capture-v1`, a module [in the new shape](#the-boundary), on captures |
 | [`wlr_screencopy.rs`](../crates/yuna-core/src/wlr_screencopy.rs) | `wlr-screencopy-unstable-v1`, a module in that shape too, on captures |
 | [`colour/`](../crates/yuna-core/src/colour/mod.rs) | `color-management-v1`: what outputs announce and surfaces declare |
@@ -751,7 +754,8 @@ A client commits a dmabuf before its GPU has drawn it. Yuna holds that commit un
 [ADR-0211](adr/0211-a-commit-waits-in-its-queue-until-its-buffer-is-drawn.md)):
 
 1. When the client asks for the commit, before Smithay takes it, Yuna takes the *fence* of the
-   drawing left in its buffer, a file readable once it is done; none if it is done.
+   drawing left in its buffer, a file readable once it is done; none if it is done. A client that gives a
+   point with its buffer is waited for by that point instead ([rules](rules/explicit-synchronisation.md)).
 2. Smithay keeps the commit in its client's queue. The surface shows what it showed, its frame
    callbacks wait, and no frame of Yuna's does.
 3. The fence done, the loop wakes, and the commit applies as any other: from there on, what the
@@ -842,7 +846,7 @@ its own copy before its next request is answered.
   ([`xwayland/selections.rs`](../crates/yuna-core/src/xwayland/selections.rs)) and never touches X11's
   data. X11 reads the seat's Wayland selections only while one of the seat's X11 windows has the
   keyboard. Transfers are bounded in time, size and number (`X11_TRANSFER_TIMEOUT`,
-  `MAX_X11_TRANSFER_BYTES`, `MAX_X11_TRANSFERS`); each failure ends its own transfer alone. X11's
+  `MAX_X11_TRANSFER_BYTES`, and [each program's share](rules/a-clients-share.md)); each failure ends its own transfer alone. X11's
   `STRING` is Latin-1, converted both ways; a selection cleared on Wayland's side is lost in X11
   too; and the MIME types made known to X11 are bounded (`MAX_X11_MIME_ATOMS`;
   [ADR-0221](adr/0221-between-x11-and-wayland-text-in-its-encoding-a-clear-for-both-a-refusal-told-atoms-bounded.md)).
@@ -851,7 +855,8 @@ its own copy before its next request is answered.
   [ADR-0132](adr/0132-an-agents-clipboard-data-with-control-characters-in-base64.md)). `get`
   reads the selection as a client's paste would; the server watches the pipe on the loop and never
   waits. `set` makes text the seat's selection, held by Yuna, which writes it into each reader's
-  pipe at the reader's pace (`MAX_CLIPBOARD_WRITES`, `CLIPBOARD_TIMEOUT`). `clear` empties the
+  pipe at the reader's pace (`MAX_CLIPBOARD_WRITES_PER_CLIENT`,
+  `CLIPBOARD_TIMEOUT`). `clear` empties the
   selection, whoever holds it. A read that the X11 bridge refuses fails the call.
 
 #### Drag and drop
@@ -918,8 +923,8 @@ it. The X11 window manager is a crate, [`yuna-xwm`](../crates/yuna-xwm/src/lib.r
   (`yuna-xwm/src/owed.rs`). A watchdog is armed only while a manager that waits for X11 owes commands.
 - **On llvmpipe**, Xwayland draws in shared memory and has no GLX, so that it touches no GPU.
 - **How it fails.** Xwayland may crash or be killed. Yuna ends it, with SIGKILL through its
-  pidfd, when its start fails, when its manager fails, panics or stalls, when what Yuna owes the
-  manager passes its bound, and when it outlives its manager's connection by `MANAGER_GRACE`. Its
+  pidfd, when its start fails, when its manager fails, panics or stalls (Xwayland hung, [not slow](rules/when-an-xwayland-is-ended.md)), when what
+  Yuna owes the manager passes its bound, and when it outlives its manager's connection by `MANAGER_GRACE`. Its
   seat's X11 programs end with it, and the display is watched again. Its pidfd reaps it; in
   `yuna mcp`, whose reaping of every child may take it first, `Compositor::child_reaped` hands its
   status over. When the compositor drops, it lets its X11 managers go, ends its Xwaylands,
@@ -936,7 +941,7 @@ itself what ICCCM and EWMH settle alone; Yuna decides, and its `Command`s go bac
 end.
 
 - The manager never reparents: Yuna draws no title bars ([ADR-0024](adr/0024-no-title-bars.md)).
-  Java's AWT then needs `_JAVA_AWT_WM_NONREPARENTING=1` ([debt](debt.md#xwayland)).
+  Java's AWT then needs `_JAVA_AWT_WM_NONREPARENTING=1`, which Yuna gives its programs ([debt](debt.md#xwayland)).
 - What one X11 client may ask is bounded per client, never per Xwayland alone: the windows it
   opens, the properties it is read for, the menus it shows
   ([ADR-0131](adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)). A malformed property is
@@ -984,7 +989,7 @@ Smithay's surface data ([`waits.rs`](../crates/yuna-core/src/waits.rs),
   the core applies them before the request returns. Its checks of a commit run before Smithay applies it,
   but for a viewport's source, checked against the buffer that the commit brought.
 - When the surface is destroyed, each module drops its record.
-- On it: colour management, the X11 shell, xdg-shell, layer-shell, the session's lock, presentation and viewporter, whose state of a commit the core gives
+- On it: colour management, the X11 shell, xdg-shell, layer-shell, the session's lock, presentation, explicit synchronisation and viewporter, whose state of a commit the core gives
   Smithay before it takes the buffer, until M2.16.
 
 ### Colours
@@ -1373,7 +1378,12 @@ Every seat has a socket for programs: `yuna --headless` serves `yuna-N` beside i
   compositor, without an output or a socket at first, for each seat, in a process of its own
   ([The MCP server](#the-mcp-server)).
 
-Both turn XWayland on, and animations off unless asked. Both raise their limit of open files at
+**The configuration** ([`configuration.rs`](../crates/yuna/src/configuration.rs), [rules](rules/configuration.md)). With `--config`,
+`yuna --headless` reads a file before the compositor starts, on the owner's seat alone: `yuna-config` gives the settings, and the program turns them into
+the layout's options, the motion's settings and the cursor's theme, then makes the workspaces before any client is served. What is wrong goes to
+the log and to the IPC socket's `configuration`. `yuna --check-config` reads the file and starts nothing.
+
+Both turn XWayland on, and animations off unless an option or the configuration asks them. Both raise their limit of open files at
 start, and give the programs they start the limit they started with. A usage error prints why
 and the help, and exits with 2. The signal handlers write to a pipe the loop watches
 (`yuna_process::wake_on`), so that the loop returns and the sockets are removed. In a seat's Yuna,

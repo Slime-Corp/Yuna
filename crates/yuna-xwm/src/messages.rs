@@ -13,7 +13,7 @@
 use std::os::fd::OwnedFd;
 
 use uwui_x11::protocol::xproto::Window;
-use yuna_types::Selection;
+use yuna_types::{ClientId, Selection};
 
 use crate::bridge::WaylandReader;
 use crate::properties::{Properties, X11Rect};
@@ -141,10 +141,13 @@ pub enum ManagerEvent {
         mime_type: String,
         /// The transfer's number.
         transfer: u64,
+        /// The X11 client that reads: the bits of its window's id that name it.
+        client: u32,
     },
     /// A transfer of [`Command::SendToWayland`] or [`Command::SendX11Drag`] ended, whatever its
-    /// outcome, refused at once included: one fewer runs.
-    TransferToWaylandEnded,
+    /// outcome, refused at once included: one fewer runs for the client of its reader
+    /// ([`WaylandReader::client`]).
+    TransferToWaylandEnded(Option<ClientId>),
     /// An X11 client took `XdndSelection`, the `drag`-th taking the manager saw: an X11 drag, if
     /// Yuna starts it. `client` is the bits of the owner's id that name its client.
     X11DragOffered {
@@ -239,7 +242,7 @@ impl ManagerEvent {
             | ManagerEvent::SelectionTaken { .. }
             | ManagerEvent::SelectionDropped(_)
             | ManagerEvent::ReadWayland { .. }
-            | ManagerEvent::TransferToWaylandEnded
+            | ManagerEvent::TransferToWaylandEnded(_)
             | ManagerEvent::X11DragOffered { .. }
             | ManagerEvent::X11DragEntered { .. }
             | ManagerEvent::X11DragLeft(_)
@@ -305,6 +308,17 @@ pub struct NetState {
     pub minimised: bool,
 }
 
+/// What a program of Wayland's side offers X11, by a selection or a drag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offered {
+    /// The client that offers it, whose share the types it makes known to X11 come from
+    /// ([`MAX_X11_MIME_ATOMS_PER_CLIENT`](crate::MAX_X11_MIME_ATOMS_PER_CLIENT)); none for an agent.
+    pub client: Option<ClientId>,
+    /// Its MIME types: [`MAX_MIME_TYPES`](crate::MAX_MIME_TYPES) at most, each of
+    /// [`MAX_MIME_TYPE_BYTES`](crate::MAX_MIME_TYPE_BYTES) at most.
+    pub mime_types: Vec<String>,
+}
+
 /// What Yuna's loop asks of the manager.
 #[derive(Debug)]
 pub enum Command {
@@ -350,8 +364,8 @@ pub enum Command {
         selection: Selection,
         /// The Wayland selection's number.
         serial: u64,
-        /// What it offers; none, there is none.
-        mime_types: Option<Vec<String>>,
+        /// What it offers; none, there is none. In a box, as [`Command::SendToWayland`]'s reader.
+        offered: Option<Box<Offered>>,
     },
     /// Wayland's side emptied `selection`, offered by X11 owner `owner`: that owner loses it in
     /// X11 too, if it still has it.
@@ -421,13 +435,13 @@ pub enum Command {
     /// Ends X11 drag `drag`, which Yuna gave up: its source is told no more, but that its drop is
     /// refused, whether it dropped already or does later.
     ForgetX11Drag(u64),
-    /// Wayland drag `drag` reached an X11 window for the first time: its MIME types, 64 at most
-    /// of 255 bytes at most, and the action it proposes.
+    /// Wayland drag `drag` reached an X11 window for the first time: what it offers, and the action
+    /// it proposes.
     StartWaylandDrag {
         /// The drag's number.
         drag: u64,
         /// What it offers.
-        mime_types: Vec<String>,
+        offered: Box<Offered>,
         /// The action its source proposes.
         action: DragAction,
     },

@@ -1,4 +1,4 @@
-# Yuna's fuzz targets (ADR-0125): what programs and buses send, on a nightly toolchain, weekly in CI
+# Yuna's fuzz targets (ADR-0125): what programs and buses send, and the configuration file, on a nightly toolchain, weekly in CI
 # (.github/workflows/fuzz.yml) and by hand:
 #
 #   nix develop .#fuzz -c scripts/fuzz.sh
@@ -20,6 +20,7 @@ cargo-fuzz = true
 [dependencies]
 # LLVM's libFuzzer, which `cargo fuzz` drives. It brings `arbitrary` and `jobserver`.
 libfuzzer-sys = "0.4.13"
+yuna-config = { path = "../crates/yuna-config" }
 yuna-core = { path = "../crates/yuna-core" }
 yuna-mcp = { path = "../crates/yuna-mcp" }
 yuna-socket = { path = "../crates/yuna-socket" }
@@ -32,11 +33,19 @@ wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 xkbcommon = "0.9.0"
 yuna-clock = { path = "../crates/yuna-clock" }
+yuna-layout = { path = "../crates/yuna-layout" }
 yuna-seat = { path = "../crates/yuna-seat" }
 yuna-types = { path = "../crates/yuna-types" }
 yuna-wayland = { path = "../crates/yuna-wayland" }
 
 [workspace]
+
+[[bin]]
+name = "configuration"
+path = "targets/configuration.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "dbus_message"
