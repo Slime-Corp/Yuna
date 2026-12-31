@@ -677,6 +677,7 @@ impl Programs {
             Some(Step::Program { program, .. }) => self.start_failed(seat, *program, reason),
             Some(Step::Signal { program, .. }) => {
                 self.done = Some(Err(cannot_be_signalled(program, &reason)));
+                self.continue_if_free(handle, seat, program);
             }
             _ => {
                 let late = self
@@ -685,12 +686,33 @@ impl Programs {
                     .and_then(|init| Some((init.late.remove(&request)?, &init.group)));
                 match late {
                     Some((Late::Program(id), group)) => group.remove(id),
-                    Some((Late::Signal { .. }, _)) => {}
+                    Some((Late::Signal { program, .. }, _)) => {
+                        self.continue_if_free(handle, seat, program);
+                    }
                     None => {
                         tracing::warn!(seat = seat.0, %reason, "a seat's init refused a request")
                     }
                 }
             }
+        }
+    }
+
+    /// Continues program `id`, a signal of which was refused, if it is told running: a freeze given up
+    /// before may have stopped it, whose undoing was dropped, or left, for that signal. A call that
+    /// signals it now decides instead.
+    fn continue_if_free(&mut self, handle: &Sources, seat: SeatId, id: u64) {
+        if self.is_signalling(id) {
+            return;
+        }
+        let Some(program) = self.program(seat, id) else {
+            return;
+        };
+        if program.pace.get() != Pace::Free {
+            return;
+        }
+        let in_init = program.in_init;
+        if let Some(init) = self.inits.get_mut(&seat) {
+            init.signal_or_retry(handle, in_init, Signal::CONT);
         }
     }
 
