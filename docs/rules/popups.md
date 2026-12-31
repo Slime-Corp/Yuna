@@ -37,7 +37,8 @@ A bar, a dock or a wallpaper opens menus too (`get_popup`). The rules above hold
 - **They are kept within the layer surface's output**: a bar at the bottom opens its menus upwards, if the menu allows it. Checked by
   `a_bars_menu_is_kept_within_its_output`.
 - **A menu that asks for a grab has the keyboard, even from a bar that takes none**: it borrows it from where it is, and gives it back as it
-  closes. It closes if the keyboard is asked elsewhere meanwhile. Refused: leaving the keyboard to the window, which would type what is meant
+  closes. It closes if the keyboard is asked elsewhere meanwhile. Only a press that no key followed gives it so: a bar cannot name an old click to take
+  the keys of who types. Refused: leaving the keyboard to the window, which would type what is meant
   for the menu. Checked by `a_bars_menu_has_the_keyboard_until_a_click_elsewhere` and `a_menu_of_a_bar_borrows_the_keyboard`.
 - **They are dismissed once a fullscreen window hides their layer surface**: nobody sees them, and one may have the keyboard. Checked by
   `a_menu_goes_with_the_layer_surface_it_is_on`.

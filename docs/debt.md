@@ -745,14 +745,15 @@ paid in the milestone that rewrites its module, which turns its tests to `pass`.
   what is beneath once its subsurface moves away. Kept: a finger [stays with its surface](rules/touch.md#a-finger).
 - **Buffers before the first configure.** WLCS attaches a buffer before the first configure, which
   xdg-shell forbids, and Yuna, through Smithay, refuses it. Yuna's patch of WLCS repairs the two
-  places that blinded the pointer's and the popups' tests; two others stay, by the owner's choice.
+  places that blinded the pointer's and the popups' tests, and since M2.13 those of the popups of layer surfaces; two
+  others stay, by the owner's choice.
   They fail the tests that map a window again (`*_unmapped_and_remapped`, but two, below) and those
   of the interactive move and resize (`XdgToplevelStableTest`). Looked at again at Stage 2c, with
   Yuna's interactive move.
 - **Layer surfaces: a buffer before the first configure.** `LayerSurfaceLayerTest`'s 27 tests attach
   one at once, which the protocol forbids; Yuna ends the client. The order of the layers is held by
   Yuna's own test, `visual_z_order_across_all_four_layers_and_fullscreen`. Kept.
-- **Popups: a serial Yuna refuses.** Four tests ask a grab with their last serial, a button's
+- **Popups: a serial Yuna refuses.** Eight tests ask a grab with their last serial, a button's
   release. xdg-shell names the press of a button or of a key; Yuna takes the keyboard's `enter` too,
   and no release (`*popup_gets_done_event*`, `*popups_get_done_events*`,
   `grabbed_popup_gets_keyboard_focus`, `does_not_get_popup_done_event_before_button_press`). Kept.

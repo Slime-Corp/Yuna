@@ -27,7 +27,7 @@ Concerns: `crates/yuna-layout/src/lib.rs`, `crates/yuna-layout/src/layout.rs`, `
   `two_windows_started_together_in_columns_both_show_from_their_first_frame`.
 - **A floating window stays above the parent it names**, and above that one's own, if they float on the same workspace: a parent raised
   takes its dialogs up with it, in their order. A dialog under its parent is a program that seems not to answer. A pinned parent alone
-  comes above a dialog that is not: it shows over every workspace. Once the focused window closes, the focus goes back to the one that
+  comes above a dialog that is not: it shows over every workspace. Once the focused one closes, the focus goes back to the floating window that
   had it last, not to the one on top. Checked by `a_floating_window_stays_above_the_parent_it_names`,
   `a_dialog_stays_above_the_parent_of_its_minimised_parent` and
   `the_focus_goes_back_to_the_window_that_had_it_not_to_the_one_on_top`.

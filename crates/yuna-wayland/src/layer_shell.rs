@@ -249,7 +249,7 @@ pub enum SurfaceRequest {
         /// Raw wire interactivity enum value.
         interactivity: u32,
     },
-    /// Attach an `xdg_popup` to this layer surface (out of scope in M2.21; comes with M2.13).
+    /// Attach an `xdg_popup` to this layer surface: it opens from there.
     GetPopup {
         /// The `xdg_popup` object id.
         popup: ObjectId,

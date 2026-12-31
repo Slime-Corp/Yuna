@@ -458,9 +458,9 @@ impl XdgShell {
             if let Some(parent) = &parent
                 && let Some(by_another) = self.closes_a_circle(parent, &surface)
             {
-                // Its client cannot know what another's import closes.
+                // Its client cannot know what another's import closes: the window has no parent then.
                 if by_another {
-                    return Vec::new();
+                    return self.set_parent(&surface, None, None);
                 }
                 return error(ToplevelError::InvalidParent.on(
                     object.clone(),

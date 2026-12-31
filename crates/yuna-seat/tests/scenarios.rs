@@ -759,6 +759,16 @@ fn a_menu_of_a_bar_borrows_the_keyboard() {
     assert_eq!(told(&stage.focus(B, ONE)), moved);
     stage.release();
 
+    // Nor does an old press take it from who typed since.
+    stage.press();
+    let pressed = stage.serial;
+    stage.release();
+    stage.key(PERSON, OWN, 30, true);
+    stage.key(PERSON, OWN, 30, false);
+    let refused = stage.popup_of_bar(MENU, A, pressed).0;
+    assert_eq!(refused, Err(PopupRefusal::Serial));
+    assert_eq!(on(&stage), Some(B));
+
     // The window that lent it goes: the menu keeps it, and gives it back to none.
     stage.focus(C, TWO);
     stage.press();

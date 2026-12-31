@@ -365,6 +365,26 @@ fn the_focus_goes_back_to_the_window_that_had_it_not_to_the_one_on_top() {
     }
 }
 
+/// A pinned window comes along to each workspace shown: that is no focus of it.
+#[test]
+fn the_focus_goes_back_past_a_pinned_window_that_only_came_along() {
+    let mut m = Model::new();
+    let floats = OpenOptions {
+        floating: true,
+        ..OpenOptions::default()
+    };
+    m.open_with(OWNER, 2, floats.clone());
+    m.ok(|l| l.set_pinned(w(2), true));
+    m.open_with(OWNER, 1, floats.clone());
+    for direction in [Direction::Down, Direction::Up] {
+        m.ok(|l| l.focus_workspace_relative(OWNER, direction));
+    }
+    m.ok(|l| l.focus_window(w(1)));
+    m.open_with(OWNER, 3, floats);
+    m.ok(|l| l.close_window(w(3)));
+    assert_eq!(m.focused(), Some(1));
+}
+
 /// xdg-shell asks a dialog above all of its parents: one whose own parent is minimised stays above the
 /// window that this one is a dialog of.
 #[test]

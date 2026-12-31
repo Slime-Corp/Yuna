@@ -230,8 +230,10 @@ impl State {
             for popup in closed {
                 self.tree_leaves(output, &popup.shown);
             }
-            // A popup gone is something new to draw.
-            self.schedule_refresh_for_content(output, crate::rest::DrawCause::Popups);
+            // A popup gone is something new to draw, but under the session's lock, where none shows.
+            if !self.is_locked() {
+                self.schedule_refresh_for_content(output, crate::rest::DrawCause::Popups);
+            }
         }
         // The lowest first: its grab ends those of the popups on it, and the keyboard goes back once.
         for popup in closed.iter().rev() {

@@ -937,6 +937,8 @@ impl State {
                     }
                 }
                 LayerShellChange::UpdateKeyboardFocus => {
+                    // It may have gone under a fullscreen window, by `set_layer`.
+                    self.dismiss_popups_under_fullscreen();
                     self.focus_keyboard();
                 }
                 LayerShellChange::ScheduleRefresh {

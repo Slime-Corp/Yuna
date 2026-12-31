@@ -299,7 +299,8 @@ impl Seat {
     /// Whether the request answers the user: it names the last button pressed or finger put down, if it
     /// was on the popup's window, wherever the keyboard is; or, on the window that has the keyboard, itself or
     /// by its popups, the keyboard's `enter`, the last key pressed, or what the popups that grab the seat
-    /// named.
+    /// named. A popup that would borrow the keyboard names a press that no key followed: it would take the
+    /// next ones from who types elsewhere since.
     fn serial_opens_popup(&self, request: &PopupRequest) -> bool {
         let popups = self.popups.as_ref();
         let has_keyboard = self
@@ -316,7 +317,9 @@ impl Seat {
             .actions
             .last_key_press()
             .is_some_and(|key| (key.serial, key.client) == (request.serial, request.client));
-        let pressed = self.last_press == Some((request.serial, request.root));
+        let takes_it = request.borrows_keyboard && !has_keyboard;
+        let pressed = self.last_press == Some((request.serial, request.root))
+            && !(takes_it && self.actions.typed_since(request.serial, request.client));
         pressed || (has_keyboard && (entered || key_pressed || named_before))
     }
 
