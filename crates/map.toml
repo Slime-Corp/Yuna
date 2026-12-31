@@ -181,7 +181,7 @@ STARTING_OPEN_FILES_LIMIT = { kind = "process", reason = "the limit of open file
 WAKE_PIPES = { kind = "fatal-or-signal", reason = "the pipe each signal's handler writes to, so that a loop wakes: Yuna's on SIGTERM, SIGINT and SIGCHLD, a process of yuna-init's on SIGCHLD and its parent-death signal" }
 CAME = { kind = "fatal-or-signal", reason = "set by a signal's handler, so that a process of yuna-init's loop knows which came: SIGCHLD to reap, its parent-death signal to check its parent and end its tree" }
 
-[globals."crates/yuna-process/src/seat.rs"]
+[globals."crates/yuna-process/src/seat_start.rs"]
 NAMESPACES_REFUSED = { kind = "process", reason = "the kernel's refusal of a seat's namespaces, which holds for the whole process: its later seats start in tree mode at once, and it is logged once" }
 
 [globals."crates/yuna-wayland/src/protocol/wayland.rs"]

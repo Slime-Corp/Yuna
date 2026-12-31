@@ -460,6 +460,7 @@ pub fn kill_and_reap(pidfd: &OwnedFd) {
 /// Waits at most `bound` for the process of `pidfd` to exit, on its pidfd, which a process's exit
 /// makes readable, reaped or not: whether it had. A process of another's, which this one cannot
 /// reap, is waited for so.
+#[cfg(test)]
 pub(crate) fn wait_exited(pidfd: BorrowedFd<'_>, bound: Duration) -> bool {
     let deadline = Instant::now() + bound;
     loop {

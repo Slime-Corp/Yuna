@@ -19,9 +19,11 @@
 //! same walk through `/proc`, its waits slept; SIGKILL to a seat's init ends its seat whatever it
 //! held. It then removes the folder and the seats' homes.
 
+use std::os::fd::BorrowedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Signal, WaitOptions, WaitStatus};
 use yuna_process::living_under_confirmed;
 
@@ -75,6 +77,26 @@ fn send_ending_signal(process: &yuna_process::Process, signal: Signal) {
 /// kernel or the whole of `/proc` confirms it ([`living_under_confirmed`]).
 pub fn any_alive(apart: &[i32]) -> bool {
     !living_under_confirmed(yuna(), apart).is_empty()
+}
+
+/// Waits until one of `fds` can be read, or tells its end, or until `until`: whether one did.
+pub(super) fn wait_readable(fds: &[BorrowedFd<'_>], until: Instant) -> bool {
+    let mut polled: Vec<PollFd<'_>> = fds
+        .iter()
+        .map(|fd| PollFd::from_borrowed_fd(*fd, PollFlags::IN))
+        .collect();
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        let timeout = Timespec {
+            tv_sec: left.as_secs() as i64,
+            tv_nsec: i64::from(left.subsec_nanos()),
+        };
+        match poll(&mut polled, Some(&timeout)) {
+            Ok(ready) => return ready > 0,
+            Err(rustix::io::Errno::INTR) => {}
+            Err(_) => return false,
+        }
+    }
 }
 
 /// Reaps every child of Yuna's that has ended, without waiting, and gives `ended` each one's pid

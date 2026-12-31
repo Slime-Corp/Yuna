@@ -471,9 +471,17 @@ impl Server {
             + self.event_waits.len()
             + self.clipboard_reads.len()
             + self.spawn_waits.len()
+            + self.starts.len()
+            + usize::from(self.reserved_by_init_call().is_some())
             + self.accessibility.calls_in_flight()
             + self.rest_waits.len()
             + self.action_waits.len()
+    }
+
+    /// What the `spawn` call that waits for its seat's init reserved, if it waited for buses before;
+    /// one that did not has nothing reserved, as every call waits behind it.
+    fn reserved_by_init_call(&self) -> Option<usize> {
+        self.init_call.as_ref().and_then(|call| call.reserved)
     }
 
     /// What Yuna holds for its client's calls now, summed over their records: each waiting
@@ -490,6 +498,8 @@ impl Server {
             .chain(self.action_waits.iter().map(ActionWait::reserved))
             .chain(self.clipboard_reads.iter().map(|read| read.reserved))
             .chain(self.spawn_waits.iter().map(|wait| wait.reserved))
+            .chain(self.starts.iter().map(|wait| wait.reserved))
+            .chain(self.reserved_by_init_call())
             .chain(self.captures.iter().map(|capture| capture.reserved))
             .chain(self.accessibility.reservations())
             .chain(
@@ -642,6 +652,10 @@ impl Server {
         self.accessibility.cancel(asker);
         self.unwatch_held_release(asker);
         self.spawn_waits.retain(|wait| !wait.asker.is_of(asker));
+        self.starts.retain(|wait| !wait.asker.is_of(asker));
+        if let Some(call) = &mut self.init_call {
+            call.asker.take_if(|waiting| waiting.is_of(asker));
+        }
         for closing in &mut self.closings {
             if closing
                 .reply

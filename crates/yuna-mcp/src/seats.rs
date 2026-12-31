@@ -7,9 +7,10 @@
 //! and its place in the layout at once, then ends its processes: every process of the seat's
 //! init, its programs' trees and what they left, gets SIGTERM and SIGCONT through the init, and
 //! each of the seat's two `dbus-daemon`s, its accessibility bus's and its session bus's, through
-//! its pidfd; [`END_GRACE`] later, the init is killed, which in namespace mode ends the whole
-//! namespace, and the daemons get SIGKILL. It is answered once they are gone, [`KILL_WAIT`]
+//! its pidfd; once they have ended, or [`END_GRACE`] later, the init is killed, which in namespace mode
+//! ends the whole namespace, and the daemons get SIGKILL. It is answered once they are gone, [`KILL_WAIT`]
 //! after SIGKILL at most, with the processes it found, as Yuna sees them, ended or left running.
+//! Nothing here waits: each stage is taken in the round that finds the last one done.
 //!
 //! Apart because a closing outlives its call: its stages run in later rounds, on timers of their
 //! own, and Yuna's stop answers those still running (`mod.rs`). Its neighbours: `mod.rs` checks
@@ -287,7 +288,8 @@ impl Server {
         if self.closing_done(&closing) {
             return Some(self.closing_answer(closing));
         }
-        match self.arm_closing_stage(closing.key, seat, END_GRACE) {
+        let key = closing.key;
+        match self.arm_closing_stage(key, seat, END_GRACE) {
             Ok(timer) => closing.timer = Some(timer),
             Err(error) => {
                 // Without a timer, nothing would send SIGKILL: the seat ends now.
@@ -301,7 +303,7 @@ impl Server {
         self.next_wait += 1;
         self.closings.push(closing);
         // Now: no event may come to end another round.
-        self.look_again_for_what_is_left(self.closings.len() - 1);
+        self.carry_on_closing(self.closings.len() - 1);
         None
     }
 
@@ -323,9 +325,8 @@ impl Server {
         )
     }
 
-    /// A closing's stage is up: after SIGTERM, the seat's init is killed, every process of the
-    /// seat with it, those started meanwhile included, and the daemons get SIGKILL; after
-    /// SIGKILL, the closing is answered with what is left.
+    /// A closing's stage is up: after SIGTERM, what is left is killed; after SIGKILL, the closing is
+    /// answered with what is left.
     pub(super) fn closing_stage_up(&mut self, key: u64) {
         let Some(index) = self.closings.iter().position(|closing| closing.key == key) else {
             return;
@@ -335,8 +336,15 @@ impl Server {
         if self.closings[index].killed {
             let closing = self.closings.remove(index);
             self.answer_closing(closing);
-            return;
+        } else {
+            self.kill_closing(index);
         }
+    }
+
+    /// The last stage of closing `index`: the seat's init is killed, every process of the seat with it,
+    /// those started meanwhile included, and the daemons get SIGKILL. Their ends are told, or its new
+    /// timer comes.
+    fn kill_closing(&mut self, index: usize) {
         let handle = self.compositor.sources();
         let closing = &mut self.closings[index];
         if let Some((programs, _)) = &mut self.programs {
@@ -354,14 +362,16 @@ impl Server {
             send_through_pidfd(pidfd, Signal::KILL);
         }
         closing.killed = true;
-        if closing.daemons_ended() {
-            let closing = self.closings.remove(index);
-            self.answer_closing(closing);
-            return;
+        for timer in [closing.timer.take(), closing.look.take()]
+            .into_iter()
+            .flatten()
+        {
+            handle.remove(timer);
         }
-        let seat = closing.seat;
+        let (key, seat) = (closing.key, closing.seat);
         match self.arm_closing_stage(key, seat, KILL_WAIT) {
             Ok(timer) => self.closings[index].timer = Some(timer),
+            // Without a timer, it might never be answered.
             Err(_) => {
                 let closing = self.closings.remove(index);
                 self.answer_closing(closing);
@@ -369,16 +379,35 @@ impl Server {
         }
     }
 
-    /// Whether every process `closing` waits for has ended: its daemons, its seat's programs'
-    /// trees, as the seat's init told, and the processes left under no program, read in `/proc`
-    /// only once the others have ended, since this runs at each round's end while the seat
-    /// closes.
+    /// Whether every process `closing` waits for has ended: its daemons, and its seat's init, with
+    /// which every process of the seat has.
     fn closing_done(&self, closing: &SeatClosing) -> bool {
         closing.daemons_ended()
             && !self
                 .programs
                 .as_ref()
-                .is_some_and(|(programs, _)| programs.seat_runs(closing.seat))
+                .is_some_and(|(programs, _)| programs.has_init(closing.seat))
+    }
+
+    /// Does what closing `index`, not done, can do now: kills the init once nothing else of the seat
+    /// runs, its programs' trees, as the init told, and the processes left under no program, read in
+    /// `/proc` only once the others have ended, since this runs at each round's end while the seat
+    /// closes.
+    fn carry_on_closing(&mut self, index: usize) {
+        let closing = &self.closings[index];
+        if closing.killed {
+            return;
+        }
+        let runs = !closing.daemons_ended()
+            || self
+                .programs
+                .as_ref()
+                .is_some_and(|(programs, _)| programs.seat_runs(closing.seat));
+        if runs {
+            self.look_again_for_what_is_left(index);
+        } else {
+            self.kill_closing(index);
+        }
     }
 
     /// Has Yuna wake every [`LOOK_AGAIN`] while closing `index` waits only for processes under no
@@ -390,13 +419,12 @@ impl Server {
         let closing = &mut self.closings[index];
         if closing.look.is_some()
             && !closing.terminated
-            && !closing.killed
             && let Some((programs, _)) = &mut self.programs
         {
             closing.terminated = programs.terminate_seat(&handle, closing.seat);
         }
         let closing = &self.closings[index];
-        let to_terminate = !closing.terminated && !closing.killed;
+        let to_terminate = !closing.terminated;
         let told = !closing.daemons_ended()
             || self
                 .programs
@@ -417,13 +445,15 @@ impl Server {
         }
     }
 
-    /// Answers each closing whose processes have all ended.
+    /// Answers each closing whose processes have all ended, and carries on the others.
     pub(super) fn answer_closings_done(&mut self) {
-        let mut index = 0;
-        while index < self.closings.len() {
+        let keys: Vec<u64> = self.closings.iter().map(|closing| closing.key).collect();
+        for key in keys {
+            let Some(index) = self.closings.iter().position(|closing| closing.key == key) else {
+                continue;
+            };
             if !self.closing_done(&self.closings[index]) {
-                self.look_again_for_what_is_left(index);
-                index += 1;
+                self.carry_on_closing(index);
                 continue;
             }
             let closing = self.closings.remove(index);
@@ -434,8 +464,8 @@ impl Server {
         }
     }
 
-    /// Answers `closing`, unless it was cancelled: its seat's init is ended first, every process
-    /// of the seat with it, when it was not yet.
+    /// Answers `closing`, unless it was cancelled: its seat's init, if it has not ended by then, is
+    /// ended by force.
     pub(super) fn answer_closing(&mut self, mut closing: SeatClosing) {
         let reply = closing.reply.take();
         let result = self.closing_answer(closing);
@@ -444,13 +474,13 @@ impl Server {
         }
     }
 
-    /// Ends `closing`'s seat's init, when it was not yet, and gives the closed seat's result.
+    /// Ends `closing`'s seat's init by force, if it has not ended, and gives the closed seat's result.
     fn closing_answer(&mut self, closing: SeatClosing) -> ToolResult {
         if let Some(look) = closing.look {
             self.compositor.sources().remove(look);
         }
         if let Some((programs, _)) = &mut self.programs {
-            programs.end_seat(&self.compositor.sources(), closing.seat);
+            programs.force_seat_end(&self.compositor.sources(), closing.seat);
         }
         self.seat_closed(closing.seat, &closing.found, &closing.daemons)
     }
