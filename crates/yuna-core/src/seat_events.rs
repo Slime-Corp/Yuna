@@ -27,7 +27,6 @@ use yuna_wayland::seat::{
 };
 use yuna_wayland::{Display, ObjectHandle, ProtocolError};
 
-use crate::input::window_of_surface;
 use crate::keymap_file::KeymapFile;
 use crate::seat_protocol::{Cursor, PointerRight, SeatProtocol};
 use crate::state::{ClientState, State, client_number};
@@ -172,7 +171,9 @@ impl Space for CoreSpace<'_> {
     }
 
     fn window(&mut self, surface: SurfaceId) -> Option<SurfaceId> {
-        let window = window_of_surface(self.surfaces.named.get(&surface)?)?;
+        let window = self
+            .state
+            .window_of_surface(self.surfaces.named.get(&surface)?)?;
         self.surfaces.of(&window)
     }
 }
@@ -437,10 +438,10 @@ impl State {
         let name = |surface: &WlSurface| rules.surfaces.names.get(&surface.id()).copied();
         let Some(named) = name(surface) else {
             // The seat never met it; its window may have been clicked, on another surface.
-            let window = window_of_surface(surface).as_ref().and_then(name);
+            let window = self.window_of_surface(surface).as_ref().and_then(name);
             return window.is_some_and(|it| rules.seat().answers_the_user(serial, it, Some(it)));
         };
-        let window = window_of_surface(surface).as_ref().and_then(name);
+        let window = self.window_of_surface(surface).as_ref().and_then(name);
         rules.seat().answers_the_user(serial, named, window)
     }
 

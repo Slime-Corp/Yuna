@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
-use smithay::desktop::PopupManager;
 use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
@@ -24,7 +23,7 @@ use smithay::wayland::compositor::{
 use smithay::wayland::dmabuf::{DmabufState, get_dmabuf};
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::dialog::XdgDialogState;
-use smithay::wayland::shell::xdg::{XDG_POPUP_ROLE, XdgShellState};
+use smithay::wayland::shell::xdg::{PopupSurface, XDG_POPUP_ROLE, XdgShellState};
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities;
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId, ObjectId};
@@ -50,6 +49,7 @@ use crate::compositor::Counters;
 use crate::drawing::render::Device;
 use crate::drawing::{Captures, Drawing};
 use crate::output::{OutputState, Outputs};
+use crate::popups::Popups;
 use crate::rest::DrawCause;
 use crate::screencopy::ScreencopyState;
 use crate::seats::{SeatData, ServedSeat, Serving};
@@ -151,7 +151,7 @@ pub(crate) struct State {
     /// `wp_fractional_scale_v1`: who tells each surface its scale (`scale.rs`).
     pub fractional_scale: crate::scale::FractionalScale,
     /// Every window's popups, in trees kept on their toplevels' surfaces.
-    pub popups: PopupManager,
+    pub popups: Popups<PopupSurface>,
     /// `xdg-activation-v1`: the tokens asked and given (`activation.rs`).
     pub activation: crate::activation::Activation,
     _xdg_dialog_state: XdgDialogState,
@@ -306,7 +306,7 @@ impl State {
                 yuna_wayland::create_fractional_scale_global::<State>(dh);
                 crate::scale::FractionalScale::default()
             },
-            popups: PopupManager::default(),
+            popups: Popups::default(),
             activation: {
                 yuna_wayland::create_activation_global::<State>(dh);
                 crate::activation::Activation::default()
@@ -555,7 +555,7 @@ impl CompositorHandler for State {
         if self.toplevels.contains_key(&surface.id()) {
             self.toplevel_gone(surface);
         } else if get_role(surface) == Some(XDG_POPUP_ROLE) {
-            self.popup_gone(surface);
+            self.popup_gone(&id);
         }
         if get_role(surface) == Some(crate::xwayland::SURFACE_ROLE) {
             self.x11.shell_surfaces.destroyed(&surface.id());
@@ -576,7 +576,7 @@ impl State {
     /// follow, so its window is drawn again without it here.
     fn subsurface_gone(&mut self, surface: &WlSurface, parent: &WlSurface) {
         let root = tree_root(parent);
-        let toplevel = crate::popups::popup_toplevel(&root).unwrap_or_else(|| root.clone());
+        let toplevel = self.window_of_tree(&root);
         let shown_on = self
             .toplevels
             .get(&toplevel.id())
@@ -587,6 +587,7 @@ impl State {
                 self.layer_shell.output_of(&root).or_else(of_the_lock)
             });
         if let Some(output) = shown_on {
+            self.tree_leaves(output, surface);
             self.schedule_refresh_for_content(output, DrawCause::Commit(client_number(surface)));
         }
     }
@@ -634,7 +635,7 @@ impl State {
         }
         if let Some(number) = committer {
             // A popup's commit is its window's, as its window's trees hold it.
-            let toplevel = crate::popups::popup_toplevel(&root).unwrap_or_else(|| root.clone());
+            let toplevel = self.window_of_tree(&root);
             let window = self.toplevels.get(&toplevel.id()).and_then(|t| t.window);
             let now = self.clock.now();
             if let Some(seat) = &mut self.serving.seat {
@@ -962,9 +963,8 @@ impl State {
                     }
                 }
                 LayerShellChange::DismissPopup { popup: _ } => {
-                    // Unparented `xdg_popup` objects (the only ones `get_popup` accepts) are
-                    // already dismissed once in `State::popup_created` (`popups.rs`); real layer
-                    // popups come in M2.13.
+                    // `State::popup_created` dismissed it already, as it does every popup without a
+                    // parent, the only ones that `get_popup` takes (M2.13).
                 }
             }
         }

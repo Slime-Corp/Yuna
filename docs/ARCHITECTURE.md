@@ -308,7 +308,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell` and `xdg-decoration` in front of the layout; `Toplevel`, the record both shells' windows share |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
 | [`session_lock/`](../crates/yuna-core/src/session_lock/mod.rs), [`locking.rs`](../crates/yuna-core/src/locking.rs) | `ext-session-lock-v1` ([rules](rules/session-lock.md)): who holds the lock and its surfaces, a module [in the new shape](#the-boundary); what a lock does to the picture, the captures and the input |
-| [`popups.rs`](../crates/yuna-core/src/popups.rs) | `xdg_popup`: placement, grabs, dismissal |
+| [`popups.rs`](../crates/yuna-core/src/popups.rs) | `xdg_popup`: the store of those open, placement, grabs, dismissal |
 | [`activation.rs`](../crates/yuna-core/src/activation.rs) | `xdg-activation-v1`: tokens, activation, urgent windows |
 | [`dialog.rs`](../crates/yuna-core/src/dialog.rs) | `xdg-dialog-v1`: the modal hint, read and not used yet |
 | [`seats.rs`](../crates/yuna-core/src/seats.rs) | the seat served, the owner's or an agent's, and its clients |
@@ -635,9 +635,9 @@ window told unresponsive, then responsive, is a story of `x11_windows.rs`.
 
 ### Popups
 
-Popups ([`popups.rs`](../crates/yuna-core/src/popups.rs)) are not windows of the layout: Smithay's
-`PopupManager` keeps each window's popups in a tree on its toplevel's surface. A popup is placed
-by its positioner within the output its window is shown on, drawn just above its window, called
+Popups ([`popups.rs`](../crates/yuna-core/src/popups.rs), [the rules](rules/popups.md)) are not windows of the layout:
+`popups/tree.rs` keeps each window's in the order that they opened, each with its place, by surface ids alone. A popup is placed
+by its positioner (`popups/place.rs`) within the output its window is shown on, drawn just above its window, called
 back with it, and dismissed with it. An explicit grab is granted only in answer to the user, by a serial the seat sent
 ([the seat](rules/seat.md#popups)). Between refreshes, the keyboard moves only within the window it is on. A popup past
 a bound (`MAX_POPUPS_PER_WINDOW`, `MAX_POPUP_DEPTH`), or with a nonsense positioner, is dismissed

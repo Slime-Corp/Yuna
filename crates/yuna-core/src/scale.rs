@@ -31,7 +31,6 @@ use yuna_wayland::fractional_scale::{FractionalScaleDispatch, ManagerRequest};
 use yuna_wayland::seat::CURSOR_ROLE;
 use yuna_wayland::{Display, ObjectHandle, ObjectId};
 
-use crate::popups::popup_toplevel;
 use crate::state::{State, tree_root};
 use crate::xwayland::DRAG_ICON_ROLE;
 pub(crate) use fractional::FractionalScale;
@@ -68,7 +67,7 @@ impl State {
     /// commit: a surface never told its scale, a new subsurface most often, learns it then; for
     /// the others nothing changed, and nothing is sent.
     pub(crate) fn tell_surface_preferred_scale(&self, root: &WlSurface, surface: &WlSurface) {
-        let window = popup_toplevel(root).unwrap_or_else(|| root.clone());
+        let window = self.window_of_tree(root);
         let preferred = match self.output_showing(&window) {
             Some(output) => self.preferred_on(output),
             None if with_states(surface, last_told).is_some() => return,

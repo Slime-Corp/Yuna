@@ -147,9 +147,10 @@ read again.
   (`set_reactive`) is not placed again when its window moves or resizes. A popup of a window
   shown on no output is placed without constraint. Taken up with Yuna's own popups at Stage 2a,
   M2.13 (xdg-shell and popups).
-- A popup's or a subsurface's surface that loses its role and lives on is not told that it left its output, and counts as shown there:
-  shown again elsewhere, it is told the new output and still not that it left the old (`popup_gone`, `subsurface_gone`). A client may
-  then draw it for the finer of the two scales. Taken up with Yuna's own popups at Stage 2a, M2.13 (xdg-shell and popups).
+- A subsurface whose parent's surface is destroyed, and that lives on, is not told that it left its output, and counts as shown there:
+  Smithay cuts it from its parent before Yuna hears of it. Shown again elsewhere, it is told the new output and still not that it left
+  the old: its client may draw it for the finer of the two scales. Taken up with the surfaces' own store at Stage 2a, M2.16 (the store,
+  wired).
 - Smithay resets a popup's role when it commits without a buffer, its parent included, before
   Yuna sees the commit. Yuna dismisses that popup, but cannot let its client show it again: any
   later commit of it is a protocol error for its client (Smithay `8fd9fe0`,
@@ -1240,9 +1241,6 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   its siblings: a client that shuffles thousands of subsurfaces at each commit costs the square of
   their number. ADR-0164 bounds them at 4,096. Paid, if a measure shows a cost, at M2.15 (budgets
   per client).
-- Reading an output's popups allocates at each frame that shows some: Smithay lists them in a
-  vector, though Yuna keeps the room of its own list. Paid at Stage 2a, M2.13 (xdg-shell and popups),
-  which keeps them itself.
 - The damage of a buffer its client turned is taken whole: Smithay reads the turn the other way round.
   No program is known to turn its buffers here, no output being turned. Paid at M2.16 (the store,
   wired), which reads the damage as given.

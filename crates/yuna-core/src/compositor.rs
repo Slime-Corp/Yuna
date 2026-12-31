@@ -2128,7 +2128,7 @@ impl Compositor {
 
     /// Ends a round: frees the clients the display ended, goes on with Yuna's writes of agents'
     /// selections (`selection/writes.rs`), ends the drags whose source is gone (`xwayland/drags.rs`),
-    /// frees what closed windows, destroyed popups and surfaces left behind, puts the pointer on what
+    /// frees what closed windows and surfaces left behind, puts the pointer on what
     /// is now under it, tells drags' sources what their targets answer, then sends the events written to
     /// every client. A client that takes none is watched until it does (`congestion.rs`).
     pub fn flush(&mut self) {
@@ -2140,8 +2140,6 @@ impl Compositor {
         if let Some(xwayland) = &mut self.xwayland {
             xwayland.send_commands(&mut self.state, &self.event_loop.handle());
         }
-        // Smithay's popup trees and grabs forget their destroyed popups.
-        self.state.popups.cleanup();
         self.state.drawing.release_textures();
         self.state.destroy_retired_globals();
         self.state.screencopy.cleanup();

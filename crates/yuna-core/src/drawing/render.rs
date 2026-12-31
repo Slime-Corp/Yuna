@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use smithay::utils::{Logical, Physical, Point, Rectangle};
+use smithay::utils::{Physical, Point, Rectangle};
 use yuna_scene::Colour;
 use yuna_types::Rect;
 
@@ -70,24 +70,23 @@ pub(crate) fn window_pixels(rect: Rect, output: &OutputState) -> Rectangle<i32, 
 }
 
 /// Where on `output`, in its pixels, a popup's surface has its corner: the popup's window geometry,
-/// `geometry` in its surface, is `at` from the corner of its window, whose rectangle is `rect`. That
+/// whose corner is `geometry` in its surface, is `at` from that of its window, whose rectangle is `rect`. That
 /// corner is rounded to the nearest pixel; the geometry's offset in its surface is rounded up, as a
 /// window's is (`scene/picture.rs`).
 pub(crate) fn popup_surface_corner(
     rect: Rect,
-    at: Point<i32, Logical>,
-    geometry: Rectangle<i32, Logical>,
+    (at, geometry): ((i32, i32), (i32, i32)),
     output: &OutputState,
 ) -> Point<i32, Physical> {
     let scale = output.mode.scale().get();
     let corner: Point<i32, Physical> = (
-        ((rect.x - output.rect.x + f64::from(at.x)) * scale).round() as i32,
-        ((rect.y - output.rect.y + f64::from(at.y)) * scale).round() as i32,
+        ((rect.x - output.rect.x + f64::from(at.0)) * scale).round() as i32,
+        ((rect.y - output.rect.y + f64::from(at.1)) * scale).round() as i32,
     )
         .into();
     let offset: Point<i32, Physical> = (
-        (f64::from(geometry.loc.x) * scale).ceil() as i32,
-        (f64::from(geometry.loc.y) * scale).ceil() as i32,
+        (f64::from(geometry.0) * scale).ceil() as i32,
+        (f64::from(geometry.1) * scale).ceil() as i32,
     )
         .into();
     corner - offset

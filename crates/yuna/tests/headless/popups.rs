@@ -693,9 +693,8 @@ fn a_nested_popup_is_placed_again_relative_to_its_parent() {
     assert_rests(&mut compositor);
 }
 
-/// A positioner whose anchor rectangle ends past `i32::MAX`: Smithay's sums saturate, in the
-/// fork's patch, rather than panic a debug build (ADR-0042), and Yuna's own bound on positioner
-/// values dismisses the popup. The client keeps its window, and Yuna rests.
+/// A positioner whose anchor rectangle ends past `i32::MAX`: Yuna's bound on positioner values
+/// dismisses the popup. The client keeps its window, and Yuna rests.
 #[test]
 fn a_positioner_past_i32_max_is_dismissed_not_a_panic() {
     let mut compositor = manual_compositor();
@@ -714,8 +713,7 @@ fn a_positioner_past_i32_max_is_dismissed_not_a_panic() {
     assert_rests(&mut compositor);
 }
 
-/// A window's surface is destroyed before its popup: the popup is dismissed. Smithay keeps it in
-/// the dead surface's tree while it lives, but Yuna no longer counts it as one of a window's: a
+/// A window's surface is destroyed before its popup: the popup is dismissed. A
 /// grab it asks then, with the window's last `enter` serial, is refused, the keyboard goes
 /// nowhere, and the next boundary draws without them.
 #[test]
@@ -748,4 +746,53 @@ fn a_popup_of_a_destroyed_surface_takes_no_grab() {
         Ok(0)
     );
     assert_rests(&mut compositor);
+}
+
+/// Three menus open on one place: one on the window, a second on the window, then a third on the
+/// first. xdg-shell stacks a new popup over all those before it: the third shows over the second.
+#[test]
+fn a_new_popup_shows_over_all_those_before_it() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    let first = client.map_popup(&mut compositor, Parent::Window(w), menu(), GREEN);
+    client.map_popup(&mut compositor, Parent::Window(w), menu(), GREEN);
+    let on_the_first = client.map_popup(&mut compositor, Parent::Popup(first), menu(), BLUE);
+    advance_to(&mut compositor, &mut client, boundary(start, 2));
+    // 16 + 11 + 11 = 38 logical units: 57 pixels.
+    assert_eq!(pixel(&mut compositor, 60, 60), BLUE_PIXEL);
+    assert_eq!(pixel(&mut compositor, 50, 50), GREEN_PIXEL);
+    assert_eq!(compositor.check_popups_and_keyboard(), Ok(()));
+
+    client.destroy_popup(on_the_first);
+    client.roundtrip(&mut compositor);
+    advance_to(&mut compositor, &mut client, boundary(start, 3));
+    assert_eq!(pixel(&mut compositor, 60, 60), GREEN_PIXEL);
+    assert_rests(&mut compositor);
+}
+
+/// A surface that shows no more is told that it left its output, though it lives on: a popup's whose
+/// `xdg_popup` is destroyed, one's that is dismissed, and a subsurface's whose role is destroyed.
+#[test]
+fn a_surface_that_loses_its_role_leaves_its_output() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    let destroyed = client.map_popup(&mut compositor, Parent::Window(w), menu(), GREEN);
+    let unmapped = client.map_popup(&mut compositor, Parent::Window(w), menu(), GREEN);
+    let subsurface = client.add_subsurface(w);
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.popup(destroyed).on_outputs, 1);
+    assert_eq!(client.popup(unmapped).on_outputs, 1);
+    assert_eq!(client.subsurface(subsurface).enters, 1);
+
+    client.unmap_popup(unmapped);
+    client.destroy_popup_role(destroyed);
+    client.subsurface(subsurface).role.destroy();
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.popup(destroyed).on_outputs, 0);
+    assert_eq!(client.popup(unmapped).on_outputs, 0);
+    assert_eq!(client.subsurface(subsurface).leaves, 1);
 }
