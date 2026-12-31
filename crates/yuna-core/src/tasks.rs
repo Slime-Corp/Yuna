@@ -24,22 +24,17 @@
 //!     [ADR-0080](../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)); the
 //!     keeper that starts Yuna again comes with the desktop, at Stage 2b.
 //!   - Class: normal. Clock: Yuna's [`Clock`](yuna_clock::Clock), real or manual.
-//! - **[`Task::X11Manager`]**, `yuna-x11-<seat>`, one per running Xwayland (`xwayland/manager/`).
+//! - **The X11 manager**, one per running Xwayland (`xwayland/manager/`): no thread, a future that the state thread
+//!   moves in turns, the same way in production and in tests.
 //!   - Owner: its seat's Xwayland, in `xwayland/mod.rs`.
-//!   - Inbox: what Yuna owes it (`owed.rs`), a list under a `Mutex` that the state thread locks
-//!     too, never while it waits, bounded at `MAX_OWED_BYTES`, 8 MiB. Past it, or once the
-//!     manager has taken nothing for `MANAGER_STALL`, Yuna ends that Xwayland. Its events to
-//!     Yuna: a channel of `EVENT_QUEUE`, 256, where the thread waits when it is full.
-//!   - Stop: let go, its Xwayland killed and reaped within `REAP_BOUND`, 1 s, then joined within
-//!     its bound; past a bound, left, with a warning. While Yuna serves it is never waited on:
-//!     its handle goes when its Xwayland is reaped. The shared lock, and the reap that waits up
-//!     to `REAP_BOUND` when a new Xwayland cannot be watched, leave at M2.17
-//!     ([debt](../../../docs/debt.md#architecture)).
-//!   - Failure: contained. Its end ends its Xwayland and that seat's X11 programs; the seat's
-//!     next X11 connection starts another.
-//!   - Class: normal. Clock: Yuna's. On the real clock, the monotonic clock; on the manual
-//!     clock, the time Yuna sends it at each round's end, its next time limit told back so that
-//!     an advance passes it (`manager/time.rs`, [debt](../../../docs/debt.md#xwayland)).
+//!   - Inbox: what Yuna owes it (`owed.rs`), bounded at `MAX_OWED_BYTES`, 8 MiB. Past it, or once the
+//!     manager has taken nothing for `MANAGER_STALL`, Yuna ends that Xwayland. What it posts is handled before
+//!     its next turn; the managers' turns and events take slices of a round, of `MANAGER_SLICE` at most each: as it
+//!     begins, at a manager's time limit, and once commands went to the managers.
+//!   - Stop: dropped, its Xwayland killed and reaped within `REAP_BOUND`, 1 s.
+//!   - Failure: contained (`contained`, below). Its end, a panic too, ends its Xwayland and that seat's X11 programs; the
+//!     seat's next X11 connection starts another.
+//!   - Class: the state thread's. Clock: Yuna's.
 //! - **[`Task::Encoder`]**, `yuna-capture`, in `yuna mcp` (`yuna-mcp/src/captures.rs`).
 //!   - Owner: `yuna mcp`'s server.
 //!   - Inbox: none; it takes its frame when it starts, and sends its one image back on a channel
@@ -125,11 +120,10 @@
 
 use std::convert::Infallible;
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-
-use yuna_types::SeatId;
 
 /// The most bytes of a thread's name that Linux keeps (`TASK_COMM_LEN`, less its final zero).
 pub const MAX_THREAD_NAME: usize = 15;
@@ -137,8 +131,6 @@ pub const MAX_THREAD_NAME: usize = 15;
 /// A task of the table: what one of Yuna's threads does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Task {
-    /// The X11 window manager of the seat's Xwayland.
-    X11Manager(SeatId),
     /// One capture's PNG encoder, in `yuna mcp`.
     Encoder,
     /// What waits for the GPU to end each frame, with the Vulkan renderer.
@@ -154,30 +146,21 @@ pub enum Task {
 }
 
 impl Task {
-    /// The name of its thread: `yuna-…`, cut to [`MAX_THREAD_NAME`] bytes. An X11 manager's
-    /// holds its seat's number whole up to seat 999,999; past it, the number's last digits are
-    /// cut, as Linux would cut them.
-    pub fn thread_name(self) -> String {
-        let mut name = match self {
-            Task::X11Manager(seat) => format!("yuna-x11-{}", seat.0),
-            Task::Encoder => "yuna-capture".to_owned(),
-            Task::GpuWatch => "yuna-gpu".to_owned(),
-            Task::Captures => "yuna-copies".to_owned(),
-            Task::Cursors => "yuna-cursors".to_owned(),
-            Task::X11Files => "yuna-x11-files".to_owned(),
-            Task::Sweep => "yuna-sweep".to_owned(),
-        };
-        // Every name is ASCII, so any byte is a character's boundary.
-        name.truncate(MAX_THREAD_NAME);
-        name
+    /// The name of its thread: `yuna-…`, in [`MAX_THREAD_NAME`] bytes.
+    pub fn thread_name(self) -> &'static str {
+        match self {
+            Task::Encoder => "yuna-capture",
+            Task::GpuWatch => "yuna-gpu",
+            Task::Captures => "yuna-copies",
+            Task::Cursors => "yuna-cursors",
+            Task::X11Files => "yuna-x11-files",
+            Task::Sweep => "yuna-sweep",
+        }
     }
 
     /// How long a stop waits for its thread to end, at most, before it is detached.
     pub fn join_bound(self) -> Duration {
         match self {
-            // Its Xwayland killed, its connection closes and it returns at once: it waits longer
-            // only blocked on its full channel of events, which nothing reads any more.
-            Task::X11Manager(_) => Duration::from_secs(1),
             // A 4K image encodes in 68 to 79 ms in a release build (docs/debt.md), longer in a
             // debug build; an image no one will read is left past the bound.
             Task::Encoder => Duration::from_secs(1),
@@ -200,7 +183,7 @@ impl Task {
 /// A task's thread, until it is joined. Dropping it detaches the thread, which ends on its own.
 #[derive(Debug)]
 pub struct TaskThread {
-    name: String,
+    name: &'static str,
     thread: JoinHandle<()>,
     /// Disconnected once the thread's work has returned or unwound: its sender drops then.
     finished: Receiver<Infallible>,
@@ -217,6 +200,17 @@ pub enum Joined {
     Detached,
 }
 
+/// Runs `work`, a task's on the state thread, whose panic ends that task alone, as one on a thread of its own would:
+/// `None` then, the panic hook having logged it. `contain` tells that hook, which stops Yuna at a panic of its state,
+/// when `work` starts and when it has ended ([`XwaylandConfig::contain`](crate::XwaylandConfig::contain)). The caller
+/// drops all that `work` could have left half changed: it must touch nothing of Yuna's state.
+pub(crate) fn contained<T>(contain: fn(bool), work: impl FnOnce() -> T) -> Option<T> {
+    contain(true);
+    let done = catch_unwind(AssertUnwindSafe(work));
+    contain(false);
+    done.ok()
+}
+
 /// Starts `work` on a thread of its own, named for `task`. Fails as `std::thread` does, when the
 /// system refuses a thread.
 pub fn spawn(task: Task, work: impl FnOnce() + Send + 'static) -> io::Result<TaskThread> {
@@ -227,7 +221,7 @@ pub fn spawn(task: Task, work: impl FnOnce() + Send + 'static) -> io::Result<Tas
         reason = "the one spawner of Yuna's threads (ADR-0152)"
     )]
     let thread = std::thread::Builder::new()
-        .name(name.clone())
+        .name(name.to_owned())
         .spawn(move || {
             // Dropped as `work` returns or unwinds, which tells `join_by` the work is done.
             let _done = done;
@@ -274,13 +268,6 @@ mod tests {
     #[test]
     fn every_name_is_yunas_within_fifteen_bytes() {
         assert_eq!(Task::Encoder.thread_name(), "yuna-capture");
-        assert_eq!(Task::X11Manager(SeatId(1)).thread_name(), "yuna-x11-1");
-        assert_eq!(
-            Task::X11Manager(SeatId(999_999)).thread_name(),
-            "yuna-x11-999999"
-        );
-        let longest = Task::X11Manager(SeatId(u64::MAX)).thread_name();
-        assert_eq!(longest, "yuna-x11-184467");
         for task in [
             Task::Encoder,
             Task::GpuWatch,
@@ -288,7 +275,6 @@ mod tests {
             Task::Cursors,
             Task::X11Files,
             Task::Sweep,
-            Task::X11Manager(SeatId(u64::MAX)),
         ] {
             let name = task.thread_name();
             assert!(name.len() <= MAX_THREAD_NAME, "{name}");
@@ -299,12 +285,12 @@ mod tests {
     #[test]
     fn the_kernel_keeps_the_whole_name() {
         let (sender, named) = mpsc::channel();
-        let thread = spawn(Task::X11Manager(SeatId(999_999)), move || {
+        let thread = spawn(Task::X11Files, move || {
             let _ = sender.send(std::fs::read_to_string("/proc/thread-self/comm"));
         })
         .expect("a thread");
         let comm = named.recv().expect("its name").expect("read");
-        assert_eq!(comm, "yuna-x11-999999\n");
+        assert_eq!(comm, "yuna-x11-files\n");
         assert_eq!(
             thread.join_by(Instant::now() + Duration::from_secs(10)),
             Joined::Ended
@@ -317,6 +303,15 @@ mod tests {
         assert_eq!(
             thread.join_by(Instant::now() + Duration::from_secs(10)),
             Joined::Panicked
+        );
+    }
+
+    #[test]
+    fn a_contained_panic_ends_its_work_alone() {
+        assert_eq!(contained(|_| {}, || 1), Some(1));
+        assert_eq!(
+            contained(|_| {}, || -> u8 { panic!("a test's task panics") }),
+            None
         );
     }
 

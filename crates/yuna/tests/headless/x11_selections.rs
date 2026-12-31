@@ -776,8 +776,8 @@ enum AroundTheLimit {
 /// [`a_wayland_source_that_never_writes_is_refused_within_the_time_limit`], on the manual clock,
 /// held from the paste on: the X11 paste goes unanswered while the clock stays 1 ms short of the
 /// time limit, longer in real time than the limit itself, and is refused once the clock passes
-/// it. The manager stamped the transfer at the held time, which it took before the paste, Yuna
-/// having sent it with the last round that moved the clock: no stamp lags here. Real time does
+/// it. The manager stamped the transfer at the held time, that of the turn in which it took
+/// the paste: no stamp lags here. Real time does
 /// not count: a machine slowed many times passes it.
 #[test]
 fn a_wayland_source_that_never_writes_is_refused_once_the_manual_clock_passes_the_limit() {
