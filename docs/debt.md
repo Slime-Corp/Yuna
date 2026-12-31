@@ -137,9 +137,10 @@ read again.
   (`set_reactive`) is not placed again when its window moves or resizes. A popup of a window
   shown on no output is placed without constraint. Taken up with Yuna's own popups at Stage 2a,
   M2.13 (xdg-shell and popups).
-- A popup's or a subsurface's surface that loses its role and lives on is not told that it left its output, and counts as shown there:
-  shown again elsewhere, it is told the new output and still not that it left the old (`popup_gone`, `subsurface_gone`). A client may
-  then draw it for the finer of the two scales. Taken up with Yuna's own popups at Stage 2a, M2.13 (xdg-shell and popups).
+- A subsurface whose parent's surface is destroyed, and that lives on, is not told that it left its output, and counts as shown there:
+  Smithay cuts it from its parent before Yuna hears of it. Shown again elsewhere, it is told the new output and still not that it left
+  the old: its client may draw it for the finer of the two scales. Taken up with the surfaces' own store at Stage 2a, M2.16 (the store,
+  wired).
 - Smithay resets a popup's role when it commits without a buffer, its parent included, before
   Yuna sees the commit. Yuna dismisses that popup, but cannot let its client show it again: any
   later commit of it is a protocol error for its client (Smithay `8fd9fe0`,
@@ -909,9 +910,9 @@ Yuna's code were not traced, but where one is named.
   budget is judged on an empty `TMPDIR` (the owner's choice, 2026-11-21), where the longest of 20
   was 82.6 to 96.0 ms. To look into by a timed run at the owner's go, now that each wake is
   named and each frame recorded (M2.4d); followed by Stage 2a, M2.18a (the programs contained).
-- The parity script has no scenario for popups, X11 windows or subsurfaces; the held
+- The parity script has no scenario for X11 windows or subsurfaces; the held
   captures (`captures_held/`) hold how they look, not what they cost. Paid before the milestones
-  that rewrite them: subsurfaces at M2.16 (the store, wired), popups at M2.13. X11 windows had none as M2.17
+  that rewrite them: subsurfaces at M2.16 (the store, wired). X11 windows had none as M2.17
   moved their manager into Yuna's loop: the script gives two builds the same work period by period,
   and Xwayland, a program of its own between the client and Yuna, commits when it comes to it, so that
   the two sides' counts would differ. Such a scenario needs Xwayland to be waited for at each period:
@@ -920,11 +921,11 @@ Yuna's code were not traced, but where one is named.
   and no budget holds with programs open
   ([ADR-0100](adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)). Paid at Stage 2b, with
   the owner's runs on the laptop.
-- A frame of a client's makes Yuna's own code allocate nothing, once warm; a change of the layout, a
-  popup shown and an answer to an agent still allocate, some 5 blocks a frame in the parity script's
+- A frame of a client's makes Yuna's own code allocate nothing, once warm; a change of the layout
+  and an answer to an agent still allocate, some 5 blocks a frame in the parity script's
   `motion`, whose windows are moved every few frames. The target is none on a moving frame too, counted at each push
   ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). Paid with the layout's lists read
-  without a copy and the popups, at M2.13 (xdg-shell and popups).
+  without a copy, at M2.13 (xdg-shell and popups).
 - The parity script's "context switches at rest" is not free of the machine's load, though its
   threshold rests on a spread of 0: on 2026-12-24, beside other builds, 4 runs of 17 read 3 in
   place of 2, the pinned baseline's `idle` among them, and the verdict was "worse". Repeated 7
@@ -1234,9 +1235,6 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   its siblings: a client that shuffles thousands of subsurfaces at each commit costs the square of
   their number. ADR-0164 bounds them at 4,096. Paid, if a measure shows a cost, at Stage 2a,
   M2.16 (the store), which sets that bound.
-- Reading an output's popups allocates at each frame that shows some: Smithay lists them in a
-  vector, though Yuna keeps the room of its own list. Paid at Stage 2a, M2.13 (xdg-shell and popups),
-  which keeps them itself.
 - The damage of a buffer its client turned is taken whole: Smithay reads the turn the other way round.
   No program is known to turn its buffers here, no output being turned. Paid at M2.16 (the store,
   wired), which reads the damage as given.

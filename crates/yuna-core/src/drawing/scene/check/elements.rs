@@ -22,10 +22,11 @@ use smithay::backend::renderer::{
     Color32F, ContextId, DebugFlags, Frame, ImportDma, ImportDmaWl, ImportMem, ImportMemWl,
     Renderer, RendererSuper, Texture, TextureFilter, buffer_dimensions,
 };
-use smithay::desktop::PopupManager;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::{SurfaceData, with_states};
 use smithay::wayland::dmabuf::get_dmabuf;
+use smithay::wayland::shell::xdg::PopupSurface;
+use wayland_server::Resource;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_motion::Drawn;
@@ -38,6 +39,7 @@ use crate::drawing::render::{
     x11_surface_corner, x11_window_shown,
 };
 use crate::output::OutputState;
+use crate::popups::Popup;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
@@ -201,7 +203,9 @@ fn windows_elements(
             continue;
         }
         let root = toplevel.wl_surface();
-        elements.extend(popup_elements(renderer, root, drawn.rect, alpha, output));
+        let id = yuna_wayland::ObjectId::from_raw(root.id());
+        let popups = state.popups.of(&id);
+        elements.extend(popup_elements(renderer, popups, drawn.rect, alpha, output));
         elements.extend(window_elements(
             renderer,
             root,
@@ -240,21 +244,20 @@ fn window_elements(
     tree_elements(renderer, surface, cut.loc - offset, (scale, alpha), cut)
 }
 
-/// The elements of the popups of the window whose toplevel surface is `toplevel` and whose
-/// rectangle is `rect`, front to back, at the window's opacity `alpha`. They are not cut to the
+/// The elements of the popups `popups`, back to front, of the window whose rectangle is `rect`: front to back, at the window's opacity `alpha`. They are not cut to the
 /// window: a menu may overflow it.
 fn popup_elements(
     renderer: &mut NoDrawing,
-    toplevel: &WlSurface,
+    popups: &[Popup<PopupSurface>],
     rect: Rect,
     alpha: f32,
     output: &OutputState,
 ) -> Vec<SurfaceElement> {
     let scale = output.mode.scale().get();
     let mut elements = Vec::new();
-    for (popup, at) in PopupManager::popups_for_surface(toplevel) {
-        let corner = popup_surface_corner(rect, at, popup.geometry(), output);
-        let surface = popup.wl_surface();
+    for popup in popups.iter().rev() {
+        let corner = popup_surface_corner(rect, (popup.at, popup.geometry), output);
+        let surface = popup.shown.wl_surface();
         elements.extend(tree_elements(
             renderer,
             surface,

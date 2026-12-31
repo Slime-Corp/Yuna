@@ -11,11 +11,12 @@
 //! told: each line is a command, answered by one line. A configure is acknowledged when the window draws
 //! it, in the same batch, as a client that draws at its own pace does.
 //!
-//! - `step none`, `step square <i>`, `step copied <i>` or `step full`: reads what the compositor
+//! - `step none`, `step square <i>`, `step copied <i>`, `step full` or `step menus <i>`: reads what the compositor
 //!   sent since the last step (configures, frame callbacks, buffer releases, pointer events),
 //!   draws again each window given a new size or scale, then draws window `i`'s 64 × 64 square in
 //!   its other colour (`square`; `copied`, after it asked a copy of the output's next frame,
-//!   `copies.rs`), or every window whole in its other colour (`full`). Each commit asks a frame
+//!   `copies.rs`), or every window whole in its other colour (`full`), or works on the menu of window
+//!   `i` and its submenu (`menus`, [`Damage::Menus`]). Each commit that draws asks a frame
 //!   callback. If it committed anything, it makes a `wl_display.sync` round trip, so that the
 //!   compositor has read every commit before the answer; with nothing to commit it sends nothing,
 //!   and wakes nothing. It answers `stepped commits=<c> callbacks=<f> pointer=<p>
@@ -53,7 +54,9 @@ use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::xdg::shell::client::{
+    xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
+};
 
 use super::copies::Copies;
 
@@ -66,6 +69,12 @@ const SQUARE_COLOUR: u32 = 0xffff_d000;
 /// The buffers a window may hold at once, the compositor not having released them: more means
 /// the compositor holds them, and the client stops rather than grow without bound.
 const BUFFERS_A_WINDOW: usize = 8;
+/// The size of a menu and of its submenu.
+const MENU_SIZE: (i32, i32) = (200, 240);
+/// The steps of `menus` from one opening of the submenu to the next.
+pub const MENU_STEPS: u32 = 8;
+/// The step of these where it opens: the menu, opened at the first, is drawn at the second.
+const SUBMENU_OPENS: u32 = 2;
 
 /// What a window's buffer shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +98,10 @@ pub enum Damage {
     CopiedSquare(usize),
     /// Every window, whole, in its other look.
     Full,
+    /// Window `0`-based `n`'s menu, opened at the first of these steps, never closed, and its
+    /// submenu, closed and opened anew every [`MENU_STEPS`]: the square of the submenu changes, or
+    /// of the menu while there is no submenu drawn, so that every step draws.
+    Menus(usize),
 }
 
 /// One command of the parity script.
@@ -110,6 +123,7 @@ pub fn parse_command(line: &str) -> Option<Command> {
         ["step", "full"] => Some(Command::Step(Damage::Full)),
         ["step", "square", n] => window(n).map(|n| Command::Step(Damage::Square(n))),
         ["step", "copied", n] => window(n).map(|n| Command::Step(Damage::CopiedSquare(n))),
+        ["step", "menus", n] => window(n).map(|n| Command::Step(Damage::Menus(n))),
         ["quit"] => Some(Command::Quit),
         _ => None,
     }
@@ -173,10 +187,18 @@ struct PoolBuffer {
     busy: bool,
 }
 
+/// What makes a window of its surface.
+enum Role {
+    Toplevel {
+        _toplevel: xdg_toplevel::XdgToplevel,
+    },
+    Popup(xdg_popup::XdgPopup),
+}
+
 struct Window {
     surface: wl_surface::WlSurface,
     xdg_surface: xdg_surface::XdgSurface,
-    _toplevel: xdg_toplevel::XdgToplevel,
+    role: Role,
     viewport: Option<wp_viewport::WpViewport>,
     _fractional: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
     /// The size the last configure asked, 0 on an axis it left to the window.
@@ -197,8 +219,15 @@ struct Window {
 }
 
 pub(super) struct Lockstep {
+    compositor: wl_compositor::WlCompositor,
+    wm_base: xdg_wm_base::XdgWmBase,
     pub(super) shm: wl_shm::WlShm,
+    /// The toplevels, then, once a step asked them, the menu and its submenu.
     windows: Vec<Window>,
+    /// How many of them are toplevels.
+    toplevels: usize,
+    /// The steps of `menus` done.
+    menu_steps: u32,
     pointer: Option<wl_pointer::WlPointer>,
     /// The session of copies, once a step asked one.
     pub(super) copies: Option<Copies>,
@@ -243,8 +272,12 @@ pub fn run(count: usize, control: &Path) -> Result<(), String> {
     let scaled = fractional.is_some() && viewporter.is_some();
 
     let mut client = Lockstep {
+        compositor,
+        wm_base,
         shm,
         windows: Vec::with_capacity(count),
+        toplevels: count,
+        menu_steps: 0,
         pointer: None,
         copies: None,
         counts: Counts::default(),
@@ -252,8 +285,8 @@ pub fn run(count: usize, control: &Path) -> Result<(), String> {
         error: None,
     };
     for n in 0..count {
-        let surface = compositor.create_surface(&qh, ());
-        let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, n);
+        let surface = client.compositor.create_surface(&qh, ());
+        let xdg_surface = client.wm_base.get_xdg_surface(&surface, &qh, n);
         let toplevel = xdg_surface.get_toplevel(&qh, n);
         toplevel.set_title(format!("parity {}", n + 1));
         toplevel.set_app_id("yuna-bench-parity".to_owned());
@@ -267,19 +300,16 @@ pub fn run(count: usize, control: &Path) -> Result<(), String> {
         };
         surface.commit();
         client.windows.push(Window {
-            surface,
-            xdg_surface,
-            _toplevel: toplevel,
             viewport,
             _fractional: fractional,
-            asked: (0, 0),
-            scale_120: 120,
-            to_draw: false,
-            unacknowledged: None,
-            drawn: None,
-            look: Look::Plain,
-            buffers: Vec::new(),
-            colour: crate::still::colour(n),
+            ..Window::new(
+                surface,
+                xdg_surface,
+                Role::Toplevel {
+                    _toplevel: toplevel,
+                },
+                n,
+            )
         });
     }
     settle(&mut queue, &mut client, &qh)?;
@@ -345,12 +375,7 @@ fn step(
             if n >= client.windows.len() {
                 return Err(format!("no window {}", n + 1));
             }
-            let look = match client.windows[n].look {
-                Look::Square => Look::Plain,
-                _ => Look::Square,
-            };
-            let (x, y, side) = SQUARE;
-            client.show(n, look, Some((x, y, side, side)), qh);
+            client.show_square(n, qh);
         }
         Damage::Full => {
             for n in 0..client.windows.len() {
@@ -361,6 +386,7 @@ fn step(
                 client.show(n, look, None, qh);
             }
         }
+        Damage::Menus(n) => client.step_menus(n, qh)?,
     }
     // The windows the damage did not draw, which a configure or a new scale asked to.
     client.draw_asked(qh);
@@ -397,7 +423,110 @@ fn read_waiting(queue: &mut EventQueue<Lockstep>, client: &mut Lockstep) -> Resu
     }
 }
 
+impl Window {
+    /// The window `n` of `surface`, asked nothing and drawn never.
+    fn new(
+        surface: wl_surface::WlSurface,
+        xdg_surface: xdg_surface::XdgSurface,
+        role: Role,
+        n: usize,
+    ) -> Window {
+        Window {
+            surface,
+            xdg_surface,
+            role,
+            viewport: None,
+            _fractional: None,
+            asked: (0, 0),
+            scale_120: 120,
+            to_draw: false,
+            unacknowledged: None,
+            drawn: None,
+            look: Look::Plain,
+            buffers: Vec::new(),
+            colour: crate::still::colour(n),
+        }
+    }
+}
+
 impl Lockstep {
+    /// Window `n`'s square, in its other colour.
+    fn show_square(&mut self, n: usize, qh: &QueueHandle<Lockstep>) {
+        let look = match self.windows[n].look {
+            Look::Square => Look::Plain,
+            _ => Look::Square,
+        };
+        let (x, y, side) = SQUARE;
+        self.show(n, look, Some((x, y, side, side)), qh);
+    }
+
+    /// One step of the menu of window `n` and its submenu, as [`Damage::Menus`] says.
+    fn step_menus(&mut self, n: usize, qh: &QueueHandle<Lockstep>) -> Result<(), String> {
+        if n >= self.toplevels {
+            return Err(format!("no window {}", n + 1));
+        }
+        let step = self.menu_steps;
+        self.menu_steps += 1;
+        let (menu, submenu) = (self.toplevels, self.toplevels + 1);
+        if step == 0 {
+            self.open_popup(menu, n, qh);
+            return Ok(());
+        }
+        if step % MENU_STEPS == SUBMENU_OPENS {
+            self.open_popup(submenu, menu, qh);
+        }
+        // The one that waits for its first image, `draw_asked` draws.
+        let is_drawn = |window: &Window| window.drawn.is_some() && !window.to_draw;
+        let topmost = [submenu, menu]
+            .into_iter()
+            .find(|n| self.windows.get(*n).is_some_and(is_drawn));
+        if let Some(topmost) = topmost {
+            self.show_square(topmost, qh);
+        }
+        Ok(())
+    }
+
+    /// Opens a popup on window `parent`, as window `n`: the next one, or in the place of the popup
+    /// that `n` was, which closes and leaves it its buffers.
+    fn open_popup(&mut self, n: usize, parent: usize, qh: &QueueHandle<Lockstep>) {
+        let buffers = match self.windows.get_mut(n) {
+            Some(before) => {
+                if let Role::Popup(popup) = &before.role {
+                    popup.destroy();
+                }
+                before.xdg_surface.destroy();
+                before.surface.destroy();
+                std::mem::take(&mut before.buffers)
+            }
+            None => Vec::new(),
+        };
+        let positioner = self.wm_base.create_positioner(qh, ());
+        positioner.set_size(MENU_SIZE.0, MENU_SIZE.1);
+        positioner.set_anchor_rect(20, 20, 160, 20);
+        positioner.set_anchor(xdg_positioner::Anchor::TopRight);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        positioner.set_constraint_adjustment(
+            xdg_positioner::ConstraintAdjustment::SlideX
+                | xdg_positioner::ConstraintAdjustment::SlideY,
+        );
+        let surface = self.compositor.create_surface(qh, ());
+        let xdg_surface = self.wm_base.get_xdg_surface(&surface, qh, n);
+        let on = &self.windows[parent].xdg_surface;
+        let popup = xdg_surface.get_popup(Some(on), &positioner, qh, n);
+        positioner.destroy();
+        surface.commit();
+        self.counts.commits += 1;
+        let window = Window {
+            buffers,
+            ..Window::new(surface, xdg_surface, Role::Popup(popup), n)
+        };
+        if n < self.windows.len() {
+            self.windows[n] = window;
+        } else {
+            self.windows.push(window);
+        }
+    }
+
     fn check(&mut self) -> Result<(), String> {
         self.error.take().map_or(Ok(()), Err)
     }
@@ -637,6 +766,28 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Lockstep {
     }
 }
 
+impl Dispatch<xdg_popup::XdgPopup, usize> for Lockstep {
+    fn event(
+        client: &mut Self,
+        _: &xdg_popup::XdgPopup,
+        event: xdg_popup::Event,
+        n: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            xdg_popup::Event::Configure { width, height, .. } => {
+                client.windows[*n].asked = (width, height);
+            }
+            // The two builds would no longer show the same menus.
+            xdg_popup::Event::PopupDone => {
+                client.error = Some("the compositor dismissed a menu".to_owned());
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, usize> for Lockstep {
     fn event(
         client: &mut Self,
@@ -723,6 +874,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Lockstep {
 
 delegate_noop!(Lockstep: ignore wl_compositor::WlCompositor);
 delegate_noop!(Lockstep: ignore wl_shm::WlShm);
+delegate_noop!(Lockstep: ignore xdg_positioner::XdgPositioner);
 delegate_noop!(Lockstep: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Lockstep: ignore wl_surface::WlSurface);
 delegate_noop!(Lockstep: ignore wp_viewporter::WpViewporter);
@@ -750,6 +902,10 @@ mod tests {
         assert_eq!(
             parse_command("step full"),
             Some(Command::Step(Damage::Full))
+        );
+        assert_eq!(
+            parse_command("step menus 1"),
+            Some(Command::Step(Damage::Menus(0)))
         );
         assert_eq!(parse_command("quit"), Some(Command::Quit));
         // Windows count from 1, as their titles do.

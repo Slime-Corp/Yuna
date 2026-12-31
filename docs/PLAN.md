@@ -23,7 +23,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   wraps wayland-rs behind per-protocol traits and one adaptor; `layer-shell` v5 works headless with
   exclusive zones, z-order and keyboard interactivity without naming Smithay, wayland-rs or `State`;
   `crates/map.toml` guards every field of `State` and every file outside `yuna-wayland` naming
-  wayland-rs. Popups of layer surfaces come with M2.13.
+  wayland-rs.
 - **M2.12e, the seat wired**: done on 2026-12-30. Yuna's own rules, `yuna-seat` ([the seat](rules/seat.md)) and `yuna-input`
   ([the keyboards](rules/keyboards.md)), hold the pointer, the keyboard, the menus, the drags and the virtual devices, in the place
   of Smithay's seat. A game frozen under a fast mouse keeps its connection, in a drag too; a client's keymap is read in a
@@ -63,14 +63,14 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   [its file](plan/m2.15-the-other-protocols.md) lists. Two answers of the owner's are left.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
-- **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones begin beside
-  2a, one at a time, as a session of 2a ends: M2.30, done on 2026-12-31 ([the test machine](rules/test-machine.md)), M2.34, then M2.29. The others wait
-  for 2a's gate.
+- **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones go beside
+  2a, one at a time: M2.30 and M2.34, done, and
+  [M2.29](plan/m2.29-the-agents-server-on-uwuis-d-bus.md), under way. The others wait for 2a's gate.
 - **M2.34, the configuration**: done on 2026-12-31 ([rules](rules/configuration.md)). `yuna --headless --config` starts on a file, which no
   damage keeps from starting; `yuna --check-config` says what is wrong in it.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
   ([owner runs](owner-runs.md)).
-- **Next: M2.13**, [xdg-shell and popups](plan/m2.13-xdg-shell-and-popups.md) ([the order](plan/README.md)).
+- **M2.13, xdg-shell and popups**: under way, in [seven parts](plan/m2.13-xdg-shell-and-popups.md). Part 1 is done.
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.
