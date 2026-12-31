@@ -37,6 +37,11 @@ pub const MAX_OUTPUT_PIXELS: u64 = MAX_OUTPUTS as u64 * 3_840 * 2_160;
 /// alone, 1 MiB, would make one reply gigabytes.
 pub const MAX_WORKSPACE_NAME: usize = 256;
 
+/// The most named workspaces of a seat: each is told and compared whenever one may have come or gone, and
+/// a command that names a new one makes it, so that an agent could add them without end. Special ones
+/// need no bound of their own: one goes once it holds no window and is hidden.
+pub const MAX_WORKSPACES: usize = 8_192;
+
 /// Runs `command` for `caller` (`Compositor::command`). What changed the layout arms every
 /// output's next refresh; a command refused before it changed anything arms nothing.
 pub(crate) fn run(state: &mut State, caller: Caller, command: Command) -> Result<Done, Refusal> {
@@ -54,6 +59,7 @@ pub(crate) fn run(state: &mut State, caller: Caller, command: Command) -> Result
         check_workspace_name(name)?;
     }
     check_reach(&state.layout, seat, &command)?;
+    check_room_for_workspace(&state.layout, seat, &command)?;
     match command {
         // Asked of the window's client: the layout changes when the client closes it.
         Command::CloseWindow(window) => {
@@ -223,6 +229,28 @@ fn check_workspace_name(name: &str) -> Result<(), Refusal> {
             bytes: name.len(),
             most: MAX_WORKSPACE_NAME,
         });
+    }
+    Ok(())
+}
+
+/// Refuses a command that would make a named workspace past [`MAX_WORKSPACES`].
+fn check_room_for_workspace(
+    layout: &Layout,
+    seat: SeatId,
+    command: &Command,
+) -> Result<(), Refusal> {
+    let (Command::AddWorkspace { name, .. }
+    | Command::FocusWorkspace(name)
+    | Command::MoveWindowToWorkspace {
+        workspace: name, ..
+    }) = command
+    else {
+        return Ok(());
+    };
+    if !layout.has_workspace(seat, name).map_err(refusal)?
+        && layout.named_workspaces(seat).map_err(refusal)? >= MAX_WORKSPACES
+    {
+        return Err(Refusal::TooManyWorkspaces(MAX_WORKSPACES));
     }
     Ok(())
 }

@@ -616,10 +616,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   workspace: the oracles compare both as sets (`events.rs`). Kept: telling a position would tell
   again every workspace after one removed; paid if a reader needs the order, with Hollow's
   interface (Stage 2c).
-- The number of workspaces has no bound: an agent may add them without end, by name, each one
-  more entry in what the events told and one more read at each build that compares them. Kept:
-  no bound is decided (ADR-0131 bounds a name's bytes alone); bounded with the configuration's
-  workspaces (Stage 2b).
 - A build that compares the workspaces reads every output's (`Layout::workspaces`), each
   workspace's windows' ids copied and unused, however few changed: after a command that may add,
   rename or empty one, an output added or removed, a window closed on an unnamed workspace not

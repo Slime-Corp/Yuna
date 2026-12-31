@@ -548,6 +548,13 @@
     },
     {
       "refused": {
+        "reason": "too_many_workspaces",
+        "most": 8192,
+        "message": "the seat has 8192 named workspaces already, the most it keeps: remove one first"
+      }
+    },
+    {
+      "refused": {
         "reason": "unknown_command",
         "message": "Yuna does not know this command"
       }

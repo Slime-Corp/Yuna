@@ -752,6 +752,7 @@ pub fn refusal_json(refusal: &Refusal) -> Value {
             "workspace_name_past_bound",
             json!({ "bytes": bytes, "most": most }),
         ),
+        Refusal::TooManyWorkspaces(most) => ("too_many_workspaces", json!({ "most": most })),
         Refusal::UnknownCommand => ("unknown_command", json!({})),
         // A reason of a newer `yuna-ipc` than this module: the lint above names it.
         _ => ("other", json!({})),
