@@ -38,6 +38,7 @@ pub const EXTENSIONS: &[(&CStr, u32)] = &[
     (c"wp_cursor_shape_manager_v1", 2),
     (c"xdg_activation_v1", 1),
     (c"wp_color_manager_v1", 3),
+    (c"wp_color_representation_manager_v1", 1),
     (c"wp_security_context_manager_v1", 1),
     (DMABUF, 6),
     (c"zwp_primary_selection_device_manager_v1", 1),

@@ -33,7 +33,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | xdg-shell | `xdg_wm_base` | Offered, v7, every client; its windows told Yuna fullscreens and maximises them, not yet that it minimises them ([ADR-0173](adr/0173-the-window-managers-capabilities-fullscreen-and-maximise-not-yet-minimise.md)) | Every application | Y | Y6 | Y7 |
 | alpha-modifier-v1 | — | Not decided: no application needs it | Wine and SDL3, optionally | N | Y1 | Y1 |
 | color-management-v1 | `wp_color_manager_v1` | Offered, v3, every client | Mesa's Vulkan WSI, SDL3, Wine, Chromium, Firefox, mpv, Blender, Krita, darktable, Godot, Aerith | N | Y2 | Y3c |
-| color-representation-v1 | — | Planned, Stage 5 | Firefox's YUV video | N | Y1 | N (main: Y1) |
+| color-representation-v1 | `wp_color_representation_manager_v1` | Offered, every client: a video's matrix, range and chroma location ([rules](rules/clients-dmabufs.md)) | Firefox's YUV video | N | Y1 | N (main: Y1) |
 | commit-timing-v1 | — | Planned, 2c ([ADR-0118](adr/0118-frames-presentation-times-and-the-clock.md)) | Mesa's Vulkan WSI, SDL3, SlimeEngine | N | Yc (main: Y1) | Yc |
 | content-type-v1 | — | Planned, 2c: a hidden game's pace ([ADR-0118](adr/0118-frames-presentation-times-and-the-clock.md)) | Chromium, mpv, Aerith | N | Y1 | Y1 |
 | cursor-shape-v1 | `wp_cursor_shape_manager_v1` | Offered, every client | SDL3 | Y | Y2 | Y2 |

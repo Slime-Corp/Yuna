@@ -5,6 +5,7 @@ use std::os::fd::AsFd;
 
 use drm_fourcc::DrmFourcc;
 use yuna_colour::steps::BlendFormat;
+use yuna_colour::video::{ChromaSite, Matrix, Range, VideoCoding};
 use yuna_render::{Dmabuf, Fault, RenderError, Renderer, recoloured};
 use yuna_scene::{Content, Entry, RenderList};
 use yuna_types::{BufferRect, BufferSourceRect, Rect, Transform};
@@ -18,12 +19,11 @@ const FORMATS: [DrmFourcc; 2] = [DrmFourcc::Nv12, DrmFourcc::P010];
 const SIZE: (u32, u32) = (40, 30);
 const VIEW: (u32, u32) = (96, 72);
 
-/// The parts of red and of blue in luma, for a picture whose client says nothing: BT.709 in 8 bits,
-/// BT.2020 in 10.
-fn parts(format: DrmFourcc) -> (f64, f64) {
+/// The matrix of a picture whose client says nothing: BT.709's in 8 bits, BT.2020's in 10.
+fn habit(format: DrmFourcc) -> Matrix {
     match format {
-        DrmFourcc::P010 => (0.2627, 0.0593),
-        _ => (0.2126, 0.0722),
+        DrmFourcc::P010 => Matrix::Bt2020,
+        _ => Matrix::Bt709,
     }
 }
 
@@ -47,8 +47,16 @@ fn expected(entry: &Entry, video: &Video, (x, y): (u32, u32)) -> [f64; 3] {
         true => footprint(at, ratio, start, start + length),
         false => neighbours(at, start, start + length),
     };
-    // On the left column of the two that share it, and between the two rows.
-    let (chroma_u, chroma_v) = ((u + 0.5) / 2.0, v / 2.0);
+    // Where nothing is said, on the left column of the two that share it, and between the two rows.
+    let (right, down) = match video.coding.site {
+        None | Some(ChromaSite::Left) => (0.0, 0.5),
+        Some(ChromaSite::Centre) => (0.5, 0.5),
+        Some(ChromaSite::TopLeft) => (0.0, 0.0),
+        Some(ChromaSite::Top) => (0.5, 0.0),
+        Some(ChromaSite::BottomLeft) => (0.0, 1.0),
+        Some(ChromaSite::Bottom) => (0.5, 1.0),
+    };
+    let (chroma_u, chroma_v) = ((u + 0.5 - right) / 2.0, (v + 0.5 - down) / 2.0);
     let chroma_weights = |at, ratio: f64, start: f64, length: f64| {
         let (start, end) = ((start / 2.0).floor(), ((start + length) / 2.0).ceil());
         match shrinks {
@@ -70,10 +78,9 @@ fn expected(entry: &Entry, video: &Video, (x, y): (u32, u32)) -> [f64; 3] {
         sum
     };
     // The codes of 8 bits: a quarter of those of 10.
-    let unit = if video.format == DrmFourcc::P010 {
-        4.0
-    } else {
-        1.0
+    let (unit, last) = match video.format {
+        DrmFourcc::P010 => (4.0, 1023.0 / 4.0),
+        _ => (1.0, 255.0),
     };
     let columns = luma_weights(u, ratio.0, source.x, source.w);
     let rows = luma_weights(v, ratio.1, source.y, source.h);
@@ -87,9 +94,15 @@ fn expected(entry: &Entry, video: &Video, (x, y): (u32, u32)) -> [f64; 3] {
             f64::from(video.chroma[(y * (width / 2) + x) as usize][which]) / unit
         })
     });
-    let luma = (luma - 16.0) / 219.0;
-    let [cb, cr] = [cb, cr].map(|code| (code - 128.0) / 224.0);
-    let (red_part, blue_part) = parts(video.format);
+    let codes = video.coding.codes;
+    let (matrix, range) = codes.unwrap_or((habit(video.format), Range::Limited));
+    let (black, white, spread) = match range {
+        Range::Limited => (16.0, 235.0, 224.0),
+        Range::Full => (0.0, last, last),
+    };
+    let luma = (luma - black) / (white - black);
+    let [cb, cr] = [cb, cr].map(|code| (code - 128.0) / spread);
+    let [red_part, blue_part] = matrix.red_and_blue();
     let red = luma + 2.0 * (1.0 - red_part) * cr;
     let blue = luma + 2.0 * (1.0 - blue_part) * cb;
     let green = (luma - red_part * red - blue_part * blue) / (1.0 - red_part - blue_part);
@@ -183,6 +196,46 @@ fn a_video_shows_the_colours_that_its_codes_stand_for() {
                 assert!(
                     farthest <= lost,
                     "{format:?} in {blend:?}, {what}: {farthest:.2} levels away"
+                );
+                stage.give_back(list);
+            }
+        }
+    }
+    assert_valid();
+}
+
+/// What its client says of its codes is what they are read by: each matrix with each range, and each place
+/// where its chroma may have been taken.
+#[test]
+fn a_video_is_read_as_its_client_says_that_it_is_coded() {
+    let mut renderer = renderer(&[BlendFormat::Unorm8]);
+    if !imports(&renderer) {
+        return;
+    }
+    let matrices = [Matrix::Bt601, Matrix::Bt709, Matrix::Bt2020];
+    let codes = matrices.map(|matrix| [Range::Limited, Range::Full].map(|range| (matrix, range)));
+    let coded = codes.into_iter().flatten().map(|codes| VideoCoding {
+        codes: Some(codes),
+        site: None,
+    });
+    let sited = ChromaSite::ALL.map(|site| VideoCoding {
+        codes: None,
+        site: Some(site),
+    });
+    let codings: Vec<VideoCoding> = coded.chain(sited).collect();
+    for format in FORMATS {
+        for &coding in &codings {
+            for (w, h, lost) in [(87.0, 65.0, 4.0), (27.0, 19.0, 1.0)] {
+                let mut stage = Stage::new(VIEW, 120);
+                let mut video = Video::noise(format, SIZE, 7, 24);
+                video.coding = coding;
+                stage.video(Rect::new(4.0, 3.0, w, h), 1, video);
+                let (list, image) = draw(&mut renderer, &mut stage);
+                let video = &stage.buffers.videos[&stage.name(1)];
+                let farthest = farthest(&image, &list, video);
+                assert!(
+                    farthest <= lost,
+                    "{format:?} as {coding:?} at {w} x {h}: {farthest:.2} levels away"
                 );
                 stage.give_back(list);
             }

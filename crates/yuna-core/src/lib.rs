@@ -35,6 +35,7 @@ mod activation;
 mod canary;
 mod clock;
 pub mod colour;
+mod colour_representation;
 mod command;
 mod compositor;
 mod congestion;

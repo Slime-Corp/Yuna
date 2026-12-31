@@ -29,6 +29,7 @@ mod client;
 mod client_bound;
 mod colour;
 mod colour_client;
+mod colour_representation;
 mod commands;
 mod contents;
 mod core_costs;

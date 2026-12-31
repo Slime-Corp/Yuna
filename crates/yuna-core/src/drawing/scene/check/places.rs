@@ -7,15 +7,19 @@ use smithay::backend::renderer::buffer_has_alpha;
 use smithay::backend::renderer::element::{Element, Id};
 use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle};
+use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
+use yuna_colour::video::VideoCoding;
 use yuna_scene::{Content, Damage, Entry, Placement, RenderList};
 use yuna_types::{PixelRect, Transform};
 
 use super::Checked;
 use super::contents::Contents;
 use super::elements::SurfaceElement;
+use crate::dmabuf::is_video;
 use crate::drawing::scene::read::onto_surface;
 use crate::output::{OutputState, to_i32};
+use crate::state::State;
 
 /// How far apart the same part of a buffer may be, in its pixels: the two paths divide in a
 /// different order.
@@ -62,6 +66,8 @@ pub(super) struct Shown {
     source: Rectangle<f64, Buffer>,
     transform: Transform,
     opacity: f32,
+    /// How its client says that its video is coded, which Smithay does not know.
+    coding: VideoCoding,
     /// How far from `source` Smithay's may be, in the buffer's pixels along each axis.
     slack: (f64, f64),
 }
@@ -117,7 +123,10 @@ pub(super) fn check_places(
             contents.check_name(entry, surface);
             (
                 Id::from_wayland_resource(surface),
-                entry_shown(entry, placement, list.opacity_over_all(index)),
+                Shown {
+                    coding: list.video_coding(entry),
+                    ..entry_shown(entry, placement, list.opacity_over_all(index))
+                },
                 entry.opaque,
                 list.opaque_pieces(index).map(pixel_rect).collect(),
             )
@@ -210,6 +219,19 @@ pub(super) fn same_showing(last: &[Showing], now: &[Showing]) -> bool {
         })
 }
 
+/// The pixels that show a video coded otherwise than at the last frame: `last` and `now` are what showed
+/// then and what shows now.
+pub(super) fn coded_anew(last: &[Showing], now: &[Showing]) -> Vec<Rectangle<i32, Physical>> {
+    let is_coded_anew = |now: &&Showing| {
+        last.iter()
+            .any(|last| last.surface == now.surface && last.whole.coding != now.whole.coding)
+    };
+    let coded_anew = now.iter().filter(is_coded_anew);
+    coded_anew
+        .flat_map(|showing| showing.pixels.iter().copied())
+        .collect()
+}
+
 /// A pixel that shows something else than at the last frame, and that no rectangle of `damage`
 /// holds, if there is one: `last` and `now` are what showed then and what shows now. What changed
 /// in the buffers is not looked at.
@@ -286,6 +308,7 @@ impl Shown {
         self.pixels == element.pixels
             && self.transform == element.transform
             && (self.opacity - element.opacity).abs() < OPACITY_SLACK
+            && self.coding == element.coding
             && near(ours.loc.x, theirs.loc.x, self.slack.0)
             && near(ours.loc.y, theirs.loc.y, self.slack.1)
             && near(ours.size.w, theirs.size.w, self.slack.0)
@@ -296,7 +319,7 @@ impl Shown {
 /// What `elements`, Smithay's, front to back, show on `output`: back to front, without those that
 /// show nothing.
 pub(super) fn drawn_on(
-    output: &OutputState,
+    (state, output): (&State, &OutputState),
     checked: &Checked,
     elements: &[SurfaceElement],
 ) -> Vec<Drawn> {
@@ -318,7 +341,10 @@ pub(super) fn drawn_on(
         .filter_map(|element| {
             let pictured = pictured.get(element.id());
             let surface = pictured.map(|&(_, surface)| surface);
-            let shown = element_shown(element, scale, pixels_of(output), surface)?;
+            let mut shown = element_shown(element, scale, pixels_of(output), surface)?;
+            if let Some(surface) = surface {
+                shown.coding = coding_of(state, surface);
+            }
             let is_x11 = pictured.is_some_and(|(placement, _)| *placement == Placement::X11);
             let mut told_opaque = surface.map(told_opaque).unwrap_or_default();
             // An X11 surface's buffer alone tells, and Yuna's X11 elements tell Smithay nothing.
@@ -372,8 +398,22 @@ fn holds_no_alpha(surface: &WlSurface) -> bool {
     alpha.flatten() == Some(false)
 }
 
+/// What the client of `surface` says of its video's coding; nothing for another picture.
+fn coding_of(state: &State, surface: &WlSurface) -> VideoCoding {
+    let shows_video = with_renderer_surface_state(surface, |data| {
+        data.buffer().is_some_and(|buffer| is_video(buffer))
+    });
+    match shows_video {
+        Some(true) => {
+            let id = yuna_wayland::ObjectId::from_raw(surface.id());
+            state.colour_representation.applied(&id)
+        }
+        _ => VideoCoding::default(),
+    }
+}
+
 /// What `element`, `surface`'s if known, shows on an output of `scale` whose pixels are `whole`;
-/// none if nothing.
+/// none if nothing. How its video is coded is left out.
 fn element_shown(
     element: &SurfaceElement,
     scale: f64,
@@ -405,6 +445,7 @@ fn element_shown(
         source: source_of(source, transform, geometry, pixels),
         transform,
         opacity: element.alpha(),
+        coding: VideoCoding::default(),
         slack: (0.0, 0.0),
     })
 }
@@ -423,7 +464,8 @@ fn far_corner(surface: &WlSurface) -> Option<Point<f64, Buffer>> {
 }
 
 /// What an entry of the list shows, of a surface placed by `placement`, at `opacity`, its groups'
-/// included: Smithay fades each surface alone, by what all of them come to.
+/// included: Smithay fades each surface alone, by what all of them come to. How its video is coded is left
+/// out.
 fn entry_shown(entry: &Entry, placement: Placement, opacity: f32) -> Shown {
     let Content::Buffer { source, .. } = entry.content else {
         panic!("an entry of a surface draws no buffer: {entry:?}");
@@ -464,6 +506,7 @@ fn entry_shown(entry: &Entry, placement: Placement, opacity: f32) -> Shown {
         source: source_of(source, entry.transform, destination, pixels),
         transform: entry.transform,
         opacity,
+        coding: VideoCoding::default(),
         slack,
     }
 }
@@ -564,6 +607,7 @@ mod tests {
                 source: Rectangle::from_size((100.0, 100.0).into()),
                 transform: Transform::Normal,
                 opacity: 1.0,
+                coding: VideoCoding::default(),
                 slack: (0.0, 0.0),
             },
             opaque: is_opaque.then_some(pixels).into_iter().collect(),
@@ -630,6 +674,24 @@ mod tests {
         assert!(same_showing(&apart, &showing(&swapped)));
         swapped[0].shown.opacity = 0.5;
         assert!(!same_showing(&apart, &showing(&swapped)));
+    }
+
+    /// Smithay sees nothing change where a video is coded otherwise; the rest is not excused.
+    #[test]
+    fn a_video_coded_anew_shows_something_else_and_it_alone() {
+        let (video, beside) = (Id::new(), Id::new());
+        let mut elements = [
+            element(&video, (0, 0), true),
+            element(&beside, (100, 0), true),
+        ];
+        let last = showing(&elements);
+        let site = Some(yuna_colour::video::ChromaSite::Centre);
+        elements[0].shown.coding = VideoCoding { codes: None, site };
+        let now = showing(&elements);
+        assert!(!same_showing(&last, &now));
+        assert!(changed_outside(&last, &now, &[]).is_some());
+        assert_eq!(coded_anew(&last, &now), [elements[0].shown.pixels]);
+        assert_eq!(coded_anew(&now, &now), []);
     }
 
     /// An output's damage must hold each pixel that shows something else than before.
