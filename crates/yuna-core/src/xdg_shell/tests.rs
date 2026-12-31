@@ -678,7 +678,7 @@ fn a_decoration_is_told_the_mode_at_each_request() {
     assert_eq!(error_of(&wrong), Some((id(decoration(WINDOW)), invalid)));
     let twice = client.get_decoration(WINDOW, 2);
     let already = xdg_decoration::DecorationError::AlreadyConstructed as u32;
-    assert_eq!(error_of(&twice), Some((id(decoration(WINDOW)), already)));
+    assert_eq!(error_of(&twice), Some((id(3), already)));
     let orphaned = client.on_toplevel(WINDOW, ToplevelRequest::Destroy);
     let code = xdg_decoration::DecorationError::Orphaned as u32;
     assert_eq!(error_of(&orphaned), Some((id(decoration(WINDOW)), code)));

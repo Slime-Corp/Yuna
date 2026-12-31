@@ -35,10 +35,12 @@ impl XdgShell {
             return Vec::new();
         };
         if toplevel.decoration.is_some() {
-            return error(
-                DecorationError::AlreadyConstructed
-                    .on(id.id().clone(), "the xdg_toplevel has a decoration already"),
-            );
+            // On the manager, where WLCS expects it: the protocol lists this error with the decoration's own,
+            // but the one refused never came to be.
+            return error(DecorationError::AlreadyConstructed.on(
+                object.id().clone(),
+                "the xdg_toplevel has a decoration already",
+            ));
         }
         if object.version() < AFTER_A_BUFFER_SINCE && view.has_buffer(&surface) {
             return error(
