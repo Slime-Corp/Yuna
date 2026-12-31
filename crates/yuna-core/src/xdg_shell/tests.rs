@@ -856,6 +856,13 @@ fn a_circle_through_an_import_is_refused_without_an_error() {
     assert_eq!(client.on_toplevel(WINDOW, request), []);
     assert_eq!(client.module.parent(&id(WINDOW)), None);
     assert_eq!(client.module.parent(&id(OTHER)), Some(&id(WINDOW)));
+
+    // The parent that it had is not kept for the one that it asked.
+    client.mapped_window(THIRD, (800, 600));
+    let parent = Some(id(role(THIRD)));
+    client.on_toplevel(WINDOW, ToplevelRequest::SetParent { parent });
+    assert_eq!(client.set_parent_of(EXPORTED + 3, WINDOW).len(), 1);
+    assert_eq!(client.module.parent(&id(WINDOW)), None);
 }
 
 #[test]

@@ -1512,6 +1512,38 @@ impl Layout {
         window: WindowId,
         parent: Option<WindowId>,
     ) -> Result<(), LayoutError> {
+        let si = self.name_parent(window, parent)?;
+        self.tidy(si);
+        Ok(())
+    }
+
+    /// [`Layout::set_parent`] for all the windows `children`, but those that it would refuse, which then have
+    /// none: their windows are put in order once.
+    pub fn set_parent_of_all(
+        &mut self,
+        children: impl IntoIterator<Item = WindowId>,
+        parent: WindowId,
+    ) {
+        let mut seat = None;
+        for child in children {
+            let named = self.name_parent(child, Some(parent));
+            seat = named
+                .or_else(|_| self.name_parent(child, None))
+                .ok()
+                .or(seat);
+        }
+        if let Some(si) = seat {
+            self.tidy(si);
+        }
+    }
+
+    /// Records that `window` is a dialog of `parent`, or refuses it: its seat, whose windows `tidy` then puts in
+    /// order.
+    fn name_parent(
+        &mut self,
+        window: WindowId,
+        parent: Option<WindowId>,
+    ) -> Result<usize, LayoutError> {
         let (si, _) = self.find_window(window)?;
         if let Some(parent) = parent {
             match self.find_window(parent) {
@@ -1525,8 +1557,7 @@ impl Layout {
         if let Some(record) = self.windows.get_mut(&window) {
             record.parent = parent;
         }
-        self.tidy(si);
-        Ok(())
+        Ok(si)
     }
 
     /// Gives a window its seat's focus, showing its workspace and making its output active. A

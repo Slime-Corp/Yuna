@@ -157,7 +157,7 @@ impl State {
         self.outputs_hold_nothing();
         self.fail_captures_of_windows();
         for (surface, _) in self.covered_layer_surfaces() {
-            self.discard_feedback_of_tree(&surface);
+            self.discard_feedback_of_window(&surface);
         }
         // Before the pointer looks for what is under it: it would wait for their source.
         self.x11_drags_end();

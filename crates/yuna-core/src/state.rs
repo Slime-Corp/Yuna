@@ -583,7 +583,7 @@ impl State {
             .get(&toplevel.id())
             .and_then(|toplevel| toplevel.shown_on)
             .or_else(|| {
-                let root = yuna_wayland::ObjectId::from_raw(root.id());
+                let root = yuna_wayland::ObjectId::from_raw(toplevel.id());
                 let of_the_lock = || self.session_lock.output_of(&root);
                 self.layer_shell.output_of(&root).or_else(of_the_lock)
             });
@@ -972,6 +972,7 @@ impl State {
                     }
                 }
                 LayerShellChange::LeaveOutput { surface, output } => {
+                    self.dismiss_popups_of(&surface, Some(output));
                     if let Some(wl) = self.wl_surface_of(&surface) {
                         self.tree_leaves(output, &wl);
                         // No frame will show what it last committed.
@@ -1007,6 +1008,8 @@ impl State {
                     }
                 }
                 LayerShellChange::UpdateKeyboardFocus => {
+                    // It may have gone under a fullscreen window, by `set_layer`.
+                    self.dismiss_popups_under_fullscreen();
                     self.focus_keyboard();
                 }
                 LayerShellChange::ScheduleRefresh {
@@ -1030,9 +1033,11 @@ impl State {
                         self.arm_refresh(output);
                     }
                 }
-                LayerShellChange::DismissPopup { popup: _ } => {
-                    // `State::open_popup` dismissed it already, as it does every popup without a
-                    // parent, the only ones that `get_popup` takes (M2.13).
+                LayerShellChange::PopupGiven { popup, surface } => {
+                    let popup = self.xdg_shell.give_popup_parent(&popup, surface);
+                    if let Some(popup) = popup.and_then(|popup| self.wl_surface_of(&popup)) {
+                        self.open_popup(&popup);
+                    }
                 }
             }
         }

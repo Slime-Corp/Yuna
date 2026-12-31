@@ -150,7 +150,7 @@ enum Typed {
 }
 
 impl State {
-    /// The toplevel surface of the window `surface` belongs to, as one of its subsurfaces, a popup, or a
+    /// The main surface of the window, or of the layer surface, that `surface` belongs to, as one of its subsurfaces, a popup, or a
     /// popup's subsurface. None for a popup that is closed.
     pub(crate) fn window_of_surface(&self, surface: &WlSurface) -> Option<WlSurface> {
         let root = tree_root(surface);
@@ -285,6 +285,13 @@ impl State {
                 hit(&surface, origin.into()).map(found)
             })
         };
+        let hit_popups_of = |layers: &[Layer]| {
+            let popups = self.popups_of_layers(output, layers);
+            popups.into_iter().rev().find_map(|(at, popup)| {
+                let origin = Point::from((at.x, at.y)) + Point::from(popup.surface_corner());
+                hit(&popup.shown, origin).map(found)
+            })
+        };
         let menus = with_menus.then(|| self.x11_shown_menus(output));
         let hit_lone_menu = || {
             menus.iter().flat_map(|menus| &menus.lone).find_map(|lone| {
@@ -353,10 +360,15 @@ impl State {
         let stack = output.stack(&frame.windows);
         let hit_under_fullscreen =
             |layer: Layer| (!stack.covered).then(|| hit_layer(layer)).flatten();
-        hit_layer(Layer::Overlay)
+        let hit_popups_under_fullscreen =
+            |layers: &[Layer]| (!stack.covered).then(|| hit_popups_of(layers)).flatten();
+        hit_popups_of(&[Layer::Overlay])
+            .or_else(|| hit_layer(Layer::Overlay))
             .or_else(hit_lone_menu)
             .or_else(|| hit_windows(stack.over_top))
+            .or_else(|| hit_popups_under_fullscreen(&[Layer::Top]))
             .or_else(|| hit_under_fullscreen(Layer::Top))
+            .or_else(|| hit_popups_under_fullscreen(&[Layer::Background, Layer::Bottom]))
             .or_else(|| hit_windows(stack.under_top))
             .or_else(|| hit_under_fullscreen(Layer::Bottom))
             .or_else(|| hit_under_fullscreen(Layer::Background))
@@ -414,6 +426,14 @@ impl State {
             return Some(origin.into());
         }
         let window = self.window_of_surface(root)?;
+        if window != *root
+            && self
+                .layer_shell
+                .is_layer_surface(&yuna_wayland::ObjectId::from_raw(window.id()))
+        {
+            let corner = Point::from(self.popups.get(&id)?.surface_corner());
+            return Some(self.root_origin(&window)? + corner);
+        }
         let toplevel = self.toplevels.get(&window.id())?;
         let output = &self.outputs[self.output_index(toplevel.shown_on?)?];
         let at = output.motion_read_at(self.clock.now());
@@ -624,7 +644,8 @@ impl State {
             }
             return;
         }
-        let root = pressed.as_ref().map(tree_root).filter(|root| {
+        let root = pressed.as_ref().and_then(|it| self.window_of_surface(it));
+        let root = root.filter(|root| {
             self.layer_shell
                 .is_layer_surface(&yuna_wayland::ObjectId::from_raw(root.id()))
         });

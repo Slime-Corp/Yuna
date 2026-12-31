@@ -71,6 +71,16 @@ impl Actions {
         Some((self.count - later as u64, action))
     }
 
+    /// Whether a key was pressed after the action of `serial` sent to `client`, or that action is forgotten.
+    pub(crate) fn typed_since(&self, serial: u32, client: ClientId) -> bool {
+        let is_it = |action: &&Action| (action.serial, action.client) == (serial, client);
+        let is_key = |action: &&Action| action.pressed && action.kind == ActionKind::Key;
+        let mut latest = self.latest.iter().rev();
+        latest
+            .find(|action| is_it(action) || is_key(action))
+            .is_none_or(|action| !is_it(&action))
+    }
+
     /// The last key pressed, whichever client it went to.
     pub(crate) fn last_key_press(&self) -> Option<&Action> {
         self.latest

@@ -1592,12 +1592,12 @@ fn an_x11_window_changes_the_window_it_is_transient_for() {
     let client = name(compositor, client, over, Some(early));
     becomes(compositor, over_id, Some(early_id));
     let (client, ()) = step(compositor, client, move |c| lies_below(c, early, over));
-    // Each other's: the last named has none, until the other names another.
+    // Each other's: the last named has none.
     let client = name(compositor, client, early, Some(over));
     becomes(compositor, early_id, None);
     let _client = name(compositor, client, over, Some(late));
     becomes(compositor, over_id, Some(late_id));
-    becomes(compositor, early_id, Some(over_id));
+    assert_eq!(compositor.layout().parent(early_id), None);
     let layout = compositor.layout();
     layout.check_invariants().expect("the layout holds");
 }

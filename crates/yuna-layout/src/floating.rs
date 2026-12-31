@@ -29,9 +29,9 @@ struct FloatingWindow {
     rect: Rect,
     /// Shown over every workspace of its output (Hyprland's pin).
     pinned: bool,
-    /// When it was last raised, among the others: the stack does not tell, since a dialog is above its parent
-    /// whichever had the focus last.
-    raised: u64,
+    /// When it last had the focus here, among the others, 0 if never: the stack does not tell, since a dialog
+    /// is above its parent whichever had the focus last.
+    focused_at: u64,
 }
 
 /// The floating windows of one workspace.
@@ -41,16 +41,11 @@ pub(crate) struct Floating {
     windows: Vec<FloatingWindow>,
     /// The one focused when focus is among floating windows; set whenever a window floats.
     focused: Option<WindowId>,
-    /// How many times a window was raised.
-    raises: u64,
+    /// How many times a window took the focus.
+    focuses: u64,
 }
 
 impl Floating {
-    fn next_raise(&mut self) -> u64 {
-        self.raises += 1;
-        self.raises
-    }
-
     /// Whether no window floats.
     pub fn is_empty(&self) -> bool {
         self.windows.is_empty()
@@ -98,25 +93,24 @@ impl Floating {
             }
             (None, None) => Rect::new(0.0, 0.0, size.w.max(1.0), size.h.max(1.0)),
         };
-        let raised = self.next_raise();
         self.windows.push(FloatingWindow {
             window,
             rect,
             pinned: false,
-            raised,
+            focused_at: 0,
         });
         if self.focused.is_none() {
-            self.focused = Some(window);
+            self.focus(window);
         }
     }
 
     /// Removes `window`; returns its rectangle, relative to the working area, and whether it was
-    /// pinned. The focus goes back to the last one that had it, or that came since.
+    /// pinned. The focus goes back to the last one that had it, or else to the one on top.
     pub fn remove(&mut self, window: WindowId) -> Option<(Rect, bool)> {
         let index = self.index(window)?;
         let removed = self.windows.remove(index);
         if self.focused == Some(window) {
-            let last = self.windows.iter().max_by_key(|f| f.raised);
+            let last = self.windows.iter().max_by_key(|f| f.focused_at);
             self.focused = last.map(|f| f.window);
         }
         Some((removed.rect, removed.pinned))
@@ -129,7 +123,8 @@ impl Floating {
             return false;
         };
         let mut raised = self.windows.remove(index);
-        raised.raised = self.next_raise();
+        self.focuses += 1;
+        raised.focused_at = self.focuses;
         self.windows.push(raised);
         self.focused = Some(window);
         true

@@ -116,7 +116,8 @@ pub(super) fn elements(
         return corner_elements(renderer, shown.map(|it| (it, (0, 0))), output);
     }
     let stack = output.stack(shown);
-    let mut elements = layer_elements(renderer, state, output, Layer::Overlay);
+    let mut elements = popups_of(renderer, state, output, &[Layer::Overlay]);
+    elements.extend(layer_elements(renderer, state, output, Layer::Overlay));
     // Menus over no window are over every window.
     for lone in &menus.lone {
         let shown = x11_menu_shown(&lone.surface, lone.corner, lone.x11_scale, output);
@@ -125,7 +126,10 @@ pub(super) fn elements(
     let over_top = (stack.over_top, menus);
     elements.extend(windows_elements(renderer, state, output, over_top));
     if !stack.covered {
+        elements.extend(popups_of(renderer, state, output, &[Layer::Top]));
         elements.extend(layer_elements(renderer, state, output, Layer::Top));
+        let under = [Layer::Background, Layer::Bottom];
+        elements.extend(popups_of(renderer, state, output, &under));
     }
     let under_top = (stack.under_top, menus);
     elements.extend(windows_elements(renderer, state, output, under_top));
@@ -134,6 +138,20 @@ pub(super) fn elements(
         elements.extend(layer_elements(renderer, state, output, Layer::Background));
     }
     elements
+}
+
+/// The elements of the popups of the layer surfaces of `layers` on `output`, front to back.
+fn popups_of(
+    renderer: &mut NoDrawing,
+    state: &State,
+    output: &OutputState,
+    layers: &[Layer],
+) -> Vec<SurfaceElement> {
+    let popups = state.popups_of_layers(output, layers).into_iter().rev();
+    let elements = popups.flat_map(|(rect, popup)| {
+        popup_elements(renderer, std::slice::from_ref(popup), rect, 1.0, output)
+    });
+    elements.collect()
 }
 
 /// The elements of the layer surfaces of `layer` on `output`, front to back.

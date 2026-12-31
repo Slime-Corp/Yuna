@@ -137,9 +137,10 @@ impl XdgShell {
         let Some(parent) = parent.map(|exported| exported.surface.clone()) else {
             return Vec::new();
         };
-        // The protocol has no error for it, and the client cannot know: the parent is another's.
+        // The protocol has no error for it, and the client cannot know: the parent is another's. The window
+        // has none then.
         if self.closes_a_circle(&parent, &surface).is_some() {
-            return Vec::new();
+            return self.set_parent(&surface, None, None);
         }
         let changes = self.set_parent(&surface, Some(parent), Some(object.id().clone()));
         if let Some(imported) = self.foreign.imported.get_mut(object.id()) {

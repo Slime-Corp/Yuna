@@ -505,11 +505,13 @@ impl State {
         }
     }
 
-    /// Asks the seat's rules to give `popup`, of `parent` in the window of `root`, the grab that its
-    /// client asks with `serial`. None when one of them is destroyed.
+    /// Asks the seat's rules to give `popup`, of `parent` in the window or the layer surface of `root`, the grab
+    /// that its client asks with `serial`; with the keyboard, wherever that is, if it `borrows_keyboard`. None
+    /// when one of them is destroyed.
     pub(crate) fn ask_popup_grab(
         &mut self,
         (popup, parent, root): (&WlSurface, &WlSurface, &WlSurface),
+        borrows_keyboard: bool,
         serial: u32,
     ) -> Option<Result<(), yuna_seat::PopupRefusal>> {
         self.with_seat(|input, space, stamps, out| {
@@ -517,6 +519,7 @@ impl State {
                 popup: space.surfaces.of(popup)?,
                 parent: space.surfaces.of(parent)?,
                 root: space.surfaces.of(root)?,
+                borrows_keyboard,
                 client: ClientId(client_number(popup)?),
                 serial,
             };

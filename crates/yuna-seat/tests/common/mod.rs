@@ -284,6 +284,8 @@ fn client_of(event: &Event) -> Option<ClientId> {
 pub struct Reach {
     pub grabs: u32,
     pub nested_grabs: u32,
+    /// Grabs that borrowed the keyboard from another window than theirs.
+    pub borrowed: u32,
     pub dismissals: u32,
     pub drags: u32,
     pub drops: u32,
@@ -299,6 +301,7 @@ impl Reach {
     pub fn add(&mut self, other: Reach) {
         self.grabs += other.grabs;
         self.nested_grabs += other.nested_grabs;
+        self.borrowed += other.borrowed;
         self.dismissals += other.dismissals;
         self.drags += other.drags;
         self.drops += other.drops;
@@ -790,6 +793,7 @@ impl World {
             popup: popup.id,
             parent: parent.id,
             root: popup.root.unwrap_or(parent.id),
+            borrows_keyboard: b & 8 != 0,
             client: popup.client,
             serial,
         };
@@ -799,7 +803,13 @@ impl World {
         match granted {
             Ok(()) => {
                 self.reach.grabs += 1;
-                self.reach.nested_grabs += u32::from(self.seat.popups().len() > 1);
+                let is_nested = self.seat.popups().len() > 1;
+                self.reach.nested_grabs += u32::from(is_nested);
+                if request.borrows_keyboard && !is_nested {
+                    self.reach.borrowed += 1;
+                    let on = self.seat.keyboard_on().map(|on| on.surface);
+                    assert_eq!(on, Some(popup.id), "it borrows the keyboard");
+                }
                 assert_eq!(self.seat.popups().last(), Some(&popup.id));
             }
             Err(PopupRefusal::Serial | PopupRefusal::NotTopmost) => {

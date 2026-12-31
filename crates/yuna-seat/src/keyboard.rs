@@ -276,8 +276,8 @@ impl Seat {
     }
 
     /// Asks that the keyboard be on `wanted`, a window or another surface that takes it. It goes to
-    /// the topmost popup instead when popups grab the seat over it; popups over another window are
-    /// dismissed.
+    /// the topmost popup instead when popups grab the seat over it, or borrowed the keyboard from it; popups
+    /// over another window are dismissed.
     pub fn set_keyboard(
         &mut self,
         wanted: Option<KeyboardTarget>,
@@ -292,7 +292,7 @@ impl Seat {
         let elsewhere = self
             .popups
             .as_ref()
-            .is_some_and(|popups| wanted.is_none_or(|wanted| wanted.surface != popups.root));
+            .is_some_and(|popups| !popups.have_keyboard(wanted));
         if elsewhere {
             self.dismiss_popups(out);
         }
@@ -304,14 +304,13 @@ impl Seat {
 
     /// Moves the keyboard to where the wanted surface and the popups put it.
     pub(crate) fn focus_keyboard(&mut self, stamp: Stamp, out: &mut Vec<Event>) {
-        let on_popup = self.popups.as_ref().and_then(|popups| {
-            self.wanted
-                .filter(|wanted| wanted.surface == popups.root)
-                .and(popups.stack.last())
-                .map(|topmost| KeyboardTarget {
-                    surface: *topmost,
-                    client: popups.client,
-                })
+        let popups = self.popups.as_ref();
+        let popups = popups.filter(|popups| popups.have_keyboard(self.wanted));
+        let on_popup = popups.and_then(|popups| {
+            Some(KeyboardTarget {
+                surface: *popups.stack.last()?,
+                client: popups.client,
+            })
         });
         let target = on_popup.or(self.wanted);
         if target == self.focus {

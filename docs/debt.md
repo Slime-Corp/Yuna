@@ -755,14 +755,15 @@ paid in the milestone that rewrites its module, which turns its tests to `pass`.
   what is beneath once its subsurface moves away. Kept: a finger [stays with its surface](rules/touch.md#a-finger).
 - **Buffers before the first configure.** WLCS attaches a buffer before the first configure, which
   xdg-shell forbids, and Yuna, through Smithay, refuses it. Yuna's patch of WLCS repairs the two
-  places that blinded the pointer's and the popups' tests; two others stay, by the owner's choice.
+  places that blinded the pointer's and the popups' tests, and since M2.13 those of the popups of layer surfaces; two
+  others stay, by the owner's choice.
   They fail the tests that map a window again (`*_unmapped_and_remapped`, but two, below) and those
   of the interactive move and resize (`XdgToplevelStableTest`). Looked at again at Stage 2c, with
   Yuna's interactive move.
 - **Layer surfaces: a buffer before the first configure.** `LayerSurfaceLayerTest`'s 27 tests attach
   one at once, which the protocol forbids; Yuna ends the client. The order of the layers is held by
   Yuna's own test, `visual_z_order_across_all_four_layers_and_fullscreen`. Kept.
-- **Popups: a serial Yuna refuses.** Four tests ask a grab with their last serial, a button's
+- **Popups: a serial Yuna refuses.** Eight tests ask a grab with their last serial, a button's
   release. xdg-shell names the press of a button or of a key; Yuna takes the keyboard's `enter` too,
   and no release (`*popup_gets_done_event*`, `*popups_get_done_events*`,
   `grabbed_popup_gets_keyboard_focus`, `does_not_get_popup_done_event_before_button_press`). Kept.
@@ -821,9 +822,6 @@ Yuna's code were not traced, but where one is named.
   `maximized_xdg_toplevel_is_shrunk_for_exclusive_zone`; that a bar shrinks the tiled windows is held
   by `top_bar_reserves_working_area_and_fullscreen_covers_it`. Kept: the seat opens its windows
   floating by the owner's choice (ADR-0149).
-- **The popups of layer surfaces** are dismissed at once: 84 tests, `simple_popup_positioned_correctly`,
-  `layer_shell_popup_placed_correctly` and `LayerShellPopup/XdgPopupTest`. Paid at M2.13 (xdg-shell and
-  popups).
 - **Selections.** A selection set with serial 0 by a client without the keyboard is not offered to
   the focused client (`CopyCutPaste`, `PrimarySelection`,
   `copy_from_primary_selection_client_reaches_clipboard`). WLCS says its test works only "while Mir
