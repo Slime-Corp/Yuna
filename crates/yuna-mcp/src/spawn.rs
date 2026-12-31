@@ -9,6 +9,11 @@
 //! A `spawn start` with accessibility waits for both, a bus that ended started again, and is
 //! answered once the program has started, or with a bus's failure.
 //!
+//! What a call asks of its seat's init, a program's start or a signal, is answered once the init has
+//! done it, or its limit passed (`programs/asked.rs`): [`InitCall`]. Like a `release` that waits for
+//! a drag, it holds back the calls that come after it, which may count on it; the loop goes on. A start
+//! first waits, the same way, for its seat's X display while that is made.
+//!
 //! The programs themselves, their environment, logs, pace and processes, are `programs/`'s;
 //! this module is what the server does with them.
 
@@ -40,8 +45,33 @@ pub(super) struct SpawnWait {
     start: Start,
 }
 
+/// The call whose program's start, or signal, was asked of its seat's init.
+#[derive(Debug)]
+pub(super) struct InitCall {
+    /// Whom to answer: none once cancelled, what it asked going on, or never asked if it still waits.
+    pub(super) asker: Option<Asker>,
+    /// The bytes reserved for its answer's line, if it waited for its seat's buses before.
+    pub(super) reserved: Option<usize>,
+    seat: SeatId,
+    tells: Tells,
+    /// Its program, not asked for yet, while its seat's X display is made.
+    waiting: Option<Start>,
+}
+
+/// What its answer tells, once it is done.
+#[derive(Debug, Clone, Copy)]
+enum Tells {
+    /// The program started.
+    Started,
+    /// The program stopped, SIGKILL if `force`.
+    Stopped { program: u64, force: bool },
+    /// The program, with its pace.
+    Paced(u64),
+}
+
 impl Server {
-    /// `spawn`: the result now, or none when a start waits for its seat's buses.
+    /// `spawn`: the result now, or none when a start waits for its seat's buses, or the call for its
+    /// seat's init.
     pub(super) fn spawn(
         &mut self,
         asker: &Asker,
@@ -60,7 +90,7 @@ impl Server {
         {
             return self.start_accessible(asker, seat, call);
         }
-        Some(self.spawn_now(call))
+        self.spawn_now(asker, call)
     }
 
     /// A `spawn start` with accessibility on `seat`: started now when both its buses are ready;
@@ -103,7 +133,7 @@ impl Server {
                 accessibility,
                 session,
             });
-            return Some(self.start_program(seat, start));
+            return self.start_program(asker, seat, start);
         }
         if let BusState::Ending(reason) = state {
             return Some(ToolResult::failed(format!(
@@ -141,27 +171,138 @@ impl Server {
         None
     }
 
-    /// Starts `start` on `seat` and tells it.
-    fn start_program(&mut self, seat: SeatId, start: Start) -> ToolResult {
+    /// Starts `start` on `seat` for `asker`: a refusal now, or none, answered once it runs.
+    fn start_program(&mut self, asker: &Asker, seat: SeatId, start: Start) -> Option<ToolResult> {
+        let mut call = InitCall {
+            asker: Some(asker.clone()),
+            reserved: None,
+            seat,
+            tells: Tells::Started,
+            waiting: None,
+        };
+        if self.compositor.x11_display_is_coming() {
+            call.waiting = Some(start);
+            self.init_call = Some(call);
+            return None;
+        }
+        let asked = self.ask_start(seat, start);
+        self.wait_for_init(call, asked)
+    }
+
+    /// Asks for `start` on `seat`: refused with why.
+    fn ask_start(&mut self, seat: SeatId, start: Start) -> Result<(), String> {
         // A start may forget the oldest program that ended.
         self.resolve_arrivals();
         let Some((programs, _)) = &mut self.programs else {
-            return ToolResult::failed("this Yuna starts no program: run `yuna mcp`");
+            return Err("this Yuna starts no program: run `yuna mcp`".to_owned());
         };
-        let handle = self.compositor.sources();
-        let Some(socket) = self.wayland_socket.clone() else {
-            return ToolResult::failed("the seat has no Wayland socket");
+        let Some(socket) = &self.wayland_socket else {
+            return Err("the seat has no Wayland socket".to_owned());
         };
         let x11 = self.compositor.x11_display();
-        match programs.start(&handle, seat, &socket, x11.as_ref(), start) {
-            Ok(program) => ToolResult::done(json!({ "program": tools::program_json(program) })),
-            Err(reason) => ToolResult::failed(reason),
+        programs.start(
+            &self.compositor.sources(),
+            seat,
+            socket,
+            x11.as_ref(),
+            start,
+        )
+    }
+
+    /// Keeps `call`, whose request was `asked`, until its seat's init has done it; its refusal now, if
+    /// it was refused.
+    fn wait_for_init(&mut self, call: InitCall, asked: Result<(), String>) -> Option<ToolResult> {
+        if let Err(reason) = asked {
+            return Some(ToolResult::failed(reason));
+        }
+        debug_assert!(self.init_call.is_none(), "one thing is asked at a time");
+        self.init_call = Some(call);
+        // It may have failed at once.
+        self.finish_init_call();
+        None
+    }
+
+    /// Asks for the program that waited for its seat's X display, once that came or will not. Then answers
+    /// the call that waited for its seat's init, once that is done, and starts the next program whose
+    /// buses became ready meanwhile.
+    pub(super) fn finish_init_call(&mut self) {
+        if !self.compositor.x11_display_is_coming()
+            && let Some(mut call) = self.init_call.take_if(|call| call.waiting.is_some())
+            && let Some(start) = call.waiting.take()
+        {
+            // Cancelled meanwhile, its program never starts; those behind it do.
+            if call.asker.is_some() {
+                self.start_waited(call, start);
+            }
+            self.start_next_ready();
+        }
+        while let Some((programs, _)) = &mut self.programs
+            && let Some(done) = programs.take_done()
+        {
+            if let Some(call) = self.init_call.take() {
+                let result = match done {
+                    Ok(()) => told(programs, &call),
+                    Err(reason) => ToolResult::failed(reason),
+                };
+                self.answer_init_call(call, result);
+            }
+            self.start_next_ready();
         }
     }
 
+    fn answer_init_call(&mut self, call: InitCall, result: ToolResult) {
+        match (call.asker, call.reserved) {
+            (Some(asker), Some(reserved)) => self.answer_waited(asker, reserved, result),
+            (Some(asker), None) => self.queue_tool_reply(asker, result),
+            (None, _) => {}
+        }
+    }
+
+    /// Starts the programs whose buses are ready, in their order, until one waits for its init.
+    fn start_next_ready(&mut self) {
+        while self.init_call.is_none()
+            && let Some(wait) = self.starts.pop_front()
+        {
+            let call = InitCall {
+                asker: Some(wait.asker),
+                reserved: Some(wait.reserved),
+                seat: wait.seat,
+                tells: Tells::Started,
+                waiting: None,
+            };
+            self.start_waited(call, wait.start);
+        }
+    }
+
+    /// Asks for `start`, whose `call` waited: kept until its seat's X display came, then until its init
+    /// has done it, or answered with why it was refused.
+    fn start_waited(&mut self, mut call: InitCall, start: Start) {
+        if self.compositor.x11_display_is_coming() {
+            call.waiting = Some(start);
+            self.init_call = Some(call);
+            return;
+        }
+        match self.ask_start(call.seat, start) {
+            Ok(()) => self.init_call = Some(call),
+            Err(reason) => self.answer_init_call(call, ToolResult::failed(reason)),
+        }
+    }
+
+    /// Gives up the starts and the signals not done, as Yuna stops: the one asked is answered so.
+    pub(super) fn abandon_init_calls(&mut self) {
+        self.starts.clear();
+        if let Some(call) = self.init_call.take_if(|call| call.waiting.is_some()) {
+            self.answer_init_call(call, ToolResult::failed("Yuna stops"));
+        }
+        if let Some((programs, _)) = &mut self.programs {
+            programs.abandon_asked(&self.compositor.sources());
+        }
+        self.finish_init_call();
+    }
+
     /// Answers what the seats' buses and the accessibility calls did this round: the programs
-    /// waiting for buses that became ready are started, once both of their seat's are, those of
-    /// a bus that ended fail.
+    /// waiting for buses that became ready are started, once both of their seat's are, one after the
+    /// other; those of a bus that ended fail.
     pub(super) fn take_accessibility(&mut self, outcome: Outcome) {
         for answer in outcome.answers {
             self.answer_waited(answer.asker, answer.reserved, answer.result);
@@ -189,10 +330,12 @@ impl Server {
                 }
                 let mut wait = self.spawn_waits.remove(index);
                 wait.start.accessibility = Some(buses.clone());
-                let result = self.start_program(seat, wait.start);
-                self.answer_waited(wait.asker, wait.reserved, result);
+                self.starts.push_back(wait);
             }
         }
+        self.start_next_ready();
+        // One may have failed at once.
+        self.finish_init_call();
         for (seat, reason) in outcome.ended {
             self.fail_spawn_waits(seat, &reason);
         }
@@ -238,8 +381,9 @@ impl Server {
             .call(asker, reserved, call, &self.compositor)
     }
 
-    /// `spawn`'s list, stop, and start without accessibility: answered now.
-    fn spawn_now(&mut self, call: SpawnCall) -> ToolResult {
+    /// `spawn`'s list and log, answered now; its start without accessibility, stop, freeze, thaw and
+    /// slow, refused now or answered once their seat's init has done them.
+    fn spawn_now(&mut self, asker: &Asker, call: SpawnCall) -> Option<ToolResult> {
         let seat = match &call {
             SpawnCall::Start { seat, .. }
             | SpawnCall::List { seat }
@@ -251,19 +395,16 @@ impl Server {
         };
         let seat = self.agent_seat(seat);
         let Some((programs, _)) = &mut self.programs else {
-            return ToolResult::failed("this Yuna starts no program: run `yuna mcp`");
+            return Some(ToolResult::failed(
+                "this Yuna starts no program: run `yuna mcp`",
+            ));
         };
         let seat = match seat {
             Ok(seat) => seat,
-            Err(failed) => return failed,
+            Err(failed) => return Some(failed),
         };
         let handle = self.compositor.sources();
-        // A paced program, as its result tells it.
-        let paced = |programs: &Programs, program: u64| {
-            let listed = programs.program(seat, program).map(tools::program_json);
-            ToolResult::done(json!({ "program": listed }))
-        };
-        match call {
+        let (tells, asked) = match call {
             SpawnCall::Start {
                 command,
                 env,
@@ -278,7 +419,7 @@ impl Server {
                     accessibility: None,
                     max_memory_mb,
                 };
-                self.start_program(seat, start)
+                return self.start_program(asker, seat, start);
             }
             SpawnCall::List { .. } => {
                 let list: Vec<Value> = programs
@@ -286,17 +427,12 @@ impl Server {
                     .into_iter()
                     .map(tools::program_json)
                     .collect();
-                ToolResult::done(json!({ "programs": list }))
+                return Some(ToolResult::done(json!({ "programs": list })));
             }
-            SpawnCall::Stop { program, force, .. } => {
-                match programs.stop(&handle, seat, program, force) {
-                    Ok(()) => ToolResult::done(json!({
-                        "stopped": program,
-                        "signal": if force { "SIGKILL" } else { "SIGTERM" },
-                    })),
-                    Err(reason) => ToolResult::failed(reason),
-                }
-            }
+            SpawnCall::Stop { program, force, .. } => (
+                Tells::Stopped { program, force },
+                programs.stop(&handle, seat, program, force),
+            ),
             SpawnCall::Log {
                 program,
                 from,
@@ -305,37 +441,44 @@ impl Server {
             } => {
                 let max_bytes = max_bytes.unwrap_or(tools::DEFAULT_LOG_READ);
                 if !(1..=tools::MAX_LOG_READ).contains(&max_bytes) {
-                    return ToolResult::failed(format!(
+                    return Some(ToolResult::failed(format!(
                         "max_bytes is from 1 to {}",
                         tools::MAX_LOG_READ
-                    ));
+                    )));
                 }
                 let read = programs
                     .program(seat, program)
                     .ok_or_else(|| format!("no program {program} on seat {}", seat.0))
                     .and_then(|found| found.read_log(from, max_bytes, tools::log_text_budget()));
-                match read {
+                return Some(match read {
                     Ok(read) => ToolResult::done(tools::log_json(&read)),
                     Err(reason) => ToolResult::failed(reason),
-                }
+                });
             }
-            SpawnCall::Freeze { program, .. } => match programs.freeze(&handle, seat, program) {
-                Ok(()) => paced(programs, program),
-                Err(reason) => ToolResult::failed(reason),
-            },
-            SpawnCall::Thaw { program, .. } => match programs.thaw(&handle, seat, program) {
-                Ok(()) => paced(programs, program),
-                Err(reason) => ToolResult::failed(reason),
-            },
+            SpawnCall::Freeze { program, .. } => (
+                Tells::Paced(program),
+                programs.freeze(&handle, seat, program),
+            ),
+            SpawnCall::Thaw { program, .. } => {
+                (Tells::Paced(program), programs.thaw(&handle, seat, program))
+            }
             SpawnCall::Slow {
                 program,
                 run_percent,
                 ..
-            } => match programs.slow(&handle, seat, program, run_percent) {
-                Ok(()) => paced(programs, program),
-                Err(reason) => ToolResult::failed(reason),
-            },
-        }
+            } => (
+                Tells::Paced(program),
+                programs.slow(&handle, seat, program, run_percent),
+            ),
+        };
+        let call = InitCall {
+            asker: Some(asker.clone()),
+            reserved: None,
+            seat,
+            tells,
+            waiting: None,
+        };
+        self.wait_for_init(call, asked)
     }
 
     /// Lets the programs' output be read again when their throttle has ended, and arms the next
@@ -394,7 +537,7 @@ impl Server {
             loop {
                 // A process may fork between the walk and its own SIGKILL: each look kills again.
                 if signal == Signal::KILL {
-                    programs::signal_all(Signal::KILL, &[]);
+                    programs::signal_all(Signal::KILL, &programs.init_roots());
                 }
                 let compositor = &mut self.compositor;
                 programs.reap(|pid, status| compositor.child_reaped(pid, status));
@@ -420,8 +563,23 @@ impl Server {
         // Every seat that had a program ends, its init with it: those whose programs all ended
         // at SIGTERM keep nothing but their init and guardians by then.
         for seat in programs.seats_with_init() {
-            programs.end_seat(&handle, seat);
+            programs.end_seat_and_wait(&handle, seat);
         }
         tracing::info!("done ending every program");
     }
+}
+
+/// The result of `call`, done: what it did to one of `programs`.
+fn told(programs: &Programs, call: &InitCall) -> ToolResult {
+    let described = match call.tells {
+        Tells::Started => programs.last_started(),
+        Tells::Stopped { program, force } => {
+            return ToolResult::done(json!({
+                "stopped": program,
+                "signal": if force { "SIGKILL" } else { "SIGTERM" },
+            }));
+        }
+        Tells::Paced(program) => programs.program(call.seat, program),
+    };
+    ToolResult::done(json!({ "program": described.map(tools::program_json) }))
 }

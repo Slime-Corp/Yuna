@@ -898,7 +898,9 @@ it; `manager/` the X11 window manager.
 
 - **A seat's display** comes with its Wayland socket: a number, an abstract and a file socket, a
   lock in `/tmp`, and a cookie in an Xauthority file in a folder of the seat's own. At rest it
-  holds the two sockets and nothing else: no process, no timer.
+  holds the two sockets and nothing else: no process, no timer. On the real clock, a seat already
+  served has its files made and removed by the task `yuna-x11-files`; a program that an agent starts waits for the display meanwhile,
+  `DISPLAY_BOUND` at most.
 - **Watching, serving, paused**, all on Yuna's loop, none waiting. The first connection starts
   Xwayland, rootless; its Wayland connection is a client of the seat, at XWayland's scale. Once
   Xwayland is ready, the manager's thread connects and takes charge, and Xwayland accepts the
@@ -1148,7 +1150,7 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   [ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md),
   [ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)). A seat's first
   `spawn` starts its init, `yuna-init`, found beside Yuna's executable, through
-  `yuna_process::Seat`, from the state thread: in new user, PID and mount namespaces, or as a
+  `yuna_process::SeatStart`, from the state thread: in new user, PID and mount namespaces, or as a
   tree of the machine's processes where the kernel refuses them, the program's `containment`.
   The init starts each program under a *guardian* of its own, a subreaper: the program's
   processes are exactly the guardian's tree, a double fork with `setsid` included. The init dies
@@ -1156,16 +1158,17 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   with it. Its report socket and its first process's pidfd are sources of the loop (`seat_init`);
   the round's end reads them without waiting (`Programs::service`): a program's own end, which
   `program_exited` tells, and its tree's, which frees its place among the `MAX_RUNNING`. `stop`,
-  `freeze`, `thaw` and `slow` signal the whole tree through the guardian (`pace.rs`): the first
-  three wait for its answer; a slowed program's stops and continues are sent at the round's end
-  without one, so that each wakes Yuna once, by its timer. An init that ends by itself is
+  `freeze`, `thaw` and `slow` signal the whole tree through the guardian (`pace.rs`). A start and these
+  are answered once the init has done them, or 5 s passed: the calls behind wait, the loop does not
+  (`asked.rs`, [the rules](rules/agents-programs.md)). A slowed program's stops and continues are sent at the
+  round's end without an answer, so that each wakes Yuna once, by its timer. An init that ends by itself is
   forgotten, its programs told ended; the seat's next `spawn` starts another. A client's program
   is the one whose tree its process is in, a namespace nested in the seat's included, as the
   init tells it in the round that accepted the client. Yuna, subreaper, adopts what Xwayland and
   the buses' daemons leave (`processes.rs`).
 - **A program's memory** ([`memory.rs`](../crates/yuna-mcp/src/programs/memory.rs)). At a seat's
   first program with a bound, Yuna asks the user's systemd for a scope that holds the seat's init
-  (`memory/scope.rs`, through its own D-Bus client, waiting 1 s at most), and divides it: a control
+  (`memory/scope.rs`, through its own D-Bus client, which waits in the loop, 1 s at most), and divides it: a control
   group for the init and the guardians, one for each program. The guardian's child joins its group
   between its fork and its exec, by a descriptor passed with the `spawn`. Whether the bound was
   reached is read in the group when the program, then its tree, ends; the group is then removed.
@@ -1193,9 +1196,9 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   compositor closes the seat at once ([Seats and input](#seats-and-input)) and the calls waiting
   on it fail. Then every process of the seat's init gets SIGTERM and SIGCONT through it (in
   namespace mode `kill(-1)` from the namespace's pid 1), and the seat's two bus daemons
-  through their pidfds; `END_GRACE` later, the init is killed, which in namespace mode ends the
-  whole namespace, and the daemons too. The call is answered once the programs' trees, the
-  processes left under no program, and the daemons have ended, `KILL_WAIT` after SIGKILL at most,
+  through their pidfds; once they have ended, or `END_GRACE` later, the init is killed, which in namespace mode ends the
+  whole namespace, and the daemons too. The call is answered once the init, with
+  every process of the seat, and the daemons have ended, `KILL_WAIT` after SIGKILL at most,
   with the processes it found, as Yuna sees them; the seat's home goes. A process belongs to a seat by its init alone: `YUNA_SEAT`
   is given to each program and never read back.
 - **Bounds.** A line over `MAX_LINE` ends the connection, in the framing the IPC socket shares

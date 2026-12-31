@@ -128,7 +128,7 @@ use input::HeldRelease;
 use programs::Programs;
 use protocol::{Call, ClientLog, Message, Revision, RpcError, Session};
 use seats::{SeatClosing, SeatStage};
-use spawn::SpawnWait;
+use spawn::{InitCall, SpawnWait};
 use tools::ToolResult;
 use waits::{EventWait, RestWait, WindowWait};
 use watching::ActionWait;
@@ -309,6 +309,11 @@ pub struct Server {
     accessibility: Accessibility,
     /// The programs waiting for their seat's two buses, in the order they were asked.
     spawn_waits: Vec<SpawnWait>,
+    /// The programs whose buses are ready, waiting for the one before them to start.
+    starts: VecDeque<SpawnWait>,
+    /// The `spawn` call that waits for its seat's init, one at most: no request is answered after it
+    /// until it is done (`spawn.rs`).
+    init_call: Option<InitCall>,
     /// Why the server stops, once it does.
     stopping: Option<Stop>,
     /// The tool whose calls panic, from [`PANIC_ON_TOOL`].
@@ -479,6 +484,8 @@ impl Server {
             throttle_armed: false,
             accessibility: Accessibility::new(handle.clone()),
             spawn_waits: Vec::new(),
+            starts: VecDeque::new(),
+            init_call: None,
             stopping: None,
             #[cfg(debug_assertions)]
             panic_on_tool: std::env::var(PANIC_ON_TOOL).ok(),
@@ -604,6 +611,7 @@ impl Server {
         if let Some((programs, _)) = &mut self.programs {
             programs.service(&self.compositor.sources());
         }
+        self.finish_init_call();
         for key in events.closings_due {
             self.closing_stage_up(key);
         }
@@ -712,10 +720,14 @@ impl Server {
         if let Some(client) = &self.client {
             client.leave_loop();
         }
+        self.abandon_init_calls();
         // A closing still waiting is answered: Yuna's stopping ends what it waited for.
         for closing in std::mem::take(&mut self.closings) {
             if let Some(timer) = closing.timer {
                 handle.remove(timer);
+            }
+            if let Some((programs, _)) = &mut self.programs {
+                programs.end_seat_and_wait(&handle, self.seat);
             }
             self.answer_closing(closing);
         }
@@ -747,7 +759,7 @@ impl Server {
 
     /// Answers the lines read, in order, while fewer than [`MAX_QUEUED_OUTPUT`] bytes of
     /// replies wait and no answer is held; the rest wait for the client to read, or for the
-    /// `release` that waits.
+    /// call that holds them back.
     fn answer_lines(&mut self) {
         while self.may_answer()
             && let Some(line) = self.client.as_mut().and_then(Client::next_line)
@@ -756,10 +768,16 @@ impl Server {
         }
     }
 
-    /// Whether the next request may be answered now: its reply may be queued, and no `release`
-    /// waits before it, which its input would overtake.
+    /// Whether the next request may be answered now: its reply may be queued, and no call holds it
+    /// back.
     fn may_answer(&self) -> bool {
-        self.client.as_ref().is_none_or(Client::has_room) && self.held_release.is_none()
+        self.client.as_ref().is_none_or(Client::has_room) && !self.holds_calls_back()
+    }
+
+    /// Whether a call that waits holds back every call after it: a `release`, which their input would
+    /// overtake, or a `spawn` call, whose program they may count on.
+    fn holds_calls_back(&self) -> bool {
+        self.held_release.is_some() || self.init_call.is_some()
     }
 
     /// Answers `asker`, whose call waited and reserved `reserved` bytes, with `result`: its line
@@ -877,7 +895,7 @@ impl Server {
             "pointer" => self.pointer(asker, arguments),
             "touch" => self.touch(asker, arguments),
             "keyboard" => self.keyboard(asker, arguments),
-            // Waits for its seat's two buses.
+            // Waits for its seat's init, and for its two buses before.
             "spawn" => self.spawn(asker, arguments),
             // Walks, or waits.
             "accessibility" => self.accessibility_call(asker, arguments),
@@ -915,7 +933,7 @@ impl Server {
     }
 
     /// Writes what waits, and stops reading the client's input while too much is left, an answer
-    /// is held, or a `release` waits.
+    /// is held, or a call holds back the next.
     fn write_output(&mut self) {
         let stopping = self.stopping.is_some();
         let Some(client) = &mut self.client else {

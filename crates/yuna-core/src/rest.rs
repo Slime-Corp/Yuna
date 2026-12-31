@@ -131,14 +131,14 @@ pub enum Source {
     CaptureTimeout,
     /// An encoded capture's frame reached its boundary.
     CaptureBoundary,
-    /// An Xwayland did not start, or did not end, in time; or its manager took none of Yuna's
-    /// commands in time, its watchdog.
+    /// An Xwayland did not start, or did not end, in time; its manager took none of Yuna's
+    /// commands in time, its watchdog; or a seat's X display did not get its files in time.
     XwaylandTimeout,
     /// A seat's Xwayland may start again, after a pause that followed its failures.
     XwaylandPause,
     /// An X11 program connected to a seat's X display.
     X11Connection,
-    /// Xwayland gave its display's number: it is ready.
+    /// Xwayland gave its display's number: it is ready; or a seat's X display has its files.
     XwaylandDisplay,
     /// Xwayland exited: stopped idle, crashed or ended.
     XwaylandExited,

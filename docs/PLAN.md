@@ -54,6 +54,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   `State` names the milestone that takes it out, in `crates/map.toml`.
 - **M2.27, the session lock**: done on 2026-12-31 ([rules](rules/session-lock.md)). A locker locks a headless Yuna through
   `ext-session-lock-v1`: from its request on nothing of the session shows, in captures neither, and it alone has the input.
+- **M2.17, the X11 manager**: under way since 2026-12-31, on the owner's go, in six parts that [its file](plan/m2.17-the-x11-manager.md)
+  lists, each merged alone. The first is done: while it serves, Yuna waits for no seat's init, nor for systemd
+  ([rules](rules/agents-programs.md)). Next, the X displays' files, then the manager on `uwui-x11`.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program

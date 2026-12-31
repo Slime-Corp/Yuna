@@ -375,14 +375,15 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   builds are not run beside today's for long, and without it a folder that no lock holds would
   never be removed. On NFS, a directory's `flock` may be refused: the lock file alone decides
   there, so that a half-made folder whose lock file was never made is not swept.
-- Stopping waits in each seat's Yuna, all of them at once, for the init's answer to the ending
-  signal, up to 5 s, then its end, up to 2 s in namespace mode and 6 s in tree mode, before the
-  programs' 2 s of grace and 1 s of SIGKILL: past 10 s the front kills that Yuna, which ends its
-  programs; past 5 s for a seat's `close`, which answers within 3 s only while its init answers at
-  once. An MCP client may kill Yuna sooner (Claude Code does after 0.5 s), which ends the programs
-  all the same. A seat's init that does not answer within 5 s ends every program of its seat. Paid
-  at Stage 2a, M2.17
-  ([ADR-0177](adr/0177-a-seats-init-answered-on-the-state-thread-until-m2-17.md)).
+- Stopping takes each seat's Yuna, all of them at once, up to 4 s: the programs' 2 s of grace, 1 s of
+  SIGKILL, and 1 s for an init that does not end. An MCP client may kill Yuna sooner (Claude Code
+  does after 0.5 s), which ends the programs all the same. Kept: a program that saves at SIGTERM
+  has its time.
+- While a `spawn` call waits for an init that does not answer, Yuna reads nothing more from its client:
+  the end of its input, or a `seat close`, waits until the call has failed. That is 5 s, and 16 s for a seat's first
+  program at the very worst; the front kills that Yuna meanwhile, 10 s after the input's end and 5 s
+  after a `close`, which ends the seat whole. SIGTERM does not wait. Kept: an init that does not answer
+  is stopped or its machine starved, and nothing is left behind.
 - In tree mode, where the kernel refuses a seat's namespaces (Ubuntu's AppArmor, Docker's
   seccomp, Flatpak), a seat's init SIGKILLed, or ended by the OOM killer, at the same moment as
   Yuna leaves its programs running, unless their guardians live to end them; the programs see the
@@ -523,18 +524,14 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   CI's machines have none for the tests: the group's own story, in `tests/mcp.rs`, is skipped there,
   saying so, and runs on a desktop. A program of the user's may also leave its group, which is a
   bound on accidents, not on malice. Kept: only systemd may make a group.
-- A seat's first bound program holds the state thread while systemd makes the seat's group: 12 ms
-  measured, 1 s at most. As the init's start below, it goes with M2.17's tasks.
-- The state thread waits for a seat's init's answer: at `spawn start`, `stop`, `freeze`, `thaw`,
-  `slow`'s first continue, a seat's closing and Yuna's stop, `ANSWER_BOUND` (5 s) at most each,
-  the guardian's walks of a tree 2 s at most; and for the init's start at a seat's first `spawn`,
-  5 s at most, twice the first time the kernel refuses the namespaces. A walk reads the tree
-  through each process's `children` files, and a signal's last walk the whole of `/proc`, the
-  machine's in tree mode, since a `children` file may skip a process as its siblings end
-  (`yuna-process`'s `tree.rs`); a slowed program's steps read the `children` files alone. On a
-  kernel built without them (`CONFIG_PROC_CHILDREN`), every walk reads the whole of `/proc`, and
-  a slowed program's stops come late. Paid at Stage 2a, M2.17, where the inits' answers are read
-  in Yuna's loop ([ADR-0177](adr/0177-a-seats-init-answered-on-the-state-thread-until-m2-17.md)).
+- **An init reads its programs' trees by walks of `/proc`** (`yuna-process`'s `tree.rs`), a guardian's 2 s
+  at most, during which the calls behind a `stop` or a `freeze` wait. They go through each process's
+  `children` file, and a signal's last walk through the whole of `/proc`, the machine's in tree mode,
+  since a `children` file may skip a process as its siblings end; a slowed program's steps read the
+  `children` files alone. On a kernel built without them (`CONFIG_PROC_CHILDREN`), every walk reads the
+  whole of `/proc`, and a slowed program's stops come late. Kept: Yuna itself waits for none.
+- A client of a program whose start was given up after 5 s is told of no program, or of a number that
+  `spawn list` never gave. Kept: its init must have been stuck for that long.
 - A panic of Yuna's state waits `END_GRACE` before SIGKILL whenever a seat has an init, its
   programs ended or not: the inits and the guardians ignore SIGTERM, and the panic hook, given no
   state, cannot tell them from a program that ignores it. Kept: the fatal path stays within its
@@ -1174,8 +1171,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   processor or of memory. `a_slowed_program_runs_half_the_time_and_its_stops_wake_nothing` read 0.39
   and 0.64 of the time for 0.4 to 0.6, load average 45 to 70, on 2026-12-25. On 2026-12-27, eight
   runs of the file at once, load average near 100: `closing_a_seat_ends_its_processes_and_no_other_yunas`
-  and the two tests of a panic, up to 4 s: they wait for the X displays' files too (the entry after
-  the next). One run at a time, load average 50, all pass. Near 120, on
+  and the two tests of a panic, up to 4 s: they wait for the X displays' files too, the first until 2026-12-31. One run at a time, load average 50, all pass. Near 120, on
   2026-12-25, three stories of `x11_selections.rs`, drawn with Vulkan, waited in vain for Xwayland:
   not seen since. Kept: a wider bound would hide a slow end.
 - `wlcs::tests::the_breaker_stops_after_five_hangs_or_timeouts_in_a_row` (`yuna-bench`) failed once on 2026-12-28,
@@ -1189,10 +1185,14 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   kernel refuse one. That the seat and its programs live through it, SIGTERM sent again, was checked
   on 2026-12-27 in a copy of Yuna whose sends fail on demand. Kept: to refuse one in a test asks for
   a seccomp filter, and a dependency to write it.
-- Yuna makes and removes its X displays' files, in `/tmp`, on its state thread, which draws nothing
-  meanwhile: at once on a quiet machine, up to 1.8 s to close a seat and 2.5 s to create one on
-  2026-12-27, eight runs of `mcp.rs` at once writing to a `/tmp` on a disk, load average near 100.
-  Paid at Stage 2a, M2.17 (the X11 manager, a task), which takes the other waits off that thread.
+- `yuna mcp` makes and removes each program's folder and log, on the disk, on its state thread: a seat waits for a disk that
+  is slow to answer at each start, and when an ended program is forgotten. Found on 2026-12-31, by reading; not measured. A few small files, where an X
+  display's needed a task of their own. For the owner: its milestone.
+- While a program's start waits for its seat's X display, on a `/tmp` that does not answer, up to 5 s, the front's limits do not know of it
+  (`yuna-mcp/src/front/mod.rs`): a `seat list` sent behind it tells the seat as not answering after 2 s, and a `seat close` may have its
+  Yuna killed. An accessibility bus that ends in those 5 s is not looked at again: the program starts with its address. Found on 2026-12-31, by
+  reading. Kept: it takes a disk that slow, and a call sent while a start waits, the client's own or a script's, or a bus that ends in
+  those seconds.
 - The bench does not mark as failed a `game` run in which its client showed no frame: one of
   Mutter's three on 2026-12-23. Until it does, a run's frames are read before its figures. Before
   the rivals are next measured, at Stage 2a's exit.

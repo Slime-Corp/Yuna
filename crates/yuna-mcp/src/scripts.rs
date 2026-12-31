@@ -49,8 +49,8 @@ impl Server {
         self.scripts = Some(socket);
     }
 
-    /// Serves what the scripts sent, then runs their calls in the order they came, unless a
-    /// `release` waits, which their input would overtake. A script that left has its call dropped.
+    /// Serves what the scripts sent, then runs their calls in the order they came, while no
+    /// call holds back the next. A script that left has its call dropped.
     pub(super) fn serve_scripts(&mut self) {
         let Some(scripts) = &mut self.scripts else {
             return;
@@ -63,7 +63,7 @@ impl Server {
                 .retain(|waiting| waiting.connection != connection);
             self.cancel(&Asker::Script(connection));
         }
-        while self.held_release.is_none()
+        while !self.holds_calls_back()
             && let Some(asked) = self.script_calls.pop_front()
         {
             self.call_for_script(asked);
@@ -78,7 +78,7 @@ impl Server {
             .as_ref()
             .is_some_and(|client| client.has_lines());
         (lines && self.may_answer())
-            || (!self.script_calls.is_empty() && self.held_release.is_none())
+            || (!self.script_calls.is_empty() && !self.holds_calls_back())
             || self.scripts.as_ref().is_some_and(Socket::has_due)
     }
 

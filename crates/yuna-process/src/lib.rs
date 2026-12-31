@@ -19,10 +19,10 @@
 //!   [`raise_open_files_limit`] raises Yuna's own limit of open files, which each process gets
 //!   back; [`find_program`] finds an executable on a search path (`process.rs`), [`own_executable`] one of
 //!   Yuna's own (`executables.rs`).
-//! - **A seat's programs** (`seat.rs`): a [`Seat`] starts `yuna-init`, the seat's init, and asks
-//!   it for programs ([`Seat::spawn`]) and signals ([`Seat::signal_program`],
-//!   [`Seat::signal_seat`]); it reads the init's [`Report`]s, and tells which part of the seat a
-//!   process is ([`Seat::member`]). The init runs each program under a guardian of its own
+//! - **A seat's programs** (`seat_start.rs`, `seat.rs`): a [`SeatStart`] starts `yuna-init`, the
+//!   seat's init, and gives a [`Seat`], which asks it for programs ([`Seat::ask_program`]) and
+//!   signals ([`Seat::ask_signal`], [`Seat::ask_termination`]); it reads the init's answers and
+//!   [`Report`]s, and tells which part of the seat a process is ([`Seat::member`]). The init runs each program under a guardian of its own
 //!   (`init.rs`, `guardian.rs`); the two speak a private protocol (`protocol.rs`).
 //! - **Reading a process** (`process.rs`, `tree.rs`): [`peer_pidfd`], [`has_exited`] and
 //!   [`peer_credentials`], who is at the other end of a Unix socket; [`pid_of_pidfd`], the pid a
@@ -78,7 +78,7 @@
 //!   program's `kill -1` ends none of them; a guardian acts on its parent-death signal only once
 //!   its init's pidfd shows the init ended.
 //! - A program runs with exactly the environment it is given, every signal at its default,
-//!   standard input on `/dev/null`, in a process group of its own. [`Seat::spawn`] gives its pid
+//!   standard input on `/dev/null`, in a process group of its own. [`Report::Started`] gives its pid
 //!   as Yuna sees it, never the namespace's, or none for a program that ended at once and was
 //!   reaped before Yuna could read it. Every process under its guardian is its, a double fork with
 //!   `setsid` included: a signal to a program reaches its whole tree, SIGSTOP returning once every
@@ -87,8 +87,8 @@
 //! - A program's memory is held as its caller asks ([`MemoryHold`]) from before it executes
 //!   anything, with all it starts: by the control group it joins, or by a limit on each process.
 //!   Its guardian and the seat's init are never held.
-//! - A seat is signalled with an ending signal alone ([`SeatSignal`]): SIGTERM, followed by
-//!   SIGCONT so that a stopped process acts on it, or SIGKILL. A program is frozen alone.
+//! - A whole seat is signalled SIGTERM alone ([`Seat::ask_termination`]), followed by SIGCONT so that
+//!   a stopped process acts on it, or ended ([`Seat::end`]). A program is frozen alone.
 //! - [`fill_random`] fills its whole buffer, or returns an error.
 //! - [`Seat::send_program_signal`] never waits for an answer, and none comes: a slowed program's
 //!   stops and continues wake its caller once each, by its own timer.
@@ -102,23 +102,20 @@
 //!
 //! # Its bounds
 //!
-//! - [`has_exited`], [`reap`], [`Seat::ended`] and [`Seat::member`] never wait.
-//!   [`Seat::read_reports`] never waits for a report; a malformed one ends the seat, within
-//!   [`Seat::kill`]'s bounds. [`kill_and_reap`] waits at most a second for the process it killed
-//!   to be torn down.
-//! - [`Seat::start`] waits at most [`START_BOUND`], 5 s, for its init's hello and readiness, twice
-//!   the first time the kernel refuses the namespaces; [`Seat::spawn`] and the signals wait at
-//!   most [`ANSWER_BOUND`], 5 s, for their answer. The walks of one signal through a tree,
-//!   SIGTERM's and its SIGCONT's together, take at most 2 s of it. [`Seat::kill`] waits at most
-//!   [`ANSWER_BOUND`] in tree mode, or 2 s for Yuna's own walk when the init cannot be asked;
-//!   in namespace mode a second for the namespace to empty; then a second to reap the init.
+//! - **Nothing of a seat waits for its init.** [`SeatStart::advance`] and [`Seat::read_reports`] take
+//!   what came; asking, and [`Seat::end`], send a request. The caller watches the descriptors, and
+//!   holds a start to [`START_BOUND`], 5 s, twice when the kernel refuses the namespaces, and an answer
+//!   to [`ANSWER_BOUND`], 5 s. An answer that comes later is given all the same: it fails nothing. The walks
+//!   of one signal through a tree, SIGTERM's and its SIGCONT's together, take the init's side at most
+//!   2 s of it.
+//! - [`has_exited`], [`reap`], [`Seat::ended`] and [`Seat::member`] never wait. [`kill_and_reap`] waits
+//!   at most a second for the process it killed to be torn down.
 //! - A request the kernel has no memory for is tried again for 15 ms, but a slowed program's step;
 //!   then it is refused, as [`OutOfMemory`](std::io::ErrorKind::OutOfMemory), and the seat lives on.
-//!   The init tries again to send a report or an answer for as long as Yuna lives; an answer that
-//!   comes later than [`ANSWER_BOUND`] still ends the seat.
+//!   The init tries again to send a report or an answer for as long as Yuna lives.
 //! - A request to the init is at most 128 KiB, a report at most 4 KiB, with at most three
-//!   descriptors; a seat runs at most 256 programs at once; it keeps at most
-//!   [`MAX_UNREAD_REPORTS`], 1,024, reports its caller has not read.
+//!   descriptors; a seat runs at most 256 programs at once. An init that reads no request takes no more once its
+//!   socket is full: they are refused, and the seat lives on.
 //! - [`lineage_under_yuna`] reads at most 64 processes in `/proc`, [`Seat::member`] at most 256.
 //!   [`living_under`] and [`Seat::processes`] read `/proc` once, without waiting: the tree
 //!   alone, through each process's `children` files, or the whole of it on a kernel without
@@ -140,12 +137,11 @@
 //! program's spawn with its error. [`raise_open_files_limit`] that fails leaves the limit as it
 //! was.
 //!
-//! A seat's init that is missing, of another build, silent past its bound, or whose hello names
-//! another process than the one Yuna started, is refused at the start, with its reason. A
-//! malformed or oversized message from it, or an answer that does not come within its bound,
-//! ends the seat, its whole tree in tree mode too, and the call returns the error; every program
-//! it ran is then reported ended. The init itself never panics on what it reads: it exits with a
-//! status that says why (`init.rs`), and its tree with it.
+//! A seat's init that is missing, of another build, or whose hello names another process than the one
+//! Yuna started, is refused at the start, with its reason. A malformed or oversized message from it
+//! ends the seat, its whole tree in tree mode too, and the call returns the error; every program it ran
+//! is then reported ended. The init itself never panics on what it reads: it exits with a status that
+//! says why (`init.rs`), and its tree with it.
 //!
 //! A known limit: a guardian killed directly, by `kill -9` of its pid or by the OOM killer, loses
 //! its program's own exit status, reported [`End::Unknown`]. Its program is reported ended, and
@@ -176,6 +172,7 @@ mod process;
 mod protocol;
 mod random;
 mod seat;
+mod seat_start;
 mod signals;
 mod tree;
 
@@ -189,9 +186,9 @@ pub use process::{
 };
 pub use random::fill_random;
 pub use seat::{
-    ANSWER_BOUND, Containment, INIT_EXECUTABLE, MAX_UNREAD_REPORTS, Member, MemoryHold,
-    ProgramStart, Report, START_BOUND, Seat, SeatSignal, Started, beside_current_exe,
-    init_beside_current_exe,
+    Containment, INIT_EXECUTABLE, Member, MemoryHold, ProgramStart, Report, Seat, Started,
+    beside_current_exe, init_beside_current_exe,
 };
+pub use seat_start::{ANSWER_BOUND, START_BOUND, SeatStart, SeatStarting};
 pub use signals::{Interruption, drain, wake_on};
 pub use tree::{Process, living_under, living_under_confirmed, read_process};

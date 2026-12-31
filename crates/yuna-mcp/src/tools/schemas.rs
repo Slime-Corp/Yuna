@@ -215,8 +215,9 @@ pub fn definitions() -> Value {
                 same tree on the machine's own pids, where a setuid program elevates, a \
                 program's kill -9 -1 reaches every process of the user's, the user's session \
                 included, and the seat's init, should it be killed at the same moment as Yuna, \
-                leaves its programs running. A seat's init that does not answer within 5 s ends \
-                every program of the seat. A program has a bound on its memory, max_memory_mb. \
+                leaves its programs running. A start, stop, freeze, thaw or slow that the seat's \
+                init does not answer within 5 s fails, and the seat's programs go on: one that \
+                starts later is ended, one that freezes later goes on. A program has a bound on its memory, max_memory_mb. \
                 memory says it: bound_mb; held_by: group, the program and all it started counted \
                 together, and ended together by SIGKILL past the bound, its neighbours untouched unless \
                 Yuna itself runs under a bound, which its seat's programs then share; \

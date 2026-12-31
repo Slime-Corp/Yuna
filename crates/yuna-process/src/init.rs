@@ -460,6 +460,8 @@ struct Guardian {
     closed: bool,
     /// The spawn it has not answered yet.
     spawn_request: Option<u64>,
+    /// The signals it was asked for and has not answered yet: each is answered for it if it ends.
+    signal_requests: Vec<u64>,
     started: bool,
     program_ended: bool,
     tree_ended: bool,
@@ -671,6 +673,7 @@ impl Init {
             socket,
             closed: false,
             spawn_request: Some(request),
+            signal_requests: Vec::new(),
             started: false,
             program_ended: false,
             tree_ended: false,
@@ -688,11 +691,14 @@ impl Init {
     ) -> Result<(), Ending> {
         let guardian = self
             .guardians
-            .iter()
+            .iter_mut()
             .find(|g| g.program == program && !g.closed && !g.tree_ended);
         let why = match guardian {
             Some(guardian) => match protocol::send(guardian.socket.as_fd(), message, &[], false) {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    guardian.signal_requests.extend(request);
+                    return Ok(());
+                }
                 Err(error) => {
                     let error = protocol::to_try_again(error);
                     format!("program {program}'s guardian takes no request: {error}")
@@ -803,9 +809,13 @@ impl Init {
                 if guardian.spawn_request == Some(*request) {
                     guardian.spawn_request = None;
                 }
+                guardian.signal_requests.retain(|asked| asked != request);
                 true
             }
-            Message::Signalled { .. } => true,
+            Message::Signalled { request, .. } => {
+                guardian.signal_requests.retain(|asked| asked != request);
+                true
+            }
             Message::ProgramEnded { program, .. } if *program == guardian.program => {
                 guardian.program_ended = true;
                 true
@@ -869,6 +879,15 @@ impl Init {
                 },
                 &[],
             );
+        }
+        for request in guardian.signal_requests {
+            self.send_to_yuna(
+                &Message::Failed {
+                    request,
+                    reason: format!("program {program}'s guardian ended before it answered"),
+                },
+                &[],
+            )?;
         }
         if guardian.started && !guardian.program_ended {
             self.send_to_yuna(

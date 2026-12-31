@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -4848,6 +4848,17 @@ fn seat_inits(yuna: i32) -> Vec<i32> {
         .collect()
 }
 
+/// The process that answers for the init of Yuna `yuna`'s one seat: in namespaces, the namespace's
+/// pid 1, under the first process.
+fn answering_init(yuna: i32, mode: Mode) -> i32 {
+    let root = seat_inits(yuna)[0];
+    match mode {
+        Mode::Namespace => children_named(root, "yuna-init")[0],
+        #[cfg(debug_assertions)]
+        Mode::Tree => root,
+    }
+}
+
 /// The first process of the seat's init that process `pid`, as Yuna sees it, is under: the
 /// process above it that is Yuna's child, a `yuna-init`.
 fn seat_root(yuna: i32, pid: i32) -> i32 {
@@ -5270,6 +5281,233 @@ fn a_seat_whose_init_was_killed_tells_its_programs_ended_and_starts_another_in(m
         "{}",
         yuna.log()
     );
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
+}
+
+/// A seat's init that stops answering holds nobody but the call made of it: another call that waits is
+/// answered in its time, the start fails at its limit, and the init, once it goes on, serves its seat
+/// as before, the program that started too late ended. In both containments.
+#[test]
+fn an_init_that_stops_answering_fails_the_call_made_of_it_alone() {
+    std::thread::scope(|scope| {
+        for &mode in Mode::ALL {
+            scope.spawn(move || {
+                an_init_that_stops_answering_fails_the_call_made_of_it_alone_in(mode)
+            });
+        }
+    });
+}
+
+fn an_init_that_stops_answering_fails_the_call_made_of_it_alone_in(mode: Mode) {
+    /// What names the late program among the processes.
+    const LATE: &str = "61.25";
+    let mut yuna = Yuna::start_contained("init-stopped", mode);
+    let sleeping =
+        |seconds: &str| json!({"action": "start", "seat": SEAT, "command": ["sleep", seconds]});
+    let started = yuna.call("spawn", sleeping("600"));
+    assert_eq!(started["isError"], json!(false), "{started}");
+    if !contained_as(&started["json"]["program"], mode, &yuna.log()) {
+        return;
+    }
+    let yuna_pid = yuna.child.id() as i32;
+    let root = seat_inits(yuna_pid)[0];
+    let init = answering_init(yuna_pid, mode);
+    let signal = |signal| {
+        kill_process(Pid::from_raw(init).expect("a pid"), signal).expect("the init signalled");
+    };
+    signal(Signal::STOP);
+    let asked = Instant::now();
+    let window = yuna.send("windows", json!({"seat": SEAT, "wait_ms": 1000}));
+    let late = yuna.send("spawn", sleeping(LATE));
+    // Held back behind the start, as whatever may count on its program.
+    let listed = yuna.send("spawn", json!({"action": "list", "seat": SEAT}));
+
+    let window = yuna.reply_to(window, "windows, its init stopped");
+    let waited = asked.elapsed();
+    assert!(
+        waited < Duration::from_secs(4),
+        "a call of 1 s waited {waited:?} for another's init"
+    );
+    let window = tool_result::with_json(window["result"].clone());
+    assert_eq!(window["json"]["timed_out"], json!(true), "{window}");
+
+    let late = yuna.reply_to(late, "a start, its init stopped");
+    let late = tool_result::with_json(late["result"].clone());
+    assert_eq!(late["isError"], json!(true), "{late}");
+    let text = late["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(text.contains("did not answer within 5 s"), "{text}");
+    let listed = yuna.reply_to(listed, "the programs, after a late start");
+    let listed = tool_result::with_json(listed["result"].clone());
+    let programs = listed["json"]["programs"].as_array().expect("its programs");
+    assert_eq!(programs.len(), 1, "{listed}");
+    assert_eq!(programs[0]["state"], json!("running"), "{listed}");
+
+    signal(Signal::CONT);
+    let again = yuna.call("spawn", sleeping("600"));
+    assert_eq!(again["isError"], json!(false), "{again}\n{}", yuna.log());
+    assert_eq!(seat_inits(yuna_pid), [root], "the seat kept its init");
+    // Its init took the late start first: it has run by now, if it ever does.
+    wait_for("the late program ended", || {
+        let runs = trees_of(&[root]).iter().any(|&(pid, _)| {
+            fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|command| command.ends_with(format!("{LATE}\0").as_bytes()))
+        });
+        (!runs).then_some(())
+    });
+    assert_eq!(program(&mut yuna, 0)["state"], json!("running"));
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
+}
+
+/// A freeze or a thaw that its call gave up leaves the program as `list` tells it: frozen late, it goes
+/// on; thawed late, it is told running. In both containments.
+#[test]
+fn a_program_frozen_or_thawed_late_is_as_it_is_told() {
+    std::thread::scope(|scope| {
+        for &mode in Mode::ALL {
+            scope.spawn(move || a_program_frozen_or_thawed_late_is_as_it_is_told_in(mode));
+        }
+    });
+}
+
+fn a_program_frozen_or_thawed_late_is_as_it_is_told_in(mode: Mode) {
+    let mut yuna = Yuna::start_contained("late-pace", mode);
+    let started = yuna.call(
+        "spawn",
+        json!({"action": "start", "seat": SEAT, "command": ["sleep", "600"]}),
+    );
+    if !contained_as(&started["json"]["program"], mode, &yuna.log()) {
+        return;
+    }
+    let id = program_id(&started);
+    let pid = started["json"]["program"]["pid"].as_i64().expect("a pid") as i32;
+    let init = answering_init(yuna.child.id() as i32, mode);
+    let signal = |signal| {
+        kill_process(Pid::from_raw(init).expect("a pid"), signal).expect("the init signalled");
+    };
+    let pace = |action: &str| json!({"action": action, "seat": SEAT, "program": id});
+    for late in ["freeze", "thaw"] {
+        if late == "thaw" {
+            let frozen = yuna.call("spawn", pace("freeze"));
+            assert_eq!(frozen["isError"], json!(false), "{frozen}");
+        }
+        signal(Signal::STOP);
+        let given_up = yuna.call("spawn", pace(late));
+        assert_eq!(given_up["isError"], json!(true), "{given_up}");
+        // The call's limit later, it has long been asleep, or stopped, and its init has sent nothing yet.
+        let slept = times_slept(pid);
+        signal(Signal::CONT);
+        // The init takes the late request before this start, and answers both.
+        let after = yuna.call(
+            "spawn",
+            json!({"action": "start", "seat": SEAT, "command": ["true"]}),
+        );
+        assert_eq!(after["isError"], json!(false), "{after}");
+        wait_for(&format!("the program running after a late {late}"), || {
+            let told = program(&mut yuna, 0)["run_percent"] == json!(100);
+            // It stops or goes on only by the late signal, which it counts.
+            (told && times_slept(pid) > slept && state_of(pid) == Some('S')).then_some(())
+        });
+    }
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
+}
+
+/// How many times process `pid` gave the processor back by itself: to sleep, or stopped.
+fn times_slept(pid: i32) -> u64 {
+    status_field(pid, "voluntary_ctxt_switches")
+        .and_then(|count| count.parse().ok())
+        .expect("the process's switches")
+}
+
+/// A Yuna with a seat whose X display's files are held up, as by a disk that does not answer, and their folder:
+/// the Xauthority file is written through a pipe, which opens to its writer once [`let_go`] opens it to read.
+fn with_its_display_held_up(name: &str) -> (Yuna, PathBuf) {
+    let mut yuna = Yuna::start_without_seat(name);
+    // Answered once its folder is there.
+    let listed = yuna.call("seat", json!({"action": "list"}));
+    assert_eq!(listed["isError"], json!(false), "{listed}");
+    let folder = yuna.programs_folder().join(format!("seat-{SEAT}.x11"));
+    fs::create_dir(&folder).expect("the display's folder");
+    let made = Command::new("mkfifo")
+        .arg(folder.join("Xauthority.new"))
+        .status();
+    assert!(made.expect("mkfifo runs").success());
+    let created = yuna.call("seat", json!({"action": "create"}));
+    assert_eq!(created["json"]["seat"], json!(SEAT), "{created}");
+    (yuna, folder)
+}
+
+/// The disk answers. What it returns keeps the pipe open.
+fn let_go(folder: &std::path::Path) -> fs::File {
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+        .open(folder.join("Xauthority.new"))
+        .expect("the pipe")
+}
+
+/// While a disk keeps the files of its seat's X display, a program's start alone waits for them, and what comes
+/// after it: a call made before is answered. It is given the display once that came, or starts without one
+/// after its limit.
+#[test]
+fn a_programs_start_alone_waits_for_its_seats_x_display() {
+    std::thread::scope(|scope| {
+        for in_time in [true, false] {
+            scope.spawn(move || a_programs_start_waits_for_its_seats_x_display(in_time));
+        }
+    });
+}
+
+fn a_programs_start_waits_for_its_seats_x_display(in_time: bool) {
+    let (mut yuna, held) = with_its_display_held_up(&format!("x11-files-held-{in_time}"));
+    let begun = Instant::now();
+    let started = yuna.send(
+        "spawn",
+        json!({"action": "start", "seat": SEAT, "command": ["sh", "-c", PRINT_ENVIRONMENT]}),
+    );
+    let after = yuna.send("spawn", json!({"action": "list", "seat": SEAT}));
+    // The start is asked while the file is held up, in both cases.
+    let mut pipe = in_time.then(|| {
+        std::thread::sleep(Duration::from_millis(500));
+        let_go(&held)
+    });
+    let started = yuna.reply_to(started, "a start whose display is made");
+    let waited = begun.elapsed();
+    let started = tool_result::with_json(started["result"].clone());
+    assert_eq!(started["isError"], json!(false), "{started}");
+    let log = started["json"]["program"]["log"].as_str().expect("a log");
+    let display = printed_variable(std::path::Path::new(log), "DISPLAY");
+    assert_eq!(display.is_some(), in_time, "{display:?} after {waited:?}");
+    let least = yuna_core::DISPLAY_BOUND - Duration::from_secs(1);
+    assert!(in_time || waited >= least, "it waited {waited:?} alone");
+    let after = yuna.reply_to(after, "the programs, after the start");
+    let after = tool_result::with_json(after["result"].clone());
+    let programs = after["json"]["programs"].as_array().expect("its programs");
+    assert_eq!(programs.len(), 1, "{after}");
+
+    pipe.get_or_insert_with(|| let_go(&held));
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
+    assert!(!held.exists(), "the display's folder is left");
+}
+
+/// Before a program's start asks for it, the X display of a seat whose disk keeps its files holds no call.
+#[test]
+fn a_seat_whose_x_display_is_not_made_yet_answers_its_calls() {
+    let (mut yuna, display) = with_its_display_held_up("x11-files-held-calls");
+    let asked = Instant::now();
+    let listed = yuna.call("seat", json!({"action": "list"}));
+    assert_eq!(listed["json"]["seats"][0]["seat"], json!(SEAT), "{listed}");
+    let closed = yuna.call("seat", json!({"action": "close", "seat": SEAT}));
+    assert_eq!(closed["isError"], json!(false), "{closed}");
+    let waited = asked.elapsed();
+    assert!(
+        waited < yuna_core::DISPLAY_BOUND / 2,
+        "the calls waited {waited:?} for a display that they do not need"
+    );
+    let _pipe = let_go(&display);
     let status = yuna.close_and_wait();
     assert!(status.success(), "{status}\n{}", yuna.log());
 }
