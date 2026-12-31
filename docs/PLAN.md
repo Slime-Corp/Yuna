@@ -54,9 +54,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   `State` names the milestone that takes it out, in `crates/map.toml`.
 - **M2.27, the session lock**: done on 2026-12-31 ([rules](rules/session-lock.md)). A locker locks a headless Yuna through
   `ext-session-lock-v1`: from its request on nothing of the session shows, in captures neither, and it alone has the input.
-- **M2.17, the X11 manager**: under way since 2026-12-31, on the owner's go, in six parts that [its file](plan/m2.17-the-x11-manager.md)
-  lists, each merged alone. The first is done: while it serves, Yuna waits for no seat's init, nor for systemd
-  ([rules](rules/agents-programs.md)). Next, the X displays' files, then the manager on `uwui-x11`.
+- **M2.17, the X11 manager**: under way since 2026-12-31, on the owner's go, in seven parts that [its file](plan/m2.17-the-x11-manager.md)
+  lists, each merged alone. Five are done: the manager serves in Yuna's loop, waits for nobody, and speaks through `uwui-x11`
+  ([rule](rules/core.md#threads-and-maps)). Left: each program's share of the transfers, then the week of trial.
 - **M2.28, touch driven by a test**: done on 2026-12-31 ([rules](rules/touch.md)). An agent or a test puts fingers on a seat made with
   a touchscreen, by the tool `touch`, and the programs read them by `wl_touch`.
 - **M2.15, the other protocols**: under way since 2026-12-31, on the owner's go, beside M2.17, in ten parts that
@@ -69,7 +69,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   [code](plan/m2.34-the-configuration.md) waits.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
   ([owner runs](owner-runs.md)).
-- **M2.13, xdg-shell and popups**: under way, in the six parts of [its file](plan/m2.13-xdg-shell-and-popups.md). Part 1 is done.
+- **M2.13, xdg-shell and popups**: under way, in [seven parts](plan/m2.13-xdg-shell-and-popups.md). Part 1 is done.
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.

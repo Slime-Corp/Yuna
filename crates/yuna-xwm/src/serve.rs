@@ -35,6 +35,9 @@ impl Manager<'_> {
             // which wakes nobody. Handling events sends requests too: flushed again, and the queue read again,
             // until a flush leaves nothing to handle. At the sleep, the queue and the socket are both empty.
             loop {
+                // Once the events at hand are handled, as the lists are: a thousand windows gone together
+                // cost one restack.
+                self.restack()?;
                 self.write_lists();
                 self.connection.flush().await?;
                 let mut handled = false;

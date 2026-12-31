@@ -17,7 +17,7 @@ use yuna_clock::ClockMode;
 use yuna_core::{Compositor, MAX_MENUS_PER_CLIENT, MAX_MENUS_PER_XWAYLAND, OutputMode};
 use yuna_types::OutputId;
 
-use crate::x11_client::{PATIENCE, WindowSpec, X11Client, step};
+use crate::x11_client::{Image, PATIENCE, WindowSpec, X11Client, step};
 use crate::x11_drags::RENAMES;
 use crate::x11_windows::{TILE, X11Seat, at_1_5, off, open_drawn, pump, wait, window_titled};
 
@@ -316,8 +316,8 @@ fn configured_sizes(
 
 /// A seat without an output: a window asks a minimum of 32,767 × 32,767, and opens, shown
 /// nowhere. No output bounds its minimum, which is taken as none until one comes. Once the seat
-/// has an output, Yuna bounds the minimum by it and configures the window to it, never once to
-/// 32,766.
+/// has an output, Yuna bounds the minimum by it and configures the window to it, at once: never to
+/// 32,766, nor to the size it would have without a minimum.
 #[test]
 fn a_huge_minimum_size_without_an_output_is_bounded_once_one_comes() {
     let mut seat = X11Seat::new("huge-min-none", &[], ClockMode::Real, off());
@@ -332,27 +332,28 @@ fn a_huge_minimum_size_without_an_output_is_bounded_once_one_comes() {
         listed(compositor, "huge-minimum").then_some(())
     });
     let (client, before) = configured_sizes(&mut seat.compositor, client, window);
+    let standing = client.geometry(window).expect("X11 answers");
+    let standing = (standing.width, standing.height);
     seat.compositor.add_output(at_1_5()).expect("an output");
     let largest = in_x11_pixels(&client, (1920.0, 1080.0));
     let (client, last) = sizes_until(&mut seat.compositor, client, window, largest);
     pump_for(&mut seat.compositor, Duration::from_millis(500));
     let (client, configured) = configured_sizes(&mut seat.compositor, client, window);
+    // X11 tells a window its size too as Yuna stacks it: the one it had until Yuna configures it.
+    let mut sizes = configured
+        .iter()
+        .skip_while(|&&size| size == standing)
+        .peekable();
     println!(
         "without an output: configured to {before:?}; then on one of {largest:?} X11 pixels: \
          {configured:?}, its size {last:?}"
     );
     drop(client);
     assert!(
-        configured
-            .iter()
-            .all(|&(width, height)| width <= largest.0 && height <= largest.1),
-        "configured beyond its output's {largest:?}: {configured:?}"
+        sizes.peek().is_some() && sizes.all(|size| *size == largest),
+        "its minimum, bounded by its output, and no other size before: {configured:?}"
     );
-    assert_eq!(
-        last.last(),
-        Some(&largest),
-        "its minimum, bounded by its output"
-    );
+    assert_eq!(last.last(), Some(&largest));
 }
 
 /// A seat of two outputs at 1.5: 1920 × 1080 logical units, 2880 × 1620 X11 pixels, and a mode of
@@ -605,4 +606,56 @@ fn a_programs_tooltip_shows_once_a_flooding_programs_menus_go() {
         .check_windows()
         .expect("the layout and the shells agree");
     drop(tooltip_client);
+}
+
+/// A menu of a window on a hidden workspace waits behind a flood of another program's menus, and
+/// draws once more as the flood goes: Yuna shows it then with its window, which no output shows,
+/// without a commit of its own. It is called back all the same, as a hidden window's surface:
+/// Xwayland commits what it draws after, which it holds until then.
+#[test]
+fn a_hidden_windows_menu_shown_as_a_flood_goes_is_called_back() {
+    let mut seat = X11Seat::new("menu-hidden", &[at_1_5()], ClockMode::Real, off());
+    let output = seat.outputs[0];
+    let client = seat.client();
+    let (client, parent, _, _) =
+        open_drawn(&mut seat.compositor, client, &WindowSpec::named("parent"));
+    seat.show_workspace("two");
+    let flood: Vec<(X11Client, Vec<Window>)> = (0..MAX_MENUS_PER_XWAYLAND / MAX_MENUS_PER_CLIENT)
+        .map(|row| map_menus(&mut seat, row))
+        .collect();
+    wait(&mut seat.compositor, "the flood is drawn", |compositor| {
+        (compositor.drawn_x11_menus(output).len() >= MAX_MENUS_PER_XWAYLAND).then_some(())
+    });
+    let spec = WindowSpec {
+        background: Some(0x0040_40C0),
+        transient_for: Some(parent),
+        ..WindowSpec::menu("menu", 40, 40, 40, 20)
+    };
+    let (client, menu) = step(&mut seat.compositor, client, move |client| {
+        client.open(&spec)
+    });
+    pump_for(&mut seat.compositor, Duration::from_millis(1_500));
+
+    // Its last callback came: this image is committed at once, and asks for the next one.
+    let commits = seat.compositor.seat_commits();
+    let (client, ()) = step(&mut seat.compositor, client, move |client| {
+        client.draw(menu, &Image::sharp(40, 20))
+    });
+    wait(
+        &mut seat.compositor,
+        "its image is committed",
+        |compositor| (compositor.seat_commits() > commits).then_some(()),
+    );
+    drop(flood);
+    // Past the second after which a surface shown nowhere is called back.
+    pump_for(&mut seat.compositor, Duration::from_millis(1_500));
+
+    let commits = seat.compositor.seat_commits();
+    let (client, ()) = step(&mut seat.compositor, client, move |client| {
+        client.draw(menu, &Image::sharp(40, 20))
+    });
+    wait(&mut seat.compositor, "it draws again", |compositor| {
+        (compositor.seat_commits() > commits).then_some(())
+    });
+    drop(client);
 }

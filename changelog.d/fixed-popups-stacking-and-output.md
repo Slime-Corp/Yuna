@@ -1,0 +1,1 @@
+- A menu that opens last always shows over the others of its window, and one that closes is told that it left its output.
