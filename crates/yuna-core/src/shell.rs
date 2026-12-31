@@ -1255,7 +1255,7 @@ impl State {
 
     /// Whether the client of `window` said it is a modal dialog, and has not taken it back.
     pub(crate) fn is_modal(&self, window: WindowId) -> bool {
-        let toplevel = self.toplevel_of_window(window);
+        let toplevel = self.windows.of(window);
         toplevel.is_some_and(|it| self.xdg_shell.is_modal(&id_of(it.wl_surface())))
     }
 
@@ -1578,7 +1578,7 @@ impl State {
             }
             XdgShellChange::ConfigureToplevel(configure) => self.send_configure(&configure),
             XdgShellChange::ConfigureOwed { surface } => {
-                let toplevel = self.windows.get_mut(surface);
+                let toplevel = self.windows.get_mut(&surface);
                 let Some(toplevel) = toplevel else {
                     return;
                 };
@@ -1593,7 +1593,7 @@ impl State {
             // They are read where windows are described; this marks that they may have changed. A window
             // not yet mapped is read as it opens.
             XdgShellChange::TextsChanged { surface } => {
-                let toplevel = self.windows.get(surface);
+                let toplevel = self.windows.get(&surface);
                 if let Some(window) = toplevel.and_then(|toplevel| toplevel.window) {
                     self.events.window_texts_changed(window);
                 }

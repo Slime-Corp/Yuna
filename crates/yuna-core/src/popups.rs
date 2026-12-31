@@ -212,7 +212,7 @@ impl State {
         if reactive.peek().is_none() {
             return;
         }
-        let toplevel = root.raw().and_then(|root| self.toplevels.get(root));
+        let toplevel = self.windows.get(root);
         let goes = toplevel.is_some_and(|toplevel| {
             let place = toplevel.shown_on.zip(toplevel.window);
             place.is_none_or(|(output, window)| self.placed_in_view(output, window).is_none())
