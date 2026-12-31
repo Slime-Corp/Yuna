@@ -34,8 +34,7 @@ use wayland_server::{
 
 use super::{DragSource, MAX_DEVICES_PER_CLIENT, SelectionOwner};
 use crate::locks::lock;
-use crate::security_context::is_trusted;
-use crate::state::State;
+use crate::state::{State, is_trusted};
 use crate::xwayland::Selection;
 
 /// How many MIME types a source offers, and how many bytes their names hold together. A program

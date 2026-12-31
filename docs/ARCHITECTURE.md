@@ -785,7 +785,7 @@ Yuna's socket or bus.
 - **A sandboxed client** came through a socket that a sandbox engine gave Yuna for the programs it
   isolates ([`security_context.rs`](../crates/yuna-core/src/security_context.rs)). It never sees
   the sensitive protocols: data control, captures, virtual input
-  ([ADR-0220](adr/0220-sensitive-protocols-hidden-from-sandboxed-programs-data-control-on-every-seat.md)).
+  ([the rules](rules/sandboxes.md)).
 - **Who a client is.** For an agent's seat, Yuna takes the peer's pidfd at the accept
   (`SO_PEERPIDFD`, `yuna-process`), reads the processes above it in `/proc`, then polls the
   pidfd: a peer still running had its pid all along, so the record is its own (`Identity`); one
@@ -991,11 +991,8 @@ Smithay's surface data ([`waits.rs`](../crates/yuna-core/src/waits.rs),
 
 ### Colours
 
-[`colour/`](../crates/yuna-core/src/colour/mod.rs) serves `color-management-v1` on wayland-server,
-Yuna's own handler rather than Smithay's
-([ADR-0112](adr/0112-smithay-pinned-patched-in-a-public-fork-left-at-stage-2.md),
-[ADR-0047](adr/0047-color-management-v1-kwins-list.md),
-[ADR-0128](adr/0128-hdr-virtual-outputs-and-when-colour-is-chosen.md)); the descriptions
+[`colour/`](../crates/yuna-core/src/colour/mod.rs) serves `color-management-v1`, a protocol module of
+Yuna's own ([the rules](rules/colours-declared.md)); the descriptions
 themselves, with no Wayland object, are `yuna-colour`'s
 ([`description.rs`](../crates/yuna-colour/src/description.rs)). Each output announces
 one description: the owner's monitor's PQ volume when it is HDR, gamma 2.2 and sRGB otherwise. A

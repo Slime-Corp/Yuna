@@ -43,8 +43,7 @@ use crate::drawing::capture::{Destination, Failure};
 use crate::drawing::capture_task::Abandoned;
 use crate::drawing::captures_out::{ClientEnd, LastCopy};
 use crate::output::to_i32;
-use crate::security_context::is_trusted;
-use crate::state::State;
+use crate::state::{State, is_trusted};
 use wayland_server::backend::ClientId;
 
 /// The most capture sessions one client keeps; past it, a new one is stopped at once

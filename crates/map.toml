@@ -34,7 +34,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 39
+state-fields-from-before = 37
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
@@ -238,7 +238,6 @@ files = [
     "crates/yuna-core/src/drawing/capture_task.rs",
     "crates/yuna-core/src/drawing/captures_out.rs",
     "crates/yuna-core/src/colour/mod.rs",
-    "crates/yuna-core/src/colour/protocol.rs",
     "crates/yuna-core/src/compositor.rs",
     "crates/yuna-core/src/dialog.rs",
     "crates/yuna-core/src/dmabuf.rs",
@@ -259,7 +258,6 @@ files = [
     "crates/yuna-core/src/screencopy.rs",
     "crates/yuna-core/src/seat_events.rs",
     "crates/yuna-core/src/seats.rs",
-    "crates/yuna-core/src/security_context.rs",
     "crates/yuna-core/src/selection/drag.rs",
     "crates/yuna-core/src/selection/mod.rs",
     "crates/yuna-core/src/selection/protocol.rs",
@@ -280,10 +278,13 @@ files = [
 paths = [
     "crates/yuna-core/src/activation/protocol.rs",
     "crates/yuna-core/src/activation/protocol",
+    "crates/yuna-core/src/colour/protocol.rs",
+    "crates/yuna-core/src/colour/protocol",
     "crates/yuna-core/src/layer_shell",
     "crates/yuna-core/src/output_objects/protocol.rs",
     "crates/yuna-core/src/output_objects/protocol",
     "crates/yuna-core/src/presentation/protocol.rs",
+    "crates/yuna-core/src/security_context/protocol.rs",
     "crates/yuna-core/src/session_lock",
     "crates/yuna-core/src/seat_protocol.rs",
     "crates/yuna-core/src/seat_protocol",
@@ -315,7 +316,7 @@ events = { crate = "yuna-core", until = "M2.19" }
 layout_change = { crate = "yuna-core", until = "M2.19" }
 motion = { crate = "yuna-core", until = "M2.19" }
 counters = { crate = "yuna-core", until = "M2.19" }
-sandboxes = { crate = "yuna-wayland", until = "M2.15" }
+sandboxes = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 departed_clients = { crate = "yuna-wayland", until = "M2.25" }
 client_arrivals = { crate = "yuna-wayland", until = "M2.25" }
 pidfd_refusal_warned = { crate = "yuna-wayland", until = "M2.25" }
@@ -341,7 +342,7 @@ applied_unread = { crate = "yuna-core", until = "M2.16" }
 committed_content = { crate = "yuna-core", until = "M2.16" }
 committing_client = { crate = "yuna-core", until = "M2.16" }
 rest = { crate = "yuna-core", until = "M2.19", reason = "it counts commits and frames inside the handlers of `State`, which the core holds whole" }
-colour = { crate = "yuna-output", until = "M2.15" }
+colour = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 xwayland_notes = { crate = "yuna-xwm", until = "M2.17" }
 x11 = { crate = "yuna-xwm", until = "M2.17" }
 waits = { crate = "yuna-core", until = "M2.16" }

@@ -1636,7 +1636,7 @@ impl Compositor {
     /// management surface, while it lives (ADR-0159). For tests.
     #[doc(hidden)]
     pub fn colour_surface_records(&self) -> usize {
-        self.state.colour.surfaces.len()
+        self.state.colour.surface_records()
     }
 
     /// How many objects that ask activation tokens Yuna keeps a record of. For tests.

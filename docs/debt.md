@@ -1131,11 +1131,10 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).
-- The boundary's modules, colour management and the X11 shell, keep their records of surfaces
-  and return their notices
+- The X11 shell keeps its records of surfaces and returns its notices
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md)),
-  but their request handlers still receive the whole `State`, as wayland-server's `Dispatch`
-  gives it: that a module reads the core alone and changes it only by what it returns is kept by
+  but its request handler still receives the whole `State`, as wayland-server's `Dispatch`
+  gives it: that it reads the core alone and changes it only by what it returns is kept by
   review, not by a type. Paid with the entry above, at M2.19.
 - The X11 manager's thread is not yet a task of ADR-0082 item 6 whole
   ([ADR-0152](adr/0152-the-table-of-tasks-one-spawner-the-x11-manager-inline-at-m2-17.md)): its
