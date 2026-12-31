@@ -256,6 +256,7 @@ fn every_refusal_is_told_as_held() {
             bytes: 257,
             most: 256,
         },
+        Refusal::TooManyWorkspaces(8_192),
         Refusal::UnknownCommand,
     ];
     let calls = [

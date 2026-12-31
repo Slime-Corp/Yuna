@@ -1,7 +1,9 @@
 Yuna, a Wayland compositor for Linux.
 
 Usage: yuna --headless [--agent-seat [--floating] [--touch]] [--gpu[=NODE]]
-                       [--animations | --reduced-motion] [--output MODE]... [--rest-audit]
+                       [--config[=FILE]] [--animations | --reduced-motion]
+                       [--output MODE]... [--rest-audit]
+       yuna --check-config[=FILE]
        yuna mcp [--gpu[=NODE]] [--animations | --reduced-motion] [--output MODE]
                 [--manual-clock] [--rest-audit]
        yuna msg [--json] VERB [ARGUMENTS]
@@ -23,6 +25,8 @@ Commands:
                      a line for each output, workspace, window or message, or with --json the
                      reply's JSON as it came. VERB is one of:
                        version, outputs, workspaces, focused
+                       configuration
+                                    the configuration file it read, and what is wrong in it
                        windows [--app-id ID] [--pid PID]
                                     every window, page after page; with --json, one array
                        request JSON one request, sent as written, its reply printed as it came
@@ -69,6 +73,18 @@ Options:
                      in /dev/dri/by-path, or without NODE the primary GPU, the one the
                      firmware showed the boot on, else the first. The log names the node
                      drawn on.
+      --config[=FILE]
+                     With --headless, on the owner's seat: read the configuration FILE as Yuna
+                     starts, or without FILE the user's, yuna/config.kdl in XDG_CONFIG_HOME,
+                     else in ~/.config. The layout, the animations, the cursor's theme and the
+                     workspaces follow it; the monitors, the keyboard, the keys and the
+                     programs are read alone, until the desktop exists. A file that cannot be
+                     read never stops Yuna: Yuna's own defaults take the place of FILE, and a
+                     copy of the last that could be read that of the user's, if there is one.
+                     What is wrong is logged, and yuna msg configuration tells it.
+      --check-config[=FILE]
+                     Print what is wrong in that file, with its line, its column and what to
+                     write instead, and what Yuna has not built yet, without starting.
       --animations   Move windows, the view and workspaces on springs, and fade the special
                      workspace, rather than show each change at once, as without it.
       --reduced-motion
@@ -91,6 +107,10 @@ Options:
   -V, --version      Print the version
 
 Environment:
+  XDG_CONFIG_HOME, XDG_STATE_HOME
+                     With --config or --check-config without FILE: the folder of the
+                     configuration, ~/.config if unset, and of the copy of the last one that
+                     could be read, ~/.local/state if unset, each in yuna there.
   XDG_RUNTIME_DIR    The folder the Wayland and IPC sockets are created in, and with mcp, the
                      folder of its seats' sockets and its programs' logs; required. With
                      msg, where yuna-N is looked for.
@@ -120,11 +140,13 @@ Environment:
 Exit status:
   0                  Success: the help or the version printed, or a stop asked for: SIGTERM
                      or SIGINT, or, with mcp, its input closed; with msg, Yuna answered,
-                     even to a reader that left early, and wait-window found its window.
+                     even to a reader that left early, and wait-window found its window; with
+                     --check-config, no error, even with warnings.
   1                  A failure: the desktop session, which does not exist yet; a start or a
                      loop that failed; an output that could not be written; with mcp, a
                      client that broke the connection; with msg, a request Yuna refused or
-                     could not read, or wait-window's time up with no window found.
+                     could not read, or wait-window's time up with no window found; with
+                     --check-config, an error in the file, or no file.
   2                  A usage error: an argument, or an output's mode, Yuna does not take;
                      with msg, also no socket to ask, a connection that failed or that Yuna
                      closed before wait-window found its window, or a reply it cannot read.
