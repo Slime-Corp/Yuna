@@ -20,7 +20,7 @@
 
 use std::ffi::{c_char, c_int};
 use std::os::fd::IntoRawFd;
-use std::sync::{Arc, Once};
+use std::sync::Once;
 
 use tracing::Level;
 
@@ -31,7 +31,7 @@ use crate::abi::{
     surface_id,
 };
 use crate::descriptor::Descriptor;
-use crate::server::{Link, Markers, Server, report_error};
+use crate::server::{Link, Server, report_error};
 
 /// What WLCS looks the module up by: how it makes and frees a server.
 // SAFETY: no other symbol of WLCS's process is named `wlcs_server_integration`: WLCS loads one
@@ -42,9 +42,6 @@ pub static WLCS_SERVER_INTEGRATION: WlcsServerIntegration = WlcsServerIntegratio
     create_server: Some(create_server),
     destroy_server: Some(destroy_server),
 };
-
-/// The marker of every test that asks for touch, which Yuna does not have.
-const TOUCH: &str = "touch";
 
 /// One server, as WLCS holds it.
 #[repr(C)]
@@ -72,12 +69,12 @@ struct KeyboardDevice {
     link: Option<Link>,
 }
 
-/// A touch device, which does nothing but print the touch marker: Yuna has no touch.
+/// A touch device, as WLCS holds it: the link to its server's thread, as a pointer device's.
 #[repr(C)]
 struct TouchDevice {
     /// First, as [`ServerHandle::abi`].
     abi: WlcsTouch,
-    markers: Arc<Markers>,
+    link: Option<Link>,
 }
 
 /// Sets what the whole process keeps once the module is loaded, at the first server: panics
@@ -232,13 +229,10 @@ unsafe extern "C" fn create_keyboard(server: *mut WlcsDisplayServer) -> *mut Wlc
     Box::into_raw(device).cast::<WlcsKeyboard>()
 }
 
-/// `create_touch`: a touch device, which prints the touch marker, once for the server, and does
-/// nothing else: Yuna has no touch.
+/// `create_touch`: a touch device of the server's seat. Every device moves the seat's one finger.
 unsafe extern "C" fn create_touch(server: *mut WlcsDisplayServer) -> *mut WlcsTouch {
     // SAFETY: as in `start`.
     let handle = unsafe { handle(server) };
-    let markers = handle.server.markers().clone();
-    markers.unsupported(TOUCH, None);
     let device = Box::new(TouchDevice {
         abi: WlcsTouch {
             version: TOUCH_VERSION,
@@ -247,7 +241,7 @@ unsafe extern "C" fn create_touch(server: *mut WlcsDisplayServer) -> *mut WlcsTo
             touch_up: Some(touch_up),
             destroy: Some(touch_destroy),
         },
-        markers,
+        link: handle.server.link(),
     });
     Box::into_raw(device).cast::<WlcsTouch>()
 }
@@ -373,28 +367,42 @@ unsafe fn touch_device<'a>(touch: *mut WlcsTouch) -> &'a TouchDevice {
     unsafe { &*touch.cast::<TouchDevice>() }
 }
 
-/// `touch_down`: the touch marker.
-unsafe extern "C" fn touch_down(touch: *mut WlcsTouch, _x: WlFixed, _y: WlFixed) {
+/// The link of a touch device, or what WLCS is told when it has none.
+fn link_of_touch(device: &TouchDevice) -> Option<&Link> {
+    if device.link.is_none() {
+        report_error("a touch device of a server that did not run: no finger moves");
+    }
+    device.link.as_ref()
+}
+
+/// A coordinate of a touch. `touch.h` types it in 256ths, as a pointer's, but WLCS gives whole units
+/// (`Touch::down_at` in its `in_process_server.cpp`, at the commit that `flake.nix` pins).
+fn touch_unit(given: WlFixed) -> f64 {
+    f64::from(given)
+}
+
+/// `touch_down`: puts the seat's finger down at (`x`, `y`).
+unsafe extern "C" fn touch_down(touch: *mut WlcsTouch, x: WlFixed, y: WlFixed) {
     // SAFETY: WLCS calls a device's hook with the device it was given (`touch_device`).
-    unsafe { touch_device(touch) }
-        .markers
-        .unsupported(TOUCH, None);
+    if let Some(link) = link_of_touch(unsafe { touch_device(touch) }) {
+        link.put_finger(touch_unit(x), touch_unit(y));
+    }
 }
 
-/// `touch_move`: the touch marker.
-unsafe extern "C" fn touch_move(touch: *mut WlcsTouch, _x: WlFixed, _y: WlFixed) {
+/// `touch_move`: moves the seat's finger to (`x`, `y`).
+unsafe extern "C" fn touch_move(touch: *mut WlcsTouch, x: WlFixed, y: WlFixed) {
     // SAFETY: as in `touch_down`.
-    unsafe { touch_device(touch) }
-        .markers
-        .unsupported(TOUCH, None);
+    if let Some(link) = link_of_touch(unsafe { touch_device(touch) }) {
+        link.move_finger(touch_unit(x), touch_unit(y));
+    }
 }
 
-/// `touch_up`: the touch marker.
+/// `touch_up`: lifts the seat's finger.
 unsafe extern "C" fn touch_up(touch: *mut WlcsTouch) {
     // SAFETY: as in `touch_down`.
-    unsafe { touch_device(touch) }
-        .markers
-        .unsupported(TOUCH, None);
+    if let Some(link) = link_of_touch(unsafe { touch_device(touch) }) {
+        link.lift_finger();
+    }
 }
 
 /// `destroy`: frees the touch device.

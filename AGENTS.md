@@ -36,6 +36,7 @@ alone, WLCS, the parity script, the measures.
 nix develop -c scripts/check.sh --fast   # before each commit; says what it skipped
 nix develop -c scripts/check.sh          # every check; what "done" needs
 nix develop -c cargo run -- --help
+scripts/desktop-tests.sh                 # the test machine, a virtual one: read its rules first
 ```
 
 Only a state that passes every check is pushed to `main`, and its CI is followed to the end. A check that fails on
@@ -43,7 +44,8 @@ Only a state that passes every check is pushed to `main`, and its CI is followed
 
 ## Never
 
-- **Never run Yuna on the owner's display, nor take the owner's DRM devices or input**: agents run it headless only.
+- **Never run Yuna on the owner's display, nor take the owner's DRM devices or input**: agents run it headless only, but
+  on the played screens of [the test machine](docs/rules/test-machine.md), a virtual machine.
   What needs the owner's screen is run by the owner, by hand, from steps written in the milestone or in
   [`owner-runs.md`](docs/owner-runs.md).
 - **`--gpu` opens the GPU's render node, never a display device.** An agent runs it freely, never in tests or CI.

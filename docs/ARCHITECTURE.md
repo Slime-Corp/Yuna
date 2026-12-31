@@ -232,7 +232,7 @@ an arrangement.
 
 ## The seat's rules
 
-`yuna-seat` decides what a seat's clients are told of its pointer and its keyboard ([rules](rules/seat.md)). Its crate
+`yuna-seat` decides what a seat's clients are told of its pointer, its keyboard and its fingers ([rules](rules/seat.md), [touch](rules/touch.md)). Its crate
 documentation, [`lib.rs`](../crates/yuna-seat/src/lib.rs), states its contract, its bounds and how it fails.
 
 - **Its boundary.** It knows surfaces and clients by `yuna-types`' ids, and a drag, a keymap and a keyboard by a number that the core
@@ -312,6 +312,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`dialog.rs`](../crates/yuna-core/src/dialog.rs) | `xdg-dialog-v1`: the modal hint, read and not used yet |
 | [`seats.rs`](../crates/yuna-core/src/seats.rs) | the seat served, the owner's or an agent's, and its clients |
 | [`input.rs`](../crates/yuna-core/src/input.rs) | pointer and keyboard input on an agent's seat, and what is under a place |
+| [`touch.rs`](../crates/yuna-core/src/touch.rs) | the fingers that an agent puts on its seat's touchscreen |
 | [`text_input.rs`](../crates/yuna-core/src/text_input.rs) | `text-input-v3`, Yuna as the input method of agents' seats |
 | [`seat_events.rs`](../crates/yuna-core/src/seat_events.rs), [`seat_protocol.rs`](../crates/yuna-core/src/seat_protocol.rs) | the seat's rules called and what they answer carried out; `wl_seat` and `cursor-shape-v1`, a module [in the new shape](#the-boundary) |
 | [`congestion.rs`](../crates/yuna-core/src/congestion.rs) | the clients that stop reading |
@@ -1107,18 +1108,18 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   window or program is unknown there. Each seat's Yuna has its own clock, which moves alone when
   manual. The compositor has its seat from the start; `seat create` makes it live, once
   (`SeatStage`), and a Yuna asked for a second refuses it. Its `floating` has the seat's windows open
-  floating ([rules](rules/layouts.md)).
+  floating ([rules](rules/layouts.md)), its `touch` gives the seat a touchscreen ([rules](rules/touch.md)).
 - **Two ways in** ([`yuna-mcp/src/client.rs`](../crates/yuna-mcp/src/client.rs), `asker.rs`,
   [`scripts.rs`](../crates/yuna-mcp/src/scripts.rs)). A tool's call comes from MCP's client or from a
   script, through the seat's [IPC socket](#the-ipc-socket); the call keeps its *asker*, to which its
   result goes. What each may do, and why, is on the [rules' page](rules/agents-tools.md).
 - **The tools**: `seat`, `outputs`, `workspaces`, `spawn`, `windows`, `events`, `frames`,
-  `accessibility`, `capture`, `pointer`, `keyboard`, `clipboard`, `clock` and `rest`. Each one's
+  `accessibility`, `capture`, `pointer`, `touch`, `keyboard`, `clipboard`, `clock` and `rest`. Each one's
   arguments are its schema and its results are told in its description (`yuna-mcp/src/tools/schemas.rs`); the
   arguments are read in `yuna-mcp/src/tools/arguments.rs`, and the results made in `yuna-mcp/src/tools/results.rs` and
   the tool's own module.
 - **Calls that wait**, `windows`, `events`, `rest`, `clipboard get`, `accessibility`, a
-  `spawn` waiting for its seat's buses, and `pointer` and `keyboard` until what they changed is
+  `spawn` waiting for its seat's buses, and `pointer`, `touch` and `keyboard` until what they changed is
   still, are answered from a later round or when their time is up,
   on real time, `MAX_WAIT` at most. `MAX_WAITING_CALLS` wait at once. Each reserves, at its
   start, its answer's worst size in bytes, kept in its own record; a call whose reservation would
@@ -1188,7 +1189,7 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
 - **Frames** ([`yuna-mcp/src/frames.rs`](../crates/yuna-mcp/src/frames.rs)). `frames` reads an output's
   frames after the agent's cursor from its seat's record ([A frame](#a-frame)), with the inputs
   and commits they cover, `MAX_FRAMES_PER_REPLY` frames and `MAX_RECORDS_PER_REPLY` records each
-  at most. `pointer` and `keyboard` number each call, and the inputs it sends name it. It never
+  at most. `pointer`, `touch` and `keyboard` number each call, and the inputs it sends name it. It never
   waits.
 - **Closing a seat** (`seat close`, [`yuna-mcp/src/seats.rs`](../crates/yuna-mcp/src/seats.rs)). The
   compositor closes the seat at once ([Seats and input](#seats-and-input)) and the calls waiting
@@ -1364,7 +1365,8 @@ Every seat has a socket for programs: `yuna --headless` serves `yuna-N` beside i
   outputs and the socket: what the owner's other projects drive
   ([ADR-0138](adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)); with
   `--floating` too, that seat opens its xdg-shell windows floating, at their clients' sizes
-  ([ADR-0169](adr/0169-floating-an-agents-seat-whose-windows-float-at-their-own-size.md)).
+  ([ADR-0169](adr/0169-floating-an-agents-seat-whose-windows-float-at-their-own-size.md)); with
+  `--touch`, it has a touchscreen, which `yuna msg call touch` drives.
 - `yuna mcp` serves MCP until its input closes, or SIGTERM or SIGINT comes, and starts the same
   compositor, without an output or a socket at first, for each seat, in a process of its own
   ([The MCP server](#the-mcp-server)).
@@ -1532,8 +1534,8 @@ To add a test:
 - [`fuzz/`](../fuzz/Cargo.toml): the fuzz targets, a project of its own outside the workspace, so
   that nothing it brings enters Yuna. Each target calls one function, which the tests run too, on
   the target's seeds. The D-Bus ones are in the module they fuzz (`crates/yuna-mcp/src/dbus/fuzzing.rs`).
-  `input` runs steps of devices, windows, popups and drags on `yuna-seat` alone. `input_whole` reads steps of a
-  pointer, a keyboard, virtual devices and two programs, runs them on a
+  `input` runs steps of devices, fingers, windows, popups and drags on `yuna-seat` alone. `input_whole` reads steps of a
+  pointer, a keyboard, fingers, virtual devices and two programs, runs them on a
   whole headless Yuna with the tests' own clients, and checks what each program was told
   (`crates/yuna/tests/headless/input_fuzzing.rs`). `scripts/fuzz.sh` runs them in the `fuzz` shell,
   on a pinned nightly toolchain, and `fuzz.yml` weekly.
@@ -1841,14 +1843,14 @@ The shell `.#wlcs` alone holds it, and names the runner by its store path (`YUNA
 
 **WLCS loads Yuna.** The runner loads `libyuna_wlcs.so` into its own process. For each test it asks
 the module for a compositor, starts it, connects clients through the sockets the module returns,
-places windows, moves a pointer and presses keys, then stops it. Its tests run one after another in
+places windows, moves a pointer and a finger and presses keys, then stops it. Its tests run one after another in
 that one process.
 
 **One thread per compositor.** [`crates/yuna-wlcs`](../crates/yuna-wlcs/src/lib.rs) answers each
 start with a thread, `yuna-wlcs-server`, that owns a `Compositor`:
 
 - on the processor and the real clock;
-- one agent's seat, whose windows open floating;
+- one agent's seat with a touchscreen, whose windows open floating;
 - one 1920×1080 output at (0, 0).
 
 WLCS's hooks run on its test thread. Each sends one request through a channel of one message,
@@ -1867,10 +1869,10 @@ answer before the refresh would make its tests race.
 - `key_code`, a key pressed or released by Linux's code, as a real keyboard names it. The input's
   fuzz target uses it too.
 
-**What it cannot do.** Yuna has no touch. A touch hook prints `yuna-wlcs: unsupported: touch`, and
-the test counts as *unsupported*, never passing. So does whatever Yuna refuses by design: a client
-past the seat's bound, a placement of a tiled or hidden window, a pointer move off the output, a
-press of a button held; WLCS asks none of them today. A fault of the module prints `yuna-wlcs: error:
+**What it cannot do.** Whatever Yuna refuses by design prints `yuna-wlcs: unsupported: <what>`, and the
+test counts as *unsupported*, never passing: a client past the seat's bound, a placement of a tiled or
+hidden window, a pointer move or a finger off the output, a press of a button held; WLCS asks none of them
+today. A fault of the module prints `yuna-wlcs: error:
 …` and fails. A panic, or a hook unanswered in 10 s, aborts the process with its message.
 
 **The runner judges.** `yuna-bench wlcs`

@@ -1,4 +1,4 @@
-//! What an action changed: the answer of a `pointer` or `keyboard` call that acts waits until what
+//! What an action changed: the answer of a `pointer`, `touch` or `keyboard` call that acts waits until what
 //! the seat's outputs show is still, then says which windows opened and closed, whether the focus
 //! moved, and which parts were drawn again, or that nothing changed.
 //!
@@ -28,8 +28,8 @@ use super::Server;
 use super::asker::Asker;
 use super::events::Kind;
 use super::tools::{self, MAX_WAIT, ToolResult};
-use yuna_core::Watch;
 use yuna_core::rest::Source;
+use yuna_core::{FingerDescription, Watch};
 
 /// How long nothing is drawn again before what an action changed counts as over.
 pub const QUIET: Duration = Duration::from_millis(100);
@@ -106,6 +106,10 @@ pub(super) enum Acted {
     /// The pointer, on the element it aimed at, if it did.
     Pointer {
         element: Option<Value>,
+    },
+    /// Fingers, those that it lifted as they were just before.
+    Touch {
+        lifted: Vec<FingerDescription>,
     },
     Keyboard,
 }
@@ -314,6 +318,9 @@ impl Server {
                 let pointer = self.compositor.pointer();
                 tools::pointer_done_json(&pointer, number, element.as_ref())
             }
+            Acted::Touch { lifted } => {
+                tools::touch_done_json(&self.compositor.fingers(), lifted, number)
+            }
             Acted::Keyboard => json!({
                 "call": number,
                 "keyboard_window": self.compositor.keyboard_window().map(|window| window.0),
@@ -347,7 +354,7 @@ impl Server {
         Err(yuna_core::Error::Refused(format!(
             "nothing was pressed: what capture {capture} shows at ({x}, {y}) may have been drawn \
              again since, as was {region}, in whole or in part. Look at a new capture. If what you \
-             aim at is still there, press it by its name, or by its place, whatever it shows then: \
+             aim at is still there, press it by its name (pointer), or by its place, whatever it shows then: \
              x {at_x}, y {at_y}, output {}, without capture. A window with a blinking caret may \
              draw itself whole all the time, and refuse every capture's",
             output.0

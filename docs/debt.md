@@ -175,7 +175,9 @@ read again.
 - A cursor whose colour description alone changes is no news to a recorder that waits for some (`scene::shown_in`). No program is
   known to do so. Paid with the scene's colours, which are not fed yet.
 - An X11 drag's icon is a menu, drawn in its output's image, and so in every capture; a Wayland drag's shows
-  only in those that ask it. Touch has no drag: Yuna has no touch.
+  only in those that ask it.
+- A finger starts no drag and drop: a program that asks one by a finger's serial is answered nothing, so a file dragged on
+  a touchscreen stays where it is ([rules](rules/touch.md)). Paid after M2.17, which rewrites the drags between X11 and Wayland.
 - A sandbox that ends while Yuna is out of descriptors loses the programs that had connected and waited: its socket goes at once,
   where a living one tries again. That last round takes 256 connections: any more are closed, and no refusal is told. And many
   sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs took about 25 ms. Kept: both are rare, and end nothing else.
@@ -756,8 +758,10 @@ paid in the milestone that rewrites its module, which turns its tests to `pass`.
 
 **WLCS's own limits.**
 
-- **Touch.** Yuna has no touch. WLCS's 207 tests that touch are *unsupported*. Paid when touch input
-  comes. No stage plans it yet: the ROADMAP names the Steam Deck's touch only as an idea.
+- **Touch.** Of WLCS's 207 tests that touch, 184 pass. 22 fail as the same test does with a pointer, for the reasons
+  below: 10 of the subsurfaces, 10 of the parts outside a window's rectangle, 2 of the window placed by its corner. One fails
+  alone, `TouchInputSubsurfaces/SubsurfaceTest.subsurface_moves_out_from_under_input_device`: it wants a finger at rest to pass to
+  what is beneath once its subsurface moves away. Kept: a finger [stays with its surface](rules/touch.md#a-finger).
 - **Buffers before the first configure.** WLCS attaches a buffer before the first configure, which
   xdg-shell forbids, and Yuna, through Smithay, refuses it. Yuna's patch of WLCS repairs the two
   places that blinded the pointer's and the popups' tests; two others stay, by the owner's choice.
@@ -813,7 +817,8 @@ Yuna's code were not traced, but where one is named.
     (`subsurface_extends_parent_input_region` among others).
   - `place_above` and `place_below` do not change which surface the pointer hits. Their order is
     applied at once, not at the parent's commit (read in Smithay's code, not tested).
-  - A surface that moves under a still pointer is not entered again.
+  - A surface that moves under a still pointer is not entered again; one that moves under a finger at rest tells it its place at
+    its next motion alone, which `wl_touch` allows.
   - The buffer a synchronised subsurface's newer commit replaces before its parent's is not released
     then.
   - `wl_surface.set_buffer_transform` takes a value that is no transform (`SurfaceTest`).
