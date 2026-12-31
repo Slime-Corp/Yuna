@@ -58,7 +58,7 @@ Concerns: `crates/yuna-core`, `crates/yuna-socket`, `crates/yuna-mcp`, `crates/y
 
 ## Not built yet
 
-- **The X11 manager without a lock shared with the state's thread, and the seats' inits answered without waiting**: M2.17
+- **The X11 manager without a lock shared with the state's thread**: M2.17
   ([debt](../debt.md#architecture)).
 - **No `State` shared by the protocols' handlers**: M2.19. Until then a handler can still reach what is not in `drawing/`, and
   review keeps a module to its own.

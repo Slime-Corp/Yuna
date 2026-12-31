@@ -5274,6 +5274,86 @@ fn a_seat_whose_init_was_killed_tells_its_programs_ended_and_starts_another_in(m
     assert!(status.success(), "{status}\n{}", yuna.log());
 }
 
+/// A seat's init that stops answering holds nobody but the call made of it: another call that waits is
+/// answered in its time, the start fails at its limit, and the init, once it goes on, serves its seat
+/// as before, the program that started too late ended. In both containments.
+#[test]
+fn an_init_that_stops_answering_fails_the_call_made_of_it_alone() {
+    std::thread::scope(|scope| {
+        for &mode in Mode::ALL {
+            scope.spawn(move || {
+                an_init_that_stops_answering_fails_the_call_made_of_it_alone_in(mode)
+            });
+        }
+    });
+}
+
+fn an_init_that_stops_answering_fails_the_call_made_of_it_alone_in(mode: Mode) {
+    /// What names the late program among the processes.
+    const LATE: &str = "61.25";
+    let mut yuna = Yuna::start_contained("init-stopped", mode);
+    let sleeping =
+        |seconds: &str| json!({"action": "start", "seat": SEAT, "command": ["sleep", seconds]});
+    let started = yuna.call("spawn", sleeping("600"));
+    assert_eq!(started["isError"], json!(false), "{started}");
+    if !contained_as(&started["json"]["program"], mode, &yuna.log()) {
+        return;
+    }
+    let yuna_pid = yuna.child.id() as i32;
+    let root = seat_inits(yuna_pid)[0];
+    // In namespaces, the one that answers is the namespace's pid 1, under the first process.
+    let init = match mode {
+        Mode::Namespace => children_named(root, "yuna-init")[0],
+        #[cfg(debug_assertions)]
+        Mode::Tree => root,
+    };
+    let signal = |signal| {
+        kill_process(Pid::from_raw(init).expect("a pid"), signal).expect("the init signalled");
+    };
+    signal(Signal::STOP);
+    let asked = Instant::now();
+    let window = yuna.send("windows", json!({"seat": SEAT, "wait_ms": 1000}));
+    let late = yuna.send("spawn", sleeping(LATE));
+    // Held back behind the start, as whatever may count on its program.
+    let listed = yuna.send("spawn", json!({"action": "list", "seat": SEAT}));
+
+    let window = yuna.reply_to(window, "windows, its init stopped");
+    let waited = asked.elapsed();
+    assert!(
+        waited < Duration::from_secs(4),
+        "a call of 1 s waited {waited:?} for another's init"
+    );
+    let window = tool_result::with_json(window["result"].clone());
+    assert_eq!(window["json"]["timed_out"], json!(true), "{window}");
+
+    let late = yuna.reply_to(late, "a start, its init stopped");
+    let late = tool_result::with_json(late["result"].clone());
+    assert_eq!(late["isError"], json!(true), "{late}");
+    let text = late["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(text.contains("did not answer within 5 s"), "{text}");
+    let listed = yuna.reply_to(listed, "the programs, after a late start");
+    let listed = tool_result::with_json(listed["result"].clone());
+    let programs = listed["json"]["programs"].as_array().expect("its programs");
+    assert_eq!(programs.len(), 1, "{listed}");
+    assert_eq!(programs[0]["state"], json!("running"), "{listed}");
+
+    signal(Signal::CONT);
+    let again = yuna.call("spawn", sleeping("600"));
+    assert_eq!(again["isError"], json!(false), "{again}\n{}", yuna.log());
+    assert_eq!(seat_inits(yuna_pid), [root], "the seat kept its init");
+    // Its init took the late start first: it has run by now, if it ever does.
+    wait_for("the late program ended", || {
+        let runs = trees_of(&[root]).iter().any(|&(pid, _)| {
+            fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|command| command.ends_with(format!("{LATE}\0").as_bytes()))
+        });
+        (!runs).then_some(())
+    });
+    assert_eq!(program(&mut yuna, 0)["state"], json!("running"));
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
+}
+
 /// A `yuna` whose `yuna-init` is not beside it, a binary copied alone, starts no program: `spawn
 /// start` fails with the path it looked at and how to build it, and Yuna runs on.
 #[test]

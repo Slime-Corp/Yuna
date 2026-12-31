@@ -375,14 +375,10 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   builds are not run beside today's for long, and without it a folder that no lock holds would
   never be removed. On NFS, a directory's `flock` may be refused: the lock file alone decides
   there, so that a half-made folder whose lock file was never made is not swept.
-- Stopping waits in each seat's Yuna, all of them at once, for the init's answer to the ending
-  signal, up to 5 s, then its end, up to 2 s in namespace mode and 6 s in tree mode, before the
-  programs' 2 s of grace and 1 s of SIGKILL: past 10 s the front kills that Yuna, which ends its
-  programs; past 5 s for a seat's `close`, which answers within 3 s only while its init answers at
-  once. An MCP client may kill Yuna sooner (Claude Code does after 0.5 s), which ends the programs
-  all the same. A seat's init that does not answer within 5 s ends every program of its seat. Paid
-  at Stage 2a, M2.17
-  ([ADR-0177](adr/0177-a-seats-init-answered-on-the-state-thread-until-m2-17.md)).
+- Stopping takes each seat's Yuna, all of them at once, up to 4 s: the programs' 2 s of grace, 1 s of
+  SIGKILL, and 1 s for an init that does not end. An MCP client may kill Yuna sooner (Claude Code
+  does after 0.5 s), which ends the programs all the same. Kept: a program that saves at SIGTERM
+  has its time.
 - In tree mode, where the kernel refuses a seat's namespaces (Ubuntu's AppArmor, Docker's
   seccomp, Flatpak), a seat's init SIGKILLed, or ended by the OOM killer, at the same moment as
   Yuna leaves its programs running, unless their guardians live to end them; the programs see the
@@ -523,18 +519,14 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   CI's machines have none for the tests: the group's own story, in `tests/mcp.rs`, is skipped there,
   saying so, and runs on a desktop. A program of the user's may also leave its group, which is a
   bound on accidents, not on malice. Kept: only systemd may make a group.
-- A seat's first bound program holds the state thread while systemd makes the seat's group: 12 ms
-  measured, 1 s at most. As the init's start below, it goes with M2.17's tasks.
-- The state thread waits for a seat's init's answer: at `spawn start`, `stop`, `freeze`, `thaw`,
-  `slow`'s first continue, a seat's closing and Yuna's stop, `ANSWER_BOUND` (5 s) at most each,
-  the guardian's walks of a tree 2 s at most; and for the init's start at a seat's first `spawn`,
-  5 s at most, twice the first time the kernel refuses the namespaces. A walk reads the tree
-  through each process's `children` files, and a signal's last walk the whole of `/proc`, the
-  machine's in tree mode, since a `children` file may skip a process as its siblings end
-  (`yuna-process`'s `tree.rs`); a slowed program's steps read the `children` files alone. On a
-  kernel built without them (`CONFIG_PROC_CHILDREN`), every walk reads the whole of `/proc`, and
-  a slowed program's stops come late. Paid at Stage 2a, M2.17, where the inits' answers are read
-  in Yuna's loop ([ADR-0177](adr/0177-a-seats-init-answered-on-the-state-thread-until-m2-17.md)).
+- **An init reads its programs' trees by walks of `/proc`** (`yuna-process`'s `tree.rs`), a guardian's 2 s
+  at most, during which the calls behind a `stop` or a `freeze` wait. They go through each process's
+  `children` file, and a signal's last walk through the whole of `/proc`, the machine's in tree mode,
+  since a `children` file may skip a process as its siblings end; a slowed program's steps read the
+  `children` files alone. On a kernel built without them (`CONFIG_PROC_CHILDREN`), every walk reads the
+  whole of `/proc`, and a slowed program's stops come late. Kept: Yuna itself waits for none.
+- A client of a program whose start was given up after 5 s, and that connects before the program is
+  ended, is told of no program. Kept: its init must have been stuck for that long.
 - A panic of Yuna's state waits `END_GRACE` before SIGKILL whenever a seat has an init, its
   programs ended or not: the inits and the guardians ignore SIGTERM, and the panic hook, given no
   state, cannot tell them from a program that ignores it. Kept: the fatal path stays within its

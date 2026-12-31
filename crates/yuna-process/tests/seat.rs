@@ -34,8 +34,8 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::pipe::{PipeFlags, pipe_with};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open};
 use yuna_process::{
-    Containment, End, Member, MemoryHold, ProgramStart, Report, Seat, SeatSignal, Started,
-    find_program, has_exited,
+    ANSWER_BOUND, Containment, End, Member, MemoryHold, ProgramStart, Report, START_BOUND,
+    SeatStart, SeatStarting, Started, find_program, has_exited, init_beside_current_exe,
 };
 
 /// The `yuna-init` cargo built beside these tests.
@@ -62,6 +62,164 @@ fn skip_namespaces(why: &str) {
         "{REQUIRE_NAMESPACES}=1, but {why}"
     );
     eprintln!("namespace mode skipped: {why}");
+}
+
+/// A seat whose every request is waited for, within its bound, as Yuna's loop waits for it between
+/// other things: what most tests ask of one.
+#[derive(Debug)]
+struct Seat {
+    seat: yuna_process::Seat,
+    /// The reports that came with an answer.
+    kept: Vec<Report>,
+}
+
+/// A signal to a whole seat.
+enum SeatSignal {
+    Terminate,
+    Kill,
+}
+
+impl std::ops::Deref for Seat {
+    type Target = yuna_process::Seat;
+
+    fn deref(&self) -> &yuna_process::Seat {
+        &self.seat
+    }
+}
+
+impl std::ops::DerefMut for Seat {
+    fn deref_mut(&mut self) -> &mut yuna_process::Seat {
+        &mut self.seat
+    }
+}
+
+impl Seat {
+    fn start(wanted: Containment) -> std::io::Result<Seat> {
+        Seat::start_with_init(&init_beside_current_exe()?, wanted)
+    }
+
+    fn start_with_init(init: &Path, wanted: Containment) -> std::io::Result<Seat> {
+        let mut start = SeatStart::begin(init, wanted)?;
+        let mut deadline = Instant::now() + START_BOUND;
+        loop {
+            start = match start.advance()? {
+                SeatStarting::Waiting(start) => start,
+                SeatStarting::Again(start) => {
+                    deadline = Instant::now() + START_BOUND;
+                    start
+                }
+                SeatStarting::Started(seat) => {
+                    return Ok(Seat {
+                        seat,
+                        kept: Vec::new(),
+                    });
+                }
+            };
+            if !wait_readable(start.reports(), deadline) {
+                return Err(start.too_late());
+            }
+        }
+    }
+
+    /// The answer to `request`, the reports that came with it kept.
+    fn answer(&mut self, request: u64) -> std::io::Result<Report> {
+        let deadline = Instant::now() + ANSWER_BOUND;
+        loop {
+            let read = match self.seat.read_reports() {
+                Ok(read) => read,
+                Err(error) => {
+                    self.wait_until_ended();
+                    return Err(error);
+                }
+            };
+            let mut answer = None;
+            for report in read {
+                match report {
+                    Report::Started { request: of, .. }
+                    | Report::Signalled { request: of, .. }
+                    | Report::Refused { request: of, .. }
+                        if of == request =>
+                    {
+                        answer = Some(report);
+                    }
+                    report => self.kept.push(report),
+                }
+            }
+            match answer {
+                Some(Report::Refused { reason, .. }) => return Err(std::io::Error::other(reason)),
+                Some(answer) => return Ok(answer),
+                None => assert!(
+                    wait_readable(self.seat.reports(), deadline),
+                    "no answer within {ANSWER_BOUND:?}"
+                ),
+            }
+        }
+    }
+
+    fn spawn(&mut self, start: &ProgramStart<'_>) -> std::io::Result<Started> {
+        let request = self.seat.ask_program(start)?;
+        match self.answer(request)? {
+            Report::Started { started, .. } => Ok(started),
+            other => panic!("{other:?} answering a program's start"),
+        }
+    }
+
+    fn signalled(&mut self, request: u64) -> std::io::Result<()> {
+        match self.answer(request)? {
+            Report::Signalled { missed: 0, .. } => Ok(()),
+            Report::Signalled { missed, .. } => {
+                Err(std::io::Error::other(format!("{missed} processes missed")))
+            }
+            other => panic!("{other:?} answering a signal"),
+        }
+    }
+
+    fn signal_program(&mut self, program: u64, signal: Signal) -> std::io::Result<()> {
+        let request = self.seat.ask_signal(program, signal)?;
+        self.signalled(request)
+    }
+
+    fn signal_seat(&mut self, signal: SeatSignal) -> std::io::Result<()> {
+        match signal {
+            SeatSignal::Terminate => {
+                let request = self.seat.ask_termination()?;
+                self.signalled(request)
+            }
+            SeatSignal::Kill => {
+                self.kill();
+                Ok(())
+            }
+        }
+    }
+
+    fn read_reports(&mut self) -> std::io::Result<Vec<Report>> {
+        let read = self.seat.read_reports()?;
+        let mut reports = std::mem::take(&mut self.kept);
+        reports.extend(read);
+        Ok(reports)
+    }
+
+    /// Ends the seat, and waits until it has.
+    fn kill(&mut self) {
+        self.seat.end();
+        self.wait_until_ended();
+    }
+
+    fn wait_until_ended(&mut self) {
+        let deadline = Instant::now() + BOUND;
+        while self.seat.ended().is_none() {
+            self.kept
+                .extend(self.seat.read_reports().unwrap_or_default());
+            let both = [
+                (!self.seat.reports_closed()).then_some(self.seat.reports()),
+                Some(self.seat.init_pidfd()),
+            ];
+            assert!(
+                any_readable(&both, deadline),
+                "the seat has not ended within {BOUND:?}"
+            );
+        }
+    }
 }
 
 /// Starts a seat contained as `wanted`; none, its reason printed, when namespace mode was asked
@@ -136,13 +294,22 @@ impl Output {
 
 /// Whether `fd` became readable before `deadline`.
 fn wait_readable(fd: BorrowedFd<'_>, deadline: Instant) -> bool {
+    any_readable(&[Some(fd)], deadline)
+}
+
+/// Whether one of `fds` became readable before `deadline`.
+fn any_readable(fds: &[Option<BorrowedFd<'_>>], deadline: Instant) -> bool {
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return false;
         }
         let timeout = Timespec::try_from(left).expect("a timeout");
-        let mut fds = [PollFd::from_borrowed_fd(fd, PollFlags::IN)];
+        let mut fds: Vec<PollFd<'_>> = fds
+            .iter()
+            .flatten()
+            .map(|&fd| PollFd::from_borrowed_fd(fd, PollFlags::IN))
+            .collect();
         match poll(&mut fds, Some(&timeout)) {
             Ok(ready) if ready > 0 => return true,
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
@@ -497,6 +664,115 @@ fn kill_minus_one_in_a_namespace_seat_spares_what_is_outside_it() {
             }
     });
     seat.kill();
+}
+
+/// An init that does nothing for a while, stopped here as a starved machine leaves it: nothing asked of
+/// it waits, its answers come once it runs again, and the seat and its programs live through it.
+#[test]
+fn a_stopped_init_holds_nobody_and_its_late_answers_harm_nothing() {
+    for wanted in BOTH_MODES {
+        let Some(mut seat) = start(wanted) else {
+            continue;
+        };
+        let (write, mut read) = output();
+        let first = spawn(&mut seat, "echo started; exec sleep 1000", write.as_fd());
+        assert_eq!(read.line().as_deref(), Some("started"));
+        let init = pidfd(seat.init_pid()).expect("the init runs");
+        rustix::process::pidfd_send_signal(&init, Signal::STOP).expect("stopped");
+
+        let argv: Vec<OsString> = vec!["true".into()];
+        let environment = environment();
+        let asked = Instant::now();
+        let second = seat
+            .ask_program(&ProgramStart {
+                argv: &argv,
+                environment: &environment,
+                cwd: None,
+                stdout: write.as_fd(),
+                stderr: write.as_fd(),
+                memory: MemoryHold::Unbound,
+            })
+            .expect("asked");
+        let frozen = seat.ask_signal(first.program, Signal::STOP).expect("asked");
+        assert_eq!(seat.read_reports().expect("nothing yet"), []);
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "{wanted:?}: asking a stopped init took {:?}",
+            asked.elapsed()
+        );
+
+        rustix::process::pidfd_send_signal(&init, Signal::CONT).expect("continued");
+        let mut answered = Vec::new();
+        reports_until(&mut seat, |report| {
+            match report {
+                Report::Started { request, .. } => answered.push(*request),
+                Report::Signalled { request, missed: 0 } => answered.push(*request),
+                _ => {}
+            }
+            answered.len() == 2
+        });
+        answered.sort_unstable();
+        assert_eq!(answered, [second, frozen], "{wanted:?}");
+        assert!(seat.programs_alive() >= 1, "{wanted:?}: the first runs on");
+        seat.kill();
+    }
+}
+
+/// A seat ends though its init is stopped when it is asked to.
+#[test]
+fn a_seat_whose_init_is_stopped_ends_whole() {
+    for wanted in BOTH_MODES {
+        let Some(mut seat) = start(wanted) else {
+            continue;
+        };
+        let (write, mut read) = output();
+        let started = spawn(&mut seat, "echo started; exec sleep 1000", write.as_fd());
+        assert_eq!(read.line().as_deref(), Some("started"));
+        let program = started.pid.expect("its pid");
+        let program = [(program, pidfd(program).expect("it runs"))];
+        let init = pidfd(seat.init_pid()).expect("the init runs");
+        rustix::process::pidfd_send_signal(&init, Signal::STOP).expect("stopped");
+        seat.kill();
+        let alive = still_alive_after_bound(&program);
+        assert!(alive.is_empty(), "{wanted:?}: its program outlived it");
+    }
+}
+
+/// A seat dropped, or ended by force, leaves nothing, a process under no guardian included.
+#[test]
+fn a_seat_dropped_leaves_no_process() {
+    for wanted in BOTH_MODES {
+        let Some(mut seat) = start(wanted) else {
+            continue;
+        };
+        let (write, mut read) = output();
+        let left = spawn(&mut seat, "echo started; exec sleep 1000", write.as_fd());
+        assert_eq!(read.line().as_deref(), Some("started"));
+        let kept = spawn(&mut seat, "echo started; exec sleep 1000", write.as_fd());
+        assert_eq!(read.line().as_deref(), Some("started"));
+        // Its guardian killed, the first program is the init's own.
+        let guardian = all_pids()
+            .into_iter()
+            .find(|&pid| seat.member(pid) == Some(Member::Guardian(left.program)))
+            .and_then(pidfd)
+            .expect("its guardian");
+        rustix::process::pidfd_send_signal(&guardian, Signal::KILL).expect("killed");
+        reports_until(&mut seat, |report| {
+            *report
+                == Report::TreeEnded {
+                    program: left.program,
+                }
+        });
+        let pidfds: Vec<(i32, OwnedFd)> = [left.pid, kept.pid]
+            .into_iter()
+            .flatten()
+            .filter_map(|pid| pidfd(pid).map(|pidfd| (pid, pidfd)))
+            .collect();
+        assert_eq!(pidfds.len(), 2, "{wanted:?}: both run");
+        drop(seat);
+        let alive = still_alive_after_bound(&pidfds);
+        assert!(alive.is_empty(), "{wanted:?}: still running: {alive:?}");
+    }
 }
 
 /// Runs `sender` as a program of `seat`, beside another program that ignores the signals it sends:

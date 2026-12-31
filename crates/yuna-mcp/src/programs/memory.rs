@@ -23,14 +23,14 @@
 mod scope;
 
 use scope::Scope;
+pub(super) use scope::{ANSWER_BOUND as GROUP_BOUND, Asking};
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
-use yuna_process::{MemoryHold, Seat};
+use yuna_process::MemoryHold;
 use yuna_types::SeatId;
 
 /// The bound of a program whose start gives none, in MiB, unless half the machine's memory is less:
@@ -156,22 +156,43 @@ pub(super) enum SeatGroup {
 }
 
 impl SeatGroup {
-    /// How program `id` of `seat`, whose init is `init`, starts held to `bound_mb`: in a group of
-    /// its own, or by a limit on each of its processes where it cannot have one, which is logged.
-    /// The seat's first bound program waits for systemd, [`scope::ANSWER_BOUND`] at most.
-    pub(super) fn hold(
-        &mut self,
-        seat: SeatId,
-        init: &Seat,
-        id: u64,
-        bound_mb: Option<u32>,
-    ) -> Hold {
+    /// Whether a program bound to `bound_mb` has to wait for the seat's group, not asked yet.
+    pub(super) fn is_to_ask(&self, bound_mb: Option<u32>) -> bool {
+        bound_mb.is_some() && matches!(self, SeatGroup::NotAsked)
+    }
+
+    /// The group that systemd gave `seat`, ready to be divided, or none for the reason it did not.
+    pub(super) fn answered(seat: SeatId, asked: Result<Scope, String>) -> SeatGroup {
+        let divided = asked.and_then(|scope| {
+            let folder = scope.folder.display();
+            divide(&scope.folder)
+                .map_err(|error| format!("{folder} cannot be divided: {error}"))?;
+            Ok(scope)
+        });
+        match divided {
+            Ok(scope) => {
+                tracing::info!(
+                    seat = seat.0, group = %scope.folder.display(), bound = ?scope.bound,
+                    "a seat's programs are each held in a control group"
+                );
+                SeatGroup::Given(scope)
+            }
+            Err(reason) => {
+                tracing::info!(
+                    seat = seat.0, %reason,
+                    "a seat has no control group: each process of its programs is bound alone"
+                );
+                SeatGroup::Refused
+            }
+        }
+    }
+
+    /// How program `id` of `seat` starts held to `bound_mb`: in a group of its own, or by a limit on
+    /// each of its processes where it cannot have one, which is logged.
+    pub(super) fn hold(&self, seat: SeatId, id: u64, bound_mb: Option<u32>) -> Hold {
         let Some(bound_mb) = bound_mb else {
             return Hold::Unbound;
         };
-        if matches!(self, SeatGroup::NotAsked) {
-            *self = SeatGroup::ask(seat, init);
-        }
         let SeatGroup::Given(scope) = self else {
             return Hold::EachProcess { bound_mb };
         };
@@ -192,33 +213,6 @@ impl SeatGroup {
                 );
                 self.remove(id);
                 Hold::EachProcess { bound_mb }
-            }
-        }
-    }
-
-    /// Asks for `seat`'s group, and makes it ready to be divided.
-    fn ask(seat: SeatId, init: &Seat) -> SeatGroup {
-        let asked = Instant::now();
-        let given = scope::ask(init.first_pid(), init.init_pid()).and_then(|scope| {
-            let folder = scope.folder.display();
-            divide(&scope.folder)
-                .map_err(|error| format!("{folder} cannot be divided: {error}"))?;
-            Ok(scope)
-        });
-        match given {
-            Ok(scope) => {
-                tracing::info!(
-                    seat = seat.0, group = %scope.folder.display(), bound = ?scope.bound, took = ?asked.elapsed(),
-                    "a seat's programs are each held in a control group"
-                );
-                SeatGroup::Given(scope)
-            }
-            Err(reason) => {
-                tracing::info!(
-                    seat = seat.0, %reason, took = ?asked.elapsed(),
-                    "a seat has no control group: each process of its programs is bound alone"
-                );
-                SeatGroup::Refused
             }
         }
     }
