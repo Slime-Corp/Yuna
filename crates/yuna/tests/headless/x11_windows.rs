@@ -2196,8 +2196,8 @@ fn a_sync_request_crossing_an_unmap_never_holds_the_window_mapped_again() {
         ..WindowSpec::named("crossing")
     };
     let (client, window, described, _) = open_drawn(&mut seat.compositor, client, &spec);
-    // The client withdraws its window while Yuna's loop does not run: the manager sees it
-    // unmapped, and Yuna does not yet.
+    // The client withdraws its window while Yuna's loop does not run: neither it nor its manager sees it unmapped
+    // yet.
     let idle = |_: &mut Compositor| std::thread::sleep(Duration::from_millis(2));
     let (client, ()) = step_pumping(&mut seat.compositor, client, idle, move |client| {
         client.withdraw(window)?;
@@ -2209,7 +2209,7 @@ fn a_sync_request_crossing_an_unmap_never_holds_the_window_mapped_again() {
         Ok(())
     });
     // Yuna widens it all the same, as it still shows it: a configure with a sync request reaches
-    // a manager that saw the window go.
+    // a window gone.
     let id = described.id;
     let configures = seat.compositor.counters().configures;
     seat.compositor

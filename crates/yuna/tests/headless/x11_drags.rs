@@ -4013,7 +4013,7 @@ fn x11_target_under_pointer(
 ///
 /// Not covered, and kept as debt (`docs/debt.md`): a source released before Yuna knows of its drag,
 /// which then has no proxy to find; and the release's round passes the manager its
-/// order to map the proxy, and the source's thread may look before the manager's has carried it
+/// order to map the proxy, and the source's thread may look before Xwayland has carried it
 /// out. A source that looks that soon finds the hidden window and drops into it. This story's
 /// source, unheld, sleeps a millisecond when it has no event, and lost that race about 1 time in
 /// 12 on a quiet machine (11 passes in 12 runs at a load of 1.4 to 2.6, 2026-11-18); a toolkit

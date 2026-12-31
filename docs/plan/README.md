@@ -72,7 +72,7 @@ Chosen by the owner on 2026-12-31, at a framing session that built nothing. Rule
 
 | When | Milestones |
 |---|---|
-| Beside 2a, one at a time, as a session of 2a ends (owner) | [M2.30, the test machine](m2.30-the-test-machine.md); [M2.34, the configuration](m2.34-the-configuration.md); [M2.29, the agents' server on uwui's D-Bus](m2.29-the-agents-server-on-uwuis-d-bus.md), whose week of trial starts once the event loop's is over |
+| Beside 2a, one at a time, as a session of 2a ends (owner) | M2.30, [the test machine](../rules/test-machine.md), done on 2026-12-31; [M2.34, the configuration](m2.34-the-configuration.md); [M2.29, the agents' server on uwui's D-Bus](m2.29-the-agents-server-on-uwuis-d-bus.md), whose week of trial starts once the event loop's is over |
 | After 2a's gate, two tracks | [M2.31, the kernel's display](m2.31-the-kernels-display.md), then [M2.36, the frames](m2.36-frames-on-a-real-screen.md) on the played kernel; beside them [M2.32, the session and the keeper](m2.32-the-session-and-the-keeper.md), then [M2.33, the input](m2.33-the-owners-input.md) |
 | When M2.31 to M2.34 are done | [M2.35, first light](m2.35-first-light.md): the owner's first ten minutes |
 | Then | [M2.38, the lock](m2.38-the-lock-on-the-desktop.md); [M2.40, the package](m2.40-the-package-and-its-modules.md); [M2.39, the owner's shell](m2.39-the-owners-shell.md), which waits for nothing and fits any gap; [M2.37, direct scanout](m2.37-direct-scanout.md) |

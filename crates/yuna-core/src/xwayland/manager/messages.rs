@@ -1,18 +1,17 @@
-//! What passes between a manager's thread and Yuna's loop: the events the thread posts,
-//! [`ManagerEvent`], and the commands Yuna's loop sends back, [`Command`], with the values they
+//! What passes between a manager and Yuna's side of it: the events it posts,
+//! [`ManagerEvent`], and the commands Yuna sends back, [`Command`], with the values they
 //! carry. They are plain data, apart from the code on either side, so that one file shows all
 //! the manager tells Yuna and all it takes.
 //!
 //! The parent module re-exports them: Yuna's side names them `manager::ManagerEvent`,
-//! `manager::Command` and so on. On the thread, `x11_events.rs` posts what X11 windows do and
+//! `manager::Command` and so on. In the manager, `x11_events.rs` posts what X11 windows do and
 //! `commands.rs` carries the commands out, the selections' and the drags' through
-//! `xwayland/bridge.rs` and `xwayland/xdnd.rs`; on Yuna's loop, `xwayland/mod.rs` holds the
-//! events' channel and takes the manager's start and end, and `windows.rs`, `answers.rs`,
+//! `xwayland/bridge.rs` and `xwayland/xdnd.rs`; on Yuna's side, `xwayland/mod.rs` gives it
+//! its turns and takes its start and end, and `windows.rs`, `answers.rs`,
 //! `selections.rs` and `drags.rs`, in `xwayland/` too, take the other events and send the
 //! commands.
 
 use std::os::fd::OwnedFd;
-use std::time::Duration;
 
 use uwui_x11::protocol::xproto::Window;
 
@@ -20,7 +19,7 @@ use crate::xwayland::bridge::{Selection, WaylandReader};
 use crate::xwayland::drag_session::DragAction;
 use crate::xwayland::properties::{Properties, X11Rect};
 
-/// What the manager's thread posts to Yuna's loop. Nothing is posted of a window made past its
+/// What the manager posts to Yuna. Nothing is posted of a window made past its
 /// client's [`MAX_PROPERTIES_PER_CLIENT`](super::MAX_PROPERTIES_PER_CLIENT): Yuna never knows it.
 #[derive(Debug)]
 pub(crate) enum ManagerEvent {
@@ -151,12 +150,7 @@ pub(crate) enum ManagerEvent {
         drag: u64,
         performed: Option<DragAction>,
     },
-    /// On the manual clock, the manager's earliest time limit changed, a transfer's or a
-    /// drag's: its time on Yuna's clock, or none. Yuna arms its clock for it, so that an advance
-    /// stops at it, and sends the manager the time it reaches, at its end (`serve.rs`). Never
-    /// posted on the real clock.
-    NextLimit(Option<Duration>),
-    /// The thread ends, for this reason.
+    /// It stopped, for this reason: its last event.
     Stopped(Stop),
 }
 
@@ -197,7 +191,6 @@ impl ManagerEvent {
             | ManagerEvent::WaylandDragStatus { .. }
             | ManagerEvent::ReadWaylandDrag { .. }
             | ManagerEvent::WaylandDragEnded { .. }
-            | ManagerEvent::NextLimit(_)
             | ManagerEvent::Stopped(_) => None,
         }
     }
@@ -221,15 +214,15 @@ pub(crate) enum StateAction {
     Toggle,
 }
 
-/// Why the manager's thread ended.
+/// Why the manager stopped.
 #[derive(Debug)]
 pub(crate) enum Stop {
     /// Xwayland closed the connection: it is ending.
     Closed,
-    /// Yuna let it go.
-    Released,
     /// Something failed; its reason.
     Failed(String),
+    /// It panicked.
+    Panicked,
 }
 
 /// The states a window is told: `_NET_WM_STATE`, and `WM_STATE` for `minimised`.

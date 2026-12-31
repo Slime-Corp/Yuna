@@ -63,8 +63,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   [its file](plan/m2.15-the-other-protocols.md) lists, each merged alone. The first, activation, is done.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
-- **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones, M2.30, M2.34 and M2.29, begin beside
-  2a, one at a time, as a session of 2a ends; the others wait for 2a's gate.
+- **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones begin beside
+  2a, one at a time, as a session of 2a ends: M2.30, done on 2026-12-31 ([the test machine](rules/test-machine.md)), then M2.34 and M2.29. The others wait
+  for 2a's gate.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
   ([owner runs](owner-runs.md)).
 - **Next: M2.13**, [xdg-shell and popups](plan/m2.13-xdg-shell-and-popups.md) ([the order](plan/README.md)).
@@ -79,7 +80,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 |---|---|---|
 | 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
 | 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.18, M2.20 to M2.24, M2.26 to M2.28 done |
-| 2b | A desktop to log in to | Framed; after 2a's gate, but for three milestones |
+| 2b | A desktop to log in to | M2.30 done; after 2a's gate, but for two more milestones |
 | 2c | The features | After 2b's gate |
 
 ## Ideas

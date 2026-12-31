@@ -5,9 +5,7 @@
 //! mode, for tests and for `yuna mcp --manual-clock`, time starts at the real monotonic time and
 //! moves only when [`Compositor::advance`](crate::Compositor::advance) moves it, a test's call or
 //! MCP's `clock` tool, which never moves it past real time; every deadline it passes runs, at its
-//! own time, in order, but an X11 manager's limit: the manager, on a thread of its own, is sent
-//! the time the advance reaches, at its end (`xwayland/manager/`). Either way, nothing is armed
-//! at rest.
+//! own time, in order. Either way, nothing is armed at rest.
 
 use std::time::Duration;
 
@@ -41,17 +39,15 @@ pub enum Deadline {
     Cursors,
     /// When the connections refused since the last told are told (`seats.rs`).
     Refusals,
-    /// On the manual clock, the earliest time limit of a seat's X11 manager, a transfer's or a
-    /// drag's, as the manager last told Yuna (`xwayland/manager/`). An advance stops at it, a
-    /// wake named, and sends the manager the time it reaches, at its end.
+    /// The earliest time limit of a seat's X11 manager, a transfer's or a drag's (`xwayland/manager/`): the manager has
+    /// a turn then.
     X11Manager(SeatId),
     /// When what failed is tried again: an output's drawing, or opening a GPU that was lost
     /// (`recovery.rs`).
     Again,
 }
 
-/// `CLOCK_MONOTONIC`'s time: what the clock reads, and, holding no clock, the thread of an X11
-/// manager (`xwayland/manager/time.rs`).
+/// `CLOCK_MONOTONIC`'s time: what the clock reads.
 pub(crate) fn monotonic_now() -> Duration {
     let now = clock_gettime(ClockId::Monotonic);
     // Never negative: it counts from the boot.
