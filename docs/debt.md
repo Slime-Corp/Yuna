@@ -964,10 +964,6 @@ Yuna's code were not traced, but where one is named.
 
   A passive grab on the proxy that replays the press was tried and not finished. Kept: the owner's
   choice; looked at again at Stage 2a, M2.17, with Yuna's own X11 window manager.
-- An X11 window just opened covers, in X11, the windows Yuna draws beside it, until the manager has
-  moved it, some milliseconds on a loaded machine: a press then goes to it, not to the X11 window
-  drawn under the pointer. The stories of `x11_drags.rs` wait for the place. Paid at Stage 2a, M2.17
-  (the X11 manager, a task).
 - `finish` on an offer of a selection is ignored, where `wl_data_offer` makes it an error; a source's
   `target` may name a type it never offered, as its target said it. No toolkit is known to do
   either. Kept.
@@ -1067,17 +1063,11 @@ Yuna's code were not traced, but where one is named.
   of one X11 client, each title and class kept to 4 KiB, about 35 KiB a window measured on Yuna's
   side, and Xwayland's own 194 KiB ([measurements](measurements.md)). A program that opens many
   connections multiplies it. A window past the 1,000 is never shown, even after its client's
-  other windows go, and its surface gets no frame callbacks: a program that paces it with
-  Present might wait on it, not checked. Unmapped windows of a Wayland client are left unbounded
-  until Stage 2a, M2.16, the owner chose on 2026-11-18 ([above](#the-headless-compositor)). The
-  missing frame callbacks of a window past the 1,000 are paid at Stage 2a, M2.17 (the X11 manager, a
-  task).
-- Override-redirect windows past their client's 1,000, or past the menus' caps, are not lowered:
-  they may lie above windows Yuna shows and take their clicks. A managed window past the 1,000
-  made override-redirect and raised stays on top until the next full restack, which sends one
-  `ConfigureWindow` for each mapped window past the limit, their number unbounded (4,000 in the
-  flood story). Stacking the new bottom just below the old one, when it stays mapped, would need
-  one. Paid at Stage 2a, M2.17 (the X11 manager, a task).
+  other windows go. Unmapped windows of a Wayland client are left unbounded
+  until Stage 2a, M2.16, the owner chose on 2026-11-18 ([above](#the-headless-compositor)).
+- An override-redirect window past the menus' caps, within its client's 1,000, is not lowered: it may lie above
+  windows Yuna shows and take their clicks. Kept: it shows once another menu goes, at its place in X11's
+  stacking, which lowering it would lose; and only a program with 64 menus open reaches a cap.
 - An X11 client's `_NET_ACTIVE_WINDOW` is taken as xdg-activation without a token: the window
   takes the focus only when its client has it already; a pager's request (source 2) is no better.
   Revisited at Stage 2c, with Hollow's taskbar.

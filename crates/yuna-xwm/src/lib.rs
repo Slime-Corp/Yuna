@@ -15,7 +15,8 @@
 //!    pixels.
 //! 4. The drags' proxy, unmapped (`xdnd.rs`), and XFixes' selection events on the manager's
 //!    window, for `CLIPBOARD`, `PRIMARY` and `XdndSelection`: no X11 client's selection or drag
-//!    goes unseen (`bridge.rs`).
+//!    goes unseen (`bridge.rs`). The floor, unmapped too, which divides X11's stacking:
+//!    the windows Yuna stacks lie above it.
 //! 5. Composite's manual redirection of the root's windows, and SubstructureRedirect on the root:
 //!    Yuna draws and places X11 windows.
 //! 6. `_NET_SUPPORTED`, `_NET_SUPPORTING_WM_CHECK`, and the root's empty `_NET_CLIENT_LIST`,
@@ -33,10 +34,9 @@
 //! `_NET_ACTIVE_WINDOW`, `WM_CHANGE_STATE`, a ping's answer. It reads the properties of
 //! [`MAX_PROPERTIES_PER_CLIENT`] windows of one X11 client at most: a window made past them is
 //! followed without them, and Yuna is never told of it. The manager maps it when it asks, as
-//! Yuna maps a window past its client's limit in the layout, and it never shows: like that
-//! window, it lies below every window Yuna stacks, where it takes no click from one Yuna shows,
-//! and it is not in `_NET_CLIENT_LIST`. An override-redirect window past them maps itself, never
-//! asking, and is not lowered: it may lie above windows Yuna shows. Yuna decides, and its [`Command`]s come back through
+//! Yuna maps a window past its client's limit in the layout, and it never shows; it is not
+//! in `_NET_CLIENT_LIST`. Such a window, override-redirect or not, is kept below every window Yuna
+//! stacks, where it takes no click from one Yuna shows. Yuna decides, and its [`Command`]s come back through
 //! what Yuna owes the manager (`owed.rs`), bounded, which it takes in the turn that follows
 //! and between X11's events: map, configure with or without a sync request, let
 //! commits go, set the states, focus, close, ping, restack. A manager that stops taking them is ended
@@ -403,11 +403,12 @@ async fn run(wm: UnixStream, scale: f64, shared: Rc<Shared>) -> Result<Infallibl
     manager.serve().await
 }
 
-/// What taking charge made: the atoms, the manager's own window and the drags' proxy.
+/// What taking charge made: the atoms, the manager's own window, the drags' proxy and the floor.
 struct Charge {
     atoms: Atoms,
     own: Window,
     proxy: Window,
+    floor: Window,
 }
 
 /// Takes charge of Xwayland's root, in the order the module's documentation gives, and checks
@@ -448,6 +449,7 @@ async fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charg
     take_selection(connection, root, window, atoms._XSETTINGS_S0, &atoms)?;
 
     let proxy = xdnd::create_proxy(connection, root, &atoms).await?;
+    let floor = create_window(connection, root, 1, CreateWindowValues::default()).await?;
     let owners = SelectionEventMask::SET_SELECTION_OWNER
         | SelectionEventMask::SELECTION_WINDOW_DESTROY
         | SelectionEventMask::SELECTION_CLIENT_CLOSE;
@@ -501,6 +503,7 @@ async fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charg
         atoms,
         own: window,
         proxy,
+        floor,
     })
 }
 
@@ -604,8 +607,8 @@ struct Tracked {
     /// minimised it. Written only when it changes.
     iconic: bool,
     /// Whether it was made past its client's [`MAX_PROPERTIES_PER_CLIENT`]: its properties not
-    /// read, nothing of it posted to Yuna, and mapped by the manager when it asks, below every
-    /// window Yuna stacks, out of `_NET_CLIENT_LIST`.
+    /// read, nothing of it posted to Yuna, mapped by the manager when it asks, out of
+    /// `_NET_CLIENT_LIST`, and kept below the [floor](Manager::floor), whatever its client asks.
     past_limit: bool,
 }
 
@@ -616,6 +619,10 @@ struct Manager<'a> {
     root: Window,
     /// The manager's own window, which owns its selections; never followed.
     own: Window,
+    /// A window of the manager's own, never mapped, that marks a place in X11's stacking: every window
+    /// Yuna stacks lies above it, and below it those that Yuna never shows, or has not placed yet.
+    /// Never followed.
+    floor: Window,
     /// The bits of a resource id that name the resource within its client: the rest name the
     /// client.
     resource_mask: u32,
@@ -636,7 +643,7 @@ struct Manager<'a> {
     /// The order Yuna last stacked windows in, bottom to top.
     restacked: Vec<Window>,
     /// X11's stacking of the root's children, bottom to top, as its events say: the manager's
-    /// own window, the drags' proxy and every window it follows.
+    /// own window, the drags' proxy, the floor and every window it follows.
     order: Vec<Window>,
     /// Whether `clients` or `stacking` changed since the root's lists were last set.
     lists_changed: bool,
@@ -654,7 +661,12 @@ struct Manager<'a> {
 
 impl<'a> Manager<'a> {
     fn new(connection: &'a ManagerConnection, charge: Charge, shared: &'a Shared) -> Manager<'a> {
-        let Charge { atoms, own, proxy } = charge;
+        let Charge {
+            atoms,
+            own,
+            proxy,
+            floor,
+        } = charge;
         let root = connection.root;
         let xres = connection.has(&res::EXTENSION);
         if !xres {
@@ -669,6 +681,7 @@ impl<'a> Manager<'a> {
             atoms,
             root,
             own,
+            floor,
             resource_mask: connection.resource_mask,
             xres,
             sync,
@@ -678,8 +691,8 @@ impl<'a> Manager<'a> {
             clients: Vec::new(),
             stacking: Vec::new(),
             restacked: Vec::new(),
-            // Both made before any client's window, the proxy after the manager's own.
-            order: vec![own, proxy],
+            // All made before any client's window, in this order.
+            order: vec![own, proxy, floor],
             lists_changed: false,
             shared,
             bridge: Bridge::new(connection, shared, atoms, root, own),

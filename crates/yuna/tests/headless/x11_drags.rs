@@ -276,8 +276,8 @@ impl DragSeat {
         (client, window, described.id)
     }
 
-    /// Waits until X11 has `window` where Yuna draws it. Until its manager has moved it there, a
-    /// window just opened may cover another in X11, and take its presses (`docs/debt.md`).
+    /// Waits until X11 has `window` where Yuna draws it: a press on it before its manager has moved it
+    /// there would name a place where X11 has another.
     fn placed_in_x11(&mut self, client: X11Client, window: Window, id: WindowId) -> X11Client {
         let scale = self.x11_scale();
         let (output, rect) = self.drawn(id);
