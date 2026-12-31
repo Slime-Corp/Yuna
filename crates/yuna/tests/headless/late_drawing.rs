@@ -18,7 +18,7 @@ use yuna_core::rest::Source;
 use yuna_core::{Compositor, HeldFrames, PageLimits};
 use yuna_types::WindowId;
 
-use crate::client::{Client, Parent, Placement};
+use crate::client::{Client, Feedback, Parent, Placement};
 use crate::popups::pixel;
 use crate::{
     BLUE, LEAD, OUTPUT, RED, TILE, advance_to, assert_rests, boundary, manual_compositor, millis,
@@ -264,6 +264,38 @@ fn a_synchronised_subsurfaces_drawing_holds_its_window() {
     assert_eq!(shown(&mut compositor), BLUE);
     assert_eq!(shown_on_subsurface(&mut compositor), WHITE);
     assert_rests(&mut compositor);
+}
+
+/// Presentation feedback asked of a synchronised subsurface waits for its window's commit, which takes
+/// its last content alone: the feedback of the content before is discarded then.
+#[test]
+fn a_synchronised_subsurfaces_feedback_waits_for_its_window() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let window = red_window(&mut compositor, &mut client);
+    let sub = client.add_subsurface(window);
+    client.commit(window);
+    settle(&mut compositor, &mut client);
+    client.subsurface(sub).role.set_sync();
+
+    let before = client.window(window).feedback.len();
+    let surface = client.subsurface(sub).surface.clone();
+    for colour in [WHITE, BLUE] {
+        attach_to(&mut client, &surface, 50, colour);
+        client.request_feedback_of(&surface, window);
+        surface.commit();
+    }
+    settle(&mut compositor, &mut client);
+    assert_eq!(client.window(window).feedback.len(), before);
+
+    client.commit(window);
+    settle(&mut compositor, &mut client);
+    let [Feedback::Discarded, Feedback::Presented { .. }] =
+        client.window(window).feedback[before..]
+    else {
+        panic!("{:?}", client.window(window).feedback);
+    };
+    assert_eq!(compositor.presentation_records(), 0);
 }
 
 /// A synchronised subsurface that commits again before its window: its image before can never show,
