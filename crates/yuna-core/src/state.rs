@@ -970,6 +970,8 @@ impl State {
                 }
             }
         }
+        // A bar may have moved.
+        self.place_reactive_popups();
         errored
     }
 

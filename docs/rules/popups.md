@@ -14,6 +14,10 @@ What a menu's grab gives and takes is [the seat's](seat.md#popups); what its cli
   before what hangs from it in its window's list, which has no cycle: nothing walks a chain of parents.
 - **Its place is worked out when it commits, never when it is drawn.** A frame reads a list, without a search nor an allocation. The
   place is the one that its client last acknowledged: moved sooner, a menu would show its old picture at its new place.
+- **A reactive popup is told its new place once, where its window goes**, as it or its output moves, or as the menu it is on does; not each
+  step of the way: its client would answer places already left. Hidden with its window, it is told nothing. One that is not reactive stays
+  where it was placed on its window. Checked by `a_reactive_popup_is_placed_again_as_its_window_moves` and
+  `a_reactive_popup_follows_the_popup_it_is_on`.
 - **A popup destroyed while another on it is open is its client's error**, `not_the_topmost_popup`, at once. One told that it is done is open no
   more: a client may destroy those in any order. Checked by `popups_misused_take_nothing_down`.
 - **A popup unmapped closes untold, and may show again**, as xdg-shell has it: only those on it are dismissed. Checked by
@@ -47,5 +51,4 @@ A bar, a dock or a wallpaper opens menus too (`get_popup`). The rules above hold
 
 ## Not built yet
 
-- **The popups that follow their window, and those across two outputs**: M2.13
-  ([plan](../plan/m2.13-xdg-shell-and-popups.md)). Until then they are placed once, and cut at their output's edge.
+- **The popups across two outputs**: M2.13 ([plan](../plan/m2.13-xdg-shell-and-popups.md)). Until then they are cut at their output's edge.

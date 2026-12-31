@@ -9,7 +9,8 @@
 //!
 //! A popup is placed at its initial commit and when it asks to be placed again (`reposition`): the
 //! positioner's rules, then its constraint adjustments against the output its window is shown
-//! on (`popups/place.rs`). That commit gets its configure; its first buffer shows it. Its commits arm its
+//! on (`popups/place.rs`). One whose client asks it (`set_reactive`) is also as its window, its output or
+//! the popup it is on moves, if that changes its place. That commit gets its configure; its first buffer shows it. Its commits arm its
 //! window's output, and its frame callbacks and presentation feedback go with its window's
 //! (`frames.rs`), at the hidden windows' rate when the window is hidden, never while it is
 //! minimised.
@@ -92,7 +93,10 @@ impl State {
         if !has_buffer(&parent) {
             self.apply_waiting(&parent);
         }
-        if self.place_popup(&root, &id_of(&parent), &surface).is_none() {
+        if self
+            .place_popup(&id_of(&root), &id_of(&parent), &surface)
+            .is_none()
+        {
             return Err("its window is not mapped, or its positioner has nonsense values");
         }
         self.popups
@@ -137,12 +141,15 @@ impl State {
         }
         let in_parent = self.xdg_shell.popup_corner(&surface);
         let geometry = self.xdg_shell.geometry(&surface).unwrap_or_default();
-        self.popups.moved(&surface, in_parent, geometry.at);
+        let moves_those_on_it = self.popups.moved(&surface, in_parent, geometry.at);
         if commit == PopupCommit::First {
             self.place_and_configure_popup(&surface);
         }
         if let Some(root) = self.root_of_popup(popup_surface) {
             self.schedule_for_commit(&root, surfaces);
+            if moves_those_on_it {
+                self.place_reactive_popups_of(&id_of(&root));
+            }
         }
     }
 
@@ -152,12 +159,47 @@ impl State {
         let Some(popup) = self.popups.get(surface) else {
             return;
         };
-        let parent = popup.parent().clone();
-        let root = self.root_of_popup(&popup.shown);
-        let place = root.and_then(|root| self.place_popup(&root, &parent, surface));
+        let root = self.popups.root_of(surface);
+        let place = root.and_then(|root| self.place_popup(root, popup.parent(), surface));
         match place {
             Some(place) => self.tell_popup_place(surface, place),
             None => self.dismiss_popup(surface),
+        }
+    }
+
+    /// Places again the reactive popups whose place changed with that of a window, a layer surface or an
+    /// output. What moves is followed once, to where it goes: a menu told each step would never catch up.
+    pub(crate) fn place_reactive_popups(&mut self) {
+        if self.popups.is_empty() {
+            return;
+        }
+        for root in self.popups.roots().cloned().collect::<Vec<_>>() {
+            self.place_reactive_popups_of(&root);
+        }
+    }
+
+    /// As [`State::place_reactive_popups`], those of the window or the layer surface `root`. None while it is
+    /// not shown: they would be placed by nothing, then again as it shows.
+    fn place_reactive_popups_of(&mut self, root: &ObjectId) {
+        let is_reactive = |popup: &&Popup<WlSurface>| {
+            let positioner = self.xdg_shell.popup_positioner(popup.surface());
+            positioner.is_some_and(|it| it.is_reactive)
+        };
+        let mut reactive = self.popups.of(root).iter().filter(is_reactive).peekable();
+        if reactive.peek().is_none() {
+            return;
+        }
+        let Some(area) = self.output_area(root) else {
+            return;
+        };
+        let moved = reactive.filter_map(|popup| {
+            let surface = popup.surface();
+            let told = self.xdg_shell.popup_told(surface)?;
+            let place = self.place_popup_in(Some(area), root, popup.parent(), surface)?;
+            (place != told).then(|| (surface.clone(), place))
+        });
+        for (surface, place) in moved.collect::<Vec<_>>() {
+            self.tell_popup_place(&surface, place);
         }
     }
 
@@ -301,18 +343,30 @@ impl State {
     /// parent, whose surface is `parent`: by its positioner, kept within the output its root is
     /// shown on as its constraint adjustments allow. None when it cannot be placed: nonsense values, a
     /// root that is not shown, or a parent popup that is closed.
-    fn place_popup(&self, root: &WlSurface, parent: &ObjectId, popup: &ObjectId) -> Option<Place> {
+    fn place_popup(&self, root: &ObjectId, parent: &ObjectId, popup: &ObjectId) -> Option<Place> {
+        let area = self.output_area(root);
+        let window = root.raw().and_then(|root| self.toplevels.get(root)?.window);
+        // A window shown on no output has nothing to keep its popups within.
+        if area.is_none() && window.is_none() {
+            return None;
+        }
+        self.place_popup_in(area, root, parent, popup)
+    }
+
+    /// As [`State::place_popup`], kept within `area`, from the root's window geometry, if there is one.
+    fn place_popup_in(
+        &self,
+        mut area: Option<Place>,
+        root: &ObjectId,
+        parent: &ObjectId,
+        popup: &ObjectId,
+    ) -> Option<Place> {
         let positioner = self.xdg_shell.popup_positioner(popup)?;
         if !positioner.is_sane() {
             return None;
         }
-        // A window shown on no output has nothing to keep its popups within.
-        let mut area = match self.toplevels.get(&root.id()) {
-            Some(toplevel) => self.window_output_area(toplevel.window?, toplevel.shown_on),
-            None => Some(self.layer_output_area(&id_of(root))?),
-        };
-        // Where the parent's window geometry is, from the toplevel's.
-        let (x, y) = if *parent == id_of(root) {
+        // Where the parent's window geometry is, from the root's.
+        let (x, y) = if parent == root {
             (0, 0)
         } else {
             self.popups.get(parent)?.at
@@ -322,6 +376,15 @@ impl State {
             area.y.at = area.y.at.saturating_sub(y);
         }
         Some(positioner.place(area))
+    }
+
+    /// The output that shows the window or the layer surface `root`, from its window geometry's corner; none
+    /// while none does.
+    fn output_area(&self, root: &ObjectId) -> Option<Place> {
+        match root.raw().and_then(|root| self.toplevels.get(root)) {
+            Some(toplevel) => self.window_output_area(toplevel.window?, toplevel.shown_on),
+            None => self.layer_output_area(root),
+        }
     }
 
     /// The output `window` is shown on, from the window geometry's top-left corner, in whole

@@ -138,10 +138,8 @@ read again.
   handling goes, at Stage 2a, M2.16.
 - **A window that opens and unmaps between two rounds of the loop is told to agents without its title nor its application id**: its
   client's commit forgets them before the window closes. Kept: such a window was never seen.
-- A popup is placed at its first commit and when it asks again; a reactive popup
-  (`set_reactive`) is not placed again when its window moves or resizes. A popup of a window
-  shown on no output is placed without constraint. Taken up with Yuna's own popups at Stage 2a,
-  M2.13 (xdg-shell and popups).
+- A popup of a window shown on no output is placed without constraint, and stays so once the window shows, unless it is reactive or
+  asks again. Kept: menus open on windows that are seen.
 - A subsurface whose parent's surface is destroyed, and that lives on, is not told that it left its output, and counts as shown there:
   Smithay cuts it from its parent before Yuna hears of it. Shown again elsewhere, it is told the new output and still not that it left
   the old: its client may draw it for the finer of the two scales. Taken up with the surfaces' own store at Stage 2a, M2.16 (the store,

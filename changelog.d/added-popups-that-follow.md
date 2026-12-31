@@ -1,0 +1,1 @@
+- A menu whose program asks it (`xdg_positioner.set_reactive`) is placed again as its window moves, so that it stays on the screen.

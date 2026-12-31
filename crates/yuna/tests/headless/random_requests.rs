@@ -178,6 +178,7 @@ struct RandomPlacement {
     gravity: u32,
     adjustment: u32,
     offset: (i32, i32),
+    is_reactive: bool,
 }
 
 /// An object the client may destroy, in any order.
@@ -482,15 +483,19 @@ fn placement() -> impl Strategy<Value = RandomPlacement> {
         0..=8u32,
         0..=63u32,
         coordinate_pair(),
+        any::<bool>(),
     )
         .prop_map(
-            |(size, anchor_rect, anchor, gravity, adjustment, offset)| RandomPlacement {
-                size,
-                anchor_rect,
-                anchor,
-                gravity,
-                adjustment,
-                offset,
+            |(size, anchor_rect, anchor, gravity, adjustment, offset, is_reactive)| {
+                RandomPlacement {
+                    size,
+                    anchor_rect,
+                    anchor,
+                    gravity,
+                    adjustment,
+                    offset,
+                    is_reactive,
+                }
             },
         )
 }
@@ -504,15 +509,19 @@ fn menu_placement() -> impl Strategy<Value = RandomPlacement> {
         0..=8u32,
         0..=63u32,
         (-50..=50i32, -50..=50i32),
+        any::<bool>(),
     )
         .prop_map(
-            |(size, anchor_rect, anchor, gravity, adjustment, offset)| RandomPlacement {
-                size,
-                anchor_rect,
-                anchor,
-                gravity,
-                adjustment,
-                offset,
+            |(size, anchor_rect, anchor, gravity, adjustment, offset, is_reactive)| {
+                RandomPlacement {
+                    size,
+                    anchor_rect,
+                    anchor,
+                    gravity,
+                    adjustment,
+                    offset,
+                    is_reactive,
+                }
             },
         )
 }
@@ -714,6 +723,7 @@ impl RandomPlacement {
             gravity: Gravity::try_from(self.gravity).unwrap_or(Gravity::None),
             adjustment: ConstraintAdjustment::from_bits_truncate(self.adjustment),
             offset: self.offset,
+            is_reactive: self.is_reactive,
         }
     }
 }
@@ -1581,6 +1591,7 @@ fn popup_on_nothing() -> Request {
             gravity: 2,
             adjustment: 25,
             offset: (1989, 1477),
+            is_reactive: false,
         },
         grab: false,
     }

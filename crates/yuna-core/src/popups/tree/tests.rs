@@ -36,7 +36,9 @@ fn a_popup_that_moves_takes_those_on_it_along() {
     let mut popups = Popups::default();
     open(&mut popups, 1, None).unwrap();
     open(&mut popups, 2, None).unwrap();
-    popups.moved(&id(1), (10, 20), (0, 0));
+    assert!(popups.moved(&id(1), (10, 20), (0, 0)));
+    assert!(!popups.moved(&id(1), (10, 20), (1, 1)));
+    assert!(!popups.moved(&id(1), (10, 20), (0, 0)));
     open(&mut popups, 3, Some(1)).unwrap();
     popups.moved(&id(3), (5, 5), (2, 3));
     popups.moved(&id(1), (100, 200), (0, 0));
@@ -103,7 +105,9 @@ proptest! {
             match step {
                 0..3 => drop(open(&mut popups, popup, (parent != popup).then_some(parent))),
                 3..5 => drop(open(&mut popups, popup, None)),
-                5 | 6 => popups.moved(&id(popup), (by, by), (0, 0)),
+                5 | 6 => {
+                    popups.moved(&id(popup), (by, by), (0, 0));
+                }
                 7 => drop(popups.close(&id(popup))),
                 _ if by % 4 == 0 => drop(popups.close_all(&id(ROOT))),
                 _ => {}

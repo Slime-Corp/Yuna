@@ -147,7 +147,8 @@ pub enum WmBaseRequest {
     },
 }
 
-/// Requests on `xdg_positioner`, but those of reactive popups, which Yuna does not serve yet.
+/// Requests on `xdg_positioner`, but `set_parent_size` and `set_parent_configure`: they say what the parent
+/// is about to be, and the core knows it already, having asked it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PositionerRequest {
     /// The client destroys the positioner.
@@ -192,6 +193,8 @@ pub enum PositionerRequest {
         /// Down.
         y: i32,
     },
+    /// The popup is placed again as what decides its place changes.
+    SetReactive,
 }
 
 /// Requests on `xdg_surface`.

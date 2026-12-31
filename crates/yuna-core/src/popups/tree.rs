@@ -30,6 +30,10 @@ pub(crate) struct Popup<T> {
 }
 
 impl<T> Popup<T> {
+    pub(crate) fn surface(&self) -> &ObjectId {
+        &self.surface
+    }
+
     /// The surface it opened on, a popup's or its root.
     pub(crate) fn parent(&self) -> &ObjectId {
         &self.parent
@@ -145,23 +149,23 @@ impl<T> Popups<T> {
     }
 
     /// The popup of `surface` committed: its window geometry's corner is at `in_parent` from its
-    /// parent's, and at `geometry` in its own surface. Those that hang from it follow.
+    /// parent's, and at `geometry` in its own surface. Those that hang from it follow. True if they moved.
     pub(crate) fn moved(
         &mut self,
         surface: &ObjectId,
         in_parent: (i32, i32),
         geometry: (i32, i32),
-    ) {
+    ) -> bool {
         let popups = self.roots.get(surface);
         let Some(popups) = popups.and_then(|root| self.of_root.get_mut(root)) else {
-            return;
+            return false;
         };
         let Some(from) = popups.iter().position(|popup| popup.surface == *surface) else {
-            return;
+            return false;
         };
         popups[from].geometry = geometry;
         if popups[from].in_parent == in_parent {
-            return;
+            return false;
         }
         popups[from].in_parent = in_parent;
         // A parent comes before what hangs from it: its own place is right by then.
@@ -175,6 +179,7 @@ impl<T> Popups<T> {
                 corner.1.saturating_add(popup.in_parent.1),
             );
         }
+        true
     }
 
     /// Closes the popup of `surface` and those that hang from it: they are given, the topmost first.
@@ -215,7 +220,7 @@ impl<T> Popups<T> {
         closed
     }
 
-    /// Every root that has a popup, for tests.
+    /// Every root that has a popup.
     pub(crate) fn roots(&self) -> impl Iterator<Item = &ObjectId> {
         self.of_root.keys()
     }
