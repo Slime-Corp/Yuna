@@ -69,7 +69,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   [code](plan/m2.34-the-configuration.md) waits.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
   ([owner runs](owner-runs.md)).
-- **Next: M2.13**, [xdg-shell and popups](plan/m2.13-xdg-shell-and-popups.md) ([the order](plan/README.md)).
+- **M2.13, xdg-shell and popups**: under way, in the six parts of [its file](plan/m2.13-xdg-shell-and-popups.md). Part 1 is done.
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.
