@@ -8,8 +8,8 @@
 // Compiled three times: with `FILL` defined for a fill, which has no texture; with `VIDEO` for a buffer
 // in luma and chroma, a texture each; and without either for any other buffer.
 
-// The functions' parameters are `const`: glslang gives any other a variable, copied into at each call, and lavapipe
-// then held 0.27 to 0.65 MiB more at rest (docs/measurements.md).
+// The functions' parameters, but the samplers, are `const`: glslang gives any other a variable, copied into at each
+// call, and lavapipe held more memory with them (docs/measurements.md).
 
 // How a buffer is read (`Contents` in plan.rs).
 layout(constant_id = 0) const int CONTENTS = 1;

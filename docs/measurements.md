@@ -11,9 +11,9 @@ measured on one is never compared with a time measured on the other.
 
 ## M2.17 — Yuna's memory at rest on lavapipe (2026-12-31)
 
-`yuna --headless --output 3840x2160@120,1`, a release build of the parity shell, on GitHub's machines, each commit on one of them:
-the `Anonymous` of `/proc/<pid>/smaps` summed 4 s after the start, the median of nine runs. *By value*: the same commit, the
-parameters of `entry.frag`'s functions `const`.
+`yuna --headless --output 3840x2160@120,1`, a release build of the parity shell, each figure of the table on its own machine of
+GitHub's: the `Anonymous` of `/proc/<pid>/smaps` summed 4 s after the start, the median of nine runs. *By value*: the same commit,
+the parameters of `entry.frag`'s functions `const`.
 
 | Commit | As it was, KiB | By value | Change |
 |---|---:|---:|---:|
@@ -22,9 +22,12 @@ parameters of `entry.frag`'s functions `const`.
 | `c1e063e1` | 21,600 | 21,104 | −496 |
 | `44f76db6` | 21,596 | 21,324 | −272 |
 
-The parity baseline, `910898b7`, takes 21,348. The heap grows in steps: a change that has nothing to do with memory, or another
-machine, moves the figure by up to 250 KiB, and a run in seven to nine takes some 6 MiB more, at every commit, the baseline's too.
-So `Pss_Anon`, allowed 512 KiB over the baseline, can pass its limit by chance once `main` stands 300 KiB above. The real GPUs' drivers were not measured.
+The same commit read again on another machine moves by up to 240 KiB, and so may a change that has nothing to do with memory, the
+heap growing in steps: the gain is one of the four together, not a figure for each. The parity baseline, `910898b7`, takes 21,348
+(seven runs, on another machine still). The shader does not explain what was added since: `1930df89` has the baseline's.
+
+One run on each machine, at every commit, takes some 6 MiB more: most likely the first, Mesa's cache of shaders still empty. The
+medians are those of runs that found it full. The real GPUs' drivers were not measured.
 
 ## M2.24 — Yuna on its own event loop (2026-12-30)
 
