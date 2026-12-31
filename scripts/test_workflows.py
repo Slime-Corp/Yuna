@@ -8,7 +8,8 @@ The jobs that run real applications in Yuna beside CI, SlimeEngine's
 (.github/workflows/slimeengine.yml) and Opium's (.github/workflows/opium.yml), each run on every push
 that changes a file its test builds or reads. Each names what it leaves out (`paths-ignore`), so that
 a file added to Yuna runs it until someone says it cannot matter; this test checks that nothing it
-needs is left out.
+needs is left out. The test machine's (.github/workflows/desktop-tests.yml) names what it takes: it
+runs none of Yuna's code.
 
     python3 -I -m unittest discover -s scripts -p 'test_*.py'
 """
@@ -93,8 +94,10 @@ def push_filter(workflow_text):
     kind, patterns, inside = None, [], False
     for line in workflow_text.splitlines():
         stripped = line.strip()
-        if stripped in ("paths:", "paths-ignore:"):
-            kind, inside = stripped[:-1], True
+        # The list may have a name, by which another event takes the same (`&paths`, then `*paths`).
+        begins = re.fullmatch(r"(paths|paths-ignore):( &[a-z]+)?", stripped)
+        if begins:
+            kind, inside = begins.group(1), True
             continue
         if inside:
             item = re.fullmatch(r'-\s*"([^"]+)"', stripped)
@@ -229,6 +232,16 @@ class ApplicationJobs(unittest.TestCase):
             for name in ["crates/yuna-core/src/new_module.rs", "crates/new-crate/src/lib.rs", "build.rs"]:
                 with self.subTest(workflow=workflow, name=name):
                     self.assertTrue(runs_on(kind, patterns, name))
+
+    def test_every_file_of_the_test_machine_runs_its_job(self):
+        workflow = ".github/workflows/desktop-tests.yml"
+        kind, patterns = push_filter((ROOT / workflow).read_text(encoding="utf-8"))
+        self.assertEqual(kind, "paths")
+        needed = [name for name in tracked_files() if name.startswith("desktop-tests/")]
+        self.assertTrue(needed)
+        for name in needed + ["scripts/desktop-tests.sh", "flake.nix", "flake.lock", workflow]:
+            with self.subTest(name=name):
+                self.assertTrue(runs_on(kind, patterns, name))
 
     def test_the_patterns_follow_githubs_rules(self):
         self.assertTrue(glob_regex("**.md").fullmatch("docs/adr/0001-what-yuna-is.md"))

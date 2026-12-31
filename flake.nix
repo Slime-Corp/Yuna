@@ -318,6 +318,10 @@
         default = yuna;
       };
 
+      # The test machine, with a played screen and a real login (docs/rules/test-machine.md):
+      # scripts/desktop-tests.sh runs it, and `nix flake check` would too.
+      checks.${system}.desktop-tests = pkgs.testers.runNixOSTest ./desktop-tests/machine.nix;
+
       devShells.${system} = {
         default = pkgs.mkShell shell;
 
