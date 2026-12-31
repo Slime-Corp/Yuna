@@ -19,8 +19,8 @@
 //!   that has not reached that point within [`START_TIMEOUT`] is ended. Xwayland ends itself
 //!   [`XwaylandConfig::idle_seconds`] after its last X11 client leaves; it may also crash, be
 //!   killed, or be ended by Yuna when its manager fails or stalls: when it has taken none of the
-//!   commands Yuna owes it for [`MANAGER_STALL`], and still none [`STALL_RECHECK`] later, or when
-//!   they pass their bound (`yuna-xwm/src/owed.rs`). Its pidfd reaps it, or, in `yuna mcp`,
+//!   commands Yuna owes it for [`MANAGER_STALL`], and still none [`STALL_RECHECK`] later, its Xwayland not at work
+//!   meanwhile ([`LONGEST_ANSWER`]), or when they pass their bound (`yuna-xwm/src/owed.rs`). Its pidfd reaps it, or, in `yuna mcp`,
 //!   the reaping of every child gives its status ([`Xwayland::child_reaped`]); its Wayland
 //!   client goes, and the display is watched again.
 //! - **Paused**: after starts that fail in a row, the display waits before it is watched again
@@ -68,7 +68,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, WaitStatus};
 use yuna_clock::ClockMode;
 use yuna_loop::{After, LoopHandle, Ready, Rearm, Received, SourceKey};
-use yuna_process::{End, find_program, kill, kill_and_reap, reap};
+use yuna_process::{End, Work, find_program, kill, kill_and_reap, reap, work_of};
 use yuna_types::SeatId;
 
 use crate::clock::Deadline;
@@ -107,8 +107,8 @@ pub const MANAGER_GRACE: Duration = Duration::from_secs(5);
 
 /// How long a manager may go without taking any of the commands Yuna owes it before Yuna takes it
 /// as stalled and, after one more look [`STALL_RECHECK`] later, ends its Xwayland, as when it
-/// fails: its X11 programs then start a new one. A manager takes them in its next turn and between
-/// X11's events, once X11 answered what it asked, within milliseconds, within a second on a machine loaded far
+/// fails, unless that one is at work ([`LONGEST_ANSWER`]): its X11 programs then start a new one.
+/// A manager takes them in its next turn and between X11's events, once X11 answered what it asked, within milliseconds, within a second on a machine loaded far
 /// past its cores; one that waits on an Xwayland stopped or hung never does.
 pub const MANAGER_STALL: Duration = Duration::from_secs(10);
 
@@ -119,6 +119,11 @@ pub const MANAGER_STALL: Duration = Duration::from_secs(10);
 /// milliseconds, within a second on a machine loaded far past its cores, as [`MANAGER_STALL`]
 /// counts. A manager that is stalled takes nothing in either.
 pub const STALL_RECHECK: Duration = Duration::from_secs(1);
+
+/// How long a manager may go without taking any command while its Xwayland is at work, used the processor between
+/// two looks: it is slow, not hung, and to end it would end every X11 program of the seat. Thousands of windows opened
+/// at once kept one at work for 17 s on a loaded machine. Past it, Xwayland is taken as one that never answers.
+pub const LONGEST_ANSWER: Duration = Duration::from_secs(60);
 
 /// How long Yuna gives turns to its managers and handles their events at a time, at most: as a round of its loop
 /// begins, when a manager's time limit comes, and once commands went to them. A burst of
@@ -399,9 +404,33 @@ struct XServer {
     /// The timer that checks, while its manager owes commands, that it
     /// takes them within [`MANAGER_STALL`].
     watchdog: Option<SourceKey>,
-    /// When the oldest command its manager owed was sent, once its watchdog found it stalled:
-    /// it is ended if it still owes that one [`STALL_RECHECK`] later.
-    stall_suspected: Option<Instant>,
+    /// What its watchdog saw once it found its manager stalled: it is ended if nothing moved
+    /// [`STALL_RECHECK`] later.
+    stall_suspected: Option<Suspicion>,
+}
+
+/// What a manager's watchdog saw of a stall.
+#[derive(Debug, Clone, Copy)]
+struct Suspicion {
+    /// When the oldest command the manager owed was sent.
+    since: Instant,
+    /// What its Xwayland had worked by then; none when the kernel does not tell.
+    work: Option<Work>,
+}
+
+impl Suspicion {
+    /// Whether this one, seen `now`, asks for another look rather than for Xwayland's end: it is the first of that
+    /// stall, or Xwayland worked since `before`, the stall not [`LONGEST_ANSWER`] old yet.
+    fn asks_another_look(self, before: Option<Suspicion>, now: Instant) -> bool {
+        let Some(before) = before.filter(|before| before.since == self.since) else {
+            return true;
+        };
+        let at_work = match (self.work, before.work) {
+            (Some(work), Some(earlier)) => work.went_on_since(earlier),
+            _ => false,
+        };
+        at_work && now.saturating_duration_since(self.since) < LONGEST_ANSWER
+    }
 }
 
 impl XServer {
@@ -813,7 +842,8 @@ impl Xwayland {
     /// Manager `id`'s watchdog came due: if it has taken none of Yuna's commands for
     /// [`MANAGER_STALL`], it is stalled; it is looked at once more
     /// [`STALL_RECHECK`] later, and if it still owes the same oldest command, its Xwayland ends
-    /// as when it fails. If it took some since, its watchdog counts from the oldest it owes now.
+    /// as when it fails, unless it is at work ([`LONGEST_ANSWER`]): it is then looked at again as much later. If the
+    /// manager took some since, its watchdog counts from the oldest it owes now.
     fn stalled(&mut self, id: u64, handle: &LoopHandle<State>) {
         let Some(xserver) = self.servers.get_mut(&id) else {
             return;
@@ -828,8 +858,12 @@ impl Xwayland {
             xserver.arm_watchdog(id, due, handle);
             return;
         }
-        if xserver.stall_suspected != Some(since) {
-            xserver.stall_suspected = Some(since);
+        let seen = Suspicion {
+            since,
+            work: work_of(xserver.pid),
+        };
+        let before = xserver.stall_suspected.replace(seen);
+        if seen.asks_another_look(before, now) {
             xserver.arm_watchdog(id, now + STALL_RECHECK, handle);
             return;
         }
@@ -1446,6 +1480,33 @@ mod tests {
             crate::MAX_WINDOWS_PER_CLIENT
         );
         assert_eq!(yuna_xwm::MAX_WINDOWS_COMMANDED, crate::MAX_WINDOWS);
+    }
+
+    #[test]
+    fn a_stall_is_looked_at_again_while_xwayland_works_for_a_minute_at_most() {
+        let own = rustix::process::getpid();
+        let work = work_of(own).expect("this process works");
+        let later = loop {
+            let later = work_of(own).expect("this process works");
+            if later.went_on_since(work) {
+                break later;
+            }
+        };
+        let since = Instant::now();
+        let seen = |work| Suspicion { since, work };
+        let (before, at) = (seen(Some(work)), since + MANAGER_STALL + STALL_RECHECK);
+        assert!(before.asks_another_look(None, at), "the first look");
+        assert!(seen(Some(later)).asks_another_look(Some(before), at));
+        assert!(!seen(Some(later)).asks_another_look(Some(before), since + LONGEST_ANSWER));
+        assert!(!seen(None).asks_another_look(Some(before), at), "gone");
+        let of_another = Suspicion {
+            since: since + STALL_RECHECK,
+            work: Some(work),
+        };
+        assert!(
+            of_another.asks_another_look(Some(before), at),
+            "a new stall"
+        );
     }
 
     /// A slice of `length`, on the real clock.

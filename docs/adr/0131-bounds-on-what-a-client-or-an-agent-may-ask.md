@@ -61,7 +61,8 @@ cannot be sent and the display ends the client.
 - What Yuna owes a manager is bounded: the latest focus, stacking and selection of each kind
   replace the one owed, and the rest is held to 8 MiB. A manager that takes none of Yuna's
   commands for 10 s while some wait, and still none a second later, or is owed past the bound,
-  has its Xwayland ended, which starts again at the seat's next X11 connection. Nothing of this
+  has its Xwayland ended, which starts again at the seat's next X11 connection; one that is
+  [slow, not hung](../rules/when-an-xwayland-is-ended.md), is left longer. Nothing of this
   is armed while the manager keeps up.
 - A sync request waits 100 ms at most; a window that does not answer is drawn again as it is. A
   ping waits 5 s, EWMH's suggestion; a window that does not answer is marked unresponsive, never

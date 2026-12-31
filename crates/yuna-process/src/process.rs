@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::io::{Errno, FdFlags};
 use rustix::process::{
-    Resource, Rlimit, Signal, WaitId, WaitIdOptions, WaitStatus, getrlimit, setrlimit,
+    Pid, Resource, Rlimit, Signal, WaitId, WaitIdOptions, WaitStatus, getrlimit, setrlimit,
 };
 
 /// How many processes above a client its lineage follows before giving up: deeper trees are not
@@ -350,6 +350,42 @@ pub(crate) fn stat_of(pid: i32) -> Option<ProcessStat> {
     read_stat(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
+/// What a process does with the processor, looked at twice: one stopped, or waiting for something that never
+/// comes, has not moved between; one at work has, however slow the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Work {
+    /// Whether its first thread runs, or waits for a processor.
+    runs: bool,
+    /// The processor time its threads took so far, in the kernel's ticks, of 10 ms most often.
+    ticks: u64,
+}
+
+impl Work {
+    /// Whether it worked since it was `before`.
+    pub fn went_on_since(self, before: Work) -> bool {
+        self.runs || self.ticks > before.ticks
+    }
+}
+
+/// The work of process `pid`, as `/proc` gives it now; none once it is gone and reaped.
+pub fn work_of(pid: Pid) -> Option<Work> {
+    let pid = pid.as_raw_nonzero();
+    read_work(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The work that a `/proc/<pid>/stat` line tells: `utime` and `stime` are its 14th and 15th fields.
+fn read_work(stat: &str) -> Option<Work> {
+    let mut fields = fields_after_name(stat)?;
+    let state = fields.next()?;
+    let mut times = fields.skip(10);
+    let user: u64 = times.next()?.parse().ok()?;
+    let system: u64 = times.next()?.parse().ok()?;
+    Some(Work {
+        runs: state == "R",
+        ticks: user.saturating_add(system),
+    })
+}
+
 /// Process `pid` and the processes above it up to Yuna, Yuna left out, nearest first, with
 /// `pid`'s process group, as `/proc` gives them now. Empty, with no group, when `pid` is not
 /// under Yuna: Yuna itself, a process elsewhere in the machine, or one gone already.
@@ -502,6 +538,31 @@ fn reap_within(pidfd: BorrowedFd<'_>, bound: Duration) -> Option<End> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_that_runs_or_ran_went_on_and_one_that_waits_did_not() {
+        let line = |state: &str, user: u64, system: u64| {
+            format!(
+                "42 (X) wayland) {state} 7 42 42 0 -1 4194560 900 0 0 0 {user} {system} 0 0 39 19 1"
+            )
+        };
+        let work =
+            |state, user, system| read_work(&line(state, user, system)).expect("a stat line");
+        let before = work("S", 30, 5);
+        assert!(!work("S", 30, 5).went_on_since(before), "asleep");
+        assert!(!work("T", 30, 5).went_on_since(before), "stopped");
+        assert!(
+            work("R", 30, 5).went_on_since(before),
+            "waits for a processor"
+        );
+        assert!(work("S", 31, 5).went_on_since(before));
+        assert!(work("S", 30, 6).went_on_since(before));
+        assert_eq!(
+            read_work("42 (cut) S 7 42 42 0 -1 4194560 900 0 0 0 30"),
+            None
+        );
+        assert!(work_of(rustix::process::getpid()).is_some());
+    }
 
     #[test]
     fn a_process_killed_is_reaped_and_one_still_running_left_at_the_bound() {
