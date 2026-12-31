@@ -31,11 +31,12 @@ use x11rb::protocol::xproto::{
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
 use yuna_core::{
-    AGENT_SEAT, Compositor, Config, Counters, MAX_MENUS_PER_CLIENT, MAX_WINDOWS_PER_CLIENT,
-    OutputMode, X11Display, XwaylandConfig,
+    AGENT_SEAT, Compositor, Config, Counters, MAX_MENUS_PER_CLIENT, OutputMode, X11Display,
+    XwaylandConfig,
 };
 use yuna_ipc::{Caller, Command, MAX_EVENT_TEXT};
 use yuna_types::{OutputId, Rect, SeatId, WindowId};
+use yuna_xwm::MAX_PROPERTIES_PER_CLIENT;
 
 use crate::client::Client;
 use crate::x11_client::{Image, PATIENCE, WindowSpec, X11Client, connect, step, step_pumping};
@@ -904,7 +905,7 @@ fn five_thousand_windows_and_menus_hold_the_caps_and_stall_no_frame() {
     let sent_in = flood_started.elapsed();
     // Yuna takes them while the sentinel animates on: until a thousand are open, then half a
     // second more.
-    run_until("the windows open", MAX_WINDOWS_PER_CLIENT, || {
+    run_until("the windows open", MAX_PROPERTIES_PER_CLIENT, || {
         animation.round(&mut hostile.compositor, &mut hostile.sentinel);
         hostile.hostile_windows()
     });
@@ -915,7 +916,7 @@ fn five_thousand_windows_and_menus_hold_the_caps_and_stall_no_frame() {
     }
     assert_eq!(
         hostile.hostile_windows(),
-        MAX_WINDOWS_PER_CLIENT,
+        MAX_PROPERTIES_PER_CLIENT,
         "the cap holds"
     );
 

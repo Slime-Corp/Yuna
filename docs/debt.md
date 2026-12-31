@@ -1080,10 +1080,6 @@ Yuna's code were not traced, but where one is named.
 - Commands to a manager go at the end of the round that made them; the X11 focus and a window's
   place reach Xwayland on its manager's connection, the keyboard's `enter` on its Wayland one, in
   no set order between them. Kept: no client found that depends on the order.
-- Two X11 stories, `the_x11_cap_counts_x11_clients_not_xwayland` and the 5,000-window flood of
-  `x11_misbehaving.rs`, name the layout's 1,000 where the properties' bound,
-  `MAX_PROPERTIES_PER_CLIENT`, of the same figure, stops the windows. Paid at Stage 2a, M2.17 (the
-  X11 manager, a task).
 
 ## Architecture
 
