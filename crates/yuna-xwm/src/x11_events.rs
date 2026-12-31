@@ -1,12 +1,12 @@
 //! The manager's handling of X11's events: the windows it follows, from their creation to their
 //! destruction, what they ask, their properties' changes, X11's stacking of the root's children,
 //! and the client messages it takes; the selections' and the drags' events go on to
-//! `xwayland/bridge.rs` and `xwayland/xdnd.rs`.
+//! `bridge.rs` and `xdnd.rs`.
 //!
 //! It is apart from Yuna's commands (`commands.rs`), so that what X11 tells the manager and what
 //! Yuna asks of it read one at a time. `serve.rs` reads the events and hands each to
 //! [`Manager::event`]; `reading.rs` reads the properties they call for; the state they change is
-//! the parent module's.
+//! `lib.rs`'s.
 
 use uwui_x11::connection::{Failure as Refusal, Happened};
 use uwui_x11::protocol::Event;
@@ -21,7 +21,7 @@ use super::reading::Read;
 use super::{
     Failure, ICONIC_STATE, MAX_PROPERTIES_PER_CLIENT, Manager, NONE, Tracked, WITHDRAWN_STATE,
 };
-use crate::xwayland::properties::{Properties, X11Rect};
+use crate::properties::{Properties, X11Rect};
 
 /// `_NET_WM_STATE`'s actions (EWMH, `_NET_WM_STATE`).
 const STATE_REMOVE: u32 = 0;

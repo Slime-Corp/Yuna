@@ -1,6 +1,6 @@
 Yuna, a Wayland compositor for Linux.
 
-Usage: yuna --headless [--agent-seat [--floating]] [--gpu[=NODE]]
+Usage: yuna --headless [--agent-seat [--floating] [--touch]] [--gpu[=NODE]]
                        [--animations | --reduced-motion] [--output MODE]... [--rest-audit]
        yuna mcp [--gpu[=NODE]] [--animations | --reduced-motion] [--output MODE]
                 [--manual-clock] [--rest-audit]
@@ -61,6 +61,9 @@ Options:
       --floating     With --headless --agent-seat: open the seat's Wayland (xdg-shell)
                      windows floating, at the size their clients choose and follow, larger
                      than an output if they ask, rather than tiled. X11 windows still tile.
+      --touch        With --headless --agent-seat: give the seat a touchscreen, for the touch
+                     tool of yuna msg call. Its programs then see one, and some look and act
+                     otherwise.
       --gpu[=NODE]   Draw on a GPU's render node rather than on the processor, through
                      Mesa's lavapipe: NODE's, such as /dev/dri/renderD128 or a link to it
                      in /dev/dri/by-path, or without NODE the primary GPU, the one the

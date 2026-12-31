@@ -1,5 +1,6 @@
-//! What each client was told of the pointer and the drag, and what one that stopped reading is owed:
-//! the difference between that and what is true, however much happened between the two.
+//! What each client was told of the pointer, the drag and where its fingers are, and what one that
+//! stopped reading is owed: the difference between that and what is true, however much happened
+//! between the two.
 
 use yuna_types::ClientId;
 
@@ -38,9 +39,9 @@ impl Told {
 }
 
 impl Seat {
-    /// `client` stopped reading: from now on it is owed a state. Its buttons, its keys and what the
-    /// keyboard enters are still sent. Not to be said of a client after [`Seat::client_gone`]: it would
-    /// be remembered for ever.
+    /// `client` stopped reading: from now on it is owed a state. Its buttons, its keys, what the
+    /// keyboard enters, and the fingers put down and lifted are still sent. Not to be said of a client
+    /// after [`Seat::client_gone`]: it would be remembered for ever.
     pub fn congested(&mut self, client: ClientId) {
         self.told_mut(client).congested = true;
     }
@@ -50,6 +51,8 @@ impl Seat {
         if self.is_congested(client) {
             self.told_mut(client).congested = false;
             self.settle(client, false, stamp, out);
+            self.tell_where_fingers_are(client, stamp, out);
+            self.end_touch_frame(out);
         }
     }
 

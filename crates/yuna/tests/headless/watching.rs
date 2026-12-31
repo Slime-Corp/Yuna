@@ -26,10 +26,16 @@ struct Story {
 
 impl Story {
     fn new(clock: ClockMode) -> Story {
+        Story::on_a_seat(clock, false)
+    }
+
+    /// One whose seat has a touchscreen, or not.
+    fn on_a_seat(clock: ClockMode, touch: bool) -> Story {
         let mut mcp = Mcp::new(clock);
         let created = mcp.call(
             "seat",
-            json!({"action": "create", "width": 640, "height": 360, "rate": 60, "scale": 1}),
+            json!({"action": "create", "width": 640, "height": 360, "rate": 60, "scale": 1,
+                   "touch": touch}),
         );
         let seat = created["json"]["seat"].as_u64().expect("a handle");
         let mut client = Client::connect(mcp.server.compositor());
@@ -524,6 +530,45 @@ fn a_press_on_a_stale_capture_is_refused() {
         .mcp
         .call("pointer", aimed(&story, "click", 65, 65, again));
     assert_eq!(done["isError"], json!(false), "{done}");
+}
+
+/// A finger is put down by a capture as a button is pressed: refused where the image was drawn again
+/// since. One that is down moves by it all the same.
+#[test]
+fn a_finger_aimed_at_a_stale_capture_is_refused() {
+    let mut story = Story::on_a_seat(ClockMode::Manual, true);
+    let capture = story.capture();
+    let aimed = |story: &Story, action: &str, x: u32| json!({"action": action, "seat": story.seat, "x": x, "y": 40, "capture": capture});
+    let fresh = aimed(&story, "tap", 30);
+    let done = story.mcp.call("touch", fresh);
+    assert_eq!(done["json"]["fingers"][0]["x"], json!(30.0), "{done}");
+    // One of the window alone, whose first pixel is not the output's: its place is the image's.
+    let ask = json!({"seat": story.seat, "window": 1});
+    let (of_window, _) = story.act("capture", ask, |_, _, _| {});
+    let tap = json!({"action": "tap", "seat": story.seat, "x": 10, "y": 40, "capture": of_window["json"]["capture"]});
+    let done = story.mcp.call("touch", tap);
+    let finger = &done["json"]["fingers"][0];
+    assert_eq!(
+        (&finger["x"], &finger["y"]),
+        (&json!(26.0), &json!(56.0)),
+        "{done}"
+    );
+
+    // The program draws (26, 36) to (66, 66) again, in the output's units.
+    story.draw((10, 20, 40, 30));
+    story.settle();
+    for action in ["down", "tap"] {
+        let stale = aimed(&story, action, 30);
+        let refused = story.mcp.call("touch", stale);
+        let reason = failure(&refused);
+        assert!(reason.contains("drawn again"), "{reason}");
+        assert_eq!(story.mcp.server.compositor().fingers(), []);
+    }
+    for (action, x) in [("down", 100), ("move", 30)] {
+        let call = aimed(&story, action, x);
+        let done = story.mcp.call("touch", call);
+        assert_eq!(done["isError"], json!(false), "{action}: {done}");
+    }
 }
 
 /// A window that moves, or an output that changes, is drawn again whole: a capture of before aims

@@ -4,6 +4,7 @@ use std::os::fd::BorrowedFd;
 
 use rustix::fs::{SealFlags, fcntl_get_seals};
 use yuna_types::SurfaceId;
+use yuna_wayland::seat::TouchEvent;
 
 use super::*;
 
@@ -69,6 +70,17 @@ impl SeatOutbox for Told {
         };
         self.add(object, line);
     }
+
+    fn touch_event(&mut self, object: &ObjectId, event: TouchEvent<'_>) {
+        let line = match event {
+            TouchEvent::Down { id, at, .. } => format!("finger {id} down {at:?}"),
+            TouchEvent::Up { id, .. } => format!("finger {id} up"),
+            TouchEvent::Motion { id, at, .. } => format!("finger {id} at {at:?}"),
+            TouchEvent::Frame => "frame".to_owned(),
+            TouchEvent::Cancel => "cancel".to_owned(),
+        };
+        self.add(object, line);
+    }
 }
 
 fn object(number: u32) -> ObjectId {
@@ -84,7 +96,11 @@ fn keymap(text: &str) -> KeymapFile {
 }
 
 fn seat_with(pointer: bool, keyboard: bool) -> SeatProtocol {
-    let capabilities = Capabilities { pointer, keyboard };
+    let capabilities = Capabilities {
+        pointer,
+        keyboard,
+        touch: false,
+    };
     SeatProtocol::new("seat".to_owned(), capabilities, keymap("a"))
 }
 
@@ -150,7 +166,8 @@ fn a_seats_name_is_told_from_version_2() {
     let seat = seat_with(true, false);
     let mut told = Told::default();
     seat.bound(&handle(1, 1), &mut told);
-    let capabilities = "Capabilities(Capabilities { pointer: true, keyboard: false })";
+    let capabilities =
+        "Capabilities(Capabilities { pointer: true, keyboard: false, touch: false })";
     assert_eq!(told.take(), [format!("1 {capabilities}")]);
     seat.bound(&handle(2, 2), &mut told);
     let named = ["2 Name(\"seat\")".to_owned(), format!("2 {capabilities}")];
@@ -168,7 +185,7 @@ fn a_device_that_the_seat_never_had_is_an_error_on_the_seat() {
             .unwrap_err(),
         seat.keyboard_made(CLIENT, 1.0, &on, &made, held, &mut told)
             .unwrap_err(),
-        seat.touch_made(&on),
+        seat.touch_made(CLIENT, 1.0, &on, &made).unwrap_err(),
     ];
     for error in errors {
         assert_eq!(error.object, *on.id());
@@ -506,4 +523,91 @@ fn a_clients_devices_are_bounded() {
     seat.pointer_destroyed(&object(10));
     make_pointer(&mut seat, 2, 4, &mut told);
     assert_eq!(told.take(), ["2 enter (3.0, 4.0)"]);
+}
+
+fn make_touch(seat: &mut SeatProtocol, number: u32, scale: f64) {
+    seat.touch_made(CLIENT, scale, &handle(9, 9), &handle(number, 9))
+        .expect("the seat has a touchscreen");
+}
+
+fn finger_down(id: u32) -> Event {
+    Event::TouchDown {
+        client: CLIENT,
+        surface: SURFACE,
+        serial: 5,
+        time: Duration::ZERO,
+        id,
+        at: Point { x: 3.0, y: 4.0 },
+    }
+}
+
+fn finger_moved(id: u32) -> Event {
+    Event::TouchMotion {
+        client: CLIENT,
+        time: Duration::ZERO,
+        id,
+        at: Point { x: 5.0, y: 6.0 },
+    }
+}
+
+fn finger_up(id: u32) -> Event {
+    Event::TouchUp {
+        client: CLIENT,
+        serial: 6,
+        time: Duration::ZERO,
+        id,
+    }
+}
+
+const TOUCH_FRAME: Event = Event::TouchFrame { client: CLIENT };
+const TOUCH_CANCEL: Event = Event::TouchCancel { client: CLIENT };
+
+/// One made while a finger is down hears of the next, whatever that one does.
+#[test]
+fn a_wl_touch_is_told_of_the_fingers_whose_touch_it_heard_begin() {
+    let mut seat = seat_with(true, true);
+    seat.set_touch(true);
+    let mut told = Told::default();
+    make_touch(&mut seat, 1, 2.0);
+    assert!(!seat.hears_finger(CLIENT, 0));
+    for event in [finger_down(0), TOUCH_FRAME] {
+        tell(&mut seat, &event, &mut told).expect("told");
+    }
+    assert_eq!(told.take(), ["1 finger 0 down (6.0, 8.0)", "1 frame"]);
+    make_touch(&mut seat, 2, 2.0);
+    for event in [finger_moved(0), TOUCH_FRAME] {
+        tell(&mut seat, &event, &mut told).expect("told");
+    }
+    assert_eq!(told.take(), ["1 finger 0 at (10.0, 12.0)", "1 frame"]);
+    for event in [finger_down(1), finger_up(0), TOUCH_FRAME] {
+        tell(&mut seat, &event, &mut told).expect("told");
+    }
+    let last = [
+        "1 finger 1 down (6.0, 8.0)",
+        "2 finger 1 down (6.0, 8.0)",
+        "1 finger 0 up",
+        "1 frame",
+        "2 frame",
+    ];
+    assert_eq!(told.take(), last);
+    seat.touch_destroyed(&object(1));
+    tell(&mut seat, &TOUCH_CANCEL, &mut told).expect("told");
+    assert_eq!(told.take(), ["2 cancel"]);
+    for event in [finger_up(1), TOUCH_FRAME, TOUCH_CANCEL] {
+        tell(&mut seat, &event, &mut told).expect("told");
+    }
+    assert!(told.take().is_empty(), "it was told to forget them");
+}
+
+#[test]
+fn a_finger_put_on_a_surface_destroyed_since_is_told_to_none() {
+    let mut seat = seat_with(true, true);
+    seat.set_touch(true);
+    let mut told = Told::default();
+    make_touch(&mut seat, 1, 1.0);
+    seat.tell(&finger_down(0), None, &mut told).expect("told");
+    for event in [finger_up(0), TOUCH_FRAME] {
+        tell(&mut seat, &event, &mut told).expect("told");
+    }
+    assert!(told.take().is_empty());
 }
