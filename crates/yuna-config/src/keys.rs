@@ -235,7 +235,7 @@ impl Key {
         };
         let mut modifiers = Modifiers::default();
         for word in held.into_iter().flat_map(|held| held.split('+')) {
-            let modifier = modifiers.named(word)?;
+            let modifier = modifiers.named(word, told)?;
             if *modifier {
                 return Err(Fault::new(
                     format!("the key names {} twice", quoted(word)),
@@ -275,8 +275,8 @@ impl Key {
 }
 
 impl Modifiers {
-    /// The one that `word` names.
-    fn named(&mut self, word: &str) -> Result<&mut bool, Fault> {
+    /// The one that `word` names; `told` as for [`Key::read`].
+    fn named(&mut self, word: &str, told: bool) -> Result<&mut bool, Fault> {
         let is = |name: &str| word.eq_ignore_ascii_case(name);
         if is("Mod") {
             Ok(&mut self.logo)
@@ -292,7 +292,7 @@ impl Modifiers {
             } else if is("Control") {
                 Some("Ctrl")
             } else {
-                nearest(word, MODIFIERS.into_iter())
+                told.then(|| nearest(word, MODIFIERS.into_iter())).flatten()
             };
             Err(Fault::new(
                 format!("{} is no modifier", quoted(word)),

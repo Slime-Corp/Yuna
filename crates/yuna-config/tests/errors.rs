@@ -342,6 +342,22 @@ fn an_error_repeats_a_short_and_harmless_word() {
     }
 }
 
+/// The same of a text that is no KDL, whose error comes from its reader.
+#[test]
+fn an_error_of_the_text_itself_is_short() {
+    for text in [
+        "a".repeat(1 << 20),
+        format!("a #{}", "b".repeat(1_000_000)),
+        format!("a 1{}", "é".repeat(500_000)),
+    ] {
+        let told = match yuna_config::read(&text, &rest_time) {
+            Ok(reading) => reading.messages[0].to_string(),
+            Err(error) => error.to_string(),
+        };
+        assert!(told.len() < 2_000, "{} bytes", told.len());
+    }
+}
+
 #[test]
 fn a_file_with_a_thousand_errors_tells_the_first_ones_and_counts_the_rest() {
     let text = "nothing\n".repeat(1_000);

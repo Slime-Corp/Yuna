@@ -9,7 +9,7 @@
 //! The file is only read. The copy is replaced whole, by a rename, and only when it would change. The
 //! user's own file alone has one: a file named on the command line never takes its place.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -246,9 +246,10 @@ impl Places {
             });
         };
         let file = folder_of_file.join(FILE_NAME);
-        // Its names alone: a `..` would lead out of the copies' folder.
+        // A `..` would lead out of the copies' folder: it has a name of its own there.
         let names = file.components().filter_map(|part| match part {
             Component::Normal(name) => Some(name),
+            Component::ParentDir => Some(OsStr::new("...")),
             _ => None,
         });
         let copy = folder("XDG_STATE_HOME", ".local/state")
@@ -591,7 +592,10 @@ mod tests {
             copies.join("home/user/.config/yuna/config.kdl")
         );
         assert_eq!(copy_of("/profile"), copies.join("profile/yuna/config.kdl"));
-        assert_eq!(copy_of("/../../x"), copies.join("x/yuna/config.kdl"));
+        assert_eq!(
+            copy_of("/../../x"),
+            copies.join(".../.../x/yuna/config.kdl")
+        );
     }
 
     /// The ranges that the reader accepts are those of the layout and of the motion: at each end of

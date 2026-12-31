@@ -17,6 +17,9 @@ pub const MAX_ERRORS: usize = 100;
 /// The most characters of a file's word that an error repeats.
 const LONGEST_QUOTE: usize = 60;
 
+/// The most characters of what an error says, and of its fix: those of this crate are shorter.
+const LONGEST_TEXT: usize = 400;
+
 /// Something to tell about a file, at its place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
@@ -67,10 +70,19 @@ impl Message {
             severity,
             line: error.line,
             column: error.column,
-            what: error.message,
-            fix: error.fix,
+            what: shortened(error.message),
+            fix: shortened(error.fix),
         }
     }
+}
+
+/// `text` cut when it is long: uwui's reader repeats a word whole, which may be the file.
+fn shortened(mut text: String) -> String {
+    if let Some((end, _)) = text.char_indices().nth(LONGEST_TEXT) {
+        text.truncate(end);
+        text.push('…');
+    }
+    text
 }
 
 /// `word` as an error repeats it: between quotes, escaped, and cut when it is long.

@@ -20,7 +20,7 @@ code's own tables, gives every setting. What was decided before, KDL 2.0, includ
 - **An action has one name everywhere**, that of `yuna-ipc`'s command: `close-window` in the file, `close_window` in JSON. Checked by
   `every_command_is_an_action_under_its_own_name`, which says why five commands have none.
 - **No file holds Yuna's start**: past `MAX_ERRORS` an error is counted, and nothing is searched for it. Checked by `no_text_takes_long`.
-- **A size leaves a window that can be used**: gaps up to 200 pixels, a width from 100.
+- **Gaps stop at 200 pixels, and a fixed size starts at 100**, so that a slip of the hand is an error. A small share between wide gaps can still leave a sliver.
 - **A file describes 100 monitors and names 100 workspaces at most, a seat keeps `MAX_WORKSPACES`**: each is compared whenever one may have changed, and an agent could add them without end.
 
 ## How it is written

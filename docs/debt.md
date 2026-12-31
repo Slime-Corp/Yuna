@@ -234,6 +234,8 @@ read again.
   holds any program that opens it: a regular file has no read that gives up. By reading alone, not
   tried. Paid at M2.35, where a login depends on it: read on a thread that the start stops waiting
   for, then the copy.
+- The copies of the configurations read, one for each file, are never removed: a profile used once
+  leaves its own, 1 MiB at most. Kept: nothing says that a file gone will not come back.
 
 ## Colours
 
