@@ -26,7 +26,11 @@ Where windows go is the layout's; [menus have their page](popups.md).
   protocol promises: some wait for it. Checked by `a_decoration_is_told_the_mode_at_each_request`.
 - **A window may have its parent in another program** (`xdg-foreign`), as a file chooser does. The handle that the other gives is 128
   random bits, which nothing guesses: who was not given it cannot come above that window. One that names nothing, or no more, is told
-  so, and is no error; nor is a parent that would close a circle, which the client cannot know. Checked by
-  `a_file_chooser_of_another_program_stays_above_the_window_that_asked_for_it`.
-- **A parent named once the window is open counts**, wherever the name comes from, but the window stays where it is, tiled if it was:
-  only one that opens is placed by its parent. Refused: floating it then, which would pull a window from under its user.
+  so, and is no error; nor is a parent that would close a circle, which the client cannot know, even by `set_parent` if
+  an import takes part in it. Checked by `a_file_chooser_of_another_program_stays_above_the_window_that_asked_for_it`,
+  `an_import_gives_a_parent_while_both_ends_live`, `an_import_is_of_a_window_and_by_its_very_handle` and
+  `a_circle_through_an_import_is_refused_without_an_error`.
+- **A parent named once the window is open counts**, wherever the name comes from, and so does one that opens after its dialog; but the
+  window stays where it is, tiled if it was: only one that opens is placed by its parent. Refused: floating it then, which would pull a
+  window from under its user. Of X11 windows that name each other in a circle, the last has no parent. Checked by
+  `a_parent_counts_whenever_it_is_named_and_whenever_it_opens` and `an_x11_window_changes_the_window_it_is_transient_for`.

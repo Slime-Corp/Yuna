@@ -464,12 +464,49 @@ impl State {
     /// The parent that the client of the window of `root` names changed: the layout is told, if the window
     /// is open. One named before it opens is read as it opens ([`State::open_options`]).
     pub(crate) fn parent_changed(&mut self, root: &WlSurface) {
-        let Some(toplevel) = self.toplevels.get(&root.id()) else {
-            return;
-        };
-        let Some(window) = toplevel.window else {
-            return;
-        };
+        self.read_parents(vec![root.clone()]);
+    }
+
+    /// The layout is told the parent of each window of `roots`, if it has another. It ends: a window that
+    /// has the parent it names is not told again.
+    fn read_parents(&mut self, mut roots: Vec<WlSurface>) {
+        while let Some(root) = roots.pop() {
+            let Some((window, parent)) = self.parent_named(&root) else {
+                continue;
+            };
+            if self.layout.parent(window) == parent {
+                continue;
+            }
+            match self.layout.set_parent(window, parent) {
+                // A parent refused before may close no circle any more.
+                Ok(()) => roots.extend(self.children_named(&root)),
+                // X11's clients may name each other in a circle: the last to close it has no parent.
+                Err(error) => {
+                    tracing::debug!(error = %refusal(error), window = window.0, "a parent is refused");
+                    let _ = self.layout.set_parent(window, None);
+                }
+            }
+            self.mark_layout_changed(Change::Animated);
+        }
+    }
+
+    /// The windows whose client names that of `root` as their parent.
+    fn children_named(&self, root: &WlSurface) -> Vec<WlSurface> {
+        let toplevel = self.toplevels.get(&root.id());
+        match toplevel.map(|it| &it.shell) {
+            Some(Shell::Xdg(surface)) => {
+                let surface = id_of(surface);
+                let children = self.xdg_shell.children(&surface);
+                children.filter_map(|it| self.wl_surface_of(it)).collect()
+            }
+            Some(Shell::X11(x11)) => self.x11_children(x11),
+            None => Vec::new(),
+        }
+    }
+
+    /// The window of `root` in the layout, and that of the parent that its client names, if each is open.
+    fn parent_named(&self, root: &WlSurface) -> Option<(WindowId, Option<WindowId>)> {
+        let toplevel = self.toplevels.get(&root.id())?;
         let parent = match &toplevel.shell {
             Shell::Xdg(surface) => {
                 let parent = self.xdg_shell.parent(&id_of(surface));
@@ -478,13 +515,7 @@ impl State {
             Shell::X11(x11) => self.x11_parent(x11),
         };
         let parent = parent.and_then(|parent| self.toplevels.get(&parent.id())?.window);
-        match self.layout.set_parent(window, parent) {
-            Ok(()) => self.mark_layout_changed(Change::Animated),
-            // X11's clients may name each other in a circle.
-            Err(error) => {
-                tracing::debug!(error = %refusal(error), window = window.0, "a parent is refused");
-            }
-        }
+        Some((toplevel.window?, parent))
     }
 
     /// What the layout needs to open the toplevel of `root`, from what its client asked, and
@@ -608,6 +639,8 @@ impl State {
         let waiting_activation = toplevel.waiting_activation.take();
         toplevel.opening = Some(DrawCause::Commit(client_number(root)));
         tracing::debug!(window = window.0, "window opened");
+        // Those that named it before it was open.
+        self.read_parents(self.children_named(root));
         self.mark_window_opened(Change::Animated);
         if let Some(token) = waiting_activation {
             self.activate(window, token);

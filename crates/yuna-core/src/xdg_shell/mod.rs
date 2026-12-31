@@ -456,8 +456,12 @@ impl XdgShell {
             let parent = parent.as_ref().and_then(|it| self.of_object.get(it));
             let parent = parent.cloned();
             if let Some(parent) = &parent
-                && self.is_or_descends_from(parent, &surface)
+                && let Some(by_another) = self.closes_a_circle(parent, &surface)
             {
+                // Its client cannot know what another's import closes.
+                if by_another {
+                    return Vec::new();
+                }
                 return error(ToplevelError::InvalidParent.on(
                     object.clone(),
                     "the parent is the window itself, or one that has it above",
@@ -549,17 +553,25 @@ impl XdgShell {
         vec![XdgShellChange::ParentChanged { surface }]
     }
 
-    /// Whether the window `surface` is `other`, or has it among its parents.
-    fn is_or_descends_from(&self, surface: &ObjectId, other: &ObjectId) -> bool {
-        let mut at = Some(surface);
-        while let Some(surface) = at {
-            if surface == other {
-                return true;
-            }
-            // No window is above itself, or this very check refused it.
-            at = self.parent(surface);
+    /// Whether the window `surface` with the parent `parent` would be above itself; then, whether a parent
+    /// that an import gave is among those between.
+    fn closes_a_circle(&self, parent: &ObjectId, surface: &ObjectId) -> Option<bool> {
+        let mut by_an_import = false;
+        let mut at = parent;
+        // It ends: no window is above itself, since this very check refused it.
+        while at != surface {
+            let toplevel = self.toplevels.get(at)?;
+            by_an_import |= toplevel.parent_by.is_some();
+            at = toplevel.parent.as_ref()?;
         }
-        false
+        Some(by_an_import)
+    }
+
+    /// The windows whose parent is the window `surface`.
+    pub(crate) fn children(&self, surface: &ObjectId) -> impl Iterator<Item = &ObjectId> {
+        let all = self.toplevels.iter();
+        let children = all.filter(move |(_, it)| it.parent.as_ref() == Some(surface));
+        children.map(|(child, _)| child)
     }
 
     pub(crate) fn handle_popup_request(

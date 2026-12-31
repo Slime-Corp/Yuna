@@ -345,6 +345,43 @@ fn a_floating_window_stays_above_the_parent_it_names() {
     });
 }
 
+/// A window raised under its dialogs still had the focus last: it has it again once another closes.
+#[test]
+fn the_focus_goes_back_to_the_window_that_had_it_not_to_the_one_on_top() {
+    let mut m = Model::new();
+    let floats = OpenOptions {
+        floating: true,
+        ..OpenOptions::default()
+    };
+    m.open_with(OWNER, 1, floats.clone());
+    m.open_with(OWNER, 2, dialog(1, size(300.0, 200.0)));
+    for another in [dialog(1, size(300.0, 200.0)), floats] {
+        m.ok(|l| l.focus_window(w(1)));
+        m.open_with(OWNER, 3, another);
+        assert_eq!(m.focused(), Some(3));
+        m.ok(|l| l.close_window(w(3)));
+        assert_eq!(m.shown(MAIN), [1, 2]);
+        assert_eq!(m.focused(), Some(1));
+    }
+}
+
+/// xdg-shell asks a dialog above all of its parents: one whose own parent is minimised stays above the
+/// window that this one is a dialog of.
+#[test]
+fn a_dialog_stays_above_the_parent_of_its_minimised_parent() {
+    let mut m = Model::new();
+    let floats = OpenOptions {
+        floating: true,
+        ..OpenOptions::default()
+    };
+    m.open_with(OWNER, 1, floats);
+    m.open_with(OWNER, 2, dialog(1, size(300.0, 200.0)));
+    m.open_with(OWNER, 3, dialog(2, size(300.0, 200.0)));
+    m.ok(|l| l.minimise(w(2)));
+    m.ok(|l| l.focus_window(w(1)));
+    assert_eq!(m.shown(MAIN), [1, 3]);
+}
+
 /// Yuna's rule (ADR-0020, games first): a fullscreen game's own dialog takes the focus and shows
 /// over it, the game staying fullscreen; another window opening goes behind it.
 #[test]

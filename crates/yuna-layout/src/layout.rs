@@ -1479,6 +1479,11 @@ impl Layout {
         Ok(())
     }
 
+    /// The window that `window` is a dialog of, if it is one.
+    pub fn parent(&self, window: WindowId) -> Option<WindowId> {
+        self.windows.get(&window)?.parent
+    }
+
     /// Makes a window a dialog of `parent`, or of none any more. From then on, one that floats is above
     /// its parent, and has its rights over a fullscreen one ([`Layout::request_activation`]); it stays
     /// where it is, tiled if it was. Refused for a parent unknown or on another seat, and for the
@@ -1818,8 +1823,11 @@ impl Layout {
         let mut under = HashSet::new();
         for window in workspace.floating.windows() {
             under.insert(window);
-            let parent = self.windows.get(&window).and_then(|record| record.parent);
-            if let Some(parent) = parent.filter(|it| workspace.floating.contains(*it))
+            let mut parent = self.parent(window);
+            while let Some(it) = parent.filter(|it| !workspace.floating.contains(*it)) {
+                parent = self.parent(it);
+            }
+            if let Some(parent) = parent
                 && !under.contains(&parent)
             {
                 return Err(format!("{window:?} is under {parent:?}, its parent"));

@@ -138,7 +138,7 @@ impl XdgShell {
             return Vec::new();
         };
         // The protocol has no error for it, and the client cannot know: the parent is another's.
-        if self.is_or_descends_from(&parent, &surface) {
+        if self.closes_a_circle(&parent, &surface).is_some() {
             return Vec::new();
         }
         let changes = self.set_parent(&surface, Some(parent), Some(object.id().clone()));

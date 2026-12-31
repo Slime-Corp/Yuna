@@ -298,6 +298,28 @@ impl X11Client {
         Ok(window)
     }
 
+    /// Makes `window` a dialog of `parent`, or of none.
+    pub(crate) fn set_transient_for(
+        &self,
+        window: Window,
+        parent: Option<Window>,
+    ) -> Result<(), String> {
+        let property = AtomEnum::WM_TRANSIENT_FOR;
+        let connection = &self.connection;
+        let done = match parent {
+            Some(parent) => connection.change_property32(
+                PropMode::REPLACE,
+                window,
+                property,
+                AtomEnum::WINDOW,
+                &[parent],
+            ),
+            None => connection.delete_property(window, property.into()),
+        };
+        done.map_err(|e| e.to_string())?;
+        self.sync()
+    }
+
     /// Has `window` show a green square of `side` X11 pixels as its cursor, whose pixel `hotspot` points.
     pub(crate) fn set_green_cursor(
         &mut self,
