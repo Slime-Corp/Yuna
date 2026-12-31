@@ -4848,6 +4848,17 @@ fn seat_inits(yuna: i32) -> Vec<i32> {
         .collect()
 }
 
+/// The process that answers for the init of Yuna `yuna`'s one seat: in namespaces, the namespace's
+/// pid 1, under the first process.
+fn answering_init(yuna: i32, mode: Mode) -> i32 {
+    let root = seat_inits(yuna)[0];
+    match mode {
+        Mode::Namespace => children_named(root, "yuna-init")[0],
+        #[cfg(debug_assertions)]
+        Mode::Tree => root,
+    }
+}
+
 /// The first process of the seat's init that process `pid`, as Yuna sees it, is under: the
 /// process above it that is Yuna's child, a `yuna-init`.
 fn seat_root(yuna: i32, pid: i32) -> i32 {
@@ -5301,12 +5312,7 @@ fn an_init_that_stops_answering_fails_the_call_made_of_it_alone_in(mode: Mode) {
     }
     let yuna_pid = yuna.child.id() as i32;
     let root = seat_inits(yuna_pid)[0];
-    // In namespaces, the one that answers is the namespace's pid 1, under the first process.
-    let init = match mode {
-        Mode::Namespace => children_named(root, "yuna-init")[0],
-        #[cfg(debug_assertions)]
-        Mode::Tree => root,
-    };
+    let init = answering_init(yuna_pid, mode);
     let signal = |signal| {
         kill_process(Pid::from_raw(init).expect("a pid"), signal).expect("the init signalled");
     };
@@ -5350,6 +5356,57 @@ fn an_init_that_stops_answering_fails_the_call_made_of_it_alone_in(mode: Mode) {
         (!runs).then_some(())
     });
     assert_eq!(program(&mut yuna, 0)["state"], json!("running"));
+    let status = yuna.close_and_wait();
+    assert!(status.success(), "{status}\n{}", yuna.log());
+}
+
+/// A freeze or a thaw that its call gave up leaves the program as `list` tells it: frozen late, it goes
+/// on; thawed late, it is told running. In both containments.
+#[test]
+fn a_program_frozen_or_thawed_late_is_as_it_is_told() {
+    std::thread::scope(|scope| {
+        for &mode in Mode::ALL {
+            scope.spawn(move || a_program_frozen_or_thawed_late_is_as_it_is_told_in(mode));
+        }
+    });
+}
+
+fn a_program_frozen_or_thawed_late_is_as_it_is_told_in(mode: Mode) {
+    let mut yuna = Yuna::start_contained("late-pace", mode);
+    let started = yuna.call(
+        "spawn",
+        json!({"action": "start", "seat": SEAT, "command": ["sleep", "600"]}),
+    );
+    if !contained_as(&started["json"]["program"], mode, &yuna.log()) {
+        return;
+    }
+    let id = program_id(&started);
+    let pid = started["json"]["program"]["pid"].as_i64().expect("a pid") as i32;
+    let init = answering_init(yuna.child.id() as i32, mode);
+    let signal = |signal| {
+        kill_process(Pid::from_raw(init).expect("a pid"), signal).expect("the init signalled");
+    };
+    let pace = |action: &str| json!({"action": action, "seat": SEAT, "program": id});
+    for late in ["freeze", "thaw"] {
+        if late == "thaw" {
+            let frozen = yuna.call("spawn", pace("freeze"));
+            assert_eq!(frozen["isError"], json!(false), "{frozen}");
+        }
+        signal(Signal::STOP);
+        let given_up = yuna.call("spawn", pace(late));
+        assert_eq!(given_up["isError"], json!(true), "{given_up}");
+        signal(Signal::CONT);
+        // The init takes the late request before this start, and answers both.
+        let after = yuna.call(
+            "spawn",
+            json!({"action": "start", "seat": SEAT, "command": ["true"]}),
+        );
+        assert_eq!(after["isError"], json!(false), "{after}");
+        wait_for(&format!("the program running after a late {late}"), || {
+            let told = program(&mut yuna, 0)["run_percent"] == json!(100);
+            (told && state_of(pid) == Some('S')).then_some(())
+        });
+    }
     let status = yuna.close_and_wait();
     assert!(status.success(), "{status}\n{}", yuna.log());
 }

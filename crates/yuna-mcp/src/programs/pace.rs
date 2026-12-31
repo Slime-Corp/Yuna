@@ -17,7 +17,6 @@
 //! `../spawn.rs` answers `spawn freeze`, `thaw` and `slow`.
 
 use std::cell::RefCell;
-use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -135,11 +134,10 @@ impl Programs {
     }
 
     /// Sends each stop and continue the slowed programs' timers made due, to its program's whole
-    /// tree, without waiting for an answer: a step for a program no longer slowed, forgotten, being signalled, or
-    /// whose tree has ended, is passed over. One its init cannot take for a moment is dropped, the
+    /// tree, without waiting for an answer: a step for a program no longer slowed, forgotten,
+    /// being signalled, or whose tree has ended, is passed over. One its init cannot take for a moment is dropped, the
     /// next coming within a period; an init that has ended is read, and forgotten.
     pub(super) fn send_pace_steps(&mut self, handle: &Sources) {
-        self.send_signals_again();
         let steps = std::mem::take(&mut *self.pace_steps.borrow_mut());
         for step in steps {
             let Some(program) = self.program(step.seat, step.program) else {
@@ -160,21 +158,6 @@ impl Programs {
                 tracing::debug!(%error, program = step.program, "a slowed program's step was not sent");
                 self.read_init(handle, step.seat);
             }
-        }
-    }
-
-    /// Sends again the signals that an init could not take for a moment: no call names their programs
-    /// any more, and no step follows.
-    fn send_signals_again(&mut self) {
-        for init in self.inits.values_mut() {
-            let seat = &mut init.seat;
-            init.to_signal.retain(|&(program, signal)| {
-                let sent = seat.send_program_signal(program, signal);
-                matches!(sent, Err(error) if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::OutOfMemory
-                ))
-            });
         }
     }
 

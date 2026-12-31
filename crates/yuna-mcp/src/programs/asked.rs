@@ -7,8 +7,8 @@
 //! (`../spawn.rs`), and its loop goes on serving the seat's windows.
 //!
 //! Each step has its limit, on real time. Past it the call fails, and nothing else does: what the init
-//! does later is undone, a program that starts is ended and a tree that freezes continued
-//! ([`Late`]).
+//! does later is undone, a program that starts is ended and a tree that freezes continued, or, for one
+//! that goes on, told ([`Late`]).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -91,8 +91,8 @@ pub(super) enum Then {
 pub(super) enum Late {
     /// The start of this program: it is ended.
     Program(u64),
-    /// The freezing of this program: its tree is continued.
-    Freeze(u64),
+    /// A signal to this program's tree: one frozen is continued, and one that goes on is told so.
+    Signal { program: u64, signal: Signal },
 }
 
 /// The limits whose time came, by their numbers, since the round's end last looked.
@@ -133,6 +133,17 @@ impl Programs {
                 .any(|late| matches!(late, Late::Program(_)))
         });
         (*of == seat && !late).then_some(program.id)
+    }
+
+    /// The program `id`, while its init is asked for it.
+    pub(super) fn new_program(&mut self, id: u64) -> Option<&mut NewProgram> {
+        match &mut self.asked {
+            Some(Asked {
+                step: Step::Program { program, .. },
+                ..
+            }) if program.id == id => Some(program),
+            _ => None,
+        }
     }
 
     /// What was asked, once it is done, or why it failed. Given once.
@@ -514,9 +525,7 @@ impl Programs {
                 signal,
                 ..
             } => {
-                if signal == Signal::STOP {
-                    self.note_late(seat, request, Late::Freeze(program));
-                }
+                self.note_late(seat, request, Late::Signal { program, signal });
                 self.done = Some(Err(cannot_be_signalled(program, &silent)));
             }
         }
@@ -564,7 +573,7 @@ impl Programs {
                 if let Some(Late::Program(id)) = init.late.remove(&request) {
                     // Known by its id, so that its group goes with its tree.
                     init.programs.insert(started.program, id);
-                    init.signal_or_retry(started.program, Signal::KILL);
+                    init.signal_or_retry(handle, started.program, Signal::KILL);
                 }
             }
         }
@@ -585,7 +594,7 @@ impl Programs {
             ..
         }) = self.take_answered(handle, seat, request)
         else {
-            self.signalled_late(seat, request, missed);
+            self.signalled_late(handle, seat, request, missed);
             return;
         };
         let mut done = match missed {
@@ -611,14 +620,19 @@ impl Programs {
         self.done = Some(done);
     }
 
-    /// The answer of a signal that no call waits for: a seat's SIGTERM, or one given up. A program
-    /// frozen after its call failed is continued, unless a call has frozen it since or signals it now.
-    fn signalled_late(&mut self, seat: SeatId, request: u64, missed: u32) {
+    /// The answer of a signal that no call waits for: a seat's SIGTERM, or one given up. Unless a call
+    /// signals the program now, whose answer decides, one frozen after its call failed is continued,
+    /// if it is not told frozen; and one told frozen that goes on, or ends, is told free.
+    fn signalled_late(&mut self, handle: &Sources, seat: SeatId, request: u64, missed: u32) {
         let late = self
             .inits
             .get_mut(&seat)
             .and_then(|init| init.late.remove(&request));
-        let Some(Late::Freeze(id)) = late else {
+        let Some(Late::Signal {
+            program: id,
+            signal,
+        }) = late
+        else {
             if missed > 0 {
                 tracing::warn!(
                     seat = seat.0,
@@ -628,15 +642,23 @@ impl Programs {
             }
             return;
         };
-        let signalled_now = self.is_signalling(id);
-        let free = self
-            .program(seat, id)
-            .filter(|program| !signalled_now && program.pace.get() == Pace::Free)
-            .map(|program| program.in_init);
-        if let Some(in_init) = free
-            && let Some(init) = self.inits.get_mut(&seat)
-        {
-            init.signal_or_retry(in_init, Signal::CONT);
+        if self.is_signalling(id) {
+            return;
+        }
+        let Ok(program) = self.program_mut(seat, id) else {
+            return;
+        };
+        let in_init = program.in_init;
+        match (signal, program.pace.get()) {
+            (Signal::STOP, Pace::Free) => {
+                if let Some(init) = self.inits.get_mut(&seat) {
+                    init.signal_or_retry(handle, in_init, Signal::CONT);
+                }
+            }
+            // A slowed program's own steps continue it.
+            (Signal::STOP, _) => {}
+            (_, Pace::Frozen) => unpace(handle, program),
+            (_, _) => {}
         }
     }
 
@@ -660,7 +682,7 @@ impl Programs {
                     .and_then(|init| Some((init.late.remove(&request)?, &init.group)));
                 match late {
                     Some((Late::Program(id), group)) => group.remove(id),
-                    Some((Late::Freeze(_), _)) => {}
+                    Some((Late::Signal { .. }, _)) => {}
                     None => {
                         tracing::warn!(seat = seat.0, %reason, "a seat's init refused a request")
                     }

@@ -379,6 +379,11 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   SIGKILL, and 1 s for an init that does not end. An MCP client may kill Yuna sooner (Claude Code
   does after 0.5 s), which ends the programs all the same. Kept: a program that saves at SIGTERM
   has its time.
+- While a `spawn` call waits for an init that does not answer, Yuna reads nothing more from its client:
+  the end of its input, or a `seat close`, waits until the call has failed. That is 5 s, and 16 s for a seat's first
+  program at the very worst; the front kills that Yuna meanwhile, 10 s after the input's end and 5 s
+  after a `close`, which ends the seat whole. SIGTERM does not wait. Kept: an init that does not answer
+  is stopped or its machine starved, and nothing is left behind.
 - In tree mode, where the kernel refuses a seat's namespaces (Ubuntu's AppArmor, Docker's
   seccomp, Flatpak), a seat's init SIGKILLed, or ended by the OOM killer, at the same moment as
   Yuna leaves its programs running, unless their guardians live to end them; the programs see the
@@ -525,8 +530,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   since a `children` file may skip a process as its siblings end; a slowed program's steps read the
   `children` files alone. On a kernel built without them (`CONFIG_PROC_CHILDREN`), every walk reads the
   whole of `/proc`, and a slowed program's stops come late. Kept: Yuna itself waits for none.
-- A client of a program whose start was given up after 5 s, and that connects before the program is
-  ended, is told of no program. Kept: its init must have been stuck for that long.
+- A client of a program whose start was given up after 5 s is told of no program, or of a number that
+  `spawn list` never gave. Kept: its init must have been stuck for that long.
 - A panic of Yuna's state waits `END_GRACE` before SIGKILL whenever a seat has an init, its
   programs ended or not: the inits and the guardians ignore SIGTERM, and the panic hook, given no
   state, cannot tell them from a program that ignores it. Kept: the fatal path stays within its

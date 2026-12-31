@@ -49,9 +49,10 @@ Concerns: `crates/yuna-process`, `crates/yuna-mcp/src/programs`, `crates/yuna-mc
   Checked by `an_init_that_stops_answering_fails_the_call_made_of_it_alone`.
 - **The calls that come after one that waits are held back until it is done**: they may count on its program, as they did when it
   was answered at once. So one thing is asked at a time. Refused: answering them out of order.
-- **A late answer fails its call alone, never its seat (owner).** The limits are 5 s for an init's start and for each answer, 1 s for
-  systemd, on real time whatever the seat's clock. What the init does past them is undone: a program that starts is ended, a tree that
-  freezes goes on, unless a call asked for it since.
+- **A late answer fails its call alone, never its seat (owner).** The limits are 5 s for an init's start, twice if the kernel
+  refuses the namespaces, 5 s for each answer, 1 s for systemd, on real time whatever the seat's clock. What the init does past
+  them is undone: a program that starts is ended, a tree that freezes goes on. A thaw or a SIGTERM cannot be: the program is told
+  as it is. Checked by `a_program_frozen_or_thawed_late_is_as_it_is_told`.
 - **A seat's end asks, then forces.** SIGTERM and SIGCONT through the init, `END_GRACE`, the init's end, `KILL_WAIT`, then SIGKILL to
   what is left, without the init's help. No stage waits but in Yuna's own stop. Checked by
   `a_seat_whose_init_is_stopped_ends_whole`.

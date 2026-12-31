@@ -718,6 +718,38 @@ fn a_stopped_init_holds_nobody_and_its_late_answers_harm_nothing() {
     }
 }
 
+/// A signal whose guardian ends before it answers is refused at once: nobody else would answer it.
+#[test]
+fn a_signal_whose_guardian_ends_before_its_answer_is_refused() {
+    for wanted in BOTH_MODES {
+        let Some(mut seat) = start(wanted) else {
+            continue;
+        };
+        let (write, mut read) = output();
+        let started = spawn(&mut seat, "echo started; exec sleep 1000", write.as_fd());
+        assert_eq!(read.line().as_deref(), Some("started"));
+        let program = started.pid.expect("its pid");
+        let guardian = status_field(program, "PPid").and_then(|pid| pid.trim().parse().ok());
+        let guardian = guardian.and_then(pidfd).expect("its guardian runs");
+        let signal = |signal| rustix::process::pidfd_send_signal(&guardian, signal);
+        signal(Signal::STOP).expect("stopped");
+        let asked = seat
+            .ask_signal(started.program, Signal::STOP)
+            .expect("asked");
+        signal(Signal::KILL).expect("killed");
+        let reports = reports_until(&mut seat, |report| {
+            matches!(report, Report::TreeEnded { .. })
+        });
+        assert!(
+            reports.iter().any(
+                |report| matches!(report, Report::Refused { request, .. } if *request == asked)
+            ),
+            "{wanted:?}: {reports:?}"
+        );
+        seat.kill();
+    }
+}
+
 /// A seat ends though its init is stopped when it is asked to.
 #[test]
 fn a_seat_whose_init_is_stopped_ends_whole() {

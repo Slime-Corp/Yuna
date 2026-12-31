@@ -289,6 +289,8 @@ struct NewProgram {
     /// Its output's pipe: what Yuna reads, and what the program writes.
     output_read: OwnedFd,
     output_write: OwnedFd,
+    /// The last protocol error that a client of its was ended for, before it was known to run.
+    protocol_error: Option<ProtocolError>,
     /// When its init was asked for it: a client connected since may be its.
     asked_at: Instant,
 }
@@ -524,6 +526,7 @@ impl Programs {
             log_file,
             output_read,
             output_write,
+            protocol_error: None,
             asked_at: Instant::now(),
         };
         self.begin_start(handle, seat, program);
@@ -586,7 +589,7 @@ impl Programs {
             memory,
             end: None,
             log: new.log,
-            protocol_error: None,
+            protocol_error: new.protocol_error,
             started: new.asked_at,
             reaped: None,
             in_init: started.program,
@@ -681,6 +684,8 @@ impl Programs {
     pub fn note_protocol_error(&mut self, id: u64, error: ProtocolError) {
         if let Some(program) = self.list.iter_mut().find(|program| program.id == id) {
             program.protocol_error = Some(error);
+        } else if let Some(program) = self.new_program(id) {
+            program.protocol_error = Some(error);
         }
     }
 
@@ -718,6 +723,9 @@ impl Programs {
         woken.sort_by_key(|seat| seat.0);
         woken.dedup();
         for seat in woken {
+            if let Some(init) = self.inits.get_mut(&seat) {
+                init.send_signals_again(handle);
+            }
             self.read_init(handle, seat);
             self.advance(handle, seat);
         }
@@ -1019,7 +1027,7 @@ impl Programs {
         if program.pace() != Pace::Free {
             unpace(handle, &mut program);
             if let Some(init) = self.inits.get_mut(&program.seat) {
-                init.signal_or_retry(program.in_init, Signal::CONT);
+                init.signal_or_retry(handle, program.in_init, Signal::CONT);
             }
         }
         program.log_state.borrow_mut().abandon();
