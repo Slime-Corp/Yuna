@@ -316,8 +316,8 @@ fn configured_sizes(
 
 /// A seat without an output: a window asks a minimum of 32,767 × 32,767, and opens, shown
 /// nowhere. No output bounds its minimum, which is taken as none until one comes. Once the seat
-/// has an output, Yuna bounds the minimum by it and configures the window to it, never once to
-/// 32,766.
+/// has an output, Yuna bounds the minimum by it and configures the window to it, at once: never to
+/// 32,766, nor to the size it would have without a minimum.
 #[test]
 fn a_huge_minimum_size_without_an_output_is_bounded_once_one_comes() {
     let mut seat = X11Seat::new("huge-min-none", &[], ClockMode::Real, off());
@@ -343,16 +343,10 @@ fn a_huge_minimum_size_without_an_output_is_bounded_once_one_comes() {
     );
     drop(client);
     assert!(
-        configured
-            .iter()
-            .all(|&(width, height)| width <= largest.0 && height <= largest.1),
-        "configured beyond its output's {largest:?}: {configured:?}"
+        !configured.is_empty() && configured.iter().all(|size| *size == largest),
+        "its minimum, bounded by its output, and no other size before: {configured:?}"
     );
-    assert_eq!(
-        last.last(),
-        Some(&largest),
-        "its minimum, bounded by its output"
-    );
+    assert_eq!(last.last(), Some(&largest));
 }
 
 /// A seat of two outputs at 1.5: 1920 × 1080 logical units, 2880 × 1620 X11 pixels, and a mode of

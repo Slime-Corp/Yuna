@@ -723,8 +723,10 @@ impl State {
 
     /// Arranges every output, turns what moved into motion, tells each window its size and
     /// states, and moves each between shown and hidden. While the session is locked, all are hidden
-    /// and none moves.
+    /// and none moves. First, the X11 windows' limits follow their seat's outputs, if those changed: the
+    /// windows are then sized once, by the limits they keep.
     pub(crate) fn arrange(&mut self) {
+        self.x11_limits_follow_outputs();
         self.layout_dirty = false;
         let mut change = std::mem::take(&mut self.layout_change);
         let is_locked = self.is_locked();

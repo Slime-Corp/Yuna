@@ -1004,13 +1004,13 @@ impl State {
             .reduce(|(w, h), (other_w, other_h)| (w.max(other_w), h.max(other_h)))
     }
 
-    /// After an arrangement: each Xwayland whose seat's largest output changed since the last,
+    /// Before an arrangement: each Xwayland whose seat's largest output changed since the last,
     /// an output added, removed or given another mode, passes the limits of its open windows to
     /// the layout again, their minimum bounded by the outputs it has now. A window's commit does
     /// as much, but a window that commits nothing would keep a minimum larger than every output
     /// left, or none it may ask once its seat has an output again. Nothing is walked when no
     /// seat's outputs changed.
-    fn x11_limits_follow_outputs(&mut self) {
+    pub(crate) fn x11_limits_follow_outputs(&mut self) {
         let changed: Vec<(u64, Option<(u32, u32)>)> = self
             .x11
             .servers
@@ -1604,13 +1604,11 @@ impl State {
     /// that a column moving restacks nothing; then the others shown, floating or fullscreen,
     /// bottom to top as the layout draws them. Xwayland finds the X11 window under the pointer
     /// through X11's stacking, and a hidden window keeps its X11 place, maybe under a shown one.
-    /// Sent only when it changed. First, the windows' limits follow their seat's outputs, if
-    /// those changed: this is the one call an arrangement makes into X11's side.
+    /// Sent only when it changed.
     pub(crate) fn restack_x11_windows(&mut self) {
         if self.x11.servers.is_empty() {
             return;
         }
-        self.x11_limits_follow_outputs();
         // Each server's shown windows: tiled, then over them.
         let mut shown: HashMap<u64, (Vec<Window>, Vec<Window>)> = HashMap::new();
         for output in &self.outputs {

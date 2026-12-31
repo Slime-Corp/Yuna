@@ -1062,11 +1062,7 @@ Yuna's code were not traced, but where one is named.
   as any window: tiled, unless it names a parent. Paid at Stage 2c, with the rules per
   application.
 - An X11 window's minimum size is bounded by its seat's largest output, and follows the outputs
-  as they change; its own size, kept on an axis the layout leaves to it, is not bounded by them.
-  The limits follow the outputs after the windows were sized: one more configure per output
-  change, bounded, which moving the follow-up before the arrangement would remove. No story makes
-  that follow-up matter: removing an output re-sizes X11 windows through another path in every
-  scenario tried. Paid at Stage 2a, M2.17 (the X11 manager, a task).
+  as they change; its own size, kept on an axis the layout leaves to it, is not bounded by them. Kept.
 - An X11 client's windows are bounded per connection: the manager reads the properties of 1,000
   of one X11 client, each title and class kept to 4 KiB, about 35 KiB a window measured on Yuna's
   side, and Xwayland's own 194 KiB ([measurements](measurements.md)). A program that opens many
