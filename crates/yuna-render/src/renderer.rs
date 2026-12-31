@@ -219,7 +219,7 @@ impl Renderer {
         self.is_part_ready(Part::Images)
     }
 
-    /// The same of those that draw videos; one that failed leaves videos missing.
+    /// Whether those that draw videos are compiled. While they fail to be, videos are missing from the frames.
     pub fn is_ready_for_videos(&self) -> bool {
         self.is_part_ready(Part::Videos)
     }
@@ -488,6 +488,7 @@ impl Renderer {
                 regions,
                 submission,
                 missing: 0,
+                videos_failed: false,
             };
             let target = Target {
                 image: into,
@@ -1164,6 +1165,9 @@ struct Entries<'a> {
     submission: u64,
     /// The draws that lacked their buffer.
     missing: usize,
+    /// Whether videos' pipelines failed to compile in this frame, which tries no more: a first video of
+    /// two draws would use up the tries.
+    videos_failed: bool,
 }
 
 impl Entries<'_> {
@@ -1336,7 +1340,12 @@ impl Entries<'_> {
         let shown = texture.and_then(|(texture, video)| {
             let (contents, constants) = draw.shown(entry, video, size)?;
             let pipeline = match video {
-                Some(_) => self.pipelines.video(set.format, contents, draw.join),
+                Some(_) if self.videos_failed => None,
+                Some(_) => {
+                    let pipeline = self.pipelines.video(set.format, contents, draw.join);
+                    self.videos_failed = pipeline.is_none();
+                    pipeline
+                }
                 None => set.entry(contents, draw.join),
             };
             Some((pipeline?, texture, constants))

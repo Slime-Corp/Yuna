@@ -5,7 +5,7 @@
 #![expect(unsafe_code, reason = "every call of Vulkan's is unsafe")]
 
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use ash::vk;
 use yuna_colour::steps::BlendFormat;
@@ -41,6 +41,10 @@ pub(crate) fn picture_format(format: BlendFormat) -> Option<vk::Format> {
     }
 }
 
+/// How many times videos' pipelines are tried: what fails for want of memory may pass later, and a
+/// driver that refuses them for good is not asked at every frame.
+const MOST_TRIES: u32 = 3;
+
 /// The pipelines, and what they share: compiled once, by whoever asks first.
 pub(crate) struct Pipelines {
     gpu: Arc<Gpu>,
@@ -52,7 +56,9 @@ pub(crate) struct Pipelines {
     pub(crate) layout: vk::PipelineLayout,
     /// All but videos'.
     compiled: OnceLock<Result<Vec<Set>, RenderError>>,
-    videos: OnceLock<Result<Vec<VideoSet>, RenderError>>,
+    videos: OnceLock<Vec<VideoSet>>,
+    /// How many times they failed; held by whoever compiles them.
+    videos_failed: Mutex<u32>,
 }
 
 /// One target format's pipelines, but for videos'.
@@ -126,6 +132,7 @@ impl Pipelines {
             layout: vk::PipelineLayout::null(),
             compiled: OnceLock::new(),
             videos: OnceLock::new(),
+            videos_failed: Mutex::new(0),
         };
         let device = &gpu.device;
         let info = vk::SamplerCreateInfo::default()
@@ -163,7 +170,7 @@ impl Pipelines {
         Ok(pipelines)
     }
 
-    /// Whether every pipeline of `part` is compiled, or failed to.
+    /// Whether every pipeline of `part` is compiled; or, but for videos', failed to.
     pub(crate) fn ready(&self, part: Part) -> bool {
         match part {
             Part::Images => self.compiled.get().is_some(),
@@ -187,14 +194,28 @@ impl Pipelines {
     }
 
     fn videos(&self) -> Result<&[VideoSet], RenderError> {
-        match self.videos.get_or_init(|| self.compile_videos()) {
-            Ok(sets) => Ok(sets),
-            Err(error) => Err(error.clone()),
+        if let Some(sets) = self.videos.get() {
+            return Ok(sets);
         }
+        // A count, right even after a panic.
+        let mut failed = self
+            .videos_failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Whoever held it may have compiled them.
+        if let Some(sets) = self.videos.get() {
+            return Ok(sets);
+        }
+        if *failed == MOST_TRIES {
+            return Err(RenderError::Unsupported("videos"));
+        }
+        let sets = self.compile_videos().inspect_err(|_| *failed += 1)?;
+        Ok(self.videos.get_or_init(|| sets))
     }
 
     /// The pipeline that draws a video's `contents` into targets of `format`; compiled now if none did
-    /// before. None if it cannot be: the video is missing then.
+    /// before. None if it cannot be: the video is missing from this frame, and the next one tries again,
+    /// [`MOST_TRIES`] times in all.
     pub(crate) fn video(
         &self,
         format: vk::Format,
@@ -252,6 +273,7 @@ impl Pipelines {
     }
 
     fn compile_videos(&self) -> Result<Vec<VideoSet>, RenderError> {
+        self.gpu.faults.video_pipelines()?;
         let vertex = self.shader(RECTS_VERT)?;
         let video = self.shader(VIDEO_FRAG)?;
         let mut sets: Vec<VideoSet> = Vec::new();
@@ -468,7 +490,7 @@ impl Drop for Pipelines {
                 self.destroy(&set.entries, set.last);
             }
         }
-        if let Some(Ok(sets)) = self.videos.get() {
+        if let Some(sets) = self.videos.get() {
             for set in sets {
                 self.destroy(&set.entries, vk::Pipeline::null());
             }

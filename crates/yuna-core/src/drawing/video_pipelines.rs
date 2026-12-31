@@ -3,8 +3,9 @@
 //!
 //! They take tens of milliseconds: on the real clock a task compiles them ([`Task::Pipelines`]), and the
 //! commits that show a video wait for its end as for their own drawing (`waits.rs`), so that no frame of
-//! any window does. A commit let go before then has its frame wait for the task. On the manual clock the
-//! loop compiles in its place.
+//! any window does. A commit let go before then has its frame wait for the task. The loop compiles in its
+//! place on the manual clock, where no thread can be started, and for a renderer opened again after a loss:
+//! it has just compiled the other pipelines, and the next frame shows the videos that were there.
 
 use std::io;
 use std::os::fd::OwnedFd;
@@ -34,31 +35,32 @@ impl VideoPipelines {
     /// A client made a video's buffer: has `renderer`'s pipelines compiled, unless they were asked before.
     pub(crate) fn need(&mut self, renderer: &Renderer, clock: ClockMode) {
         if !std::mem::replace(&mut self.are_needed, true) {
-            self.compile(renderer, clock);
+            self.compile_beside(renderer, clock);
         }
     }
 
     /// Yuna draws through `renderer` from now on, in place of a lost one.
-    pub(crate) fn renderer_replaced(&mut self, renderer: &Renderer, clock: ClockMode) {
+    pub(crate) fn renderer_replaced(&mut self, renderer: &Renderer) {
         self.compiling = None;
         if self.are_needed {
-            self.compile(renderer, clock);
+            compile_here(renderer);
         }
     }
 
-    fn compile(&mut self, renderer: &Renderer, clock: ClockMode) {
+    /// Has the task compile, if there can be one.
+    fn compile_beside(&mut self, renderer: &Renderer, clock: ClockMode) {
+        if clock == ClockMode::Manual {
+            return compile_here(renderer);
+        }
         // None for a renderer that is lost: the next one is asked in its turn.
         let Some(compiler) = renderer.video_compiler() else {
             return;
         };
-        if clock == ClockMode::Manual {
-            log_failure(compiler.run());
-            return;
-        }
         match Compiling::start(compiler, renderer.waiter(), self.hook.take()) {
             Ok(compiling) => self.compiling = Some(compiling),
             Err(error) => {
-                tracing::warn!(%error, "no thread to compile the videos' pipelines on: a frame will");
+                tracing::warn!(%error, "no thread to compile the videos' pipelines on: the loop does");
+                compile_here(renderer);
             }
         }
     }
@@ -76,9 +78,16 @@ impl VideoPipelines {
     }
 }
 
+/// Compiles on the loop's thread. Nothing for a renderer that is lost.
+fn compile_here(renderer: &Renderer) {
+    if let Some(compiler) = renderer.video_compiler() {
+        log_failure(compiler.run());
+    }
+}
+
 fn log_failure(compiled: Result<(), RenderError>) {
     if let Err(error) = compiled {
-        tracing::error!(%error, "the videos' pipelines do not compile: videos are not drawn");
+        tracing::error!(%error, "the videos' pipelines do not compile: the next two frames that show a video try again, then none");
     }
 }
 
@@ -124,6 +133,8 @@ impl Drop for Compiling {
             // It may end while the process exits, whose exit handlers run the driver's code: the device is
             // then never closed.
             std::mem::forget(self.device.clone());
+            // The commits that wait for it wait for the pipelines of a renderer that is gone.
+            tell_the_end(&self.done);
         }
     }
 }
@@ -133,8 +144,12 @@ struct TellTheEnd(Arc<OwnedFd>);
 
 impl Drop for TellTheEnd {
     fn drop(&mut self) {
-        if let Err(error) = rustix::io::write(&*self.0, &1u64.to_ne_bytes()) {
-            tracing::error!(%error, "the end of the videos' pipelines cannot be told");
-        }
+        tell_the_end(&self.0);
+    }
+}
+
+fn tell_the_end(done: &OwnedFd) {
+    if let Err(error) = rustix::io::write(done, &1u64.to_ne_bytes()) {
+        tracing::error!(%error, "the end of the videos' pipelines cannot be told");
     }
 }

@@ -83,12 +83,14 @@
 //! - **[`Task::Pipelines`]**, `yuna-pipelines`, on the real clock, one at a time
 //!   (`drawing/video_pipelines.rs`).
 //!   - Owner: the state, once a client made a first video's buffer.
-//!   - Inbox: none; it compiles the pipelines that draw videos, once a renderer, and ends. It says so by an
-//!     eventfd, which the commits that show a video wait for.
+//!   - Inbox: none; it compiles the pipelines that draw videos, once, and ends. It says so by an eventfd,
+//!     which the commits that show a video wait for.
 //!   - Stop: joined when the compositor drops, or its renderer is replaced, within its bound; past it, left,
-//!     and the device with it, as for the tasks above.
-//!   - Failure: contained; the commits go on, and the frame that shows a video compiles, or draws without it.
-//!   - Class: normal. Clock: none; on the manual clock the loop compiles in its place.
+//!     and the device with it, as for the tasks above; the commits that wait for it are let go.
+//!   - Failure: contained; the commits go on, and a frame that shows a video tries again, a few times in all,
+//!     or is drawn without it.
+//!   - Class: normal. Clock: none; on the manual clock, and for a renderer opened again, the loop compiles in
+//!     its place.
 //!
 //! - **[`Task::X11Files`]**, `yuna-x11-files`, on the real clock (`xwayland/mod.rs`): one to make the
 //!   files of the seat's X display, one to remove them.

@@ -96,6 +96,8 @@ pub enum Fault {
     Hang(bool),
     /// The device is lost, and the next piece of memory asked is the call that says so.
     LostAtAllocation,
+    /// The videos' pipelines do not compile, this many times.
+    NoVideoPipelines(u32),
 }
 
 /// The faults asked for ([`Fault`]).
@@ -107,6 +109,7 @@ pub(crate) struct Faults {
     /// The last submission told done, while it hangs.
     hangs_after: AtomicU64,
     allocation: AtomicBool,
+    video_pipelines: AtomicU32,
 }
 
 impl Faults {
@@ -118,6 +121,7 @@ impl Faults {
             targets: AtomicBool::new(false),
             hangs_after: AtomicU64::new(u64::MAX),
             allocation: AtomicBool::new(false),
+            video_pipelines: AtomicU32::new(0),
         }
     }
 
@@ -136,6 +140,9 @@ impl Faults {
                 self.hangs_after.store(after, Ordering::Release);
             }
             Fault::LostAtAllocation => self.allocation.store(true, Ordering::Release),
+            Fault::NoVideoPipelines(times) => {
+                self.video_pipelines.store(times, Ordering::Release);
+            }
         }
     }
 
@@ -150,6 +157,16 @@ impl Faults {
     pub(crate) fn submission(&self) -> Result<(), RenderError> {
         if self.submission.swap(false, Ordering::AcqRel) {
             return Err(RenderError::at("submit a frame")(vk::Result::ERROR_UNKNOWN));
+        }
+        Ok(())
+    }
+
+    /// Whether the videos' pipelines compile. Whoever compiles them does so alone.
+    pub(crate) fn video_pipelines(&self) -> Result<(), RenderError> {
+        let left = self.video_pipelines.load(Ordering::Acquire);
+        if left > 0 {
+            self.video_pipelines.store(left - 1, Ordering::Release);
+            return Err(RenderError::OutOfMemory);
         }
         Ok(())
     }

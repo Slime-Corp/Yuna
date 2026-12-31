@@ -36,6 +36,23 @@ impl Story {
             .expect("a pixel")
     }
 
+    /// Runs until the pixel at (100, 100) of the output `is` what is awaited, then until nothing is due.
+    fn settle_once_shown(&mut self, is: fn(&[u8]) -> bool) {
+        let until = Instant::now() + PATIENCE;
+        // None while the GPU is lost.
+        while !self
+            .compositor
+            .read_pixels(self.output, PixelRect::pixel(100, 100))
+            .is_ok_and(|pixel| is(&pixel))
+        {
+            assert!(Instant::now() < until, "it is never shown");
+            self.compositor
+                .dispatch(Some(Duration::from_millis(1)))
+                .expect("the compositor dispatches");
+        }
+        self.settle();
+    }
+
     /// Commits the window filled with `colour`, and lets nothing be drawn yet.
     pub(crate) fn commit(&mut self, colour: u32) {
         self.client.attach(0, 296, 328, colour);
@@ -162,11 +179,81 @@ fn a_buffer_made_while_the_gpu_is_lost_is_shown() {
 
     // A first video's too, whose pipelines are the next renderer's.
     story.compositor.lose_gpu();
-    let _video = crate::dmabuf::video_of(&mut story.client, crate::dmabuf::GREEN_CHROMA);
-    story.client.roundtrip(&mut story.compositor);
+    let video = crate::dmabuf::video_of(&mut story.client, crate::dmabuf::GREEN_CHROMA);
+    crate::dmabuf::show(&mut story.compositor, &mut story.client, 0, &video);
     story.settle();
-    assert!(story.compositor.is_ready_for_videos());
+    assert!(story.client.state.dmabuf_results.is_empty(), "refused");
+    assert!(crate::dmabuf::is_green(&story.shown_at(100, 100)));
     assert_rests(&mut story.compositor);
+}
+
+/// A video on screen when the GPU is lost is drawn by the renderer opened again. On the real clock too, the
+/// loop compiles its pipelines then, before any frame that would wait for a task.
+#[test]
+fn a_video_shown_is_drawn_by_the_next_renderer() {
+    let mut story = Story::new(ClockMode::Real);
+    if story.compositor.dmabuf_format_count() == 0 {
+        return;
+    }
+    let video = crate::dmabuf::video_of(&mut story.client, crate::dmabuf::GREEN_CHROMA);
+    let side = crate::dmabuf::SHARED_SIDE;
+    story.client.attach_buffer(0, &video, side, side);
+    story.client.commit(0);
+    story.client.roundtrip(&mut story.compositor);
+    story.settle_once_shown(crate::dmabuf::is_green);
+
+    let (tell, told) = std::sync::mpsc::channel::<()>();
+    story.compositor.set_video_compile_hook(move || {
+        let _ = tell.send(());
+    });
+    story.compositor.lose_gpu();
+    // A capture alone misses the GPU.
+    story.capture().expect("a capture is taken");
+    story.captured().expect_err("the GPU was lost");
+    let until = Instant::now() + PATIENCE;
+    while !story.compositor.is_ready_for_videos() {
+        assert!(Instant::now() < until, "nothing compiles them");
+        story
+            .compositor
+            .dispatch(Some(Duration::from_millis(1)))
+            .expect("the compositor dispatches");
+    }
+    story.settle_once_shown(crate::dmabuf::is_green);
+    drop(story);
+    told.recv().expect_err("a task compiled them");
+}
+
+/// A first video that waits for its pipelines is not left waiting for those of a GPU that is lost, though
+/// the task that compiles them never ends.
+#[test]
+fn a_loss_lets_a_first_video_go_that_waits_for_its_pipelines() {
+    let mut story = Story::new(ClockMode::Real);
+    if story.compositor.dmabuf_format_count() == 0 {
+        return;
+    }
+    let (go_on, held) = std::sync::mpsc::channel::<()>();
+    story.compositor.set_video_compile_hook(move || {
+        let _ = held.recv();
+    });
+    let video = crate::dmabuf::video_of(&mut story.client, crate::dmabuf::GREEN_CHROMA);
+    let side = crate::dmabuf::SHARED_SIDE;
+    story.client.attach_buffer(0, &video, side, side);
+    story.client.commit(0);
+    story.client.roundtrip(&mut story.compositor);
+    assert_eq!(story.compositor.fences_waited(), 1);
+
+    // Another client's window, whose frame misses the GPU.
+    story.compositor.lose_gpu();
+    let mut other = crate::client::Client::connect(&mut story.compositor);
+    let beside = other.open_window(&mut story.compositor);
+    other.ack(beside);
+    other.attach(beside, 64, 64, RED);
+    other.commit(beside);
+    other.roundtrip(&mut story.compositor);
+    story.settle_once_shown(crate::dmabuf::is_green);
+    assert_eq!(story.compositor.fences_waited(), 0);
+    // Never let go: it would compile while the tests' process ends.
+    std::mem::forget(go_on);
 }
 
 /// Lost while a frame is drawn and captures of every kind are copied or wait, the GPU fails them all,
