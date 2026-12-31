@@ -6,7 +6,7 @@
 //! **Sync requests** (EWMH `_NET_WM_SYNC_REQUEST`). A configure that changes the size of a mapped
 //! window that lists the protocol and has a sync counter goes with a sync request of the next
 //! value, and Xwayland holds the window's commits (`_XWAYLAND_ALLOW_COMMITS` 0,
-//! `manager/commands.rs`): Yuna keeps drawing the window's last complete frame. Once the counter
+//! `yuna-xwm/src/commands.rs`): Yuna keeps drawing the window's last complete frame. Once the counter
 //! reaches the value, or after [`X11_SYNC_TIMEOUT`], the commits go on. One request waits at a
 //! time, as KWin learnt clients need: a configure meanwhile goes without one, and the wait keeps
 //! its deadline, so that a window resized again and again is never held past it.
@@ -18,13 +18,13 @@
 
 use std::time::Duration;
 
-use uwui_x11::protocol::xproto::Window;
+use yuna_xwm::Window;
 
-use super::manager::Command;
-use super::properties::X11Rect;
 use super::windows::X11Toplevel;
 use crate::clock::Deadline;
 use crate::state::State;
+use yuna_xwm::Command;
+use yuna_xwm::X11Rect;
 
 /// How long Xwayland holds a resized window's commits for its sync request: a client draws a
 /// new size in a frame or two, 33 ms at 60 Hz; past six frames at 60 Hz a still window reads as

@@ -1,7 +1,7 @@
 //! The clipboard and the primary selection between a seat's X11 programs and its Wayland
 //! programs, on Yuna's side: what each seat's X11 window manager posts of X11's selections
 //! becomes the seat's Wayland selections, which Yuna holds itself (`selection/`), and what
-//! Wayland's side sets, a client or an agent, becomes the manager's commands. `bridge.rs` holds
+//! Wayland's side sets, a client or an agent, becomes the manager's commands. `yuna-xwm/src/bridge.rs` holds
 //! the X11 side, and tells the whole flow and its bounds.
 //!
 //! Yuna's loop never reads nor writes the data of X11, and never waits: a Wayland reader's pipe
@@ -12,10 +12,10 @@
 
 use yuna_types::SeatId;
 
-use super::bridge::{MAX_X11_TRANSFERS, Selection, TOO_MANY_TRANSFERS, WaylandReader};
-use super::manager::{Command, ManagerEvent};
 use crate::selection::{SelectionOwner, X11Offer};
 use crate::state::State;
+use yuna_xwm::{Command, ManagerEvent};
+use yuna_xwm::{MAX_X11_TRANSFERS, Selection, TOO_MANY_TRANSFERS, WaylandReader};
 
 impl super::X11Windows {
     /// Whether an Xwayland serves `seat`.

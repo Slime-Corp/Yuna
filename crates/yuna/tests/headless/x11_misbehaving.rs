@@ -303,7 +303,7 @@ fn a_title_of_16_mib_is_read_to_its_bound() {
             .find(|window| window.app_id.as_deref() == Some("X11Test") && window.rect.is_some())
     });
     // Read to 64 KiB, the bound of a read; kept to 4 KiB, the bound of a title kept, which
-    // `yuna-core/src/xwayland/properties.rs`' tests check; described to 512 bytes, as its events give it (ADR-0182).
+    // `yuna-xwm/src/properties.rs`' tests check; described to 512 bytes, as its events give it (ADR-0182).
     let title = described.title.expect("a title");
     assert_eq!(title.len(), MAX_EVENT_TEXT, "the title is cut at its bound");
     assert!(title.bytes().all(|byte| byte == b'a'));

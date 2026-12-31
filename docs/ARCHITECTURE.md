@@ -120,6 +120,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
+| `yuna-xwm` | the X11 window manager of an Xwayland: a future that the core moves in turns, on `uwui-x11`; what it posts and the commands it takes are plain data; level 2 of the map | `uwui-x11`, rustix, tracing |
 | `yuna-core` | the headless compositor, behind `Compositor` ([rules](rules/core.md)); level 3 of the map | Smithay, every crate above, and the libraries below |
 | `yuna-socket` | [the IPC socket](#the-ipc-socket): its lines and shapes, its server, the seat's log of events | `yuna-core`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-process`, `yuna-types`, serde |
 | `yuna-mcp` | [the MCP server](#the-mcp-server) and its front, the seats' programs, their D-Bus | `yuna-core`, `yuna-socket`, `yuna-clock`, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-output`, `yuna-process`, `yuna-types`, serde, zbus, png |
@@ -137,8 +138,8 @@ One Cargo workspace; its crates live in `crates/`.
   [patches](smithay-patches.md)), with only its `wayland_frontend` and `desktop`
   features. Beside it, named directly though Smithay depends on them too: wayland-server,
   the server side of wayland-protocols and wayland-protocols-wlr, xkbcommon, drm-fourcc, and rustix
-  for the system calls; rustc-hash for its maps of ids; uwui's `uwui-x11`, at an exact commit, for the X11 window manager's messages; `tracing` for the
-  logs. `yuna-mcp` takes zbus's wire format for D-Bus and `png` for captures; it and `yuna-socket`, `serde` and `serde_json`.
+  for the system calls; rustc-hash for its maps of ids; `tracing` for the
+  logs. `yuna-xwm` takes uwui's `uwui-x11`, at an exact commit, for X11's messages. `yuna-mcp` takes zbus's wire format for D-Bus and `png` for captures; it and `yuna-socket`, `serde` and `serde_json`.
   The program's tests and measuring examples add proptest,
   the Wayland client crates, and `yuna-bench`'s readers of `/proc` and the DRM statistics.
 - At run time Yuna needs libxkbcommon, linked; Vulkan's loader, `libvulkan.so.1`, and Mesa's
@@ -365,7 +366,7 @@ loop. `Deadline` ([`clock.rs`](../crates/yuna-core/src/clock.rs)) names each kin
 - the X11 windows' sync requests and pings (`xwayland/answers.rs`);
 - the drags between X11 and Wayland (`xwayland/drags.rs`);
 - each X11 window manager's earliest transfer or drag time limit, at which it has a turn: within an advance of the manual clock,
-  at the limit's own time (`xwayland/manager/shared.rs`).
+  at the limit's own time (`yuna-xwm/src/shared.rs`).
 
 In real mode, time is `CLOCK_MONOTONIC`; with no deadline armed, no timer is. In manual mode,
 for tests and for `yuna mcp --manual-clock`, time starts at the real monotonic time and moves only
@@ -829,7 +830,7 @@ its own copy before its next request is answered.
 - **Between X11 and Wayland**, both ways
   ([ADR-0091](adr/0091-the-clipboard-between-x11-and-wayland-who-reads-and-its-bounds.md)). The
   seat's X11 window manager speaks X11's side
-  ([`xwayland/bridge.rs`](../crates/yuna-core/src/xwayland/bridge.rs), which tells the flow step by
+  ([`bridge.rs`](../crates/yuna-xwm/src/bridge.rs), which tells the flow step by
   step). Yuna's loop decides what the seat's Wayland selections are
   ([`xwayland/selections.rs`](../crates/yuna-core/src/xwayland/selections.rs)) and never touches X11's
   data. X11 reads the seat's Wayland selections only while one of the seat's X11 windows has the
@@ -868,7 +869,7 @@ Three parts share the work, so that each rule is tested alone:
   drag's flow.
 - [`xwayland/drags.rs`](../crates/yuna-core/src/xwayland/drags.rs) carries out its decisions, with
   the drag's data (`selection/drag.rs`) and the manager's commands.
-- [`xwayland/xdnd.rs`](../crates/yuna-core/src/xwayland/xdnd.rs), in the manager, speaks
+- [`xdnd.rs`](../crates/yuna-xwm/src/xdnd.rs), in the manager, speaks
   XDND. It answers each X11 peer at once from what Yuna last told it. An X11 source finds a
   Wayland target through a proxy window over the root, shown while the drag is over a Wayland
   window or over nothing. After the release, the proxy stays until the source drops or leaves,
@@ -889,7 +890,7 @@ started by the seat's first X11 connection, ended when idle, behind a cookie of 
 [`xwayland/mod.rs`](../crates/yuna-core/src/xwayland/mod.rs) gives the whole; `display.rs` the
 display's files; `server.rs` the process, started as each of Yuna's own processes is
 (`yuna_process::spawn_own_process`), whose environment holds only the variables Yuna keeps for
-it; `manager/` the X11 window manager.
+it. The X11 window manager is a crate, [`yuna-xwm`](../crates/yuna-xwm/src/lib.rs).
 
 - **A seat's display** comes with its Wayland socket: a number, an abstract and a file socket, a
   lock in `/tmp`, and a cookie in an Xauthority file in a folder of the seat's own. At rest it
@@ -907,7 +908,7 @@ it; `manager/` the X11 window manager.
   burst of thousands of windows never holds another window's frames long
   ([measured](measurements.md#m18--a-flood-of-x11-windows-and-menus-2026-11-15)). Yuna's commands
   go back at the round's end, through what Yuna owes the manager, bounded
-  (`manager/owed.rs`). A watchdog is armed only while a manager that waits for X11 owes commands.
+  (`owed.rs`). A watchdog is armed only while a manager that waits for X11 owes commands.
 - **On llvmpipe**, Xwayland draws in shared memory and has no GLX, so that it touches no GPU.
 - **How it fails.** Xwayland may crash or be killed. Yuna ends it, with SIGKILL through its
   pidfd, when its start fails, when its manager fails, panics or stalls, when what Yuna owes the
@@ -923,7 +924,7 @@ it; `manager/` the X11 window manager.
 
 An X11 window joins the same record, `Toplevel`, and the same layout as an `xdg_toplevel`
 ([`xwayland/windows.rs`](../crates/yuna-core/src/xwayland/windows.rs), which gives its life step by
-step). The manager posts what it learns (`ManagerEvent`, in `manager/messages.rs`), and does
+step). The manager posts what it learns (`ManagerEvent`, in `yuna-xwm/src/messages.rs`), and does
 itself what ICCCM and EWMH settle alone; Yuna decides, and its `Command`s go back at the round's
 end.
 
@@ -934,7 +935,7 @@ end.
   ([ADR-0131](adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)). A malformed property is
   taken as unset (`properties.rs`).
 - It takes no event another X11 client sent with `SendEvent` but client messages and selection
-  answers, so that a made-up event of another program's window changes nothing. `manager/wire.rs` carries
+  answers, so that a made-up event of another program's window changes nothing. `wire.rs` carries
   its connection's bytes, which `uwui-x11` reads and writes.
   Only Xwayland's own `WL_SURFACE_SERIAL` pairs a window with its surface.
 - Its sync requests and pings share one clock deadline, armed only while one waits.
@@ -1898,7 +1899,7 @@ test.
    and a story of [`tests/headless/main.rs`](../crates/yuna/tests/headless/main.rs).
 4. For X11: [`xwayland/mod.rs`](../crates/yuna-core/src/xwayland/mod.rs), then
    [`xwayland/windows.rs`](../crates/yuna-core/src/xwayland/windows.rs) and the manager's
-   [`manager/mod.rs`](../crates/yuna-core/src/xwayland/manager/mod.rs).
+   [`yuna-xwm/src/lib.rs`](../crates/yuna-xwm/src/lib.rs).
 5. For agents: [`yuna-mcp/src/lib.rs`](../crates/yuna-mcp/src/lib.rs), then the module of the tool you
    change, and [`tests/headless/mcp.rs`](../crates/yuna/tests/headless/mcp.rs).
 6. For the rivals' bench: [`crates/yuna-bench/src/lib.rs`](../crates/yuna-bench/src/lib.rs), then

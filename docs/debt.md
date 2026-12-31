@@ -1018,7 +1018,7 @@ Yuna's code were not traced, but where one is named.
   another's menus, never for good
   ([ADR-0131](adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)). Kept: it is ADR-0131's
   rule.
-- No reparenting (`xwayland/manager/mod.rs`): Yuna draws no frames, so a window stays a child of
+- No reparenting (`yuna-xwm`): Yuna draws no frames, so a window stays a child of
   the root. Java's AWT waits for a reparenting manager unless it runs with
   `_JAVA_AWT_WM_NONREPARENTING=1`; its windows otherwise stay blank. Decided with the desktop at
   Stage 2b: Yuna setting it for its programs, or reparenting.

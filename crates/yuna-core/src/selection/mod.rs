@@ -11,14 +11,14 @@
 //! A selection has one owner at a time ([`SelectionOwner`]): a Wayland client's source, or one of
 //! the two Yuna holds it for. For an X11 client of the seat ([`X11Offer`]), Yuna offers the
 //! owner's MIME types, and each read goes, with the reader's pipe, to the seat's X11 window
-//! manager, which writes the data on its own thread (`xwayland/selections.rs`). For an agent,
+//! manager, which writes the data (`xwayland/selections.rs`). For an agent,
 //! through MCP's `clipboard set`, it offers text as [`AGENT_MIME_TYPES`] and writes it into each
 //! reader's pipe itself (`writes.rs`). It also reads a seat's selection for MCP's `clipboard
 //! get`, whoever owns it, as a client's paste would ([`SelectionRead`]).
 //!
 //! X11 is told of what Wayland's side sets, a client or an agent, and of a source that goes
 //! ([`State::set_selection_on_wayland`]); the flow between X11 and Wayland is
-//! `xwayland/bridge.rs`'s, step by step.
+//! `yuna-xwm/src/bridge.rs`'s, step by step.
 //!
 //! The parts:
 //! - this file: who owns each selection, which devices are told, and the reads;

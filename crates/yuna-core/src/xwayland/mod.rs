@@ -15,12 +15,12 @@
 //!   largest of the seat's outputs then, fixed for that Xwayland's life. Yuna stops watching: the
 //!   waiting program stays in the socket's backlog until Xwayland accepts it.
 //! - **Serving**: once `-displayfd` gives the number, the manager connects and takes
-//!   charge (`manager/mod.rs`); once it owns `WM_S0`, Xwayland accepts the waiting program. A start
+//!   charge (`yuna-xwm`); once it owns `WM_S0`, Xwayland accepts the waiting program. A start
 //!   that has not reached that point within [`START_TIMEOUT`] is ended. Xwayland ends itself
 //!   [`XwaylandConfig::idle_seconds`] after its last X11 client leaves; it may also crash, be
 //!   killed, or be ended by Yuna when its manager fails or stalls: when it has taken none of the
 //!   commands Yuna owes it for [`MANAGER_STALL`], and still none [`STALL_RECHECK`] later, or when
-//!   they pass their bound (`manager/owed.rs`). Its pidfd reaps it, or, in `yuna mcp`,
+//!   they pass their bound (`yuna-xwm/src/owed.rs`). Its pidfd reaps it, or, in `yuna mcp`,
 //!   the reaping of every child gives its status ([`Xwayland::child_reaped`]); its Wayland
 //!   client goes, and the display is watched again.
 //! - **Paused**: after starts that fail in a row, the display waits before it is watched again
@@ -35,9 +35,9 @@
 //! end ([`Xwayland::send_commands`]), and it takes them in a turn at once, unless it waits for X11's answer: then its
 //! watchdog is armed, and only until it takes them, so that none stays armed at rest. The manager also carries the
 //! seat's clipboard and primary selection between X11 and Wayland, both ways
-//! (`bridge.rs`), Yuna's state deciding what the seat's Wayland selections are
+//! (`yuna-xwm/src/bridge.rs`), Yuna's state deciding what the seat's Wayland selections are
 //! (`selections.rs`). And it carries drags between them, both ways: XDND
-//! (`xdnd.rs`), the seat's drags decided on Yuna's side (`drag_session.rs`, carried out by
+//! (`yuna-xwm/src/xdnd.rs`), the seat's drags decided on Yuna's side (`drag_session.rs`, carried out by
 //! `drags.rs`).
 //!
 //! Closing the seat ends its Xwayland and removes its display's files; so does the compositor when
@@ -45,19 +45,14 @@
 //! sockets and nothing else: no process, no timer.
 
 mod answers;
-mod bridge;
 mod display;
 mod drag_session;
 mod drags;
-mod latin1;
-mod manager;
 mod menus;
-mod properties;
 mod selections;
 mod server;
 mod shell;
 mod windows;
-mod xdnd;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -82,23 +77,22 @@ use crate::rest::{Source, Wake};
 use crate::state::State;
 use crate::tasks::{Task, TaskThread, spawn};
 pub use answers::{X11_PING_TIMEOUT, X11_SYNC_TIMEOUT};
-pub(crate) use bridge::{MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, WaylandReader};
-pub use bridge::{
-    MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES, MAX_X11_TRANSFERS, Selection, TransferEnd,
-    X11_TRANSFER_TIMEOUT,
-};
 use display::{Display, ReserveError, Shortfall};
 pub use display::{MAX_DISPLAYS, remove_displays_after_panic};
 pub use drag_session::HeldPress;
 pub(crate) use drags::{DRAG_ICON_ROLE, DragPick, X11DragSource};
-pub use manager::MAX_PROPERTIES_PER_CLIENT;
-use manager::{ManagerEvent, OverBound, Stop, X11Manager};
-#[cfg(debug_assertions)]
-pub use manager::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
 pub(crate) use menus::ShownMenus;
 pub use menus::{DrawnX11Menu, MAX_MENUS_PER_CLIENT, MAX_MENUS_PER_XWAYLAND};
 pub(crate) use shell::{SURFACE_ROLE, shell_global};
 pub(crate) use windows::{X11Client, X11Toplevel, X11Windows};
+pub(crate) use yuna_xwm::{MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, WaylandReader};
+pub use yuna_xwm::{
+    MAX_PROPERTIES_PER_CLIENT, MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES, MAX_X11_TRANSFERS,
+    Selection, TransferEnd, X11_TRANSFER_TIMEOUT,
+};
+use yuna_xwm::{ManagerEvent, OverBound, Stop, X11Manager};
+#[cfg(debug_assertions)]
+pub use yuna_xwm::{PANIC_ON_X11_CLOSE, X11_OWED_BOUND};
 
 /// How long Xwayland waits, by default, once its last X11 client has left, before it ends:
 /// `-terminate`'s delay, as KWin has it. A program started again within it finds Xwayland
@@ -1449,6 +1443,13 @@ mod tests {
         assert_eq!(seconds(6), Some(16));
         assert_eq!(seconds(7), Some(30));
         assert_eq!(seconds(u32::MAX), Some(30));
+    }
+
+    #[test]
+    fn the_managers_figures_are_the_cores() {
+        assert_eq!(MAX_PROPERTIES_PER_CLIENT, crate::MAX_WINDOWS_PER_CLIENT);
+        // `yuna-xwm`'s `owed.rs` holds its bound for as many.
+        assert_eq!(crate::MAX_WINDOWS, 10_000);
     }
 
     /// A slice of `length`, on the real clock.

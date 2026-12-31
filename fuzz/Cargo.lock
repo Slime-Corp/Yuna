@@ -868,7 +868,6 @@ dependencies = [
  "smithay",
  "tracing",
  "tracing-subscriber",
- "uwui-x11",
  "wayland-protocols",
  "wayland-protocols-wlr",
  "wayland-server",
@@ -889,6 +888,7 @@ dependencies = [
  "yuna-surfaces",
  "yuna-types",
  "yuna-wayland",
+ "yuna-xwm",
 ]
 
 [[package]]
@@ -1070,6 +1070,15 @@ dependencies = [
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "wayland-server",
+]
+
+[[package]]
+name = "yuna-xwm"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "tracing",
+ "uwui-x11",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 //! What the manager shares with Yuna's side of it: its time, what Yuna owes it and what it posts, and what wakes
 //! Yuna's loop for it.
 //!
-//! The manager is a future that Yuna's loop moves (`mod.rs`), on the loop's own thread: the two never run at
+//! The manager is a future that Yuna's loop moves (`lib.rs`), on the loop's own thread: the two never run at
 //! once, so that nothing here is locked, and neither keeps a borrow while the other runs. It gives the loop its
 //! turn back in two ways: to go on at once, once the loop did what else is due ([`Shared::pause`]), or once
 //! something woke the loop for it ([`Shared::sleep`]). Whatever wakes it, it looks again at all it waits for:

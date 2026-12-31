@@ -24,14 +24,14 @@
 //!     [ADR-0080](../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)); the
 //!     keeper that starts Yuna again comes with the desktop, at Stage 2b.
 //!   - Class: normal. Clock: Yuna's [`Clock`](yuna_clock::Clock), real or manual.
-//! - **The X11 manager**, one per running Xwayland (`xwayland/manager/`): no thread, a future that the state thread
+//! - **The X11 manager**, one per running Xwayland (`yuna-xwm`): no thread, a future that the state thread
 //!   moves in turns, the same way in production and in tests.
 //!   - Owner: its seat's Xwayland, in `xwayland/mod.rs`.
-//!   - Inbox: what Yuna owes it (`owed.rs`), bounded at `MAX_OWED_BYTES`, 8 MiB. Past it, or once the
+//!   - Inbox: what Yuna owes it (`yuna-xwm/src/owed.rs`), bounded at `MAX_OWED_BYTES`, 8 MiB. Past it, or once the
 //!     manager has taken nothing for `MANAGER_STALL`, Yuna ends that Xwayland. What it posts is handled before
 //!     its next turn; the managers' turns and events take `MANAGER_SLICE` of a round at most.
 //!   - Stop: dropped, its Xwayland killed and reaped within `REAP_BOUND`, 1 s.
-//!   - Failure: contained ([`contained`]). Its end, a panic too, ends its Xwayland and that seat's X11 programs; the
+//!   - Failure: contained ([`X11Manager::advance`](yuna_xwm::X11Manager::advance)). Its end, a panic too, ends its Xwayland and that seat's X11 programs; the
 //!     seat's next X11 connection starts another.
 //!   - Class: the state thread's. Clock: Yuna's.
 //! - **[`Task::Encoder`]**, `yuna-capture`, in `yuna mcp` (`yuna-mcp/src/captures.rs`).
@@ -119,7 +119,6 @@
 
 use std::convert::Infallible;
 use std::io;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -197,17 +196,6 @@ pub enum Joined {
     Panicked,
     /// The bound passed first: the thread was detached, and a warning logged.
     Detached,
-}
-
-/// Runs `work`, a task's on the state thread, whose panic ends that task alone, as one on a thread of its own would:
-/// `None` then, the panic hook having logged it. `contain` tells that hook, which stops Yuna at a panic of its state,
-/// when `work` starts and when it has ended ([`XwaylandConfig::contain`](crate::XwaylandConfig::contain)). The caller
-/// drops all that `work` could have left half changed: it must touch nothing of Yuna's state.
-pub(crate) fn contained<T>(contain: fn(bool), work: impl FnOnce() -> T) -> Option<T> {
-    contain(true);
-    let done = catch_unwind(AssertUnwindSafe(work));
-    contain(false);
-    done.ok()
 }
 
 /// Starts `work` on a thread of its own, named for `task`. Fails as `std::thread` does, when the
@@ -302,15 +290,6 @@ mod tests {
         assert_eq!(
             thread.join_by(Instant::now() + Duration::from_secs(10)),
             Joined::Panicked
-        );
-    }
-
-    #[test]
-    fn a_contained_panic_ends_its_work_alone() {
-        assert_eq!(contained(|_| {}, || 1), Some(1));
-        assert_eq!(
-            contained(|_| {}, || -> u8 { panic!("a test's task panics") }),
-            None
         );
     }
 

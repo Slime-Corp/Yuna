@@ -16,7 +16,7 @@
 //! that made it, which runs its event loop, and with it the server around it: MCP's in `yuna mcp`, the
 //! command socket's in `yuna --headless`. It never waits on a client, a program's pipe or an X server:
 //! each source only notes what came, and the loop reads it when it is ready. The X11
-//! window manager of each running Xwayland (`xwayland/manager/`) moves there too, in turns, and gives its turn
+//! window manager of each running Xwayland (`yuna-xwm`) moves there too, in turns, and gives its turn
 //! back wherever it would wait on X11. Beside it run, in `yuna mcp`, the
 //! threads that encode captures (`yuna-capture`, `yuna-mcp/src/captures.rs`). `yuna mcp`'s front
 //! (`yuna-mcp/src/front/`) holds no compositor: it runs on its process's first thread, and sweeps old

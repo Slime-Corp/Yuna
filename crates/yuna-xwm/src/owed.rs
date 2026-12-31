@@ -7,7 +7,7 @@
 //! its clipboard at each round is owed one. And what is owed is bounded, about, in bytes
 //! ([`MAX_OWED_BYTES`]): past it, Yuna takes the manager as stalled and ends its Xwayland. Before
 //! that, a watchdog on Yuna's side ends it once it has taken no command for
-//! [`MANAGER_STALL`](crate::xwayland::MANAGER_STALL) ([`Owed::untaken_since`]).
+//! [`MANAGER_STALL`](crate::MANAGER_STALL) ([`Owed::untaken_since`]).
 //!
 //! The time of Yuna's clock at which commands were sent goes before them: the manager carries each out at the
 //! time Yuna sent it with, however late it takes it. It takes a place, counted against the bound as a command's is.
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use uwui_x11::protocol::xproto::Window;
 
 use super::messages::Command;
-use crate::xwayland::bridge::Selection;
+use crate::bridge::Selection;
 
 /// The most bytes, about, the commands Yuna owes one manager may hold: what a stalled manager can
 /// cost Yuna, beside what it held when it stalled. One round owes a manager at most about three
@@ -31,7 +31,7 @@ pub(crate) const MAX_OWED_BYTES: usize = 8 * 1024 * 1024;
 /// The variable that, in a debug build, lowers the bound on what Yuna owes each X11 manager to
 /// the bytes it gives, for the test of what happens at that bound, which a test could not
 /// otherwise reach before the manager's watchdog
-/// ([ADR-0080](../../../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).
+/// ([ADR-0080](../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).
 /// It is read as each manager starts, and passed down to it; a value that is not a number, or not
 /// below the bound, changes nothing. A release build has neither the variable nor the lower bound.
 #[cfg(debug_assertions)]
@@ -84,8 +84,9 @@ impl Latest {
 /// A command sent past the bound on what a manager is owed, its figure in bytes: the manager is
 /// taken as stalled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct OverBound {
-    pub(crate) bound: usize,
+pub struct OverBound {
+    /// The bound, in bytes.
+    pub bound: usize,
 }
 
 /// One thing Yuna sent a manager, in its place among the others.
@@ -204,7 +205,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::xwayland::manager::NetState;
+    use crate::NetState;
 
     /// Yuna's time at which the commands are sent, where it does not matter.
     const AT: Duration = Duration::from_secs(9);
@@ -323,7 +324,8 @@ mod tests {
 
     #[test]
     fn the_bound_holds_five_rounds_telling_every_window_yuna_may_hold() {
-        let round = 3 * crate::MAX_WINDOWS;
+        // Yuna's `MAX_WINDOWS`: `yuna-core` checks that the two are the same.
+        let round = 3 * 10_000;
         assert!(
             5 * round * SLOT <= MAX_OWED_BYTES,
             "a command takes {SLOT} bytes"

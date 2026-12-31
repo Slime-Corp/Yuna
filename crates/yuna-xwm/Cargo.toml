@@ -1,0 +1,18 @@
+[package]
+name = "yuna-xwm"
+description = "Yuna's X11 window manager, one for each Xwayland: a future that the compositor moves in turns"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The epoll that stands for all it waits on (`event`), its connection (`net`), the transfers' pipes
+# (`fs`), and what closes them (`std`).
+rustix = { workspace = true, features = ["event", "fs", "net"] }
+tracing.workspace = true
+uwui-x11.workspace = true
+
+[lints]
+workspace = true

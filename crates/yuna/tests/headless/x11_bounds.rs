@@ -837,7 +837,7 @@ fn answer_targets(client: &mut X11Client, owner: Window, targets: &[Atom]) -> Re
 }
 
 /// The bridge keeps the name of every atom an X11 owner's `TARGETS` lists, up to 4,096 names
-/// (`MAX_NAMES`, `yuna-core/src/xwayland/bridge.rs`), whatever their length: X11 allows 65,535 bytes. An X11 client
+/// (`MAX_NAMES`, `yuna-xwm/src/bridge.rs`), whatever their length: X11 allows 65,535 bytes. An X11 client
 /// interns 512 atoms of 60,000 bytes and takes the clipboard twice, its `TARGETS` 256 of them each
 /// time. None of them is a MIME type, which is 255 bytes at most: Yuna keeps next to nothing of
 /// them.
