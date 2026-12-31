@@ -26,8 +26,8 @@
 //! module its number ([`applied_commit`]), and the module's state of that commit becomes current.
 //! Smithay counts the commits as it takes its own state, so a module's applies exactly when
 //! Smithay's does. When the surface is destroyed, each module drops its record. Colour management
-//! (`colour/`), the X11 shell (`xwayland/shell.rs`), viewporter (`viewporter.rs`) and layer-shell
-//! (`layer_shell/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
+//! (`colour/`), the X11 shell (`xwayland/shell.rs`), viewporter (`viewporter.rs`), presentation
+//! (`presentation.rs`), layer-shell (`layer_shell/`) and the session's lock (`session_lock/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
 //! ([`State::viewport_applied`]).
 
 use std::collections::HashMap;

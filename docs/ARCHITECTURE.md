@@ -289,7 +289,7 @@ what it holds. Each module's documentation gives its contracts.
 |---|---|
 | [`compositor.rs`](../crates/yuna-core/src/compositor.rs) | `Compositor`, the public face: the event loop, the display and `State`; a round; its one seat closed, outputs added and removed |
 | [`command.rs`](../crates/yuna-core/src/command.rs) | `yuna-ipc`'s commands turned into the layout's operations for their caller's seat, or, to close a window, a request to its client |
-| [`state.rs`](../crates/yuna-core/src/state.rs) | `State`, and the handlers that are not the shell's: surfaces, shared memory, outputs, presentation time, cursors |
+| [`state.rs`](../crates/yuna-core/src/state.rs) | `State`, and the handlers that are not the shell's: surfaces, shared memory, outputs, cursors |
 | [`clock.rs`](../crates/yuna-core/src/clock.rs) | the deadlines that `yuna-clock` holds for the frame loop |
 | [`output.rs`](../crates/yuna-core/src/output.rs) | the outputs: their screen, mode, image and damage; added, changed and removed |
 | [`frames.rs`](../crates/yuna-core/src/drawing/frames.rs) | the frame loop |
@@ -300,6 +300,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`render.rs`](../crates/yuna-core/src/drawing/render.rs), `render/` | the session's renderer, `yuna-render`, and what each output is drawn into (`render/vulkan.rs`); the GPU chosen (`render/gpu.rs`); where X11 surfaces lie (`render/x11_surface.rs`) |
 | [`scene/`](../crates/yuna-core/src/drawing/scene/mod.rs) | feeds `yuna-scene` what each frame shows, then draws its render list ([Drawn through Vulkan](#drawn-through-vulkan)); in the tests, checks it ([The scene, fed and checked](#the-scene-fed-and-checked)) |
 | [`scale.rs`](../crates/yuna-core/src/scale.rs) | the scale each surface is told |
+| [`presentation.rs`](../crates/yuna-core/src/presentation.rs) | `wp_presentation`: when the content of a commit showed, asked until a frame takes the question, a module [in the new shape](#the-boundary) |
 | [`viewporter.rs`](../crates/yuna-core/src/viewporter.rs) | `wp_viewporter`: which part of its buffer a surface shows, and how large, a module [in the new shape](#the-boundary) |
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell` and `xdg-decoration` in front of the layout; `Toplevel`, the record both shells' windows share |
@@ -980,7 +981,7 @@ Smithay's surface data ([`waits.rs`](../crates/yuna-core/src/waits.rs),
   the core applies them before the request returns. Its checks of a commit run before Smithay applies it,
   but for a viewport's source, checked against the buffer that the commit brought.
 - When the surface is destroyed, each module drops its record.
-- On it: colour management, the X11 shell, layer-shell, the session's lock and viewporter, whose state of a commit the core gives
+- On it: colour management, the X11 shell, layer-shell, the session's lock, presentation and viewporter, whose state of a commit the core gives
   Smithay before it takes the buffer, until M2.16. Xdg-shell is still Smithay's, until M2.13.
 
 ### Colours

@@ -50,6 +50,7 @@ mod locking;
 mod locks;
 mod output;
 mod popups;
+mod presentation;
 pub mod rest;
 mod scale;
 mod screencopy;

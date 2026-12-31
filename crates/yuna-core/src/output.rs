@@ -883,12 +883,8 @@ impl State {
         self.drawing.output_removed(id);
         let removed = self.outputs.list.remove(index);
         let seat = removed.seat;
-        for held in removed.held_feedback {
-            held.discard();
-        }
-        if let Some(to_show) = removed.to_show {
-            to_show.discard();
-        }
+        // No frame of it shows any more: the feedback they took is discarded with them.
+        drop((removed.held_feedback, removed.to_show));
         match removed.flight {
             Some(flight) => self.keep_flight_aside(flight, removed.target),
             None => self.let_go_of_image(removed.target),
