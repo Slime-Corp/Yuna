@@ -1,6 +1,6 @@
 //! The compositor a WLCS server runs, on the server's thread alone: Yuna headless, one agent's
-//! seat whose windows open floating, and one output at the origin of the logical space, so that
-//! WLCS's coordinates are the output's. Yuna is let settle before each request of a hook is
+//! seat with a touchscreen, whose windows open floating, and one output at the origin of the logical
+//! space, so that WLCS's coordinates are the output's. Yuna is let settle before each request of a hook is
 //! applied, and again before the hook answers, each settle for [`SETTLE_LIMIT`] at most
 //! ([`WlcsCompositor::settle`]).
 
@@ -10,7 +10,8 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use yuna_core::{
-    AGENT_SEAT, ClientKey, Compositor, Config, Device, Error, OutputMode, ServedSeat, Waker,
+    AGENT_SEAT, ClientKey, Compositor, Config, Device, Error, FingerPlace, OutputMode, ServedSeat,
+    TouchStep, Waker,
 };
 use yuna_types::OutputId;
 
@@ -25,6 +26,9 @@ pub const OUTPUT_RATE: f64 = 60.0;
 /// with a refresh still due. A hook's request settles twice, before and after it is applied, so
 /// that a hook waits about twice this, and the rounds of the request itself, at most.
 pub const SETTLE_LIMIT: Duration = Duration::from_millis(500);
+
+/// The seat's one finger, which every touch device of WLCS's moves.
+const FINGER: u32 = 0;
 
 /// A request Yuna refuses by design, and why: what the shim prints as the marker of an
 /// unsupported test, `yuna-wlcs: unsupported: <what>: <why>` (`server.rs`).
@@ -97,6 +101,9 @@ impl WlcsCompositor {
         compositor
             .set_seat_opens_floating(true)
             .map_err(|refusal| format!("the seat's windows cannot float: {refusal}"))?;
+        compositor
+            .set_seat_has_touch(true)
+            .map_err(|error| format!("the seat has no touchscreen: {error}"))?;
         let mut wlcs = WlcsCompositor {
             compositor,
             output,
@@ -276,6 +283,43 @@ impl WlcsCompositor {
         self.compositor
             .key_code(code, pressed)
             .map_err(|error| refused_or_fault("a key Yuna refuses", error))
+    }
+
+    /// Puts the seat's finger down at (`x`, `y`) on the output. Unsupported off the output and for a
+    /// finger down already, which Yuna refuses; a shim error for any other failure.
+    pub fn put_finger(&mut self, x: f64, y: f64) -> Result<(), NotDone> {
+        let place = [self.finger_at(x, y)];
+        self.touch(TouchStep::Down(&place))
+    }
+
+    /// Moves the seat's finger to (`x`, `y`) on the output, as [`WlcsCompositor::put_finger`].
+    pub fn move_finger(&mut self, x: f64, y: f64) -> Result<(), NotDone> {
+        let place = [self.finger_at(x, y)];
+        self.touch(TouchStep::Move(&place))
+    }
+
+    /// Lifts the seat's finger. One that is not down is left so: WLCS lifts it before the first touch
+    /// of a test, to begin from a finger up.
+    pub fn lift_finger(&mut self) -> Result<(), NotDone> {
+        if self.compositor.fingers().is_empty() {
+            return Ok(());
+        }
+        self.touch(TouchStep::Up(&[FINGER]))
+    }
+
+    fn finger_at(&self, x: f64, y: f64) -> FingerPlace {
+        FingerPlace {
+            finger: FINGER,
+            output: Some(self.output),
+            x,
+            y,
+        }
+    }
+
+    fn touch(&mut self, step: TouchStep<'_>) -> Result<(), NotDone> {
+        self.compositor
+            .touch(step)
+            .map_err(|error| refused_or_fault("a touch Yuna refuses", error))
     }
 }
 

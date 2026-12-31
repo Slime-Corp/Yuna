@@ -49,7 +49,7 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(1);
 
 /// What a call aims at with a point of a capture's image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Aim {
+pub(super) enum Aim {
     /// That place of the output, whatever it shows now: a motion, a scroll, the end of a drag.
     Anywhere,
     /// What the image shows there: a press, refused once it was drawn again.
@@ -336,7 +336,7 @@ impl Server {
 
     /// Runs `act`, the compositor's part of an input call, numbered: the inputs it sends name
     /// that number, which its result gives as `call` (`yuna-core/src/frame_record.rs`).
-    fn numbered<T>(&mut self, act: impl FnOnce(&mut Server) -> T) -> (u64, T) {
+    pub(super) fn numbered<T>(&mut self, act: impl FnOnce(&mut Server) -> T) -> (u64, T) {
         self.input_calls += 1;
         let number = self.input_calls;
         self.compositor.set_input_call(Some(number));
@@ -362,7 +362,7 @@ impl Server {
     /// a point of that capture's image, mapped to its output. Refused for both given, a capture
     /// not among the seat's last [`RECENT_CAPTURES`], a point off its image, and one aimed at what
     /// the image shows there once that was drawn again (`watching.rs`).
-    fn place(
+    pub(super) fn place(
         &self,
         seat: SeatId,
         Point {
@@ -486,6 +486,6 @@ impl Server {
 
 /// What an input call that failed tells: why, and its number, which the inputs it sent before it
 /// failed name in `frames`, a click's press before its refused release for one.
-fn failed_call(error: &Error, number: u64) -> String {
+pub(super) fn failed_call(error: &Error, number: u64) -> String {
     format!("{error} (call {number})")
 }

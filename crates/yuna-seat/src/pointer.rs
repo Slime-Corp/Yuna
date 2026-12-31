@@ -32,13 +32,18 @@ pub trait Space {
         self.under(place)
     }
 
+    /// The surface that takes a finger put down at `place`, if any.
+    fn under_finger(&mut self, place: Point) -> Option<Target> {
+        self.under(place)
+    }
+
     /// Where the corner of `surface` is now, whether or not it is under the pointer: what a surface
-    /// that a held button keeps the pointer on is told places from. None when the core cannot tell,
-    /// and the last known corner stands.
+    /// that a held button keeps the pointer on, or that a finger was put on, is told places from. None
+    /// when the core cannot tell, and the last known corner stands.
     fn origin(&mut self, surface: SurfaceId) -> Option<Point>;
 
     /// The window that `surface` is part of, by its subsurfaces and its popups: its main surface.
-    /// Asked at each press, since a menu that a click closes may open another.
+    /// Asked at each press and each finger put down, since a menu that a click closes may open another.
     fn window(&mut self, surface: SurfaceId) -> Option<SurfaceId>;
 }
 
@@ -77,10 +82,15 @@ impl Target {
         On {
             surface: self.surface,
             client: self.client,
-            at: Point {
-                x: place.x - self.origin.x,
-                y: place.y - self.origin.y,
-            },
+            at: self.place_in(place),
+        }
+    }
+
+    /// `place` in the surface.
+    pub(crate) fn place_in(&self, place: Point) -> Point {
+        Point {
+            x: place.x - self.origin.x,
+            y: place.y - self.origin.y,
         }
     }
 }
@@ -233,7 +243,7 @@ impl Seat {
         self.tell_button(device, button, true, stamp, out);
         let window = self.on.and_then(|on| space.window(on.surface));
         let window = window.map(|window| (stamp.serial, window));
-        self.last_button_press = window;
+        self.last_press = window;
         self.buttons.push(HeldButton {
             button,
             holders: vec![device],

@@ -19,7 +19,7 @@ pub enum Expectation {
     Fail,
     /// WLCS skips it, as it does a test of an extension the compositor does not offer.
     Skip,
-    /// It calls a hook that Yuna's integration module cannot honour, such as touch.
+    /// It calls a hook that Yuna's integration module cannot honour.
     Unsupported,
     /// Its outcome varies from run to run: it is run and reported, never judged. The reason says
     /// how it varied, or why.

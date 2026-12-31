@@ -1,6 +1,7 @@
 //! `wl_seat` and `cursor-shape-v1`, a protocol module in Yuna's own shape
-//! ([the rules](../../../docs/rules/protocol-modules.md)): each client's `wl_pointer`s and
-//! `wl_keyboard`s, how each version is told an event of the seat, and the cursor asked for.
+//! ([the rules](../../../docs/rules/protocol-modules.md)): each client's `wl_pointer`s,
+//! `wl_keyboard`s and `wl_touch`es (`touch.rs`), how each version is told an event of the seat, and
+//! the cursor asked for.
 //!
 //! It decides nothing of the seat: `yuna-seat` says who is told what, and [`SeatProtocol::tell`]
 //! writes it on every object of that client.
@@ -20,8 +21,11 @@ use yuna_wayland::seat::{
 use yuna_wayland::{ObjectHandle, ObjectId, ProtocolError, Serial};
 
 use crate::keymap_file::KeymapFile;
+use touch::Touch;
 
-/// The most `wl_pointer`s, and as many `wl_keyboard`s, that one client is told events on: each event
+mod touch;
+
+/// The most `wl_pointer`s, and as many `wl_keyboard`s and `wl_touch`es, that one client is told events on: each event
 /// is written once for each. Toolkits make one or two. One made past it stays silent.
 pub(crate) const MAX_DEVICES_OF_A_CLIENT: usize = 32;
 
@@ -93,8 +97,9 @@ pub(crate) struct SeatProtocol {
 struct ClientObjects {
     pointers: Vec<Pointer>,
     keyboards: Vec<Keyboard>,
+    touches: Vec<Touch>,
     /// How many of its units a logical unit is: more than one for Xwayland alone. Known once it
-    /// makes a pointer.
+    /// makes a device.
     scale: f64,
     /// The surface that it was told the pointer is on.
     pointer_on: Option<PointerOn>,
@@ -249,11 +254,6 @@ impl SeatProtocol {
         Ok(())
     }
 
-    /// A client makes a `wl_touch`: the seat never has any.
-    pub(crate) fn touch_made(&self, seat: &ObjectHandle) -> ProtocolError {
-        SeatError::MissingCapability.on(seat.id().clone(), "wl_seat.get_touch: missing capability")
-    }
-
     pub(crate) fn pointer_destroyed(&mut self, object: &ObjectId) {
         for objects in self.clients.values_mut() {
             objects.pointers.retain(|pointer| pointer.object != *object);
@@ -336,7 +336,7 @@ impl SeatProtocol {
 
     /// Writes an event of the seat on its client's objects. `surface` is the surface that it names,
     /// none for one destroyed since: its client was told nothing of it, and is told nothing on it.
-    /// What is no event of `wl_pointer` nor `wl_keyboard` is the core's. Refused, nothing is told,
+    /// What is no event of `wl_pointer`, `wl_keyboard` nor `wl_touch` is the core's. Refused, nothing is told,
     /// and it may be told again.
     pub(crate) fn tell(
         &mut self,
@@ -452,6 +452,11 @@ impl SeatProtocol {
                 objects.read_with(&self.keymap, out).map_err(refused)?;
                 objects.tell_keyboards(modifiers_event(Serial(*serial), *modifiers), out);
             }
+            Event::TouchDown { .. }
+            | Event::TouchMotion { .. }
+            | Event::TouchUp { .. }
+            | Event::TouchFrame { .. }
+            | Event::TouchCancel { .. } => objects.tell_touch(event, surface.as_ref(), out),
             _ => {}
         }
         Ok(())
@@ -670,7 +675,7 @@ impl Pointer {
     }
 }
 
-/// The client that an event of `wl_pointer` or `wl_keyboard` is for.
+/// The client that an event of `wl_pointer`, `wl_keyboard` or `wl_touch` is for.
 fn client_of(event: &Event) -> Option<ClientId> {
     match event {
         Event::PointerEnter { client, .. }
@@ -682,7 +687,12 @@ fn client_of(event: &Event) -> Option<ClientId> {
         | Event::KeyboardEnter { client, .. }
         | Event::KeyboardLeave { client, .. }
         | Event::Key { client, .. }
-        | Event::Modifiers { client, .. } => Some(*client),
+        | Event::Modifiers { client, .. }
+        | Event::TouchDown { client, .. }
+        | Event::TouchMotion { client, .. }
+        | Event::TouchUp { client, .. }
+        | Event::TouchFrame { client }
+        | Event::TouchCancel { client } => Some(*client),
         Event::Keymap(_)
         | Event::DismissPopups(_)
         | Event::DragEnter { .. }

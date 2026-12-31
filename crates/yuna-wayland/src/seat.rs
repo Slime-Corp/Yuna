@@ -1,6 +1,6 @@
-//! `wl_seat`, `wl_pointer`, `wl_keyboard`, and `cursor-shape-v1`: requests, events, errors, value
-//! types and the small dispatch trait implemented by the core. Yuna has no touch and no tablet: it
-//! says so, and their objects are never told anything.
+//! `wl_seat`, `wl_pointer`, `wl_keyboard`, `wl_touch`, and `cursor-shape-v1`: requests, events,
+//! errors, value types and the small dispatch trait implemented by the core. Yuna has no tablet, and
+//! tells a finger's place alone, neither its shape nor its orientation.
 
 use std::os::fd::BorrowedFd;
 
@@ -34,6 +34,8 @@ pub struct Capabilities {
     pub pointer: bool,
     /// A keyboard.
     pub keyboard: bool,
+    /// A touchscreen.
+    pub touch: bool,
 }
 
 /// The direction of a scroll.
@@ -352,6 +354,46 @@ pub enum KeyboardEvent<'a> {
     },
 }
 
+/// Events of `wl_touch`. Places are in the client's units, times in milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TouchEvent<'a> {
+    /// A finger is put on a surface.
+    Down {
+        /// What a request that answers it names.
+        serial: Serial,
+        /// When.
+        time: u32,
+        /// The surface.
+        surface: &'a ObjectId,
+        /// The finger's name, until it is lifted.
+        id: u32,
+        /// The place in the surface.
+        at: (f64, f64),
+    },
+    /// A finger is lifted.
+    Up {
+        /// Its serial.
+        serial: Serial,
+        /// When.
+        time: u32,
+        /// The finger.
+        id: u32,
+    },
+    /// A finger moves.
+    Motion {
+        /// When.
+        time: u32,
+        /// The finger.
+        id: u32,
+        /// The place in the surface that it was put on.
+        at: (f64, f64),
+    },
+    /// The events before it belong together.
+    Frame,
+    /// All the fingers down are taken away: what they did is to be forgotten.
+    Cancel,
+}
+
 /// Where the seat's module sends its events: [`Display`](crate::Display), or a list in its tests. An
 /// event for an object that is gone is dropped.
 ///
@@ -366,6 +408,9 @@ pub trait SeatOutbox {
 
     /// Sends an event of a `wl_keyboard`.
     fn keyboard_event(&mut self, object: &ObjectId, event: KeyboardEvent<'_>);
+
+    /// Sends an event of a `wl_touch`.
+    fn touch_event(&mut self, object: &ObjectId, event: TouchEvent<'_>);
 }
 
 /// Small dispatch trait for the seat's objects, implemented by the core. What a request asks is done
@@ -389,6 +434,9 @@ pub trait SeatDispatch {
 
     /// Called when a `wl_keyboard` is destroyed, by its release or as its client goes.
     fn keyboard_destroyed(&mut self, object: &ObjectId);
+
+    /// Called when a `wl_touch` is destroyed, by its release or as its client goes.
+    fn touch_destroyed(&mut self, object: &ObjectId);
 }
 
 #[cfg(test)]
