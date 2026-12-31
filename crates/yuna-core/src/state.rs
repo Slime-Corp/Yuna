@@ -176,9 +176,6 @@ pub(crate) struct State {
     pub rest: crate::rest::RestAudit,
     /// `color-management-v1`'s objects, and what each surface declares (`colour/`).
     pub colour: Colour,
-    /// What XWayland's sources noted in this round, for the compositor to act on after it
-    /// (`xwayland/`).
-    pub xwayland_notes: Vec<crate::xwayland::Note>,
     /// Every Xwayland's X11 windows, and the commands for their managers (`xwayland/windows.rs`).
     pub x11: crate::xwayland::X11Windows,
     /// The commits that wait for their buffer to be drawn.
@@ -329,7 +326,6 @@ impl State {
                 yuna_wayland::create_colour_global::<State>(dh);
                 Colour::default()
             },
-            xwayland_notes: Vec::new(),
             x11: {
                 // Seen by the seat's Xwayland alone (`xwayland/shell.rs`).
                 crate::xwayland::shell_global(dh);
