@@ -635,10 +635,25 @@ impl Client {
         surface.frame(&self.queue.handle(), CallbackKind::Frame(window));
     }
 
+    /// Binds `wp_presentation` again at its version 2, which the feedback asked from then on has.
+    pub fn bind_presentation_2(&mut self) {
+        let mut globals = self.state.announced_globals.iter();
+        let (name, _) = globals
+            .find(|(_, interface)| interface == "wp_presentation")
+            .expect("wp_presentation");
+        let presentation = self.registry.bind(*name, 2, &self.queue.handle(), ());
+        self.state.presentation = Some(presentation);
+    }
+
     /// Asks presentation feedback for the next commit.
     pub fn request_feedback(&mut self, window: usize) {
+        let surface = self.state.windows[window].surface.clone();
+        self.request_feedback_of(&surface, window);
+    }
+
+    /// Asks presentation feedback for the next commit of `surface`, told among `window`'s.
+    pub fn request_feedback_of(&mut self, surface: &wl_surface::WlSurface, window: usize) {
         let qh = self.queue.handle();
-        let surface = &self.state.windows[window].surface;
         self.state
             .presentation
             .as_ref()

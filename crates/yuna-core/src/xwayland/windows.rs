@@ -522,7 +522,7 @@ fn x11_point(point: (f64, f64), scale: f64) -> (i32, i32) {
 }
 
 /// An output's top-left corner in X11 pixels, as Xwayland is told it: its logical position, in
-/// whole units, times XWayland's scale, rounded, as Smithay gives `xdg_output` to a client of
+/// whole units, times XWayland's scale, rounded, as `output_objects` gives `xdg_output` to a client of
 /// that scale.
 pub(super) fn x11_origin(output: &OutputState, scale: f64) -> (i32, i32) {
     let origin = |logical: f64| (logical.round() * scale).round() as i32;

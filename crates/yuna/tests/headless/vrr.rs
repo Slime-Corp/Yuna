@@ -113,6 +113,25 @@ fn a_frame_inside_the_range_is_shown_when_it_is_ready() {
     assert_rests(&mut compositor);
 }
 
+/// A client of `wp_presentation`'s version 2 is told a VRR output's shortest refresh.
+#[test]
+fn a_client_of_version_2_is_told_the_shortest_refresh() {
+    let mut compositor = compositor(true);
+    let mut client = Client::connect(&mut compositor);
+    client.bind_presentation_2();
+    let window = mapped(&mut compositor, &mut client);
+    client.attach(window, 400, 300, BLUE);
+    client.request_feedback(window);
+    client.commit(window);
+    client.roundtrip(&mut compositor);
+    run_armed_deadlines(&mut compositor);
+    client.roundtrip(&mut compositor);
+    let [Feedback::Presented { refresh, .. }] = client.window(window).feedback[..] else {
+        panic!("{:?}", client.window(window).feedback);
+    };
+    assert_eq!(refresh, SHORTEST);
+}
+
 /// Above the range, a frame waits for the shortest refresh: 300 fps is shown at 240 Hz at most,
 /// and the frames that could not be shown are discarded.
 #[test]

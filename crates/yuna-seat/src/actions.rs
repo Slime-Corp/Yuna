@@ -10,13 +10,15 @@ use crate::Origin;
 /// few clicks and words. An older one is as if it had never been sent.
 pub const MAX_ACTIONS: usize = 128;
 
-/// A key or a button.
+/// A key, a button or a finger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionKind {
     /// A key of a keyboard.
     Key,
     /// A button of a pointer.
     Button,
+    /// A finger on a touchscreen.
+    Touch,
 }
 
 /// A press or a release that a client was sent. An `enter` is none: surfaces come and go under the
@@ -27,13 +29,13 @@ pub struct Action {
     pub serial: u32,
     /// The client it was sent to.
     pub client: ClientId,
-    /// The surface that the pointer or the keyboard was on.
+    /// The surface that the pointer, the keyboard or the finger was on.
     pub surface: SurfaceId,
     /// Who made it.
     pub origin: Origin,
-    /// What was pressed or released.
+    /// What was pressed or released, put down or lifted.
     pub kind: ActionKind,
-    /// Whether it was pressed.
+    /// Whether it was pressed, or put down.
     pub pressed: bool,
 }
 

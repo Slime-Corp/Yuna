@@ -17,6 +17,7 @@ use super::{Adaptor, Display, Global, handle_of};
 use crate::seat::{
     Axis, AxisSource, CURSOR_SHAPE_VERSION, Capabilities, CursorShapeRequest, KeyboardEvent,
     PointerEvent, PointerRequest, SEAT_VERSION, SeatDispatch, SeatEvent, SeatOutbox, SeatRequest,
+    TouchEvent,
 };
 use crate::{NewObject, ObjectId, Serial};
 
@@ -36,23 +37,21 @@ where
     display.create_global::<D, WpCursorShapeManagerV1, _>(CURSOR_SHAPE_VERSION, Global::for_all());
 }
 
-impl Display {
-    /// The object of `id`, while it lives.
-    fn resource<R: Resource>(&self, id: &ObjectId) -> Option<R> {
-        R::from_id(&self.handle, id.raw()?.clone()).ok()
-    }
-}
-
 impl SeatOutbox for Display {
     fn seat_event(&mut self, object: &ObjectId, event: SeatEvent<'_>) {
         let Some(seat) = self.resource::<WlSeat>(object) else {
             return;
         };
         match event {
-            SeatEvent::Capabilities(Capabilities { pointer, keyboard }) => {
+            SeatEvent::Capabilities(Capabilities {
+                pointer,
+                keyboard,
+                touch,
+            }) => {
                 let mut told = wl_seat::Capability::empty();
                 told.set(wl_seat::Capability::Pointer, pointer);
                 told.set(wl_seat::Capability::Keyboard, keyboard);
+                told.set(wl_seat::Capability::Touch, touch);
                 seat.capabilities(told);
             }
             SeatEvent::Name(name) => seat.name(name.to_owned()),
@@ -158,6 +157,34 @@ impl SeatOutbox for Display {
                 group,
             } => keyboard.modifiers(serial.0, depressed, latched, locked, group),
             KeyboardEvent::RepeatInfo { rate, delay } => keyboard.repeat_info(rate, delay),
+        }
+    }
+
+    fn touch_event(&mut self, object: &ObjectId, event: TouchEvent<'_>) {
+        let Some(touch) = self.resource::<WlTouch>(object) else {
+            return;
+        };
+        // The wire counts fingers in a signed number; the seat has a few alone.
+        match event {
+            TouchEvent::Down {
+                serial,
+                time,
+                surface,
+                id,
+                at: (x, y),
+            } => {
+                if let Some(surface) = self.resource::<WlSurface>(surface) {
+                    touch.down(serial.0, time, &surface, id as i32, x, y);
+                }
+            }
+            TouchEvent::Up { serial, time, id } => touch.up(serial.0, time, id as i32),
+            TouchEvent::Motion {
+                time,
+                id,
+                at: (x, y),
+            } => touch.motion(time, id as i32, x, y),
+            TouchEvent::Frame => touch.frame(),
+            TouchEvent::Cancel => touch.cancel(),
         }
     }
 }
@@ -317,6 +344,15 @@ where
         _data_init: &mut DataInit<'_, D>,
     ) {
         // Its release alone.
+    }
+
+    fn destroyed(
+        state: &mut D,
+        _client: wayland_server::backend::ClientId,
+        resource: &WlTouch,
+        _data: &(),
+    ) {
+        state.touch_destroyed(&ObjectId::from_raw(resource.id()));
     }
 }
 

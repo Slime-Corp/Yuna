@@ -57,6 +57,12 @@ read again.
   output's physical size through fractional scale and a viewport, is scaled when drawn: where its
   window geometry starts inside its surface, its right and bottom edges may blend up to one pixel
   of its margin ([Scale](ARCHITECTURE.md#scale)). Kept: such a client's pixels are scaled anyway.
+- A buffer scale or a transform committed without a new buffer changes nothing until the next one:
+  Smithay takes them with the buffer. A viewport's source right at the new scale and out of the
+  buffer at the old one ends its client. Paid at M2.16 ([rules](rules/viewports-and-scales.md)).
+- Damage whose corner and size are both near 2^31, sent with a turned buffer, overflows in Smithay's
+  `transform_rect_in`: a panic in a debug build, a wrong rectangle in a release. Read on 2026-12-31,
+  not run. Paid at M2.16, which takes the damage off Smithay.
 - The lead's floor and margin, 2 ms and 1 ms, are KWin's, kept at M2.8e: shorter ones missed more
   frames of those recorded, at 1080p and 240 Hz ([measurements](measurements.md)). No 4K frame was
   recorded so. On llvmpipe, the lead sits at its cap, one period.
@@ -141,6 +147,9 @@ read again.
   (`set_reactive`) is not placed again when its window moves or resizes. A popup of a window
   shown on no output is placed without constraint. Taken up with Yuna's own popups at Stage 2a,
   M2.13 (xdg-shell and popups).
+- A popup's or a subsurface's surface that loses its role and lives on is not told that it left its output, and counts as shown there:
+  shown again elsewhere, it is told the new output and still not that it left the old (`popup_gone`, `subsurface_gone`). A client may
+  then draw it for the finer of the two scales. Taken up with Yuna's own popups at Stage 2a, M2.13 (xdg-shell and popups).
 - Smithay resets a popup's role when it commits without a buffer, its parent included, before
   Yuna sees the commit. Yuna dismisses that popup, but cannot let its client show it again: any
   later commit of it is a protocol error for its client (Smithay `8fd9fe0`,
@@ -166,7 +175,9 @@ read again.
 - A cursor whose colour description alone changes is no news to a recorder that waits for some (`scene::shown_in`). No program is
   known to do so. Paid with the scene's colours, which are not fed yet.
 - An X11 drag's icon is a menu, drawn in its output's image, and so in every capture; a Wayland drag's shows
-  only in those that ask it. Touch has no drag: Yuna has no touch.
+  only in those that ask it.
+- A finger starts no drag and drop: a program that asks one by a finger's serial is answered nothing, so a file dragged on
+  a touchscreen stays where it is ([rules](rules/touch.md)). Paid after M2.17, which rewrites the drags between X11 and Wayland.
 - A sandbox that ends while Yuna is out of descriptors loses the programs that had connected and waited: its socket goes at once,
   where a living one tries again. That last round takes 256 connections: any more are closed, and no refusal is told. And many
   sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs took about 25 ms. Kept: both are rare, and end nothing else.
@@ -237,6 +248,10 @@ read again.
 - `wp_presentation` is version 2 in wayland-protocols 0.32.13: the `variable_rate` flag of
   version 3, which tells a client its output runs under VRR, cannot be sent yet. Paid at Stage 4,
   with games' VRR, once wayland-protocols has version 3.
+- Presentation feedback of a commit that another replaced before a frame, without asking feedback itself, is told the refresh of
+  that other's content, where the protocol says discarded. As Smithay did, kept when the protocol left it (M2.15).
+- A client may pile up presentation feedback on a surface that never commits, or on a synchronised subsurface whose parent never
+  does: each is an entry, kept until the surface goes. Paid with the budgets of each client, the last part of M2.15.
 
 ## VRR
 
@@ -742,8 +757,10 @@ paid in the milestone that rewrites its module, which turns its tests to `pass`.
 
 **WLCS's own limits.**
 
-- **Touch.** Yuna has no touch. WLCS's 207 tests that touch are *unsupported*. Paid when touch input
-  comes. No stage plans it yet: the ROADMAP names the Steam Deck's touch only as an idea.
+- **Touch.** Of WLCS's 207 tests that touch, 184 pass. 22 fail as the same test does with a pointer, for the reasons
+  below: 10 of the subsurfaces, 10 of the parts outside a window's rectangle, 2 of the window placed by its corner. One fails
+  alone, `TouchInputSubsurfaces/SubsurfaceTest.subsurface_moves_out_from_under_input_device`: it wants a finger at rest to pass to
+  what is beneath once its subsurface moves away. Kept: a finger [stays with its surface](rules/touch.md#a-finger).
 - **Buffers before the first configure.** WLCS attaches a buffer before the first configure, which
   xdg-shell forbids, and Yuna, through Smithay, refuses it. Yuna's patch of WLCS repairs the two
   places that blinded the pointer's and the popups' tests; two others stay, by the owner's choice.
@@ -799,7 +816,8 @@ Yuna's code were not traced, but where one is named.
     (`subsurface_extends_parent_input_region` among others).
   - `place_above` and `place_below` do not change which surface the pointer hits. Their order is
     applied at once, not at the parent's commit (read in Smithay's code, not tested).
-  - A surface that moves under a still pointer is not entered again.
+  - A surface that moves under a still pointer is not entered again; one that moves under a finger at rest tells it its place at
+    its next motion alone, which `wl_touch` allows.
   - The buffer a synchronised subsurface's newer commit replaces before its parent's is not released
     then.
   - `wl_surface.set_buffer_transform` takes a value that is no transform (`SurfaceTest`).
@@ -827,15 +845,12 @@ Yuna's code were not traced, but where one is named.
   `copy_from_primary_selection_client_reaches_clipboard`). WLCS says its test works only "while Mir
   fails to validate the serial". Kept: the owner's rule
   ([ADR-0219](adr/0219-who-sets-a-selection-the-keyboard-or-a-later-action.md)).
-- **Viewporter, fractional scale and decorations.**
-  - A second viewport or fractional scale on one surface raises its error on `wl_surface`, not on
-    its manager.
-  - A source rectangle out of the buffer, or a source of fractional size with no destination,
-    raises nothing.
-  - xdg-decoration's `set_mode` and `unset_mode` are answered with no configure; the two tests that
-    make a decoration again stop there. A decoration asked of version 1 after a buffer raises no
-    error.
-  - Paid at M2.15 (the other protocols).
+- **A viewport's source out of a buffer whose scale changed without a new one**
+  (`source_rectangle_out_of_buffer_bounds_raises_protocol_error`) gets `bad_size`, not `out_of_buffer`:
+  the test's source breaks both rules, and Smithay takes a scale with the next buffer. Paid at M2.16.
+- **Decorations.** xdg-decoration's `set_mode` and `unset_mode` are answered with no configure; the two
+  tests that make a decoration again stop there. A decoration asked of version 1 after a buffer raises
+  no error. Paid at M2.13 (xdg-shell and popups), which takes decorations off Smithay.
 - **Captures** (`ExtImageCopyCaptureTest`). A frame asked without a buffer raises no error; one of the
   wrong size, and a second one after damage, are never answered in the tests' time; a cursor's
   session tells no place and no image. Paid at M2.15 (the other protocols), which takes the
@@ -1104,7 +1119,7 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 50 fields implements 12 of Smithay's handler traits on
+- One `State` of 50 fields implements 9 of Smithay's handler traits on
   2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).

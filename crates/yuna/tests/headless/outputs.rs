@@ -13,6 +13,7 @@ use yuna_ipc::Command;
 use yuna_types::{OutputId, PixelRect, WindowId};
 
 use crate::client::{Client, Feedback, Kind};
+use crate::traces::output_client::OutputsClient;
 use crate::{
     BLUE, LEAD, OUTPUT, RED, advance_to, agents_compositor, manual_compositor, open_and_commit,
     owner, run_armed_deadlines,
@@ -113,6 +114,43 @@ fn a_removed_output_gives_its_windows_to_another_and_discards_its_feedback() {
     assert_eq!(compositor.outputs(), vec![OUTPUT]);
 }
 
+/// The feedback asked of a surface that goes before a frame shows it is discarded, whether its commit
+/// came or not; that of a client that leaves is forgotten with it.
+#[test]
+fn feedback_of_a_surface_gone_is_discarded() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let window = open_and_commit(&mut compositor, &mut client, RED);
+    run_armed_deadlines(&mut compositor);
+    client.roundtrip(&mut compositor);
+    let before = client.window(window).feedback.len();
+    assert_eq!(compositor.presentation_records(), 0);
+
+    client.request_feedback(window);
+    client.commit(window);
+    client.request_feedback(window);
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.window(window).feedback.len(), before);
+    assert_eq!(compositor.presentation_records(), 1);
+    client.close(window);
+    client.window(window).surface.destroy();
+    client.roundtrip(&mut compositor);
+    assert_eq!(
+        client.window(window).feedback[before..],
+        [Feedback::Discarded, Feedback::Discarded]
+    );
+    assert_eq!(compositor.presentation_records(), 0);
+
+    let leaving = open_and_commit(&mut compositor, &mut client, BLUE);
+    client.request_feedback(leaving);
+    client.roundtrip(&mut compositor);
+    assert_eq!(compositor.presentation_records(), 1);
+    drop(client);
+    let mut other = Client::connect(&mut compositor);
+    other.roundtrip(&mut compositor);
+    assert_eq!(compositor.presentation_records(), 0);
+}
+
 /// A window is described as an agent reads it: its application id and title, its client's
 /// process, where it is drawn in logical units, and whether it has the focus.
 #[test]
@@ -204,6 +242,35 @@ fn a_removed_outputs_global_is_destroyed_after_its_lifetime_on_yunas_clock() {
         client.try_roundtrip(&mut compositor).is_err(),
         "the global was destroyed: binding it is a protocol error"
     );
+}
+
+/// A client may name an output long after it went, its `wl_output` outliving the global: what it asks of
+/// it is answered by nothing, and Yuna goes on.
+#[test]
+fn an_xdg_output_asked_of_an_output_long_gone_says_nothing() {
+    let mut compositor = manual_compositor();
+    let second = compositor
+        .add_output(full_hd())
+        .expect("an output is added");
+    let mut outputs = OutputsClient::connect(&mut compositor);
+    compositor
+        .remove_output(second)
+        .expect("the output is removed");
+    compositor
+        .advance(RETIRED_GLOBAL_LIFETIME)
+        .expect("the manual clock moves");
+    outputs.client.roundtrip(&mut compositor);
+    outputs.ask_xdg_output_of_the_last();
+    outputs.client.roundtrip(&mut compositor);
+
+    // And nothing is kept of a client that leaves.
+    let (known, _, _) = compositor.output_records();
+    assert_eq!(known, 1, "the output gone is forgotten");
+    drop(outputs);
+    let mut other = Client::connect(&mut compositor);
+    other.roundtrip(&mut compositor);
+    let kept = compositor.output_records();
+    assert_eq!(kept, (1, 1, 0), "the `wl_output` of the other alone");
 }
 
 /// A compositor on the manual clock whose owner's seat has one output of `mode`.

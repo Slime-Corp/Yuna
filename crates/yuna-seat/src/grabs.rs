@@ -134,17 +134,19 @@ impl Seat {
         }
     }
 
-    /// Ends all that holds the seat: popups are dismissed, a drag ends without a drop, and a button
-    /// held keeps the pointer nowhere. No client is told its release, and no request may name its
+    /// Ends all that holds the seat: popups are dismissed, a drag ends without a drop, a button held
+    /// keeps the pointer nowhere, and the fingers down touch nothing. No client is told the release of
+    /// a button, those touched are told that their touch is cancelled, and no request may name such a
     /// press any more. The session is locked so: `space` no longer finds what is behind, and the core
     /// gives the keyboard to another surface.
     pub fn end_grabs(&mut self, stamp: Stamp, space: &mut impl Space, out: &mut Vec<Event>) {
         self.dismiss_popups(out);
+        self.take_all_fingers(out);
         self.take_presses_from_clients();
         for held in &mut self.buttons {
             held.press = None;
         }
-        self.last_button_press = None;
+        self.last_press = None;
         self.focus_keyboard(stamp, out);
         if let Some(drag) = self.drag() {
             self.end_drag(drag, false, stamp, space, out);
@@ -279,8 +281,8 @@ impl Seat {
         Ok(())
     }
 
-    /// Whether the request answers the user: it names the last button pressed, if it was on the
-    /// popup's window, wherever the keyboard is; or, on the window that has the keyboard, the
+    /// Whether the request answers the user: it names the last button pressed or finger put down, if it
+    /// was on the popup's window, wherever the keyboard is; or, on the window that has the keyboard, the
     /// keyboard's `enter`, the last key pressed, or what the popups that grab the seat named.
     fn serial_opens_popup(&self, request: &PopupRequest) -> bool {
         let has_keyboard = self
@@ -297,8 +299,8 @@ impl Seat {
             .actions
             .last_key_press()
             .is_some_and(|key| (key.serial, key.client) == (request.serial, request.client));
-        let clicked = self.last_button_press == Some((request.serial, request.root));
-        clicked || (has_keyboard && (entered || key_pressed || named_before))
+        let pressed = self.last_press == Some((request.serial, request.root));
+        pressed || (has_keyboard && (entered || key_pressed || named_before))
     }
 
     /// A popup is closed or dismissed, and those opened on it with it: the keyboard goes to the one

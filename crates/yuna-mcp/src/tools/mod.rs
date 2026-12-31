@@ -31,9 +31,10 @@ mod schemas;
 use std::time::Duration;
 
 pub use arguments::{
-    AccessibilityCall, CaptureCall, ClipboardCall, ClockCall, ElementAim, EventsCall, FramesCall,
-    KeyboardCall, OutputsCall, PointerAction, PointerCall, RestCall, SeatCall, SpawnCall, Target,
-    WindowsCall, WorkspacesCall, advance_length, arguments, clipboard_bytes, first_text_type,
+    AccessibilityCall, CaptureCall, ClipboardCall, ClockCall, ElementAim, EventsCall, FingerAim,
+    FramesCall, KeyboardCall, OutputsCall, PointerAction, PointerCall, RestCall, SeatCall,
+    SpawnCall, Target, TouchAction, TouchCall, WindowsCall, WorkspacesCall, advance_length,
+    arguments, clipboard_bytes, first_text_type,
 };
 pub use bounds::{
     MAX_REPLY, MAX_TEXT_REPLY, TextBudget, bounded_line, char_cost, string_cost, text_block_cost,
@@ -47,7 +48,7 @@ pub use results::{
     Changed, ClipboardData, CopiedCapture, MAX_CLOSING_PIDS, ToolResult, capture_json,
     changed_json, clipboard_json, containment_name, events_json, frames_json, log_json,
     log_text_budget, pointer_done_json, program_exited_json, program_json, region_json, rest_json,
-    seat_closed_json, window_json, workspaces_json,
+    seat_closed_json, touch_done_json, window_json, workspaces_json,
 };
 // An output's shape is the IPC socket's (ADR-0180), as a window's and a workspace's are.
 pub use schemas::definitions;
@@ -165,6 +166,7 @@ mod tests {
                 "accessibility",
                 "capture",
                 "pointer",
+                "touch",
                 "keyboard",
                 "clipboard",
                 "clock",
@@ -274,6 +276,54 @@ mod tests {
                 by_ns: None
             })
         ));
+    }
+
+    /// `touch` acts with one finger, or with several at once, never both; and a finger lifted has no
+    /// place.
+    #[test]
+    fn touch_reads_its_fingers_and_refuses_what_its_action_does_not_take() {
+        let read = |value: Value| {
+            let call: TouchCall = arguments(args(value))?;
+            call.aims()
+        };
+        let aim = |finger, at| FingerAim { finger, at };
+        assert_eq!(
+            read(json!({"action": "down", "seat": 2, "x": 1, "y": 2, "output": 1})),
+            Ok(vec![aim(0, Some((1.0, 2.0)))])
+        );
+        assert_eq!(
+            read(
+                json!({"action": "move", "seat": 2, "capture": 4, "fingers": [
+                    {"finger": 0, "x": 1, "y": 2}, {"finger": 5, "x": 3, "y": 4}
+                ]})
+            ),
+            Ok(vec![aim(0, Some((1.0, 2.0))), aim(5, Some((3.0, 4.0)))])
+        );
+        assert_eq!(
+            read(json!({"action": "up", "seat": 2, "finger": 3})),
+            Ok(vec![aim(3, None)])
+        );
+        for alone in ["get", "cancel"] {
+            assert_eq!(read(json!({"action": alone, "seat": 2})), Ok(Vec::new()));
+        }
+        for refused in [
+            json!({"action": "get", "seat": 2, "finger": 0}),
+            json!({"action": "get", "seat": 2, "watch_ms": 0}),
+            json!({"action": "cancel", "seat": 2, "finger": 0}),
+            json!({"action": "down", "seat": 2}),
+            json!({"action": "tap", "seat": 2, "x": 1}),
+            json!({"action": "up", "seat": 2, "x": 1, "y": 1}),
+            json!({"action": "up", "seat": 2, "output": 1}),
+            json!({"action": "down", "seat": 2, "fingers": []}),
+            json!({"action": "down", "seat": 2, "fingers": [{"finger": 1}]}),
+            json!({"action": "down", "seat": 2, "x": 1, "y": 1, "fingers": [
+                {"finger": 1, "x": 1, "y": 1}
+            ]}),
+            json!({"action": "down", "seat": 2, "finger": -1, "x": 1, "y": 1}),
+            json!({"action": "swipe", "seat": 2}),
+        ] {
+            assert!(read(refused.clone()).is_err(), "{refused}");
+        }
     }
 
     /// `pointer`'s actions share one struct: each still takes its own fields alone, and a place is a

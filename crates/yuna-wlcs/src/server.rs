@@ -81,6 +81,15 @@ enum Request {
         code: i32,
         pressed: bool,
     },
+    PutFinger {
+        x: f64,
+        y: f64,
+    },
+    MoveFinger {
+        x: f64,
+        y: f64,
+    },
+    LiftFinger,
 }
 
 /// What the server's thread answers.
@@ -113,19 +122,16 @@ pub struct Markers {
 }
 
 impl Markers {
-    /// Prints `yuna-wlcs: unsupported: <what>` on standard error, with `why` after it when there
-    /// is one, unless this server printed it already.
-    pub fn unsupported(&self, what: &'static str, why: Option<&str>) {
+    /// Prints `yuna-wlcs: unsupported: <what>: <why>` on standard error, unless this server printed
+    /// one for `what` already.
+    pub fn unsupported(&self, what: &'static str, why: &str) {
         let first = self
             .printed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(what);
         if first {
-            match why {
-                Some(why) => write_line(&format!("{UNSUPPORTED_MARKER}{what}: {why}\n")),
-                None => write_line(&format!("{UNSUPPORTED_MARKER}{what}\n")),
-            }
+            write_line(&format!("{UNSUPPORTED_MARKER}{what}: {why}\n"));
         }
     }
 }
@@ -186,8 +192,7 @@ impl Link {
         match self.ask(request) {
             Some(Reply::Done) => {}
             Some(Reply::Unsupported(unsupported)) => {
-                self.markers
-                    .unsupported(unsupported.what, Some(&unsupported.why));
+                self.markers.unsupported(unsupported.what, &unsupported.why);
             }
             Some(Reply::Failed(error)) => report_error(&error),
             Some(Reply::Client(_)) => report_error("a client was made unasked, and dropped"),
@@ -214,6 +219,21 @@ impl Link {
     pub fn press_key(&self, code: i32, pressed: bool) {
         self.act(Request::PressKey { code, pressed });
     }
+
+    /// Puts the seat's finger down at (`x`, `y`).
+    pub fn put_finger(&self, x: f64, y: f64) {
+        self.act(Request::PutFinger { x, y });
+    }
+
+    /// Moves the seat's finger to (`x`, `y`).
+    pub fn move_finger(&self, x: f64, y: f64) {
+        self.act(Request::MoveFinger { x, y });
+    }
+
+    /// Lifts the seat's finger.
+    pub fn lift_finger(&self) {
+        self.act(Request::LiftFinger);
+    }
 }
 
 /// A server's thread, while it runs.
@@ -235,11 +255,6 @@ impl Server {
     /// A server, not yet started.
     pub fn new() -> Server {
         Server::default()
-    }
-
-    /// The markers this server prints.
-    pub fn markers(&self) -> &Arc<Markers> {
-        &self.markers
     }
 
     /// Starts the server's thread, and returns once its compositor runs, which [`REPLY_LIMIT`]
@@ -327,8 +342,7 @@ impl Server {
         match link.ask(Request::ConnectClient) {
             Some(Reply::Client(stream)) => return Some(stream),
             Some(Reply::Unsupported(unsupported)) => {
-                self.markers
-                    .unsupported(unsupported.what, Some(&unsupported.why));
+                self.markers.unsupported(unsupported.what, &unsupported.why);
             }
             Some(Reply::Failed(error)) => report_error(&format!("no client socket: {error}")),
             Some(Reply::Done) => report_error("no client socket: the server answered none"),
@@ -430,6 +444,9 @@ fn answer(wlcs: &mut WlcsCompositor, request: Request) -> Result<Reply, yuna_cor
             wlcs.press_button(button, pressed).map(|()| None)
         }
         Request::PressKey { code, pressed } => wlcs.press_key(code, pressed).map(|()| None),
+        Request::PutFinger { x, y } => wlcs.put_finger(x, y).map(|()| None),
+        Request::MoveFinger { x, y } => wlcs.move_finger(x, y).map(|()| None),
+        Request::LiftFinger => wlcs.lift_finger().map(|()| None),
     };
     wlcs.settle()?;
     Ok(match applied {

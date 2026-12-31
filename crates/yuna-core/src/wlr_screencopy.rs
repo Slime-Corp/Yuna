@@ -29,7 +29,6 @@ use std::time::Duration;
 
 use drm_fourcc::DrmFourcc;
 use smithay::backend::allocator::Buffer;
-use smithay::output::Output;
 use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::shm::with_buffer_contents;
 use wayland_protocols_wlr::screencopy::v1::server::{
@@ -230,8 +229,8 @@ impl State {
         output: &WlOutput,
         region: Option<(i32, i32, i32, i32)>,
     ) -> Option<(OutputId, PixelRect)> {
-        let wanted = Output::from_resource(output)?;
-        let found = self.outputs.iter().find(|o| o.output == wanted)?;
+        let wanted = self.output_of_object(&yuna_wayland::ObjectId::from_raw(output.id()))?;
+        let found = &self.outputs[self.output_index(wanted)?];
         let rect = match region {
             None => Rect::new(0.0, 0.0, found.rect.w, found.rect.h),
             Some((x, y, width, height)) => {

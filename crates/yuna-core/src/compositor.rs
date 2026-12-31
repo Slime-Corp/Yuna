@@ -52,6 +52,7 @@ use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
 use crate::sources::Sources;
 use crate::state::{Access, ListeningId, OWNER_SEAT, State};
+use crate::touch::{FingerDescription, TouchStep};
 use crate::xwayland::{DrawnX11Menu, FilesWork, HeldPress, X11Display, Xwayland, XwaylandConfig};
 
 /// The most bytes of events Yuna keeps for one client that does not read them: 1 MiB, as KWin,
@@ -978,6 +979,27 @@ impl Compositor {
         self.state.describe_pointer()
     }
 
+    /// Fingers do `step` on the seat's touchscreen, at once: each program that they are on reads it as
+    /// one frame. A finger put down focuses the window under it, and stays with it until it is lifted.
+    /// Refused whole, with nothing done, for a seat without a touchscreen
+    /// ([`Compositor::set_seat_has_touch`]), a place off its outputs, a finger that is down already or
+    /// is not, and past [`MAX_FINGERS`](crate::MAX_FINGERS).
+    pub fn touch(&mut self, step: TouchStep<'_>) -> Result<(), Error> {
+        self.state.touch(step)
+    }
+
+    /// The fingers down on the seat's touchscreen, by their numbers.
+    pub fn fingers(&self) -> Vec<FingerDescription> {
+        self.state.describe_fingers()
+    }
+
+    /// Whether the seat has a touchscreen, which its programs are told of: none has one unless its
+    /// maker asks, as some programs change how they look and answer with one. Refused for the owner's
+    /// seat, and once the seat has a client.
+    pub fn set_seat_has_touch(&mut self, touch: bool) -> Result<(), Error> {
+        self.state.set_seat_has_touch(touch)
+    }
+
     /// Presses or releases the key XKB names `name` ("Return", "a", "F5") on the
     /// seat's keyboard, to the surface it is on; no modifier is added. A press takes a key that
     /// types that keysym alone, else the key that types it with the fewest keys held, in the
@@ -1655,6 +1677,29 @@ impl Compositor {
         self.state.activation.objects()
     }
 
+    /// How many surfaces, and how many objects of theirs, viewporter and fractional scale keep a
+    /// record of. For tests.
+    #[doc(hidden)]
+    pub fn viewport_and_scale_records(&self) -> [(usize, usize); 2] {
+        [
+            self.state.viewporter.records(),
+            self.state.fractional_scale.records(),
+        ]
+    }
+
+    /// How many surfaces have presentation feedback that no frame took yet. For tests.
+    #[doc(hidden)]
+    pub fn presentation_records(&self) -> usize {
+        self.state.presentation.records()
+    }
+
+    /// How many outputs, objects of them and surfaces on them are kept for `wl_output` and
+    /// `xdg-output`. For tests.
+    #[doc(hidden)]
+    pub fn output_records(&self) -> (usize, usize, usize) {
+        self.state.output_objects.records()
+    }
+
     /// The layout model, to read. Windows' ids start at 1 and increase in the order they map.
     pub fn layout(&self) -> &Layout {
         &self.state.layout
@@ -2097,10 +2142,6 @@ impl Compositor {
         }
         // Smithay's popup trees and grabs forget their destroyed popups.
         self.state.popups.cleanup();
-        // Each output forgets the surfaces destroyed since, which it keeps to send `enter` once.
-        for output in &self.state.outputs {
-            output.output.cleanup();
-        }
         self.state.drawing.release_textures();
         self.state.destroy_retired_globals();
         self.state.screencopy.cleanup();

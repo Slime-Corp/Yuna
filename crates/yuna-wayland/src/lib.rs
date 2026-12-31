@@ -35,12 +35,16 @@
 //! - Never uses `unsafe` code.
 
 pub mod activation;
+pub mod fractional_scale;
 pub mod layer_shell;
 pub mod listening;
+pub mod output;
+pub mod presentation;
 pub mod protocol;
 pub mod seat;
 pub mod session_lock;
 mod types;
+pub mod viewporter;
 pub mod virtual_input;
 mod wayland_rs;
 pub mod wire;
@@ -48,8 +52,10 @@ pub mod wire;
 pub use types::{ClientId, NewObject, ObjectHandle, ObjectId, ProtocolError, Serial};
 pub use wayland_rs::{
     ClientWriter, Display, Global, create_activation_global, create_cursor_shape_global,
-    create_layer_shell_global, create_seat_global, create_session_lock_global,
-    create_virtual_keyboard_global, create_virtual_pointer_global,
+    create_fractional_scale_global, create_layer_shell_global, create_output_global,
+    create_presentation_global, create_seat_global, create_session_lock_global,
+    create_viewporter_global, create_virtual_keyboard_global, create_virtual_pointer_global,
+    create_xdg_output_global,
 };
 
 /// What each protocol's `delegate_…!` expands to; not part of the public interface, and no file of
@@ -66,8 +72,21 @@ pub mod __wayland_rs {
         wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
         wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     };
+    pub use wayland_protocols::wp::fractional_scale::v1::server::{
+        wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        wp_fractional_scale_v1::WpFractionalScaleV1,
+    };
+    pub use wayland_protocols::wp::presentation_time::server::{
+        wp_presentation::WpPresentation, wp_presentation_feedback::WpPresentationFeedback,
+    };
+    pub use wayland_protocols::wp::viewporter::server::{
+        wp_viewport::WpViewport, wp_viewporter::WpViewporter,
+    };
     pub use wayland_protocols::xdg::activation::v1::server::{
         xdg_activation_token_v1::XdgActivationTokenV1, xdg_activation_v1::XdgActivationV1,
+    };
+    pub use wayland_protocols::xdg::xdg_output::zv1::server::{
+        zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1::ZxdgOutputV1,
     };
     pub use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
         zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
@@ -82,7 +101,8 @@ pub mod __wayland_rs {
     };
     pub use wayland_server::backend::ClientId as BackendClientId;
     pub use wayland_server::protocol::{
-        wl_keyboard::WlKeyboard, wl_pointer::WlPointer, wl_seat::WlSeat, wl_touch::WlTouch,
+        wl_keyboard::WlKeyboard, wl_output::WlOutput, wl_pointer::WlPointer, wl_seat::WlSeat,
+        wl_touch::WlTouch,
     };
     pub use wayland_server::{
         Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,

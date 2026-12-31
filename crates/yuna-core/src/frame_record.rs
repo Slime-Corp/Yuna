@@ -61,7 +61,7 @@ pub struct InputRecord {
 /// Where an input came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputDevice {
-    /// The seat's own keyboard and pointer, which the compositor's caller drives: MCP's tools, a
+    /// The seat's own keyboard, pointer and touchscreen, which the compositor's caller drives: MCP's tools, a
     /// test.
     Seat,
     /// A virtual keyboard or pointer of the client of this number, through
@@ -85,6 +85,8 @@ pub enum InputKind {
     Key,
     /// A virtual keyboard set its modifiers.
     Modifiers,
+    /// Fingers were put down, moved or lifted at once, or their touch was cancelled.
+    Touch,
     /// Text was typed through an injected keymap, or committed or composed in a text field.
     Text,
 }
@@ -98,6 +100,7 @@ impl InputKind {
             InputKind::Scroll => "scroll",
             InputKind::Key => "key",
             InputKind::Modifiers => "modifiers",
+            InputKind::Touch => "touch",
             InputKind::Text => "text",
         }
     }

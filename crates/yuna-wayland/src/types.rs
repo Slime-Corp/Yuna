@@ -66,6 +66,20 @@ impl ObjectId {
         ObjectId(ObjectIdInner::Synthetic { client, id })
     }
 
+    /// Whether the two are objects of one client.
+    pub fn same_client_as(&self, other: &ObjectId) -> bool {
+        match (&self.0, &other.0) {
+            (ObjectIdInner::Wayland(one), ObjectIdInner::Wayland(other)) => {
+                one.same_client_as(other)
+            }
+            (
+                ObjectIdInner::Synthetic { client: one, .. },
+                ObjectIdInner::Synthetic { client: other, .. },
+            ) => one == other,
+            _ => false,
+        }
+    }
+
     /// The 32-bit object id in its client's namespace.
     pub fn protocol_id(&self) -> u32 {
         match &self.0 {
