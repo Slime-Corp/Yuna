@@ -67,8 +67,8 @@ impl Join {
 }
 
 /// The bytes of a pipeline's constants: those of `shaders/entry.frag` for a video, the largest. Every
-/// device has 128.
-pub(crate) const CONSTANTS: usize = 124;
+/// device has as many, and may have no more.
+pub(crate) const CONSTANTS: usize = 128;
 
 /// A shader's constants, as its `push_constant` block lays them out.
 pub(crate) type Constants = [u8; CONSTANTS];
@@ -780,12 +780,13 @@ impl Draw {
         let around = self.weight.corners.unwrap_or(Corners::NONE);
         let [group_left, group_top, group_right, group_bottom] = edges(&around);
         let solid = if self.solid { 1.0 } else { 0.0 };
-        let ([red, green, blue, alpha], [solid, chroma_gain]) = match video {
-            None => (shown.colour, [solid, 0.0]),
+        let ([red, green, blue, alpha], [solid, chroma_gain, chroma_site]) = match video {
+            None => (shown.colour, [solid, 0.0, 0.0]),
             // In the same places, for the shader of a video.
             Some(of) => (
                 [of.black, of.luma_gain, of.red_part, of.blue_part],
-                [of.grey, of.chroma_gain],
+                // The last is a whole number there: its bits go as they are.
+                [of.grey, of.chroma_gain, f32::from_bits(of.chroma_site)],
             ),
         };
         let [u_x, v_x, u_y, v_y] = single(shown.stride);
@@ -823,6 +824,7 @@ impl Draw {
             around.radius as f32,
             solid,
             chroma_gain,
+            chroma_site,
         ])
     }
 }

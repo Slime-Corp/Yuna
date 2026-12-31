@@ -340,6 +340,7 @@ fn headless_serves_its_globals_and_stops_on_sigterm() {
         "zxdg_exporter_v2",
         "zxdg_importer_v2",
         "wp_viewporter",
+        "wp_color_representation_manager_v1",
         "wp_fractional_scale_manager_v1",
         "wp_cursor_shape_manager_v1",
         "zwp_text_input_manager_v3",

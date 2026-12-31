@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use yuna_colour::video::{Matrix, Range, VideoCoding};
 use yuna_scene::{Damage, NodeId, ViewConfig};
 use yuna_types::{BufferRect, BufferSourceRect, PixelRect, Point, Rect, Transform};
 
@@ -479,6 +480,35 @@ fn a_change_of_the_opaque_region_alone_damages_its_entry() {
     stage.batch.set_opaque_region(surface, &[]);
     stage.apply();
     latch_unchanged(&mut stage.scene, view);
+}
+
+/// Another coding turns every code into another colour: a surface that changes it is drawn again whole,
+/// whatever of its buffer its client says changed.
+#[test]
+fn a_change_of_a_videos_coding_damages_all_of_it() {
+    let mut stage = Stage::new();
+    let place = Rect::new(4.0, 4.0, 20.0, 20.0);
+    let surface = stage.surface(stage.root, place, 1, (20, 20));
+    stage.apply();
+    let view = stage.view(50, 50, 120);
+    latch_and_return(&mut stage.scene, view, 1);
+    let codings = [Range::Full, Range::Limited].map(|range| VideoCoding {
+        codes: Some((Matrix::Bt601, range)),
+        site: None,
+    });
+    let part = [buffer_rect(1, 1, 2, 2)];
+    // The second takes the first's place in the table, freed.
+    let codings = [codings[0], codings[1], VideoCoding::default()];
+    for (frame, coding) in (2..).zip(codings) {
+        stage.batch.set_video_coding(surface, coding);
+        stage.batch.damage_surface(surface, frame, &part);
+        stage.apply();
+        let list = latch(&mut stage.scene, view, frame);
+        assert_eq!(damage_rects(&list), [pixels(4, 4, 20, 20)], "{coding:?}");
+        let entry = entry_of(&list, surface).expect("drawn");
+        assert_eq!(list.video_coding(entry), coding);
+        give_back(&mut stage.scene, list);
+    }
 }
 
 /// A view numbers the lists it gives, and no other: what tells a renderer how old an image is.

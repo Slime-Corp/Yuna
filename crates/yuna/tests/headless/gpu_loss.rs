@@ -7,6 +7,9 @@
 use std::time::{Duration, Instant};
 
 use rustix::fs::SealFlags;
+use wayland_protocols::wp::color_representation::v1::client::wp_color_representation_surface_v1::{
+    Coefficients, Range,
+};
 use yuna_clock::ClockMode;
 use yuna_core::{
     AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Fault, FrameOutcome, FrameRecord,
@@ -20,6 +23,8 @@ use crate::captures_out::{
     PATIENCE, RED_IN_MEMORY, Story, WHOLE, XRGB8888, colour_of, shared, small_output,
 };
 use crate::client::memory_file_sealed_with;
+use crate::colour_representation::is_jpegs;
+use crate::dmabuf::{GREEN_CHROMA, SHARED_SIDE, video_of};
 use crate::{BLUE, RED, assert_rests, run_armed_deadlines};
 
 const RED_SHOWN: [u8; 4] = [255, 0, 0, 255];
@@ -656,4 +661,34 @@ fn a_loss_told_by_an_allocation_is_learned() {
     let capture = story.captured().expect("an image");
     assert_eq!(colour_of(&capture), [255, 0, 0]);
     story.assert_over();
+}
+
+/// What a client says of its video's coding holds after the loss.
+#[test]
+fn a_video_is_drawn_as_its_client_said_after_the_loss() {
+    let mut story = Story::new(ClockMode::Real);
+    if story.compositor.dmabuf_format_count() == 0 {
+        return;
+    }
+    let surface = story.client.window(0).surface.clone();
+    let manager = story.client.bind_colour_representation();
+    let said = story.client.colour_representation_of(&manager, &surface);
+    said.set_coefficients_and_range(Coefficients::Bt601, Range::Full);
+    let video = video_of(&mut story.client, GREEN_CHROMA);
+    let side = SHARED_SIDE;
+    story.client.attach_buffer(0, &video, side, side);
+    story.client.commit(0);
+    story.client.roundtrip(&mut story.compositor);
+    story.settle_once_shown(is_jpegs);
+
+    story.compositor.lose_gpu();
+    story.capture().expect("a capture is taken");
+    story.captured().expect_err("the GPU was lost");
+    let until = Instant::now() + PATIENCE;
+    while !story.compositor.is_ready_for_videos() {
+        assert!(Instant::now() < until, "no pipelines");
+        let round = story.compositor.dispatch(Some(Duration::from_millis(1)));
+        round.expect("it runs");
+    }
+    story.settle_once_shown(is_jpegs);
 }

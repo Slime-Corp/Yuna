@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use yuna_colour::steps::{BlendTarget, FinalSteps};
+use yuna_colour::video::VideoCoding;
 use yuna_scene::{
     Batch, Colour, Effects, Filter, NodeId, NodeState, Owner, Refusal, Scene, ViewConfig, ViewId,
     ViewRefusal, ZOrder,
@@ -489,6 +490,9 @@ fn write_surface(
     }
     if old.map_or(Transform::Normal, |old| old.transform) != surface.transform {
         batch.set_buffer_transform(node, surface.transform);
+    }
+    if old.map_or_else(VideoCoding::default, |old| old.coding) != surface.coding {
+        batch.set_video_coding(node, surface.coding);
     }
     let opaque = picture.opaque_of(surface);
     if old.map_or(&[][..], |old| last.0.opaque_of(old)) != opaque {

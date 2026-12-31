@@ -1,6 +1,7 @@
 //! Colour descriptions interned (ADR-0186): equal ones share one index, the count falls when
 //! nodes go, and the 257th distinct one makes its node inert, never drawn in another's colours.
 
+use yuna_colour::video::{ChromaSite, Matrix, Range, VideoCoding};
 use yuna_scene::{Bound, DESCRIPTIONS, Inert, NodeId, NodeState};
 use yuna_types::Rect;
 
@@ -32,6 +33,50 @@ fn equal_descriptions_on_two_nodes_share_one_index() {
         Some(&description(2))
     );
     give_back(&mut stage.scene, list);
+}
+
+/// A video's coding shares its place with the node's description: setting one leaves the other.
+#[test]
+fn a_videos_coding_and_its_description_are_told_together_and_set_apart() {
+    let mut stage = Stage::new();
+    let place = Rect::new(0.0, 0.0, 5.0, 5.0);
+    let video = stage.surface(stage.root, place, 1, (5, 5));
+    let view = stage.view(20, 10, 120);
+    let coding = VideoCoding {
+        codes: Some((Matrix::Bt601, Range::Full)),
+        site: Some(ChromaSite::Centre),
+    };
+    let said = Some(description(1));
+    let nothing = VideoCoding::default();
+    // Each step sets one of the two alone.
+    let steps = [
+        (None, coding),
+        (said.clone(), coding),
+        (said.clone(), nothing),
+        (said, coding),
+        (None, coding),
+        (None, nothing),
+    ];
+    let mut before = (None, nothing);
+    for (frame, step) in (1..).zip(steps) {
+        let (description, coding) = step.clone();
+        if description == before.0 {
+            stage.batch.set_video_coding(video, coding);
+        } else {
+            stage.batch.set_description(video, description.as_ref());
+        }
+        before = step;
+        stage.apply();
+        let list = latch(&mut stage.scene, view, frame);
+        let entry = entry_of(&list, video).expect("drawn");
+        let told = entry.description.and_then(|index| list.description(index));
+        assert_eq!(told, description.as_ref());
+        assert_eq!(list.video_coding(entry), coding);
+        let is_plain = description.is_none() && coding == nothing;
+        assert_eq!(entry.description.is_none(), is_plain);
+        assert_eq!(stage.scene.descriptions_in_use(), usize::from(!is_plain));
+        give_back(&mut stage.scene, list);
+    }
 }
 
 #[test]
