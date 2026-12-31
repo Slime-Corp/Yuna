@@ -795,12 +795,11 @@ impl State {
             .filter(|toplevel| toplevel.shown_on == Some(id))
             .map(|toplevel| toplevel.wl_surface().clone())
             .collect();
-        for root in shown {
-            self.for_each_window_tree(&root, |tree| self.tell_preferred_scale(tree, id));
+        for root in shown.iter().chain(&self.mapped_layer_surfaces_on(id)) {
+            self.for_each_window_tree(root, |tree| self.tell_preferred_scale(tree, id));
         }
-        let of_the_lock = self.lock_surface_made_for(id);
-        for surface in self.mapped_layer_surfaces_on(id).iter().chain(&of_the_lock) {
-            self.tell_preferred_scale(surface, id);
+        if let Some(surface) = self.lock_surface_made_for(id) {
+            self.tell_preferred_scale(&surface, id);
         }
     }
 

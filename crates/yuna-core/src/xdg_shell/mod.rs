@@ -908,6 +908,27 @@ impl XdgShell {
         Some((serial, told.size))
     }
 
+    /// The `xdg_popup` `object` opens from `parent`, another protocol's surface; from none when that is gone.
+    /// Its surface, unless it had a parent, which it keeps.
+    pub(crate) fn give_popup_parent(
+        &mut self,
+        object: &ObjectId,
+        parent: Option<ObjectId>,
+    ) -> Option<ObjectId> {
+        let surface = self.of_object.get(object)?;
+        let popup = self.popups.get_mut(surface)?;
+        if !std::mem::take(&mut popup.lacks_parent) {
+            return None;
+        }
+        popup.parent = parent;
+        Some(surface.clone())
+    }
+
+    /// Whether the popup `surface` waits for another protocol to give it a parent.
+    pub(crate) fn popup_lacks_parent(&self, surface: &ObjectId) -> bool {
+        self.popups.get(surface).is_some_and(|it| it.lacks_parent)
+    }
+
     /// The surface that the popup `surface` opens from.
     pub(crate) fn popup_parent(&self, surface: &ObjectId) -> Option<&ObjectId> {
         self.popups.get(surface)?.parent.as_ref()

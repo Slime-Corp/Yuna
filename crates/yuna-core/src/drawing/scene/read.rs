@@ -45,6 +45,7 @@ use crate::dmabuf::{plane_bytes, shows_nothing};
 use crate::drawing::named_cursors::NamedShown;
 use crate::drawing::render;
 use crate::output::OutputState;
+use crate::popups::Popup;
 use crate::state::{State, client_number};
 use crate::xwayland::ShownMenus;
 
@@ -221,11 +222,30 @@ impl Reader {
         }
         self.read_windows(state, output, stack.under_top, menus, picture, surfaces);
         if !stack.covered {
+            // Over the windows: the menu of a wallpaper's icon would open where nobody sees it.
+            let under = [Layer::Background, Layer::Bottom];
+            self.read_popups_of(state, output, &under, picture, surfaces);
             self.read_layers(state, output, Layer::Top, picture, surfaces);
+            self.read_popups_of(state, output, &[Layer::Top], picture, surfaces);
         }
         self.read_windows(state, output, stack.over_top, menus, picture, surfaces);
         self.read_lone_menus(output, menus, picture, surfaces);
         self.read_layers(state, output, Layer::Overlay, picture, surfaces);
+        self.read_popups_of(state, output, &[Layer::Overlay], picture, surfaces);
+    }
+
+    /// Reads the popups of the layer surfaces on `output` in `layers`, back to front.
+    fn read_popups_of(
+        &mut self,
+        state: &State,
+        output: &OutputState,
+        layers: &[Layer],
+        picture: &mut Picture,
+        surfaces: &mut Vec<WlSurface>,
+    ) {
+        for (root, popup) in state.popups_of_layers(output, layers) {
+            self.read_popup(popup, (root, 1.0), output, picture, surfaces);
+        }
     }
 
     /// Reads the layer surfaces on `output` in `layer`, back to front.
@@ -325,16 +345,28 @@ impl Reader {
                 .popups
                 .of(&yuna_wayland::ObjectId::from_raw(root.id()))
             {
-                let start = picture.surfaces.len();
-                let surface = &popup.shown;
-                let bounds = self.read_tree(surface, picture, surfaces);
-                let placed = (popup.at, popup.geometry);
-                let corner = render::popup_surface_corner(drawn.rect, placed, output);
-                let (place, at) = popup_place((corner.x, corner.y), bounds, output.mode.scale());
-                move_by(picture, start, at);
-                self.push_popup(picture, start, surface, place, opacity);
+                self.read_popup(popup, (drawn.rect, opacity), output, picture, surfaces);
             }
         }
+    }
+
+    /// Reads `popup`, whose root has the rectangle `rect`, at `opacity`.
+    fn read_popup(
+        &mut self,
+        popup: &Popup<WlSurface>,
+        (rect, opacity): (Rect, f32),
+        output: &OutputState,
+        picture: &mut Picture,
+        surfaces: &mut Vec<WlSurface>,
+    ) {
+        let start = picture.surfaces.len();
+        let surface = &popup.shown;
+        let bounds = self.read_tree(surface, picture, surfaces);
+        let placed = (popup.at, popup.geometry);
+        let corner = render::popup_surface_corner(rect, placed, output);
+        let (place, at) = popup_place((corner.x, corner.y), bounds, output.mode.scale());
+        move_by(picture, start, at);
+        self.push_popup(picture, start, surface, place, opacity);
     }
 
     /// Reads a cursor or a drag's icon, `surface`, whose top-left corner is on the output's pixel

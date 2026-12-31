@@ -285,6 +285,7 @@ impl State {
     /// arranged, every output is armed already, and the arrangement decides for mapped windows.
     pub(crate) fn schedule_for_commit(&mut self, root: &WlSurface, surfaces: &[WlSurface]) {
         let Some(toplevel) = self.toplevels.get(&root.id()) else {
+            self.schedule_for_popup_of_layer(root, surfaces);
             return;
         };
         let (mapped, shown_on, unseen) = (
@@ -323,6 +324,28 @@ impl State {
             if self.window_waits_for_frame(root) && !self.is_minimised(root) {
                 self.hidden_window_waits(root);
             }
+        }
+    }
+
+    /// As [`State::schedule_for_commit`], for a popup of the layer surface `root`. While the session is
+    /// locked it shows nowhere, and is called back as a hidden window.
+    fn schedule_for_popup_of_layer(&mut self, root: &WlSurface, surfaces: &[WlSurface]) {
+        let id = yuna_wayland::ObjectId::from_raw(root.id());
+        let Some((output, _)) = self.layer_shell.shown_at(&id) else {
+            return;
+        };
+        for surface in surfaces {
+            self.surface_enters(output, &yuna_wayland::ObjectId::from_raw(surface.id()));
+        }
+        let content = std::mem::take(&mut self.committed_content);
+        if self.is_locked() {
+            self.discard_feedback_of_window(root);
+            self.arm_hidden_frames();
+        } else if content {
+            let cause = DrawCause::Commit(self.committing_client);
+            self.schedule_refresh_for_content(output, cause);
+        } else {
+            self.arm_refresh(output);
         }
     }
 
@@ -653,7 +676,7 @@ impl State {
             take(&lone.surface);
         }
         for layer_surface in self.shown_layer_surfaces_on(index) {
-            take(&layer_surface);
+            self.for_each_window_tree(&layer_surface, &mut take);
         }
         if let Some(surface) = of_the_lock {
             take(surface);
@@ -708,9 +731,10 @@ impl State {
             .map(|toplevel| toplevel.wl_surface().clone())
     }
 
-    /// Sends the frame callbacks the tree of the layer surface `root` waits for, stamped `now`.
+    /// Sends the frame callbacks the layer surface `root` and its popups wait for, stamped `now`.
     fn send_layer_surface_frames(&mut self, root: &WlSurface, now: Duration) {
-        let sent = send_frame_callbacks(root, now);
+        let mut sent = 0;
+        self.for_each_window_tree(root, |tree| sent += send_frame_callbacks(tree, now));
         if sent > 0 {
             self.counters.frame_callbacks += sent;
             self.layer_shell_called_back(root, now);
@@ -759,6 +783,7 @@ impl State {
             self.layer_shell
                 .set_covered(output.id, output.is_to_be_covered());
         }
+        self.dismiss_popups_under_fullscreen();
         self.tell_windows();
         self.focus_keyboard();
         self.clear_urgency_of_focused();
@@ -1012,7 +1037,7 @@ impl State {
             .map(|(_, last)| hidden_frame_due(last, now));
         let layers = self.covered_layer_surfaces().into_iter();
         let layers = layers
-            .filter(|(surface, _)| waits_for_frame(surface))
+            .filter(|(surface, _)| self.window_waits_for_frame(surface))
             .map(|(_, last)| hidden_frame_due(last, now));
         let due = menus
             .chain(layers)
@@ -1310,7 +1335,7 @@ fn hidden_frame_due(last: Option<Duration>, now: Duration) -> Duration {
 }
 
 impl State {
-    /// Runs `visit` on each surface whose tree makes the window whose toplevel surface is `root`:
+    /// Runs `visit` on each surface whose tree makes the window, or the layer surface, `root`:
     /// its own, its popups', and, for an X11 window, its menus' (`xwayland/menus.rs`). They are
     /// drawn, called back, told presented and enter outputs together.
     pub(crate) fn for_each_window_tree(&self, root: &WlSurface, mut visit: impl FnMut(&WlSurface)) {

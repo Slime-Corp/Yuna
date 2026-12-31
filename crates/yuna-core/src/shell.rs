@@ -767,7 +767,7 @@ impl State {
             self.leave_output(root, output);
         }
         // After `leave_output`, which reaches the popups through their window's tree.
-        self.dismiss_popups_of(root);
+        self.dismiss_popups_of(&id_of(root), None);
         if let Err(error) = self.layout.close_window(window) {
             tracing::warn!(error = %refusal(error), window = window.0, "closing a window failed");
         }
@@ -1618,7 +1618,10 @@ impl State {
             XdgShellChange::PopupMade { surface } => {
                 if let Some(surface) = self.wl_surface_of(&surface) {
                     let _ = give_role(&surface, POPUP_ROLE);
-                    self.open_popup(&surface);
+                    // One without a parent waits for the protocol that gives it one, before its first commit.
+                    if !self.xdg_shell.popup_lacks_parent(&id_of(&surface)) {
+                        self.open_popup(&surface);
+                    }
                 }
             }
             XdgShellChange::ConfigureToplevel(configure) => self.send_configure(&configure),
