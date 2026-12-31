@@ -296,6 +296,24 @@ pub struct WindowPlace {
     pub minimised: bool,
 }
 
+/// A window's state, as [`Layout::window_state`] gives it: tiled and nothing else by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WindowState {
+    /// Whether it floats.
+    pub floating: bool,
+    /// Whether it is fullscreen (really, not fake).
+    pub fullscreen: bool,
+    /// Whether its client is told it is fullscreen while its place does not change.
+    pub fake_fullscreen: bool,
+    /// Whether its column is full width (scrolling), or it is maximised (dwindle).
+    pub full_width: bool,
+    /// Whether it is pinned over every workspace of its output.
+    pub pinned: bool,
+    /// Whether it is minimised ([`Layout::minimise`]): out of its layout, drawn nowhere. The
+    /// states above are then those it comes back with.
+    pub minimised: bool,
+}
+
 /// Where a window is and what state it is in, as [`Layout::window`] gives it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowInfo {
@@ -336,6 +354,17 @@ pub struct WorkspaceInfo {
     /// Its windows: the tiled ones in reading order, then the floating ones bottom to top, then
     /// the minimised ones in the order they were minimised.
     pub windows: Vec<WindowId>,
+}
+
+/// A workspace of an output without its windows, as [`Layout::listed_workspaces`] gives it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ListedWorkspace<'a> {
+    /// Its id.
+    pub id: WorkspaceId,
+    /// Its name; none for an unnamed workspace.
+    pub name: Option<&'a str>,
+    /// Whether the output shows it.
+    pub shown: bool,
 }
 
 /// A workspace an output shows, as [`Layout::shown_workspaces`] gives it: what following its

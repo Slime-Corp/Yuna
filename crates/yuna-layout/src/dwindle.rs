@@ -14,6 +14,8 @@
 //! is smaller than the slot it would split opens floating; `Layout::open_window` decides it, from
 //! [`Dwindle::opening_slot`].
 
+use std::cell::RefCell;
+
 use crate::area::Area;
 use crate::geometry::nearest_in_direction;
 use crate::workspace::Arranged;
@@ -56,7 +58,7 @@ struct Slot {
 
 /// A binary tree whose nodes live in one vector and name each other by index. It is as deep as
 /// it has windows, so it is walked with loops and an explicit stack, never by recursion: its depth
-/// is bounded by memory alone, and dropping it frees one vector.
+/// is bounded by memory alone, and dropping it frees its vectors.
 #[derive(Debug, Clone, Default)]
 struct Tree {
     /// Every node; a removed node leaves `None` until a new one takes its place.
@@ -64,6 +66,8 @@ struct Tree {
     /// The indices of the `None` slots.
     free: Vec<NodeIndex>,
     root: Option<NodeIndex>,
+    /// The nodes [`Tree::arrange`] has yet to walk, empty between two: its memory alone is kept.
+    to_walk: RefCell<Vec<(NodeIndex, Rect)>>,
 }
 
 impl Tree {
@@ -146,26 +150,37 @@ impl Tree {
     }
 
     /// The windows, left or top first.
-    fn windows(&self) -> Vec<WindowId> {
-        let mut out = Vec::new();
-        let mut stack: Vec<NodeIndex> = self.root.into_iter().collect();
-        while let Some(index) = stack.pop() {
-            match self.slot(index).node {
-                Node::Leaf(window) => out.push(window),
-                Node::Split { first, second, .. } => {
-                    stack.push(second);
-                    stack.push(first);
-                }
+    fn windows(&self) -> impl Iterator<Item = WindowId> + '_ {
+        let first = self.root.map(|root| self.edge(root, true));
+        std::iter::successors(first, |&(leaf, _)| self.after(leaf)).map(|(_, window)| window)
+    }
+
+    /// The leaf after `leaf`, right or below, with its window; none after the last. A walk of
+    /// them all goes twice along each link.
+    fn after(&self, leaf: NodeIndex) -> Option<(NodeIndex, WindowId)> {
+        let mut node = leaf;
+        loop {
+            let parent = self.slot(node).parent?;
+            let Node::Split { first, second, .. } = self.slot(parent).node else {
+                return None;
+            };
+            if first == node {
+                return Some(self.edge(second, true));
             }
+            node = parent;
         }
-        out
     }
 
     /// The window of the first (`first` true) or last leaf under `index`.
-    fn edge_leaf(&self, mut index: NodeIndex, first_side: bool) -> WindowId {
+    fn edge_leaf(&self, index: NodeIndex, first_side: bool) -> WindowId {
+        self.edge(index, first_side).1
+    }
+
+    /// The first (`first` true) or last leaf under `index`, with its window.
+    fn edge(&self, mut index: NodeIndex, first_side: bool) -> (NodeIndex, WindowId) {
         loop {
             match self.slot(index).node {
-                Node::Leaf(window) => return window,
+                Node::Leaf(window) => return (index, window),
                 Node::Split { first, second, .. } => {
                     index = if first_side { first } else { second };
                 }
@@ -276,13 +291,13 @@ impl Tree {
         Some(rect)
     }
 
-    /// Every window with its rectangle inside `rect`, left or top first.
-    fn arrange(&self, rect: Rect, area: &Area, out: &mut Vec<(WindowId, Rect)>) {
-        let mut stack: Vec<(NodeIndex, Rect)> =
-            self.root.into_iter().map(|root| (root, rect)).collect();
+    /// Gives `each` every window with its rectangle inside `rect`, left or top first.
+    fn arrange(&self, rect: Rect, area: &Area, mut each: impl FnMut(WindowId, Rect)) {
+        let mut stack = self.to_walk.borrow_mut();
+        stack.extend(self.root.map(|root| (root, rect)));
         while let Some((index, rect)) = stack.pop() {
             match self.slot(index).node {
-                Node::Leaf(window) => out.push((window, area.scale.snap_rect(rect))),
+                Node::Leaf(window) => each(window, area.scale.snap_rect(rect)),
                 Node::Split {
                     ratio,
                     first,
@@ -410,7 +425,7 @@ impl Dwindle {
     }
 
     /// Every window, left or top first.
-    pub fn windows(&self) -> Vec<WindowId> {
+    pub fn windows(&self) -> impl Iterator<Item = WindowId> + '_ {
         self.tree.windows()
     }
 
@@ -470,7 +485,7 @@ impl Dwindle {
         }
         let mut before = Vec::new();
         if let Some(area) = area {
-            self.arrange_tree(area, &mut before);
+            self.arrange_tree(area, |window, rect| before.push((window, rect)));
         }
         let closed_centre = before
             .iter()
@@ -484,7 +499,7 @@ impl Dwindle {
             let nearest = match (closed_centre, area) {
                 (Some(centre), Some(area)) => {
                     let mut after = Vec::new();
-                    self.arrange_tree(area, &mut after);
+                    self.arrange_tree(area, |window, rect| after.push((window, rect)));
                     after
                         .iter()
                         .map(|(w, r)| (*w, distance_to_rect(centre, r)))
@@ -528,7 +543,7 @@ impl Dwindle {
     fn neighbour(&self, direction: Direction, area: &Area) -> Option<WindowId> {
         let focused = self.focused?;
         let mut placed = Vec::new();
-        self.arrange_tree(area, &mut placed);
+        self.arrange_tree(area, |window, rect| placed.push((window, rect)));
         let from = placed.iter().find(|(w, _)| *w == focused)?.1;
         nearest_in_direction(
             from,
@@ -600,8 +615,8 @@ impl Dwindle {
     }
 
     /// The tree's slots alone, before fullscreen and maximise.
-    fn arrange_tree(&self, area: &Area, out: &mut Vec<(WindowId, Rect)>) {
-        self.tree.arrange(area.working_inner(), area, out);
+    fn arrange_tree(&self, area: &Area, each: impl FnMut(WindowId, Rect)) {
+        self.tree.arrange(area.working_inner(), area, each);
     }
 
     /// The window a new window splits, as [`Dwindle::add_window`] chooses: the focused one, or
@@ -638,41 +653,45 @@ impl Dwindle {
         area.scale.snap_rect(rect)
     }
 
-    /// Every window's slot, as [`Dwindle::arrange`] draws it: the tree's, the maximised window's
-    /// over the working area, the fullscreen window's over the output.
-    fn slots(&self, area: &Area, with_hidden: bool) -> Vec<(WindowId, Rect)> {
-        let mut slots = Vec::new();
+    /// Gives `each` every window's slot, as [`Dwindle::arrange`] draws it: the tree's, the
+    /// maximised window's over the working area, the fullscreen window's over the output.
+    fn each_slot(&self, area: &Area, with_hidden: bool, mut each: impl FnMut(WindowId, Rect)) {
         if let Some(fullscreen) = self.fullscreen {
             if with_hidden {
-                self.arrange_tree(area, &mut slots);
-                slots.retain(|&(window, _)| window != fullscreen);
+                self.arrange_tree(area, |window, slot| {
+                    if window != fullscreen {
+                        each(window, slot);
+                    }
+                });
             }
-            slots.push((fullscreen, area.output));
-            return slots;
+            each(fullscreen, area.output);
+            return;
         }
-        self.arrange_tree(area, &mut slots);
-        if let Some(maximized) = self.maximized
-            && let Some(index) = slots.iter().position(|&(w, _)| w == maximized)
-        {
-            slots.remove(index);
-            let rect = area.scale.snap_rect(area.working_inner());
-            slots.push((maximized, rect));
+        let mut last = None;
+        self.arrange_tree(area, |window, slot| {
+            if self.maximized == Some(window) {
+                last = Some(window);
+            } else {
+                each(window, slot);
+            }
+        });
+        if let Some(maximized) = last {
+            each(maximized, area.scale.snap_rect(area.working_inner()));
         }
-        slots
     }
 
-    /// Every window with its rectangle and the size it is asked, in drawing order: the tree, then
-    /// the maximised window over it. With a fullscreen window, only that window, centred on the
-    /// output; `with_hidden` adds the tree's windows beneath it, first.
-    pub fn arrange(&self, area: &Area, out: &mut Vec<Arranged>, with_hidden: bool) {
-        for (window, slot) in self.slots(area, with_hidden) {
+    /// Gives `each` every window with its rectangle and the size it is asked, in drawing order:
+    /// the tree, then the maximised window over it. With a fullscreen window, only that window,
+    /// centred on the output; `with_hidden` adds the tree's windows beneath it, first.
+    pub fn arrange(&self, area: &Area, with_hidden: bool, mut each: impl FnMut(Arranged)) {
+        self.each_slot(area, with_hidden, |window, slot| {
             let fullscreen = self.fullscreen == Some(window);
             let (rect, configure) = if fullscreen {
                 area.place_fullscreen(window, slot)
             } else {
                 area.place_in_slot(window, slot)
             };
-            out.push(Arranged {
+            each(Arranged {
                 window,
                 rect,
                 configure,
@@ -680,16 +699,17 @@ impl Dwindle {
                 column: None,
                 fullscreen,
             });
-        }
+        });
     }
 
     /// Checks the tree's own rules; with `area`, that each window drawn lies inside its slot, and
     /// has an area whenever its slot has one.
     pub fn check(&self, area: Option<&Area>) -> Result<(), String> {
         if let Some(area) = area {
-            let mut placed = Vec::new();
-            self.arrange(area, &mut placed, true);
-            for (p, (window, slot)) in placed.iter().zip(self.slots(area, true)) {
+            let (mut placed, mut slots) = (Vec::new(), Vec::new());
+            self.arrange(area, true, |arranged| placed.push(arranged));
+            self.each_slot(area, true, |window, slot| slots.push((window, slot)));
+            for (p, (window, slot)) in placed.iter().zip(slots) {
                 if p.window != window || !p.rect.is_inside(&slot) {
                     return Err(format!("{:?} is drawn outside its slot {slot:?}", p.window));
                 }
@@ -698,8 +718,8 @@ impl Dwindle {
                 }
             }
         }
-        let windows = self.windows();
         self.tree.check()?;
+        let windows: Vec<WindowId> = self.windows().collect();
         let mut sorted = windows.clone();
         sorted.sort_unstable_by_key(|w| w.0);
         sorted.dedup();
@@ -770,9 +790,9 @@ mod tests {
             &records,
         );
         let mut placed = Vec::new();
-        tree.arrange(&area, &mut placed, false);
+        tree.arrange(&area, false, |arranged| placed.push(arranged));
         assert_eq!(placed.len(), windows.len());
-        assert_eq!(tree.windows(), windows);
+        assert!(tree.windows().eq(windows));
         tree.check(Some(&area)).unwrap();
         tree.add_window(WindowId(count + 1));
         assert!(tree.contains(WindowId(count + 1)));

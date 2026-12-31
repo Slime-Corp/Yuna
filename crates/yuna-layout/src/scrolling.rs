@@ -20,6 +20,8 @@
 //! fullscreen, counts at the size it is asked until it commits again ([`DrawnFor`]): placed by the
 //! width it is about to leave, it would push the others out of view.
 
+use std::cell::RefCell;
+
 use crate::area::Area;
 use crate::ids::Ids;
 use crate::sizing::{DrawnFor, Sizing, whole, whole_floor};
@@ -330,6 +332,16 @@ pub(crate) struct Scrolling {
     /// it rather than fill the working area. False with no column or several, so that a column
     /// alone again fills again: [`Scrolling::insert_column`] and the last column's removal clear it.
     sized_alone: bool,
+    /// The sizes of the column being read: their memory alone is kept from one reading to the next.
+    reading: RefCell<ColumnSizes>,
+}
+
+/// The sizes of a column's windows, top to bottom.
+#[derive(Debug, Clone, Default)]
+struct ColumnSizes {
+    sizings: Vec<Sizing>,
+    /// The heights they are asked.
+    heights: Vec<f64>,
 }
 
 /// Where focus and view were before a window opened.
@@ -475,12 +487,12 @@ impl Scrolling {
     /// The strip position of the left edge of column `index`.
     fn column_x(&self, index: usize, area: &Area) -> f64 {
         let fills = self.lone_column_fills();
-        let mut sizings = Vec::new();
+        let sizings = &mut self.reading.borrow_mut().sizings;
         self.columns[..index]
             .iter()
             .map(|column| {
-                column.read_sizings(area, fills, &mut sizings);
-                column.width_on_strip(area, fills, &sizings) + area.gap
+                column.read_sizings(area, fills, sizings);
+                column.width_on_strip(area, fills, sizings) + area.gap
             })
             .sum()
     }
@@ -502,9 +514,9 @@ impl Scrolling {
     fn strip_width(&self, index: usize, area: &Area) -> f64 {
         let column = &self.columns[index];
         let fills = self.lone_column_fills();
-        let mut sizings = Vec::new();
-        column.read_sizings(area, fills, &mut sizings);
-        column.width_on_strip(area, fills, &sizings)
+        let sizings = &mut self.reading.borrow_mut().sizings;
+        column.read_sizings(area, fills, sizings);
+        column.width_on_strip(area, fills, sizings)
     }
 
     /// Focus moved on by the user: a window that opens and closes no longer brings focus back.
@@ -1056,24 +1068,23 @@ impl Scrolling {
         x - padding > -tolerance && x + width + padding < view_width + tolerance
     }
 
-    /// Every window with its rectangle and the size it is asked, left to right and top to bottom.
+    /// Gives `each` every window with its rectangle and the size it is asked, left to right and top to bottom.
     /// Columns sit side by side by their widths on the strip, and windows one below the other by
     /// their drawn heights, gaps between; each window is drawn at its committed size from its
     /// tile's top-left corner (niri: `src/layout/scrolling.rs:5380-5410`), a fullscreen one
     /// centred on its output-sized tile. Columns scrolled out of view are included, outside the
     /// output. A column whose minimum heights do not fit overflows the working area downwards.
-    pub fn arrange(&self, area: &Area, out: &mut Vec<Arranged>) {
+    pub fn arrange(&self, area: &Area, mut each: impl FnMut(Arranged)) {
         let fills = self.lone_column_fills();
         let mut x = area.working.x - self.view_x;
-        // Reused from column to column, so that arranging allocates nothing per column.
-        let (mut sizings, mut heights) = (Vec::new(), Vec::new());
+        let ColumnSizes { sizings, heights } = &mut *self.reading.borrow_mut();
         for column in &self.columns {
-            column.read_sizings(area, fills, &mut sizings);
+            column.read_sizings(area, fills, sizings);
             let width_on_strip = if column.fullscreen {
                 let window = column.windows[0];
                 let tile = Rect::new(x, area.output.y, area.output.w, area.output.h);
                 let (rect, configure) = area.place_fullscreen(window, tile);
-                out.push(Arranged {
+                each(Arranged {
                     window,
                     rect,
                     configure,
@@ -1083,13 +1094,13 @@ impl Scrolling {
                 });
                 area.output.w
             } else {
-                let width = column.asked_width(area, fills, &sizings);
-                Column::asked_heights(area, &sizings, &mut heights);
+                let width = column.asked_width(area, fills, sizings);
+                Column::asked_heights(area, sizings, heights);
                 let mut y = area.working.y + area.gap;
                 // The widest window as drawn: `Column::width_on_strip`, from the sizes at hand.
                 let mut widest = 0.0_f64;
                 for ((&window, sizing), &height) in
-                    column.windows.iter().zip(&sizings).zip(&heights)
+                    column.windows.iter().zip(&*sizings).zip(&*heights)
                 {
                     let configure = Size {
                         w: width,
@@ -1098,7 +1109,7 @@ impl Scrolling {
                     let drawn = area.drawn_size(sizing, configure);
                     // The size is on the grid: the corner alone is snapped.
                     let corner = (area.scale.snap(x), area.scale.snap(y));
-                    out.push(Arranged {
+                    each(Arranged {
                         window,
                         rect: Rect::new(corner.0, corner.1, drawn.w, drawn.h),
                         configure,
@@ -1120,7 +1131,7 @@ impl Scrolling {
     /// sizes it draws.
     fn check_placed_where_the_view_has_them(&self, area: &Area) -> Result<(), String> {
         let mut placed = Vec::new();
-        self.arrange(area, &mut placed);
+        self.arrange(area, |arranged| placed.push(arranged));
         // `arrange` gives each column's windows in a row, top to bottom.
         let mut first = 0;
         let mut x = area.working.x - self.view_x;

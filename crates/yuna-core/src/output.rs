@@ -10,7 +10,6 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use wayland_server::Resource;
 use wayland_server::backend::GlobalId;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_ipc::Refusal;
@@ -31,6 +30,7 @@ use crate::drawing::frames::FailedDrawings;
 use crate::drawing::render::Target;
 use crate::output_objects::{OutputName, OutputPlace};
 use crate::session_lock::LockNumber;
+use crate::shell::id_of;
 use crate::showing::{HeldFeedback, ToShow};
 use crate::state::State;
 use yuna_colour::description::{Monitor, PG32UCDM, sdr_description};

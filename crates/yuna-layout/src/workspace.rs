@@ -6,7 +6,9 @@ use crate::floating::Floating;
 use crate::ids::Ids;
 use crate::scrolling::{ColumnShape, ColumnWidth, Scrolling, StripPlace};
 use crate::sizing::DrawnFor;
-use crate::{ColumnId, Direction, Layer, OutputId, Tiling, WindowId, WorkspaceId, WorkspaceView};
+use crate::{
+    ColumnId, Direction, Layer, OutputId, Tiling, WindowId, WindowState, WorkspaceId, WorkspaceView,
+};
 use yuna_types::{Rect, Size};
 
 /// A window as its workspace places it.
@@ -28,19 +30,6 @@ pub(crate) struct Arranged {
 pub(crate) enum TilingLayout {
     Scrolling(Scrolling),
     Dwindle(Dwindle),
-}
-
-/// A window's state in its workspace, as [`Workspace::window_states`] gives it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WindowState {
-    pub floating: bool,
-    /// Really fullscreen: a tiled window's column or dwindle's fullscreen slot.
-    pub fullscreen: bool,
-    /// Its column is full width (scrolling), or it is maximised (dwindle).
-    pub full_width: bool,
-    pub pinned: bool,
-    /// Out of the layout; the states above are those it comes back with.
-    pub minimised: bool,
 }
 
 /// A window minimised on its workspace, out of its layout, with the place it comes back to
@@ -74,18 +63,16 @@ impl Place {
                 full_width,
                 ..
             } => WindowState {
-                floating: false,
                 fullscreen,
                 full_width,
-                pinned: false,
                 minimised: true,
+                ..WindowState::default()
             },
             Place::Floating { pinned, .. } => WindowState {
                 floating: true,
-                fullscreen: false,
-                full_width: false,
                 pinned,
                 minimised: true,
+                ..WindowState::default()
             },
         }
     }
@@ -183,7 +170,7 @@ impl Workspace {
     pub fn tiled_windows(&self) -> Vec<WindowId> {
         match &self.tiling {
             TilingLayout::Scrolling(s) => s.windows().collect(),
-            TilingLayout::Dwindle(d) => d.windows(),
+            TilingLayout::Dwindle(d) => d.windows().collect(),
         }
     }
 
@@ -201,29 +188,14 @@ impl Workspace {
         self.is_tiled(window) || self.floating.contains(window)
     }
 
-    /// Whether `window` is minimised here.
-    pub fn is_minimised(&self, window: WindowId) -> bool {
-        self.minimised.iter().any(|m| m.window == window)
-    }
-
-    /// The states minimised `window` comes back with; none for a window not minimised here.
-    pub fn minimised_state(&self, window: WindowId) -> Option<WindowState> {
-        self.minimised
-            .iter()
-            .find(|m| m.window == window)
-            .map(|m| m.place.state())
-    }
-
-    /// Every window with its state here, the tiled ones then the floating ones, in one walk:
-    /// what [`Workspace::is_fullscreen`], [`Workspace::is_full_width`] and the floating windows'
-    /// own lookups give each, at a cost that grows with the windows, not their square.
+    /// Every window with its state here, the tiled ones, the floating ones, then the minimised ones,
+    /// in one walk: what its record keeps ([`crate::Layout::window_state`]). Fake fullscreen is no
+    /// place here: always false.
     pub fn window_states(&self, mut each: impl FnMut(WindowId, WindowState)) {
         let tiled = |fullscreen, full_width| WindowState {
-            floating: false,
             fullscreen,
             full_width,
-            pinned: false,
-            minimised: false,
+            ..WindowState::default()
         };
         match &self.tiling {
             TilingLayout::Scrolling(s) => {
@@ -246,10 +218,8 @@ impl Workspace {
                 window,
                 WindowState {
                     floating: true,
-                    fullscreen: false,
-                    full_width: false,
                     pinned,
-                    minimised: false,
+                    ..WindowState::default()
                 },
             );
         }
@@ -671,27 +641,27 @@ impl Workspace {
         self.floating.refit(area);
     }
 
-    /// Every window drawn, with its rectangle and the size it is asked, in drawing order: the
+    /// Gives `each` every window drawn, with its rectangle and the size it is asked, in drawing order: the
     /// tiled ones, then the floating ones, unless a fullscreen window holds the focus. Linear in
     /// the number of windows, save a scrolling column whose minimum heights do not fit
     /// ([`Scrolling::arrange`]): `arrange` runs after every change.
-    pub fn arrange(&self, area: &Area, out: &mut Vec<Arranged>) {
-        self.arrange_windows(area, out, false);
+    pub fn arrange(&self, area: &Area, each: impl FnMut(Arranged)) {
+        self.arrange_windows(area, false, each);
     }
 
-    /// Every window, those hidden behind a fullscreen one included, with its rectangle and the
+    /// Gives `each` every window, those hidden behind a fullscreen one included, with its rectangle and the
     /// size it is asked: what a window's configure is read from, drawn or not.
-    pub fn arrange_with_hidden(&self, area: &Area, out: &mut Vec<Arranged>) {
-        self.arrange_windows(area, out, true);
+    pub fn arrange_with_hidden(&self, area: &Area, each: impl FnMut(Arranged)) {
+        self.arrange_windows(area, true, each);
     }
 
-    fn arrange_windows(&self, area: &Area, out: &mut Vec<Arranged>, with_hidden: bool) {
+    fn arrange_windows(&self, area: &Area, with_hidden: bool, mut each: impl FnMut(Arranged)) {
         match &self.tiling {
-            TilingLayout::Scrolling(s) => s.arrange(area, out),
-            TilingLayout::Dwindle(d) => d.arrange(area, out, with_hidden),
+            TilingLayout::Scrolling(s) => s.arrange(area, &mut each),
+            TilingLayout::Dwindle(d) => d.arrange(area, with_hidden, &mut each),
         }
         if with_hidden || !self.fullscreen_covers() {
-            self.floating.arrange(area, out);
+            self.floating.arrange(area, each);
         }
     }
 
