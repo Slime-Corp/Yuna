@@ -300,6 +300,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`render.rs`](../crates/yuna-core/src/drawing/render.rs), `render/` | the session's renderer, `yuna-render`, and what each output is drawn into (`render/vulkan.rs`); the GPU chosen (`render/gpu.rs`); where X11 surfaces lie (`render/x11_surface.rs`) |
 | [`scene/`](../crates/yuna-core/src/drawing/scene/mod.rs) | feeds `yuna-scene` what each frame shows, then draws its render list ([Drawn through Vulkan](#drawn-through-vulkan)); in the tests, checks it ([The scene, fed and checked](#the-scene-fed-and-checked)) |
 | [`scale.rs`](../crates/yuna-core/src/scale.rs) | the scale each surface is told |
+| [`viewporter.rs`](../crates/yuna-core/src/viewporter.rs) | `wp_viewporter`: which part of its buffer a surface shows, and how large, a module [in the new shape](#the-boundary) |
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell` and `xdg-decoration` in front of the layout; `Toplevel`, the record both shells' windows share |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
@@ -705,7 +706,7 @@ hears the scale Yuna draws at and sizes its buffer to Yuna's pixels.
 
 Each surface is told the scale of the output its window is shown on: `wp_fractional_scale_v1`'s
 preferred scale, and `wl_surface.preferred_buffer_scale`
-([`scale.rs`](../crates/yuna-core/src/scale.rs), which says when). A client that follows the
+([`scale.rs`](../crates/yuna-core/src/scale.rs), [the rules](rules/viewports-and-scales.md)). A client that follows the
 fractional scale draws its buffer at its window's physical size and sets its viewport to its
 logical size. Drawn at a rectangle the layout put on the physical grid, its window is then exact:
 one buffer pixel to one physical pixel. A client that draws at an integer buffer scale is scaled
@@ -975,10 +976,11 @@ Smithay's surface data ([`waits.rs`](../crates/yuna-core/src/waits.rs),
   `State`. `yuna-wayland` turns a client's request into plain values and hands it to the core's
   implementation of that protocol's trait, in `state.rs`; the core calls the module with a read-only
   view of what it may ask; the module returns its changes, events and protocol errors among them, and
-  the core applies them before the request returns. Its checks of a commit run before Smithay applies it.
+  the core applies them before the request returns. Its checks of a commit run before Smithay applies it,
+  but for a viewport's source, checked against the buffer that the commit brought.
 - When the surface is destroyed, each module drops its record.
-- On it: colour management, the X11 shell, layer-shell and the session's lock. Xdg-shell, viewporter and fractional scale are
-  still Smithay's, until M2.13 and M2.15.
+- On it: colour management, the X11 shell, layer-shell, the session's lock and viewporter, whose state of a commit the core gives
+  Smithay before it takes the buffer, until M2.16. Xdg-shell is still Smithay's, until M2.13.
 
 ### Colours
 

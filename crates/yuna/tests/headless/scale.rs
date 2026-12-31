@@ -480,6 +480,131 @@ fn a_popup_is_told_its_windows_scale_not_the_active_outputs() {
     assert!(client.popup(p).preferred_buffer_scales.is_empty());
 }
 
+/// What a client may not ask, of a window that has shown an image already.
+#[derive(Debug, Clone, Copy)]
+enum LateNonsense {
+    SecondViewport,
+    SecondFractionalScale,
+    FractionalSourceAlone,
+    SourceUnderAPixel,
+    SourceOutsideItsBuffer,
+}
+
+/// A second viewport or fractional scale object on one surface ends its client by an error on the
+/// global asked, not on the surface; a source of 23.25 x 100, or of 0.5 x 0.5, without a destination, by
+/// `bad_size`; and one that reaches out of its buffer, by `out_of_buffer`. Each alone, though its
+/// viewport was made after its first image.
+#[test]
+fn a_viewport_made_late_is_checked_as_one_made_early() {
+    let mut compositor = manual_compositor();
+    let mut staying = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let a = open_and_commit(&mut compositor, &mut staying, RED);
+    advance_to(&mut compositor, &mut staying, boundary(start, 1));
+    let cases = [
+        (LateNonsense::SecondViewport, "wp_viewporter", 0),
+        (
+            LateNonsense::SecondFractionalScale,
+            "wp_fractional_scale_manager_v1",
+            0,
+        ),
+        (
+            LateNonsense::FractionalSourceAlone,
+            "wp_viewport",
+            u32::from(wp_viewport::Error::BadSize),
+        ),
+        (
+            LateNonsense::SourceUnderAPixel,
+            "wp_viewport",
+            u32::from(wp_viewport::Error::BadSize),
+        ),
+        (
+            LateNonsense::SourceOutsideItsBuffer,
+            "wp_viewport",
+            u32::from(wp_viewport::Error::OutOfBuffer),
+        ),
+    ];
+    for (nonsense, interface, code) in cases {
+        let mut leaving = Client::connect(&mut compositor);
+        let w = leaving.open_window(&mut compositor);
+        leaving.ack(w);
+        leaving.attach(w, 200, 100, BLUE);
+        leaving.commit(w);
+        leaving.roundtrip(&mut compositor);
+        leaving.get_viewport(w);
+        match nonsense {
+            LateNonsense::SecondViewport => leaving.get_viewport(w),
+            LateNonsense::SecondFractionalScale => {
+                leaving.get_fractional_scale(w);
+                leaving.get_fractional_scale(w);
+            }
+            LateNonsense::FractionalSourceAlone => {
+                leaving.set_viewport_source(w, (0.0, 0.0), (23.25, 100.0));
+                leaving.commit(w);
+            }
+            LateNonsense::SourceUnderAPixel => {
+                leaving.set_viewport_source(w, (0.0, 0.0), (0.5, 0.5));
+                leaving.attach(w, 200, 100, BLUE);
+                leaving.commit(w);
+            }
+            LateNonsense::SourceOutsideItsBuffer => {
+                leaving.set_viewport_source(w, (150.0, 0.0), (50.5, 50.0));
+                leaving.set_viewport_destination(w, 50, 50);
+                leaving.commit(w);
+            }
+        }
+        let error = leaving.protocol_error(&mut compositor);
+        let expected = ProtocolError {
+            interface: interface.to_owned(),
+            code,
+        };
+        assert_eq!(error, expected, "{nonsense:?}");
+        drop(leaving);
+        staying.roundtrip(&mut compositor);
+    }
+
+    // The one that stays may make each again once it has destroyed the one before.
+    for _ in 0..2 {
+        staying.get_viewport(a);
+        staying.get_fractional_scale(a);
+        staying.destroy_viewport(a);
+        staying.destroy_fractional_scale(a);
+    }
+    staying.commit(a);
+    staying.roundtrip(&mut compositor);
+}
+
+/// Yuna keeps a record of a surface that has had a viewport or a fractional scale object until the
+/// surface goes, and of the objects until they go, by their client's request or with it.
+#[test]
+fn viewports_and_scales_are_forgotten_with_their_surface_and_their_client() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let a = open_and_commit(&mut compositor, &mut client, RED);
+    let b = open_and_commit(&mut compositor, &mut client, BLUE);
+    assert_eq!(compositor.viewport_and_scale_records(), [(0, 0); 2]);
+    for window in [a, b] {
+        client.get_viewport(window);
+        client.get_fractional_scale(window);
+    }
+    client.roundtrip(&mut compositor);
+    assert_eq!(compositor.viewport_and_scale_records(), [(2, 2); 2]);
+
+    client.destroy_viewport(a);
+    client.destroy_fractional_scale(a);
+    client.roundtrip(&mut compositor);
+    assert_eq!(compositor.viewport_and_scale_records(), [(2, 1); 2]);
+    client.close(a);
+    client.window(a).surface.destroy();
+    client.roundtrip(&mut compositor);
+    assert_eq!(compositor.viewport_and_scale_records(), [(1, 1); 2]);
+
+    drop(client);
+    let mut other = Client::connect(&mut compositor);
+    other.roundtrip(&mut compositor);
+    assert_eq!(compositor.viewport_and_scale_records(), [(0, 0); 2]);
+}
+
 /// What a misbehaving client asks of its viewport.
 #[derive(Debug, Clone, Copy)]
 enum ViewportNonsense {

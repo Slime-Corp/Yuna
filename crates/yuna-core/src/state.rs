@@ -2,7 +2,7 @@
 //! memory, the seats' handler and the cursors their clients ask, outputs and presentation time.
 //! The seats themselves are in `seats.rs`, their input in `input.rs`, `linux-dmabuf` in
 //! `dmabuf.rs`, the preferred scale in `scale.rs`, captures in `capture.rs` and
-//! `screencopy.rs`; viewporter needs no handler.
+//! `screencopy.rs`.
 
 use crate::colour::ColourState;
 use crate::command::refusal;
@@ -24,14 +24,12 @@ use smithay::wayland::compositor::{
     with_states, with_surface_tree_downward,
 };
 use smithay::wayland::dmabuf::{DmabufState, get_dmabuf};
-use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
 use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::dialog::XdgDialogState;
 use smithay::wayland::shell::xdg::{XDG_POPUP_ROLE, XdgShellState};
 use smithay::wayland::shm::{ShmHandler, ShmState};
-use smithay::wayland::viewporter::ViewporterState;
 use wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities;
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId, ObjectId};
 use wayland_server::protocol::wl_buffer::WlBuffer;
@@ -151,8 +149,10 @@ pub(crate) struct State {
     pub dmabuf_state: DmabufState,
     /// What the `linux-dmabuf` global offers, and how the renderer reads what it takes.
     pub dmabuf_offer: crate::dmabuf::Offer,
-    _viewporter_state: ViewporterState,
-    _fractional_scale_state: FractionalScaleManagerState,
+    /// `wp_viewporter`: each surface's viewport (`viewporter.rs`).
+    pub viewporter: crate::viewporter::Viewporter,
+    /// `wp_fractional_scale_v1`: who tells each surface its scale (`scale.rs`).
+    pub fractional_scale: crate::scale::FractionalScale,
     /// Every window's popups, in trees kept on their toplevels' surfaces.
     pub popups: PopupManager,
     /// `xdg-activation-v1`: the tokens asked and given (`activation.rs`).
@@ -301,8 +301,14 @@ impl State {
             _presentation_state: PresentationState::new::<State>(dh, Monotonic::ID as u32),
             dmabuf_state,
             dmabuf_offer,
-            _viewporter_state: ViewporterState::new::<State>(dh),
-            _fractional_scale_state: FractionalScaleManagerState::new::<State>(dh),
+            viewporter: {
+                yuna_wayland::create_viewporter_global::<State>(dh);
+                crate::viewporter::Viewporter::default()
+            },
+            fractional_scale: {
+                yuna_wayland::create_fractional_scale_global::<State>(dh);
+                crate::scale::FractionalScale::default()
+            },
             popups: PopupManager::default(),
             activation: {
                 yuna_wayland::create_activation_global::<State>(dh);
@@ -539,6 +545,9 @@ impl CompositorHandler for State {
         }
         // The boundary: each module of Yuna's own drops its record of the surface.
         self.colour.surface_destroyed(&surface.id());
+        let id = yuna_wayland::ObjectId::from_raw(surface.id());
+        self.viewporter.surface_destroyed(&id);
+        self.fractional_scale.surface_destroyed(&id);
         self.drawing.surface_destroyed(surface);
         // A client may destroy a toplevel's surface before the toplevel: its window closes then.
         if self.toplevels.contains_key(&surface.id()) {
@@ -602,6 +611,7 @@ impl State {
             |surface, states, _| {
                 if surface == committed || (!unread.is_empty() && unread.remove(&surface.id())) {
                     surfaces.push(surface.clone());
+                    self.viewport_applied(surface, states);
                 }
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
                 let assigned = &attributes.current().buffer;
@@ -631,6 +641,7 @@ impl State {
             }
         }
         for surface in &surfaces {
+            self.check_viewport_applied(surface);
             self.tell_surface_preferred_scale(&root, surface);
             // The boundary (`waits.rs`): Smithay has applied the surface's state, so each module
             // of Yuna's own applies its state of the same commit. The X11 shell's notice of a first

@@ -814,6 +814,53 @@ fn a_synchronised_subsurface_that_commits_again_without_an_image() {
     assert_eq!(shown_on_subsurface(&mut compositor), GREEN);
 }
 
+/// A synchronised subsurface's viewport shows with its image: neither before its window commits, nor
+/// while the image is not drawn, nor as its client asked it since.
+#[test]
+fn a_viewport_waits_with_its_image() {
+    let mut compositor = manual_compositor();
+    let drawings = Drawings::of(&mut compositor);
+    let mut client = Client::connect(&mut compositor);
+    let window = red_window(&mut compositor, &mut client);
+    let sub = client.add_subsurface(window);
+    client.commit(window);
+    settle(&mut compositor, &mut client);
+    client.subsurface(sub).role.set_sync();
+    let surface = client.subsurface(sub).surface.clone();
+    let viewport = client.viewport_of(&surface);
+    viewport.set_destination(50, 50);
+    let halves: Vec<u32> = (0..50 * 50)
+        .map(|at| if at % 50 < 25 { WHITE } else { BLUE })
+        .collect();
+
+    viewport.set_source(0.0, 0.0, 25.0, 50.0);
+    client.attach_pixels_to(&surface, 50, 50, &halves);
+    surface.commit();
+    settle(&mut compositor, &mut client);
+    assert_eq!(shown_on_subsurface(&mut compositor), GREEN);
+    client.commit(window);
+    settle(&mut compositor, &mut client);
+    assert_eq!(shown_on_subsurface(&mut compositor), WHITE);
+
+    let drawing = drawings.next_is_late();
+    viewport.set_source(25.0, 0.0, 25.0, 50.0);
+    client.attach_pixels_to(&surface, 50, 50, &halves);
+    surface.commit();
+    client.commit(window);
+    viewport.set_source(0.0, 0.0, 25.0, 50.0);
+    settle(&mut compositor, &mut client);
+    assert_eq!(shown_on_subsurface(&mut compositor), WHITE);
+    drawing.done();
+    settle(&mut compositor, &mut client);
+    assert_eq!(shown_on_subsurface(&mut compositor), BLUE);
+
+    // Neither the subsurface nor its image change: its viewport alone, with its window's commit.
+    surface.commit();
+    client.commit(window);
+    settle(&mut compositor, &mut client);
+    assert_eq!(shown_on_subsurface(&mut compositor), WHITE);
+}
+
 /// A window whose client minimises it right after its first image, drawn late or not.
 fn minimised_at_start(late: bool) -> bool {
     let mut compositor = manual_compositor();

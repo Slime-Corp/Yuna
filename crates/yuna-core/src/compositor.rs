@@ -1655,6 +1655,16 @@ impl Compositor {
         self.state.activation.objects()
     }
 
+    /// How many surfaces, and how many objects of theirs, viewporter and fractional scale keep a
+    /// record of. For tests.
+    #[doc(hidden)]
+    pub fn viewport_and_scale_records(&self) -> [(usize, usize); 2] {
+        [
+            self.state.viewporter.records(),
+            self.state.fractional_scale.records(),
+        ]
+    }
+
     /// The layout model, to read. Windows' ids start at 1 and increase in the order they map.
     pub fn layout(&self) -> &Layout {
         &self.state.layout
