@@ -304,6 +304,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`presentation.rs`](../crates/yuna-core/src/presentation.rs) | `wp_presentation`: when the content of a commit showed, asked until a frame takes the question, a module [in the new shape](#the-boundary) |
 | [`viewporter.rs`](../crates/yuna-core/src/viewporter.rs) | `wp_viewporter`: which part of its buffer a surface shows, and how large, a module [in the new shape](#the-boundary) |
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
+| [`explicit_sync.rs`](../crates/yuna-core/src/explicit_sync.rs) | `linux-drm-syncobj`: the points that clients give with their buffers, a module [in the new shape](#the-boundary); the kernel's timelines (`explicit_sync/timelines.rs`) |
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell` and `xdg-decoration` in front of the layout; `Toplevel`, the record both shells' windows share |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
 | [`session_lock/`](../crates/yuna-core/src/session_lock/mod.rs), [`locking.rs`](../crates/yuna-core/src/locking.rs) | `ext-session-lock-v1` ([rules](rules/session-lock.md)): who holds the lock and its surfaces, a module [in the new shape](#the-boundary); what a lock does to the picture, the captures and the input |
@@ -749,7 +750,8 @@ A client commits a dmabuf before its GPU has drawn it. Yuna holds that commit un
 [ADR-0211](adr/0211-a-commit-waits-in-its-queue-until-its-buffer-is-drawn.md)):
 
 1. When the client asks for the commit, before Smithay takes it, Yuna takes the *fence* of the
-   drawing left in its buffer, a file readable once it is done; none if it is done.
+   drawing left in its buffer, a file readable once it is done; none if it is done. A client that gives a
+   point with its buffer is waited for by that point instead ([rules](rules/explicit-synchronisation.md)).
 2. Smithay keeps the commit in its client's queue. The surface shows what it showed, its frame
    callbacks wait, and no frame of Yuna's does.
 3. The fence done, the loop wakes, and the commit applies as any other: from there on, what the

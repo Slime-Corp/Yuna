@@ -59,7 +59,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   ([rules](rules/agents-programs.md)). Next, the X displays' files, then the manager on `uwui-x11`.
 - **M2.15, the other protocols**: under way since 2026-12-31, on the owner's go, beside M2.17 and touch, in ten parts that
   [its file](plan/m2.15-the-other-protocols.md) lists, each merged alone. Done: activation, viewporter and fractional scale, presentation, the outputs' messages, colours and sandboxes, the
-  captures' protocols, `linux-dmabuf`, videos in luma and chroma.
+  captures' protocols, `linux-dmabuf`, videos in luma and chroma, `linux-drm-syncobj`.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones, M2.30, M2.34 and M2.29, begin beside

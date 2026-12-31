@@ -1292,8 +1292,10 @@ and Yuna drawing with it
   case no program of M2.8e's runs met; looked at again if the log names a real program.
 - A driver that gives no fence has Yuna's frame wait, or show an image not finished, as before
   ADR-0211: by their sources, Intel's on Xe but through Mesa's Vulkan, and perhaps NVIDIA's own,
-  not read. So does a commit let go early: of a client with too many waiting, or of a window that a
-  popup or a dialog needs. Paid at M2.15 for the clients of `linux-drm-syncobj`.
+  not read. A client that gives points of its own, by `linux-drm-syncobj`, is waited for on any driver
+  ([rules](rules/explicit-synchronisation.md)). A commit let go early, of a client with too many waiting, or of
+  a window that a popup or a dialog needs, may show an image not finished, points or not. Kept: what follows
+  needs that commit, and a frame that waited for it would hold every window.
 - The commits that wait for their drawing are bounded in number, 512 a client, not in memory: 256
   that each carried an input region of 100,000 rectangles took 489 MiB. A client needs a drawing
   that lasts to do so. Paid at M2.16, which sets the bound on a client's memory (ADR-0164).
