@@ -65,8 +65,8 @@ impl Join {
 }
 
 /// The bytes of a pipeline's constants: those of `shaders/entry.frag` for a video, the largest. Every
-/// device has as many, and may have no more.
-pub(crate) const CONSTANTS: usize = 128;
+/// device has 128.
+pub(crate) const CONSTANTS: usize = 124;
 
 /// A shader's constants, as its `push_constant` block lays them out.
 pub(crate) type Constants = [u8; CONSTANTS];
@@ -733,7 +733,8 @@ impl Shown {
 
 impl Draw {
     /// How it is drawn into an image of `size` pixels, and its shader's constants; `entry` is its
-    /// own, `video` the numbers of its buffer's picture if it is a video's. None when the part of its buffer the entry names is empty or outside the buffer.
+    /// own, `video` the numbers of its buffer's picture if it is a video's. None when the part of its
+    /// buffer the entry names is empty or outside the buffer.
     pub(crate) fn shown(
         &self,
         entry: Option<&Entry>,
@@ -777,12 +778,12 @@ impl Draw {
         let around = self.weight.corners.unwrap_or(Corners::NONE);
         let [group_left, group_top, group_right, group_bottom] = edges(&around);
         let solid = if self.solid { 1.0 } else { 0.0 };
-        let ([red, green, blue, alpha], [solid, grey, chroma_gain]) = match video {
-            None => (shown.colour, [solid, 0.0, 0.0]),
+        let ([red, green, blue, alpha], [solid, chroma_gain]) = match video {
+            None => (shown.colour, [solid, 0.0]),
             // In the same places, for the shader of a video.
             Some(of) => (
                 [of.black, of.luma_gain, of.red_part, of.blue_part],
-                [f32::from_bits(of.site), of.grey, of.chroma_gain],
+                [of.grey, of.chroma_gain],
             ),
         };
         let [u_x, v_x, u_y, v_y] = single(shown.stride);
@@ -819,7 +820,6 @@ impl Draw {
             group_bottom,
             around.radius as f32,
             solid,
-            grey,
             chroma_gain,
         ])
     }

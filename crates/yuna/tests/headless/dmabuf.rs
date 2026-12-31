@@ -394,7 +394,8 @@ fn a_dmabuf_in_a_file_sealed_against_shrinking_is_drawn() {
 }
 
 /// A video's picture, a plane of luma then one of chroma in one file, is drawn in the colour that its
-/// codes stand for, at its place, and hides what lies under it.
+/// codes stand for, at its place, and hides what lies under it. One that changes in part leaves none of its
+/// old colours around the change.
 #[test]
 fn a_video_is_drawn_in_its_colours() {
     let mut compositor = manual_compositor();
@@ -402,18 +403,22 @@ fn a_video_is_drawn_in_its_colours() {
     if !offers_linear_argb8888(&compositor, &client) {
         return;
     }
-    // BT.709's green in 8 bits, whose luma goes from 16 to 235. Four numbers in each word.
-    let luma = [0xAD_AD_AD_AD; 256 * 256 / 4];
-    let chroma = [0x1A_2A_1A_2A; 256 * 128 / 4];
-    let file = sealed_memory_file(&[&luma[..], &chroma[..]].concat());
-    let params = client.create_dmabuf_params();
-    let (modifier_hi, modifier_lo) = ((LINEAR >> 32) as u32, LINEAR as u32);
-    for (index, offset) in [(0, 0), (1, 256 * 256)] {
-        params.add(file.as_fd(), index, offset, 256, modifier_hi, modifier_lo);
-    }
-    let nv12 = u32::from_le_bytes(*b"NV12");
-    let side = (SHARED_SIDE, SHARED_SIDE);
-    let video = client.create_dmabuf_buffer_at_once(&params, side, nv12);
+    // BT.709's green in 8 bits, whose luma goes from 16 to 235. Four numbers in each word. `other` is
+    // the chroma of the four pixels from (100, 100) and of their neighbours on the right.
+    let video_of = |client: &mut Client, other: u32| {
+        let luma = [0xAD_AD_AD_AD; 256 * 256 / 4];
+        let mut chroma = [0x1A_2A_1A_2A; 256 * 128 / 4];
+        chroma[50 * 64 + 25] = other;
+        let file = sealed_memory_file(&[&luma[..], &chroma[..]].concat());
+        let params = client.create_dmabuf_params();
+        let (modifier_hi, modifier_lo) = ((LINEAR >> 32) as u32, LINEAR as u32);
+        for (index, offset) in [(0, 0), (1, 256 * 256)] {
+            params.add(file.as_fd(), index, offset, 256, modifier_hi, modifier_lo);
+        }
+        let nv12 = u32::from_le_bytes(*b"NV12");
+        client.create_dmabuf_buffer_at_once(&params, (SHARED_SIDE, SHARED_SIDE), nv12)
+    };
+    let video = video_of(&mut client, 0x1A_2A_1A_2A);
     let window = client.open_window(&mut compositor);
     client.ack(window);
     show(&mut compositor, &mut client, window, &video);
@@ -428,6 +433,27 @@ fn a_video_is_drawn_in_its_colours() {
             "at ({x}, {y}): {pixel:?}"
         );
     }
+
+    // Around (100, 100), 16 logical units in and at scale 1.5.
+    let around = PixelRect {
+        x: 160,
+        y: 160,
+        width: 40,
+        height: 40,
+    };
+    let [in_part, whole] = [(100, 100, 4, 2), (0, 0, SHARED_SIDE, SHARED_SIDE)].map(|damage| {
+        let video = video_of(&mut client, 0xF0_66_F0_66);
+        let surface = client.state.windows[window].surface.clone();
+        surface.attach(Some(&video), 0, 0);
+        let (x, y, width, height) = damage;
+        surface.damage_buffer(x, y, width, height);
+        client.commit(window);
+        client.roundtrip(&mut compositor);
+        run_armed_deadlines(&mut compositor);
+        compositor.read_pixels(OUTPUT, around).expect("pixels")
+    });
+    assert!(in_part.chunks(4).any(|pixel| pixel != &in_part[..4]));
+    assert!(in_part == whole, "old colours are left around the change");
     run_armed_deadlines(&mut compositor);
     assert_rests(&mut compositor);
 }

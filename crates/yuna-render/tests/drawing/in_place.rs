@@ -343,7 +343,7 @@ fn a_dmabuf_that_is_not_what_its_client_says_is_refused() {
             "a format not drawn",
             Box::new(|it| {
                 it.format = DrmFormat {
-                    code: DrmFourcc::Nv12,
+                    code: DrmFourcc::Yuyv,
                     modifier: DrmModifier::Linear,
                 }
             }),

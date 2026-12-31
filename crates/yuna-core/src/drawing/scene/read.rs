@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::sync::{Arc, PoisonError};
 
 use drm_fourcc::DrmFourcc;
+use smithay::backend::allocator::Buffer as _;
 use smithay::backend::renderer::utils::{
     Buffer as HeldBuffer, CommitCounter, RendererSurfaceState, RendererSurfaceStateUserData,
     SurfaceView, with_renderer_surface_state,
@@ -711,10 +712,19 @@ impl Reader {
                 // mixes it with what it gives on its buffer: where it lies is not known.
                 picture.damage.push(whole_of(size));
             } else {
+                // A video's: what the renderer mixes of it reaches past what its client changed.
+                let format = get_dmabuf(held).ok().map(|it| it.format().code);
+                let recoloured = |rect| match format {
+                    Some(format) => {
+                        yuna_render::recoloured(format, rect, (size.width, size.height))
+                    }
+                    None => rect,
+                };
                 picture.damage.extend(
                     changed
                         .into_iter()
-                        .filter_map(|rect| changed_in(rect, size)),
+                        .filter_map(|rect| changed_in(rect, size))
+                        .map(recoloured),
                 );
             }
             read.content = Some((object, buffer, now));
