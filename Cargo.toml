@@ -21,6 +21,9 @@ smithay = { git = "https://github.com/HoneySlatt/smithay.git", rev = "f299b0eed5
 # uwui's reader of XML, which depends on nothing: the Wayland protocols' descriptions, for the
 # generator alone (crates/yuna-wayland-generator).
 uwui-xml = { git = "https://github.com/Slime-Corp/uwui", rev = "c7114ab01ad9b35871ce398ee22075b581a0f6d8" }
+# uwui's X11, a client's side: its messages and its connection, which does no input or output and
+# depends on nothing, for the X11 window manager (docs/rules/independence.md).
+uwui-x11 = { git = "https://github.com/Slime-Corp/uwui", rev = "0f93b2317820bf6e123a9e293c9bf3f5c021ce26" }
 # Property tests of the layout model (M1.2), in tests only. Without its default features: no
 # forking, no timeouts, no temporary files.
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
@@ -48,11 +51,9 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # A capture's image, a compressed PNG, which MCP's clients show to the model (ADR-0034). Its
 # tests decode captures with it too.
 png = "0.18.1"
-# The X11 protocol, in Rust without libxcb (`RustConnection`), for Yuna's X11 window manager
-# (ADR-0066) and the tests' X11 clients. Only the extensions the manager uses: Composite, to
-# redirect the root's windows; XFixes, for the disconnection mode `-terminate` needs; RandR, for
-# Xwayland's outputs; XRes, for the client behind a window; Sync, for `_NET_WM_SYNC_REQUEST`.
-x11rb = { version = "0.14.0", default-features = false, features = ["composite", "xfixes", "randr", "res", "sync"] }
+# The X11 protocol, in Rust without libxcb (`RustConnection`), for the tests' X11 clients alone: what they
+# say is not made by the code under test. Only the extensions they use.
+x11rb = { version = "0.14.0", default-features = false, features = ["randr", "sync"] }
 # The D-Bus wire format of the accessibility bus's messages, zbus's `wire` module alone: without
 # its default features it holds no connection, no runtime and no executor (crates/yuna-mcp/src/dbus/).
 # zvariant, its former home, is unmaintained (RUSTSEC-2026-0370). 6.10.0 at least: before it, a

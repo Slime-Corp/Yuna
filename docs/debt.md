@@ -1038,8 +1038,8 @@ Yuna's code were not traced, but where one is named.
   rule.
 - No reparenting (`xwayland/manager/mod.rs`): Yuna draws no frames, so a window stays a child of
   the root. Java's AWT waits for a reparenting manager unless it runs with
-  `_JAVA_AWT_WM_NONREPARENTING=1`; its windows otherwise stay blank. Decided with the desktop at
-  Stage 2b: Yuna setting it for its programs, or reparenting.
+  `_JAVA_AWT_WM_NONREPARENTING=1`; its windows otherwise stay blank. Paid at Stage 2b, with
+  [the configuration](plan/m2.34-the-configuration.md): Yuna sets it for the programs that it starts.
 - An X11 window's size hints give its limits alone: its increments and base size (a terminal's
   cells) and its aspect are read and not followed, as tiling managers do; its window type gives
   only whether it is managed: a dialog, a splash or a utility window opens tiled unless it names
@@ -1250,7 +1250,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   little, and to know better the latch would compare the order of what was in front, then and now.
 - A scene has 17 views, one for what shows at the pointer, and Yuna 16 outputs at most: with that many,
   none is left for a capture of one window. Captures copy their output's image, and take no view, until clients capture windows, at
-  Stage 2b ([the rules](rules/captures.md#not-built-yet)): paid there.
+  Stage 2c ([the rules](rules/captures.md#not-built-yet)): paid there.
 - Reordering what an output shows sends the fewest moves, but the scene applies each by walking
   its siblings: a client that shuffles thousands of subsurfaces at each commit costs the square of
   their number. ADR-0164 bounds them at 4,096. Paid, if a measure shows a cost, at M2.15 (budgets
@@ -1276,7 +1276,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)).
 - A view holds no rate or priority yet, which
   [ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md) gives it: nothing
-  reads them while captures copy their output's image. Paid at Stage 2b, with the captures of one
+  reads them while captures copy their output's image. Paid at Stage 2c, with the captures of one
   window, the first latched at their consumer's rate and skipped when the renderer is behind.
 - A fill's opaque region is trusted even when the fill's colour is translucent: the core gives a
   fill an opaque region only when it is opaque. Kept: the scene trusts every opaque region it is

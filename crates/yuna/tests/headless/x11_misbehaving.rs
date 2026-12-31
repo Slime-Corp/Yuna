@@ -25,8 +25,8 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
     AtomEnum, ClientMessageData, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _,
-    DESTROY_NOTIFY_EVENT, DestroyNotifyEvent, EventMask, KEYMAP_NOTIFY_EVENT, PropMode, StackMode,
-    UNMAP_NOTIFY_EVENT, UnmapNotifyEvent, Window,
+    DESTROY_NOTIFY_EVENT, DestroyNotifyEvent, EventMask, PropMode, StackMode, UNMAP_NOTIFY_EVENT,
+    UnmapNotifyEvent, Window,
 };
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
@@ -526,8 +526,8 @@ fn made_up_events_of_every_type_leave_the_manager_serving() {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (state >> 24) as u8
         };
-        // Every core event but `KeymapNotify`, which x11rb 0.14 misreads once sent (debt.md).
-        for event_type in (2..=34_u8).filter(|&event_type| event_type != KEYMAP_NOTIFY_EVENT) {
+        // `KeymapNotify` among them, 11, whose made-up bytes stand where the others have their number.
+        for event_type in 2..=34_u8 {
             for _ in 0..4 {
                 let mut bytes = [0_u8; 32];
                 bytes.iter_mut().for_each(|byte| *byte = next());

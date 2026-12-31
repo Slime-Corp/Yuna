@@ -694,8 +694,9 @@ home. The owner's decisions:
 - 2026-11-13, for the MCP server (M1.5): `serde`, with its `derive` feature, and `serde_json`
   ([ADR-0120](docs/adr/0120-the-mcp-server-a-private-yuna-on-stdio.md)); `png` for captures
   ([ADR-0121](docs/adr/0121-captures-what-is-seen-at-the-logical-size.md)).
-- 2026-11-14: `x11rb`, with only the extensions the X11 window manager uses, and for the tests' X11
-  clients ([ADR-0066](docs/adr/0066-yunas-own-x11-window-manager-on-x11rb.md)).
+- 2026-11-14: `x11rb`, now for the tests' X11 clients alone
+  ([ADR-0066](docs/adr/0066-yunas-own-x11-window-manager-on-x11rb.md)); since 2026-12-31 the X11 window manager is on `uwui-x11`,
+  from uwui's repository at an exact commit ([the rule](docs/rules/independence.md)).
 - `wayland-protocols-misc` and `wayland-protocols-wlr`, already in `Cargo.lock` through Smithay,
   under MIT: the client side of the virtual keyboard, for the rivals' bench (M1.9) and the tests'
   drivers, and of the virtual pointer and `wlr-screencopy`, for the tests (M1.10;

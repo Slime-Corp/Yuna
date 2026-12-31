@@ -746,6 +746,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "uwui-x11"
+version = "0.6.0"
+source = "git+https://github.com/Slime-Corp/uwui?rev=0f93b2317820bf6e123a9e293c9bf3f5c021ce26#0f93b2317820bf6e123a9e293c9bf3f5c021ce26"
+
+[[package]]
 name = "uwui-xml"
 version = "0.6.0"
 source = "git+https://github.com/Slime-Corp/uwui?rev=c7114ab01ad9b35871ce398ee22075b581a0f6d8#c7114ab01ad9b35871ce398ee22075b581a0f6d8"
@@ -970,10 +975,10 @@ dependencies = [
  "smithay",
  "tracing",
  "tracing-subscriber",
+ "uwui-x11",
  "wayland-protocols",
  "wayland-protocols-wlr",
  "wayland-server",
- "x11rb",
  "yuna-clock",
  "yuna-colour",
  "yuna-cursor",

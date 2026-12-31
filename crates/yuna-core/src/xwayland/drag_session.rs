@@ -1,5 +1,5 @@
 //! The decisions of a seat's drags between its X11 programs and its Wayland programs, on Yuna's
-//! side, in plain Rust: no Smithay, wayland-server or x11rb type, so that each rule is tested
+//! side, in plain Rust: no Smithay, wayland-server or X11 type, so that each rule is tested
 //! alone, as the layout's are. `drags.rs` feeds a seat's [`SeatDrags`] what happens, the
 //! pointer's picks and release, the X11 manager's events and the Wayland side's answers, and
 //! carries out the [`Effect`]s it returns: a Wayland target's offer (`selection/drag.rs`), commands for
