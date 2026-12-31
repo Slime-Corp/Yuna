@@ -1386,8 +1386,8 @@ Steam and Discord.
   ([MR 561](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/561), draft,
   2026-12-27). Those the last watch named (MR 518, 539, 546, 556, 557) are still open; the time of a
   capture ([MR 515](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/515)) was
-  closed unmerged on 2026-12-15. *`ext-virtual-touch-v1` read again with the touch driven by a test;
-  the others at the next watch.*
+  closed unmerged on 2026-12-15. *`ext-virtual-touch-v1` read again once accepted: the touch
+  driven by a test does without it ([rules](rules/touch.md)); the others at the next watch.*
 
 **The rivals**
 
@@ -1440,7 +1440,7 @@ Steam and Discord.
 - **Four faults that others fixed, looked for in Yuna's code**, none there: X11 events read while a
   reply is awaited, then left until the next one comes
   (wlroots [`3ced153d`](https://gitlab.freedesktop.org/wlroots/wlroots/-/commit/3ced153d); Yuna's manager
-  empties its queue before each sleep, `xwayland/manager/serve.rs`); a fullscreen request that changes
+  empties its queue before each sleep, `yuna-xwm/src/serve.rs`); a fullscreen request that changes
   nothing left without its configure
   (sway [`eb64a3501`](https://github.com/swaywm/sway/commit/eb64a3501); read in `shell.rs`, where
   fullscreen goes the way of the maximised state, which alone

@@ -1,6 +1,6 @@
 //! What Yuna's X11 window manager reads of a window's properties, decoded from the bytes
 //! `GetProperty` gives (ICCCM 2.0, EWMH 1.5, and Xwayland's and GTK's own). The manager
-//! reads them (`manager/reading.rs`); Yuna's loop acts on the result (`windows.rs`).
+//! reads them (`reading.rs`); Yuna's loop acts on the result (`yuna-core`'s `xwayland/windows.rs`).
 //!
 //! Every read is bounded, so that one X11 client cannot make the manager copy without end:
 //! [`MAX_TEXT_BYTES`] for text, [`MAX_LIST`] atoms for a list, and for a property of fixed
@@ -43,17 +43,21 @@ pub(crate) const MAX_X11_SIDE: i32 = 32_767;
 
 /// A rectangle in X11 pixels, relative to the root's origin.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct X11Rect {
+pub struct X11Rect {
+    /// Its left edge.
     pub x: i32,
+    /// Its top edge.
     pub y: i32,
+    /// Its width.
     pub width: u32,
+    /// Its height.
     pub height: u32,
 }
 
 /// Everything Yuna reads of a window, as its properties say now. A property not set, or
 /// malformed, leaves its field at its default.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Properties {
+pub struct Properties {
     /// `_NET_WM_NAME`, in UTF-8.
     pub net_wm_name: Option<String>,
     /// `WM_NAME`, in any of ICCCM's encodings.
@@ -91,14 +95,14 @@ pub(crate) struct Properties {
 
 impl Properties {
     /// Its title: `_NET_WM_NAME`, else `WM_NAME`.
-    pub(crate) fn title(&self) -> Option<&str> {
+    pub fn title(&self) -> Option<&str> {
         self.net_wm_name.as_deref().or(self.wm_name.as_deref())
     }
 }
 
 /// The protocols of `WM_PROTOCOLS` the manager knows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Protocols {
+pub struct Protocols {
     /// `WM_DELETE_WINDOW`: it closes when asked, rather than having its client ended.
     pub delete_window: bool,
     /// `WM_TAKE_FOCUS`: it is told when it may take the focus (ICCCM 4.1.7).
@@ -111,7 +115,7 @@ pub(crate) struct Protocols {
 
 /// What a window's `_NET_WM_STATE` asks before it is mapped.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Wishes {
+pub struct Wishes {
     /// `_NET_WM_STATE_FULLSCREEN`.
     pub fullscreen: bool,
     /// `_NET_WM_STATE_MAXIMIZED_HORZ`: full width in Yuna's layout.
@@ -216,10 +220,14 @@ pub(crate) fn decode_class(raw: Raw<'_>, string: u32) -> Decoded<String> {
 
 /// What `WM_NORMAL_HINTS` gives, in X11 pixels: each a width and a height.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct SizeHints {
+pub struct SizeHints {
+    /// The smallest size.
     pub min: Option<(u32, u32)>,
+    /// The largest size.
     pub max: Option<(u32, u32)>,
+    /// The size its steps are counted from.
     pub base: Option<(u32, u32)>,
+    /// The step between two sizes.
     pub increment: Option<(u32, u32)>,
 }
 
@@ -367,10 +375,14 @@ pub(crate) fn decode_motif_decorations(raw: Raw<'_>, motif_hints: u32) -> Decode
 /// The margins of a window's shadow inside its X11 window, in X11 pixels: what lies between the
 /// X11 window's edges and the window its user sees.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct FrameExtents {
+pub struct FrameExtents {
+    /// On the left.
     pub left: u32,
+    /// On the right.
     pub right: u32,
+    /// Above.
     pub top: u32,
+    /// Below.
     pub bottom: u32,
 }
 
@@ -432,12 +444,17 @@ pub(crate) fn decode_emulated(raw: Raw<'_>, cardinal: u32) -> Decoded<Vec<X11Rec
 /// A window's type, from `_NET_WM_WINDOW_TYPE`, its first type Yuna knows (EWMH lists them by
 /// preference); normal without one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum WindowType {
+pub enum WindowType {
     #[default]
+    /// An ordinary window.
     Normal,
+    /// A dialog.
     Dialog,
+    /// A palette, a toolbox.
     Utility,
+    /// A toolbar torn off its window.
     Toolbar,
+    /// What shows while its program starts.
     Splash,
     /// A menu, a combo box's list, a drag's icon, a tooltip or a notification: what
     /// override-redirect windows usually are.
@@ -451,7 +468,7 @@ pub(crate) enum WindowType {
 impl WindowType {
     /// Whether a window of this type is a window of the layout when it asks to be mapped: not a
     /// dock nor a desktop.
-    pub(crate) fn is_managed(self) -> bool {
+    pub fn is_managed(self) -> bool {
         !matches!(self, WindowType::Dock | WindowType::Desktop)
     }
 }

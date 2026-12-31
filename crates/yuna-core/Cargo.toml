@@ -24,7 +24,6 @@ wayland-protocols = { workspace = true, features = ["server", "staging", "unstab
 wayland-protocols-wlr = { workspace = true, features = ["server"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
-uwui-x11.workspace = true
 yuna-clock = { path = "../yuna-clock" }
 yuna-colour = { path = "../yuna-colour" }
 # The pictures of the cursors that programs only name.
@@ -49,6 +48,8 @@ yuna-seat = { path = "../yuna-seat" }
 yuna-surfaces = { path = "../yuna-surfaces" }
 yuna-types = { path = "../yuna-types" }
 yuna-wayland = { path = "../yuna-wayland" }
+# The X11 window manager of each Xwayland.
+yuna-xwm = { path = "../yuna-xwm" }
 
 [dev-dependencies]
 proptest.workspace = true

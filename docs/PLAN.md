@@ -57,29 +57,31 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **M2.17, the X11 manager**: under way since 2026-12-31, on the owner's go, in six parts that [its file](plan/m2.17-the-x11-manager.md)
   lists, each merged alone. The first is done: while it serves, Yuna waits for no seat's init, nor for systemd
   ([rules](rules/agents-programs.md)). Next, the X displays' files, then the manager on `uwui-x11`.
-- **M2.15, the other protocols**: under way since 2026-12-31, on the owner's go, beside M2.17 and touch, in ten parts that
-  [its file](plan/m2.15-the-other-protocols.md) lists, each merged alone. Done: activation, viewporter and fractional scale, presentation, the outputs' messages, colours and sandboxes, the
-  captures' protocols, `linux-dmabuf` without YUV.
+- **M2.28, touch driven by a test**: done on 2026-12-31 ([rules](rules/touch.md)). An agent or a test puts fingers on a seat made with
+  a touchscreen, by the tool `touch`, and the programs read them by `wl_touch`.
+- **M2.15, the other protocols**: under way since 2026-12-31, on the owner's go, beside M2.17, in ten parts that
+  [its file](plan/m2.15-the-other-protocols.md) lists, each merged alone. Parts 1 to 7 are done.
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
-- **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones, M2.30, M2.34 and M2.29, begin beside
-  2a, one at a time, as a session of 2a ends; the others wait for 2a's gate.
+- **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones begin beside
+  2a, one at a time, as a session of 2a ends: M2.30, done on 2026-12-31 ([the test machine](rules/test-machine.md)), then M2.34 and M2.29. The others wait
+  for 2a's gate. M2.34 began before that, on the owner's go of 2026-12-31, by [its example file](example.kdl) alone, now agreed; its
+  [code](plan/m2.34-the-configuration.md) waits.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
   ([owner runs](owner-runs.md)).
-- **Next: touch driven by a test**, on the owner's go of 2026-12-31, in a session that begins by writing its file
-  ([the order](plan/README.md)).
+- **Next: M2.13**, [xdg-shell and popups](plan/m2.13-xdg-shell-and-popups.md) ([the order](plan/README.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.
-  The design of 2c, touch and Stage 5 starts with the survey's items that name it.
+  The design of 2c and Stage 5 starts with the survey's items that name it.
 
 ## Status
 
 | Stage | Goal | Status |
 |---|---|---|
 | 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.18, M2.20 to M2.24, M2.26, M2.27 done |
-| 2b | A desktop to log in to | Framed; after 2a's gate, but for three milestones |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.18, M2.20 to M2.24, M2.26 to M2.28 done |
+| 2b | A desktop to log in to | M2.30 done; after 2a's gate, but for two more milestones |
 | 2c | The features | After 2b's gate |
 
 ## Ideas
@@ -89,8 +91,10 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - Scripts inside Yuna, on events only, bounded in time; an effect governor that lightens the
   costliest effect near a frame's deadline; a replay capsule for agents, after M1.11
   ([ADR-0062](adr/0062-the-compositors-comfort-and-look.md)).
-- Layout behaviours the owner uses in Umbriel and ADR-0005 does not list: maximize-to-edges
-  (Mod+Alt+M) and per-window heights in a column (Mod+Ctrl+Shift+R, Mod+Shift+Minus/Equal).
+- A layout behaviour the owner uses in Umbriel and ADR-0005 does not list: maximize-to-edges
+  (Mod+Alt+M).
+- From Hyprland 0.57.2's documentation, read on 2026-12-31: a key's release or long press, settings for each device, a scroll
+  factor, unfocused windows dimmed.
 - The RemoteDesktop and InputCapture portals, for remote control, which the owner wants without
   hurry, or a mouse shared between machines, with an indicator and a shortcut that stops them;
   whether it connects with nobody there is open ([ADR-0057](adr/0057-what-yuna-does-and-what-the-shell-does.md)).

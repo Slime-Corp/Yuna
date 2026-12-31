@@ -19,8 +19,8 @@ use super::{
     MAX_WINDOWS_PER_PAGE, TEXT_TYPES,
 };
 use crate::events::Kind;
-use yuna_core::Selection;
 use yuna_core::{CaptureSize, CaptureTarget, LogicalRegion};
+use yuna_types::Selection;
 
 /// `seat`'s arguments.
 #[derive(Debug, Deserialize)]
@@ -35,6 +35,8 @@ pub enum SeatCall {
         hdr: Option<bool>,
         #[serde(default)]
         floating: bool,
+        #[serde(default)]
+        touch: bool,
     },
     List {},
     Close {
@@ -239,6 +241,103 @@ impl PointerCall {
             (None, None) if !on_an_image => Ok(Target::Here),
             _ => Err("give x and y together".to_owned()),
         }
+    }
+}
+
+/// `touch`'s arguments, whichever its action: [`TouchCall::aims`] refuses what does not go with it.
+#[derive(Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TouchCall {
+    pub action: TouchAction,
+    pub seat: u64,
+    finger: Option<u32>,
+    x: Option<f64>,
+    y: Option<f64>,
+    fingers: Option<Vec<FingerArgument>>,
+    pub output: Option<u64>,
+    pub capture: Option<u64>,
+    /// How long its answer waits at most for what it changes (`../watching.rs`).
+    pub watch_ms: Option<u64>,
+}
+
+/// What a `touch` call does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchAction {
+    #[default]
+    Get,
+    Down,
+    Move,
+    Up,
+    Tap,
+    Cancel,
+}
+
+/// One of the fingers that a `touch` call moves at once.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FingerArgument {
+    finger: u32,
+    x: Option<f64>,
+    y: Option<f64>,
+}
+
+/// A finger that a `touch` call acts with, and the place that it gives it; none for one lifted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FingerAim {
+    pub finger: u32,
+    pub at: Option<(f64, f64)>,
+}
+
+impl TouchCall {
+    /// The fingers that it acts with, finger 0 unless it says otherwise, once what it gives goes with
+    /// its action; the error says what is wrong, for the model to correct.
+    pub fn aims(&self) -> Result<Vec<FingerAim>, String> {
+        let one = self.finger.is_some() || self.x.is_some() || self.y.is_some();
+        let on_an_image = self.output.is_some() || self.capture.is_some();
+        match self.action {
+            TouchAction::Get if one || on_an_image || self.fingers.is_some() => {
+                return Err("get takes a seat alone".to_owned());
+            }
+            TouchAction::Get if self.watch_ms.is_some() => {
+                return Err("get takes a seat alone".to_owned());
+            }
+            TouchAction::Cancel if one || on_an_image || self.fingers.is_some() => {
+                return Err("cancel takes every finger away: name none".to_owned());
+            }
+            TouchAction::Get | TouchAction::Cancel => return Ok(Vec::new()),
+            _ => {}
+        }
+        let named = match &self.fingers {
+            Some(_) if one => {
+                return Err("give one finger, or fingers, not both".to_owned());
+            }
+            Some(fingers) if fingers.is_empty() => {
+                return Err("fingers names one at least".to_owned());
+            }
+            Some(fingers) => fingers.clone(),
+            None => vec![FingerArgument {
+                finger: self.finger.unwrap_or(0),
+                x: self.x,
+                y: self.y,
+            }],
+        };
+        let is_lifted = self.action == TouchAction::Up;
+        if is_lifted && on_an_image {
+            return Err("up lifts a finger where it is: move it first".to_owned());
+        }
+        named
+            .into_iter()
+            .map(|FingerArgument { finger, x, y }| match (x, y) {
+                (None, None) if is_lifted => Ok(FingerAim { finger, at: None }),
+                (Some(x), Some(y)) if !is_lifted => Ok(FingerAim {
+                    finger,
+                    at: Some((x, y)),
+                }),
+                _ if is_lifted => Err("up lifts a finger where it is: move it first".to_owned()),
+                _ => Err(format!("give finger {finger} an x and a y")),
+            })
+            .collect()
     }
 }
 
