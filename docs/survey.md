@@ -1385,8 +1385,8 @@ Steam and Discord.
   ([MR 561](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/561), draft,
   2026-12-27). Those the last watch named (MR 518, 539, 546, 556, 557) are still open; the time of a
   capture ([MR 515](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/515)) was
-  closed unmerged on 2026-12-15. *`ext-virtual-touch-v1` read again with the touch driven by a test;
-  the others at the next watch.*
+  closed unmerged on 2026-12-15. *`ext-virtual-touch-v1` read again once accepted: the touch
+  driven by a test does without it ([rules](rules/touch.md)); the others at the next watch.*
 
 **The rivals**
 
