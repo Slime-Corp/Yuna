@@ -133,6 +133,7 @@ tracing-subscriber = { owner = "yuna-core" }
 "crates/yuna/src/fatal.rs" = { count = 2 }
 "crates/yuna-core/src/drawing/fences.rs" = { count = 2 }
 "crates/yuna-core/src/drawing/scene/copies.rs" = { count = 1 }
+"crates/yuna-core/src/explicit_sync/timelines.rs" = { count = 5 }
 "crates/yuna-core/src/screencopy.rs" = { count = 1 }
 "crates/yuna/tests/command_line.rs" = { count = 1 }
 "crates/yuna/tests/common/dies_with_test.rs" = { count = 1 }
@@ -279,6 +280,8 @@ paths = [
     "crates/yuna-core/src/colour/protocol",
     "crates/yuna-core/src/dmabuf/protocol.rs",
     "crates/yuna-core/src/dmabuf/protocol",
+    "crates/yuna-core/src/explicit_sync/protocol.rs",
+    "crates/yuna-core/src/explicit_sync/protocol",
     "crates/yuna-core/src/layer_shell",
     "crates/yuna-core/src/output_objects/protocol.rs",
     "crates/yuna-core/src/output_objects/protocol",
@@ -331,6 +334,7 @@ serving = { crate = "yuna-core", until = "M2.19", reason = "the seat with all th
 output_objects = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 presentation = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 dmabufs = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15), and what the renderer imports; it leaves with State" }
+explicit_sync = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15), and what takes clients' timelines; it leaves with State" }
 viewporter = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 fractional_scale = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 popups = { crate = "yuna-core", until = "M2.13" }

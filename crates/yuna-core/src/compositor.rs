@@ -43,6 +43,7 @@ use crate::drawing::flights::HeldFrames;
 use crate::drawing::named_cursors::NamedCursors;
 use crate::drawing::render::Device;
 use crate::drawing::render::vulkan::red_first;
+use crate::explicit_sync::TimelineDevice;
 use crate::frame_record::{FramePage, PageLimits};
 use crate::input::PointerDescription;
 use crate::output::{OutputMode, output_error};
@@ -1995,6 +1996,20 @@ impl Compositor {
         self.state.waits.shown_unfinished = Some(Box::new(unfinished));
     }
 
+    /// Offers `wp_linux_drm_syncobj_v1`, `device` taking clients' timelines in a GPU's place: no test
+    /// opens one.
+    pub fn offer_explicit_sync(&mut self, device: impl TimelineDevice + 'static) {
+        self.state.explicit_sync.set_device(Rc::new(device));
+        yuna_wayland::create_drm_syncobj_global::<State>(&self.state.display_handle);
+    }
+
+    /// How many surfaces, objects of theirs and timelines are kept for `wp_linux_drm_syncobj_v1`. For
+    /// tests.
+    #[doc(hidden)]
+    pub fn explicit_sync_records(&self) -> (usize, usize, usize) {
+        self.state.explicit_sync.records()
+    }
+
     /// How many fences of clients' drawing hold a commit.
     pub fn fences_waited(&self) -> usize {
         self.state.waits.waited()
@@ -2156,7 +2171,8 @@ impl Compositor {
 
     /// Ends a round: frees the clients the display ended, goes on with Yuna's writes of agents'
     /// selections (`selection/writes.rs`), ends the drags whose source is gone (`xwayland/drags.rs`),
-    /// frees what closed windows, destroyed popups and surfaces left behind, puts the pointer on what
+    /// frees what closed windows, destroyed popups and surfaces left behind, reaches the release points
+    /// of the buffers that nothing reads any more (`explicit_sync.rs`), puts the pointer on what
     /// is now under it, tells drags' sources what their targets answer, then sends the events written to
     /// every client. A client that takes none is watched until it does (`congestion.rs`).
     pub fn flush(&mut self) {
@@ -2171,6 +2187,7 @@ impl Compositor {
         // Smithay's popup trees and grabs forget their destroyed popups.
         self.state.popups.cleanup();
         self.state.drawing.release_textures();
+        self.state.give_back_by_points();
         self.state.destroy_retired_globals();
         self.state.pointer_follows_changes();
         // A pointer that moved, a cursor that changed or a drag that ended.

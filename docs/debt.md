@@ -186,12 +186,22 @@ read again.
   ([measurements](measurements.md)). Only a client gone wrong fills its queues so. Once M2.16 runs
   the store on the state thread, such a client can cost the other clients a frame. To weigh at
   Stage 2a, M2.16 (the store, wired behind a switch), where it runs there.
-- A synchronised subsurface's state set without its own commit applies with its desynchronised
+- Yuna tells by its parent's commits what took a synchronised subsurface's image, where Smithay moves it from transaction to transaction, which it does not tell. So
+  in a subsurface of a synchronised subsurface, an image that another replaces is given back, and waited for no more, with the window's commit alone: a client that waits for a free buffer
+  before it commits its window would wait for good. And one moved from a window to another while its image waits has it taken for replaced: the image may show before it is
+  drawn and, if it comes back to its first window before that one commits, its point is reached too.
+  Three more, found by a review on 2026-12-31. A subsurface whose image its window took early, and which is desynchronised, or loses its role, before its own commit, has its client ended
+  for points with no buffer (`explicit_sync/protocol.rs`, `taken_early`). A desynchronised subsurface in a synchronised one, itself desynchronised while an image waits, shows that image
+  undrawn if it commits again with no buffer: the wait is the transaction's, not the image's, with fences as with points. And one that loses its role while an image waits has the point
+  of the image before reached, which shows again if it is given a role before it commits. No program is known to do any of it. Refused: counting by the nearest surface above that is not synchronised, tried on 2026-12-31, which gave images back too early. Paid at
+  [M2.16](plan/m2.16-the-store.md), whose store holds the queue.
+- A synchronised subsurface's state set without its own commit, an image attached too, which then shows before its acquire point, applies with its desynchronised
   parent's commit: Smithay's behaviour (`compositor/tree.rs:257` at `4b54d2f`), which Yuna's
   protocol modules follow
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md));
   wayland 1.26 applies only what the child committed
-  ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md)). And a
+  ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md)). A viewport's source so taken, larger than the buffer that it
+  meets, ends its client, which did nothing wrong, as Smithay did too: rare, since a client gives both before it commits the window. And a
   synchronised subsurface whose parent is destroyed stays synchronised without a parent, so its
   commits never apply until it is attached again (`compositor/handlers.rs:549`), where Yuna's
   queue makes it a root
@@ -1287,8 +1297,10 @@ and Yuna drawing with it
   case no program of M2.8e's runs met; looked at again if the log names a real program.
 - A driver that gives no fence has Yuna's frame wait, or show an image not finished, as before
   ADR-0211: by their sources, Intel's on Xe but through Mesa's Vulkan, and perhaps NVIDIA's own,
-  not read. So does a commit let go early: of a client with too many waiting, or of a window that a
-  popup or a dialog needs. Paid at M2.15 for the clients of `linux-drm-syncobj`.
+  not read. A client that gives points of its own, by `linux-drm-syncobj`, is waited for on any driver
+  ([rules](rules/explicit-synchronisation.md)). A commit let go early, of a client with too many waiting, or of
+  a window that a popup or a dialog needs, may show an image not finished, points or not. Kept: what follows
+  needs that commit, and a frame that waited for it would hold every window.
 - The commits that wait for their drawing are bounded in number, 512 a client, not in memory: 256
   that each carried an input region of 100,000 rectangles took 489 MiB. A client needs a drawing
   that lasts to do so. Paid at M2.16, which sets the bound on a client's memory (ADR-0164).

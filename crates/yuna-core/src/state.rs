@@ -146,6 +146,8 @@ pub(crate) struct State {
     /// `linux-dmabuf`: what it offers, how the renderer reads what it takes, and the buffers that
     /// clients describe (`dmabuf.rs`).
     pub dmabufs: crate::dmabuf::Dmabufs,
+    /// `wp_linux_drm_syncobj_v1`: the points that clients give with their buffers (`explicit_sync.rs`).
+    pub explicit_sync: crate::explicit_sync::ExplicitSync,
     /// `wp_viewporter`: each surface's viewport (`viewporter.rs`).
     pub viewporter: crate::viewporter::Viewporter,
     /// `wp_fractional_scale_v1`: who tells each surface its scale (`scale.rs`).
@@ -228,6 +230,10 @@ impl State {
             yuna_wayland::create_virtual_pointer_global::<State>(dh, is_trusted);
         }
         let dmabufs = crate::dmabuf::create_global(dh, &renderer);
+        let explicit_sync = crate::explicit_sync::ExplicitSync::new(dmabufs.offer);
+        if explicit_sync.takes_timelines() {
+            yuna_wayland::create_drm_syncobj_global::<State>(dh);
+        }
         let drawing = Drawing::new(renderer, device);
         let captures = Captures::new(&drawing);
         let clock = Clock::new(clock_mode, monotonic_now);
@@ -292,6 +298,7 @@ impl State {
                 crate::presentation::Presentation::default()
             },
             dmabufs,
+            explicit_sync,
             viewporter: {
                 yuna_wayland::create_viewporter_global::<State>(dh);
                 crate::viewporter::Viewporter::default()
@@ -542,6 +549,7 @@ impl CompositorHandler for State {
         // The boundary: each module of Yuna's own drops its record of the surface.
         let id = yuna_wayland::ObjectId::from_raw(surface.id());
         self.colour.surface_destroyed(&id);
+        self.explicit_sync.surface_destroyed(&id);
         self.viewporter.surface_destroyed(&id);
         self.fractional_scale.surface_destroyed(&id);
         self.output_objects.surface_destroyed(&id);
@@ -649,6 +657,7 @@ impl State {
             let commit = || crate::waits::applied_commit(surface);
             let id = yuna_wayland::ObjectId::from_raw(surface.id());
             self.colour.surface_applied(&id, commit);
+            self.explicit_sync.surface_applied(&id, commit);
             let never_shown = self.presentation.surface_applied(&id, commit);
             self.discard_feedback(never_shown);
             if get_role(surface) == Some(crate::xwayland::SURFACE_ROLE)

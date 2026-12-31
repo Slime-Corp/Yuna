@@ -42,6 +42,7 @@ mod dialog;
 mod dmabuf;
 mod drawing;
 mod events;
+mod explicit_sync;
 mod frame_record;
 mod input;
 mod keymap_file;
@@ -104,6 +105,7 @@ pub use drawing::frames::HIDDEN_FRAME_INTERVAL;
 #[doc(hidden)]
 pub use drawing::recovery::Reopened;
 pub use drawing::render::Device;
+pub use explicit_sync::TimelineDevice;
 pub use frame_record::{
     CommitRecord, FrameOutcome, FramePage, FrameRecord, InputDevice, InputKind, InputRecord,
     KEPT_COMMITS, KEPT_FRAMES, KEPT_INPUTS, PageLimits,

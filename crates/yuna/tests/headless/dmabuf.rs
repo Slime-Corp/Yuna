@@ -233,7 +233,7 @@ const GREEN_PIXEL: [u8; 4] = [0, 255, 0, 255];
 /// Whether the compositor offers ARGB8888 in linear layout through `linux-dmabuf`, as lavapipe
 /// does whenever it imports dmabufs, at version 6. A renderer that imports no format gets no
 /// global: this checks that branch, which the story then takes, and returns false.
-fn offers_linear_argb8888(compositor: &Compositor, client: &Client) -> bool {
+pub(crate) fn offers_linear_argb8888(compositor: &Compositor, client: &Client) -> bool {
     let offered = compositor.dmabuf_format_count();
     eprintln!("the software device offers {offered} dmabuf formats (fourcc and modifier pairs)");
     if offered == 0 {
