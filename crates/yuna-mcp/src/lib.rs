@@ -772,13 +772,10 @@ impl Server {
         self.client.as_ref().is_none_or(Client::has_room) && !self.holds_calls_back()
     }
 
-    /// Whether something holds back every call to come: a `release`, which their input would overtake; a
-    /// `spawn` call, whose program they may count on; or the seat's X display, which a program is
-    /// given as it starts, while it is made.
+    /// Whether a call that waits holds back every call after it: a `release`, which their input would
+    /// overtake, or a `spawn` call, whose program they may count on.
     fn holds_calls_back(&self) -> bool {
-        self.held_release.is_some()
-            || self.init_call.is_some()
-            || self.compositor.x11_display_is_coming()
+        self.held_release.is_some() || self.init_call.is_some()
     }
 
     /// Answers `asker`, whose call waited and reserved `reserved` bytes, with `result`: its line
