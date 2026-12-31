@@ -1263,8 +1263,12 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - The scene trusts the core with the lock: a client's node the core puts under a group marked
   shown while locked shows while locked. The scene refuses only a client's node marked so itself
   ([ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md)).
-  Kept: the locker's surfaces are a client's and must show; the core's lock, at Stage 2b, is
-  tested on the tree it builds.
+  Kept: the locker's surfaces are a client's and must show; the core reads one tree for the lock, its
+  surface's, and `crates/yuna/tests/headless/session_lock.rs` looks at every pixel it gives.
+- An X11 drag under way as the session locks goes on, finding nothing: the X11 program holds the pointer by a grab of its
+  own. The locker's pointer may then wait up to 5 s for the drag's end. Paid at M2.17 (the X11 manager).
+- A locker that is frozen, not dead, keeps its seat locked until its program is ended. Paid at Stage 2b, with the ping
+  ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)).
 - A view holds no rate or priority yet, which
   [ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md) gives it: nothing
   reads them while captures copy their output's image. Paid at Stage 2b, with the captures of one

@@ -72,7 +72,9 @@ pub(super) fn drawn_in_sight(list: &RenderList) -> Option<Vec<Rectangle<i32, Phy
     let Damage::Rects(damage) = list.damage(1) else {
         return None;
     };
-    let opaque = list.entries().iter().skip(1).filter(|entry| entry.opaque);
+    // Past the background, which a locked list lacks.
+    let entries = list.entries().iter().skip(usize::from(!list.locked()));
+    let opaque = entries.filter(|entry| entry.opaque);
     let mut left = Rectangle::subtract_rects_many(
         damage.iter().map(|&rect| pixel_rect(rect)),
         opaque.map(|entry| pixel_rect(entry.visible)),
@@ -81,7 +83,8 @@ pub(super) fn drawn_in_sight(list: &RenderList) -> Option<Vec<Rectangle<i32, Phy
     Some(left)
 }
 
-/// Checks that `list` draws what `elements` do, over the background, `contents` being what the
+/// Checks that `list` draws what `elements` do, over the background, or over nothing while the session
+/// is locked, `contents` being what the
 /// lists before it named.
 pub(super) fn check_places(
     output: &OutputState,
@@ -91,14 +94,16 @@ pub(super) fn check_places(
     contents: &mut Contents,
 ) {
     let mut entries = list.entries().iter().enumerate();
-    let background = entries.next();
-    assert!(
-        background.is_some_and(|(_, entry)| checked.tree.is_background(entry.node)
-            && entry.opaque
-            && pixel_rect(entry.visible) == pixels_of(output)),
-        "output {}'s background is not whole under its windows: {background:?}",
-        output.id.0
-    );
+    if !list.locked() {
+        let background = entries.next();
+        assert!(
+            background.is_some_and(|(_, entry)| checked.tree.is_background(entry.node)
+                && entry.opaque
+                && pixel_rect(entry.visible) == pixels_of(output)),
+            "output {}'s background is not whole under its windows: {background:?}",
+            output.id.0
+        );
+    }
     let mut pictured = checked.tree.surfaces().zip(checked.surfaces);
     let in_scene: Vec<(Id, Shown, bool, Vec<_>)> = entries
         .map(|(index, entry)| {

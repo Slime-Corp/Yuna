@@ -512,6 +512,10 @@ impl State {
         self.outputs[index].content_pending = false;
         let output_rect = self.outputs[index].rect;
         lists.show(&output_rect, &self.outputs[index].told);
+        if self.is_locked() {
+            lists.show_none();
+        }
+        let of_the_lock = self.lock_surface_on(output_id);
         let shown = lists.shown.as_slice();
         let covered = !self.layer_shell.is_empty() && self.outputs[index].stack(shown).covered;
         let covered_before = std::mem::replace(&mut self.outputs[index].covered, covered);
@@ -550,6 +554,9 @@ impl State {
         for layer_surface in self.shown_layer_surfaces_on(index) {
             self.send_layer_surface_frames(&layer_surface, now);
         }
+        if let Some(surface) = &of_the_lock {
+            self.counters.frame_callbacks += send_frame_callbacks(surface, now);
+        }
         if covered && !covered_before {
             // Those it hides may wait for a callback, or for news of an image, asked while they
             // showed.
@@ -579,7 +586,8 @@ impl State {
             elements: shown.len(),
             began,
             on_the_loop,
-            feedback: self.take_feedback(index, shown, &menus),
+            feedback: self.take_feedback(index, shown, &menus, of_the_lock.as_ref()),
+            lock: self.lock_to_show(index),
         };
         match drawing {
             Ok(Some(given)) => self.frame_given(index, refreshed, given),
@@ -632,13 +640,14 @@ impl State {
         )
     }
 
-    /// Takes the presentation feedback of what output `index` shows, `shown` and the X11 menus
-    /// `menus`; none when nobody asked any.
+    /// Takes the presentation feedback of what output `index` shows, `shown`, the X11 menus `menus` and
+    /// the lock surface `of_the_lock`; none when nobody asked any.
     fn take_feedback(
         &self,
         index: usize,
         shown: &[Drawn],
         menus: &ShownMenus,
+        of_the_lock: Option<&WlSurface>,
     ) -> Option<TakenFeedback> {
         let output = &self.outputs[index].output;
         let mut feedback = OutputPresentationFeedback::new(output);
@@ -662,6 +671,9 @@ impl State {
         }
         for layer_surface in self.shown_layer_surfaces_on(index) {
             take(&layer_surface);
+        }
+        if let Some(surface) = of_the_lock {
+            take(surface);
         }
         any.then_some(feedback)
     }
@@ -710,10 +722,15 @@ impl State {
     }
 
     /// Arranges every output, turns what moved into motion, tells each window its size and
-    /// states, and moves each between shown and hidden.
+    /// states, and moves each between shown and hidden. While the session is locked, all are hidden
+    /// and none moves.
     pub(crate) fn arrange(&mut self) {
         self.layout_dirty = false;
-        let change = std::mem::take(&mut self.layout_change);
+        let mut change = std::mem::take(&mut self.layout_change);
+        let is_locked = self.is_locked();
+        if is_locked {
+            change = Change::Instant;
+        }
         let now = self.clock.now();
         self.motion.update(&self.layout, now, change);
         for output in &mut self.outputs {
@@ -723,7 +740,11 @@ impl State {
             });
             let before = std::mem::replace(&mut output.placed, placed);
             self.events.arranged(output.id, &before, &output.placed);
-            output.told = self.motion.told_visible(output.id, now);
+            output.told = if is_locked {
+                Vec::new()
+            } else {
+                self.motion.told_visible(output.id, now)
+            };
             output.in_motion = self.motion.end(output.id, now).is_some();
             self.layer_shell
                 .set_covered(output.id, output.is_to_be_covered());
@@ -930,9 +951,14 @@ impl State {
     }
 
     /// Gives the seat's keyboard to the toplevel surface `window`, as [`State::give_keyboard_to`]
-    /// does, unless a layer surface takes it.
+    /// does, unless a layer surface takes it, or the session is locked: a lock surface has it then,
+    /// or nothing.
     pub(crate) fn give_keyboard_back_to(&mut self, window: Option<WlSurface>) {
-        let focus = self.layer_shell_keyboard_focus().or(window);
+        let focus = if self.is_locked() {
+            self.lock_keyboard_focus()
+        } else {
+            self.layer_shell_keyboard_focus().or(window)
+        };
         self.give_keyboard_to(focus);
     }
 
@@ -1098,6 +1124,14 @@ pub(crate) struct FrameLists {
 }
 
 impl FrameLists {
+    /// Nothing of the layout shows, nor is called back: the session is locked.
+    fn show_none(&mut self) {
+        self.drawn.windows.clear();
+        self.shown.clear();
+        self.on_frame.clear();
+        self.called_back.clear();
+    }
+
     /// Fills the other lists from `drawn`, for an output at `rect` that tells the windows `told`
     /// they are visible.
     fn show(&mut self, rect: &Rect, told: &[WindowId]) {

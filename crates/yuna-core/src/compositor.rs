@@ -1334,6 +1334,12 @@ impl Compositor {
         self.state.layout_dirty
     }
 
+    /// Whether a locker holds the session, or died without unlocking it: nothing of the windows shows
+    /// then, and a caller tells nothing of what is in them ([`LOCKED`](crate::LOCKED)).
+    pub fn is_locked(&self) -> bool {
+        self.state.is_locked()
+    }
+
     /// The event loop, for the sources of who runs this compositor: the MCP server's, the IPC socket's.
     pub fn sources(&self) -> Sources {
         Sources::of(self.event_loop.handle())

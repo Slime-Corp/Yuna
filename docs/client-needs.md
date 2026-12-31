@@ -47,7 +47,7 @@ windowed checks from Weston to Yuna, done on 2026-12-24. "Not decided" rows are 
 | SlimeEngine | To know that Yuna is ready without reading its output file in a loop: a descriptor it writes to, or a socket's name the caller chooses | A comfort, no date; not decided. Today, standard output given as a pipe does it: Yuna writes every line at once when its sockets listen, `YUNA_SOCKET` the last, so a blocking read waits for them |
 | SlimeEngine | An option that starts no Xwayland, so that nothing is written in `/tmp/.X11-unix` | A comfort, no date; not decided. Today, only a Yuna that finds no `Xwayland` starts none, and the package brings its own |
 | SlimeEngine | Drag and drop between two clients with the virtual pointer, on an agent's seat | Not decided with the virtual pointer; `yuna msg call pointer`, a press, moves and a release, drags as `yuna mcp` does |
-| SlimeEngine | `layer-shell` and `session-lock` without a display, for Hollow and Amane, which `agent-headless` still runs in sway | Not decided |
+| SlimeEngine | `layer-shell` and `session-lock` without a display, for Hollow and Amane, which `agent-headless` still runs in sway | Both offered ([layer shell](rules/layer-shell.md), [the lock](rules/session-lock.md)); the popups of layer surfaces come with M2.13 |
 | SlimeEngine | `agent-headless`, the owner's sandbox that starts Yuna, inside its own `nix develop`: the shell's `LD_LIBRARY_PATH` holds D-Bus 1.16.2, and the sandbox's `dbus-daemon`, 1.16.4, did not start with it. Any project whose shell sets another D-Bus there met the same | Done on 2026-12-25, in the owner's configuration, not in Yuna: the sandbox starts its own programs without that variable, which the command alone keeps |
 | SlimeEngine | `wp_fifo_v1` and `wp_commit_timing_v1`, so that FIFO works without frame callbacks; a hidden window not waiting a second for each frame | Stage 2, a hidden game paced at its configured rate ([ADR-0118](adr/0118-frames-presentation-times-and-the-clock.md)) |
 | SlimeEngine | `xdg-foreign`; pointer constraints and relative pointer, checked by hand | Stage 2c ([ADR-0061](adr/0061-yunas-uses.md)) |
@@ -81,7 +81,7 @@ here.
 |---|---|---|
 | 1 | An event naming each program that captures or casts, for a "screen shared" indicator | Decided ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)), Stage 2 |
 | 2 | A greeter mode: Yuna under greetd as the greeter's compositor, without command socket, MCP, global shortcuts, portals or XWayland, switching virtual terminals kept, the hand-over to the session without flicker | Decided ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)), Stage 2 |
-| 3 | A new `ext-session-lock-v1` client taking over from a dead one, beside the dead-locker screen; every output blanked at once when locking | Decided ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)), Stage 2b |
+| 3 | A new `ext-session-lock-v1` client taking over from a dead one, beside the dead-locker screen; every output blanked at once when locking | Decided ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)), Stage 2b; headless, any new locker takes over ([rules](rules/session-lock.md)) |
 | 4 | Key bindings that send a named event to Hollow on its interface, no process started per key, under Yuna's rules for games, shortcut inhibitors and the lock screen | Part of Hollow's interface ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)); its form designed at Stage 2 |
 | 5 | A way for the on-screen keyboard to send keys (Enter, arrows), since the virtual keyboard stays off the owner's seat, and a signal to show or hide it with the focus of a text field | To design with the Steam Deck's touch, Stage 4 ([ADR-0064](adr/0064-what-the-best-desktops-taught-yuna.md) point 13, [ADR-0138](adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md)); an EI path, as COSMIC has, is a candidate |
 | 6 | The keyboard layout and its changes, as an event | To add to Hollow's interface, Stage 2 |
@@ -109,5 +109,5 @@ Already decided, as Hollow needs them: workspaces, the focus, outputs and the pr
 fullscreen state (a game, a film), urgent windows, the bell, the wallpaper shown, brightness and
 window previews ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)).
 
-Useful early: `wlr-layer-shell` and `ext-session-lock-v1` in headless Yuna before Hollow's
-surfaces stage. Until then, Hollow tests in a headless sway.
+Useful early, and offered: `wlr-layer-shell` and `ext-session-lock-v1` in headless Yuna, before Hollow's
+surfaces stage. The popups of layer surfaces come with M2.13; what needs them runs in a headless sway until then.

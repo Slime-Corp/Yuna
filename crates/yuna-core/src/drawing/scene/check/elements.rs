@@ -101,13 +101,17 @@ impl Element for SurfaceElement {
 }
 
 /// The elements of a frame of `output`, which shows `shown`, bottom to top, and the X11 menus
-/// `menus`: front to back, as Smithay takes them.
+/// `menus`: front to back, as Smithay takes them. While the session is locked, the lock surface's.
 pub(super) fn elements(
     renderer: &mut NoDrawing,
     state: &State,
     output: &OutputState,
     (shown, menus): (&[Drawn], &ShownMenus),
 ) -> Vec<SurfaceElement> {
+    if state.is_locked() {
+        let shown = state.lock_surface_on(output.id);
+        return corner_elements(renderer, shown.map(|it| (it, (0, 0))), output);
+    }
     let stack = output.stack(shown);
     let mut elements = layer_elements(renderer, state, output, Layer::Overlay);
     // Menus over no window are over every window.
@@ -136,9 +140,19 @@ fn layer_elements(
     output: &OutputState,
     layer: Layer,
 ) -> Vec<SurfaceElement> {
+    let layers = state.mapped_layers_on(output.id, layer);
+    corner_elements(renderer, layers.into_iter().rev(), output)
+}
+
+/// The elements of `surfaces`, no window's, each with its corner on `output` in logical units.
+fn corner_elements(
+    renderer: &mut NoDrawing,
+    surfaces: impl IntoIterator<Item = (WlSurface, (i32, i32))>,
+    output: &OutputState,
+) -> Vec<SurfaceElement> {
     let scale = output.mode.scale().get();
     let mut elements = Vec::new();
-    for (surface, (x, y)) in state.mapped_layers_on(output.id, layer).into_iter().rev() {
+    for (surface, (x, y)) in surfaces {
         let corner = Point::<i32, Logical>::from((x, y))
             .to_f64()
             .to_physical(scale)

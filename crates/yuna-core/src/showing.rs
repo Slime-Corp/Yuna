@@ -25,6 +25,7 @@ use crate::clock::Deadline;
 use crate::drawing::flights::{Ended, NOT_DRAWN, Refreshed};
 use crate::drawing::frames::{TakenFeedback, tell_presented};
 use crate::output::OutputState;
+use crate::session_lock::LockNumber;
 use crate::state::State;
 
 /// How long a frame waits for a busy screen before it counts as refused: far beyond the refresh or two
@@ -75,10 +76,12 @@ pub(crate) enum Presented {
     Promised(RefreshAt),
 }
 
-/// The presentation feedback of a frame, held until its refresh.
+/// What a frame that shows is to tell, held until its refresh.
 #[derive(Debug)]
 pub(crate) struct HeldFeedback {
-    pub feedback: TakenFeedback,
+    pub feedback: Option<TakenFeedback>,
+    /// The session's lock, if it is the first frame of it that its output shows (`locking.rs`).
+    pub lock: Option<LockNumber>,
     pub at: RefreshAt,
     /// The frame, while its screen has not told that it showed; none when the clock alone tells.
     pub awaited: Option<FrameId>,
@@ -86,8 +89,10 @@ pub(crate) struct HeldFeedback {
 
 impl HeldFeedback {
     /// Its output is gone.
-    pub(crate) fn discard(mut self) {
-        self.feedback.discarded();
+    pub(crate) fn discard(self) {
+        if let Some(mut feedback) = self.feedback {
+            feedback.discarded();
+        }
     }
 }
 
@@ -119,7 +124,7 @@ impl State {
             ready: to_show.ready,
             aimed: running.aimed,
             last: output.last_refresh,
-            tell: to_show.refreshed.feedback.is_some(),
+            tell: to_show.refreshed.feedback.is_some() || to_show.refreshed.lock.is_some(),
         });
         match shown {
             Ok(promised) => self.frame_shown(index, to_show, promised),
@@ -219,11 +224,12 @@ impl State {
         self.show_frame(index, to_show);
     }
 
-    /// Holds `feedback` until output `index` shows `frame`, `presented` saying when it is to.
+    /// Holds `feedback` and `lock`, one of them at least, until output `index` shows `frame`,
+    /// `presented` saying when it is to.
     pub(crate) fn hold_feedback(
         &mut self,
         index: usize,
-        feedback: TakenFeedback,
+        (feedback, lock): (Option<TakenFeedback>, Option<LockNumber>),
         frame: FrameId,
         (at, presented): (RefreshAt, Presented),
     ) {
@@ -234,6 +240,7 @@ impl State {
         };
         output.held_feedback.push(HeldFeedback {
             feedback,
+            lock,
             at,
             awaited,
         });
@@ -251,7 +258,7 @@ impl State {
     }
 
     /// Hears what output `id`'s screen has to tell, then sends the presentation feedback whose refresh
-    /// has come.
+    /// has come, and has the locker told once every output showed the lock.
     pub(crate) fn hear_screen(&mut self, id: OutputId) {
         let now = self.clock.now();
         let Some(index) = self.output_index(id) else {
@@ -292,6 +299,7 @@ impl State {
         let output = &mut self.outputs[index];
         let length = output.screen.timing().refresh_length();
         let mut next = output.screen.next_news();
+        let mut showed_lock = None;
         output.held_feedback.retain_mut(|held| {
             if held.awaited.is_some() {
                 return true;
@@ -301,11 +309,17 @@ impl State {
                 next = Some(next.map_or(at, |next: Duration| next.min(at)));
                 return true;
             }
-            tell_presented(&mut held.feedback, held.at, length);
+            if let Some(feedback) = &mut held.feedback {
+                tell_presented(feedback, held.at, length);
+            }
+            showed_lock = held.lock.or(showed_lock);
             false
         });
         if let Some(at) = next {
             self.clock.arm(Deadline::Presentation(output.id), at);
+        }
+        if let Some(lock) = showed_lock {
+            self.output_showed_lock(index, lock);
         }
     }
 }

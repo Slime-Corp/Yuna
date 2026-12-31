@@ -525,9 +525,12 @@ impl State {
 
     /// The override-redirect windows `output` shows, as its frame draws them: those drawn alone
     /// that show there, at their X11 position less the output's X11 corner × s / S; and each
-    /// window's, by its id in the layout.
+    /// window's, by its id in the layout. None while the session is locked.
     pub(crate) fn x11_shown_menus(&self, output: &OutputState) -> ShownMenus {
         let mut shown = ShownMenus::default();
+        if self.is_locked() {
+            return shown;
+        }
         for (&server, record) in &self.x11.servers {
             if record.seat != output.seat {
                 continue;

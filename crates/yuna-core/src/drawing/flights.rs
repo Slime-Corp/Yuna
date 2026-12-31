@@ -58,6 +58,7 @@ use crate::drawing::scene::GivenFrame;
 use crate::frame_record::{FrameOutcome, FrameRecord};
 use crate::output::MAX_OUTPUTS;
 use crate::rest::PendingCauses;
+use crate::session_lock::LockNumber;
 use crate::showing::{Drawing, Presented, ToShow};
 use crate::state::State;
 
@@ -86,6 +87,8 @@ pub(crate) struct Refreshed {
     pub on_the_loop: Duration,
     /// The presentation feedback of what it shows; none when nobody asked any.
     pub feedback: Option<TakenFeedback>,
+    /// The session's lock it shows, while its output showed no frame of it yet.
+    pub lock: Option<LockNumber>,
 }
 
 /// What a test has become of the frames given to the GPU, in place of their own end
@@ -106,16 +109,15 @@ pub(crate) struct Flight {
     /// What its refresh found; none once it is overdue, its refresh having failed.
     refreshed: Option<Refreshed>,
     given: GivenFrame,
-    /// Whether its output was given another size or scale since: what it holds is no longer what
-    /// its output shows.
+    /// Whether its output was given another size or scale since, or the session locked: what it holds
+    /// is no longer what its output shows.
     superseded: bool,
     /// The image it is drawn into, once its output has another.
     target: Option<Target>,
 }
 
 impl Flight {
-    /// The frame's id, if its output will show it: it is neither overdue, nor of another size or scale
-    /// than its output's now.
+    /// The frame's id, if its output's image will hold it: it is neither overdue nor superseded.
     pub(crate) fn frame_to_show(&self) -> Option<FrameId> {
         let refreshed = self.refreshed.as_ref().filter(|_| !self.superseded)?;
         Some(refreshed.running.frame)
@@ -453,8 +455,9 @@ impl State {
         self.let_go_of_image(old);
     }
 
-    /// Output `index` was given another scale: its frame in flight holds the old one's.
-    pub(crate) fn flight_rescaled(&mut self, index: usize) {
+    /// What output `index`'s frame in flight holds is no longer what the output shows: it was given
+    /// another scale, or the session locked.
+    pub(crate) fn supersede_flight(&mut self, index: usize) {
         if let Some(flight) = &mut self.outputs[index].flight {
             flight.superseded = true;
         }
@@ -642,6 +645,8 @@ impl State {
             None => FrameOutcome::Unchanged,
         };
         let feedback = refreshed.feedback.take();
+        // A frame that was not drawn may show one from before the lock.
+        let lock = refreshed.lock.take().filter(|_| drawn.is_some());
         let (frame, is_late) = (refreshed.running.frame, refreshed.running.late);
         self.record_frame(index, refreshed, outcome, drawn, Some(at));
         let output = &mut self.outputs[index];
@@ -654,8 +659,8 @@ impl State {
         let id = output.id;
         self.copy_captures(id, frame, at);
         // Nothing to tell: no deadline, so that a frame nobody asked feedback for wakes nothing.
-        if let Some(feedback) = feedback {
-            self.hold_feedback(index, feedback, frame, (at, presented));
+        if feedback.is_some() || lock.is_some() {
+            self.hold_feedback(index, (feedback, lock), frame, (at, presented));
         }
     }
 
