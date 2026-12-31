@@ -152,8 +152,8 @@ fn a_popup_past_the_edge_shows_on_the_output_beside() {
     assert_rests(&mut story.compositor);
 }
 
-/// A menu that its client only moves, without a new image, moves on the output beside too; so does the submenu
-/// on it, though the menu shows on its own output alone.
+/// A menu that its client only moves, without a new image, moves on the output beside too. So does the submenu on
+/// one that shows on its own output alone.
 #[test]
 fn a_popup_moved_without_an_image_moves_on_the_output_beside() {
     let mut story = Story::at(240.0);
@@ -182,6 +182,41 @@ fn a_popup_moved_without_an_image_moves_on_the_output_beside() {
             assert_eq!(story.beside_at(at), shown, "{at:?}, moved to {y}");
         }
     }
+    story.client.destroy_popup(submenu);
+    story.client.destroy_popup(menu);
+
+    let menu = story.popup((1201, 11), (2000, 100), GREEN);
+    assert_eq!(story.beside_at((300.0, 60.0)), GREEN_PIXEL);
+    let moved = at((1201, 311), (2000, 100));
+    story.client.reposition_popup(menu, moved, 3);
+    story.settle();
+    story.client.ack_popup(menu);
+    story.client.commit_popup(menu);
+    story.settle();
+    assert_eq!(story.beside_at((300.0, 60.0)), story.empty);
+    assert_eq!(story.beside_at((300.0, 360.0)), GREEN_PIXEL);
+    assert_rests(&mut story.compositor);
+}
+
+/// A subsurface moves inside its menu, which covers no more nor less for it: it moves on the output beside too.
+#[test]
+fn a_subsurface_moved_in_its_popup_moves_on_the_output_beside() {
+    let mut story = Story::at(240.0);
+    let p = story.popup((1201, 11), (2000, 100), BLUE);
+    let surface = story.client.popup(p).surface.clone();
+    // From 1,217 + 1,443 = 2,660, it starts 100 into the second output; then 300.
+    let sub = story.client.add_subsurface_to(&surface, (1443, 25));
+    story.client.commit_popup(p);
+    story.settle();
+    assert_eq!(story.beside_at((110.0, 60.0)), GREEN_PIXEL);
+    assert_eq!(story.beside_at((310.0, 60.0)), BLUE_PIXEL);
+
+    // Desynchronised, it moves with its own commit (`docs/debt.md`), without an image.
+    story.client.subsurface(sub).role.set_position(1643, 25);
+    story.client.subsurface(sub).surface.commit();
+    story.settle();
+    assert_eq!(story.beside_at((110.0, 60.0)), BLUE_PIXEL);
+    assert_eq!(story.beside_at((310.0, 60.0)), GREEN_PIXEL);
     assert_rests(&mut story.compositor);
 }
 
@@ -332,10 +367,47 @@ fn a_popup_leaves_the_output_beside_as_its_window_scrolls_out() {
     run_armed_deadlines(&mut compositor);
     client.roundtrip(&mut compositor);
     assert_eq!(client.popup(p).on_outputs, 1, "the scroll has begun");
-    let shown = colour_at(&mut compositor, beside, (100.0, 100.0), 1.0);
-    assert_eq!(shown, empty);
+    // Where it was, and where it would be with its window.
+    let mut shown = || [100.0, 1600.0].map(|x| colour_at(&mut compositor, beside, (x, 100.0), 1.0));
+    assert_eq!(shown(), [empty; 2]);
     settle(&mut compositor, |compositor| client.roundtrip(compositor));
     assert_eq!(client.popup(p).on_outputs, 0);
-    let shown = colour_at(&mut compositor, beside, (100.0, 100.0), 1.0);
-    assert_eq!(shown, empty);
+    let shown = [100.0, 1600.0].map(|x| colour_at(&mut compositor, beside, (x, 100.0), 1.0));
+    assert_eq!(shown, [empty; 2]);
+}
+
+/// A reactive menu kept within its output hears nothing as its window scrolls out, where it would no longer fit, nor
+/// as it comes back to where it was.
+#[test]
+fn a_reactive_popup_hears_nothing_as_its_window_scrolls_out_and_back() {
+    let mut compositor = Compositor::new(Config {
+        outputs: vec![full_hd(), full_hd()],
+        clock: ClockMode::Manual,
+        listen: false,
+        animations: animations(),
+        ..crate::checked()
+    })
+    .expect("the compositor starts");
+    let mut client = Client::connect(&mut compositor);
+    let columns = open_full_width_columns(&mut compositor, &mut client, &[RED, RED]);
+    let slid = Placement {
+        adjustment: ConstraintAdjustment::SlideX,
+        is_reactive: true,
+        ..at((1501, 11), (800, 200))
+    };
+    let parent = Parent::Window(columns[1]);
+    let p = client.map_popup(&mut compositor, parent, slid, GREEN);
+    settle(&mut compositor, |compositor| client.roundtrip(compositor));
+    let told = client.popup(p).configures.clone();
+    assert_eq!(told.len(), 1);
+
+    for (direction, outputs) in [(Direction::Left, 0), (Direction::Right, 1)] {
+        compositor
+            .command(owner(), Command::Focus(direction))
+            .expect("the scroll");
+        settle(&mut compositor, |compositor| client.roundtrip(compositor));
+        client.roundtrip(&mut compositor);
+        assert_eq!(client.popup(p).on_outputs, outputs, "{direction:?}");
+        assert_eq!(client.popup(p).configures, told, "{direction:?}");
+    }
 }

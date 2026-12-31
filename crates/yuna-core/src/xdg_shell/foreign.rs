@@ -7,9 +7,10 @@
 //! - **What was so named lasts as long as the two objects**: once either goes, or the window exported, the
 //!   child has no parent. The importer is told when it is not its doing.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use yuna_wayland::xdg_foreign::{ExporterRequest, ForeignError, ImportedRequest, ImporterRequest};
 use yuna_wayland::{ObjectHandle, ObjectId};
 
@@ -40,7 +41,7 @@ struct Exported {
     surface: ObjectId,
     handle: Handle,
     /// The `zxdg_imported_v2` made from it.
-    imports: FxHashSet<ObjectId>,
+    imports: HashSet<ObjectId>,
 }
 
 /// A `zxdg_imported_v2` whose window lives.
@@ -49,18 +50,18 @@ struct Imported {
     /// The `zxdg_exported_v2` it is made from.
     from: ObjectId,
     /// The windows that have their parent by it.
-    children: FxHashSet<ObjectId>,
+    children: HashSet<ObjectId>,
 }
 
 /// The windows exported and imported.
 #[derive(Debug, Default)]
 pub(super) struct Foreign {
-    exported: FxHashMap<ObjectId, Exported>,
+    exported: HashMap<ObjectId, Exported>,
     /// The `zxdg_exported_v2` of each handle.
     by_handle: FxHashMap<Handle, ObjectId>,
     /// The `zxdg_exported_v2`s of each window that has some.
-    of_window: FxHashMap<ObjectId, FxHashSet<ObjectId>>,
-    imported: FxHashMap<ObjectId, Imported>,
+    of_window: HashMap<ObjectId, HashSet<ObjectId>>,
+    imported: HashMap<ObjectId, Imported>,
 }
 
 impl XdgShell {
@@ -91,7 +92,7 @@ impl XdgShell {
         let exported = Exported {
             surface,
             handle,
-            imports: FxHashSet::default(),
+            imports: HashSet::new(),
         };
         foreign.exported.insert(object.clone(), exported);
         vec![XdgShellChange::Exported { object, handle }]
@@ -113,7 +114,7 @@ impl XdgShell {
         if let Some(exported) = foreign.exported.get_mut(&from) {
             exported.imports.insert(object.clone());
         }
-        let children = FxHashSet::default();
+        let children = HashSet::new();
         foreign.imported.insert(object, Imported { from, children });
         Vec::new()
     }

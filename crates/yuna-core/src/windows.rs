@@ -3,7 +3,7 @@
 //!
 //! What is counted and listed of them, their ids in order, how many each client has, which wait hidden
 //! for frame callbacks, is kept here in step with the records: a window opens, closes, waits and goes
-//! by one call each, and nothing else changes them.
+//! by one call each. Nothing else sets what a record says of these (`window`, `hidden_wait`, `owner`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Bound;
@@ -19,7 +19,7 @@ use crate::shell::{Toplevel, WindowOwner};
 /// Every window with a record, open in the layout or not.
 #[derive(Debug)]
 pub(crate) struct Windows {
-    of_surface: FxHashMap<ObjectId, Toplevel>,
+    of_surface: HashMap<ObjectId, Toplevel>,
     /// The surface of each window the layout holds, read in constant time on the paths of every frame.
     surfaces: FxHashMap<WindowId, ObjectId>,
     /// The same windows, in the order they opened: what their descriptions walk, and a page of them from
@@ -37,7 +37,7 @@ impl Windows {
     /// None yet; the first to open has the id `first`.
     pub(crate) fn new(first: u64) -> Windows {
         Windows {
-            of_surface: FxHashMap::default(),
+            of_surface: HashMap::new(),
             surfaces: FxHashMap::default(),
             in_order: BTreeSet::new(),
             of_owner: HashMap::new(),

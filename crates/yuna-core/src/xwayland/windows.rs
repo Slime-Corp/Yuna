@@ -196,6 +196,8 @@ pub(super) struct X11Window {
     pub(super) menu: Option<MenuPlace>,
     /// When its surface was last called back while it was a menu no output drew.
     pub(super) menu_frame_sent: Option<Duration>,
+    /// The size of what it last drew, in X11 pixels, while it is a menu that several outputs may show.
+    pub(super) menu_drawn: Option<(i32, i32)>,
     /// The sync request and the ping it is waited for (`answers.rs`).
     pub(super) waits: Waits,
     /// The activation its `_NET_STARTUP_ID` carried when it asked to be mapped: a token Yuna
@@ -717,6 +719,7 @@ impl State {
                             size_asked: false,
                             menu: None,
                             menu_frame_sent: None,
+                            menu_drawn: None,
                             waits: Waits::default(),
                             activation: None,
                         },
