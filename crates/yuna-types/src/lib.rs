@@ -1,7 +1,7 @@
 //! Yuna's shared vocabulary: the ids of what the compositor names, the directions and tilings a
 //! caller asks for, the logical geometry (`Point`, `Size`, `Rect` and `EPSILON`), an output's
 //! scale in 120ths, the other coordinate spaces and their transforms, a frame's and a buffer's
-//! identity, the shell behind a window, and a region of an output's pixels.
+//! identity, the shell behind a window, a seat's two selections, and a region of an output's pixels.
 //!
 //! This crate is level 0 of the crate map
 //! ([ADR-0082](../../../docs/adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)'s
@@ -166,6 +166,20 @@ impl PixelRect {
             height: 1,
         }
     }
+}
+
+/// One of a seat's two selections, what a program copies for others to paste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Selection {
+    /// The clipboard: `wl_data_device`'s selection, X11's `CLIPBOARD`.
+    Clipboard,
+    /// The primary selection, the text last selected: X11's `PRIMARY`.
+    Primary,
+}
+
+impl Selection {
+    /// Both of them.
+    pub const BOTH: [Selection; 2] = [Selection::Clipboard, Selection::Primary];
 }
 
 /// The shell behind a window: what its client speaks.

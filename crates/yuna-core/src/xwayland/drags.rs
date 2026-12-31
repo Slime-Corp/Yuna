@@ -1,7 +1,7 @@
 //! Drag and drop of a seat's programs, on Yuna's side: the thin
 //! glue between the seat's rules, which carry a Wayland client's drag (`yuna-seat`), the decisions
 //! of the drags between X11 and Wayland, which are `drag_session.rs`'s, the data of a drag on
-//! Wayland (`selection/drag.rs`) and the seat's X11 manager, which speaks XDND (`xdnd.rs`): apart, so
+//! Wayland (`selection/drag.rs`) and the seat's X11 manager, which speaks XDND (`yuna-xwm/src/xdnd.rs`): apart, so
 //! that each rule is
 //! tested alone. The flow of a drag, each way, is `drag_session.rs`'s.
 //!
@@ -39,9 +39,7 @@ use yuna_seat::{DragId, Event, On};
 use yuna_types::{ClientId, SurfaceId};
 use yuna_wayland::ObjectId;
 
-use super::bridge::{MAX_X11_TRANSFERS, WaylandReader};
-use super::drag_session::{DragAction, DragKey, Effect, HeldPress, Pick, Pressed, SeatDrags};
-use super::manager::{Command, ManagerEvent};
+use super::drag_session::{DragKey, Effect, HeldPress, Pick, Pressed, SeatDrags};
 use crate::clock::Deadline;
 use crate::input::Hit;
 use crate::locks::lock;
@@ -49,6 +47,9 @@ use crate::selection::{
     DragOffer, DragSource, MimeTypesForX11, drag_devices, is_selection, reader_pipe,
 };
 use crate::state::{State, client_number};
+use yuna_xwm::DragAction;
+use yuna_xwm::{Command, ManagerEvent};
+use yuna_xwm::{MAX_X11_TRANSFERS, WaylandReader};
 
 /// The role a drag's icon takes.
 pub(crate) const DRAG_ICON_ROLE: &str = "dnd_icon";

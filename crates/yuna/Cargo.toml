@@ -50,6 +50,8 @@ yuna-bench = { path = "../yuna-bench" }
 yuna-headless = { path = "../yuna-headless" }
 yuna-ipc = { path = "../yuna-ipc" }
 yuna-layout = { path = "../yuna-layout" }
+# The bounds that the X11 stories reach.
+yuna-xwm = { path = "../yuna-xwm" }
 
 [features]
 # The parity script's canaries, the core's (`crates/yuna-core/src/canary.rs`).

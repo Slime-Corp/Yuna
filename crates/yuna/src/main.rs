@@ -69,7 +69,7 @@ use yuna_types::SeatId;
 // throwaway homes among them (`yuna-mcp/src/programs/homes.rs`). It leaves out the switches that exist in
 // debug builds alone, for the tests of failures: `YUNA_PANIC_ON_TOOL`, `YUNA_PANIC_IN_ENCODERS`,
 // `YUNA_SEATS_IN_TREE_MODE` (`yuna-mcp`), `YUNA_IPC_PROTOCOL` (`yuna-socket/src/server.rs`),
-// `YUNA_PANIC_ON_X11_CLOSE` and `YUNA_X11_OWED_BOUND` (`yuna-core/src/xwayland/manager/`), and `YUNA_PLAYED_SCREENS`
+// `YUNA_PANIC_ON_X11_CLOSE` and `YUNA_X11_OWED_BOUND` (`yuna-xwm`), and `YUNA_PLAYED_SCREENS`
 // (`yuna-core/src/compositor.rs`); `YUNA_PARITY_CANARY`,
 // read only in a build with the parity script's `parity-canary` feature (`yuna-core/src/canary.rs`); and the
 // variables Yuna's package sets for itself (`flake.nix`): `YUNA_WRAPPED_VARIABLES` and

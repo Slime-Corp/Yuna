@@ -27,7 +27,9 @@ use yuna_loop::{After, EventLoop, LoopHandle, Ready, Rearm, SourceKey, waker};
 use yuna_motion::{Change, Drawn, Settings};
 use yuna_output::Backend;
 use yuna_process::{has_exited, lineage_under_yuna};
-use yuna_types::{OutputId, PixelRect, Rect, SeatId, Tiling, WindowId, WindowShell, WorkspaceId};
+use yuna_types::{
+    OutputId, PixelRect, Rect, SeatId, Selection, Tiling, WindowId, WindowShell, WorkspaceId,
+};
 
 use crate::Error;
 use crate::canary::ParityCanary;
@@ -51,9 +53,7 @@ use crate::selection::SelectionRead;
 use crate::sources::Sources;
 use crate::state::{Access, ListeningId, OWNER_SEAT, State};
 use crate::touch::{FingerDescription, TouchStep};
-use crate::xwayland::{
-    DrawnX11Menu, FilesWork, HeldPress, Selection, X11Display, Xwayland, XwaylandConfig,
-};
+use crate::xwayland::{DrawnX11Menu, FilesWork, HeldPress, X11Display, Xwayland, XwaylandConfig};
 
 /// The most bytes of events Yuna keeps for one client that does not read them: 1 MiB, as KWin,
 /// Mutter, sway, Hyprland and niri give libwayland

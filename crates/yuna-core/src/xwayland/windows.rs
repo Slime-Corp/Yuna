@@ -1,4 +1,4 @@
-//! X11 windows on Yuna's side: what each seat's X11 window manager posts (`manager/`) becomes
+//! X11 windows on Yuna's side: what each seat's X11 window manager posts (`yuna-xwm`) becomes
 //! windows of the layout, as `xdg_toplevel`s are, and the layout's decisions become the manager's
 //! commands ([ADR-0066](../../../../docs/adr/0066-yunas-own-x11-window-manager-on-x11rb.md),
 //! [ADR-0124](../../../../docs/adr/0124-x11-windows-across-outputs-of-different-scales.md)).
@@ -6,7 +6,7 @@
 //! A managed window's life:
 //!
 //! 1. **Created**: the manager tells Yuna of it, its X11 client, its rectangle and its
-//!    properties; it tells nothing of a window past its client's first 1,000 (`manager/mod.rs`).
+//!    properties; it tells nothing of a window past its client's first 1,000 (`yuna-xwm`).
 //! 2. **Asks to be mapped**: a managed window, neither override-redirect nor a dock or a desktop,
 //!    is configured to the size `Layout::size_on_open` foretells from its size hints, its
 //!    `WM_TRANSIENT_FOR` and its `_NET_WM_STATE`, then mapped. A `_NET_STARTUP_ID` that names an
@@ -55,19 +55,16 @@ use std::hash::Hash;
 use std::time::Duration;
 
 use smithay::utils::{Buffer, Point};
-use uwui_x11::protocol::xproto::Window;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_layout::{MAX_SIZE, OpenOptions};
 use yuna_motion::Change;
 use yuna_types::{OutputId, SeatId, Size, WindowId};
+use yuna_xwm::Window;
 
 use super::answers::Waits;
-use super::bridge::Selection;
 use super::drags::Drags;
-use super::manager::{Command, ManagerEvent, NetState, StateAction, StateChange};
 use super::menus::MenuPlace;
-use super::properties::{FrameExtents, Properties, SizeHints, Wishes, X11Rect};
 use crate::activation::TokenOrigin;
 use crate::command::refusal;
 use crate::drawing::render::{x11_buffer_size, x11_surface_size};
@@ -75,6 +72,9 @@ use crate::input::window_of_surface;
 use crate::output::OutputState;
 use crate::shell::{Shell, Told, Toplevel, has_buffer};
 use crate::state::State;
+use yuna_types::Selection;
+use yuna_xwm::{Command, ManagerEvent, NetState, StateAction, StateChange};
+use yuna_xwm::{FrameExtents, Properties, SizeHints, Wishes, X11Rect};
 
 /// An X11 client of one Xwayland: the bits of its windows' ids that name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1658,7 +1658,7 @@ impl State {
     }
 
     /// Asks the X11 window `x11` to close: `WM_DELETE_WINDOW` when it takes it, else its client
-    /// is ended (`manager/commands.rs`).
+    /// is ended (`yuna-xwm/src/commands.rs`).
     pub(crate) fn close_x11(&mut self, x11: &X11Toplevel) {
         self.x11.send(x11.server, Command::Close(x11.window));
         self.x11_ping(x11.server, x11.window);
