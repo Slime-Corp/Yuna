@@ -13,13 +13,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_clock::ClockMode;
 use yuna_loop::Waker;
 use yuna_output::RefreshAt;
 use yuna_render::{Readback, RenderError, Renderer, Submission};
 use yuna_types::{FrameId, OutputId, PixelRect, WindowId};
+use yuna_wayland::ClientId;
 
 use crate::Error;
 use crate::dmabuf::ClientDmabuf;
@@ -35,7 +34,7 @@ use crate::drawing::capture_task::{
 use crate::drawing::changes::Watch;
 use crate::drawing::recovery::CAPTURE_AGAIN;
 use crate::drawing::render::vulkan::frame_bound;
-use crate::screencopy::ClientFrame;
+use crate::screencopy::{ClientFrame, ShmBuffer};
 use crate::state::State;
 use crate::wlr_screencopy::{WlrBuffer, WlrFrame};
 
@@ -162,7 +161,7 @@ impl Captures {
     ) -> impl Iterator<Item = &ClientId> {
         let waiting = self.pending.iter();
         let waiting = waiting.filter_map(move |pending| match &pending.destination {
-            Destination::Client(frame) => is_over(frame).then(|| frame.client()),
+            Destination::Client(frame, _) => is_over(frame).then(|| frame.client()),
             Destination::Wlr(frame, _) => Some(frame.client()),
             Destination::Nobody(Asker::Client(client)) => Some(client),
             Destination::Agent { .. } | Destination::Nobody(Asker::Agent) => None,
@@ -524,8 +523,7 @@ impl State {
                         self.take_back_memory(memory);
                     }
                 },
-                Destination::Client(frame) => {
-                    let buffer = frame.buffer();
+                Destination::Client(frame, buffer) => {
                     let copy = self.client_copy(index, whole, pointer_of, ClientEnd::Ext(frame));
                     let keep = copy.copied_before;
                     let spare = share(&mut shared, (whole, pointer_of), memory, copy, buffer);
@@ -773,7 +771,7 @@ impl State {
                         }
                         Some(ClientEnd::Wlr(frame)) if written => {
                             let copies = &mut self.wlr_copies;
-                            copies.finish(frame, &client.damage, client.copied, presented_at);
+                            copies.finish(frame, client.damage, client.copied, presented_at);
                         }
                         Some(end) => end.fail(Failure::Unwritten),
                     }
@@ -830,7 +828,7 @@ fn share(
     (part, pointer_of): (PixelRect, Option<FrameId>),
     memory: Option<Readback>,
     copy: ClientCopy,
-    buffer: WlBuffer,
+    buffer: ShmBuffer,
 ) -> Option<Readback> {
     let write = ShmWrite {
         buffer,

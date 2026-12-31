@@ -1,6 +1,6 @@
-//! `ext-image-copy-capture-v1` and `ext-image-capture-source-v1`'s output sources, on Smithay's
-//! modules: a thin layer over Yuna's captures (`capture.rs`)
-//! ([ADR-0038](../../../docs/adr/0038-captures-coordinates-windows-and-wayland.md)).
+//! `ext-image-copy-capture-v1` and `ext-image-capture-source-v1`'s output sources, over Yuna's captures
+//! (`capture.rs`) ([the rules](../../../docs/rules/captures-for-clients.md)). `protocol.rs` holds the clients'
+//! objects.
 //!
 //! Every client but a sandboxed one sees the globals. A frame is copied at an output's refresh,
 //! never at once, so that a client asking frames again and again costs one copy a refresh at most.
@@ -12,82 +12,48 @@
 //! changed since the session's last frame: all of it for the first.
 //! A session that asks cursors painted has what shows at the pointer (`at_pointer.rs`), whose changes
 //! are news to it. The sessions of a cursor alone are stopped. No window is captured: a toplevel source needs
-//! `ext-foreign-toplevel-list-v1`, which Yuna does not offer. The manager of outputs' sources is Yuna's own.
+//! `ext-foreign-toplevel-list-v1`, which Yuna does not offer.
 
 #![expect(
     unsafe_code,
     reason = "a capture's rows written into the client's `wl_shm` pool"
 )]
 
+mod protocol;
+
 use std::time::Duration;
 
-use smithay::utils::{Buffer, Rectangle, Transform};
-use smithay::wayland::image_capture_source::{
-    ImageCaptureSource, ImageCaptureSourceData, ImageCaptureSourceHandler, ImageCaptureSourceState,
-};
-use smithay::wayland::image_copy_capture::{
-    BufferConstraints, CaptureFailureReason, Frame, FrameRef, ImageCopyCaptureHandler,
-    ImageCopyCaptureState, Session, SessionRef,
-};
-use smithay::wayland::shm::with_buffer_contents_mut;
-use wayland_protocols::ext::image_capture_source::v1::server::ext_output_image_capture_source_manager_v1::{
-    self, ExtOutputImageCaptureSourceManagerV1,
-};
+use rustc_hash::FxHashMap;
+use smithay::wayland::shm::{with_buffer_contents, with_buffer_contents_mut};
+use wayland_server::Resource;
 use wayland_server::protocol::wl_buffer::WlBuffer;
-use wayland_server::protocol::wl_shm::Format;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 use yuna_types::{OutputId, PixelRect};
+use yuna_wayland::image_capture::{
+    CursorSessionRequest, FailureReason, FrameEvent, FrameRequest, ImageCaptureDispatch,
+    ManagerRequest, ObjectKind, SessionEvent, SessionRequest, SourceManagerRequest,
+};
+use yuna_wayland::{ClientId, Display, ObjectHandle, ObjectId};
 
-use crate::OutputMode;
 use crate::drawing::capture::{Destination, Failure};
 use crate::drawing::capture_task::Abandoned;
-use crate::drawing::captures_out::{ClientEnd, LastCopy};
-use crate::output::to_i32;
-use crate::state::{State, is_trusted};
-use wayland_server::backend::ClientId;
+use crate::drawing::captures_out::LastCopy;
+use crate::state::State;
+pub(crate) use protocol::{FORMATS, FrameAsked, Held, ImageCapture, XRGB8888};
+use protocol::{ImageCaptureChange, ImageCaptureView, constraints};
+pub use protocol::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
 
-/// The most capture sessions one client keeps; past it, a new one is stopped at once
-/// ([ADR-0131](../../../docs/adr/0131-bounds-on-what-a-client-or-an-agent-may-ask.md)). A recorder or
-/// grim keeps one.
-pub const MAX_CAPTURE_SESSIONS_PER_CLIENT: usize = 4;
-
-/// The most capture sessions all clients keep together: each frame waiting on an output costs
-/// a copy of the whole output, about 33 MB at 4K, at each refresh that serves it.
-pub const MAX_CAPTURE_SESSIONS: usize = 16;
-
-/// The `wl_shm` formats a client's buffer may have: those every compositor's `wl_shm` takes,
-/// and Yuna's offers alone, B, G, R, A in memory, as the renderer gives its pixels.
-pub(crate) const FORMATS: [Format; 2] = [Format::Argb8888, Format::Xrgb8888];
-
-/// The protocols' states, kept by [`State`].
-pub(crate) struct ScreencopyState {
-    _sources: ImageCaptureSourceState,
-    copy: ImageCopyCaptureState,
-    /// Each live session, its output, and its last frame; none before its first.
-    sessions: Vec<(Session, OutputId, Option<LastCopy>)>,
+/// The sessions, kept by [`State`].
+#[derive(Debug, Default)]
+pub(crate) struct Screencopy {
+    protocol: ImageCapture,
+    /// Each live session's last frame; none before its first.
+    last_copies: FxHashMap<ObjectId, LastCopy>,
 }
 
-impl ScreencopyState {
-    /// Announces the globals to every client but the sandboxed ones.
-    pub(crate) fn new(display: &wayland_server::DisplayHandle) -> ScreencopyState {
-        display.create_global::<State, ExtOutputImageCaptureSourceManagerV1, _>(1, SourceGlobal);
-        ScreencopyState {
-            _sources: ImageCaptureSourceState::new(),
-            copy: ImageCopyCaptureState::new_with_filter::<State, _>(display, is_trusted),
-            sessions: Vec::new(),
-        }
-    }
-
-    /// Forgets the sessions their clients destroyed.
-    pub(crate) fn cleanup(&mut self) {
-        self.copy.cleanup();
-    }
-
+impl Screencopy {
     /// The last frame of `frame`'s session; none before its first.
     pub(crate) fn last_copy(&self, frame: &ClientFrame) -> Option<&LastCopy> {
-        let mut sessions = self.sessions.iter();
-        let (_, _, last) = sessions.find(|(session, _, _)| **session == frame.session)?;
-        last.as_ref()
+        self.last_copies.get(&frame.asked.session)
     }
 
     /// Tells the client that `frame`, whose buffer holds its pixels, is ready, presented at
@@ -99,111 +65,237 @@ impl ScreencopyState {
         copied: LastCopy,
         presented_at: Duration,
     ) {
-        let ClientFrame { frame, session, .. } = frame;
-        let damage = damage.into_iter().map(in_a_buffer).collect();
-        frame.success(Transform::Normal, Some(damage), presented_at);
-        let mut sessions = self.sessions.iter_mut();
-        if let Some((_, _, last)) = sessions.find(|(kept, _, _)| **kept == session) {
-            *last = Some(copied);
+        let ready = FrameEvent::Ready {
+            damage,
+            presented_at,
+        };
+        let ClientFrame { asked, display } = frame;
+        display.send_capture_frame_event(&asked.frame, ready);
+        if self.protocol.is_live(&asked.session) {
+            self.last_copies.insert(asked.session, copied);
         }
+    }
+
+    /// How many objects, and how many last frames, it keeps.
+    pub(crate) fn records(&self) -> usize {
+        self.protocol.records() + self.last_copies.len()
     }
 }
 
-/// `rect` as Smithay tells damage.
-fn in_a_buffer(rect: PixelRect) -> Rectangle<i32, Buffer> {
-    Rectangle::new(
-        (to_i32(rect.x), to_i32(rect.y)).into(),
-        (to_i32(rect.width), to_i32(rect.height)).into(),
-    )
-}
-
-/// The output a source shows, recorded when the source is made.
-struct SourceOutput(OutputId);
-
-fn source_output(source: &ImageCaptureSource) -> Option<OutputId> {
-    source
-        .user_data()
-        .get::<SourceOutput>()
-        .map(|output| output.0)
-}
+/// A client's `wl_shm` buffer, of a size and a format that hold its frame.
+#[derive(Debug, Clone)]
+pub(crate) struct ShmBuffer(pub WlBuffer);
 
 /// A client's frame, waiting for its pixels.
 #[derive(Debug)]
 pub(crate) struct ClientFrame {
-    frame: Frame,
-    session: SessionRef,
-    /// Kept here: the session tells it no more once destroyed.
-    client: ClientId,
+    /// Kept whole here: its session tells it no more once destroyed.
+    asked: FrameAsked,
+    display: Display,
 }
 
 impl ClientFrame {
-    pub(crate) fn buffer(&self) -> WlBuffer {
-        self.frame.buffer()
+    /// Whether its pixels go to `buffer`.
+    pub(crate) fn goes_to(&self, buffer: &ObjectId) -> bool {
+        self.asked.buffer == *buffer
     }
 
     /// Whether its session asks cursors painted.
     pub(crate) fn with_pointer(&self) -> bool {
-        self.session.draw_cursor()
+        self.asked.with_pointer
     }
 
     /// The client it belongs to, though it left.
     pub(crate) fn client(&self) -> &ClientId {
-        &self.client
+        &self.asked.client
+    }
+
+    /// Its session, which may be gone.
+    pub(crate) fn session(&self) -> &ObjectId {
+        &self.asked.session
     }
 
     /// Tells the client its frame failed: as stopped when its output went, as a buffer that does not
     /// fit when it could not take it, as a failure it may retry when the frame could not be drawn or
     /// copied.
     pub(crate) fn fail(self, failure: Failure) {
-        self.frame.fail(match failure {
-            Failure::OutputGone => CaptureFailureReason::Stopped,
-            Failure::ForNow => CaptureFailureReason::Unknown,
-            Failure::Unwritten => CaptureFailureReason::BufferConstraints,
-        });
+        let reason = match failure {
+            Failure::OutputGone => FailureReason::Stopped,
+            Failure::ForNow => FailureReason::Unknown,
+            Failure::Unwritten => FailureReason::BufferConstraints,
+        };
+        let failed = FrameEvent::Failed(reason);
+        self.display
+            .send_capture_frame_event(&self.asked.frame, failed);
     }
 }
 
+impl ImageCaptureView for State {
+    type Buffer = ShmBuffer;
+
+    fn output_of(&self, output: &ObjectId) -> Option<OutputId> {
+        self.output_of_object(output)
+    }
+
+    fn output_size(&self, output: OutputId) -> Option<(u32, u32)> {
+        let mode = &self.outputs[self.output_index(output)?].mode;
+        Some((mode.width(), mode.height()))
+    }
+
+    fn frame_buffer(&self, buffer: &ObjectId, (width, height): (u32, u32)) -> Option<ShmBuffer> {
+        let buffer = self.wl_buffer_of(buffer)?;
+        let fits = with_buffer_contents(&buffer, |_, _, buffer| {
+            u32::try_from(buffer.width) == Ok(width)
+                && u32::try_from(buffer.height) == Ok(height)
+                && FORMATS.contains(&(buffer.format as u32))
+        });
+        matches!(fits, Ok(true)).then_some(ShmBuffer(buffer))
+    }
+
+    fn frames_held(&self, client: &ClientId, counts: &dyn Fn(&ObjectId) -> bool) -> Held {
+        let frames = self.captures.clients(|frame| counts(frame.session()));
+        Held::count(client, frames)
+    }
+}
+
+impl ImageCaptureDispatch for State {
+    fn capture_source_manager_request(&mut self, _: &ObjectHandle, request: SourceManagerRequest) {
+        self.with_image_capture(|captures, view| {
+            captures.handle_source_manager_request(view, request);
+            None
+        });
+    }
+
+    fn capture_manager_request(&mut self, object: &ObjectHandle, request: ManagerRequest) {
+        self.with_image_capture(|captures, view| {
+            captures.handle_manager_request(view, object, request)
+        });
+    }
+
+    fn cursor_session_request(&mut self, object: &ObjectHandle, request: CursorSessionRequest) {
+        self.with_image_capture(|captures, _| {
+            captures.handle_cursor_session_request(object, request)
+        });
+    }
+
+    fn capture_session_request(&mut self, object: &ObjectHandle, request: SessionRequest) {
+        self.with_image_capture(|captures, _| captures.handle_session_request(object, request));
+    }
+
+    fn capture_frame_request(&mut self, object: &ObjectHandle, request: FrameRequest) {
+        self.with_image_capture(|captures, view| {
+            captures.handle_frame_request(view, object, request)
+        });
+    }
+
+    fn capture_object_destroyed(&mut self, kind: ObjectKind, object: &ObjectId) {
+        self.with_image_capture(|captures, _| captures.object_destroyed(kind, object));
+    }
+}
+
+yuna_wayland::delegate_image_capture!(State);
+
 impl State {
+    /// Has the module answer a client, and applies what it changes at once.
+    fn with_image_capture(
+        &mut self,
+        ask: impl FnOnce(&mut ImageCapture, &State) -> Option<ImageCaptureChange<ShmBuffer>>,
+    ) {
+        // Lent out, so that it can read the rest of the state.
+        let mut captures = std::mem::take(&mut self.screencopy.protocol);
+        let change = ask(&mut captures, self);
+        self.screencopy.protocol = captures;
+        if let Some(change) = change {
+            self.apply_image_capture(change);
+        }
+    }
+
+    fn apply_image_capture(&mut self, change: ImageCaptureChange<ShmBuffer>) {
+        let display = Display::from_wayland(self.display_handle.clone());
+        match change {
+            ImageCaptureChange::Refused(error) => self.post(&error),
+            ImageCaptureChange::Began {
+                session,
+                size,
+                over,
+            } => {
+                for event in size.into_iter().flat_map(constraints) {
+                    display.send_capture_session_event(&session, event);
+                }
+                if over && size.is_some() {
+                    tracing::debug!("a capture session past the bounds is stopped");
+                }
+                if over {
+                    display.send_capture_session_event(&session, SessionEvent::Stopped);
+                }
+            }
+            ImageCaptureChange::Capture(asked, buffer) => {
+                // A later frame waits for new content only while the output drew nothing since the
+                // session's last: what it drew meanwhile is the next frame.
+                let last = self.screencopy.last_copies.get(&asked.session);
+                let last_copied = last.map(|last| last.shown.clone());
+                let output = Some(asked.output);
+                let frame = ClientFrame { asked, display };
+                self.queue_capture(output, last_copied, Destination::Client(frame, buffer));
+            }
+            ImageCaptureChange::Failed(frame, reason) => {
+                if reason == FailureReason::Unknown {
+                    tracing::debug!("a frame past the captures' bounds fails");
+                }
+                display.send_capture_frame_event(&frame, FrameEvent::Failed(reason));
+            }
+            ImageCaptureChange::FrameGone(gone) => {
+                let is_it = |frame: &ClientFrame| frame.asked.frame == gone;
+                // Told nothing: it is gone.
+                self.take_client_captures(is_it, |_| false);
+            }
+            ImageCaptureChange::SessionGone(session) => {
+                self.screencopy.last_copies.remove(&session);
+            }
+        }
+    }
+
     /// Tells every session of output `id`, whose size changed, its new buffer constraints: the
     /// frames it asks from then on are of that size.
     pub(crate) fn update_capture_constraints(&mut self, id: OutputId) {
-        let Some(index) = self.output_index(id) else {
+        let Some(size) = self.output_size(id) else {
             return;
         };
-        let constraints = buffer_constraints(&self.outputs[index].mode);
-        for (session, output, _) in &self.screencopy.sessions {
-            if *output == id {
-                session.update_constraints(constraints.clone());
+        let display = Display::from_wayland(self.display_handle.clone());
+        for session in self.screencopy.protocol.sessions_of(id) {
+            for event in constraints(size) {
+                display.send_capture_session_event(session, event);
             }
         }
     }
 
     /// Stops every session of output `id`, which is being removed: their waiting frames fail.
     pub(crate) fn stop_capture_sessions(&mut self, id: OutputId) {
-        let sessions = &self.screencopy.sessions;
-        let stopped = |frame: &ClientFrame| {
-            let mut sessions = sessions.iter();
-            sessions.any(|(session, output, _)| *output == id && **session == frame.session)
-        };
-        let copied = self
-            .captures
-            .abandon(|end| matches!(end, ClientEnd::Ext(frame) if stopped(frame)));
-        for frame in copied {
+        let sessions = self.screencopy.protocol.end_sessions_of(id);
+        if sessions.is_empty() {
+            return;
+        }
+        let is_of_them = |frame: &ClientFrame| sessions.contains(frame.session());
+        for frame in self.take_client_captures(is_of_them, |_| false) {
             frame.fail(Failure::OutputGone);
         }
-        // Dropping a session sends `stopped` and fails its frame.
-        self.screencopy
-            .sessions
-            .retain(|(_, output, _)| *output != id);
+        let display = Display::from_wayland(self.display_handle.clone());
+        for session in &sessions {
+            self.screencopy.last_copies.remove(session);
+            display.send_capture_session_event(session, SessionEvent::Stopped);
+        }
     }
-}
 
-/// What a session's buffers must be for an output of `mode`: its physical size, in one of
-/// [`FORMATS`].
-fn buffer_constraints(mode: &OutputMode) -> BufferConstraints {
-    BufferConstraints {
-        size: (to_i32(mode.width()), to_i32(mode.height())).into(),
-        shm: FORMATS.to_vec(),
+    /// `buffer`, while its client has it.
+    pub(crate) fn wl_buffer_of(&self, buffer: &ObjectId) -> Option<WlBuffer> {
+        let raw = buffer.raw()?.clone();
+        let buffer = WlBuffer::from_id(&self.display_handle, raw).ok()?;
+        buffer.is_alive().then_some(buffer)
+    }
+
+    /// Whether `client` may hold one more capture ([`ImageCapture::has_room`]).
+    pub(crate) fn may_hold_another_capture(&self, client: &ClientId) -> bool {
+        self.screencopy.protocol.has_room(self, client)
     }
 }
 
@@ -216,7 +308,7 @@ const BAND: usize = 256 * 1024;
 /// False when it did, or when the buffer was destroyed, is not `wl_shm`, is smaller, has another format, or its pool
 /// no longer holds it: what was written stays.
 pub(crate) fn copy_into_shm(
-    buffer: &WlBuffer,
+    ShmBuffer(buffer): &ShmBuffer,
     pixels: &[u8],
     (width, height): (u32, u32),
     abandoned: &Abandoned,
@@ -240,7 +332,7 @@ pub(crate) fn copy_into_shm(
                     && data.height as u32 >= height
                     && stride >= row
                     && offset + stride * (height as usize).saturating_sub(1) + row <= length;
-                if !fits || !FORMATS.contains(&data.format) {
+                if !fits || !FORMATS.contains(&(data.format as u32)) {
                     return false;
                 }
                 for (y, source) in source.chunks_exact(row).enumerate() {
@@ -266,166 +358,4 @@ pub(crate) fn copy_into_shm(
         };
         matches!(abandoned.unless(write), Some(Ok(true)))
     })
-}
-
-impl State {
-    /// Whether `client` may hold one more capture: an `ext-image-copy-capture-v1` session, a
-    /// `wlr-screencopy` frame waiting or copied, or a frame of either destroyed before its copy was
-    /// over, counted together, within
-    /// [`MAX_CAPTURE_SESSIONS_PER_CLIENT`] for it and [`MAX_CAPTURE_SESSIONS`] for all clients.
-    pub(crate) fn may_hold_another_capture(&self, client: &ClientId) -> bool {
-        self.has_capture_room(client, &self.screencopy.sessions)
-    }
-
-    /// Count sessions when reserving a place, actual frames alone when using one. A session
-    /// may have abandoned several copies and may be competing with other live sessions.
-    fn has_capture_room(
-        &self,
-        client: &ClientId,
-        sessions: &[(Session, OutputId, Option<LastCopy>)],
-    ) -> bool {
-        // A frame outlives its session, which counts for it before.
-        let is_over = |frame: &ClientFrame| {
-            let mut kept = sessions.iter();
-            !kept.any(|(session, _, _)| *session == frame.session)
-        };
-        let of_sessions = sessions.iter().map(|(session, _, _)| session.client());
-        let mut all = 0;
-        let mut of_client = 0;
-        let frames = self.captures.clients(is_over);
-        for owner in of_sessions
-            .map(|owner| owner.map(|owner| owner.id()))
-            .chain(frames.map(|owner| Some(owner.clone())))
-        {
-            all += 1;
-            if owner.as_ref() == Some(client) {
-                of_client += 1;
-            }
-        }
-        of_client < MAX_CAPTURE_SESSIONS_PER_CLIENT && all < MAX_CAPTURE_SESSIONS
-    }
-}
-
-impl ImageCaptureSourceHandler for State {}
-
-/// The global's data.
-pub(crate) struct SourceGlobal;
-
-impl GlobalDispatch<ExtOutputImageCaptureSourceManagerV1, SourceGlobal> for State {
-    fn bind(
-        _: &mut State,
-        _: &DisplayHandle,
-        _: &Client,
-        resource: New<ExtOutputImageCaptureSourceManagerV1>,
-        _: &SourceGlobal,
-        data_init: &mut DataInit<'_, State>,
-    ) {
-        data_init.init(resource, ());
-    }
-
-    fn can_view(client: Client, _: &SourceGlobal) -> bool {
-        is_trusted(&client)
-    }
-}
-
-/// The sources of outputs: Yuna's own, as Smithay's reads the output of its own `wl_output`; the sources
-/// themselves stay Smithay's, whose sessions read them.
-impl Dispatch<ExtOutputImageCaptureSourceManagerV1, ()> for State {
-    fn request(
-        state: &mut State,
-        _: &Client,
-        _: &ExtOutputImageCaptureSourceManagerV1,
-        request: ext_output_image_capture_source_manager_v1::Request,
-        _: &(),
-        _: &DisplayHandle,
-        data_init: &mut DataInit<'_, State>,
-    ) {
-        use ext_output_image_capture_source_manager_v1::Request;
-        let Request::CreateSource { source, output } = request else {
-            return;
-        };
-        let made = ImageCaptureSource::new();
-        let output = yuna_wayland::ObjectId::from_raw(output.id());
-        // One of an output gone shows none: its sessions are stopped.
-        if let Some(output) = state.output_of_object(&output) {
-            made.user_data().insert_if_missing(|| SourceOutput(output));
-        }
-        let data = ImageCaptureSourceData {
-            source: made.clone(),
-        };
-        made.add_instance(&data_init.init(source, data));
-    }
-}
-
-impl ImageCopyCaptureHandler for State {
-    fn image_copy_capture_state(&mut self) -> &mut ImageCopyCaptureState {
-        &mut self.screencopy.copy
-    }
-
-    /// The output's physical size and the formats above; none for a source whose output went,
-    /// which stops the session.
-    fn capture_constraints(&mut self, source: &ImageCaptureSource) -> Option<BufferConstraints> {
-        let index = source_output(source).and_then(|id| self.output_index(id))?;
-        Some(buffer_constraints(&self.outputs[index].mode))
-    }
-
-    /// Keeps a session of an output, within the bounds; drops any other, which stops it. The output
-    /// is there: Smithay stops the session of one gone, which has no constraints.
-    fn new_session(&mut self, session: Session) {
-        let Some(output) = source_output(&session.source()) else {
-            return;
-        };
-        let Some(client) = session.client() else {
-            return;
-        };
-        if !self.may_hold_another_capture(&client.id()) {
-            tracing::debug!("a capture session past the bounds is stopped");
-            return;
-        }
-        self.screencopy.sessions.push((session, output, None));
-    }
-
-    fn frame(&mut self, session: &SessionRef, frame: Frame) {
-        // A buffer destroyed after attach_buffer but before capture had no wait to cancel.
-        if !frame.buffer().is_alive() {
-            frame.fail(CaptureFailureReason::BufferConstraints);
-            return;
-        }
-        let mut sessions = self.screencopy.sessions.iter();
-        let Some((_, output, last)) = sessions.find(|(kept, _, _)| *kept == *session) else {
-            frame.fail(CaptureFailureReason::Stopped);
-            return;
-        };
-        // A later frame waits for new content only while the output drew nothing since the
-        // session's last: what it drew meanwhile is the next frame.
-        let (output, last_copied) = (*output, last.as_ref().map(|last| last.shown.clone()));
-        let Some(client) = session.client() else {
-            return;
-        };
-        let frame = ClientFrame {
-            frame,
-            session: session.clone(),
-            client: client.id(),
-        };
-        if !self.has_capture_room(&frame.client, &[]) {
-            tracing::debug!(output = output.0, "a frame past the captures' bounds fails");
-            frame.fail(Failure::ForNow);
-            return;
-        }
-        self.queue_capture(Some(output), last_copied, Destination::Client(frame));
-    }
-
-    fn frame_aborted(&mut self, aborted: FrameRef) {
-        self.forget_client_captures(
-            |waiting| matches!(waiting, Destination::Client(waiting) if waiting.frame == aborted),
-        );
-        self.captures
-            .abandon(|copied| matches!(copied, ClientEnd::Ext(copied) if copied.frame == aborted));
-    }
-
-    fn session_destroyed(&mut self, destroyed: SessionRef) {
-        self.screencopy
-            .sessions
-            .retain(|(session, _, _)| *session != destroyed);
-    }
 }

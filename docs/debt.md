@@ -305,10 +305,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   captures without pause: 2 in 30 s, over 415 captures, a few frames after a copy; up to 8 in 10 s
   ([measurements](measurements.md#m210--captures-while-two-programs-draw-2026-12-29)). Their cause is not known: the
   copies, the images' encoding and the drawing share the processor. Kept: 4K at 240 Hz is the GPU's.
-- Smithay `8fd9fe0` ignores what `ext-image-copy-capture-v1` calls protocol errors: a buffer
-  attached or damaged after `capture`, a damage of no area, a second `capture`; a `capture`
-  without a buffer fails the frame rather than end the client with `no_buffer`. Fixing it needs
-  a patch to Smithay.
 - No test covers a dmabuf that its client's GPU uses again between Yuna's wait for it and the copy, which refuses it
   (`ClientDmabuf::copy_target`): the tests' dmabufs carry no fence of their own. Kept until a test can hold one busy.
 - On a manual clock, a capture copied has no time limit until the clock reaches its frame's
@@ -321,8 +317,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)).
 - A capture waiting on an output whose size or scale changes fails, an agent's with a reason, an
   `ext-image-copy-capture-v1` frame as `unknown` rather than `buffer_constraints`, after its
-  session is told its new size. Kept: the client asks again either way. A frame whose buffer is
-  larger than the new size is not refused.
+  session is told its new size. Kept: the client asks again either way.
 - `png` and `flate2` build two versions of `miniz_oxide`, 0.8 and 0.9, until `png` moves to 0.9:
   looked at again when the crates are raised, at each field watch.
 - A commit that brings nothing new, made while the frame before it is late, is told the clock's refresh, not the
@@ -852,10 +847,9 @@ Yuna's code were not traced, but where one is named.
 - **Decorations.** xdg-decoration's `set_mode` and `unset_mode` are answered with no configure; the two
   tests that make a decoration again stop there. A decoration asked of version 1 after a buffer raises
   no error. Paid at M2.13 (xdg-shell and popups), which takes decorations off Smithay.
-- **Captures** (`ExtImageCopyCaptureTest`). A frame asked without a buffer raises no error; one of the
-  wrong size, and a second one after damage, are never answered in the tests' time; a cursor's
-  session tells no place and no image. Paid at M2.15 (the other protocols), which takes the
-  captures' protocols off Smithay.
+- **Captures** (`ExtImageCopyCaptureTest`). A cursor's session tells no place and no image: kept until the
+  share picker of Stage 2c, whose programs may ask them. `second_capture_after_damage` gives its surface
+  a buffer and tells no damage: Yuna, for which nothing changed then, keeps the frame waiting. Kept.
 
 **The module and its runner.**
 
@@ -1120,7 +1114,7 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 50 fields implements 9 of Smithay's handler traits on
+- One `State` of 49 fields implements 7 of Smithay's handler traits on
   2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).
