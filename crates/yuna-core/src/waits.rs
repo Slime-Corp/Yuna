@@ -27,7 +27,8 @@
 //! Smithay counts the commits as it takes its own state, so a module's applies exactly when
 //! Smithay's does. When the surface is destroyed, each module drops its record. Colour management
 //! (`colour/`), the X11 shell (`xwayland/shell.rs`), viewporter (`viewporter.rs`), presentation
-//! (`presentation.rs`), layer-shell (`layer_shell/`) and the session's lock (`session_lock/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
+//! (`presentation.rs`), explicit synchronisation
+//! (`explicit_sync.rs`), layer-shell (`layer_shell/`) and the session's lock (`session_lock/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
 //! ([`State::viewport_applied`]).
 
 use std::collections::HashMap;
@@ -50,7 +51,8 @@ use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_surfaces::UpdateNumber;
 
 use crate::dmabuf::{ClientDmabuf, shows_nothing};
-use crate::drawing::fences::{FenceId, Fences, pending_drawing, pending_use};
+use crate::drawing::fences::{FenceId, Fences, is_done, pending_drawing, pending_use};
+use crate::explicit_sync::Awaited;
 use crate::layer_shell::BufferChange;
 use crate::state::{ClientState, State};
 
@@ -253,9 +255,7 @@ impl Waits {
         for (surface, buffer, dmabuf) in shown {
             let unfinished = match &mut self.shown_unfinished {
                 Some(unfinished) => unfinished(buffer.id().protocol_id()),
-                None => dmabuf
-                    .handles()
-                    .any(|file| crate::drawing::fences::is_done(file) == Ok(false)),
+                None => dmabuf.handles().any(|file| is_done(file) == Ok(false)),
             };
             if !unfinished {
                 continue;
@@ -379,9 +379,15 @@ impl State {
         {
             return;
         }
-        let drawing = buffer
-            .as_ref()
-            .map_or_else(Vec::new, |buffer| self.waits.pending_fences(buffer));
+        let drawing = match self.explicit_sync_pre_commit(surface, buffer.as_ref(), removed) {
+            Ok(Awaited::ItsFences) => buffer
+                .as_ref()
+                .map_or_else(Vec::new, |buffer| self.waits.pending_fences(buffer)),
+            Ok(Awaited::Point(reached)) if is_done(&reached) == Ok(true) => Vec::new(),
+            Ok(Awaited::Point(reached)) => vec![reached],
+            Ok(Awaited::Nothing) => Vec::new(),
+            Err(error) => return self.post(&error),
+        };
         // Nearly every commit's end: nothing waits, and this one need not.
         if drawing.is_empty() && self.waits.waited() == 0 {
             return;

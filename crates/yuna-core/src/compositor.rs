@@ -41,6 +41,7 @@ use crate::drawing::flights::HeldFrames;
 use crate::drawing::named_cursors::NamedCursors;
 use crate::drawing::render::Device;
 use crate::drawing::render::vulkan::red_first;
+use crate::explicit_sync::TimelineDevice;
 use crate::frame_record::{FramePage, PageLimits};
 use crate::input::PointerDescription;
 use crate::output::{OutputMode, output_error};
@@ -1961,6 +1962,21 @@ impl Compositor {
         self.state.waits.shown_unfinished = Some(Box::new(unfinished));
     }
 
+    /// Offers `wp_linux_drm_syncobj_v1`, `device` taking clients' timelines in a GPU's place: no test
+    /// opens one.
+    pub fn offer_explicit_sync(&mut self, device: impl TimelineDevice + 'static) {
+        let display = self.state.display_handle.clone();
+        let device = std::rc::Rc::new(device);
+        self.state.explicit_sync.offer(&display, device);
+    }
+
+    /// How many surfaces, objects of theirs and timelines are kept for `wp_linux_drm_syncobj_v1`. For
+    /// tests.
+    #[doc(hidden)]
+    pub fn explicit_sync_records(&self) -> (usize, usize, usize) {
+        self.state.explicit_sync.records()
+    }
+
     /// How many fences of clients' drawing hold a commit.
     pub fn fences_waited(&self) -> usize {
         self.state.waits.waited()
@@ -2137,6 +2153,7 @@ impl Compositor {
         // Smithay's popup trees and grabs forget their destroyed popups.
         self.state.popups.cleanup();
         self.state.drawing.release_textures();
+        self.state.give_back_by_points();
         self.state.destroy_retired_globals();
         self.state.pointer_follows_changes();
         // A pointer that moved, a cursor that changed or a drag that ended.

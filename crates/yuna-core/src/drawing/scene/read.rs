@@ -11,6 +11,7 @@
 //!   is: one name while its size is the same, whichever picture shows.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, PoisonError};
 
 use drm_fourcc::DrmFourcc;
@@ -47,6 +48,7 @@ use super::picture::{
 use crate::dmabuf::{plane_bytes, shows_nothing};
 use crate::drawing::named_cursors::NamedShown;
 use crate::drawing::render;
+use crate::explicit_sync::{ExplicitSync, Release};
 use crate::output::OutputState;
 use crate::state::{State, client_number};
 use crate::xwayland::ShownMenus;
@@ -803,12 +805,19 @@ fn holds(surface: &WlSurface, buffer: &WlBuffer) -> bool {
 #[derive(Debug)]
 pub(super) struct HeldBuffers {
     _buffers: Vec<HeldBuffer>,
+    /// For the clients that are told by a point.
+    _releases: Vec<Rc<Release>>,
 }
 
 impl HeldBuffers {
     /// The dmabufs `surfaces` show now.
-    pub(super) fn dmabufs_of(surfaces: &[WlSurface]) -> HeldBuffers {
+    pub(super) fn dmabufs_of(surfaces: &[WlSurface], explicit_sync: &ExplicitSync) -> HeldBuffers {
+        let shown_by = |surface: &WlSurface| yuna_wayland::ObjectId::from_raw(surface.id());
         HeldBuffers {
+            _releases: surfaces
+                .iter()
+                .filter_map(|surface| explicit_sync.hold_shown(&shown_by(surface)))
+                .collect(),
             _buffers: surfaces
                 .iter()
                 .filter_map(|surface| {
