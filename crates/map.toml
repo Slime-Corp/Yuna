@@ -34,7 +34,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 40
+state-fields-from-before = 39
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
