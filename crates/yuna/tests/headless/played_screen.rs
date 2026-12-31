@@ -395,7 +395,8 @@ fn a_frame_a_busy_screen_did_not_take_is_given_again() {
 }
 
 /// A frame of the session that waits for a busy screen as the session locks is never given to it: its
-/// client is told that it did not show, and the next frame is the lock's.
+/// client is told that it did not show, and the next frame is the lock's. Nor is a frame of the lock
+/// that waits as the session is unlocked.
 #[test]
 fn a_frame_a_busy_screen_did_not_take_before_the_lock_never_shows() {
     let mut story = Story::new(ClockMode::Manual);
@@ -418,6 +419,26 @@ fn a_frame_a_busy_screen_did_not_take_before_the_lock_never_shows() {
         [FrameOutcome::Failed, FrameOutcome::Drawn]
     );
     assert_eq!(story.shown_on(OUTPUT), [0, 0, 0, 255]);
+    assert_rests(&mut story.compositor);
+
+    let surface = locker.add_surface(lock, "HEADLESS-1");
+    locker.roundtrip(&mut story.compositor);
+    let (before, drawn) = (story.last_frame(), story.drawn());
+    story.player.be_busy(OUTPUT, 10);
+    locker.show(surface, RED);
+    locker.roundtrip(&mut story.compositor);
+    story.round();
+    assert_eq!(story.drawn(), drawn + 1, "it waits for its screen");
+    locker.unlock(lock);
+    locker.roundtrip(&mut story.compositor);
+    story.settle();
+    locker.roundtrip(&mut story.compositor);
+    assert_eq!(locker.surface(surface).shown, [false]);
+    assert_eq!(
+        story.outcomes_since(before),
+        [FrameOutcome::Failed, FrameOutcome::Drawn]
+    );
+    assert_eq!(story.shown_on(OUTPUT), BLUE_SHOWN);
     assert_rests(&mut story.compositor);
 }
 
