@@ -8,6 +8,9 @@
 // Compiled three times: with `FILL` defined for a fill, which has no texture; with `VIDEO` for a buffer
 // in luma and chroma, a texture each; and without either for any other buffer.
 
+// The functions' parameters are `const`: glslang gives any other a variable, copied into at each call, and lavapipe
+// then held 0.27 to 0.65 MiB more at rest (docs/measurements.md).
+
 // How a buffer is read (`Contents` in plan.rs).
 layout(constant_id = 0) const int CONTENTS = 1;
 // A texel a pixel.
@@ -74,7 +77,7 @@ layout(location = 0) out vec4 result;
 
 #ifdef FILL
 
-vec4 content(vec2 place) {
+vec4 content(const vec2 place) {
     // A colour is never above 1: the bound changes nothing, but keeps llvmpipe off its shortcut for
     // shaders this simple, which reads every constant from the block's start (Mesa 26.3.2,
     // `emit_load_const` in lp_bld_nir_aos.c takes an offset for a colour). A number above 1 in the
@@ -91,7 +94,7 @@ layout(set = 0, binding = 0) uniform sampler2D buffer_texture;
 const float WIDEST = 4.0;
 
 // The average of the texels of `texels` within `half_span` of `centre`, none outside `box`.
-vec4 average(sampler2D texels, vec2 centre, vec2 half_span, vec4 box) {
+vec4 average(sampler2D texels, const vec2 centre, const vec2 half_span, const vec4 box) {
     vec2 start = max(centre - half_span, box.xy);
     vec2 end = min(centre + half_span, box.zw);
     vec4 sum = vec4(0.0);
@@ -110,7 +113,7 @@ vec4 average(sampler2D texels, vec2 centre, vec2 half_span, vec4 box) {
 }
 
 // The texels of `texels` around `centre`, filtered, none outside `box`, the centres of the outermost.
-vec4 filtered(sampler2D texels, vec2 centre, vec4 box) {
+vec4 filtered(sampler2D texels, const vec2 centre, const vec4 box) {
     return textureLod(texels, clamp(centre, box.xy, box.zw) / vec2(textureSize(texels, 0)), 0.0);
 }
 
@@ -124,7 +127,7 @@ vec2 covered() {
 // A chroma for each two columns and two rows of luma.
 layout(set = 0, binding = 1) uniform sampler2D chroma_texture;
 
-vec4 content(vec2 place) {
+vec4 content(const vec2 place) {
     vec2 from = place - pixel;
     vec2 centre = texel + from.x * stride.xy + from.y * stride.zw;
     // The same point in the chroma's texels, each taken on the left column of the two that share it and
@@ -153,7 +156,7 @@ vec4 content(vec2 place) {
 
 #else
 
-vec4 content(vec2 place) {
+vec4 content(const vec2 place) {
     vec2 from = place - pixel;
     vec2 centre = texel + from.x * stride.xy + from.y * stride.zw;
     if (CONTENTS == COPY) {
@@ -171,7 +174,7 @@ vec4 content(vec2 place) {
 
 // How much of the pixel lies inside the rounded corners of `box`, from 0 to 1. The distances to its
 // edges come first, which are exact: the same in the output and in a picture's image.
-float coverage(vec2 place, vec4 box, float rounding) {
+float coverage(const vec2 place, const vec4 box, const float rounding) {
     vec2 past = max(rounding - (place - box.xy), rounding - (box.zw - place));
     return clamp(rounding + 0.5 - length(max(past, 0.0)), 0.0, 1.0);
 }
