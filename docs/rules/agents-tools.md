@@ -19,7 +19,7 @@ Concerns: `crates/yuna-mcp/src`, `crates/yuna-socket/src/socket.rs`, `crates/yun
 
 ## Acting
 
-- **An action says what it changed.** `pointer` and `keyboard` answer once nothing was drawn again for 100 ms (`QUIET`), 1 s at
+- **An action says what it changed.** `pointer`, `touch` and `keyboard` answer once nothing was drawn again for 100 ms (`QUIET`), 1 s at
   most (`WATCH`): the windows opened and closed, the focus, the regions drawn. A program slower than 100 ms to answer is not
   seen: the agent waits for it with `windows` or `events`. `watch_ms` changes the bound, 0 answers at once. An action by
   place is never refused for want of room to wait, only not watched; one by name, which must wait, is. On a manual clock,

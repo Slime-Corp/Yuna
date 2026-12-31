@@ -25,11 +25,11 @@ use crate::image::base64;
 use crate::programs::{End, HeldBy, LogRead, Program, ProgramWakes};
 use crate::protocol::{self, Revision};
 use yuna_colour::description::Chromaticities;
-use yuna_core::PointerDescription;
 use yuna_core::WindowDescription;
 use yuna_core::colour::SurfaceColourDescription;
 use yuna_core::rest::{Cause, RestCounts, Source};
 use yuna_core::{CaptureMapping, CapturedFrame, FramePage, InputDevice};
+use yuna_core::{FingerDescription, PointerDescription};
 use yuna_socket::{CallRefusal, call_refused_reply, protocol_error_json};
 
 /// A tool's result, given once, in `content`
@@ -241,6 +241,36 @@ pub fn pointer_done_json(
         done["element"] = element.clone();
     }
     done
+}
+
+/// The answer of `touch` call `number`: the fingers down, and those that it lifted, as they were just
+/// before.
+pub fn touch_done_json(
+    down: &[FingerDescription],
+    lifted: &[FingerDescription],
+    number: u64,
+) -> Value {
+    let lifted = lifted.iter().map(|finger| (finger, false));
+    let mut fingers: Vec<_> = lifted.chain(down.iter().map(|it| (it, true))).collect();
+    fingers.sort_by_key(|(finger, _)| finger.finger);
+    let fingers: Vec<Value> = fingers
+        .into_iter()
+        .map(|(finger, is_down)| finger_json(finger, is_down))
+        .collect();
+    json!({ "fingers": fingers, "call": number })
+}
+
+fn finger_json(finger: &FingerDescription, is_down: bool) -> Value {
+    json!({
+        "finger": finger.finger,
+        "down": is_down,
+        "output": finger.output.map(|output| output.0),
+        "x": finger.x,
+        "y": finger.y,
+        "window": finger.window.map(|window| window.0),
+        "surface_position": finger.surface_position.map(|(x, y)| json!({ "x": x, "y": y })),
+        "heard": finger.heard,
+    })
 }
 
 /// What an action changed (`../watching.rs`).

@@ -206,12 +206,12 @@ pub fn help(tool: Option<&str>) -> Result<String, String> {
             Some("boolean") => " [true|false]".to_owned(),
             Some("integer") => " INTEGER".to_owned(),
             Some("number") => " NUMBER".to_owned(),
-            Some("array") => " ITEM, again for each".to_owned(),
-            Some("object") => match property.get("properties").and_then(Value::as_object) {
-                Some(names) => {
-                    let names: Vec<String> = names.keys().map(|name| format!("{name}=N")).collect();
-                    format!(" {}", names.join(","))
-                }
+            Some("array") => match fields(&property["items"]) {
+                Some(fields) => format!(" {fields}, again for each"),
+                None => " ITEM, again for each".to_owned(),
+            },
+            Some("object") => match fields(property) {
+                Some(fields) => format!(" {fields}"),
                 None => " NAME=VALUE, again for each".to_owned(),
             },
             _ if property.get("enum").is_some() => format!(" {}", choices(property)),
@@ -253,6 +253,13 @@ pub fn tools_listed() -> String {
         text.push('\n');
     }
     text
+}
+
+/// How the fields that an object's schema names are written, `x=N,y=N`; none for one that names none.
+fn fields(schema: &Value) -> Option<String> {
+    let names = schema.get("properties")?.as_object()?.keys();
+    let fields: Vec<String> = names.map(|name| format!("{name}=N")).collect();
+    Some(fields.join(","))
 }
 
 /// The values a schema's `enum` takes, `a|b`.
@@ -383,6 +390,19 @@ mod tests {
             json!({"region": {"x": 1, "y": 2, "width": 30, "height": 40}})
         );
         assert_eq!(
+            arguments(&[
+                "touch",
+                "move",
+                "--fingers",
+                "finger=0,x=1.5,y=2",
+                "--fingers",
+                "finger=1,x=3,y=4"
+            ]),
+            json!({"action": "move", "fingers": [
+                {"finger": 0, "x": 1.5, "y": 2.0}, {"finger": 1, "x": 3.0, "y": 4.0}
+            ]})
+        );
+        assert_eq!(
             arguments(&["windows", "--colour", "false", "--limit", "4"]),
             json!({"colour": false, "limit": 4})
         );
@@ -390,6 +410,19 @@ mod tests {
             call(&["capture", "--to", "a.png"]).expect("a call").to,
             Some(PathBuf::from("a.png"))
         );
+    }
+
+    /// A list of objects says which fields each takes, as an object does.
+    #[test]
+    fn a_tools_help_names_an_items_fields() {
+        for (tool, line) in [
+            ("touch", "  --fingers finger=N,x=N,y=N, again for each\n"),
+            ("events", "  --kinds ITEM, again for each\n"),
+            ("spawn", "  --env NAME=VALUE, again for each\n"),
+        ] {
+            let help = help(Some(tool)).expect("a tool");
+            assert!(help.contains(line), "{help}");
+        }
     }
 
     #[test]

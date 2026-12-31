@@ -37,7 +37,7 @@ pub use wp_cursor_shape_device_v1::Shape;
 /// The newest version of `wl_seat` the client reads.
 const NEWEST_SEAT: u32 = 8;
 
-/// One event of the seat's pointer, keyboard or data device, in the order it came.
+/// One event of the seat's pointer, keyboard, touchscreen or data device, in the order it came.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InputEvent {
     PointerEnter {
@@ -115,6 +115,23 @@ pub enum InputEvent {
     },
     DragLeave,
     Drop,
+    TouchDown {
+        surface: wl_surface::WlSurface,
+        finger: i32,
+        x: f64,
+        y: f64,
+        serial: u32,
+    },
+    TouchMotion {
+        finger: i32,
+        x: f64,
+        y: f64,
+    },
+    TouchUp {
+        finger: i32,
+    },
+    TouchFrame,
+    TouchCancel,
 }
 
 /// One event of the client's text field, in the order it came.
@@ -151,8 +168,8 @@ pub struct InputClient {
 pub struct InputState {
     /// The newest version of `wl_seat` it binds.
     seat_version: u32,
-    /// Every `wl_seat`, with the name it gave and whether it has a pointer.
-    seats: Vec<(wl_seat::WlSeat, Option<String>, bool)>,
+    /// Every `wl_seat`, with the name it gave and what it announced to have.
+    seats: Vec<(wl_seat::WlSeat, Option<String>, wl_seat::Capability)>,
     cursor_shapes: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
     data_device_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -260,14 +277,14 @@ impl InputClient {
         roundtrip(&mut input);
         let qh = input.queue.handle();
         let state = &mut input.state;
-        let (wl_seat, has_pointer) = state
+        let (wl_seat, capabilities) = state
             .seats
             .iter()
             .find(|(_, name, _)| name.as_deref() == Some(seat_name))
             .map(|(seat, _, pointer)| (seat.clone(), *pointer))
             .unwrap_or_else(|| panic!("no wl_seat named {seat_name}: {:?}", state.seats));
         // The owner's seat has no pointer headless.
-        if has_pointer {
+        if capabilities.contains(wl_seat::Capability::Pointer) {
             let pointer = wl_seat.get_pointer(&qh, ());
             state.cursor_shape = state
                 .cursor_shapes
@@ -359,6 +376,13 @@ impl InputClient {
     /// Takes the touch of the `wl_seat` named `name`, which a seat without one refuses.
     pub fn take_touch(&self, name: &str) {
         self.wl_seat(name).get_touch(&self.queue.handle(), ());
+    }
+
+    /// Whether the `wl_seat` named `name` announces a touchscreen, as a toolkit asks before it takes one.
+    pub fn is_told_of_touch(&self, name: &str) -> bool {
+        let mut seats = self.state.seats.iter();
+        let seat = seats.find(|(_, seat, _)| seat.as_deref() == Some(name));
+        seat.is_some_and(|seat| seat.2.contains(wl_seat::Capability::Touch))
     }
 
     /// The `wl_seat` named `name`, to name in a request.
@@ -580,7 +604,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for InputState {
                 state.seats.push((
                     registry.bind(name, version.min(state.seat_version), qh, index),
                     None,
-                    false,
+                    wl_seat::Capability::empty(),
                 ));
             }
             "wp_cursor_shape_manager_v1" => {
@@ -611,7 +635,7 @@ impl Dispatch<wl_seat::WlSeat, usize> for InputState {
             wl_seat::Event::Capabilities {
                 capabilities: WEnum::Value(capabilities),
             } => {
-                state.seats[*index].2 = capabilities.contains(wl_seat::Capability::Pointer);
+                state.seats[*index].2 = capabilities;
             }
             _ => {}
         }
@@ -922,7 +946,40 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for InputState {
     }
 }
 
-wayland_client::delegate_noop!(InputState: ignore wl_touch::WlTouch);
+impl Dispatch<wl_touch::WlTouch, ()> for InputState {
+    fn event(
+        state: &mut Self,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        state.events.push(match event {
+            wl_touch::Event::Down {
+                serial,
+                surface,
+                id,
+                x,
+                y,
+                ..
+            } => InputEvent::TouchDown {
+                surface,
+                finger: id,
+                x,
+                y,
+                serial,
+            },
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                InputEvent::TouchMotion { finger: id, x, y }
+            }
+            wl_touch::Event::Up { id, .. } => InputEvent::TouchUp { finger: id },
+            wl_touch::Event::Frame => InputEvent::TouchFrame,
+            wl_touch::Event::Cancel => InputEvent::TouchCancel,
+            _ => return,
+        });
+    }
+}
 wayland_client::delegate_noop!(InputState: ignore wl_data_device_manager::WlDataDeviceManager);
 wayland_client::delegate_noop!(InputState: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 wayland_client::delegate_noop!(InputState: ignore wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
