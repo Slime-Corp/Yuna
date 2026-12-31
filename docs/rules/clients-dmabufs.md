@@ -33,8 +33,10 @@ buffer, in [ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-sho
   a pipeline for each format, matrix and range, where [every pipeline is made before the frame that needs it](../adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md),
   and whose rounding Vulkan leaves to each driver. Checked against a plain model by `a_video_shows_the_colours_that_its_codes_stand_for`.
 - **The pipelines that draw videos are compiled once a client makes a first video's buffer**, on a task, and the commits that show one wait for its end: a
-  Yuna without a video is spared their 4 MiB, and no frame compiles them. Refused: with the others at the start, which every agent's Yuna would pay. Checked by
-  `a_first_video_waits_for_its_pipelines_and_no_frame_does`.
+  Yuna without a video is spared their 4 MiB, and no frame compiles them. Refused: with the others at the start, which every agent's Yuna would pay. After a loss of
+  the GPU, they are compiled with the others, before the next frame, which shows the videos that were there. Those that fail are tried again by the next frames that show
+  a video, three times in all. Checked by `a_first_video_waits_for_its_pipelines_and_no_frame_does`, `a_loss_lets_a_first_video_go_that_waits_for_its_pipelines`,
+  `a_video_shown_is_drawn_by_the_next_renderer` and `videos_pipelines_that_failed_are_tried_again`.
 - **A video whose client says nothing has BT.709's matrix in 8 bits and BT.2020's in 10**, of limited range: KWin's matrices, which programs are tried against. Its chroma
   is taken on the left column, as H.264's and most videos' is. Refused: guessing by the picture's size, which changes the colours of one film with its definition. The matrix
   alone is applied: a film in `P010` shows without its wide colours nor its HDR, which KWin shows, until Stage 5 converts them.

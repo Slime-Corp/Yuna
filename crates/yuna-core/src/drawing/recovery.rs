@@ -223,9 +223,7 @@ impl State {
         self.captures.pending.clear();
         *self.drawing.renderer = renderer;
         let drawing = &mut self.drawing;
-        drawing
-            .video_pipelines
-            .renderer_replaced(&drawing.renderer, self.clock.mode());
+        drawing.video_pipelines.renderer_replaced(&drawing.renderer);
         for (output, image) in self.outputs.iter_mut().zip(images) {
             output.target = image;
             output.at_pointer = None;
