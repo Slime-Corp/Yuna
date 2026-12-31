@@ -1904,3 +1904,84 @@ fn an_action_in_a_window_is_told_of_what_may_be_in_it() {
     let nobodys = told_among(&of_nobody, u64::MAX, titles);
     assert_eq!(nobodys, [4, 5, 6], "its program is not known");
 }
+
+/// Locks the session of `bus`'s compositor as a locker does, by the bytes it writes: its connection.
+fn lock_the_session(bus: &mut Bus) -> std::os::unix::net::UnixStream {
+    use std::io::{Read, Write};
+    const REGISTRY: u32 = 2;
+    const MANAGER: u32 = 3;
+    const LOCK: u32 = 4;
+    let mut stream = bus.compositor.connect_client().expect("a client");
+    stream.set_nonblocking(true).expect("non-blocking");
+    let request = |object: u32, opcode: u32, arguments: &[u8]| {
+        let size = u32::try_from(8 + arguments.len()).expect("a short request");
+        let mut bytes = object.to_ne_bytes().to_vec();
+        bytes.extend((size << 16 | opcode).to_ne_bytes());
+        bytes.extend(arguments);
+        bytes
+    };
+    let get_registry = request(1, 1, &REGISTRY.to_ne_bytes());
+    stream.write_all(&get_registry).expect("asked");
+    let interface = b"ext_session_lock_manager_v1\0";
+    let mut read = Vec::new();
+    // Each `global` is its name in four bytes, the length of its interface, then its interface.
+    let name = loop {
+        bus.round(&mut []);
+        let _ = stream.read_to_end(&mut read);
+        let mut windows = read.windows(interface.len());
+        if let Some(at) = windows.position(|bytes| bytes == interface) {
+            break read[at - 8..at - 4].to_vec();
+        }
+    };
+    let mut bind = name;
+    bind.extend((interface.len() as u32).to_ne_bytes());
+    bind.extend(interface);
+    bind.extend([1, MANAGER].map(u32::to_ne_bytes).concat());
+    stream
+        .write_all(&request(REGISTRY, 0, &bind))
+        .expect("asked");
+    let lock = request(MANAGER, 1, &LOCK.to_ne_bytes());
+    stream.write_all(&lock).expect("asked");
+    while !bus.compositor.is_locked() {
+        bus.round(&mut []);
+    }
+    stream
+}
+
+/// Nothing is read of a locked session's windows: a call in flight as it locks fails, and so does one
+/// made since, its locker dead or not.
+#[test]
+fn a_locked_session_is_not_read() {
+    let mut bus = Bus::ready("locked");
+    let mut toolkit = embedded(&mut bus, &["/root/button"]);
+    let read = bus.find("press", &mut [&mut toolkit]);
+    assert!(read.to_string().contains("Press me"), "{read}");
+
+    toolkit.held = Some(Vec::new());
+    press_call(&mut bus, 1);
+    let locker = lock_the_session(&mut bus);
+    bus.run_until("the call fails", &mut [&mut toolkit], |bus, _| {
+        !bus.answers.is_empty()
+    });
+    let failed = bus.answers.remove(0);
+    assert!(failed.to_string().contains(LOCKED), "{failed}");
+    toolkit.answer_again();
+    let refused = bus.find("press", &mut [&mut toolkit]);
+    assert!(refused.to_string().contains(LOCKED), "{refused}");
+    let call = AccessibilityCall {
+        seat: bus.seat.0,
+        window: None,
+        pid: None,
+        name: None,
+        role: None,
+        states: Vec::new(),
+        max_nodes: None,
+        wait_ms: 1_000,
+    };
+    let answer = bus.accessibility.call(&asker(2), 0, call, &bus.compositor);
+    assert!(answer.is_some(), "refused at once, no walk begun");
+    drop(locker);
+    bus.round(&mut [&mut toolkit]);
+    let refused = bus.find("press", &mut [&mut toolkit]);
+    assert!(refused.to_string().contains(LOCKED), "{refused}");
+}
