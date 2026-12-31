@@ -21,7 +21,7 @@ use yuna_wayland::{ObjectHandle, ObjectId, ProtocolError};
 
 use crate::dmabuf::Offer;
 use crate::state::State;
-pub(crate) use protocol::Attached;
+pub(crate) use protocol::{Asked, Attached};
 pub use timelines::TimelineDevice;
 use timelines::{RenderNode, Timeline};
 
@@ -103,13 +103,13 @@ pub(crate) enum Awaited {
 }
 
 impl State {
-    /// The client of `surface` asks for the commit numbered `commit`, which does `attached` to its
+    /// The client of `surface` asks for `commit`, which does `attached` to its
     /// buffer: what it waits for, or a protocol error.
     pub(crate) fn explicit_sync_pre_commit(
         &mut self,
         surface: &ObjectId,
         attached: Attached,
-        commit: impl FnOnce() -> UpdateNumber,
+        commit: impl FnOnce() -> Asked,
     ) -> Result<Awaited, ProtocolError> {
         let protocol = &mut self.explicit_sync.protocol;
         let Some(acquire) = protocol.pre_commit(surface, attached, commit)? else {

@@ -2137,7 +2137,8 @@ impl Compositor {
 
     /// Ends a round: frees the clients the display ended, goes on with Yuna's writes of agents'
     /// selections (`selection/writes.rs`), ends the drags whose source is gone (`xwayland/drags.rs`),
-    /// frees what closed windows, destroyed popups and surfaces left behind, puts the pointer on what
+    /// frees what closed windows, destroyed popups and surfaces left behind, reaches the release points
+    /// of the buffers that nothing reads any more (`explicit_sync.rs`), puts the pointer on what
     /// is now under it, tells drags' sources what their targets answer, then sends the events written to
     /// every client. A client that takes none is watched until it does (`congestion.rs`).
     pub fn flush(&mut self) {

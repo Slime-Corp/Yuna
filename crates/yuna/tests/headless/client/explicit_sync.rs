@@ -4,6 +4,7 @@ use std::fs::File;
 use std::os::fd::AsFd;
 
 use wayland_client::delegate_noop;
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::wp::linux_drm_syncobj::v1::client::{
     wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
     wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
@@ -28,13 +29,12 @@ impl Client {
         self.registry.bind(name, 1, &self.queue.handle(), ())
     }
 
-    /// The object that gives the points of the window's buffers.
+    /// The object that gives the points of `surface`'s buffers.
     pub fn points_of(
         &mut self,
         manager: &WpLinuxDrmSyncobjManagerV1,
-        window: usize,
+        surface: &WlSurface,
     ) -> WpLinuxDrmSyncobjSurfaceV1 {
-        let surface = &self.state.windows[window].surface;
         manager.get_surface(surface, &self.queue.handle(), ())
     }
 

@@ -184,7 +184,7 @@ read again.
   ([measurements](measurements.md)). Only a client gone wrong fills its queues so. Once M2.16 runs
   the store on the state thread, such a client can cost the other clients a frame. To weigh at
   Stage 2a, M2.16 (the store, wired behind a switch), where it runs there.
-- A synchronised subsurface's state set without its own commit applies with its desynchronised
+- A synchronised subsurface's state set without its own commit, an image attached too, which then shows before its acquire point, applies with its desynchronised
   parent's commit: Smithay's behaviour (`compositor/tree.rs:257` at `4b54d2f`), which Yuna's
   protocol modules follow
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md));

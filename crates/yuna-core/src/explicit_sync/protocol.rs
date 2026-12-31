@@ -41,6 +41,14 @@ pub(crate) enum Attached {
     Other,
 }
 
+/// The commit that a client asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub number: UpdateNumber,
+    /// For a synchronised subsurface, its parent and the commit of its parent that takes this one.
+    pub taken_by: Option<(ObjectId, UpdateNumber)>,
+}
+
 /// The points to reach, of the buffers that nobody reads any more.
 type GivenBack<T> = Rc<RefCell<Vec<Point<T>>>>;
 
@@ -73,9 +81,9 @@ struct Record<T> {
     /// The points given since the last commit.
     acquire: Option<Point<T>>,
     release: Option<Point<T>>,
-    /// What each commit not applied yet attaches, the oldest first, one for each number: of the
-    /// commits that change the buffer alone.
-    waiting: VecDeque<(UpdateNumber, Held<T>)>,
+    /// What each commit not applied yet attaches, the oldest first: of the commits that change the
+    /// buffer alone, and that can still show it.
+    waiting: VecDeque<(Asked, Held<T>)>,
     /// That of the buffer shown.
     shown: Held<T>,
 }
@@ -193,19 +201,33 @@ impl<T: Clone + PartialEq> ExplicitSync<T> {
         }
     }
 
-    /// The client of `surface` asks for the commit numbered `commit`, asked only for a surface that has
-    /// had an object, and which does `attached` to its buffer: the point to wait for, none if the buffer
-    /// carries none; or a protocol error.
+    /// The client of `surface` asks for `commit`, asked only for a surface that has had an object, and which
+    /// does `attached` to its buffer: the point to wait for, none if the buffer carries none; or a protocol
+    /// error.
     pub(crate) fn pre_commit(
         &mut self,
         surface: &ObjectId,
         attached: Attached,
-        commit: impl FnOnce() -> UpdateNumber,
+        commit: impl FnOnce() -> Asked,
     ) -> Result<Option<Point<T>>, ProtocolError> {
         let Some(record) = self.by_surface.get_mut(surface) else {
             return Ok(None);
         };
+        let mut commit = commit();
         let points = (record.acquire.take(), record.release.take());
+        // A window's commit takes what its synchronised subsurface attached and did not commit yet
+        // (`docs/debt.md`): the points are that buffer's, shown already.
+        let taken_early = attached == Attached::Nothing
+            && commit.taken_by.is_some()
+            && points.0.is_some()
+            && points.1.is_some();
+        let attached = if taken_early {
+            // It shows: the next commit does not replace it.
+            commit.taken_by = None;
+            Attached::Dmabuf
+        } else {
+            attached
+        };
         let points = match &record.object {
             Some(object) => {
                 checked(points, attached).map_err(|(error, why)| error.on(object.clone(), why))?
@@ -222,13 +244,13 @@ impl<T: Clone + PartialEq> ExplicitSync<T> {
                 given_back: Rc::clone(&self.given_back),
             })
         });
-        let commit = commit();
-        match record.waiting.back_mut() {
-            // A synchronised subsurface's, that its parent has not taken: it never shows.
-            Some((of, replaced)) if *of == commit => *replaced = held,
-            _ => record.waiting.push_back((commit, held)),
-        }
-        Ok(acquire)
+        // A synchronised subsurface's image that its parent has not taken never shows.
+        let is_replaced = |(before, _): &mut (Asked, Held<T>)| {
+            commit.taken_by.is_some() && before.taken_by == commit.taken_by
+        };
+        record.waiting.pop_back_if(is_replaced);
+        record.waiting.push_back((commit, held));
+        Ok(acquire.filter(|_| !taken_early))
     }
 
     /// The state of `surface` applied through its commit `commit`, asked only for a surface that has had
@@ -245,7 +267,7 @@ impl<T: Clone + PartialEq> ExplicitSync<T> {
             return;
         }
         let commit = commit();
-        while let Some((_, held)) = record.waiting.pop_front_if(|(of, _)| *of <= commit) {
+        while let Some((_, held)) = record.waiting.pop_front_if(|(of, _)| of.number <= commit) {
             record.shown = held;
         }
     }

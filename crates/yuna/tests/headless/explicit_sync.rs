@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rustix::event::{EventfdFlags, eventfd};
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::wp::linux_drm_syncobj::v1::client::{
     wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
     wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
@@ -105,6 +106,8 @@ fn timeline_file(number: u32) -> File {
     sealed_memory_file(&[TIMELINE, number])
 }
 
+type Subsurface = (WlSurface, WpLinuxDrmSyncobjSurfaceV1);
+
 /// A client whose window gives points with its buffers.
 struct Explicit {
     client: Client,
@@ -124,7 +127,8 @@ impl Explicit {
         let manager = client.bind_explicit_sync();
         let window = client.open_window(compositor);
         client.ack(window);
-        let points = client.points_of(&manager, window);
+        let surface = client.window(window).surface.clone();
+        let points = client.points_of(&manager, &surface);
         let [drawn, first, second] = [DRAWN, GIVEN_BACK[0], GIVEN_BACK[1]]
             .map(|number| client.import_timeline(&manager, &timeline_file(number)));
         // What it made of the global outlives it.
@@ -148,6 +152,31 @@ impl Explicit {
             .set_release_point(&self.given_back[buffer], 0, point);
         self.client.commit(self.window);
         self.settle(compositor);
+    }
+
+    /// Adds a synchronised subsurface to the window, whose points are given apart.
+    fn add_subsurface(&mut self, compositor: &mut Compositor) -> Subsurface {
+        let added = self.client.add_subsurface(self.window);
+        self.client.commit(self.window);
+        self.settle(compositor);
+        self.client.subsurface(added).role.set_sync();
+        let surface = self.client.subsurface(added).surface.clone();
+        let manager = self.client.bind_explicit_sync();
+        let points = self.client.points_of(&manager, &surface);
+        manager.destroy();
+        (surface, points)
+    }
+
+    fn attach_to(&mut self, (surface, _): &Subsurface, colour: u32) {
+        let shared = shared_buffer(&mut self.client, colour);
+        surface.attach(Some(&shared), 0, 0);
+        surface.damage_buffer(0, 0, SHARED_SIDE, SHARED_SIDE);
+    }
+
+    /// Of a buffer drawn at `point`, given back at the same of the second buffer's timeline.
+    fn give_points(&self, points: &WpLinuxDrmSyncobjSurfaceV1, point: u32) {
+        points.set_acquire_point(&self.drawn, 0, point);
+        points.set_release_point(&self.given_back[1], 0, point);
     }
 
     fn settle(&mut self, compositor: &mut Compositor) {
@@ -265,6 +294,126 @@ fn what_never_shows_comes_back_and_nothing_is_kept_of_a_client_gone() {
     assert_rests(&mut compositor);
 }
 
+/// Images of a synchronised subsurface that others replace before its window commits: each comes back at
+/// once, for its client may wait for a free one before it commits the window.
+#[test]
+fn a_synchronised_subsurfaces_replaced_images_come_back_at_once() {
+    let mut compositor = manual_compositor();
+    let timelines = Timelines::default();
+    compositor.offer_explicit_sync(timelines.clone());
+    let Some(mut client) = Explicit::connect(&mut compositor) else {
+        return;
+    };
+    timelines.drawn(DRAWN, 4);
+    client.commit(&mut compositor, GREEN, (0, 1));
+    let subsurface = client.add_subsurface(&mut compositor);
+    for point in 2..=5 {
+        // The last is not drawn yet.
+        client.attach_to(&subsurface, BLUE);
+        client.give_points(&subsurface.1, point);
+        subsurface.0.commit();
+        client.settle(&mut compositor);
+    }
+    let reached = |point| {
+        timelines
+            .0
+            .borrow()
+            .reached
+            .contains(&(GIVEN_BACK[1], point))
+    };
+    assert_eq!([2, 3, 4, 5].map(reached), [true, true, true, false]);
+
+    client.client.commit(client.window);
+    client.settle(&mut compositor);
+    assert_eq!(
+        shown(&mut compositor),
+        GREEN,
+        "it waits with its subsurface"
+    );
+    timelines.drawn(DRAWN, 5);
+    client.settle(&mut compositor);
+    assert_eq!(shown(&mut compositor), BLUE);
+    assert!(!reached(5), "it shows");
+}
+
+/// A window that commits between what its synchronised subsurface attaches and that subsurface's commit
+/// takes the image with it, whether its points were given or not: the client did nothing wrong, and its
+/// buffer comes back once another shows.
+#[test]
+fn a_window_that_commits_before_its_subsurface_ends_no_client() {
+    for points_first in [true, false] {
+        let mut compositor = manual_compositor();
+        let timelines = Timelines::default();
+        compositor.offer_explicit_sync(timelines.clone());
+        let Some(mut client) = Explicit::connect(&mut compositor) else {
+            return;
+        };
+        timelines.drawn(DRAWN, 9);
+        client.commit(&mut compositor, GREEN, (0, 1));
+        let subsurface = client.add_subsurface(&mut compositor);
+        client.attach_to(&subsurface, BLUE);
+        if points_first {
+            client.give_points(&subsurface.1, 2);
+        }
+        client.client.commit(client.window);
+        client.settle(&mut compositor);
+        if !points_first {
+            client.give_points(&subsurface.1, 2);
+        }
+        subsurface.0.commit();
+        client.client.commit(client.window);
+        client.settle(&mut compositor);
+        assert_eq!(shown(&mut compositor), BLUE);
+        assert!(!timelines.is_reached(GIVEN_BACK[1], 2), "it shows");
+
+        client.attach_to(&subsurface, RED);
+        client.give_points(&subsurface.1, 3);
+        subsurface.0.commit();
+        client.client.commit(client.window);
+        client.settle(&mut compositor);
+        assert_eq!(shown(&mut compositor), RED);
+        assert!(timelines.is_reached(GIVEN_BACK[1], 2));
+        assert!(!timelines.is_reached(GIVEN_BACK[1], 3), "it shows");
+    }
+}
+
+/// A frame reads the buffer of a surface that goes, or of a client that leaves: its point is reached once
+/// the GPU has done with it, and not before.
+#[test]
+fn a_frame_keeps_the_point_of_a_surface_or_a_client_gone() {
+    for leaves in [false, true] {
+        let mut compositor = manual_compositor();
+        let timelines = Timelines::default();
+        compositor.offer_explicit_sync(timelines.clone());
+        let Some(mut client) = Explicit::connect(&mut compositor) else {
+            return;
+        };
+        timelines.drawn(DRAWN, 9);
+        compositor.hold_frames(HeldFrames::InFlight);
+        client.commit(&mut compositor, GREEN, (0, 1));
+        assert!(compositor.is_drawing());
+        let mut round = || {
+            let round = compositor.dispatch(Some(Duration::ZERO));
+            round.expect("the compositor dispatches");
+        };
+        if leaves {
+            drop(client);
+        } else {
+            client.client.close(client.window);
+            client.client.destroy_surface(client.window);
+            client.client.send();
+        }
+        for _ in 0..3 {
+            round();
+        }
+        assert!(!timelines.is_reached(GIVEN_BACK[0], 1), "leaves: {leaves}");
+        compositor.hold_frames(HeldFrames::Free);
+        let round = compositor.dispatch(Some(Duration::ZERO));
+        round.expect("the compositor dispatches");
+        assert!(timelines.is_reached(GIVEN_BACK[0], 1), "leaves: {leaves}");
+    }
+}
+
 /// Each ends its client alone: a file that is no timeline, and points given with shared memory.
 #[test]
 fn a_file_that_is_no_timeline_and_a_buffer_that_carries_no_point_are_errors() {
@@ -287,7 +436,8 @@ fn a_file_that_is_no_timeline_and_a_buffer_that_carries_no_point_are_errors() {
     let manager = client.bind_explicit_sync();
     let window = client.open_window(&mut compositor);
     client.ack(window);
-    let points = client.points_of(&manager, window);
+    let surface = client.window(window).surface.clone();
+    let points = client.points_of(&manager, &surface);
     let timeline = client.import_timeline(&manager, &timeline_file(DRAWN));
     points.set_acquire_point(&timeline, 0, 1);
     points.set_release_point(&timeline, 0, 2);
