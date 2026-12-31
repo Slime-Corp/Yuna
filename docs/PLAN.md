@@ -57,7 +57,9 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
-  ([owner runs](owner-runs.md)); then the go for touch driven by a test ([the order](plan/README.md)).
+  ([owner runs](owner-runs.md)).
+- **Next: touch driven by a test**, on the owner's go of 2026-12-31, in a session that begins by writing its file
+  ([the order](plan/README.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.
