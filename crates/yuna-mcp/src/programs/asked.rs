@@ -350,6 +350,9 @@ impl Programs {
             return Err(ended());
         };
         let asked = init.seat.ask_signal(in_init, signal);
+        if asked.is_ok() && signal == Signal::STOP {
+            init.keep_frozen(in_init);
+        }
         let armed = asked.and_then(|request| {
             let limit = self.arm_limit(handle, seat, ANSWER_BOUND)?;
             Ok((request, limit))
@@ -361,9 +364,6 @@ impl Programs {
                 return Err(cannot_be_signalled(id, &error.to_string()));
             }
         };
-        if signal == Signal::STOP {
-            init.keep_frozen(in_init);
-        }
         self.asked = Some(Asked {
             seat,
             step: Step::Signal {
