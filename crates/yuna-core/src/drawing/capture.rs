@@ -4,10 +4,11 @@
 //!
 //! A capture asks an output's *newest* frame: the one its armed refresh draws, if a refresh is
 //! armed, since a commit or a change of the layout is on its way to the screen; else the frame
-//! its buffer holds, copied at once. A Wayland client's later frames of one session ask a *new*
-//! frame instead: they wait for a refresh that draws something (`screencopy.rs`). Nothing is
-//! drawn for a capture, but what shows at the pointer for one that asks it (`at_pointer.rs`): a
-//! capture waiting on an output at rest waits until something changes.
+//! its buffer holds, copied at once for an agent, at the next refresh for a Wayland client. A
+//! client's later frames of one session ask a *new* frame instead: they wait for a refresh that
+//! draws something (`screencopy.rs`). Nothing is drawn for a capture, but what shows at the pointer
+//! for one that asks it (`at_pointer.rs`): a capture waiting for something new on an output at rest
+//! waits until something changes.
 //!
 //! An agent's capture is an image whose pixels map to the output's logical units by its
 //! [`CaptureMapping`]: at the logical size a pixel is a unit, at the physical size a pixel is
@@ -939,12 +940,12 @@ impl State {
     /// Queues the waiting capture `capture`, which has the memory it needs, for its output's next
     /// refresh, or the next that draws something for a client that copied what the output shows
     /// already; or for its frame in flight, if nothing newer waits to be drawn. A capture of the
-    /// newest frame arms that refresh when none is armed: due at once on an idle output, and drawing
-    /// nothing new, so that a client asking frames again and again costs one copy a refresh at most.
-    /// An agent's, one at a time, is copied at once instead, unless the output lost its frame to a
-    /// drawing that failed: a refresh then draws it again. One that asks what shows at the pointer
-    /// waits for a refresh, which draws that for it, and none comes sooner nor later for it
-    /// ([`State::arm_late_refresh`]); and first for the cursor's picture, if that is still to read.
+    /// newest frame arms a refresh for captures alone when none is armed ([`State::arm_late_refresh`]):
+    /// a client asking frames again and again costs one copy a refresh at most, and puts off no
+    /// program's frame. An agent's, one at a time, is copied at once instead. If the output lost its
+    /// frame to a drawing that failed, a refresh draws it again for either. One that asks what shows
+    /// at the pointer always waits for a refresh, which draws that for it; and first for the cursor's
+    /// picture, if that is still to read.
     pub(crate) fn capture_ready(&mut self, capture: u64) {
         let mut waiting = self.captures.pending.iter();
         let Some(at) = waiting.position(|pending| pending.capture == capture) else {
@@ -978,14 +979,13 @@ impl State {
         let pending = &self.captures.pending[at];
         let has_it = self.last_shown(pending) == Some(self.shown_on(index, with_pointer));
         let shown = &self.outputs[index];
-        // One for captures alone counts for those that ask the pointer: it is late for the others.
-        let armed = match shown.refresh_wanted {
-            _ if self.clock.is_armed(Deadline::Refresh(output)) => {
-                with_pointer || !shown.armed_late
-            }
-            Some(wanted) => with_pointer || !wanted.late,
-            None => false,
+        let (is_armed, for_captures_alone) = match shown.refresh_wanted {
+            _ if self.clock.is_armed(Deadline::Refresh(output)) => (true, shown.armed_late),
+            Some(wanted) => (true, wanted.late),
+            None => (false, false),
         };
+        // One for captures alone brings nothing newer than the output has.
+        let news_comes = is_armed && !for_captures_alone;
         let pending = &mut self.captures.pending[at];
         pending.output = Some(output);
         pending.new_content = has_it;
@@ -996,7 +996,7 @@ impl State {
                 // It has nothing to give yet: the next cursor to read is waited for anew.
                 pending.cursor_wait_ends = None;
             }
-            if !pending.new_content && !armed {
+            if !pending.new_content && !is_armed {
                 self.note_draw_cause(output, crate::rest::DrawCause::Capture);
                 self.arm_late_refresh(output);
             }
@@ -1004,21 +1004,23 @@ impl State {
         }
         // New to whoever asks: it was not drawn when the last capture was copied.
         if let Some(frame) = shown.frame_to_show()
-            && (pending.new_content || !armed)
+            && (pending.new_content || !news_comes)
         {
             pending.frame = Some(frame);
             return;
         }
-        if pending.new_content || armed {
+        if pending.new_content || news_comes {
             return;
         }
-        if matches!(pending.destination, Destination::Agent { .. }) && shown.target.holds_a_frame()
-        {
+        if !shown.target.holds_a_frame() {
+            self.schedule_refresh(output, crate::rest::DrawCause::Capture);
+        } else if matches!(pending.destination, Destination::Agent { .. }) {
             let last = shown.last_refresh;
             let capture = self.captures.pending.remove(at);
             self.copy(index, &mut vec![capture], last);
-        } else {
-            self.schedule_refresh(output, crate::rest::DrawCause::Capture);
+        } else if !is_armed {
+            self.note_draw_cause(output, crate::rest::DrawCause::Capture);
+            self.arm_late_refresh(output);
         }
     }
 

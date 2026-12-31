@@ -194,10 +194,10 @@ impl State {
         self.arm_refresh_from(output, self.clock.now(), false);
     }
 
-    /// Arms `output`'s next refresh, unless it is armed already, for captures that ask what shows at
-    /// the pointer, with nothing to draw on the output itself: it runs at the refresh it aims at, not
-    /// its lead before, and shows nothing there, so it moves no other's. Whatever else arms one before
-    /// has it as if this one were not, and takes the captures.
+    /// Arms `output`'s next refresh, unless it is armed already, for captures alone, with nothing to
+    /// draw on the output itself: it runs at the refresh it aims at, not its lead before, and shows
+    /// nothing there, so it moves no other's. Whatever else arms one before has it as if this one were
+    /// not, and takes the captures.
     pub(crate) fn arm_late_refresh(&mut self, output: OutputId) {
         self.arm_refresh_from(output, self.clock.now(), true);
     }

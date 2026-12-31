@@ -9,7 +9,7 @@
 //! `wl_shm` buffer of `XRGB8888` or `ARGB8888`, or a dmabuf of `XRGB8888` where the renderer copies
 //! into one, with what shows at the pointer if `overlay_cursor` asks it (`at_pointer.rs`). `copy` takes the output's newest
 //! frame, at its next refresh, armed if needed, as an `ext-image-copy-capture-v1` session's first
-//! frame does. `copy_with_damage` takes a frame the manager object has not copied yet: at once if
+//! frame does. `copy_with_damage` takes a frame the manager object has not copied yet: as `copy` does if
 //! the output drew since that manager's last copy of this region, or for its first; otherwise at the next
 //! refresh that draws something, so that a client waiting costs nothing at rest. Whatever the
 //! region, any change of the output answers: uwui's tools ask one pixel to know that a frame came.

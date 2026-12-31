@@ -55,8 +55,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
-  ([owner runs](owner-runs.md)); whether a capture of an output at rest may delay a program's
-  frame, or be answered a refresh later ([debt](debt.md)); then the go for `ext-session-lock-v1`, which has no file yet,
+  ([owner runs](owner-runs.md)); then the go for `ext-session-lock-v1`, which has no file yet,
   and for touch driven by a test ([the order](plan/README.md)).
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28

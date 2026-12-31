@@ -1254,3 +1254,60 @@ fn frames_destroyed_while_their_memory_is_made_are_bounded() {
     }
     assert!(most <= MAX_CAPTURE_SESSIONS_PER_CLIENT, "{most} at once");
 }
+
+/// When a program that draws `after` an output at `mode` was at rest is shown, from its commit; if
+/// `copied`, a client asked a copy of the picture at rest before.
+fn shown_after_a_rest(mode: OutputMode, after: Duration, copied: bool) -> Duration {
+    let mut story = Story::new(ClockMode::Manual);
+    let output = story.output;
+    let changed = story.compositor.configure_output(output, mode);
+    changed.expect("the output changes its mode");
+    story.settle();
+    let name = story.name();
+    let mut capture = story.wlr();
+    let ask = |capture: &mut WlrCaptureClient, with_damage| {
+        let frame = capture.frame(&name, None);
+        capture.copy(frame, Format::Xrgb8888, WHOLE, with_damage);
+        frame
+    };
+    let known = ask(&mut capture, true);
+    story.serve_wlr(&mut capture);
+    assert!(capture.events(known).ready());
+    let rest = Duration::from_millis(1_003);
+    story.compositor.advance(rest).expect("the clock moves");
+    let mut next = ask(&mut capture, !copied);
+    capture.roundtrip(&mut story.compositor);
+    for by in [Duration::ZERO, after, Duration::ZERO] {
+        story.compositor.advance(by).expect("the clock moves");
+    }
+    capture.roundtrip(&mut story.compositor);
+    if capture.events(next).ready() {
+        // The picture at rest, before the program drew.
+        assert_eq!(capture.pixel(next, 100, 100), RED_IN_MEMORY);
+        next = ask(&mut capture, true);
+        capture.roundtrip(&mut story.compositor);
+    } else {
+        // 60 Hz is the slowest rate asked.
+        assert!(!copied || after < Duration::from_millis(17), "{after:?}");
+    }
+    let committed = story.compositor.now();
+    story.commit(BLUE);
+    story.serve_wlr(&mut capture);
+    assert_eq!(capture.pixel(next, 100, 100), BLUE_IN_MEMORY, "{after:?}");
+    capture.events(next).presented.expect("a time") - committed
+}
+
+/// A program that draws after a client asked a copy of the picture that an output at rest shows is
+/// shown when it would be without that copy, whenever it draws, at a fixed rate and a variable one.
+#[test]
+fn a_copy_of_an_output_at_rest_delays_no_frame() {
+    let fast = OutputMode::new(WHOLE.0, WHOLE.1, 240.0, 1.0).expect("a mode");
+    let variable = fast.with_vrr(48.0).expect("a range");
+    for mode in [small_output(), variable] {
+        for after in (0..36).step_by(3).map(Duration::from_millis) {
+            let alone = shown_after_a_rest(mode, after, false);
+            let with_a_copy = shown_after_a_rest(mode, after, true);
+            assert_eq!(with_a_copy, alone, "{mode:?}, {after:?}");
+        }
+    }
+}

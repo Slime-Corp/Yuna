@@ -59,7 +59,7 @@ pub(crate) fn output_pixel(compositor: &mut Compositor, x: i32, y: i32) -> [u8; 
 }
 
 /// A session is told the output's physical size and `wl_shm`'s two formats; its first frame is the frame
-/// the output holds, ready at once with full damage and the time of its boundary, in the
+/// the output holds, ready at the next refresh with full damage and the time of its boundary, in the
 /// buffer's own order of bytes.
 #[test]
 fn a_client_captures_its_seats_output_into_its_buffer() {
@@ -73,7 +73,7 @@ fn a_client_captures_its_seats_output_into_its_buffer() {
     assert_eq!(events.formats, [Format::Argb8888, Format::Xrgb8888]);
     assert_eq!((events.done, events.stopped), (1, false));
 
-    // A session's first frame comes at once; each format gets a session of its own.
+    // A session's first frame waits for nothing new; each format gets a session of its own.
     for format in [Format::Argb8888, Format::Xrgb8888] {
         let session = capture.start_session("HEADLESS-1");
         let frame = capture.capture(session, format, 640, 360);

@@ -1000,7 +1000,8 @@ before the request returns.
 
 A capture copies an output's *newest frame*
 ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)): the frame its armed refresh
-draws, if one is armed, else the frame its buffer holds. Nothing is drawn for a capture, but what shows at the
+draws, if one is armed, else the frame its buffer holds: at once for an agent, at the next refresh for a client, which puts
+off no program's frame. Nothing is drawn for a capture, but what shows at the
 pointer for one that asks it: the refresh that gives its frame draws it apart, over what the output shows there, and the copy
 lays it over the output's image ([`at_pointer.rs`](../crates/yuna-core/src/drawing/at_pointer.rs)).
 A cursor that a program only names is read from the machine's theme by a task of one read, `yuna-cursors`, which the capture waits for

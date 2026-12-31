@@ -303,6 +303,33 @@ fn a_frame_that_failed_is_drawn_again_by_itself() {
     assert_rests(&mut story.compositor);
 }
 
+/// A client's capture asked once a frame failed has the output drawn again for it, sooner than it
+/// would be by itself.
+#[test]
+fn a_clients_capture_has_a_failed_frame_drawn_again() {
+    let mut story = Story::new(ClockMode::Manual);
+    let name = story.name();
+    let mut wlr = story.wlr();
+    let failed = story.failed();
+    story.compositor.fail_renderer(Fault::Submission);
+    story.commit(BLUE);
+    while story.failed() == failed {
+        let next = story.compositor.next_deadline().expect("a refresh is due");
+        let wait = next.saturating_sub(story.compositor.now());
+        story.compositor.advance(wait).expect("the clock moves");
+    }
+    let asked_at = story.compositor.now();
+    let frame = wlr.frame(&name, None);
+    wlr.copy(frame, Format::Xrgb8888, WHOLE, false);
+    story.serve_wlr(&mut wlr);
+    let events = wlr.events(frame);
+    assert!(events.ready(), "{events:?}");
+    let waited = events.presented.expect("a time") - asked_at;
+    assert!(waited < Duration::from_millis(500), "{waited:?}");
+    assert_eq!(wlr.pixel(frame, 100, 100)[..3], [255, 0, 0]);
+    story.assert_over();
+}
+
 /// A capture of a story's window, asked after `command` and before the windows are arranged again, is
 /// refused at the refresh that arranges them, whose drawing fails, not once the output is drawn again.
 /// Gives why.
