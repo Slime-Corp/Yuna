@@ -686,7 +686,7 @@ impl State {
         match place {
             MenuPlace::With { parent, .. } => {
                 if self.committed_content {
-                    self.x11_menu_changed_beside(server, window);
+                    self.x11_menu_changed_beside(server, window, surface);
                 }
                 if let Some(root) = self.x11_root(server, parent) {
                     self.schedule_for_commit(&root, std::slice::from_ref(surface));
@@ -732,12 +732,21 @@ impl State {
     }
 
     /// The menu `window`, drawn with its window, has something new to show: the outputs beside that show it
-    /// draw again. The others may have shown it until now, larger: they look, and draw if they did.
-    fn x11_menu_changed_beside(&mut self, server: u64, window: Window) {
+    /// draw again. If its size changed, the others may have shown it until now: they look, and draw if they
+    /// did.
+    fn x11_menu_changed_beside(&mut self, server: u64, window: Window, surface: &WlSurface) {
         if self.outputs.len() < 2 {
             return;
         }
-        let seat = self.x11.servers.get(&server).map(|record| record.seat);
+        let Some(record) = self.x11.servers.get_mut(&server) else {
+            return;
+        };
+        let size = render::x11_surface_size(surface, record.scale).map(|size| (size.w, size.h));
+        let Some(x11_window) = record.windows.get_mut(&window) else {
+            return;
+        };
+        let is_resized = std::mem::replace(&mut x11_window.menu_drawn, size) != size;
+        let seat = Some(record.seat);
         let beside =
             |output: &&OutputState| Some(output.seat) == seat && !output.is_to_be_covered();
         let shows = |output: &OutputState| {
@@ -750,7 +759,7 @@ impl State {
         for (output, shows) in outputs {
             if shows {
                 self.schedule_refresh_for_content(output, cause);
-            } else {
+            } else if is_resized {
                 self.arm_refresh(output);
             }
         }

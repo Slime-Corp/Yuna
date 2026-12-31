@@ -8,7 +8,8 @@
 //!
 //! It knows surfaces by their ids, and tells nobody anything: `popups.rs` does.
 
-use rustc_hash::FxHashMap;
+use std::collections::HashMap;
+
 use yuna_types::OutputId;
 use yuna_wayland::ObjectId;
 
@@ -72,9 +73,9 @@ pub(crate) enum Refused {
 #[derive(Debug)]
 pub(crate) struct Popups<T> {
     /// Each root's, in the order that they opened: back to front. None is empty.
-    of_root: FxHashMap<ObjectId, Vec<Popup<T>>>,
+    of_root: HashMap<ObjectId, Vec<Popup<T>>>,
     /// The root of each popup.
-    roots: FxHashMap<ObjectId, ObjectId>,
+    roots: HashMap<ObjectId, ObjectId>,
     /// How many popups opened.
     opened: u64,
 }
@@ -82,8 +83,8 @@ pub(crate) struct Popups<T> {
 impl<T> Default for Popups<T> {
     fn default() -> Self {
         Popups {
-            of_root: FxHashMap::default(),
-            roots: FxHashMap::default(),
+            of_root: HashMap::new(),
+            roots: HashMap::new(),
             opened: 0,
         }
     }

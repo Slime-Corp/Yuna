@@ -136,6 +136,9 @@ read again.
   client's commit forgets them before the window closes. Kept: such a window was never seen.
 - A popup of a window shown on no output is placed without constraint, and stays so once the window shows, unless it is reactive or
   asks again. Kept: menus open on windows that are seen.
+- A popup that only its subsurface reached the output beside with is told that it left that output at its next commit or its window's next move, not as the
+  subsurface goes (`state.rs`, `subsurface_gone`): Smithay tells of it before the tree has changed. The picture is right at once. Paid at M2.16, with
+  Yuna's own subsurfaces.
 - A subsurface whose parent's surface is destroyed, and that lives on, is not told that it left its output, and counts as shown there:
   Smithay cuts it from its parent before Yuna hears of it. Shown again elsewhere, it is told the new output and still not that it left
   the old: its client may draw it for the finer of the two scales. Taken up with the surfaces' own store at Stage 2a, M2.16 (the store,
@@ -1078,6 +1081,10 @@ Yuna's code were not traced, but where one is named.
 
 ## Architecture
 
+- Some thirty maps of the core are keyed by a client's object id and hash with rustc-hash, against [the rule](rules/core.md): in `colour`, `dmabuf`,
+  `explicit_sync`, `output_objects`, `presentation`, `scale`, `screencopy`, `security_context`, `viewporter`, `virtual_input`, `wlr_screencopy` and
+  `seat_events.rs`. A client that chooses its ids so that they collide makes its own requests slow, and the frames that read these maps. No program
+  does; the windows', the popups' and `xdg_shell`'s have the standard hash since M2.13. Paid at M2.16, whose store of surfaces most of them join.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
@@ -1160,7 +1167,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - The random requests with animations and images drawn late find now and then a frame whose scene draws
   again only what an opaque window hides, where Smithay draws nothing: the check of
   `crates/yuna-core/src/drawing/scene/check` stops, and the test fails
-  ([#57](https://github.com/Slime-Corp/Yuna/issues/57), with the case). Seen once, on 2026-12-29, and older than
+  ([#57](https://github.com/Slime-Corp/Yuna/issues/57), with the cases). Seen on 2026-12-29 and on 2026-12-31, and older than
   M2.10; its cause is not looked for. For the owner: its milestone. Until then, a CI job that
   fails on this message, compared with the ticket's, is run again.
 - A latch walks every visible node and compares each entry with its record, so that a change of
