@@ -186,7 +186,7 @@ fn a_bar_that_moves_takes_its_menu_with_it() {
     let empty = pixel_at(&mut compositor, output, 1200, 900);
     let menu = shell.show_menu(&mut compositor, (bar, (0, 0, 100, 40)), None);
 
-    let mut shows_at = |compositor: &mut Compositor, shell: &mut LayerClient, x: f64, y: f64| {
+    let shows_at = |compositor: &mut Compositor, shell: &mut LayerClient, x: f64, y: f64| {
         settle(compositor);
         // At the menu's corners, just inside then just outside.
         let inside = [(x + 1.0, y + 1.0), (x + 99.0, y + 199.0)];
