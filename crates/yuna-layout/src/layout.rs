@@ -24,7 +24,7 @@
 //! by the operation that sets it. The windows changed are noted, for whoever follows them
 //! ([`Layout::take_changed`]). The invariants' check compares the records with the workspaces.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -50,8 +50,8 @@ pub struct Layout {
     windows: Windows,
     /// The windows whose state changed since they were last taken; none that closed.
     changed: FxHashSet<WindowId>,
-    /// The windows apart before the operation, empty between two: its memory alone is kept.
-    apart_before: Vec<WindowId>,
+    /// The memory of a list of windows apart ([`Seat::apart`]), empty between two operations.
+    apart_spare: Vec<(WindowId, WindowState)>,
     /// The ids of the workspaces and columns the model creates, for all seats.
     ids: Ids,
 }
@@ -78,11 +78,18 @@ pub(crate) struct WindowRecord {
     floating_rect: Option<Rect>,
     /// It floated before going fullscreen, and floats again when it leaves fullscreen.
     float_after_fullscreen: bool,
-    /// It is among its seat's windows apart ([`Seat::apart`]).
-    is_apart: bool,
 }
 
 impl WindowRecord {
+    /// Whether its workspace held it apart ([`Seat::apart`]), by its recorded state.
+    fn is_apart(&self) -> bool {
+        let state = WindowState {
+            fake_fullscreen: false,
+            ..self.state
+        };
+        state != WindowState::default()
+    }
+
     /// Puts `state`, that its workspace gives it, in the record; says whether that changes it.
     fn set_state(&mut self, state: WindowState) -> bool {
         // A window floats back on leaving fullscreen only through `set_fullscreen`; fullscreen
@@ -107,9 +114,9 @@ struct Seat {
     detached: Vec<Workspace>,
     /// Special workspaces not shown.
     hidden_specials: Vec<Workspace>,
-    /// Its windows whose recorded state is not the default one ([`Layout::record_states`]); one that
-    /// closed, until the operation ends.
-    apart: Vec<WindowId>,
+    /// Its windows that their workspaces hold in another state than the default one, each with that state,
+    /// as the last operation left them ([`Layout::record_states`]).
+    apart: Vec<(WindowId, WindowState)>,
 }
 
 impl Seat {
@@ -203,7 +210,7 @@ impl Layout {
             seats: Vec::new(),
             windows: Windows::default(),
             changed: FxHashSet::default(),
-            apart_before: Vec::new(),
+            apart_spare: Vec::new(),
             ids: Ids::default(),
         })
     }
@@ -489,38 +496,51 @@ impl Layout {
     }
 
     /// Puts each window's state in its record, as its workspace has it, and notes the windows whose
-    /// state changed ([`Layout::take_changed`]). Only the windows apart are read, those in another state
-    /// than the default now or before: a walk of them all would weigh on every operation.
+    /// state changed ([`Layout::take_changed`]). The windows apart, those in another state than the
+    /// default one, are compared with those the last operation left, and a record is searched only
+    /// where the two lists differ: to read every record, or that of each window apart on a seat whose
+    /// windows float, would weigh on every operation.
     fn record_states(&mut self, si: usize) {
-        let mut before = std::mem::take(&mut self.apart_before);
-        let mut now = std::mem::take(&mut self.seats[si].apart);
-        std::mem::swap(&mut before, &mut now);
-        for window in &before {
-            if let Some(record) = self.windows.get_mut(window) {
-                record.is_apart = false;
-            }
+        let mut now = std::mem::take(&mut self.apart_spare);
+        let seat = &mut self.seats[si];
+        for workspace in seat.workspaces() {
+            workspace.states_apart(|window, state| now.push((window, state)));
         }
-        for workspace in self.seats[si].workspaces() {
-            workspace.states_apart(|window, state| {
-                now.push(window);
-                if let Some(record) = self.windows.get_mut(&window) {
-                    record.is_apart = true;
-                    if record.set_state(state) {
-                        self.changed.insert(window);
-                    }
+        let before = &mut seat.apart;
+        let pairs = before.iter().zip(&now);
+        let start = pairs.take_while(|(was, is)| was == is).count();
+        let pairs = before[start..].iter().rev().zip(now[start..].iter().rev());
+        let end = pairs.take_while(|(was, is)| was == is).count();
+        let old = &before[start..before.len() - end];
+        let new = start..now.len() - end;
+        let new = &mut now[new];
+
+        let mut stayed = 0;
+        for &(window, state) in new.iter() {
+            if let Some(record) = self.windows.get_mut(&window) {
+                stayed += usize::from(record.is_apart());
+                if record.set_state(state) {
+                    self.changed.insert(window);
                 }
-            });
-        }
-        for window in before.drain(..) {
-            if let Some(record) = self.windows.get_mut(&window)
-                && !record.is_apart
-                && record.set_state(WindowState::default())
-            {
-                self.changed.insert(window);
             }
         }
-        self.seats[si].apart = now;
-        self.apart_before = before;
+        // Some of the old ones closed, or are apart no longer.
+        if stayed < old.len() {
+            new.sort_unstable_by_key(|&(window, _)| window);
+            for &(window, _) in old {
+                if new
+                    .binary_search_by_key(&window, |&(other, _)| other)
+                    .is_err()
+                    && let Some(record) = self.windows.get_mut(&window)
+                    && record.set_state(WindowState::default())
+                {
+                    self.changed.insert(window);
+                }
+            }
+        }
+        std::mem::swap(before, &mut now);
+        now.clear();
+        self.apart_spare = now;
     }
 
     /// Records whether `window` is fake fullscreen, which its workspace does not know.
@@ -1320,7 +1340,6 @@ impl Layout {
                 state: WindowState::default(),
                 floating_rect: None,
                 float_after_fullscreen: false,
-                is_apart: false,
             },
         );
         let home = match slot {
@@ -1597,15 +1616,13 @@ impl Layout {
         children: impl IntoIterator<Item = WindowId>,
         parent: WindowId,
     ) {
-        let mut seat = None;
+        // A child refused for its seat, which is not the parent's, may leave its own there.
+        let mut seats = BTreeSet::new();
         for child in children {
             let named = self.name_parent(child, Some(parent));
-            seat = named
-                .or_else(|_| self.name_parent(child, None))
-                .ok()
-                .or(seat);
+            seats.extend(named.or_else(|_| self.name_parent(child, None)));
         }
-        if let Some(si) = seat {
+        for si in seats {
             self.tidy(si);
         }
     }
@@ -2566,19 +2583,19 @@ impl Layout {
         self.check_ids()
     }
 
-    /// Each window's record has the state that its workspace gives it, the default one for a window that
-    /// its workspace does not hold apart.
+    /// Each window's record has the state that its workspace gives it, which is asked window by window: the
+    /// walk of the windows apart, that the records are written from, is not trusted here.
     fn check_window_states(&self) -> Result<(), String> {
-        let mut apart = FxHashMap::default();
+        let mut states = FxHashMap::default();
         for workspace in self.seats.iter().flat_map(Seat::workspaces) {
-            workspace.states_apart(|window, state| {
-                apart.insert(window, state);
-            });
+            for window in workspace.windows() {
+                states.insert(window, workspace.state_asked_alone(window));
+            }
         }
         for (window, record) in self.windows.iter() {
             let held = WindowState {
                 fake_fullscreen: record.state.fake_fullscreen,
-                ..apart.get(window).copied().unwrap_or_default()
+                ..states.get(window).copied().unwrap_or_default()
             };
             if record.state != held {
                 let recorded = record.state;

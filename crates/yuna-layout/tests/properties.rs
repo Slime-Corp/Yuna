@@ -939,7 +939,27 @@ fn run(options: Options, ops: &[Op]) -> Result<(), TestCaseError> {
         let before = format!("{layout:?}");
         let predicted = predicted_size(&layout, op);
         let strip_before = matches!(op, Op::Focus { .. }).then(|| strip_positions(&layout));
+        let states = |layout: &Layout| -> HashMap<WindowId, yuna_layout::WindowState> {
+            let windows = (1..=8u64).map(WindowId);
+            windows
+                .filter_map(|w| Some((w, layout.window_state(w)?)))
+                .collect()
+        };
+        let states_before = states(&layout);
         let result = apply(&mut layout, op);
+        let told: HashSet<WindowId> = layout.take_changed().collect();
+        let changed: HashSet<WindowId> = states(&layout)
+            .into_iter()
+            .filter(|(w, now)| states_before.get(w).copied().unwrap_or_default() != *now)
+            .map(|(w, _)| w)
+            .collect();
+        prop_assert_eq!(
+            told,
+            changed,
+            "step {}, {:?}: windows told changed",
+            step,
+            op
+        );
         if let Err(error) = layout.check_invariants() {
             return Err(TestCaseError::fail(format!(
                 "step {step}, {op:?}: invariant broken: {error}"

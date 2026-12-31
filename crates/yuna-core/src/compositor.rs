@@ -1597,8 +1597,7 @@ impl Compositor {
     /// ([ADR-0183](../../../docs/adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)).
     /// `after: None` and `limit: usize::MAX` give every window of the seat that matches.
     ///
-    /// Its cost: one walk of the layout for every window's state, never a search of a
-    /// workspace's windows for each; the windows walked in id order from `after`
+    /// Its cost: each window's state read from its record; the windows walked in id order from `after`
     /// up to the first one that matches past a full page, or to the last; the application id and
     /// process of a window of the seat read only when filtered by; and the windows it gives
     /// described, never every window, each one's workspace found among its seat's workspaces.

@@ -189,8 +189,8 @@ impl Workspace {
     }
 
     /// The windows whose state is not that of a tiled window like another, each with its state here:
-    /// what its record keeps ([`crate::Layout::window_state`]). Few in use, whatever the windows. Fake
-    /// fullscreen is no place here: always false.
+    /// what its record keeps ([`crate::Layout::window_state`]). Few in use, but on a seat whose
+    /// windows float. Fake fullscreen is no place here: always false.
     pub fn states_apart(&self, mut each: impl FnMut(WindowId, WindowState)) {
         let mut tiled = |window, fullscreen, full_width| {
             let state = WindowState {
@@ -228,6 +228,34 @@ impl Workspace {
         }
         for minimised in &self.minimised {
             each(minimised.window, minimised.place.state());
+        }
+    }
+
+    /// The state here of `window`, one of its own, asked of the tiling, the floating windows and the
+    /// minimised ones one by one: what [`Workspace::states_apart`] is checked against.
+    pub fn state_asked_alone(&self, window: WindowId) -> WindowState {
+        let minimised = self.minimised.iter().find(|m| m.window == window);
+        let (floating, pinned, fullscreen, full_width) = match minimised.map(|m| m.place) {
+            Some(Place::Tiled {
+                fullscreen,
+                full_width,
+                ..
+            }) => (false, false, fullscreen, full_width),
+            Some(Place::Floating { pinned, .. }) => (true, pinned, false, false),
+            None => (
+                self.floating.contains(window),
+                self.floating.is_pinned(window),
+                self.is_fullscreen(window),
+                self.is_full_width(window),
+            ),
+        };
+        WindowState {
+            floating,
+            pinned,
+            fullscreen,
+            full_width,
+            minimised: minimised.is_some(),
+            ..WindowState::default()
         }
     }
 

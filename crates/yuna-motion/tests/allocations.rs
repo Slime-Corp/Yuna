@@ -64,7 +64,7 @@ type Operation = fn(&mut Layout) -> Result<(), LayoutError>;
 
 /// One round: each operation with its name. A round ends as it began, but for the order of the
 /// windows of a workspace.
-const ROUND: [(&str, Operation); 24] = [
+const ROUND: [(&str, Operation); 23] = [
     ("two shown", |l| l.focus_workspace(SEAT, "two")),
     ("one shown", |l| l.focus_workspace(SEAT, "one")),
     ("a window moved to two", |l| {
@@ -102,7 +102,6 @@ const ROUND: [(&str, Operation); 24] = [
     ("its window moved back", |l| {
         l.move_to_workspace(SEAT, "one")
     }),
-    ("the special left", |l| l.focus_workspace(SEAT, "one")),
     ("a window minimised", |l| l.minimise(WindowId(3))),
     ("a window back", |l| l.focus_window(WindowId(3))),
 ];

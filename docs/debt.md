@@ -882,9 +882,10 @@ Yuna's code were not traced, but where one is named.
 - A frame of a client's makes Yuna's own code allocate nothing, once warm, nor does following a change of
   the layout: its arrangement, its motion and its drawing. The parity script's `motion`, whose windows are moved every few frames, still counts 2.4 blocks a frame, some 57 a change:
   what wayland-server makes to read the clients' answers and Smithay's buffer handler to take their buffers, and an agent's call with the
-  events and the answer it reads, where the layout's operation itself was not told apart. The target is none on a moving frame too, counted at each push
+  events and the answer it reads, where the layout's operation itself was not told apart. The target is none on a moving frame too, but for an agent's
+  call, whose text is its own, counted at each push
   ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). Smithay's part is paid when it leaves (M2.19), wayland-server's by M2.25
-  (Wayland's wire); the call's stay.
+  (Wayland's wire).
 - The parity script's "context switches at rest" is not free of the machine's load, though its
   threshold rests on a spread of 0: on 2026-12-24, beside other builds, 4 runs of 17 read 3 in
   place of 2, the pinned baseline's `idle` among them, and the verdict was "worse". Repeated 7
