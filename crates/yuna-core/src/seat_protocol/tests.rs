@@ -568,9 +568,8 @@ fn a_wl_touch_is_told_of_the_fingers_whose_touch_it_heard_begin() {
     let mut seat = seat_with(true, true);
     seat.set_touch(true);
     let mut told = Told::default();
-    assert!(!seat.hears_touch(CLIENT));
     make_touch(&mut seat, 1, 2.0);
-    assert!(seat.hears_touch(CLIENT));
+    assert!(!seat.hears_finger(CLIENT, 0));
     for event in [finger_down(0), TOUCH_FRAME] {
         tell(&mut seat, &event, &mut told).expect("told");
     }

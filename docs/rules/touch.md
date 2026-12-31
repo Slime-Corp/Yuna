@@ -24,9 +24,9 @@ reading is owed, is [the seat's](seat.md). No real touchscreen is read yet: fing
 - **It never moves the pointer**, nor makes a program believe that it did. A program that does not read `wl_touch` is told nothing, and
   the tool says so (`heard`): an agent then uses `pointer`. Refused: a pointer imitated for it, which hides from a test
   that the program knows no touch.
-- **Put down, it counts as a button pressed**: it focuses the window under it before its program is told, its serial opens a
-  menu or activates a window, and, put outside the menus open, it dismisses them, then touches what is there. Its lift
-  answers nothing: a menu opened as a tap ends names the tap's `down`. Checked by `a_menu_opens_by_a_finger_and_closes_by_another`.
+- **Put down, it counts as a button pressed**: it focuses the window under it, its serial opens a
+  menu or activates a window, and, put outside the menus open, it dismisses them, then touches what is there. Its lift opens
+  and activates nothing: a menu opened as a tap ends names the tap's `down`. Checked by `a_menu_opens_by_a_finger_and_closes_by_another`.
 - **It starts no drag and drop yet** ([debt](../debt.md)): a request that names a finger does nothing. Checked by
   `a_finger_starts_no_drag`.
 
@@ -34,7 +34,8 @@ reading is owed, is [the seat's](seat.md). No real touchscreen is read yet: fing
 
 - **What fingers do at once is one call, done whole or not at all, and one `frame` for each program**: a pinch read a finger at a
   time is a turn, then a move. In a call, each finger is put down after the one before is told: a menu that the first dismisses is
-  gone for the second. Checked by `a_pinch_is_read_one_frame_a_step` and `a_call_is_done_whole_or_not_at_all`.
+  gone for the second. Checked by `a_pinch_is_read_one_frame_a_step`, `a_call_is_done_whole_or_not_at_all` and
+  `a_finger_that_closes_a_menu_bares_what_the_next_is_put_on`.
 - **At most 16 are down** (`MAX_FINGERS`), and one more is refused, as one named twice, down already or not down.
 - **A program knows a finger by the lowest number free**, never by its caller's, which may be any.
 - **A `wl_touch` hears only of the fingers whose `down` it heard**: one made while a finger is down would be told the end of a

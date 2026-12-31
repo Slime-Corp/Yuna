@@ -28,10 +28,11 @@ impl SeatProtocol {
         self.capabilities.touch = touch;
     }
 
-    /// Whether `client` hears of the fingers put on its surfaces: it has a `wl_touch`.
-    pub(crate) fn hears_touch(&self, client: ClientId) -> bool {
+    /// Whether `client` hears of the finger that it knows by `id`: a `wl_touch` of its heard it put
+    /// down. One made since hears nothing of it.
+    pub(crate) fn hears_finger(&self, client: ClientId, id: u32) -> bool {
         let objects = self.clients.get(&client);
-        objects.is_some_and(|objects| !objects.touches.is_empty())
+        objects.is_some_and(|it| it.touches.iter().any(|touch| touch.fingers.contains(&id)))
     }
 
     /// `client`, whose units are `scale` in a logical one, makes a `wl_touch`.

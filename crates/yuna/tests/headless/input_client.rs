@@ -168,8 +168,8 @@ pub struct InputClient {
 pub struct InputState {
     /// The newest version of `wl_seat` it binds.
     seat_version: u32,
-    /// Every `wl_seat`, with the name it gave and whether it has a pointer.
-    seats: Vec<(wl_seat::WlSeat, Option<String>, bool)>,
+    /// Every `wl_seat`, with the name it gave and what it announced to have.
+    seats: Vec<(wl_seat::WlSeat, Option<String>, wl_seat::Capability)>,
     cursor_shapes: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
     data_device_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -277,14 +277,14 @@ impl InputClient {
         roundtrip(&mut input);
         let qh = input.queue.handle();
         let state = &mut input.state;
-        let (wl_seat, has_pointer) = state
+        let (wl_seat, capabilities) = state
             .seats
             .iter()
             .find(|(_, name, _)| name.as_deref() == Some(seat_name))
             .map(|(seat, _, pointer)| (seat.clone(), *pointer))
             .unwrap_or_else(|| panic!("no wl_seat named {seat_name}: {:?}", state.seats));
         // The owner's seat has no pointer headless.
-        if has_pointer {
+        if capabilities.contains(wl_seat::Capability::Pointer) {
             let pointer = wl_seat.get_pointer(&qh, ());
             state.cursor_shape = state
                 .cursor_shapes
@@ -376,6 +376,13 @@ impl InputClient {
     /// Takes the touch of the `wl_seat` named `name`, which a seat without one refuses.
     pub fn take_touch(&self, name: &str) {
         self.wl_seat(name).get_touch(&self.queue.handle(), ());
+    }
+
+    /// Whether the `wl_seat` named `name` announces a touchscreen, as a toolkit asks before it takes one.
+    pub fn is_told_of_touch(&self, name: &str) -> bool {
+        let mut seats = self.state.seats.iter();
+        let seat = seats.find(|(_, seat, _)| seat.as_deref() == Some(name));
+        seat.is_some_and(|seat| seat.2.contains(wl_seat::Capability::Touch))
     }
 
     /// The `wl_seat` named `name`, to name in a request.
@@ -597,7 +604,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for InputState {
                 state.seats.push((
                     registry.bind(name, version.min(state.seat_version), qh, index),
                     None,
-                    false,
+                    wl_seat::Capability::empty(),
                 ));
             }
             "wp_cursor_shape_manager_v1" => {
@@ -628,7 +635,7 @@ impl Dispatch<wl_seat::WlSeat, usize> for InputState {
             wl_seat::Event::Capabilities {
                 capabilities: WEnum::Value(capabilities),
             } => {
-                state.seats[*index].2 = capabilities.contains(wl_seat::Capability::Pointer);
+                state.seats[*index].2 = capabilities;
             }
             _ => {}
         }

@@ -193,6 +193,37 @@ fn a_menu_opens_by_a_finger_and_closes_by_another() {
     assert!(program.client.popup(popup).done);
 }
 
+/// Of two fingers put down at once, the first closes the menu that the second is over: the second is
+/// then on the window beneath.
+#[test]
+fn a_finger_that_closes_a_menu_bares_what_the_next_is_put_on() {
+    let mut scene = scene(1.0);
+    let (mut program, window) = program(&mut scene);
+    let (mut other, elsewhere) = self::program(&mut scene);
+    scene.touch(TouchStep::Down(&[scene.finger(0, window, (0.0, 0.0))]));
+    program.roundtrip(&mut scene.compositor);
+    let pressed = program
+        .take_events()
+        .into_iter()
+        .find_map(|event| match event {
+            InputEvent::TouchDown { serial, .. } => Some(serial),
+            _ => None,
+        });
+    scene.touch(TouchStep::Up(&[0]));
+    let popup = menu(&mut scene, &mut program, (100, 100), pressed);
+    settle(&mut scene.compositor);
+    scene.forget(&mut [&mut program, &mut other]);
+    let both = [
+        scene.finger(0, elsewhere, (0.0, 0.0)),
+        scene.finger(1, window, (100.0, 100.0)),
+    ];
+    scene.touch(TouchStep::Down(&both));
+    let lines = scene.lines(&mut program);
+    assert!(program.client.popup(popup).done);
+    let on_window = "finger 1 on window 0 at 110,110".to_owned();
+    assert!(lines.contains(&on_window), "{lines:?}");
+}
+
 /// The window under a finger closes, then its program goes: each is told, or nobody is, and the finger
 /// is down on nothing until it is lifted.
 #[test]
@@ -228,7 +259,7 @@ fn a_call_is_done_whole_or_not_at_all() {
     let (zero, one, two) = (at(0), at(1), at(2));
     let off = FingerPlace { x: 5_000.0, ..one };
     let nan = FingerPlace { y: f64::NAN, ..one };
-    let many: Vec<FingerPlace> = (1..=yuna_core::MAX_FINGERS as u32)
+    let many: Vec<FingerPlace> = (1..=u32::try_from(yuna_core::MAX_FINGERS).expect("a few"))
         .map(|finger| FingerPlace { finger, ..one })
         .collect();
     scene.touch(TouchStep::Down(&[zero]));
@@ -257,8 +288,13 @@ fn a_call_is_done_whole_or_not_at_all() {
 /// none, and a touch is refused with what to do.
 #[test]
 fn a_seat_has_a_touchscreen_only_if_asked() {
+    let mut with = scene(1.0);
+    let (program, _) = with.program();
+    assert!(program.is_told_of_touch(SEAT));
+
     let mut scene = Scene::new();
-    let (_program, window) = scene.program();
+    let (program, window) = scene.program();
+    assert!(!program.is_told_of_touch(SEAT));
     let finger = [scene.finger(0, window, (0.0, 0.0))];
     let refused = refusal(&mut scene.compositor, TouchStep::Down(&finger));
     assert!(refused.contains("--touch"), "{refused}");
@@ -280,6 +316,9 @@ fn a_program_that_reads_no_touch_is_not_heard() {
     // One that begins to read hears of the next touch, not of this one's end.
     program.take_touch(SEAT);
     scene.lines(&mut program);
+    scene.touch(TouchStep::Move(&[scene.finger(0, window, (5.0, 5.0))]));
+    assert_eq!(scene.lines(&mut program), NOTHING);
+    assert!(!scene.compositor.fingers()[0].heard);
     scene.touch(TouchStep::Up(&[0]));
     assert_eq!(scene.lines(&mut program), NOTHING);
 }
@@ -325,9 +364,31 @@ fn an_agent_taps_and_pinches() {
     );
     assert!(tapped["json"]["call"].is_u64());
     program.roundtrip(mcp.server.compositor());
-    let lines = told(&mut program);
-    assert_eq!(lines.len(), 4, "{lines:?}");
-    assert_eq!(lines[2..], ["finger 0 lifted", "touch frame"]);
+    // The window's corner is at (16, 16), and its program draws at a scale of 1.
+    let corner = &finger["surface_position"];
+    assert_eq!(corner, &json!({"x": 84.0, "y": 64.0}), "{tapped}");
+    let tap = [
+        "finger 0 on window 0 at 84,64",
+        "touch frame",
+        "finger 0 lifted",
+        "touch frame",
+    ];
+    assert_eq!(told(&mut program), tap);
+
+    let one = |action: &str, x: f64| json!({"action": action, "seat": seat, "x": x, "y": 80});
+    mcp.call("touch", one("down", 100.0));
+    mcp.call("touch", one("move", 130.5));
+    mcp.call("touch", json!({"action": "up", "seat": seat}));
+    program.roundtrip(mcp.server.compositor());
+    let slide = [
+        "finger 0 on window 0 at 84,64",
+        "touch frame",
+        "finger 0 at 114.5,64",
+        "touch frame",
+        "finger 0 lifted",
+        "touch frame",
+    ];
+    assert_eq!(told(&mut program), slide);
 
     let step = |action: &str, left: f64, right: f64| {
         json!({"action": action, "seat": seat, "fingers": [
@@ -347,7 +408,18 @@ fn an_agent_taps_and_pinches() {
     assert_eq!(got["json"]["fingers"].as_array().map(Vec::len), Some(1));
     mcp.call("touch", json!({"action": "cancel", "seat": seat}));
     program.roundtrip(mcp.server.compositor());
-    assert_eq!(told(&mut program).last().expect("told"), "touch cancelled");
+    let pinch = [
+        "finger 0 on window 0 at 74,64",
+        "finger 1 on window 0 at 94,64",
+        "touch frame",
+        "finger 0 at 44,64",
+        "finger 1 at 124,64",
+        "touch frame",
+        "finger 1 lifted",
+        "touch frame",
+        "touch cancelled",
+    ];
+    assert_eq!(told(&mut program), pinch);
 
     let mut mcp = Mcp::new(ClockMode::Manual);
     let created = mcp.call("seat", create(false));

@@ -59,7 +59,7 @@ pub struct FingerDescription {
     pub window: Option<WindowId>,
     /// Its place in the surface that it was put on, which may be outside it.
     pub surface_position: Option<(f64, f64)>,
-    /// Whether the program of that surface listens to a touchscreen (`wl_touch`): one that does not
+    /// Whether the program of that surface was told of it: one that had no `wl_touch` as it was put down
     /// is told nothing.
     pub heard: bool,
 }
@@ -106,7 +106,7 @@ impl State {
                 break;
             }
             if let Act::FingerDown { finger, .. } = act {
-                // Before the client is told, as for a button.
+                // As for a button pressed.
                 let touched = self.surface_touched(device, finger);
                 self.focus_what_is_pressed(touched.and_then(|name| self.surface_named(name)));
             }
@@ -142,17 +142,18 @@ impl State {
         let mut acts = Vec::new();
         match step {
             TouchStep::Down(fingers) => {
+                // First, as a caller may name any number of them.
+                if self.fingers_down().len() + fingers.len() > MAX_FINGERS {
+                    return Err(Error::Refused(format!(
+                        "a seat has {MAX_FINGERS} fingers down at most"
+                    )));
+                }
                 for it in fingers {
                     check(it.finger, true)?;
                     acts.push(Act::FingerDown {
                         finger: it.finger,
                         place: place(it)?,
                     });
-                }
-                if self.fingers_down().len() + fingers.len() > MAX_FINGERS {
-                    return Err(Error::Refused(format!(
-                        "a seat has {MAX_FINGERS} fingers down at most"
-                    )));
                 }
             }
             TouchStep::Move(fingers) => {
@@ -206,7 +207,7 @@ impl State {
     fn describe_finger(&self, finger: &FingerDown) -> FingerDescription {
         let place = finger.place;
         let output = self.output_at(on_layout(place));
-        let on = finger.on.map(|(on, _)| on);
+        let (on, id) = finger.on.unzip();
         let surface = on.and_then(|on| self.surface_named(on.surface));
         let protocol = self.seat().map(|data| &data.protocol);
         FingerDescription {
@@ -216,7 +217,10 @@ impl State {
             y: place.y - output.map_or(0.0, |output| output.rect.y),
             window: surface.and_then(|surface| self.window_showing(&surface)),
             surface_position: on.map(|on| (on.at.x, on.at.y)),
-            heard: on.is_some_and(|on| protocol.is_some_and(|it| it.hears_touch(on.client))),
+            heard: on
+                .zip(id)
+                .zip(protocol)
+                .is_some_and(|((on, id), protocol)| protocol.hears_finger(on.client, id)),
         }
     }
 }
