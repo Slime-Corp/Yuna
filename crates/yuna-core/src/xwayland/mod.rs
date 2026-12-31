@@ -627,11 +627,14 @@ impl Xwayland {
                 }
             }
         }
-        let display = removed.display;
-        tracing::info!(seat = seat.0, display = display.number, "X display removed");
+        tracing::info!(
+            seat = seat.0,
+            display = removed.display.number,
+            "X display removed"
+        );
         if work == FilesWork::OnAThread {
             // Refused a thread, the work is dropped here, the display with it.
-            match spawn(Task::X11Files, move || drop(display)) {
+            match spawn(Task::X11Files, move || drop(removed.display)) {
                 Ok(thread) => self.removing.push(thread),
                 Err(error) => {
                     tracing::warn!(%error, "an X display's files are removed on Yuna's own thread");
