@@ -113,6 +113,17 @@ impl Client {
         self.token(index).expect("a token").to_owned()
     }
 
+    /// Asks a token twice of one object, which is an error.
+    pub fn ask_token_twice(&mut self) {
+        let qh = self.queue.handle();
+        let index = self.state.tokens.len();
+        self.state.tokens.push(None);
+        let activation = self.state.activation.as_ref().expect("xdg_activation_v1");
+        let token = activation.get_activation_token(&qh, index);
+        token.commit();
+        token.commit();
+    }
+
     /// The token asked `index`th, once it came.
     pub fn token(&self, index: usize) -> Option<&str> {
         self.state.tokens.get(index)?.as_deref()
