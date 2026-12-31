@@ -26,7 +26,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | Protocol | Global | Yuna | Who needs it | niri | KWin | Hyprland |
 |---|---|---|---|---|---|---|
 | wayland | `wl_compositor`, `wl_subcompositor`, `wl_shm`, `wl_seat`, `wl_output`, `wl_data_device_manager` | Offered, every client; one `wl_seat`, the seat the Yuna serves ([ADR-0234](adr/0234-one-seat-per-yuna-as-built.md)), with `wl_touch` if asked ([rules](rules/touch.md)) | Every client | Y | Y | Y |
-| linux-dmabuf-v1 | `zwp_linux_dmabuf_v1` | Offered, every client, when the renderer imports a format: v6 with feedback, naming no device on the processor, with its formats of one plane alone, and the render node on the GPU ([rules](rules/clients-dmabufs.md), [ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md), [ADR-0210](adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)) | Mesa's Vulkan WSI, Aerith | Y | Y6 | Y5 |
+| linux-dmabuf-v1 | `zwp_linux_dmabuf_v1` | Offered, every client, when the renderer imports a format: v6 with feedback, naming no device on the processor and the render node on the GPU; videos in `NV12` and `P010` ([rules](rules/clients-dmabufs.md), [ADR-0123](adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md), [ADR-0210](adr/0210-clients-dmabufs-with-vulkan-imported-while-shown-and-let-go-before-the-frame-that-no-longer-shows-them.md)) | Mesa's Vulkan WSI, Aerith | Y | Y6 | Y5 |
 | presentation-time | `wp_presentation` | Offered, every client | Mesa's Vulkan WSI, mpv, Aerith, SlimeEngine | Y | Y2 (main: Y3) | Y2 |
 | tablet-v2 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Blender, Krita, Godot; the owner has no tablet | Y | Y2 | Y1 |
 | viewporter | `wp_viewporter` | Offered, every client | Aerith | Y | Y1 | Y1 |
@@ -73,7 +73,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | relative-pointer-unstable-v1 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Games, SDL3, Wine, Xwayland, Chromium, Magnolia | Y | Y1 | Y1 |
 | text-input-unstable-v3 | `zwp_text_input_manager_v3` | Offered, every client; Yuna is the input method of agents' seats alone ([ADR-0117](adr/0117-an-agents-seat-through-mcp-tools-input-keyboard-text-and-closing.md)) | Wine, SlimeEngine | Y | Y2 | Y1 |
 | xdg-decoration-unstable-v1 | `zxdg_decoration_manager_v1` | Offered, every client | Qt, SlimeEngine | Y | Y2 | Y2 |
-| xdg-foreign-unstable-v2 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Chromium, SlimeEngine, Magnolia, uwui | Y | Y | Y |
+| xdg-foreign-unstable-v2 | — | Planned, [M2.13](plan/m2.13-xdg-shell-and-popups.md) | Chromium, SlimeEngine, Magnolia, uwui | Y | Y | Y |
 | xdg-output-unstable-v1 | `zxdg_output_manager_v1` | Offered, v3, every client | uwui's measures | Y | Y3 | Y3 |
 | xwayland-keyboard-grab-unstable-v1 | — | Planned, Stage 2 ([ADR-0066](adr/0066-yunas-own-x11-window-manager-on-x11rb.md)) | Xwayland | N | Y | N |
 | input-method-unstable-v2 | — | Planned, 2c | Input methods | Y | N | Y1 |

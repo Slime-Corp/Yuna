@@ -211,7 +211,7 @@ fn lavapipe_imports_linear_memory_in_the_formats_drawn() {
         return;
     }
     let formats = renderer.dmabuf_formats();
-    assert_eq!(formats.len(), 10, "{formats:?}");
+    assert_eq!(formats.len(), 12, "{formats:?}");
     assert!(
         formats
             .iter()
@@ -343,7 +343,7 @@ fn a_dmabuf_that_is_not_what_its_client_says_is_refused() {
             "a format not drawn",
             Box::new(|it| {
                 it.format = DrmFormat {
-                    code: DrmFourcc::Nv12,
+                    code: DrmFourcc::Yuyv,
                     modifier: DrmModifier::Linear,
                 }
             }),

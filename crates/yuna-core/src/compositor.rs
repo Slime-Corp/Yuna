@@ -1970,6 +1970,17 @@ impl Compositor {
         self.state.drawing.set_dmabuf_import_hook(Box::new(hook));
     }
 
+    /// Whether the pipelines that draw videos are compiled: once a client made a video's buffer.
+    pub fn is_ready_for_videos(&self) -> bool {
+        self.state.drawing.is_ready_for_videos()
+    }
+
+    /// Sets the hook run on the task that compiles the pipelines that draw videos, before it does: a test
+    /// holds it there.
+    pub fn set_video_compile_hook(&mut self, hook: impl FnOnce() + Send + 'static) {
+        self.state.drawing.video_pipelines.hook = Some(Box::new(hook));
+    }
+
     /// Sets what tells the fence of a client's buffer, by the buffer's id in its client's protocol,
     /// in the kernel's place: a descriptor readable once the buffer is drawn, or none if it is
     /// drawn already. Asked at each commit of a buffer, whatever its kind: only a GPU makes fences

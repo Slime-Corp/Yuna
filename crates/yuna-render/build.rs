@@ -7,10 +7,11 @@ use std::process::Command;
 
 /// The shaders: the source, what is defined in it, and the name it is compiled to,
 /// `$OUT_DIR/<name>.spv`.
-const SHADERS: [(&str, Option<&str>, &str); 4] = [
+const SHADERS: [(&str, Option<&str>, &str); 5] = [
     ("rects.vert", None, "rects.vert"),
     ("entry.frag", None, "buffer.frag"),
     ("entry.frag", Some("FILL"), "fill.frag"),
+    ("entry.frag", Some("VIDEO"), "video.frag"),
     ("final.frag", None, "final.frag"),
 ];
 

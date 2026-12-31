@@ -68,10 +68,15 @@
 //! - **Three ways to read a buffer**: copied, when each texel falls on a pixel; averaged over what
 //!   each pixel covers, when it is drawn smaller; the bilinear filter, when it is drawn larger. No
 //!   texel its source does not touch is read.
+//! - **A video's buffer, in luma and chroma, is read by its two planes**, each filtered so, its chroma
+//!   from where it was taken, then made red, green and blue: by BT.709 in 8 bits and BT.2020 in 10, of
+//!   limited range.
 //! - **The final steps**, in their order: night light, a filter on decoded light, dimming; then an
 //!   ordered dither to the output's codes.
 //! - **No pipeline is made inside a frame** once [`PipelineCompiler::run`] has: they are a closed
-//!   set, 13 for each output format, and 12 for the images of groups blended in 10 bits. lavapipe
+//!   set, 13 for each output format, and 12 for the images of groups blended in 10 bits, and 6 more for
+//!   each that draw videos, which a caller compiles once there is one
+//!   ([`Renderer::video_compiler`]). lavapipe
 //!   alone still turns one into machine code when it is first drawn with, unless its cache on disk
 //!   holds it.
 //! - **What it asks of the driver without a promise is told.** A queue ahead of other programs'
@@ -141,8 +146,8 @@
 //! # What it does not do yet
 //!
 //! It does not wait for a client that still draws in its dmabuf, which its caller should not show
-//! yet: the driver may, and holds the frame, or may not, and the frame shows it unfinished. It reads no YUV dmabuf, nor one whose
-//! planes lie in several files, and shows nothing (Stage 2b). Float images to draw into,
+//! yet: the driver may, and holds the frame, or may not, and the frame shows it unfinished. It reads no
+//! dmabuf whose planes lie in several files, nor any video but in `NV12` and `P010`. Float images to draw into,
 //! display profiles, colour descriptions and encodings other than gamma 2.2 are Stage 5's: a view
 //! that asks for one is refused ([`RenderError::Unsupported`]); an entry's colour description is
 //! not read. A list that names an image to copy is drawn all the same.
@@ -163,6 +168,7 @@ mod plan;
 mod region;
 mod renderer;
 mod textures;
+mod video;
 mod vulkan;
 
 pub use canvas::{CANVAS_IMAGES, Canvas};
@@ -175,4 +181,5 @@ pub use gpu::{FrameTimes, QueuePriority};
 pub use pipelines::PipelineCompiler;
 pub use renderer::{Frame, GpuMemory, GpuTimes, GpuWaiter, Renderer, Submission};
 pub use textures::{BufferInfo, BufferPixels, ClientBuffers};
+pub use video::{is_video, recoloured};
 pub use vulkan::{DeviceInfo, DeviceKind, Vulkan};
