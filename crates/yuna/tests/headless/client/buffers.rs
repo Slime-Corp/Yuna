@@ -107,15 +107,7 @@ impl Client {
         version: u32,
     ) -> DmabufFeedback {
         let qh = self.queue.handle();
-        let name = self
-            .state
-            .announced_globals
-            .iter()
-            .find(|(_, interface)| interface == "zwp_linux_dmabuf_v1")
-            .map(|&(name, _)| name)
-            .expect("zwp_linux_dmabuf_v1");
-        let dmabuf: zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1 =
-            self.registry.bind(name, version, &qh, ());
+        let dmabuf = self.bind_dmabuf(version);
         let feedback = dmabuf.get_default_feedback(&qh, ());
         self.state.dmabuf_feedback = Some(DmabufFeedback::default());
         self.roundtrip(compositor);
@@ -130,7 +122,25 @@ impl Client {
         received
     }
 
-    /// Creates a `zwp_linux_buffer_params_v1`; what its `create` comes to is recorded in
+    /// Binds `zwp_linux_dmabuf_v1` again, at `version`.
+    fn bind_dmabuf(&mut self, version: u32) -> zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1 {
+        let mut globals = self.state.announced_globals.iter();
+        let &(name, _) = globals
+            .find(|(_, interface)| interface == "zwp_linux_dmabuf_v1")
+            .expect("zwp_linux_dmabuf_v1");
+        self.registry.bind(name, version, &self.queue.handle(), ())
+    }
+
+    /// Creates a `zwp_linux_buffer_params_v1` of `version`, as [`Client::create_dmabuf_params`] does.
+    pub fn create_dmabuf_params_at(
+        &mut self,
+        version: u32,
+    ) -> zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1 {
+        self.bind_dmabuf(version)
+            .create_params(&self.queue.handle(), ())
+    }
+
+    /// Creates a `zwp_linux_buffer_params_v1` of version 3; what its `create` comes to is recorded in
     /// `dmabuf_results`.
     pub fn create_dmabuf_params(&mut self) -> zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1 {
         let qh = self.queue.handle();
@@ -139,7 +149,7 @@ impl Client {
     }
 
     /// Creates the `wl_buffer` of `params` at once (`create_immed`), `width` × `height` pixels of
-    /// `format`: a compositor that cannot use it ends the client with a protocol error.
+    /// `format`: one that the compositor cannot use is recorded in `dmabuf_results`.
     pub fn create_dmabuf_buffer_at_once(
         &mut self,
         params: &zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,

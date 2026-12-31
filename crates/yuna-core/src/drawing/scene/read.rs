@@ -41,6 +41,7 @@ use super::copies::{Copies, SharedMemory, ShownDmabuf};
 use super::picture::{
     Bounds, GroupKey, Picture, Place, ShownGroup, ShownSurface, popup_place, whole_of,
 };
+use crate::dmabuf::{plane_bytes, shows_nothing};
 use crate::drawing::named_cursors::NamedShown;
 use crate::drawing::render;
 use crate::output::OutputState;
@@ -726,6 +727,9 @@ impl Reader {
         held: &WlBuffer,
         shared: Option<ReadBuffer>,
     ) -> Option<ReadBuffer> {
+        if get_dmabuf(held).is_ok_and(shows_nothing) {
+            return None;
+        }
         let known = self.dmabufs.get(&held.id()).copied();
         let size = buffer_dimensions(held)?;
         let size = BufferSize {
@@ -748,7 +752,7 @@ impl Reader {
                     new: NewBuffer {
                         id: BufferId(self.last_buffer),
                         size,
-                        bytes: crate::dmabuf::plane_bytes(held).unwrap_or_else(|| {
+                        bytes: plane_bytes(held).unwrap_or_else(|| {
                             // Yuna's own copy of shared memory, 4 bytes a pixel.
                             u64::from(size.width) * u64::from(size.height) * 4
                         }),

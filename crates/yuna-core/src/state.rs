@@ -20,7 +20,7 @@ use smithay::wayland::compositor::{
     TraversalAction, add_pre_commit_hook, get_parent, get_role, give_role, is_sync_subsurface,
     with_states, with_surface_tree_downward,
 };
-use smithay::wayland::dmabuf::{DmabufState, get_dmabuf};
+use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::dialog::XdgDialogState;
 use smithay::wayland::shell::xdg::{PopupSurface, XDG_POPUP_ROLE, XdgShellState};
@@ -143,9 +143,9 @@ pub(crate) struct State {
     pub output_objects: crate::output_objects::OutputObjects,
     /// `wp_presentation`: the feedback asked of what no frame has shown yet (`presentation.rs`).
     pub presentation: crate::presentation::Presentation,
-    pub dmabuf_state: DmabufState,
-    /// What the `linux-dmabuf` global offers, and how the renderer reads what it takes.
-    pub dmabuf_offer: crate::dmabuf::Offer,
+    /// `linux-dmabuf`: what it offers, how the renderer reads what it takes, and the buffers that
+    /// clients describe (`dmabuf.rs`).
+    pub dmabufs: crate::dmabuf::Dmabufs,
     /// `wp_viewporter`: each surface's viewport (`viewporter.rs`).
     pub viewporter: crate::viewporter::Viewporter,
     /// `wp_fractional_scale_v1`: who tells each surface its scale (`scale.rs`).
@@ -231,8 +231,7 @@ impl State {
             yuna_wayland::create_virtual_keyboard_global::<State>(dh, is_trusted);
             yuna_wayland::create_virtual_pointer_global::<State>(dh, is_trusted);
         }
-        let mut dmabuf_state = DmabufState::new();
-        let dmabuf_offer = crate::dmabuf::create_global(dh, &mut dmabuf_state, &renderer);
+        let dmabufs = crate::dmabuf::create_global(dh, &renderer);
         let drawing = Drawing::new(renderer, device);
         let captures = Captures::new(&drawing);
         let clock = Clock::new(clock_mode, monotonic_now);
@@ -296,8 +295,7 @@ impl State {
                 yuna_wayland::create_presentation_global::<State>(dh);
                 crate::presentation::Presentation::default()
             },
-            dmabuf_state,
-            dmabuf_offer,
+            dmabufs,
             viewporter: {
                 yuna_wayland::create_viewporter_global::<State>(dh);
                 crate::viewporter::Viewporter::default()

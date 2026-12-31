@@ -24,6 +24,7 @@ use smithay::backend::renderer::{
 };
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::{SurfaceData, with_states};
+use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::shell::xdg::PopupSurface;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_buffer::WlBuffer;
@@ -32,6 +33,7 @@ use yuna_motion::Drawn;
 use yuna_types::Rect;
 use yuna_wayland::layer_shell::Layer;
 
+use crate::dmabuf::shows_nothing;
 use crate::drawing::render::{
     X11Shown, popup_surface_corner, window_pixels, x11_menu_shown, x11_offset_on,
     x11_surface_corner, x11_window_shown,
@@ -444,6 +446,9 @@ impl NoDrawing {
     }
 
     fn taken(&self, buffer: &WlBuffer) -> Result<Taken, Refused> {
+        if get_dmabuf(buffer).is_ok_and(shows_nothing) {
+            return Err(Refused);
+        }
         let size = buffer_dimensions(buffer).ok_or(Refused)?;
         let longest = u32::try_from(size.w.max(size.h)).map_err(|_| Refused)?;
         (longest <= self.longest_side)
