@@ -714,8 +714,7 @@ impl Xwayland {
     /// frames first, run on time. A manager without a turn reads nothing, and X11's own buffers hold what comes.
     pub(crate) fn handle_notes(&mut self, state: &mut State, handle: &LoopHandle<State>) {
         let slice = Slice::of_round(state);
-        self.unwatched
-            .retain(|pidfd| reap(pidfd.as_fd()).is_none());
+        self.unwatched.retain(|pidfd| reap(pidfd.as_fd()).is_none());
         let notes = self.notes.take();
         for note in notes {
             match note {
