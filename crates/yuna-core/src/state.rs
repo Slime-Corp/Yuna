@@ -13,12 +13,12 @@ use std::time::Duration;
 
 use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
-use smithay::utils::SERIAL_COUNTER;
+use smithay::utils::{Rectangle, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
-    TraversalAction, add_pre_commit_hook, get_parent, get_role, give_role, is_sync_subsurface,
-    with_states, with_surface_tree_downward,
+    BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
+    RegionAttributes, SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,
+    get_role, give_role, is_sync_subsurface, with_states, with_surface_tree_downward,
 };
 use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::shm::{ShmHandler, ShmState};
@@ -32,7 +32,7 @@ use yuna_layout::{Layout, OutputInsets};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_output::Backend;
 use yuna_surfaces::UpdateNumber;
-use yuna_types::{OutputId, SeatId, Tiling, WindowId};
+use yuna_types::{OutputId, SeatId, WindowId};
 use yuna_wayland::layer_shell::{
     Layer as WlrLayer, LayerShellDispatch, SURFACE_ROLE as LAYER_SURFACE_ROLE, ShellRequest,
     SurfaceEvent, SurfaceRequest,
@@ -143,6 +143,8 @@ pub(crate) struct State {
     /// `linux-dmabuf`: what it offers, how the renderer reads what it takes, and the buffers that
     /// clients describe (`dmabuf.rs`).
     pub dmabufs: crate::dmabuf::Dmabufs,
+    /// `wp_linux_drm_syncobj_v1`: the points that clients give with their buffers (`explicit_sync.rs`).
+    pub explicit_sync: crate::explicit_sync::ExplicitSync,
     /// `wp_viewporter`: each surface's viewport (`viewporter.rs`).
     pub viewporter: crate::viewporter::Viewporter,
     /// `wp_fractional_scale_v1`: who tells each surface its scale (`scale.rs`).
@@ -192,7 +194,7 @@ impl State {
         clock_mode: ClockMode,
         (device, backend): (&Device, Box<dyn Backend>),
         (served, first_id): (ServedSeat, u64),
-        (tiling, animations): (Tiling, Settings),
+        (options, animations): (yuna_layout::Options, Settings),
     ) -> Result<State, Error> {
         let seat = served.id();
         if served != ServedSeat::Owner && seat <= OWNER_SEAT {
@@ -208,10 +210,6 @@ impl State {
         }
         let dh = &display_handle;
         let renderer = Box::new(crate::drawing::render::vulkan::open(device)?);
-        let options = yuna_layout::Options {
-            default_tiling: tiling,
-            ..yuna_layout::Options::default()
-        };
         let mut layout = Layout::new(options).map_err(|e| Error::Layout(refusal(e).to_string()))?;
         layout
             .add_seat(seat)
@@ -228,6 +226,10 @@ impl State {
             yuna_wayland::create_virtual_pointer_global::<State>(dh, is_trusted);
         }
         let dmabufs = crate::dmabuf::create_global(dh, &renderer);
+        let explicit_sync = crate::explicit_sync::ExplicitSync::new(dmabufs.offer);
+        if explicit_sync.takes_timelines() {
+            yuna_wayland::create_drm_syncobj_global::<State>(dh);
+        }
         let drawing = Drawing::new(renderer, device);
         let captures = Captures::new(&drawing);
         let clock = Clock::new(clock_mode, monotonic_now);
@@ -292,6 +294,7 @@ impl State {
                 crate::presentation::Presentation::default()
             },
             dmabufs,
+            explicit_sync,
             viewporter: {
                 yuna_wayland::create_viewporter_global::<State>(dh);
                 crate::viewporter::Viewporter::default()
@@ -541,6 +544,7 @@ impl CompositorHandler for State {
         // The boundary: each module of Yuna's own drops its record of the surface.
         let id = yuna_wayland::ObjectId::from_raw(surface.id());
         self.colour.surface_destroyed(&id);
+        self.explicit_sync.surface_destroyed(&id);
         self.viewporter.surface_destroyed(&id);
         self.fractional_scale.surface_destroyed(&id);
         self.output_objects.surface_destroyed(&id);
@@ -614,6 +618,8 @@ impl State {
                     self.viewport_applied(surface, states);
                 }
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+                bound_damage(&mut attributes.current().damage);
+                bound_opaque_region(&mut attributes.current().opaque_region);
                 let assigned = &attributes.current().buffer;
                 content |= assigned.is_some();
                 if matches!(assigned, Some(BufferAssignment::Removed)) {
@@ -650,6 +656,7 @@ impl State {
             let commit = || crate::waits::applied_commit(surface);
             let id = yuna_wayland::ObjectId::from_raw(surface.id());
             self.colour.surface_applied(&id, commit);
+            self.explicit_sync.surface_applied(&id, commit);
             let never_shown = self.presentation.surface_applied(&id, commit);
             self.discard_feedback(never_shown);
             if get_role(surface) == Some(crate::xwayland::SURFACE_ROLE)
@@ -694,6 +701,66 @@ impl State {
     }
 }
 
+/// The most rectangles of damage that a surface's state holds once applied: past it they are joined
+/// ([`bound_damage`]). Each is turned into the output's pixels in the frame that shows it, which all
+/// share, and kept until then: a client that damages its window piece by piece would have it turn and keep
+/// as many as it likes. A toolkit gives a few, a terminal one a line.
+const MAX_DAMAGE_RECTS: usize = 256;
+
+/// Joins `damage` past [`MAX_DAMAGE_RECTS`]: what its client gave on its surface into one
+/// rectangle, what it gave on its buffer into another. More is drawn again than changed, never less.
+fn bound_damage(damage: &mut Vec<Damage>) {
+    if damage.len() <= MAX_DAMAGE_RECTS {
+        return;
+    }
+    let (mut on_surface, mut on_buffer) = (None, None);
+    for given in damage.drain(..) {
+        match given {
+            Damage::Surface(rect) => {
+                let rect = where_pixels_are(rect);
+                on_surface = Some(on_surface.map_or(rect, |joined| rect.merge(joined)));
+            }
+            Damage::Buffer(rect) => {
+                let rect = where_pixels_are(rect);
+                on_buffer = Some(on_buffer.map_or(rect, |joined| rect.merge(joined)));
+            }
+        }
+    }
+    damage.extend(on_surface.map(Damage::Surface));
+    damage.extend(on_buffer.map(Damage::Buffer));
+    // The room that the flood took.
+    damage.shrink_to(MAX_DAMAGE_RECTS);
+}
+
+/// What of `rect` may hold pixels: none are at negative places. A size cannot tell how far the last place is
+/// from the first below 0: joined with one there, damage would stop short.
+fn where_pixels_are<Kind>(rect: Rectangle<i32, Kind>) -> Rectangle<i32, Kind> {
+    let along = |start: i32, length: i32| {
+        let end = start.saturating_add(length).max(0);
+        (start.max(0), end - start.max(0).min(end))
+    };
+    let (x, width) = along(rect.loc.x, rect.size.w);
+    let (y, height) = along(rect.loc.y, rect.size.h);
+    Rectangle::new((x, y).into(), (width, height).into())
+}
+
+/// The most rectangles, added or taken away, of what a client says is opaque of a surface. Smithay
+/// compares each with all those before it, and with the pieces that they cut one another into, at each new
+/// buffer, on the loop: billions of comparisons for 100,000, two million for the worst 256. A toolkit gives
+/// a few, for a window's rounded corners; the scene keeps eight.
+const MAX_OPAQUE_RECTS: usize = 256;
+
+/// Takes a surface past [`MAX_OPAQUE_RECTS`] for one whose client says nothing opaque: it is drawn right,
+/// with what lies behind it.
+fn bound_opaque_region(opaque: &mut Option<RegionAttributes>) {
+    if opaque
+        .as_ref()
+        .is_some_and(|region| region.rects.len() > MAX_OPAQUE_RECTS)
+    {
+        *opaque = None;
+    }
+}
+
 /// The highest surface of the tree of `surface`, itself or above it, whose state applied with that
 /// of `surface`: the nearest that is no synchronised subsurface, which waits for no parent. And the
 /// tree's root.
@@ -717,7 +784,11 @@ fn applied_top(surface: &WlSurface) -> (WlSurface, WlSurface) {
 
 /// The rest auditor's number of the client of `resource`: none once that client has left.
 pub(crate) fn client_number(resource: &impl Resource) -> Option<u64> {
-    let client = resource.client()?;
+    number_of(&resource.client()?)
+}
+
+/// The rest auditor's number of `client`.
+pub(crate) fn number_of(client: &Client) -> Option<u64> {
     client
         .get_data::<ClientState>()
         .map(|data| data.rest_number)
@@ -1119,3 +1190,44 @@ impl LayerShellDispatch for State {
 
 smithay::delegate_dispatch2!(State);
 yuna_wayland::delegate_layer_shell!(State);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn on_buffer(x: i32, y: i32, side: i32) -> Damage {
+        Damage::Buffer(Rectangle::new((x, y).into(), (side, side).into()))
+    }
+
+    #[test]
+    fn damage_is_joined_past_its_bound_and_loses_nothing() {
+        let given = || (0..256).map(|n| on_buffer(n, 2 * n, 1));
+        let mut damage: Vec<Damage> = given().collect();
+        bound_damage(&mut damage);
+        assert!(
+            damage.iter().eq(&given().collect::<Vec<_>>()),
+            "at the bound, as it was given"
+        );
+
+        let on_surface = || Damage::Surface(Rectangle::new((7, 8).into(), (9, 10).into()));
+        damage.push(on_surface());
+        bound_damage(&mut damage);
+        let whole = Damage::Buffer(Rectangle::new((0, 0).into(), (256, 511).into()));
+        assert_eq!(damage, [on_surface(), whole]);
+
+        // Clients damage everything with sizes that end past the last number.
+        let mut damage: Vec<Damage> = (0..100_000).map(|_| on_buffer(5, 5, i32::MAX)).collect();
+        bound_damage(&mut damage);
+        let to_the_end = i32::MAX - 5;
+        assert_eq!(damage, [on_buffer(5, 5, to_the_end)]);
+        assert!(damage.capacity() <= 2 * MAX_DAMAGE_RECTS);
+
+        // One far below 0, wherever it comes, takes nothing from the others.
+        for at in [0, 300] {
+            let mut damage: Vec<Damage> = (0..300).map(|n| on_buffer(n, n, 1)).collect();
+            damage.insert(at, on_buffer(i32::MIN, i32::MIN, 10));
+            bound_damage(&mut damage);
+            assert_eq!(damage, [on_buffer(0, 0, 300)]);
+        }
+    }
+}

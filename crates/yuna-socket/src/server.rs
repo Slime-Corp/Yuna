@@ -14,6 +14,7 @@ use std::path::Path;
 
 use yuna_types::SeatId;
 
+use super::configuration::Configuration;
 use super::log::{self, EventLog};
 use super::socket::Socket;
 use yuna_core::Compositor;
@@ -49,6 +50,11 @@ impl Server {
             log,
             watching: false,
         })
+    }
+
+    /// Has the `configuration` read answer this, what Yuna read as it started.
+    pub fn tell_configuration(&mut self, configuration: Configuration) {
+        self.socket.tell_configuration(configuration);
     }
 
     /// The socket's path, for `YUNA_SOCKET`.

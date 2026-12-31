@@ -11,9 +11,11 @@
 //!   is: one name while its size is the same, whichever picture shows.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, PoisonError};
 
 use drm_fourcc::DrmFourcc;
+use smithay::backend::allocator::Buffer as _;
 use smithay::backend::renderer::utils::{
     Buffer as HeldBuffer, CommitCounter, RendererSurfaceState, RendererSurfaceStateUserData,
     SurfaceView, with_renderer_surface_state,
@@ -44,6 +46,7 @@ use super::picture::{
 use crate::dmabuf::{plane_bytes, shows_nothing};
 use crate::drawing::named_cursors::NamedShown;
 use crate::drawing::render;
+use crate::explicit_sync::{ExplicitSync, Release};
 use crate::output::OutputState;
 use crate::state::{State, client_number};
 use crate::xwayland::ShownMenus;
@@ -702,10 +705,19 @@ impl Reader {
                 // mixes it with what it gives on its buffer: where it lies is not known.
                 picture.damage.push(whole_of(size));
             } else {
+                // A video's: what the renderer mixes of it reaches past what its client changed.
+                let format = get_dmabuf(held).ok().map(|it| it.format().code);
+                let recoloured = |rect| match format {
+                    Some(format) => {
+                        yuna_render::recoloured(format, rect, (size.width, size.height))
+                    }
+                    None => rect,
+                };
                 picture.damage.extend(
                     changed
                         .into_iter()
-                        .filter_map(|rect| changed_in(rect, size)),
+                        .filter_map(|rect| changed_in(rect, size))
+                        .map(recoloured),
                 );
             }
             read.content = Some((object, buffer, now));
@@ -796,12 +808,19 @@ fn holds(surface: &WlSurface, buffer: &WlBuffer) -> bool {
 #[derive(Debug)]
 pub(super) struct HeldBuffers {
     _buffers: Vec<HeldBuffer>,
+    /// For the clients that are told by a point.
+    _releases: Vec<Rc<Release>>,
 }
 
 impl HeldBuffers {
     /// The dmabufs `surfaces` show now.
-    pub(super) fn dmabufs_of(surfaces: &[WlSurface]) -> HeldBuffers {
+    pub(super) fn dmabufs_of(surfaces: &[WlSurface], explicit_sync: &ExplicitSync) -> HeldBuffers {
+        let shown_by = |surface: &WlSurface| yuna_wayland::ObjectId::from_raw(surface.id());
         HeldBuffers {
+            _releases: surfaces
+                .iter()
+                .filter_map(|surface| explicit_sync.hold_shown(&shown_by(surface)))
+                .collect(),
             _buffers: surfaces
                 .iter()
                 .filter_map(|surface| {

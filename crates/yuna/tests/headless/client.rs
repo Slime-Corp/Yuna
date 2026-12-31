@@ -10,6 +10,7 @@
 mod activation;
 mod buffers;
 mod dialog;
+mod explicit_sync;
 mod foreign;
 mod keyboard;
 mod popups;

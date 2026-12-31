@@ -11,13 +11,15 @@ use std::fs::File;
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use rustix::fs::{SealFlags, fcntl_add_seals};
 use wayland_client::Proxy;
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::{self, Flags};
-use yuna_core::{Compositor, HeldFrames};
+use yuna_clock::ClockMode;
+use yuna_core::{Compositor, Config, HeldFrames, OutputMode};
 use yuna_ipc::Command;
 use yuna_types::{PixelRect, WindowId};
 
@@ -38,9 +40,9 @@ const NO_DEVICE: u64 = 0;
 /// `zwp_linux_dmabuf_feedback_v1.tranche_flags.sampling`, from version 6.
 const SAMPLING: u32 = 2;
 /// The formats Yuna's renderer draws from a client's buffer, by name: red, green and blue in 8 and 10
-/// bits, and in 16-bit floats (ADR-0210).
-const OFFERED_FORMATS: [&str; 10] = [
-    "AB24", "AB30", "AB4H", "AR24", "AR30", "XB24", "XB30", "XB4H", "XR24", "XR30",
+/// bits, and in 16-bit floats (ADR-0210); luma and chroma in 8 bits and in 10.
+const OFFERED_FORMATS: [&str; 12] = [
+    "AB24", "AB30", "AB4H", "AR24", "AR30", "NV12", "P010", "XB24", "XB30", "XB4H", "XR24", "XR30",
 ];
 
 /// A fourcc code's four characters.
@@ -214,7 +216,7 @@ fn dmabuf_on_the_software_device() {
 }
 
 /// The buffer the stories of shrinking files share: 256 × 256 pixels of ARGB8888, linear.
-const SHARED_SIDE: i32 = 256;
+pub(crate) const SHARED_SIDE: i32 = 256;
 const SHARED_STRIDE: u32 = 256 * 4;
 const SHARED_FILE_SIZE: u64 = 256 * 256 * 4;
 const GREEN: u32 = 0xFF_00_FF_00;
@@ -231,7 +233,7 @@ const GREEN_PIXEL: [u8; 4] = [0, 255, 0, 255];
 /// Whether the compositor offers ARGB8888 in linear layout through `linux-dmabuf`, as lavapipe
 /// does whenever it imports dmabufs, at version 6. A renderer that imports no format gets no
 /// global: this checks that branch, which the story then takes, and returns false.
-fn offers_linear_argb8888(compositor: &Compositor, client: &Client) -> bool {
+pub(crate) fn offers_linear_argb8888(compositor: &Compositor, client: &Client) -> bool {
     let offered = compositor.dmabuf_format_count();
     eprintln!("the software device offers {offered} dmabuf formats (fourcc and modifier pairs)");
     if offered == 0 {
@@ -391,6 +393,155 @@ fn a_dmabuf_in_a_file_sealed_against_shrinking_is_drawn() {
     }
 
     assert_rests(&mut compositor);
+}
+
+/// A video's picture, a plane of luma then one of chroma in one file, is drawn in the colour that its
+/// codes stand for, at its place, and hides what lies under it. One that changes in part leaves none of its
+/// old colours around the change.
+#[test]
+fn a_video_is_drawn_in_its_colours() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    if !offers_linear_argb8888(&compositor, &client) {
+        return;
+    }
+    let window = client.open_window(&mut compositor);
+    client.ack(window);
+    let no_video = shared_buffer(&mut client, BLUE);
+    show(&mut compositor, &mut client, window, &no_video);
+    // They take megabytes, and most Yunas show no video.
+    assert!(!compositor.is_ready_for_videos());
+    let video = video_of(&mut client, GREEN_CHROMA);
+    show(&mut compositor, &mut client, window, &video);
+    assert!(compositor.is_ready_for_videos());
+    assert!(client.state.dmabuf_results.is_empty(), "refused");
+    // 256 logical units at scale 1.5, 24 pixels in.
+    for (x, y) in [(24, 24), (200, 200), (407, 407)] {
+        let pixel = compositor.read_pixels(OUTPUT, PixelRect::pixel(x, y));
+        let pixel = pixel.expect("a pixel");
+        assert!(is_green(&pixel), "at ({x}, {y}): {pixel:?}");
+    }
+
+    // Around (100, 100), 16 logical units in and at scale 1.5.
+    let around = PixelRect {
+        x: 160,
+        y: 160,
+        width: 40,
+        height: 40,
+    };
+    let [in_part, whole] = [(100, 100, 4, 2), (0, 0, SHARED_SIDE, SHARED_SIDE)].map(|damage| {
+        let video = video_of(&mut client, 0xF0_66_F0_66);
+        let surface = client.state.windows[window].surface.clone();
+        surface.attach(Some(&video), 0, 0);
+        let (x, y, width, height) = damage;
+        surface.damage_buffer(x, y, width, height);
+        client.commit(window);
+        client.roundtrip(&mut compositor);
+        run_armed_deadlines(&mut compositor);
+        compositor.read_pixels(OUTPUT, around).expect("pixels")
+    });
+    assert!(in_part.chunks(4).any(|pixel| pixel != &in_part[..4]));
+    assert!(in_part == whole, "old colours are left around the change");
+    run_armed_deadlines(&mut compositor);
+    assert_rests(&mut compositor);
+}
+
+/// On the real clock, the pipelines that draw videos are compiled beside the loop, and the first video's
+/// commit waits for them whole: what its window showed stays shown, and frames go on being drawn.
+#[test]
+fn a_first_video_waits_for_its_pipelines_and_no_frame_does() {
+    let mut compositor = Compositor::new(Config {
+        clock: ClockMode::Real,
+        ..crate::of_an_agents_seat()
+    })
+    .expect("the compositor starts");
+    let mode = OutputMode::new(1280, 720, 60.0, 1.0).expect("a mode");
+    let output = compositor.add_output(mode).expect("the seat's output");
+    let mut client = Client::connect(&mut compositor);
+    if !offers_linear_argb8888(&compositor, &client) {
+        return;
+    }
+    let until = Instant::now() + Duration::from_secs(60);
+    let run_until = |compositor: &mut Compositor,
+                     client: &mut Client,
+                     done: &mut dyn FnMut(&mut Compositor) -> bool,
+                     what: &str| {
+        while !done(compositor) {
+            assert!(Instant::now() < until, "never {what}");
+            let wait = Some(Duration::from_millis(1));
+            compositor
+                .dispatch(wait)
+                .expect("the compositor dispatches");
+            client.roundtrip(compositor);
+        }
+    };
+    // None before a first frame.
+    let shows = |compositor: &mut Compositor, is_it: fn(&[u8]) -> bool| {
+        let pixel = compositor.read_pixels(output, PixelRect::pixel(100, 100));
+        pixel.is_ok_and(|pixel| is_it(&pixel))
+    };
+    let window = client.open_window(&mut compositor);
+    client.ack(window);
+    let commit = |compositor: &mut Compositor, client: &mut Client, buffer: &WlBuffer| {
+        client.attach_buffer(window, buffer, SHARED_SIDE, SHARED_SIDE);
+        client.commit(window);
+        client.roundtrip(compositor);
+    };
+    let blue = shared_buffer(&mut client, BLUE);
+    commit(&mut compositor, &mut client, &blue);
+    let mut is_blue =
+        |compositor: &mut Compositor| shows(compositor, |pixel| pixel[..3] == [0, 0, 255]);
+    run_until(&mut compositor, &mut client, &mut is_blue, "blue");
+
+    let (go_on, held) = mpsc::channel::<()>();
+    compositor.set_video_compile_hook(move || {
+        let _ = held.recv();
+    });
+    let video = video_of(&mut client, GREEN_CHROMA);
+    commit(&mut compositor, &mut client, &video);
+    assert_eq!(compositor.fences_waited(), 1);
+
+    // Another client's window opens meanwhile, beside it.
+    let mut other = Client::connect(&mut compositor);
+    let beside = other.open_window(&mut compositor);
+    other.ack(beside);
+    let drawn = compositor.counters().frames_drawn;
+    other.attach(beside, 64, 64, RED);
+    other.commit(beside);
+    let mut is_drawn = |compositor: &mut Compositor| compositor.counters().frames_drawn > drawn;
+    run_until(&mut compositor, &mut other, &mut is_drawn, "drawn");
+    assert!(!compositor.is_ready_for_videos());
+    assert!(is_blue(&mut compositor), "the video's window changed");
+
+    go_on.send(()).expect("the task waits");
+    let mut shows_the_video = |compositor: &mut Compositor| shows(compositor, is_green);
+    run_until(&mut compositor, &mut client, &mut shows_the_video, "green");
+    assert_eq!(compositor.fences_waited(), 0);
+}
+
+/// The chroma of BT.709's green in 8 bits, whose luma goes from 16 to 235: two pairs in a word.
+pub(crate) const GREEN_CHROMA: u32 = 0x1A_2A_1A_2A;
+
+/// Whether `pixel`, as read back, is the green of [`video_of`].
+pub(crate) fn is_green(pixel: &[u8]) -> bool {
+    let near = |(drawn, green): (&u8, u8)| drawn.abs_diff(green) <= 2;
+    pixel.iter().zip(GREEN_PIXEL).all(near)
+}
+
+/// A video's green picture, 256 × 256 pixels in `NV12`, but for the four pixels from (100, 100) and their
+/// neighbours on the right, whose chroma is `other`.
+pub(crate) fn video_of(client: &mut Client, other: u32) -> WlBuffer {
+    let luma = [0xAD_AD_AD_AD; 256 * 256 / 4];
+    let mut chroma = [GREEN_CHROMA; 256 * 128 / 4];
+    chroma[50 * 64 + 25] = other;
+    let file = sealed_memory_file(&[&luma[..], &chroma[..]].concat());
+    let params = client.create_dmabuf_params();
+    let (modifier_hi, modifier_lo) = ((LINEAR >> 32) as u32, LINEAR as u32);
+    for (index, offset) in [(0, 0), (1, 256 * 256)] {
+        params.add(file.as_fd(), index, offset, 256, modifier_hi, modifier_lo);
+    }
+    let nv12 = u32::from_le_bytes(*b"NV12");
+    client.create_dmabuf_buffer_at_once(&params, (SHARED_SIDE, SHARED_SIDE), nv12)
 }
 
 /// A buffer of `colour`, 256 × 256 pixels, in a file of its own that never shrinks.
@@ -809,12 +960,12 @@ fn a_dmabuf_llvmpipe_cannot_map_is_refused() {
     story.end();
 }
 
-/// A dmabuf whose stride is shorter than a row of its pixels is refused before the import:
+/// A dmabuf whose stride is shorter than a row of its pixels is refused:
 /// 1,024 × 1,024 pixels of ARGB8888, rows of 4,096 bytes, with a stride of 4, in a sealed memfd
 /// of 4,096 bytes. Smithay and Mesa check `offset + stride × height`, 4,096 bytes, against the
 /// file, which holds them, but llvmpipe reads each row whole: the last ends 8,188 bytes in, past
 /// the file's one page of mapping, where it reads whatever Yuna has there or dies of SIGSEGV. It
-/// is refused both ways, and Yuna asks its renderer to import none
+/// is refused both ways, by Yuna's renderer, before Mesa sees it
 /// ([`Refusals::assert_refused`]). Then Yuna rests.
 #[test]
 fn a_dmabuf_whose_stride_is_shorter_than_a_row_is_refused() {
@@ -828,7 +979,7 @@ fn a_dmabuf_whose_stride_is_shorter_than_a_row_is_refused() {
             height: 1024,
         };
         let case = "a stride of 4 for rows of 4,096 bytes";
-        story.assert_refused(&plane, Refused::BeforeImport, case);
+        story.assert_refused(&plane, Refused::ByTheRenderer, case);
     }
     story.end();
 }
@@ -907,6 +1058,8 @@ impl Plane<'_> {
 enum Refused {
     /// Before its renderer imports it: Mesa never sees it.
     BeforeImport,
+    /// By its renderer's own checks, before Mesa sees it.
+    ByTheRenderer,
     /// Once its renderer imported it, by the check after the import.
     AfterImport,
 }
@@ -916,7 +1069,7 @@ impl Refused {
     fn imports(self) -> u64 {
         match self {
             Refused::BeforeImport => 0,
-            Refused::AfterImport => 1,
+            Refused::ByTheRenderer | Refused::AfterImport => 1,
         }
     }
 }

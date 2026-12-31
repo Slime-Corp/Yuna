@@ -21,7 +21,7 @@ use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource};
 
 use super::protocol::{Offers, drag_devices, offers_of};
 use crate::locks::lock;
-use crate::state::{State, client_number};
+use crate::state::{State, client_number, number_of};
 use crate::xwayland::X11DragSource;
 
 /// Who a drag is from.
@@ -141,12 +141,22 @@ impl DragSource {
         }
     }
 
-    /// Has it written as `mime_type` into `pipe`.
-    pub(crate) fn send(&self, mime_type: String, pipe: OwnedFd) {
+    /// Has it written as `mime_type` into `pipe`, for `reader`, a Wayland client; none for an X11
+    /// one, whose reads its manager counts, and which reads an X11 program's drag through X11 alone.
+    pub(crate) fn send(
+        &self,
+        mime_type: String,
+        pipe: OwnedFd,
+        reader: Option<yuna_types::ClientId>,
+    ) {
         match self {
             DragSource::Client(source) => source.send(mime_type, pipe.as_fd()),
             DragSource::Local(_) => {}
-            DragSource::X11(source) => source.send(mime_type, pipe),
+            DragSource::X11(source) => {
+                if let Some(reader) = reader {
+                    source.send(mime_type, pipe, reader);
+                }
+            }
         }
     }
 
@@ -559,7 +569,7 @@ impl TargetOffer {
 impl Dispatch<WlDataOffer, TargetOffer> for State {
     fn request(
         _state: &mut State,
-        _client: &Client,
+        client: &Client,
         offer: &WlDataOffer,
         request: wl_data_offer::Request,
         target: &TargetOffer,
@@ -586,7 +596,8 @@ impl Dispatch<WlDataOffer, TargetOffer> for State {
             Request::Accept { mime_type, .. } => answers.accept(mime_type),
             Request::Receive { mime_type, fd } => {
                 if answers.source.is_alive() && answers.source.offers(&mime_type) {
-                    answers.source.send(mime_type, fd);
+                    let reader = number_of(client).map(yuna_types::ClientId);
+                    answers.source.send(mime_type, fd, reader);
                 }
             }
             Request::SetActions {

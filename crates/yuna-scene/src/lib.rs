@@ -155,7 +155,8 @@
 //!   centre lies within a texel's spacing of a changed texel's centre, those a texel past the
 //!   source included: about k / 2 + 1 / 2 pixels past the change when its buffer is shown k times
 //!   larger, and never less than a pixel when it is not shown pixel for pixel. A renderer that
-//!   filters a reduction through mipmaps may reach farther.
+//!   filters a reduction through mipmaps may reach farther; what one mixes of a buffer before it
+//!   filters it, a video's chroma, is counted in the change by whoever tells it.
 //! - **Ordered groups** (ADR-0189). The children of a group ordered along an axis are kept in
 //!   order of position, re-sorted when one moves; they are drawn in that order, the last in front.
 //!   The latch finds the first that may show by binary search, so a strip costs the logarithm of

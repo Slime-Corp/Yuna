@@ -104,6 +104,7 @@ use yuna_ipc::{Caller, Command, Done, Refusal};
 use yuna_loop::{After, Ready, Rearm, SourceKey};
 use yuna_types::{OutputId, SeatId, WindowId};
 
+use super::configuration::Configuration;
 use super::lines::{LineReader, LineTooLong, OutputQueue};
 use super::log::{EventLog, Kind, LoggedEvent};
 use super::shapes::{
@@ -303,6 +304,8 @@ pub struct Socket {
     read_buffer: Vec<u8>,
     /// Whether its seat's server runs the calls asked, an agent's; refused otherwise.
     runs_calls: bool,
+    /// What the `configuration` read answers.
+    configuration: Configuration,
     /// The connections answered whose further lines, or whose end, wait for the next
     /// [`Socket::serve`]: no source tells of them.
     due: Vec<u64>,
@@ -380,6 +383,7 @@ impl Socket {
             protocol,
             read_buffer: vec![0; READ_SIZE],
             runs_calls: false,
+            configuration: Configuration::default(),
             due: Vec::new(),
             left: Vec::new(),
         })
@@ -389,6 +393,11 @@ impl Socket {
     /// agent's seat, rather than refuse them.
     pub fn run_calls(&mut self) {
         self.runs_calls = true;
+    }
+
+    /// Has the `configuration` read answer this, rather than that Yuna was asked to read no file.
+    pub(crate) fn tell_configuration(&mut self, configuration: Configuration) {
+        self.configuration = configuration;
     }
 
     /// The socket's path, for `YUNA_SOCKET`.
@@ -707,6 +716,7 @@ impl Socket {
                     seat,
                     runs_calls,
                     protocol,
+                    &self.configuration,
                     connection.pid,
                     compositor,
                 ) {
@@ -1185,6 +1195,7 @@ fn answer(
     seat: SeatId,
     agents: bool,
     protocol: u32,
+    configuration: &Configuration,
     pid: Option<i32>,
     compositor: &mut Compositor,
 ) -> Answer {
@@ -1195,7 +1206,7 @@ fn answer(
     match shapes::read_request(line) {
         Err(unreadable) => reply(shapes::error_reply(&unreadable)),
         Ok(Asked::Unknown) => reply(shapes::refused_reply(&Refusal::UnknownCommand)),
-        Ok(Asked::Read(read)) => reply(read_reply(read, seat, protocol, compositor)),
+        Ok(Asked::Read(read)) => reply(read_reply(read, seat, protocol, configuration, compositor)),
         Ok(Asked::Subscribe(Some(kinds))) if !agents && kinds.contains(&Kind::ProgramExited) => {
             reply(shapes::error_reply(&Unreadable {
                 reason: ErrorReason::InvalidValue,
@@ -1228,9 +1239,16 @@ fn answer(
 }
 
 /// The reply to `read`, of `seat`'s outputs, workspaces and windows alone.
-fn read_reply(read: Read, seat: SeatId, protocol: u32, compositor: &mut Compositor) -> Value {
+fn read_reply(
+    read: Read,
+    seat: SeatId,
+    protocol: u32,
+    configuration: &Configuration,
+    compositor: &mut Compositor,
+) -> Value {
     let answer = match read {
         Read::Version => shapes::version_json(protocol),
+        Read::Configuration => configuration.json(),
         Read::Outputs => {
             let outputs = compositor.output_descriptions();
             shapes::outputs_json(outputs.iter().filter(|output| output.seat == seat))

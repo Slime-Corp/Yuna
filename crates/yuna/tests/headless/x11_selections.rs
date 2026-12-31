@@ -26,7 +26,7 @@ use yuna_clock::ClockMode;
 use yuna_core::Compositor;
 use yuna_ipc::{Caller, Command};
 use yuna_types::{WindowId, WindowShell};
-use yuna_xwm::{MAX_X11_TRANSFERS, X11_TRANSFER_TIMEOUT};
+use yuna_xwm::{MAX_X11_TRANSFERS_PER_CLIENT, X11_TRANSFER_TIMEOUT};
 
 use crate::advance_clock_to;
 use crate::selection_client::{Pipe, SelectionClient, SelectionEvent};
@@ -1075,8 +1075,8 @@ fn reads_past_the_transfers_at_once_are_refused_and_the_others_end_in_time() {
             last_offer(&wl, clipboard)
         },
     );
-    assert_eq!(MAX_X11_TRANSFERS, 8);
-    let mut pipes: Vec<Pipe> = (0..=MAX_X11_TRANSFERS)
+    assert_eq!(MAX_X11_TRANSFERS_PER_CLIENT, 8);
+    let mut pipes: Vec<Pipe> = (0..=MAX_X11_TRANSFERS_PER_CLIENT)
         .map(|_| wl.receive(offer, TEXT))
         .collect();
     wl.client.send();
@@ -1094,12 +1094,12 @@ fn reads_past_the_transfers_at_once_are_refused_and_the_others_end_in_time() {
         }
     }
     assert!(data.is_empty(), "no read got data");
-    let ninth = ended[MAX_X11_TRANSFERS].expect("ended");
+    let ninth = ended[MAX_X11_TRANSFERS_PER_CLIENT].expect("ended");
     assert!(
         ninth < Duration::from_secs(1),
         "the ninth is refused at once: {ninth:?}"
     );
-    for end in &ended[..MAX_X11_TRANSFERS] {
+    for end in &ended[..MAX_X11_TRANSFERS_PER_CLIENT] {
         let end = end.expect("ended");
         assert!(
             end >= X11_TRANSFER_TIMEOUT,
@@ -1126,6 +1126,90 @@ fn reads_past_the_transfers_at_once_are_refused_and_the_others_end_in_time() {
         paste.ended.map(|_| ())
     });
     assert_eq!(paste.data, b"served again");
+}
+
+/// A Wayland program reads an X11 copy as often as it may, and its owner answers none of these reads:
+/// another program's read reaches the owner all the same, and is served whole while the first ones
+/// wait, the manual clock held so that they never run out of time.
+#[test]
+fn a_program_with_all_its_reads_waiting_keeps_no_other_from_an_x11_copy() {
+    let mut seat = X11Seat::new("clip-shares", &[at_1_5()], ClockMode::Manual, off());
+    let client = seat.client();
+    let mut wl = SelectionClient::connect(&mut seat.compositor);
+    open_wayland_window(&mut seat, &mut wl);
+    let mut other = SelectionClient::connect_data_control(&mut seat.compositor);
+    let (client, owner) = step_pumping(&mut seat.compositor, client, pump, |client| {
+        let atoms = atoms_of(client);
+        let owner = take_selection(client, atoms.CLIPBOARD)?;
+        let targets = next_request(client, owner)?;
+        client
+            .connection
+            .change_property32(
+                PropMode::REPLACE,
+                targets.requestor,
+                targets.property,
+                AtomEnum::ATOM,
+                &[atoms.TARGETS, atoms.UTF8_STRING],
+            )
+            .map_err(|e| e.to_string())?;
+        notify(client, &targets, targets.property)?;
+        Ok(owner)
+    });
+    let offer = wait(
+        &mut seat.compositor,
+        "the X11 selection is offered",
+        |compositor| {
+            pump(compositor);
+            wl.read_events();
+            last_offer(&wl, clipboard)
+        },
+    );
+    let pipes: Vec<Pipe> = (0..=MAX_X11_TRANSFERS_PER_CLIENT)
+        .map(|_| wl.receive(offer, TEXT))
+        .collect();
+    wl.client.send();
+    let text = b"for the other program".to_vec();
+    let expected = text.clone();
+    let (client, ()) = step_pumping(&mut seat.compositor, client, pump_held, move |client| {
+        for _ in 0..MAX_X11_TRANSFERS_PER_CLIENT {
+            next_request(client, owner)?;
+        }
+        Ok(())
+    });
+    let patience = Instant::now() + PATIENCE;
+    while !pipes[MAX_X11_TRANSFERS_PER_CLIENT].writer_closed() {
+        assert!(
+            Instant::now() < patience,
+            "the read past its share is never refused"
+        );
+        pump_held(&mut seat.compositor);
+    }
+    let mut paste = WaylandPaste::default();
+    let control = |event: &SelectionEvent| match *event {
+        SelectionEvent::ControlClipboard(offer) => Some(offer),
+        _ => None,
+    };
+    let (_client, ()) = step_pumping(
+        &mut seat.compositor,
+        client,
+        |compositor| {
+            pump_held(compositor);
+            paste.advance(&mut other, TEXT, control);
+        },
+        move |client| serve(client, owner, &text, false),
+    );
+    let patience = Instant::now() + PATIENCE;
+    while paste.ended.is_none() {
+        assert!(Instant::now() < patience, "the other's paste never ends");
+        pump_held(&mut seat.compositor);
+        paste.advance(&mut other, TEXT, control);
+    }
+    assert_eq!(paste.data, expected);
+    let mut waiting = pipes[..MAX_X11_TRANSFERS_PER_CLIENT].iter();
+    assert!(
+        waiting.all(|pipe| !pipe.writer_closed()),
+        "the first program's reads still wait"
+    );
 }
 
 /// Wayland reads of a selection, each through its pipe, read on the manual clock held.
@@ -1221,10 +1305,10 @@ fn reads_past_the_transfers_at_once_are_refused_and_the_others_end_once_the_manu
     );
 
     let limit = seat.compositor.now() + X11_TRANSFER_TIMEOUT;
-    assert_eq!(MAX_X11_TRANSFERS, 8);
-    let mut reads = Reads::new((0..=MAX_X11_TRANSFERS).map(|_| wl.receive(offer, TEXT)));
+    assert_eq!(MAX_X11_TRANSFERS_PER_CLIENT, 8);
+    let mut reads = Reads::new((0..=MAX_X11_TRANSFERS_PER_CLIENT).map(|_| wl.receive(offer, TEXT)));
     wl.client.send();
-    let ninth = MAX_X11_TRANSFERS;
+    let ninth = MAX_X11_TRANSFERS_PER_CLIENT;
     let patience = Instant::now() + PATIENCE;
     while !reads.ended[ninth] {
         assert!(Instant::now() < patience, "the ninth read never ended");

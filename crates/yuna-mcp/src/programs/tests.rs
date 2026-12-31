@@ -147,6 +147,8 @@ fn a_program_gets_its_seats_x_display_and_cookie_not_yunas() {
         environment[OsStr::new("XAUTHORITY")],
         "/run/user/1000/yuna-mcp-7/seat-2.x11/Xauthority"
     );
+    // Java's windows, which stay blank without it.
+    assert_eq!(environment[OsStr::new("_JAVA_AWT_WM_NONREPARENTING")], "1");
     // With a DISPLAY and no bus, D-Bus's library would launch a bus of its own through X11,
     // which would hold the seat's Xwayland for ever.
     assert_eq!(

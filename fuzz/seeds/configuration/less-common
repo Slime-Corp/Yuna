@@ -1,0 +1,22 @@
+output "DP-1" { mode "1920x1080"; position x=-1920 y=0; transform "90"; off; }
+workspace "é\u{1f600}"
+input {
+    keyboard { xkb { layout "us,fr"; variant ",bepo"; options "caps:escape"; }; repeat-delay 300; repeat-rate 0; }
+    mouse { accel-profile "flat"; accel-speed -1; }
+}
+layout {
+    gaps inner=6 outer=12
+    default-column-width { fixed 800.5; }
+    preset-window-heights { proportion 0x1; fixed 1e3; }
+}
+animations {
+    reduced-motion
+    view-movement { spring damping-ratio=0.5 stiffness=1000; }
+    special-fade { duration-ms 1; curve "linear"; }
+}
+binds {
+    Ctrl+Alt+Shift+Mod+WheelScrollDown cooldown-ms=150 repeat=#false { focus "left" wrap=#true; }
+    /- XF86AudioMute allow-when-locked=#true { spawn "a" #"b"#; }
+    Mod+ampersand { set-floating-size 1280 720; }
+}
+gasp (u8)6 {

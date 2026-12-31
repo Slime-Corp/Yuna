@@ -742,6 +742,25 @@ impl Layout {
 
     // ----- Workspaces -----
 
+    /// How many named workspaces the seat has, special ones aside: a special one goes once it is empty
+    /// and hidden, a named one stays.
+    pub fn named_workspaces(&self, seat: SeatId) -> Result<usize, LayoutError> {
+        let seat = &self.seats[self.seat_index(seat)?];
+        Ok(seat
+            .outputs
+            .iter()
+            .flat_map(|output| &output.workspaces)
+            .chain(&seat.detached)
+            .filter(|workspace| workspace.name.is_some())
+            .count())
+    }
+
+    /// Whether the seat has a workspace named `name`, special ones aside.
+    pub fn has_workspace(&self, seat: SeatId, name: &str) -> Result<bool, LayoutError> {
+        let si = self.seat_index(seat)?;
+        Ok(self.named_slot(si, name).is_some())
+    }
+
     /// Adds a named workspace whose home is `output`, at the end of that output's list. An
     /// output not yet plugged in is accepted: until it comes, the workspace waits on the seat's
     /// active output (niri's way), or with the workspaces without an output. Without `output`,

@@ -32,9 +32,9 @@ use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
 
-use super::{DragSource, MAX_DEVICES_PER_CLIENT, SelectionOwner};
+use super::{DragSource, MAX_DEVICES_PER_CLIENT, Reader, SelectionOwner};
 use crate::locks::lock;
-use crate::state::{State, is_trusted};
+use crate::state::{State, client_number, is_trusted, number_of};
 use yuna_types::Selection;
 
 /// How many MIME types a source offers, and how many bytes their names hold together. A program
@@ -187,6 +187,16 @@ pub(crate) enum ClientSource {
 }
 
 impl ClientSource {
+    /// The client it is of: none once that client left.
+    pub(super) fn client(&self) -> Option<yuna_types::ClientId> {
+        let number = match self {
+            ClientSource::Data(source) => client_number(source),
+            ClientSource::Primary(source) => client_number(source),
+            ClientSource::Control(source) => client_number(source),
+        };
+        number.map(yuna_types::ClientId)
+    }
+
     /// What it offers; its data is always there, even once it is destroyed.
     fn data(&self) -> Option<&Offers> {
         match self {
@@ -461,12 +471,22 @@ fn set_controlled_selection(
     true
 }
 
-/// A client reads an offer as `mime_type` into `pipe`: from the owner it was made for, though
+/// `client` reads an offer as `mime_type` into `pipe`: from the owner it was made for, though
 /// another replaced it since. A type not offered, and a source gone, are left: the reader sees
 /// its pipe end.
-fn receive(state: &mut State, offer: &SelectionOffer, mime_type: String, pipe: OwnedFd) {
+fn receive(
+    state: &mut State,
+    client: &Client,
+    offer: &SelectionOffer,
+    mime_type: String,
+    pipe: OwnedFd,
+) {
     if offer.owner.offers(&mime_type) {
-        state.send_selection(&offer.owner, mime_type, pipe);
+        // A client always has a number: a read without one would end at once.
+        if let Some(number) = number_of(client) {
+            let reader = Reader::Client(yuna_types::ClientId(number));
+            state.send_selection(&offer.owner, mime_type, pipe, reader);
+        }
     } else {
         tracing::debug!("a read of a selection is left: its type was not offered");
     }
@@ -586,7 +606,7 @@ impl Dispatch<WlDataDevice, IsInert> for State {
 impl Dispatch<WlDataOffer, SelectionOffer> for State {
     fn request(
         state: &mut State,
-        _client: &Client,
+        client: &Client,
         _offer: &WlDataOffer,
         request: wl_data_offer::Request,
         offer: &SelectionOffer,
@@ -595,7 +615,7 @@ impl Dispatch<WlDataOffer, SelectionOffer> for State {
     ) {
         // The other requests are a drag's.
         if let wl_data_offer::Request::Receive { mime_type, fd } = request {
-            receive(state, offer, mime_type, fd);
+            receive(state, client, offer, mime_type, fd);
         }
     }
 }
@@ -691,7 +711,7 @@ impl Dispatch<ZwpPrimarySelectionDeviceV1, IsInert> for State {
 impl Dispatch<ZwpPrimarySelectionOfferV1, SelectionOffer> for State {
     fn request(
         state: &mut State,
-        _client: &Client,
+        client: &Client,
         _offer: &ZwpPrimarySelectionOfferV1,
         request: zwp_primary_selection_offer_v1::Request,
         offer: &SelectionOffer,
@@ -699,7 +719,7 @@ impl Dispatch<ZwpPrimarySelectionOfferV1, SelectionOffer> for State {
         _data_init: &mut DataInit<'_, State>,
     ) {
         if let zwp_primary_selection_offer_v1::Request::Receive { mime_type, fd } = request {
-            receive(state, offer, mime_type, fd);
+            receive(state, client, offer, mime_type, fd);
         }
     }
 }
@@ -819,7 +839,7 @@ impl Dispatch<ExtDataControlDeviceV1, IsInert> for State {
 impl Dispatch<ExtDataControlOfferV1, SelectionOffer> for State {
     fn request(
         state: &mut State,
-        _client: &Client,
+        client: &Client,
         _offer: &ExtDataControlOfferV1,
         request: ext_data_control_offer_v1::Request,
         offer: &SelectionOffer,
@@ -827,7 +847,7 @@ impl Dispatch<ExtDataControlOfferV1, SelectionOffer> for State {
         _data_init: &mut DataInit<'_, State>,
     ) {
         if let ext_data_control_offer_v1::Request::Receive { mime_type, fd } = request {
-            receive(state, offer, mime_type, fd);
+            receive(state, client, offer, mime_type, fd);
         }
     }
 }

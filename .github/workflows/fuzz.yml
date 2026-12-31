@@ -20,8 +20,8 @@ permissions:
 jobs:
   fuzz:
     runs-on: ubuntu-24.04
-    # Six targets of ten minutes, and about seven to build them.
-    timeout-minutes: 85
+    # Seven targets of ten minutes, and about seven to build them.
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # No later step pushes: the token need not stay in the checkout's configuration.

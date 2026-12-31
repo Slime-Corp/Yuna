@@ -17,3 +17,4 @@ mod groups;
 mod in_place;
 mod sampling;
 mod steps;
+mod video;

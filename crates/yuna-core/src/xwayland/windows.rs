@@ -59,7 +59,7 @@ use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_layout::{MAX_SIZE, OpenOptions};
 use yuna_motion::Change;
-use yuna_types::{OutputId, SeatId, Size, WindowId};
+use yuna_types::{ClientId, OutputId, SeatId, Size, WindowId};
 use yuna_xwm::Window;
 
 use super::answers::Waits;
@@ -156,8 +156,9 @@ pub(super) struct X11Server {
     /// Its seat's largest output in X11 pixels, as the last arrangement left them: the bound of
     /// its windows' minimum sizes, passed to the layout again when it changes.
     largest_output: Option<(u32, u32)>,
-    /// The transfers of its selections to Wayland clients passed to its manager and not ended.
-    pub(super) transfers_to_wayland: usize,
+    /// The transfers of its selections and drags to Wayland passed to its manager and not ended: the
+    /// client that reads each, none for an agent.
+    pub(super) transfers_to_wayland: Vec<Option<ClientId>>,
 }
 
 /// One X11 window, as its manager described it.
@@ -616,7 +617,7 @@ impl State {
                 menu_bound_said: false,
                 menus_waiting: false,
                 largest_output,
-                transfers_to_wayland: 0,
+                transfers_to_wayland: Vec::new(),
             },
         );
     }
@@ -763,7 +764,7 @@ impl State {
             ManagerEvent::SelectionTaken { .. }
             | ManagerEvent::SelectionDropped(_)
             | ManagerEvent::ReadWayland { .. }
-            | ManagerEvent::TransferToWaylandEnded => self.x11_selection_event(server, event),
+            | ManagerEvent::TransferToWaylandEnded(_) => self.x11_selection_event(server, event),
             ManagerEvent::X11DragOffered { .. }
             | ManagerEvent::X11DragEntered { .. }
             | ManagerEvent::X11DragLeft(_)
