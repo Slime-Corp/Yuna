@@ -817,9 +817,9 @@ const SENTINEL_PERIOD: Duration = Duration::from_micros(16_667);
 /// a period away: more would be a frame put off again and again.
 const MOST_AWAITED: Duration = SENTINEL_PERIOD.saturating_mul(2);
 
-/// How long, in all, the GPU may draw while a frame is due. A processor that draws in its place needs a few
-/// milliseconds for the small output, many times that on a loaded machine: more would be a frame's end that the
-/// managers' events keep Yuna from hearing.
+/// How long, in all, the GPU may draw while a frame is due. A processor that draws in its place needs some ten
+/// milliseconds, many times that on a loaded machine: more would be a frame's end that the managers' events keep
+/// Yuna from hearing.
 const MOST_DRAWN: Duration = Duration::from_millis(500);
 
 /// The most that one round adds to [`MOST_DRAWN`]'s: the managers' slice. Longer, the machine kept it.
@@ -840,6 +840,9 @@ struct Animation {
     awaited: Duration,
     /// How long they went on while the GPU drew, the frame due.
     drawn: Duration,
+    /// When the last round began, if it is excused, and why: how long it lasted is known as the next begins, what
+    /// the story does between the two included.
+    excused: Option<(Instant, Excuse)>,
     /// The most that one frame `awaited`, and what all did together.
     most_awaited: Duration,
     awaited_in_all: Duration,
@@ -853,6 +856,14 @@ struct Animation {
     most_due_rounds: Vec<DueRound>,
     /// The longest round, in CPU time of Yuna's thread.
     longest_round: Duration,
+}
+
+/// Why a round that began with the sentinel's frame due may end without it.
+enum Excuse {
+    /// Yuna's next deadline was to come in this long.
+    DeadlineIn(Duration),
+    /// The GPU drew a frame.
+    Drawing,
 }
 
 /// A round that ended without the sentinel's frame, which was due.
@@ -883,6 +894,7 @@ impl Animation {
             due_without_frame: 0,
             awaited: Duration::ZERO,
             drawn: Duration::ZERO,
+            excused: None,
             most_awaited: Duration::ZERO,
             awaited_in_all: Duration::ZERO,
             most_drawn: Duration::ZERO,
@@ -893,9 +905,31 @@ impl Animation {
         }
     }
 
+    /// Counts what the last round, if excused, waited until now, `began`.
+    fn count_excused(&mut self, began: Instant) {
+        let Some((last, excuse)) = self.excused.take() else {
+            return;
+        };
+        let lasted = began.saturating_duration_since(last);
+        match excuse {
+            Excuse::DeadlineIn(left) => {
+                // Past its deadline, a round no longer waits for it.
+                let waited = lasted.min(left);
+                self.awaited += waited;
+                self.awaited_in_all += waited;
+                self.most_awaited = self.most_awaited.max(self.awaited);
+            }
+            Excuse::Drawing => {
+                self.drawn += lasted.min(MOST_DRAWN_A_ROUND);
+                self.most_drawn = self.most_drawn.max(self.drawn);
+            }
+        }
+    }
+
     /// One round of the loop, then the sentinel's next frame asked if its callback came.
     fn round(&mut self, compositor: &mut Compositor, sentinel: &mut Client) {
         let began = Instant::now();
+        self.count_excused(began);
         let drew = compositor.is_drawing();
         let deadline = compositor.next_deadline();
         let now = compositor.now();
@@ -922,16 +956,11 @@ impl Animation {
         } else if began < self.asked + 2 * SENTINEL_PERIOD {
             // Not due yet.
         } else if drew && self.drawn < MOST_DRAWN {
-            self.drawn += lasted.min(MOST_DRAWN_A_ROUND);
-            self.most_drawn = self.most_drawn.max(self.drawn);
+            self.excused = Some((began, Excuse::Drawing));
             self.due_without_frame = 0;
             self.due_rounds.clear();
         } else if let Some(left) = deadline_in.filter(|_| !drew && self.awaited < MOST_AWAITED) {
-            // Past its deadline, a round no longer waits for it.
-            let waited = lasted.min(left);
-            self.awaited += waited;
-            self.awaited_in_all += waited;
-            self.most_awaited = self.most_awaited.max(self.awaited);
+            self.excused = Some((began, Excuse::DeadlineIn(left)));
             self.due_without_frame = 0;
             self.due_rounds.clear();
         } else {

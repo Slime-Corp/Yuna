@@ -2059,19 +2059,21 @@ alone.
 
 Since 2026-12-31 a round that began with the next deadline to come, or while the GPU drew, is excused, for two periods and for
 500 ms in all for one frame: on a slow machine Yuna read the sentinel's commit after its refresh, aimed at the next, and the short
-rounds until it, 3 to 31 of them, were counted. GitHub's machines, unoptimised, the loop stopped at random for up to 25, 40 or
-60 ms: 24 runs of 24 pass, the most excused for one frame 8.6 ms of deadlines and 1.3 ms of the GPU. Faults put in while the managers
-have more to do, each failed by the story:
+rounds until it, 3 to 31 of them, were counted. On GitHub's machines, unoptimised, the played screens, this story alone, the loop
+stopped at random for up to 25, 40 or 60 ms: 24 runs of 24 pass, the most excused for one frame 6.5 ms of deadlines and none of the
+GPU. How much a loaded processor adds to what lavapipe draws was not measured. Faults put in while the managers have more to do, each
+failed by the story:
 
 | Fault | Rounds in a row |
 |---|---:|
-| No deadline served | 12,549 |
-| Each refresh put off by 5 ms, again and again | 1,398 |
-| Half the refreshes late by 66 ms, once each | 429 and 711 |
-| No frame's end heard for a second (one run of two: in the other it fell on no frame that was due) | 249, past the 500 ms |
+| No deadline served | 12,167 |
+| Each refresh put off by 5 ms, again and again | 1,199 |
+| Half the refreshes late by 66 or 132 ms | 158 and 163 |
+| No frame's end heard for a second (one run of four; in the others it fell outside what the story watches, which proves nothing) | 516, past the 500 ms |
 
 A frame's end missed for one round alone is caught up in the next: the story passes. The longest gap that the story prints holds
-the time its second client takes to connect, when it does not serve the sentinel: 1 to 3 s on these machines.
+the time its second client takes to connect, when it does not serve the sentinel: 0.5 to 3 s in 12 of the 24 runs, 46 to 157 ms in
+the others.
 
 Yuna's side of XWayland, disturbed, load 20 to 190:
 
