@@ -905,6 +905,10 @@ Yuna's code were not traced, but where one is named.
   half of them must read 3 for that verdict. Kept: it is measured again before it is believed.
   So is `full`'s "heap growth a frame", read once a side: on 2026-12-28, the pinned baseline read -5.00
   bytes where it had read 0.00 or -0.25, and a head at 0.00 was called worse.
+  And so is `Pss_Anon`, on lavapipe: Yuna took 0.2 to 0.45 MiB more at rest on 2026-12-31 than the baseline, which nobody has
+  explained, the same commit moves by up to 240 KiB from a machine to another, and 512 KiB are allowed: `scaled`, `many` and
+  `idle` were called worse on a branch that added nothing to it. The entry shader's parameters by value gave back about as much
+  ([the measures](measurements.md#m217--yunas-memory-at-rest-on-lavapipe-2026-12-31)). Looked at again if it fails once more.
 
 ## XWayland
 
