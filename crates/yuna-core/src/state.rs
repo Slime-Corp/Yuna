@@ -32,7 +32,6 @@ use smithay::wayland::shell::xdg::dialog::XdgDialogState;
 use smithay::wayland::shell::xdg::{XDG_POPUP_ROLE, XdgShellState};
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::viewporter::ViewporterState;
-use smithay::wayland::xdg_activation::XdgActivationState;
 use wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities;
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId, ObjectId};
 use wayland_server::protocol::wl_buffer::WlBuffer;
@@ -156,7 +155,8 @@ pub(crate) struct State {
     _fractional_scale_state: FractionalScaleManagerState,
     /// Every window's popups, in trees kept on their toplevels' surfaces.
     pub popups: PopupManager,
-    pub xdg_activation_state: XdgActivationState,
+    /// `xdg-activation-v1`: the tokens asked and given (`activation.rs`).
+    pub activation: crate::activation::Activation,
     _xdg_dialog_state: XdgDialogState,
     /// `ext-image-copy-capture-v1` and its sessions (`screencopy.rs`).
     pub screencopy: ScreencopyState,
@@ -307,7 +307,10 @@ impl State {
             _viewporter_state: ViewporterState::new::<State>(dh),
             _fractional_scale_state: FractionalScaleManagerState::new::<State>(dh),
             popups: PopupManager::default(),
-            xdg_activation_state: XdgActivationState::new::<State>(dh),
+            activation: {
+                yuna_wayland::create_activation_global::<State>(dh);
+                crate::activation::Activation::default()
+            },
             _xdg_dialog_state: XdgDialogState::new::<State>(dh),
             screencopy: {
                 crate::wlr_screencopy::manager_global(dh);

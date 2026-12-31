@@ -645,7 +645,8 @@ at once.
 
 ### Activation and dialogs
 
-[`activation.rs`](../crates/yuna-core/src/activation.rs) serves `xdg-activation-v1`. A token is valid
+[`activation.rs`](../crates/yuna-core/src/activation.rs) serves `xdg-activation-v1`
+([the rules](rules/activation.md)), its requests and its tokens in a protocol module, `activation/protocol.rs`. A token is valid
 only when asked with a serial the seat sent there; it lasts `TOKEN_LIFETIME` and is used once.
 With a valid token, the layout decides (`Layout::request_activation`): the
 window takes the focus at the next refresh, unless a fullscreen window holds the screen. Otherwise

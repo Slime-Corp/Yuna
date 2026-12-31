@@ -34,6 +34,7 @@
 //!   for.
 //! - Never uses `unsafe` code.
 
+pub mod activation;
 pub mod layer_shell;
 pub mod listening;
 pub mod protocol;
@@ -46,9 +47,9 @@ pub mod wire;
 
 pub use types::{ClientId, NewObject, ObjectHandle, ObjectId, ProtocolError, Serial};
 pub use wayland_rs::{
-    ClientWriter, Display, Global, create_cursor_shape_global, create_layer_shell_global,
-    create_seat_global, create_session_lock_global, create_virtual_keyboard_global,
-    create_virtual_pointer_global,
+    ClientWriter, Display, Global, create_activation_global, create_cursor_shape_global,
+    create_layer_shell_global, create_seat_global, create_session_lock_global,
+    create_virtual_keyboard_global, create_virtual_pointer_global,
 };
 
 /// What each protocol's `delegate_…!` expands to; not part of the public interface, and no file of
@@ -64,6 +65,9 @@ pub mod __wayland_rs {
     pub use wayland_protocols::wp::cursor_shape::v1::server::{
         wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
         wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    };
+    pub use wayland_protocols::xdg::activation::v1::server::{
+        xdg_activation_token_v1::XdgActivationTokenV1, xdg_activation_v1::XdgActivationV1,
     };
     pub use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
         zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
