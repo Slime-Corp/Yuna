@@ -1254,3 +1254,50 @@ fn frames_destroyed_while_their_memory_is_made_are_bounded() {
     }
     assert!(most <= MAX_CAPTURE_SESSIONS_PER_CLIENT, "{most} at once");
 }
+
+/// A program that draws after a client asked a copy of the picture that an output at rest shows,
+/// whenever it does, is shown at the next refresh, as without that copy.
+#[test]
+fn a_copy_of_an_output_at_rest_delays_no_frame() {
+    for after in (0..36).step_by(3).map(Duration::from_millis) {
+        let mut story = Story::new(ClockMode::Manual);
+        let name = story.name();
+        let mut capture = story.wlr();
+        let ask = |capture: &mut WlrCaptureClient, with_damage| {
+            let frame = capture.frame(&name, None);
+            capture.copy(frame, Format::Xrgb8888, WHOLE, with_damage);
+            frame
+        };
+        let known = ask(&mut capture, true);
+        story.serve_wlr(&mut capture);
+        assert!(capture.events(known).ready());
+        let rest = Duration::from_millis(1_003);
+        story.compositor.advance(rest).expect("the clock moves");
+        let mut next = ask(&mut capture, false);
+        capture.roundtrip(&mut story.compositor);
+        // Its memory is made on another thread, before its refresh is armed.
+        let until = Instant::now() + PATIENCE;
+        while story.compositor.next_deadline().is_none() {
+            assert!(Instant::now() < until, "no refresh is armed for it");
+            let soon = Some(Duration::from_millis(1));
+            story.compositor.dispatch(soon).expect("a dispatch");
+        }
+        for by in [Duration::ZERO, after, Duration::ZERO] {
+            story.compositor.advance(by).expect("the clock moves");
+        }
+        capture.roundtrip(&mut story.compositor);
+        if capture.events(next).ready() {
+            // The picture at rest, before the program drew.
+            next = ask(&mut capture, true);
+            capture.roundtrip(&mut story.compositor);
+        }
+        let committed = story.compositor.now();
+        story.client.attach(0, 296, 328, BLUE);
+        story.client.commit(0);
+        story.client.roundtrip(&mut story.compositor);
+        story.serve_wlr(&mut capture);
+        let shown = capture.events(next).presented.expect("the program's frame");
+        let waited = shown - committed;
+        assert!(waited < Duration::from_millis(17), "{after:?}: {waited:?}");
+    }
+}

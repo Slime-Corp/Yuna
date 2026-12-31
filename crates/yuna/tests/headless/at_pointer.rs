@@ -433,9 +433,10 @@ fn a_moving_pointer_gives_a_frame_a_refresh() {
     }
 }
 
-/// An agent's capture without the cursor does not wait for the refresh of one that asks it.
+/// An agent's capture without the cursor does not wait for the refresh of one that asks it; a
+/// client's, which comes at a refresh, shares it, and nothing is drawn for either.
 #[test]
-fn a_capture_without_the_cursor_waits_for_no_other() {
+fn an_agents_capture_without_the_cursor_waits_for_no_other() {
     let mut pointed = Pointed::new(ClockMode::Manual);
     advance(&mut pointed, Duration::from_millis(1_003));
     let target = CaptureTarget::Output {
@@ -449,17 +450,21 @@ fn a_capture_without_the_cursor_waits_for_no_other() {
     let mut capture = pointed.story.ext();
     let session = capture.start_session(&name);
     let plain = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    capture.roundtrip(&mut pointed.story.compositor);
     let began = pointed.story.compositor.now();
-    for _ in 0..200 {
-        capture.roundtrip(&mut pointed.story.compositor);
-        advance(&mut pointed, Duration::ZERO);
-        if capture.frame(plain).ready {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(capture.frame(plain).ready);
+    let drawn = pointed.story.compositor.counters().frames_drawn;
+    pointed.story.capture().expect("a capture is taken");
+    pointed.story.captured().expect("an image, at once");
+    capture.roundtrip(&mut pointed.story.compositor);
     assert_eq!(pointed.story.compositor.now(), began);
+    assert!(!capture.frame(plain).ready, "copied before its refresh");
+
+    pointed.story.serve_ext(&mut capture);
+    let told = capture.frame(plain).clone();
+    assert!(told.ready, "{told:?}");
+    let waited = told.presented.expect("a time") - began;
+    assert!(waited < Duration::from_millis(17), "{waited:?}");
+    assert_eq!(pointed.story.compositor.counters().frames_drawn, drawn);
 }
 
 /// What a cursor shows is news however it came to: drawn while it was hidden, or another part of its

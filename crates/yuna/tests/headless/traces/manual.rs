@@ -363,8 +363,8 @@ pub fn outputs() {
 
 /// Scenario (7): a window of the owner's seat on an output of 640 × 360 at 60 Hz and scale 1;
 /// a capture client makes a session of that output, and captures a frame into a `wl_shm` buffer
-/// of XRGB8888, which comes at once. Its next frame waits for new content: the window commits,
-/// and the frame comes at the refresh that draws it.
+/// of XRGB8888, which comes at the next refresh. Its next frame waits for new content: the window
+/// commits, and the frame comes at the refresh that draws it.
 pub fn capture() {
     let (mut compositor, start) = start_compositor(ServedSeat::Owner, &[small_output()]);
     mark_client("window");

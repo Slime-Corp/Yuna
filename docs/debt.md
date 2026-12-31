@@ -311,11 +311,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   larger than the new size is not refused.
 - `png` and `flate2` build two versions of `miniz_oxide`, 0.8 and 0.9, until `png` moves to 0.9:
   looked at again when the crates are raised, at each field watch.
-- A client's capture of the picture an output at rest shows already arms a refresh at once (`capture_ready`), which counts
-  as a frame shown: a program that draws just after shows a refresh later. Only a client that asks without damage and without a pause
-  does so often. The captures that ask the cursor no longer do (`arm_late_refresh`). Tried at M2.23 for the others, and undone: they
-  were then answered at the next refresh, no longer at once, which `a_capture_without_the_cursor_waits_for_no_other` refuses. Waits for the
-  owner: such a capture a refresh later, or a program's frame.
 - A commit that brings nothing new, made while the frame before it is late, is told the clock's refresh, not the
   screen's (`Presented::AsAimed`): on a monitor late by more than one refresh, that would come before the frame's. No virtual
   output is late. Paid with the first real screen (Stage 2b).

@@ -11,9 +11,9 @@ Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawi
 - **What shows at the pointer, a cursor or a drag's icon, is drawn for the capture that asks it**, into a small image that its
   copy lays over the output's. A moving pointer costs no frame, and is news to such a capture alone. Refused: in the output's image,
   which others need without it.
-- **That capture comes at the refresh and counts as no frame**: a program's next is not later. Refused: drawing it ahead, as
-  a frame, which put the program's off by a refresh. Checked by
-  `a_session_that_asks_cursors_delays_no_frame`.
+- **That capture comes at the refresh and counts as no frame, as does a client's at rest (owner)**: no program's is later for it.
+  Refused: at once, as a frame, which put the program's off. Checked by
+  `a_session_that_asks_cursors_delays_no_frame` and `a_copy_of_an_output_at_rest_delays_no_frame`.
 - **A cursor that a program only names is the machine's theme's, else Yuna's arrow (owner)**. A thread reads it when
   a capture lacks it, which waits 250 ms at most. Animated, it wakes Yuna only while one waits. Refused: always the arrow.
 - **No frame waits for a capture.** The GPU copies the image between its frame and the next; a task waits for the copy
@@ -28,7 +28,7 @@ Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawi
 - **A waiting capture keeps its memory**, 33 MB at 4K. Agents and clients have separate limits. A copy counts until it
   ends, even after its frame or session is destroyed. Refused: one buffer for all, held by the slowest reader.
 - **Destroying the buffer fails the frame even at rest.** Checked by `a_destroyed_buffer_ends_the_wait_for_damage`.
-- **A refused copy gives its client's buffer back at once.** wlroots kept it for ever. Checked by
+- **A refused copy gives its client's buffer back at once.** Checked by
   `a_frame_refused_gives_its_buffer_back`.
 - **A dmabuf that the GPU was told to write may be written though its copy then fails.** The client reads the buffer
   after a `ready` alone.
