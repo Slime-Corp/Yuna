@@ -70,7 +70,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   damage keeps from starting; `yuna --check-config` says what is wrong in it.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
   ([owner runs](owner-runs.md)).
-- **M2.13, xdg-shell and popups**: under way, in [seven parts](plan/m2.13-xdg-shell-and-popups.md). Parts 1 to 5 are done.
+- **M2.13, xdg-shell and popups**: under way, in [seven parts](plan/m2.13-xdg-shell-and-popups.md). Parts 1 to 6 are done.
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.

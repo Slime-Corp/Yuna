@@ -209,8 +209,7 @@ fn windows_elements(
 ) -> Vec<SurfaceElement> {
     let mut elements = Vec::new();
     for drawn in shown.iter().rev() {
-        let toplevel = state.windows.get(&drawn.window);
-        let Some(toplevel) = toplevel.and_then(|id| state.toplevels.get(id)) else {
+        let Some(toplevel) = state.windows.of(drawn.window) else {
             continue;
         };
         let alpha = drawn.alpha as f32;

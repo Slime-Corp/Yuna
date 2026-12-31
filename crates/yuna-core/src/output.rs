@@ -790,8 +790,8 @@ impl State {
     /// included, and of its lock surface, shown yet or not, the output's scale.
     fn tell_scale_of(&mut self, id: OutputId) {
         let shown: Vec<WlSurface> = self
-            .toplevels
-            .values()
+            .windows
+            .all()
             .filter(|toplevel| toplevel.shown_on == Some(id))
             .map(|toplevel| toplevel.wl_surface().clone())
             .collect();
@@ -829,14 +829,14 @@ impl State {
         }
         self.events.output_added_or_removed(id);
         let leaving: Vec<WlSurface> = self
-            .toplevels
-            .values()
+            .windows
+            .all()
             .filter(|toplevel| toplevel.shown_on == Some(id))
             .map(|toplevel| toplevel.wl_surface().clone())
             .collect();
         for root in leaving {
             self.leave_output(&root, id);
-            if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
+            if let Some(toplevel) = self.windows.get_mut(&id_of(&root)) {
                 toplevel.shown_on = None;
                 if let Some(window) = toplevel.window {
                     self.events.window_moved(window);

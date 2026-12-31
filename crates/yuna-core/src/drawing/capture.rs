@@ -660,13 +660,9 @@ impl State {
                 Some(output)
             }
             CaptureTarget::Window(window) => {
-                let toplevel = self
-                    .windows
-                    .get(&window)
-                    .and_then(|id| self.toplevels.get(id))
-                    .ok_or_else(|| {
-                        Error::Refused(format!("no window {} on seat {}", window.0, seat.0))
-                    })?;
+                let toplevel = self.windows.of(window).ok_or_else(|| {
+                    Error::Refused(format!("no window {} on seat {}", window.0, seat.0))
+                })?;
                 match toplevel.shown_on {
                     _ if self.is_locked() => return Err(Error::Refused(LOCKED.to_owned())),
                     // Every output's refresh is armed while the layout waits to be arranged.
@@ -726,8 +722,7 @@ impl State {
             })?,
             CaptureTarget::Window(_) if self.layout_dirty => return None,
             CaptureTarget::Window(window) => {
-                let surface = self.windows.get(&window)?;
-                self.output_index(self.toplevels.get(surface)?.shown_on?)?
+                self.output_index(self.windows.of(window)?.shown_on?)?
             }
         };
         self.agent_area(index, target, size)
@@ -1051,9 +1046,8 @@ impl State {
         else {
             return Err("it has no output".to_owned());
         };
-        let surface = self.windows.get(&window);
-        let toplevel = surface.and_then(|surface| self.toplevels.get(surface));
-        toplevel
+        self.windows
+            .of(window)
             .and_then(|toplevel| toplevel.shown_on)
             .ok_or_else(|| self.why_hidden(window))
     }

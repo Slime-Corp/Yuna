@@ -37,7 +37,7 @@ use super::windows::{X11Server, X11Windows, x11_origin};
 use crate::drawing::frames::waits_for_frame;
 use crate::drawing::render;
 use crate::output::OutputState;
-use crate::shell::{Toplevel, has_buffer};
+use crate::shell::{Toplevel, has_buffer, id_of};
 use crate::state::State;
 use yuna_xwm::X11Rect;
 
@@ -288,8 +288,8 @@ impl State {
                     if let MenuPlace::With { parent, .. } = place
                         && let Some(root) = self.x11_root(server, parent)
                         && self
-                            .toplevels
-                            .get(&root.id())
+                            .windows
+                            .get(&id_of(&root))
                             .is_some_and(Toplevel::is_unseen)
                     {
                         self.hidden_window_may_wait(&root);
@@ -517,7 +517,7 @@ impl State {
             })
             .filter_map(|(&candidate, x11_candidate)| {
                 let root = self.x11_root(server, candidate)?;
-                let toplevel = self.toplevels.get(&root.id())?;
+                let toplevel = self.windows.get(&id_of(&root))?;
                 toplevel.window?;
                 let told = x11_candidate.told.unwrap_or(x11_candidate.geometry);
                 Some((candidate, toplevel.shown_on?, told))
@@ -633,7 +633,7 @@ impl State {
         if self.outputs.len() < 2 {
             return None;
         }
-        let toplevel = self.toplevels.get(self.windows.get(&window)?)?;
+        let toplevel = self.windows.of(window)?;
         let shown_on = toplevel.shown_on.filter(|it| *it != output.id)?;
         if output.is_to_be_covered() {
             return None;
@@ -648,8 +648,8 @@ impl State {
     /// surface trees (`frames.rs`).
     pub(crate) fn x11_menus_with(&self, root: &WlSurface) -> impl Iterator<Item = &WlSurface> {
         let x11 = self
-            .toplevels
-            .get(&root.id())
+            .windows
+            .get(&id_of(root))
             .and_then(|toplevel| toplevel.x11());
         x11.and_then(|x11| Some((self.x11.servers.get(&x11.server)?, x11.window)))
             // Most windows have none: the index answers without a walk.
@@ -815,8 +815,7 @@ impl State {
         {
             let Some(x11) = self
                 .windows
-                .get(&window.window)
-                .and_then(|surface| self.toplevels.get(surface))
+                .of(window.window)
                 .and_then(|toplevel| toplevel.x11())
             else {
                 continue;

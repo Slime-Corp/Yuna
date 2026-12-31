@@ -58,7 +58,7 @@ use crate::output::OutputState;
 use crate::popups::OpenPopup;
 use crate::seat_events::on_layout;
 use crate::seat_protocol::Cursor;
-use crate::shell::Toplevel;
+use crate::shell::{Toplevel, id_of};
 use crate::state::{OWNER_SEAT, State, tree_root};
 use crate::xwayland::X11Toplevel;
 
@@ -304,10 +304,7 @@ impl State {
             x11.or_else(|| hit_popups(self.popups_from_beside(output)))
         };
         let hit_window = |drawn: &yuna_motion::Drawn| {
-            let toplevel = self
-                .windows
-                .get(&drawn.window)
-                .and_then(|surface| self.toplevels.get(surface))?;
+            let toplevel = self.windows.of(drawn.window)?;
             let rect = drawn.rect;
             let corner = Point::<f64, Logical>::from((rect.x, rect.y));
             // An X11 window's menus, topmost first, where the frame draws them, so that the
@@ -437,7 +434,7 @@ impl State {
             let corner = Point::from(self.popups.get(&id)?.surface_corner());
             return Some(self.root_origin(&window)? + corner);
         }
-        let toplevel = self.toplevels.get(&window.id())?;
+        let toplevel = self.windows.get(&id_of(&window))?;
         let output = &self.outputs[self.output_index(toplevel.shown_on?)?];
         let at = output.motion_read_at(self.clock.now());
         let frame = self.motion.frame(output.id, at);
@@ -662,7 +659,7 @@ impl State {
         let window = pressed
             .as_ref()
             .and_then(|surface| self.window_of_surface(surface));
-        let window = window.and_then(|root| self.toplevels.get(&root.id())?.window);
+        let window = window.and_then(|root| self.windows.get(&id_of(&root))?.window);
         if let Some(id) = window
             && self.layout.focused(seat) != Some(id)
         {
@@ -721,7 +718,7 @@ impl State {
         let location = Point::from((shown.rect.x + x, shown.rect.y + y));
         let hit = self.hit_test(location, true)?;
         let root = self.window_of_surface(&hit.surface)?;
-        self.toplevels.get(&root.id())?.window
+        self.windows.get(&id_of(&root))?.window
     }
 
     /// Where the seat's pointer is, and what it is on.
@@ -770,7 +767,7 @@ impl State {
     /// The window that `surface` is part of, by its subsurfaces or a popup of it.
     pub(crate) fn window_showing(&self, surface: &WlSurface) -> Option<WindowId> {
         let root = self.window_of_surface(surface)?;
-        self.toplevels.get(&root.id())?.window
+        self.windows.get(&id_of(&root))?.window
     }
 
     /// The keycode of the key XKB names `name` ("Return", "a", "F5") on the seat's keymap

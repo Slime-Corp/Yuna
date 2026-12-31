@@ -316,11 +316,7 @@ impl Reader {
         surfaces: &mut Vec<WlSurface>,
     ) {
         for drawn in shown {
-            let Some(toplevel) = state
-                .windows
-                .get(&drawn.window)
-                .and_then(|id| state.toplevels.get(id))
-            else {
+            let Some(toplevel) = state.windows.of(drawn.window) else {
                 continue;
             };
             let opacity = drawn.alpha as f32;
