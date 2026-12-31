@@ -7,7 +7,7 @@
 //! its clipboard at each round is owed one. And what is owed is bounded, about, in bytes
 //! ([`MAX_OWED_BYTES`]): past it, Yuna takes the manager as stalled and ends its Xwayland. Before
 //! that, a watchdog on Yuna's side ends it once it has taken no command for
-//! `MANAGER_STALL` ([`Owed::untaken_since`]).
+//! `MANAGER_STALL`, or `LONGEST_ANSWER` while Xwayland is at work ([`Owed::untaken_since`]).
 //!
 //! The time of Yuna's clock at which commands were sent goes before them: the manager carries each out at the
 //! time Yuna sent it with, however late it takes it. It takes a place, counted against the bound as a command's is.
@@ -18,14 +18,14 @@ use std::time::{Duration, Instant};
 use uwui_x11::protocol::xproto::Window;
 use yuna_types::Selection;
 
-use super::messages::Command;
+use super::messages::{Command, Offered};
 
 /// The most bytes, about, the commands Yuna owes one manager may hold: what a stalled manager can
 /// cost Yuna, beside what it held when it stalled. One round owes a manager at most about three
 /// commands for each X11 window, mapped, placed and told its states: 30,000 for
 /// [`MAX_WINDOWS_COMMANDED`], 1.2 MB in commands of 40 bytes on x86-64. 8 MiB
-/// holds more than five such rounds while a manager waits for X11, which a loaded machine
-/// never makes it do.
+/// holds more than five such rounds while a manager waits for X11, as it may for a minute when
+/// Xwayland has thousands of windows to go through.
 pub(crate) const MAX_OWED_BYTES: usize = 8 * 1024 * 1024;
 
 /// The most windows that one round's commands name: as many as Yuna holds, which its core checks.
@@ -192,10 +192,11 @@ fn heap_bytes(command: &Command) -> usize {
             .map(|text| size_of::<String>() + text.len())
             .sum()
     };
+    let offer = |offered: &Offered| size_of::<Offered>() + strings(&offered.mime_types);
     match command {
         Command::Restack(windows) => windows.len() * size_of::<Window>(),
-        Command::OwnSelection { mime_types, .. } => mime_types.as_deref().map_or(0, strings),
-        Command::StartWaylandDrag { mime_types, .. } => strings(mime_types),
+        Command::OwnSelection { offered, .. } => offered.as_deref().map_or(0, offer),
+        Command::StartWaylandDrag { offered, .. } => offer(offered),
         Command::SendToWayland { mime_type, .. } | Command::SendX11Drag { mime_type, .. } => {
             mime_type.len()
         }
@@ -217,7 +218,10 @@ mod tests {
         Command::OwnSelection {
             selection: Selection::Clipboard,
             serial,
-            mime_types: Some(vec!["x".repeat(255); types]),
+            offered: Some(Box::new(Offered {
+                client: None,
+                mime_types: vec!["x".repeat(255); types],
+            })),
         }
     }
 
@@ -253,7 +257,7 @@ mod tests {
             Command::OwnSelection {
                 selection: Selection::Primary,
                 serial: 3,
-                mime_types: None,
+                offered: None,
             },
             AT,
             later,

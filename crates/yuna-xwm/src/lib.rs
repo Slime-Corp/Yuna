@@ -126,12 +126,15 @@ use std::time::{Duration, Instant};
 
 use bridge::Bridge;
 pub use bridge::{
-    MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES,
-    MAX_X11_TRANSFERS, TOO_MANY_TRANSFERS, TransferEnd, WaylandReader, X11_TRANSFER_TIMEOUT,
+    MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, MAX_X11_MIME_ATOMS, MAX_X11_MIME_ATOMS_PER_CLIENT,
+    MAX_X11_TRANSFER_BYTES, MAX_X11_TRANSFERS, MAX_X11_TRANSFERS_PER_CLIENT, TOO_MANY_TRANSFERS,
+    TransferEnd, WaylandReader, X11_TRANSFER_TIMEOUT, may_transfer,
 };
 #[cfg(debug_assertions)]
 pub use commands::PANIC_ON_X11_CLOSE;
-pub use messages::{Command, DragAction, ManagerEvent, NetState, StateAction, StateChange, Stop};
+pub use messages::{
+    Command, DragAction, ManagerEvent, NetState, Offered, StateAction, StateChange, Stop,
+};
 use owed::Owed;
 #[cfg(debug_assertions)]
 pub use owed::X11_OWED_BOUND;
