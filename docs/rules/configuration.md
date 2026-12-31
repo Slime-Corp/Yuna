@@ -1,9 +1,10 @@
 # What the configuration promises
 
-Concerns: `crates/map.toml`, `crates/yuna-ipc`
+Concerns: `crates/map.toml`, `crates/yuna-ipc`, `docs/example.kdl`
 
 Nothing of this page is built: it is Stage 2b's, in a crate to come, `yuna-config`. What was decided before it, KDL 2.0, includes, variants and the theme file, is in
-[ADR-0129](../adr/0129-configuration-in-kdl-its-includes-and-variants.md).
+[ADR-0129](../adr/0129-configuration-in-kdl-its-includes-and-variants.md). [`example.kdl`](../example.kdl) is the file whose words the owner
+agreed to on 2026-12-31: it says how each thing is written, and this page why.
 
 ## Not built yet
 
@@ -13,8 +14,26 @@ Nothing of this page is built: it is Stage 2b's, in a crate to come, `yuna-confi
 - **In a file that can be read, a wrong or unknown key is an error, and the rest holds**: that key takes its default, so that an older Yuna reads a newer file. A word misspelt and passed over in silence is what a user looks for
   longest.
 - **An action has one name everywhere**: in the file, in `yuna msg` and in the events, that of `yuna-ipc`'s command. A test finds a command
-  without one.
+  without one. The file writes it with dashes, `close-window`, as it writes every name; JSON keeps its underscores, `close_window`.
 - **The locker is read at login, and the keeper holds it** ([the session](session.md#what-the-keeper-holds)): read again by a Yuna that comes back, it could be
   a program's that changed the file and killed Yuna.
 - **Yuna reads the file and never writes it.**
 - **`uwui-kdl` reads the text, Yuna the meaning**: a pure crate, text in, settings or errors out.
+
+## How it is written
+
+Not built yet either.
+
+- **The file has the shape of niri's, and its actions the names of Yuna's commands (owner).** Whoever comes from niri finds the same blocks
+  (`output`, `input`, `layout`, `binds`), and one word serves the file and the commands. Only the shape is taken, never niri's code nor its text. Refused: a line for
+  each key without braces, as uwui's tables of shortcuts have it; niri's names for the actions too, which would rename Yuna's commands
+  and speak of columns where dwindle has none.
+- **A key does one action.** A second one between its braces is an error, not passed over.
+- **A held key repeats, unless it says `repeat=#false`.** It works on the lock screen only if it says `allow-when-locked=#true`.
+- **Sizes act in both tilings (owner)**: `change-width` widens a column, or moves dwindle's split, so that one key serves both. Refused: an action for each tiling, and
+  two sets of keys.
+- **A workspace is named by a text**, `"1"`: a number would read as its place in the list.
+- **The change of console is not a binding**: no file can take away a way out.
+- **`tiling` sets the desktop's own default.** The example asks for columns; without it a workspace tiles in dwindle
+  ([layouts](layouts.md)).
+- **The example holds no personal program**: the repository is public. The owner's own file has more of them.

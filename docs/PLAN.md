@@ -63,7 +63,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
 - **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones begin beside
   2a, one at a time, as a session of 2a ends: M2.30, done on 2026-12-31 ([the test machine](rules/test-machine.md)), then M2.34 and M2.29. The others wait
-  for 2a's gate.
+  for 2a's gate. M2.34 began before that, on the owner's go of 2026-12-31, by [its example file](example.kdl) alone, now agreed; its
+  [code](plan/m2.34-the-configuration.md) waits.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
   ([owner runs](owner-runs.md)).
 - **Next: touch driven by a test**, on the owner's go of 2026-12-31, in a session that begins by writing its file
@@ -89,8 +90,10 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - Scripts inside Yuna, on events only, bounded in time; an effect governor that lightens the
   costliest effect near a frame's deadline; a replay capsule for agents, after M1.11
   ([ADR-0062](adr/0062-the-compositors-comfort-and-look.md)).
-- Layout behaviours the owner uses in Umbriel and ADR-0005 does not list: maximize-to-edges
-  (Mod+Alt+M) and per-window heights in a column (Mod+Ctrl+Shift+R, Mod+Shift+Minus/Equal).
+- A layout behaviour the owner uses in Umbriel and ADR-0005 does not list: maximize-to-edges
+  (Mod+Alt+M).
+- From Hyprland 0.57.2's documentation, read on 2026-12-31: a key's release or long press, settings for each device, a scroll
+  factor, unfocused windows dimmed.
 - The RemoteDesktop and InputCapture portals, for remote control, which the owner wants without
   hurry, or a mouse shared between machines, with an indicator and a shortcut that stops them;
   whether it connects with nobody there is open ([ADR-0057](adr/0057-what-yuna-does-and-what-the-shell-does.md)).
