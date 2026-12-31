@@ -38,9 +38,9 @@ const NO_DEVICE: u64 = 0;
 /// `zwp_linux_dmabuf_feedback_v1.tranche_flags.sampling`, from version 6.
 const SAMPLING: u32 = 2;
 /// The formats Yuna's renderer draws from a client's buffer, by name: red, green and blue in 8 and 10
-/// bits, and in 16-bit floats (ADR-0210).
-const OFFERED_FORMATS: [&str; 10] = [
-    "AB24", "AB30", "AB4H", "AR24", "AR30", "XB24", "XB30", "XB4H", "XR24", "XR30",
+/// bits, and in 16-bit floats (ADR-0210); luma and chroma in 8 bits and in 10.
+const OFFERED_FORMATS: [&str; 12] = [
+    "AB24", "AB30", "AB4H", "AR24", "AR30", "NV12", "P010", "XB24", "XB30", "XB4H", "XR24", "XR30",
 ];
 
 /// A fourcc code's four characters.
@@ -390,6 +390,45 @@ fn a_dmabuf_in_a_file_sealed_against_shrinking_is_drawn() {
         advance_to(&mut compositor, &mut client, boundary(start, 1));
     }
 
+    assert_rests(&mut compositor);
+}
+
+/// A video's picture, a plane of luma then one of chroma in one file, is drawn in the colour that its
+/// codes stand for, at its place, and hides what lies under it.
+#[test]
+fn a_video_is_drawn_in_its_colours() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    if !offers_linear_argb8888(&compositor, &client) {
+        return;
+    }
+    // BT.709's green in 8 bits, whose luma goes from 16 to 235. Four numbers in each word.
+    let luma = [0xAD_AD_AD_AD; 256 * 256 / 4];
+    let chroma = [0x1A_2A_1A_2A; 256 * 128 / 4];
+    let file = sealed_memory_file(&[&luma[..], &chroma[..]].concat());
+    let params = client.create_dmabuf_params();
+    let (modifier_hi, modifier_lo) = ((LINEAR >> 32) as u32, LINEAR as u32);
+    for (index, offset) in [(0, 0), (1, 256 * 256)] {
+        params.add(file.as_fd(), index, offset, 256, modifier_hi, modifier_lo);
+    }
+    let nv12 = u32::from_le_bytes(*b"NV12");
+    let side = (SHARED_SIDE, SHARED_SIDE);
+    let video = client.create_dmabuf_buffer_at_once(&params, side, nv12);
+    let window = client.open_window(&mut compositor);
+    client.ack(window);
+    show(&mut compositor, &mut client, window, &video);
+    assert!(client.state.dmabuf_results.is_empty(), "refused");
+    // 256 logical units at scale 1.5, 24 pixels in.
+    for (x, y) in [(24, 24), (200, 200), (407, 407)] {
+        let pixel = compositor.read_pixels(OUTPUT, PixelRect::pixel(x, y));
+        let pixel = pixel.expect("a pixel");
+        let near = |(drawn, green): (&u8, u8)| drawn.abs_diff(green) <= 2;
+        assert!(
+            pixel.iter().zip(GREEN_PIXEL).all(near),
+            "at ({x}, {y}): {pixel:?}"
+        );
+    }
+    run_armed_deadlines(&mut compositor);
     assert_rests(&mut compositor);
 }
 
@@ -809,12 +848,12 @@ fn a_dmabuf_llvmpipe_cannot_map_is_refused() {
     story.end();
 }
 
-/// A dmabuf whose stride is shorter than a row of its pixels is refused before the import:
+/// A dmabuf whose stride is shorter than a row of its pixels is refused:
 /// 1,024 × 1,024 pixels of ARGB8888, rows of 4,096 bytes, with a stride of 4, in a sealed memfd
 /// of 4,096 bytes. Smithay and Mesa check `offset + stride × height`, 4,096 bytes, against the
 /// file, which holds them, but llvmpipe reads each row whole: the last ends 8,188 bytes in, past
 /// the file's one page of mapping, where it reads whatever Yuna has there or dies of SIGSEGV. It
-/// is refused both ways, and Yuna asks its renderer to import none
+/// is refused both ways, by Yuna's renderer, before Mesa sees it
 /// ([`Refusals::assert_refused`]). Then Yuna rests.
 #[test]
 fn a_dmabuf_whose_stride_is_shorter_than_a_row_is_refused() {
@@ -828,7 +867,7 @@ fn a_dmabuf_whose_stride_is_shorter_than_a_row_is_refused() {
             height: 1024,
         };
         let case = "a stride of 4 for rows of 4,096 bytes";
-        story.assert_refused(&plane, Refused::BeforeImport, case);
+        story.assert_refused(&plane, Refused::ByTheRenderer, case);
     }
     story.end();
 }
@@ -907,6 +946,8 @@ impl Plane<'_> {
 enum Refused {
     /// Before its renderer imports it: Mesa never sees it.
     BeforeImport,
+    /// By its renderer's own checks, before Mesa sees it.
+    ByTheRenderer,
     /// Once its renderer imported it, by the check after the import.
     AfterImport,
 }
@@ -916,7 +957,7 @@ impl Refused {
     fn imports(self) -> u64 {
         match self {
             Refused::BeforeImport => 0,
-            Refused::AfterImport => 1,
+            Refused::ByTheRenderer | Refused::AfterImport => 1,
         }
     }
 }

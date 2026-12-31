@@ -88,10 +88,6 @@ read again.
   source, binds version 4, logs an error for device 0, and uses
   `create_immed`; what Chromium, Firefox, VA-API's video decoders and NVIDIA's driver send is not
   verified. Kept: only where Yuna draws on the processor beside a GPU that programs use.
-- On llvmpipe, `linux-dmabuf` offers no YUV format: a program that shares decoded video as YUV
-  dmabufs must draw another way there. Offering them needs each plane's layout checked, as the
-  one plane of an RGB format's is. Paid with the GPU's
-  ([below](#the-vulkan-renderer)).
 - On llvmpipe, Yuna's checks of each dmabuf cost, per plane, two maps and unmaps of its file and
   a few seeks, at its creation; not measured. Kept: lavapipe maps a buffer as llvmpipe does, and a
   client makes its buffers once.
@@ -1315,10 +1311,8 @@ and Yuna drawing with it
   ([measurements](measurements.md)). Timed on a loaded machine alone. Timed again at Stage
   2b, and once uwui draws in Yuna, whose work an unmapping would wait for
   ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
-- `linux-dmabuf` offers no YUV format, nor a buffer whose planes lie in several files, on a GPU as on
-  the processor: a video player must convert its images itself. GLES took YUV on a GPU until M2.9.
-  Paid at M2.15, with Yuna's own `linux-dmabuf`: a YUV image needs its matrix and range, which
-  `color-representation` gives, and a sampler of its own.
+- What a frame that shows a video costs is not measured, on a GPU nor on the processor, where each pixel reads two textures and is computed. Measured with
+  Stage 2b's first films, on a quiet machine.
 - On one GPU, Yuna's drawing starts after what clients gave the GPU before it: a frame comes as late as
   they are slow ([measurements](measurements.md)). Mesa refuses Yuna a higher priority without a
   privilege (ADR-0226). Agents' Yunas stay so, by ADR-0135; the session's is weighed at Stage 2b.

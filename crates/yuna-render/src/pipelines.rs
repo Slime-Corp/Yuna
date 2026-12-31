@@ -16,6 +16,7 @@ use crate::plan::{CONSTANTS, Contents, Join, RectInstance};
 const RECTS_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rects.vert.spv"));
 const FILL_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fill.frag.spv"));
 const BUFFER_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/buffer.frag.spv"));
+const VIDEO_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/video.frag.spv"));
 const FINAL_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/final.frag.spv"));
 
 /// Vulkan's name of a format Yuna draws into; none for the float format, Stage 5's. In 8 bits, in the
@@ -44,7 +45,8 @@ pub(crate) struct Pipelines {
     gpu: Arc<Gpu>,
     formats: Vec<BlendFormat>,
     sampler: vk::Sampler,
-    /// One combined image and sampler, read by the fragment shader.
+    /// Two combined images and samplers, read by the fragment shader: all but a video take the first
+    /// alone.
     pub(crate) set_layout: vk::DescriptorSetLayout,
     pub(crate) layout: vk::PipelineLayout,
     compiled: OnceLock<Result<Vec<Set>, RenderError>>,
@@ -106,12 +108,14 @@ impl Pipelines {
         pipelines.sampler = unsafe { device.create_sampler(&info, None) }
             .map_err(RenderError::at("make the sampler"))?;
         let samplers = [pipelines.sampler];
-        let bindings = [vk::DescriptorSetLayoutBinding::default()
-            .binding(0)
-            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(1)
-            .stage_flags(vk::ShaderStageFlags::FRAGMENT)
-            .immutable_samplers(&samplers)];
+        let bindings = [0, 1].map(|binding| {
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(binding)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT)
+                .immutable_samplers(&samplers)
+        });
         let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         // SAFETY: as above; the sampler lives as long as the layout.
         pipelines.set_layout = unsafe { device.create_descriptor_set_layout(&info, None) }
@@ -153,6 +157,7 @@ impl Pipelines {
         let vertex = self.shader(RECTS_VERT)?;
         let fill = self.shader(FILL_FRAG)?;
         let buffer = self.shader(BUFFER_FRAG)?;
+        let video = self.shader(VIDEO_FRAG)?;
         let last = self.shader(FINAL_FRAG)?;
         let mut sets = Vec::new();
         // Those drawn into, and their pictures', each once.
@@ -170,6 +175,7 @@ impl Pipelines {
                 vertex: vertex.handle,
                 fill: fill.handle,
                 buffer: buffer.handle,
+                video: video.handle,
                 last: last.handle,
             };
             match self.compile_set(format, &shaders) {
@@ -229,10 +235,10 @@ impl Pipelines {
             .iter()
             .zip(&variants)
             .map(|(specialisation, (contents, _))| {
-                let shader = if *contents == Contents::Fill {
-                    shaders.fill
-                } else {
-                    shaders.buffer
+                let shader = match contents {
+                    Contents::Fill => shaders.fill,
+                    Contents::Copy | Contents::Linear | Contents::Area => shaders.buffer,
+                    Contents::VideoLinear | Contents::VideoArea => shaders.video,
                 };
                 [
                     stage(vk::ShaderStageFlags::VERTEX, shaders.vertex),
@@ -370,6 +376,7 @@ struct Shaders {
     vertex: vk::ShaderModule,
     fill: vk::ShaderModule,
     buffer: vk::ShaderModule,
+    video: vk::ShaderModule,
     last: vk::ShaderModule,
 }
 

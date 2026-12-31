@@ -211,7 +211,7 @@ fn lavapipe_imports_linear_memory_in_the_formats_drawn() {
         return;
     }
     let formats = renderer.dmabuf_formats();
-    assert_eq!(formats.len(), 10, "{formats:?}");
+    assert_eq!(formats.len(), 12, "{formats:?}");
     assert!(
         formats
             .iter()

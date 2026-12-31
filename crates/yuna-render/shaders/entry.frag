@@ -5,7 +5,8 @@
 // interpolated, so that a pixel's colour does not depend on the rectangle it was drawn in: a frame
 // drawn inside its damage equals the frame drawn whole.
 
-// Compiled twice: with `FILL` defined for a fill, which has no texture, and without for a buffer.
+// Compiled three times: with `FILL` defined for a fill, which has no texture; with `VIDEO` for a buffer
+// in luma and chroma, a texture each; and without either for any other buffer.
 
 // How a buffer is read (`Contents` in plan.rs).
 layout(constant_id = 0) const int CONTENTS = 1;
@@ -15,6 +16,10 @@ const int COPY = 1;
 const int LINEAR = 2;
 // The average of the texels a pixel covers: a buffer drawn smaller (ADR-0124).
 const int AREA = 3;
+// The same two for a video; one drawn at its own size takes the first, which then reads a texel of luma
+// as it is.
+const int VIDEO_LINEAR = 4;
+const int VIDEO_AREA = 5;
 
 // How the pixel joins what is behind it (`Join` in plan.rs).
 layout(constant_id = 1) const int JOIN = 0;
@@ -32,8 +37,17 @@ layout(push_constant) uniform Entry {
     vec2 pixel;
     // The destination's left, top, right and bottom edges, in pixels.
     vec4 edges;
+#ifdef VIDEO
+    // Luma's texel at black, what takes the rest of a texel from 0 to 1, and the parts of red and of
+    // blue in luma (`numbers` in video.rs).
+    float black;
+    float luma_gain;
+    float red_part;
+    float blue_part;
+#else
     // A fill's colour, premultiplied.
     vec4 colour;
+#endif
     // The texels from one pixel to the next: along x in xy, along y in zw.
     vec4 stride;
     // The part of the buffer read, in texels: its near corner, then its far one. For the bilinear
@@ -46,8 +60,17 @@ layout(push_constant) uniform Entry {
     // The rounded box of the group whose corners cut it (ADR-0217).
     vec4 group_edges;
     float group_radius;
+#ifdef VIDEO
+    // How far right of the first of the pixels that share a chroma it lies, and below it: two 16-bit
+    // floats.
+    uint site;
+    // Chroma's texel at grey, and what takes the rest of a texel from -0.5 to 0.5.
+    float grey;
+    float chroma_gain;
+#else
     // 1 where the entry is opaque, whatever its texels' alpha; else 0.
     float solid;
+#endif
 };
 
 layout(location = 0) out vec4 result;
@@ -70,17 +93,17 @@ layout(set = 0, binding = 0) uniform sampler2D buffer_texture;
 // middle 4 texels on that axis, so that a pixel's cost is bounded.
 const float WIDEST = 4.0;
 
-vec4 area(vec2 centre) {
-    vec2 half_span = 0.5 * min(abs(stride.xy) + abs(stride.zw), vec2(WIDEST));
-    vec2 start = max(centre - half_span, bounds.xy);
-    vec2 end = min(centre + half_span, bounds.zw);
+// The average of the texels of `texels` within `half_span` of `centre`, none outside `box`.
+vec4 average(sampler2D texels, vec2 centre, vec2 half_span, vec4 box) {
+    vec2 start = max(centre - half_span, box.xy);
+    vec2 end = min(centre + half_span, box.zw);
     vec4 sum = vec4(0.0);
     for (float y = floor(start.y); y < end.y; y += 1.0) {
         float weight_y = min(end.y, y + 1.0) - max(start.y, y);
         vec4 row = vec4(0.0);
         for (float x = floor(start.x); x < end.x; x += 1.0) {
             float weight_x = min(end.x, x + 1.0) - max(start.x, x);
-            row += weight_x * texelFetch(buffer_texture, ivec2(x, y), 0);
+            row += weight_x * texelFetch(texels, ivec2(x, y), 0);
         }
         sum += weight_y * row;
     }
@@ -89,6 +112,49 @@ vec4 area(vec2 centre) {
     return sum / (span.x * span.y);
 }
 
+// The texels of `texels` around `centre`, filtered, none outside `box`, the centres of the outermost.
+vec4 filtered(sampler2D texels, vec2 centre, vec4 box) {
+    return textureLod(texels, clamp(centre, box.xy, box.zw) / vec2(textureSize(texels, 0)), 0.0);
+}
+
+// Half the texels that a pixel covers, on each axis.
+vec2 covered() {
+    return 0.5 * min(abs(stride.xy) + abs(stride.zw), vec2(WIDEST));
+}
+
+#ifdef VIDEO
+
+// A chroma for each two columns and two rows of luma.
+layout(set = 0, binding = 1) uniform sampler2D chroma_texture;
+
+vec4 content(vec2 place) {
+    vec2 from = place - pixel;
+    vec2 centre = texel + from.x * stride.xy + from.y * stride.zw;
+    // The same point in the chroma's texels, and those that the source touches.
+    vec2 chroma_centre = 0.5 * (centre + 0.5 - unpackHalf2x16(site));
+    vec4 touched = vec4(floor(0.5 * bounds.xy), ceil(0.5 * bounds.zw));
+    float luma;
+    vec2 chroma;
+    if (CONTENTS == VIDEO_AREA) {
+        vec2 half_span = covered();
+        luma = average(buffer_texture, centre, half_span, bounds).r;
+        // A whole texel at least: narrower, it would show the texels' edges.
+        chroma = average(chroma_texture, chroma_centre, max(0.5 * half_span, vec2(0.5)), touched).rg;
+    } else {
+        luma = filtered(buffer_texture, centre, bounds).r;
+        chroma = filtered(chroma_texture, chroma_centre, touched + vec4(0.5, 0.5, -0.5, -0.5)).rg;
+    }
+    luma = luma_gain * (luma - black);
+    chroma = chroma_gain * (chroma - grey);
+    float red = luma + 2.0 * (1.0 - red_part) * chroma.y;
+    float blue = luma + 2.0 * (1.0 - blue_part) * chroma.x;
+    float green = (luma - red_part * red - blue_part * blue) / (1.0 - red_part - blue_part);
+    // Codes past white, and colours that no red, green and blue give.
+    return vec4(clamp(vec3(red, green, blue), 0.0, 1.0), 1.0);
+}
+
+#else
+
 vec4 content(vec2 place) {
     vec2 from = place - pixel;
     vec2 centre = texel + from.x * stride.xy + from.y * stride.zw;
@@ -96,11 +162,12 @@ vec4 content(vec2 place) {
         return texelFetch(buffer_texture, ivec2(floor(centre)), 0);
     }
     if (CONTENTS == LINEAR) {
-        vec2 inside = clamp(centre, bounds.xy, bounds.zw);
-        return textureLod(buffer_texture, inside / vec2(textureSize(buffer_texture, 0)), 0.0);
+        return filtered(buffer_texture, centre, bounds);
     }
-    return area(centre);
+    return average(buffer_texture, centre, covered(), bounds);
 }
+
+#endif
 
 #endif
 
@@ -122,6 +189,8 @@ void main() {
     if (JOIN == ROUNDED) {
         weight *= coverage(place, edges, radius) * coverage(place, group_edges, group_radius);
     }
+#ifndef VIDEO
     shown.a = max(shown.a, solid);
+#endif
     result = shown * weight;
 }

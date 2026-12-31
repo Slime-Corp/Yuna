@@ -209,10 +209,7 @@ impl Shared {
 
     pub fn dmabuf(&self) -> Dmabuf<'_> {
         Dmabuf {
-            device: asked_gpu().map_or(DeviceId::Processor, |minor| DeviceId::Gpu {
-                major: DRM_MAJOR,
-                minor,
-            }),
+            device: asked_device(),
             size: self.size,
             format: DrmFormat {
                 code: self.format,
@@ -225,6 +222,93 @@ impl Shared {
             }],
         }
     }
+}
+
+/// A video's picture, which the device reads where it lies: a plane of luma, then one of chroma, Cb and
+/// Cr, for each two columns and two rows. Linear, in numbers of 8 bits or 10.
+#[derive(Debug)]
+pub struct Video {
+    pub format: DrmFourcc,
+    pub size: (u32, u32),
+    pub luma: Vec<u16>,
+    pub chroma: Vec<[u16; 2]>,
+    /// Both planes, the chroma's `chroma_offset` bytes in.
+    pub memory: SharedMemory,
+    pub chroma_offset: u32,
+    pub stride: u32,
+}
+
+impl Video {
+    /// A picture of any codes, at least `padding` bytes after each row.
+    pub fn noise(format: DrmFourcc, (width, height): (u32, u32), seed: u32, padding: u32) -> Video {
+        let whole = |side: u32| side.next_multiple_of(2);
+        let (across, down) = (whole(width), whole(height));
+        let deep = format == DrmFourcc::P010;
+        let code = |x: u32, y: u32, plane: usize| {
+            let [first, second, third, _] = noise_pixel(seed, all((across, down)), x, y);
+            let level = [first, second, third][plane];
+            if deep { level * 4 + level % 4 } else { level }
+        };
+        let places = |width: u32, height: u32| {
+            (0..height).flat_map(move |y| (0..width).map(move |x| (x, y)))
+        };
+        let luma: Vec<u16> = places(across, down).map(|(x, y)| code(x, y, 0)).collect();
+        let chroma: Vec<[u16; 2]> = places(across / 2, down / 2)
+            .map(|(x, y)| [code(x, y, 1), code(x, y, 2)])
+            .collect();
+        let bytes = |code: u16| match deep {
+            true => (code << 6).to_le_bytes().to_vec(),
+            false => vec![code as u8],
+        };
+        let stride = stride(across * if deep { 2 } else { 1 } + padding);
+        let plane = |numbers: Vec<u16>| {
+            let rows = numbers.chunks(across as usize);
+            rows.flat_map(|row| {
+                let mut row: Vec<u8> = row.iter().flat_map(|&code| bytes(code)).collect();
+                row.resize(stride as usize, 0xA5);
+                row
+            })
+            .collect::<Vec<u8>>()
+        };
+        let mut bytes = plane(luma.clone());
+        let chroma_offset = bytes.len() as u32;
+        bytes.extend(plane(chroma.iter().flatten().copied().collect()));
+        let mut memory = SharedMemory::of(bytes.len() as u64);
+        memory.write(&bytes);
+        Video {
+            format,
+            size: (width, height),
+            luma,
+            chroma,
+            memory,
+            chroma_offset,
+            stride,
+        }
+    }
+
+    pub fn dmabuf(&self) -> Dmabuf<'_> {
+        let plane = |offset| DmabufPlane {
+            file: self.memory.shared(),
+            offset,
+            stride: self.stride,
+        };
+        Dmabuf {
+            device: asked_device(),
+            size: self.size,
+            format: DrmFormat {
+                code: self.format,
+                modifier: DrmModifier::Linear,
+            },
+            planes: vec![plane(0), plane(self.chroma_offset)],
+        }
+    }
+}
+
+fn asked_device() -> DeviceId {
+    asked_gpu().map_or(DeviceId::Processor, |minor| DeviceId::Gpu {
+        major: DRM_MAJOR,
+        minor,
+    })
 }
 
 /// The device number every GPU's nodes share.
@@ -391,6 +475,8 @@ pub struct Buffers {
     pub held: HashMap<BufferId, Buffer>,
     /// Those of `held` read where they lie, by what holds their pixels.
     pub shared: HashMap<BufferId, Shared>,
+    /// The videos, read where they lie.
+    pub videos: HashMap<BufferId, Video>,
     /// The buffers the renderer asked about, each time it did.
     pub asked: Vec<BufferId>,
     /// The parts copied since last cleared.
@@ -402,6 +488,12 @@ pub struct Buffers {
 impl ClientBuffers for Buffers {
     fn info(&mut self, buffer: BufferId) -> Option<BufferInfo<'_>> {
         self.asked.push(buffer);
+        if let Some(video) = self.videos.get(&buffer) {
+            return Some(BufferInfo {
+                pixels: BufferPixels::Dmabuf(video.dmabuf()),
+                owner: Owner::Client(ClientId(1)),
+            });
+        }
         let held = self.held.get(&buffer)?;
         Some(BufferInfo {
             pixels: match self.shared.get(&buffer) {
@@ -541,6 +633,24 @@ impl Stage {
             .create_surface(node, Some(self.root), ZOrder::Top);
         self.place(node, place);
         self.attach(node, id, buffer, &[]);
+        node
+    }
+
+    /// A surface at `place`, in front, showing `video` under the name `id`.
+    pub fn video(&mut self, place: Rect, id: u64, video: Video) -> NodeId {
+        let node = self.scene.new_node_id(Owner::Client(ClientId(1)));
+        self.batch
+            .create_surface(node, Some(self.root), ZOrder::Top);
+        self.place(node, place);
+        let (width, height) = video.size;
+        let new = NewBuffer {
+            id: self.name(id),
+            size: BufferSize { width, height },
+            bytes: 2 * u64::from(width) * u64::from(height),
+        };
+        let generation = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.batch.set_buffer(node, Some(new), generation, &[]);
+        self.buffers.videos.insert(self.name(id), video);
         node
     }
 
@@ -703,7 +813,7 @@ impl Image {
     }
 }
 
-fn contains(rect: &PixelRect, x: u32, y: u32) -> bool {
+pub fn contains(rect: &PixelRect, x: u32, y: u32) -> bool {
     (rect.x..rect.x + rect.width).contains(&x) && (rect.y..rect.y + rect.height).contains(&y)
 }
 
@@ -856,7 +966,7 @@ fn shown(entry: &Entry, buffers: &Buffers, x: u32, y: u32) -> [f64; 4] {
 
 /// The texels a pixel centred on `at` covers, `ratio` wide, 4 at most, and the part of it each
 /// takes: the area filter.
-fn footprint(at: f64, ratio: f64, start: f64, end: f64) -> Vec<(u32, f64)> {
+pub fn footprint(at: f64, ratio: f64, start: f64, end: f64) -> Vec<(u32, f64)> {
     let half = ratio.min(4.0) / 2.0;
     let (low, high) = ((at - half).max(start), (at + half).min(end));
     (low.floor() as u32..high.ceil() as u32)
@@ -869,7 +979,7 @@ fn footprint(at: f64, ratio: f64, start: f64, end: f64) -> Vec<(u32, f64)> {
 
 /// The two texels whose centres are around `at`, and their weights: the bilinear filter, which
 /// reads no texel the source does not touch.
-fn neighbours(at: f64, start: f64, end: f64) -> Vec<(u32, f64)> {
+pub fn neighbours(at: f64, start: f64, end: f64) -> Vec<(u32, f64)> {
     let at = at.clamp(start.floor() + 0.5, end.ceil() - 0.5) - 0.5;
     let low = at.floor();
     let first = low.max(0.0) as u32;

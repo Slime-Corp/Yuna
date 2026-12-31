@@ -1297,23 +1297,25 @@ impl Entries<'_> {
         };
         let texture = match (draw.source, entry.map(|entry| &entry.content)) {
             (Source::Picture { depth, .. }, _) => {
-                self.pictures.image(depth).map(|image| Some(image.set))
+                let image = self.pictures.image(depth);
+                image.map(|image| (Some(image.set), None))
             }
-            (Source::Entry(_), Some(Content::Fill(_))) => Some(None),
+            (Source::Entry(_), Some(Content::Fill(_))) => Some((None, None)),
             (Source::Entry(_), Some(Content::Buffer { buffer, .. })) => {
-                let set = self.textures.use_set(*buffer, self.submission);
-                set.map(Some)
+                let used = self.textures.use_set(*buffer, self.submission);
+                used.map(|(set, video)| (Some(set), video.map(|format| format.numbers(None))))
             }
             (Source::Entry(_), None) => None,
         };
         let recorder = self.recorder;
-        match (draw.shown(entry, size), texture) {
-            (Some((contents, constants)), Some(texture)) => {
+        let shown = texture.and_then(|(set, video)| Some((draw.shown(entry, video, size)?, set)));
+        match shown {
+            Some(((contents, constants), texture)) => {
                 let pipeline = set.entry(contents, draw.join);
                 recorder.draw(pipeline, texture, &constants, draw.rects.clone());
             }
             // The scene counts on what lies behind its opaque pieces not to show.
-            _ => {
+            None => {
                 self.missing += 1;
                 if draw.solid {
                     let pipeline = set.entry(Contents::Fill, draw.join);

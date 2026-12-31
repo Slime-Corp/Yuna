@@ -1,0 +1,311 @@
+//! Pictures in luma and chroma, as video decoders give them, against a plain model of what each pixel
+//! shows of them.
+
+use std::os::fd::AsFd;
+
+use drm_fourcc::DrmFourcc;
+use yuna_colour::steps::BlendFormat;
+use yuna_render::{Dmabuf, RenderError, Renderer};
+use yuna_scene::{Content, Entry, RenderList};
+use yuna_types::{BufferSourceRect, Rect, Transform};
+
+use crate::common::{
+    Image, Stage, Video, all, assert_valid, contains, footprint, imports, neighbours, noise,
+    renderer, unnamed_file,
+};
+
+const FORMATS: [DrmFourcc; 2] = [DrmFourcc::Nv12, DrmFourcc::P010];
+const SIZE: (u32, u32) = (40, 30);
+const VIEW: (u32, u32) = (96, 72);
+
+/// The parts of red and of blue in luma, for a picture whose client says nothing: BT.709 in 8 bits,
+/// BT.2020 in 10.
+fn parts(format: DrmFourcc) -> (f64, f64) {
+    match format {
+        DrmFourcc::P010 => (0.2627, 0.0593),
+        _ => (0.2126, 0.0722),
+    }
+}
+
+/// What the pixel (`x`, `y`) of a view shows of `video` by `entry`: red, green and blue from 0 to 1.
+fn expected(entry: &Entry, video: &Video, (x, y): (u32, u32)) -> [f64; 3] {
+    let Content::Buffer { source, .. } = entry.content else {
+        panic!("a buffer");
+    };
+    let (u, v) = entry
+        .buffer_point(f64::from(x) + 0.5, f64::from(y) + 0.5)
+        .expect("a buffer's point");
+    let place = entry.destination;
+    let (across, down) = if entry.transform.swaps_axes() {
+        (f64::from(place.height), f64::from(place.width))
+    } else {
+        (f64::from(place.width), f64::from(place.height))
+    };
+    let ratio = (source.w / across, source.h / down);
+    let shrinks = ratio.0 >= 1.0 && ratio.1 >= 1.0 && (source.w, source.h) != (across, down);
+    let luma_weights = |at, ratio, start: f64, length: f64| match shrinks {
+        true => footprint(at, ratio, start, start + length),
+        false => neighbours(at, start, start + length),
+    };
+    // On the left column of the two that share it, and between the two rows.
+    let (chroma_u, chroma_v) = ((u + 0.5) / 2.0, v / 2.0);
+    let chroma_weights = |at, ratio: f64, start: f64, length: f64| {
+        let (start, end) = ((start / 2.0).floor(), ((start + length) / 2.0).ceil());
+        match shrinks {
+            true => footprint(at, (ratio.min(4.0) / 2.0).max(1.0), start, end),
+            false => neighbours(at, start, end),
+        }
+    };
+    let width = video.size.0.next_multiple_of(2);
+    let mean = |columns: &[(u32, f64)], rows: &[(u32, f64)], code: &dyn Fn(u32, u32) -> f64| {
+        let mut sum = 0.0;
+        for &(row, weight_y) in rows {
+            for &(column, weight_x) in columns {
+                // A neighbour of no weight may lie past the last.
+                if weight_x * weight_y > 0.0 {
+                    sum += weight_x * weight_y * code(column, row);
+                }
+            }
+        }
+        sum
+    };
+    // The codes of 8 bits: a quarter of those of 10.
+    let unit = if video.format == DrmFourcc::P010 {
+        4.0
+    } else {
+        1.0
+    };
+    let columns = luma_weights(u, ratio.0, source.x, source.w);
+    let rows = luma_weights(v, ratio.1, source.y, source.h);
+    let luma = mean(&columns, &rows, &|x, y| {
+        f64::from(video.luma[(y * width + x) as usize]) / unit
+    });
+    let columns = chroma_weights(chroma_u, ratio.0, source.x, source.w);
+    let rows = chroma_weights(chroma_v, ratio.1, source.y, source.h);
+    let [cb, cr] = [0, 1].map(|which| {
+        mean(&columns, &rows, &|x, y| {
+            f64::from(video.chroma[(y * (width / 2) + x) as usize][which]) / unit
+        })
+    });
+    let luma = (luma - 16.0) / 219.0;
+    let [cb, cr] = [cb, cr].map(|code| (code - 128.0) / 224.0);
+    let (red_part, blue_part) = parts(video.format);
+    let red = luma + 2.0 * (1.0 - red_part) * cr;
+    let blue = luma + 2.0 * (1.0 - blue_part) * cb;
+    let green = (luma - red_part * red - blue_part * blue) / (1.0 - red_part - blue_part);
+    [red, green, blue].map(|colour| colour.clamp(0.0, 1.0))
+}
+
+/// The farthest that a pixel of `image` lies from the model of the first entry of `list`, in levels.
+fn farthest(image: &Image, list: &RenderList, video: &Video) -> f64 {
+    let entry = &list.entries()[0];
+    let mut farthest = 0.0f64;
+    for y in 0..VIEW.1 {
+        for x in 0..VIEW.0 {
+            let expected = match contains(&entry.visible, x, y) {
+                true => expected(entry, video, (x, y)),
+                false => [0.0; 3],
+            };
+            for (drawn, expected) in image.at(x, y).into_iter().zip(expected) {
+                farthest = farthest.max((f64::from(drawn) - expected * image.highest).abs());
+            }
+        }
+    }
+    farthest
+}
+
+fn draw(renderer: &mut Renderer, stage: &mut Stage) -> (RenderList, Image) {
+    let list = stage.latch().expect("a list");
+    let mut canvas = renderer
+        .canvas(VIEW, stage.config.target.format(), 1)
+        .expect("a canvas");
+    let (frame, image) = crate::common::draw(renderer, &mut canvas, &list, &mut stage.buffers);
+    assert_eq!(frame.missing, 0);
+    (list, image)
+}
+
+/// In each format, blended in 8 bits and in 10; at its own size, larger, smaller, stretched, turned, and
+/// a part of it alone.
+#[test]
+fn a_video_shows_the_colours_that_its_codes_stand_for() {
+    let mut renderer = renderer(&[BlendFormat::Unorm8, BlendFormat::Unorm10]);
+    if !imports(&renderer) {
+        return;
+    }
+    let own = (40.0, 30.0);
+    let part = BufferSourceRect {
+        x: 5.0,
+        y: 3.0,
+        w: 20.0,
+        h: 15.0,
+    };
+    let cases = [
+        ("its own size", own, None, Transform::Normal),
+        ("larger", (87.0, 65.0), None, Transform::Normal),
+        ("smaller", (27.0, 19.0), None, Transform::Normal),
+        ("much smaller", (9.0, 7.0), None, Transform::Normal),
+        ("wider and lower", (80.0, 20.0), None, Transform::Normal),
+        ("turned", (30.0, 40.0), None, Transform::Rotate90),
+        ("a part", (20.0, 15.0), Some(part), Transform::Normal),
+        (
+            "a part, larger",
+            (50.0, 33.0),
+            Some(part),
+            Transform::Normal,
+        ),
+        (
+            "a part, smaller",
+            (11.0, 8.0),
+            Some(part),
+            Transform::Normal,
+        ),
+    ];
+    for format in FORMATS {
+        for blend in [BlendFormat::Unorm8, BlendFormat::Unorm10] {
+            for (what, (w, h), source, transform) in cases {
+                let mut stage = Stage::with(VIEW, 120, Transform::Normal, blend);
+                let video = Video::noise(format, SIZE, 7, 24);
+                let node = stage.video(Rect::new(4.0, 3.0, w, h), 1, video);
+                stage.batch.set_source(node, source);
+                stage.batch.set_buffer_transform(node, transform);
+                let (list, image) = draw(&mut renderer, &mut stage);
+                let video = &stage.buffers.videos[&stage.name(1)];
+                let farthest = farthest(&image, &list, video);
+                // One level that rounding loses. Where the device's filter mixes texels, four in 255 of
+                // luma and chroma together: it cuts its weights to 8 bits, and lavapipe the texels of
+                // 8 bits that it mixes.
+                let filtered = !what.contains("smaller");
+                let lost = if filtered {
+                    4.0 / 255.0 * image.highest
+                } else {
+                    1.0
+                };
+                assert!(
+                    farthest <= lost,
+                    "{format:?} in {blend:?}, {what}: {farthest:.2} levels away"
+                );
+                stage.give_back(list);
+            }
+        }
+    }
+    assert_valid();
+}
+
+/// One of an odd size shows its own pixels alone, though its last ones share their chroma with none.
+#[test]
+fn a_video_of_an_odd_size_shows_its_own_pixels() {
+    let mut renderer = renderer(&[BlendFormat::Unorm8]);
+    if !imports(&renderer) {
+        return;
+    }
+    for format in FORMATS {
+        for (width, height) in [(39, 29), (1, 1)] {
+            let mut stage = Stage::new(VIEW, 120);
+            let video = Video::noise(format, (width, height), 11, 0);
+            let place = Rect::new(4.0, 3.0, f64::from(width), f64::from(height));
+            stage.video(place, 1, video);
+            let (list, image) = draw(&mut renderer, &mut stage);
+            let farthest = farthest(&image, &list, &stage.buffers.videos[&stage.name(1)]);
+            assert!(farthest <= 4.0, "{format:?}, {width}: {farthest:.2}");
+            stage.give_back(list);
+        }
+    }
+    let memory = renderer.memory();
+    assert!(memory.imported > 0 && memory.textures == 0, "{memory:?}");
+    drop(renderer);
+    assert_valid();
+}
+
+/// Opaque whatever its groups do, it lets through what is behind by their opacity alone; and a texture
+/// drawn after it, in the set of descriptors that it leaves, is read as its own.
+#[test]
+fn a_faded_video_is_joined_as_any_other_buffer() {
+    let mut renderer = renderer(&[BlendFormat::Unorm8]);
+    if !imports(&renderer) {
+        return;
+    }
+    let place = Rect::new(4.0, 3.0, 40.0, 30.0);
+    let whole = |renderer: &mut Renderer, opacity: f32| {
+        let mut stage = Stage::new(VIEW, 120);
+        let video = Video::noise(DrmFourcc::P010, SIZE, 5, 0);
+        let node = stage.video(place, 1, video);
+        stage.batch.set_opacity(node, opacity);
+        let (list, image) = draw(renderer, &mut stage);
+        stage.give_back(list);
+        renderer.forget(stage.name(1));
+        renderer.collect();
+        image
+    };
+    let (plain, faded) = (whole(&mut renderer, 1.0), whole(&mut renderer, 0.5));
+    for (plain, faded) in plain.pixels.iter().zip(&faded.pixels) {
+        for (plain, faded) in plain.iter().zip(faded).take(3) {
+            assert!(faded.abs_diff(plain / 2) <= 1, "{faded} of {plain}");
+        }
+    }
+    let mut stage = Stage::new(VIEW, 120);
+    stage.surface(place, 1, noise(SIZE, 3, all(SIZE)));
+    let (list, image) = draw(&mut renderer, &mut stage);
+    assert_eq!(image.departs_from(&list, &stage.buffers), None);
+    stage.give_back(list);
+    assert_valid();
+}
+
+/// Whatever its client says of either plane is refused before the driver relies on it.
+#[test]
+fn a_video_that_is_not_what_its_client_says_is_refused() {
+    let renderer = renderer(&[BlendFormat::Unorm8]);
+    if !imports(&renderer) {
+        return;
+    }
+    // Rows of whole pages, so that a row more is past the end on any device.
+    let size = (4096, 64);
+    let video = Video::noise(DrmFourcc::Nv12, size, 1, 0);
+    assert_eq!(renderer.check_dmabuf(&video.dmabuf()), Ok(()));
+    let empty = unnamed_file();
+    let other = Video::noise(DrmFourcc::Nv12, size, 2, 0);
+    type Change<'a> = Box<dyn FnOnce(&mut Dmabuf<'a>) + 'a>;
+    let changes: [(&str, Change<'_>); 9] = [
+        ("no chroma", Box::new(|it| it.planes.truncate(1))),
+        (
+            "a plane too many",
+            Box::new(|it| it.planes.push(it.planes[1])),
+        ),
+        ("two rows too many", Box::new(|it| it.size.1 += 2)),
+        (
+            "rows of chroma that overlap",
+            Box::new(|it| it.planes[1].stride -= 1),
+        ),
+        (
+            "chroma past its file's end",
+            Box::new(|it| it.planes[1].offset += 65 * 4096),
+        ),
+        (
+            "no chroma in its file",
+            Box::new(|it| it.planes[1].file = empty.as_fd()),
+        ),
+        (
+            "its chroma in another file",
+            Box::new(|it| it.planes[1].file = other.memory.shared()),
+        ),
+        (
+            "numbers of 10 bits in as many bytes",
+            Box::new(|it| it.format.code = DrmFourcc::P010),
+        ),
+        (
+            "as many as a side counts",
+            Box::new(|it| it.size = (u32::MAX, u32::MAX)),
+        ),
+    ];
+    for (what, change) in changes {
+        let mut dmabuf = video.dmabuf();
+        change(&mut dmabuf);
+        let answer = renderer.check_dmabuf(&dmabuf);
+        assert!(
+            matches!(answer, Err(RenderError::Refused(_))),
+            "{what}: {answer:?}"
+        );
+    }
+    assert_eq!(renderer.memory().imported, 0);
+    drop(renderer);
+    assert_valid();
+}

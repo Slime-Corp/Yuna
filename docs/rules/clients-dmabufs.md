@@ -26,11 +26,19 @@ buffer, in [ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-sho
   memory. Refused: the protocol's version without a table, one more way that no test would take. Checked by
   `the_table_lists_the_formats_and_never_changes`.
 - **A `wl_buffer` carries Smithay's `Dmabuf`**, where the objects of Yuna's other modules [carry nothing](protocol-modules.md): Smithay's surfaces read it there until M2.16.
+- **A video is taken in `NV12` and `P010`, the formats of hardware decoders, and in no other**: a plane of luma and one of chroma, of 8 bits or 10.
+  Each new one is a line in `crates/yuna-render/src/video.rs`, once a program needs it.
+- **Yuna turns a video's codes into colours itself**, each plane read as a texture of its own. Refused: Vulkan's conversion, `VkSamplerYcbcrConversion`, which wants
+  a pipeline for each format, matrix and range, where [every pipeline is made before the first frame](../adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md),
+  and whose rounding Vulkan leaves to each driver. Checked against a plain model by `a_video_shows_the_colours_that_its_codes_stand_for`.
+- **A video whose client says nothing is BT.709 in 8 bits and BT.2020 in 10**, of limited range, its chroma on the left column: KWin's choice, which programs are tried
+  against. Refused: guessing by the picture's size, which changes the colours of one film with its definition.
+- **A buffer's planes lie in one file**; two descriptors of one file are one file. Vulkan can bind a video's planes apart, but
+  RADV allows it for no layout that it shares, and lavapipe, which says that it does, crashes. Such a buffer fails, and its client lives.
 
 ## Not built yet
 
-- **Buffers in YUV, and planes that lie in several files**, with the next part of [M2.15](../plan/m2.15-the-other-protocols.md): Vulkan binds several
-  memories to an image of several planes of pixels alone. Until then such a buffer is refused.
+- **What a video's client says of its colours**, by `color-representation`: when is the owner's to say. Until then, the habits above hold.
 - **A tranche for the screen**, the formats that it shows without a copy, told to the surface that covers it: with
   [direct scanout](../plan/m2.37-direct-scanout.md), at Stage 2b. A headless Yuna has no such screen.
 
