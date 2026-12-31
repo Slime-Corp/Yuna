@@ -310,4 +310,27 @@ mod tests {
         let signal = Message::signal(OBJECT_PATH, STATUS, "Changed", Body::empty());
         assert!(answer(&signal, ADDRESS).is_none());
     }
+
+    /// Each answer goes byte for byte as recorded, but for the two properties asked together, in no
+    /// order.
+    #[test]
+    fn the_status_goes_as_recorded() {
+        let property = |name: &str| Body::new("ss", &(STATUS, name)).expect("a body");
+        let asked = [
+            (PEER, "Ping", Body::empty()),
+            (BUS, "GetAddress", Body::empty()),
+            (PROPERTIES, "Get", property("IsEnabled")),
+            (PROPERTIES, "Get", property("Missing")),
+            (PROPERTIES, "GetAll", Body::new("s", BUS).expect("a body")),
+        ];
+        let answers: Vec<(String, Message)> = asked
+            .into_iter()
+            .enumerate()
+            .map(|(rank, (interface, member, body))| {
+                let reply = answer(&call(OBJECT_PATH, interface, member, body), ADDRESS);
+                (format!("status {rank} {member}"), reply.expect("a reply"))
+            })
+            .collect();
+        crate::dbus::tests::assert_sent_as_recorded(&answers);
+    }
 }

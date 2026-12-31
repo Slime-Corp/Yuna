@@ -722,3 +722,28 @@ fn a_whole_name_is_found_past_any_number_of_near_misses() {
     assert_eq!(saves[MAX_NEAR..], ["Save", "Save"]);
     assert_eq!(found(long).len(), 1);
 }
+
+/// Each question of a walk goes byte for byte as recorded.
+#[test]
+fn a_walks_questions_go_as_recorded() {
+    let questions: Vec<(String, Message)> = [
+        Query::Children,
+        Query::Role,
+        Query::Name,
+        Query::Description,
+        Query::States,
+        Query::Extents,
+        Query::Interfaces,
+        Query::TextLength,
+        Query::Text(1001),
+        Query::Value,
+        Query::Toolkit,
+    ]
+    .into_iter()
+    .map(|query| {
+        let question = call_message(BUS, "/root/button", query).expect("a question");
+        (format!("walk {query:?}"), question)
+    })
+    .collect();
+    crate::dbus::tests::assert_sent_as_recorded(&questions);
+}

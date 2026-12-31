@@ -443,3 +443,81 @@ fn the_wake_of_an_application_is_kept_with_it() {
     assert_eq!(registry.apps()[0].woken_at, Some(now));
     assert_eq!(registry.apps()[1].woken_at, None);
 }
+
+/// Each answer of the registry goes byte for byte as recorded: toolkits check its signatures. Left out:
+/// the properties asked together, in no order, and `Version`, which changes with Yuna's.
+#[test]
+fn the_registrys_answers_go_as_recorded() {
+    let mut registry = Registry::default();
+    let null = || Body::new("(so)", &reference("", ROOT_PATH)).unwrap();
+    let text = |text: &str| Body::new("s", text).unwrap();
+    let property = |name: &str| Body::new("ss", &(ACCESSIBLE, name)).unwrap();
+    let index = |index: i32| Body::new("i", &index).unwrap();
+    let asked = [
+        (ROOT_PATH, SOCKET, "Embed", null()),
+        (ROOT_PATH, PEER, "Ping", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetChildren", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetChildAtIndex", index(0)),
+        (ROOT_PATH, ACCESSIBLE, "GetChildAtIndex", index(9)),
+        (ROOT_PATH, ACCESSIBLE, "GetIndexInParent", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetRelationSet", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetRole", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetRoleName", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetState", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetAttributes", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetApplication", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetInterfaces", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "Missing", Body::empty()),
+        (ROOT_PATH, PROPERTIES, "Get", property("Name")),
+        (ROOT_PATH, PROPERTIES, "Get", property("Description")),
+        (ROOT_PATH, PROPERTIES, "Get", property("Parent")),
+        (ROOT_PATH, PROPERTIES, "Get", property("ChildCount")),
+        (ROOT_PATH, PROPERTIES, "Get", property("Missing")),
+        (ROOT_PATH, PROPERTIES, "GetAll", text("a.b")),
+        (
+            REGISTRY_PATH,
+            REGISTRY,
+            "GetRegisteredEvents",
+            Body::empty(),
+        ),
+        (REGISTRY_PATH, REGISTRY, "RegisterEvent", text("object:")),
+        (
+            CONTROLLER_PATH,
+            CONTROLLER,
+            "NotifyListenersSync",
+            Body::empty(),
+        ),
+        (
+            CONTROLLER_PATH,
+            CONTROLLER,
+            "GetKeystrokeListeners",
+            Body::empty(),
+        ),
+        (
+            CONTROLLER_PATH,
+            CONTROLLER,
+            "GetDeviceEventListeners",
+            Body::empty(),
+        ),
+        (
+            CONTROLLER_PATH,
+            CONTROLLER,
+            "GenerateMouseEvent",
+            Body::empty(),
+        ),
+        (CACHE_PATH, CACHE, "GetItems", Body::empty()),
+        (ROOT_PATH, SOCKET, "Unembed", null()),
+    ];
+    let answers: Vec<(String, Message)> = asked
+        .into_iter()
+        .enumerate()
+        .map(|(rank, (path, interface, member, body))| {
+            let answer = registry.answer(&call(":1.4", path, interface, member, body), OWN);
+            (
+                format!("registry {rank} {member}"),
+                answer.reply.expect("a reply"),
+            )
+        })
+        .collect();
+    crate::dbus::tests::assert_sent_as_recorded(&answers);
+}

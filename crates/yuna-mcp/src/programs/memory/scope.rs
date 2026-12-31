@@ -601,4 +601,25 @@ mod tests {
         assert_eq!(least(), Some(300));
         fs::remove_dir_all(&groups).expect("removed");
     }
+
+    #[test]
+    fn a_scope_is_asked_as_recorded() {
+        let ask = |slice: Option<&str>, bound| {
+            let wanted = Wanted {
+                name: "yuna-seat-42.scope".to_owned(),
+                processes: vec![42, 43],
+                slice: slice.map(str::to_owned),
+                bound,
+            };
+            let body = wanted.body().expect("a body");
+            Message::method_call(":1.2", SYSTEMD_PATH, MANAGER, "StartTransientUnit", body)
+        };
+        crate::dbus::tests::assert_sent_as_recorded(&[
+            ("scope bare".to_owned(), ask(None, None)),
+            (
+                "scope bound".to_owned(),
+                ask(Some("app.slice"), Some(5 << 30)),
+            ),
+        ]);
+    }
 }

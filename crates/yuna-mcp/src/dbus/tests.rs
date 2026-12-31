@@ -23,6 +23,31 @@ use super::connection::{MAX_AUTH_LINE, READ_BUDGET};
 use super::message::{FRAME_PREFIX, MessageError, NO_REPLY_EXPECTED};
 use super::*;
 
+/// What Yuna sent before it took uwui's D-Bus: a label, then the message's bytes, escaped as Rust writes
+/// them, each on a line.
+const SENT: &str = include_str!("sent.txt");
+
+/// Whether each of `messages` goes as it was recorded under its label, byte for byte, the bytes of its
+/// serial, 11, among them. A program reads what comes from these bytes alone.
+pub(crate) fn assert_sent_as_recorded(messages: &[(String, Message)]) {
+    let recorded = |label: &str| {
+        SENT.lines()
+            .find_map(|line| line.strip_prefix(label)?.strip_prefix(": "))
+    };
+    let mut others = String::new();
+    for (label, message) in messages {
+        let bytes = message
+            .encode(11)
+            .expect("encoded")
+            .escape_ascii()
+            .to_string();
+        if recorded(label) != Some(&bytes) {
+            others.push_str(&format!("{label}: {bytes}\n"));
+        }
+    }
+    assert!(others.is_empty(), "sent, and not as recorded:\n{others}");
+}
+
 fn call_with_children() -> Message {
     let children = vec![
         (
