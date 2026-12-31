@@ -133,6 +133,22 @@ impl<'t> Reader<'t> {
         }
     }
 
+    /// As [`error`](Self::error), for a fault that takes a search through the text or the tables: it is
+    /// made only if it is told, or a file of a megabyte would ask for a hundred thousand searches.
+    pub(crate) fn error_with(&mut self, offset: usize, fault: impl FnOnce(&Self) -> Fault) {
+        if self.tells() {
+            let fault = fault(self);
+            self.error(offset, fault);
+        } else {
+            self.errors += 1;
+        }
+    }
+
+    /// Whether the next error is told, or only counted.
+    pub(crate) fn tells(&self) -> bool {
+        self.errors < MAX_ERRORS
+    }
+
     /// Notes, at its first place alone, that `name`, of the block `title`, waits for `milestone`.
     pub(crate) fn waits(
         &mut self,
@@ -154,7 +170,7 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// The line where the byte `offset` is, from 1.
+    /// The line where the byte `offset` is, from 1. It reads the text up to there.
     pub(crate) fn line_of(&self, offset: usize) -> u32 {
         uwui_kdl::Error::at(self.text, offset, Fault::new("", "")).line
     }
@@ -174,22 +190,20 @@ impl<'t> Reader<'t> {
             let name = node.name().text();
             let start = node.span().start;
             let Some(index) = table.iter().position(|setting| setting.name == name) else {
-                let fault = unknown_setting(&name, table, title);
-                self.error(start, fault);
+                self.error_with(start, |_| unknown_setting(&name, table, title));
                 continue;
             };
             let setting = &table[index];
             if let Some(first) = given[index]
                 && !setting.content.repeats()
             {
-                let line = self.line_of(first);
-                self.error(
-                    start,
+                self.error_with(start, |reader| {
+                    let line = reader.line_of(first);
                     Fault::new(
-                        format!("`{name}` is given twice: line {line} holds"),
+                        format!("`{name}` is given twice, first at line {line}"),
                         "keep one of them",
-                    ),
-                );
+                    )
+                });
                 continue;
             }
             given[index] = given[index].or(Some(start));
@@ -351,8 +365,11 @@ impl<'t> Reader<'t> {
             let Some(property) = entry.name().map(|property| property.text()) else {
                 continue;
             };
-            let fault = match known.iter().position(|known| *known == property) {
-                Some(index) if !std::mem::replace(&mut given[index], true) => continue,
+            let index = known.iter().position(|known| *known == property);
+            if index.is_some_and(|index| !std::mem::replace(&mut given[index], true)) {
+                continue;
+            }
+            self.error_with(entry.span().start, |_| match index {
                 Some(_) => Fault::new(format!("`{property}` is given twice"), "keep one of them"),
                 None => Fault::new(
                     format!("`{name}` has no property {}", quoted(&property)),
@@ -362,8 +379,7 @@ impl<'t> Reader<'t> {
                         None => format!("it takes {}", known.join(", ")),
                     },
                 ),
-            };
-            self.error(entry.span().start, fault);
+            });
         }
     }
 

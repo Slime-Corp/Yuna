@@ -177,7 +177,7 @@ impl Running<'_> {
 fn a_file_is_applied_and_its_errors_are_told() {
     let home = Home::new("cfg-applied");
     home.write(
-        "layout { gaps 10; preset-column-widths { proportion 1; }; gasp 6; }\n\
+        "layout { gaps 10; tiling \"scrolling\"; gasp 6; }\n\
          workspace \"1\"\n\
          workspace \"2\" { open-on-output \"HEADLESS-2\"; }\n\
          workspace \"3\"\n\
@@ -204,13 +204,13 @@ fn a_file_is_applied_and_its_errors_are_told() {
     assert_eq!(message["severity"], "error");
     assert_eq!(
         (&message["line"], &message["column"]),
-        (&1.into(), &59.into())
+        (&1.into(), &39.into())
     );
     assert_eq!(message["fix"], "write `gaps`");
 
     let text = yuna.msg(&["configuration"]);
     assert!(
-        text.starts_with(&format!("{file} is read\n{file}:1:59: error: ")),
+        text.starts_with(&format!("{file} is read\n{file}:1:39: error: ")),
         "{text}"
     );
     let log = fs::read_to_string(&yuna.log).expect("its log");

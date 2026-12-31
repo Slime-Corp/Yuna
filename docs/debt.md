@@ -236,6 +236,10 @@ read again.
 - On the manual clock, removed outputs' globals wait until the clock is
   stepped 10 s. Kept: only a test that makes and removes many and never steps the clock keeps
   them all, disabled.
+- A configuration file on a network mount that no longer answers holds Yuna's start, as the mount
+  holds any program that opens it: a regular file has no read that gives up. By reading alone, not
+  tried. Paid at M2.35, where a login depends on it: read on a thread that the start stops waiting
+  for, then the copy.
 
 ## Colours
 

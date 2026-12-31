@@ -41,16 +41,23 @@ pub(crate) fn rows<T>(table: &'static [Setting<T>]) -> Vec<Row> {
         .collect()
 }
 
-/// The first block that takes a setting named `name`, for an error's fix.
+/// The one block that takes a setting named `name`, for an error's fix; none when several do, since `off`
+/// says something else in each.
 pub(crate) fn block_of(name: &str) -> Option<&'static str> {
-    fn search(rows: &[Row], name: &str) -> Option<&'static str> {
-        rows.iter().find_map(|row| {
-            let here = row.inside.iter().any(|inside| inside.name == name);
-            here.then_some(row.name)
-                .or_else(|| search(&row.inside, name))
-        })
+    fn search(rows: &[Row], name: &str, blocks: &mut Vec<&'static str>) {
+        for row in rows {
+            if row.inside.iter().any(|inside| inside.name == name) {
+                blocks.push(row.name);
+            }
+            search(&row.inside, name, blocks);
+        }
     }
-    search(&rows(FILE), name)
+    let mut blocks = Vec::new();
+    search(&rows(FILE), name, &mut blocks);
+    match blocks.as_slice() {
+        [only] => Some(only),
+        _ => None,
+    }
 }
 
 /// The page's introduction.

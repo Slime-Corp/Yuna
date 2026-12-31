@@ -89,10 +89,10 @@ How windows are laid out.
 | Setting | Written | Without it | What it does |
 |---|---|---|---|
 | `tiling` | "scrolling" or "dwindle"; `tiling "scrolling"` | `tiling "dwindle"` | How a new workspace lays its windows out: "scrolling" puts them in columns side by side, on a strip that scrolls; with "dwindle" each new one splits the space of the window that has the focus. |
-| `gaps` | a number of logical pixels from 0 to 1000, or `inner=` and `outer=`; `gaps inner=6 outer=12` | `gaps 16` | The space between two windows, `inner`, and at the screen's edges, `outer`; one number for both. An `outer` of its own waits for M2.42: `inner` is taken for both until then. |
-| `default-column-width` | a block that holds `proportion`, a share of the screen from 0.05 to 1, or `fixed`, a number of logical pixels from 1 to 100000; `default-column-width { fixed 1200; }` | `default-column-width { proportion 0.5; }` | A new column's width. A column alone fills the screen. |
-| `preset-column-widths` | a block of `proportion`, shares of the screen from 0.05 to 1, and `fixed`, numbers of logical pixels from 1 to 100000, 16 at most; `preset-column-widths { proportion 0.5; proportion 1; }` | a third, a half, two thirds, the whole | What `cycle-width` goes through. |
-| `preset-window-heights` | a block of `proportion`, shares of the screen from 0.05 to 1, and `fixed`, numbers of logical pixels from 1 to 100000, 16 at most; `preset-window-heights { proportion 0.5; proportion 1; }` | a third, a half, two thirds | What `cycle-height` goes through. *Not built yet: M2.42.* |
+| `gaps` | a number of logical pixels from 0 to 200, or `inner=` and `outer=`; `gaps inner=6 outer=12` | `gaps 16` | The space between two windows, `inner`, and at the screen's edges, `outer`; one number for both. An `outer` of its own waits for M2.42: `inner` is taken for both until then. |
+| `default-column-width` | a block that holds `proportion`, a share of the screen from 0.05 to 1, or `fixed`, a number of logical pixels from 100 to 100000; `default-column-width { fixed 1200; }` | `default-column-width { proportion 0.5; }` | A new column's width. A column alone fills the screen. |
+| `preset-column-widths` | a block of `proportion`, shares of the screen from 0.05 to 1, and `fixed`, numbers of logical pixels from 100 to 100000, 16 at most; `preset-column-widths { proportion 0.5; proportion 1; }` | a third, a half, two thirds, the whole | What `cycle-width` goes through. *Not built yet: M2.33.* |
+| `preset-window-heights` | a block of `proportion`, shares of the screen from 0.05 to 1, and `fixed`, numbers of logical pixels from 100 to 100000, 16 at most; `preset-window-heights { proportion 0.5; proportion 1; }` | a third, a half, two thirds | What `cycle-height` goes through. *Not built yet: M2.42.* |
 | `border` | a block | | The line around each window. *Not built yet: Stage 6, with the effects.* |
 | `border: width` | a number of logical pixels from 0 to 100; `width 2` | `width 0` | How thick it is; 0 for none. |
 | `border: active-color` | a text, "#rrggbb", or "#rrggbbaa" with its opacity; `active-color "#7aa2f7"` | `active-color "#3a3a3a"` | Around the window that has the focus. |
@@ -211,8 +211,8 @@ The names of keys:
 | `set-full-width #true` | #true or #false | Gives the window's column the screen's width, or its own when `#false`. |
 | `toggle-fullscreen` | nothing | Gives the window the whole screen, or its place back. *Not built yet: M2.33.* |
 | `set-fullscreen #true` | #true or #false | Gives the window the whole screen, or its place back when `#false`. |
-| `cycle-width "next"` | "next" or "previous" | Gives the column the next width of `preset-column-widths`, or the previous. In dwindle, the split moves. *Not built yet: M2.33.* |
-| `change-width "+10%"` | a change from "-100%" to "+100%", such as "+10%" | Widens or narrows the column by this share of the screen. In dwindle, the split moves. *Not built yet: M2.33.* |
+| `cycle-width "next"` | "next" or "previous" | Gives the column the next width of `preset-column-widths`, or the previous. In dwindle, the split moves, from M2.42. *Not built yet: M2.33.* |
+| `change-width "+10%"` | a change from "-100%" to "+100%", such as "+10%" | Widens or narrows the column by this share of the screen. In dwindle, the split moves, from M2.42. *Not built yet: M2.33.* |
 | `cycle-height "next"` | "next" or "previous" | Gives the window the next height of `preset-window-heights`, or the previous. *Not built yet: M2.42.* |
 | `change-height "+10%"` | a change from "-100%" to "+100%", such as "+10%" | Makes the window taller or shorter by this share of the screen. *Not built yet: M2.42.* |
 | `turn-split` | nothing | In dwindle, puts the two sides of the split one above the other, or side by side. *Not built yet: M2.42.* |

@@ -17,6 +17,12 @@ use crate::settings::{
 /// The most workspaces that a file names: more than anyone reaches with keys.
 pub const MAX_WORKSPACES: usize = 100;
 
+/// The most monitors that a file describes: more than a machine has.
+pub const MAX_OUTPUTS: usize = 100;
+
+/// The widest gap, in logical pixels: a small screen, 1280 by 720, still shows a window between two.
+const MAX_GAP: f64 = 200.0;
+
 /// The most widths, or heights, that a key goes through.
 const MAX_PRESETS: usize = 16;
 
@@ -593,7 +599,7 @@ const LAYOUT: &[Setting<Settings>] = &[
     Setting {
         name: "gaps",
         content: Content::Other {
-            form: "a number of logical pixels from 0 to 1000, or `inner=` and `outer=`",
+            form: "a number of logical pixels from 0 to 200, or `inner=` and `outer=`",
             repeats: false,
             inside: Vec::new,
             read: read_gaps,
@@ -632,7 +638,7 @@ const LAYOUT: &[Setting<Settings>] = &[
             },
         },
         default: Default::Words("a third, a half, two thirds, the whole"),
-        waits: None,
+        waits: Some("M2.33"),
         about: "What `cycle-width` goes through.",
         example: "preset-column-widths { proportion 0.5; proportion 1; }",
     },
@@ -701,9 +707,9 @@ const LAYOUT: &[Setting<Settings>] = &[
 
 const COLOUR: &str = "a text, \"#rrggbb\", or \"#rrggbbaa\" with its opacity";
 const LENGTH: &str = "a block that holds `proportion`, a share of the screen from 0.05 to 1, or `fixed`, a number of logical \
-                      pixels from 1 to 100000";
+                      pixels from 100 to 100000";
 const LENGTHS: &str = "a block of `proportion`, shares of the screen from 0.05 to 1, and `fixed`, numbers of logical pixels \
-                       from 1 to 100000, 16 at most";
+                       from 100 to 100000, 16 at most";
 const SPRING: &str = "a block that holds `spring damping-ratio= stiffness=`";
 
 #[rustfmt::skip]
@@ -877,6 +883,15 @@ fn read_output(
     if settings.outputs.iter().any(|output| output.name == name) {
         return Err(taken("monitor", &name, offset));
     }
+    if settings.outputs.len() == MAX_OUTPUTS {
+        return Err((
+            offset,
+            Fault::new(
+                format!("a file describes {MAX_OUTPUTS} monitors at most"),
+                "take this one out",
+            ),
+        ));
+    }
     let mut output = Output {
         name,
         ..Output::default()
@@ -971,9 +986,9 @@ fn xkb_names(names: &str, example: &str, options: bool) -> Result<String, Fault>
             || matches!(character, '_' | '-' | ',')
             || (options && character == ':')
     };
-    // An empty variant between two commas is a layout's own, and an empty layout is none.
+    // An empty variant is a layout's own, no option is none, and an empty layout is no layout.
     let whole = !example.starts_with("layout") || names.split(',').all(|name| !name.is_empty());
-    if (1..=256).contains(&names.len()) && names.chars().all(known) && whole {
+    if names.len() <= 256 && names.chars().all(known) && whole {
         Ok(names.to_owned())
     } else {
         Err(Fault::new(
@@ -1082,7 +1097,7 @@ fn read_gaps(
     reader: &mut Reader<'_>,
     node: &Node<'_, '_>,
 ) -> Result<(), (usize, Fault)> {
-    const EXAMPLE: &str = "write `gaps 6`, or `gaps inner=6 outer=12`, from 0 to 1000";
+    const EXAMPLE: &str = "write `gaps 6`, or `gaps inner=6 outer=12`, from 0 to 200";
     reader.no_children(node, "gaps");
     let [inner, outer] = reader.properties(node, "gaps", ["inner", "outer"]);
     let pixels = |entry: &Entry<'_, '_>| {
@@ -1092,7 +1107,7 @@ fn read_gaps(
             _ => None,
         };
         number
-            .filter(|number| (0.0..=1000.0).contains(number))
+            .filter(|number| (0.0..=MAX_GAP).contains(number))
             .ok_or_else(|| {
                 let what = format!(
                     "`gaps` takes numbers of logical pixels, not {}",
@@ -1138,7 +1153,7 @@ fn length(reader: &mut Reader<'_>, node: &Node<'_, '_>) -> Result<Length, (usize
     let start = node.span().start;
     let (range, length): (_, fn(f64) -> Length) = match name.as_ref() {
         "proportion" => (0.05..=1.0, Length::Share),
-        "fixed" => (1.0..=100_000.0, Length::Pixels),
+        "fixed" => (100.0..=100_000.0, Length::Pixels),
         _ => {
             let what = format!("{} is no width nor height", quoted(&name));
             return Err((start, Fault::new(what, EXAMPLE)));

@@ -41,6 +41,7 @@ fn the_example_is_read_without_an_error_and_names_what_waits() {
         ("`spawn-at-startup`", "M2.32"),
         ("`locker`", "M2.38"),
         ("`binds`", "M2.33"),
+        ("`preset-column-widths` of `layout`", "M2.33"),
         ("`preset-window-heights` of `layout`", "M2.42"),
         ("`border` of `layout`", "Stage 6, with the effects"),
         ("`spawn` of `binds`", "M2.33"),

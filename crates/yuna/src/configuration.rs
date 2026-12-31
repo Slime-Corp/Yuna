@@ -13,7 +13,7 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -27,8 +27,9 @@ use yuna_socket::{Configuration, ConfigurationMessage, ConfigurationSource};
 
 /// The file's name in `yuna`, in the folder of the user's configuration.
 const FILE_NAME: &str = "config.kdl";
-/// The copy's, in `yuna`, in the folder of the programs' state.
-const COPY_NAME: &str = "last-read-config.kdl";
+/// The folder of the copies, in `yuna`, in the folder of the programs' state. A copy has there the whole
+/// path of its file: a test's profile, whose `XDG_CONFIG_HOME` alone is its own, never replaces the user's.
+const COPIES: &str = "last-read";
 
 /// Which file is asked.
 #[derive(Debug, Clone, PartialEq)]
@@ -159,8 +160,9 @@ pub fn motion_settings(settings: &Settings) -> yuna_motion::Settings {
     }
 }
 
-/// The cursor's theme that `settings` name, what they leave out as the environment has it.
-pub fn cursor_theme(settings: &Settings) -> Theme {
+/// The cursor's theme that `settings` name, what they leave out as the environment has it, whose variables
+/// `variable` gives.
+pub fn cursor_theme(settings: &Settings, variable: impl Fn(&str) -> Option<OsString>) -> Theme {
     let cursor = &settings.cursor;
     Theme::of_the_environment(|name| {
         let set = match name {
@@ -168,7 +170,7 @@ pub fn cursor_theme(settings: &Settings) -> Theme {
             "XCURSOR_SIZE" => cursor.size.map(|size| size.to_string()),
             _ => None,
         };
-        set.map(OsString::from).or_else(|| std::env::var_os(name))
+        set.map(OsString::from).or_else(|| variable(name))
     })
 }
 
@@ -243,10 +245,15 @@ impl Places {
                 fix: "set HOME".to_owned(),
             });
         };
-        Ok(Places {
-            file: folder_of_file.join(FILE_NAME),
-            copy: folder("XDG_STATE_HOME", ".local/state").map(|folder| folder.join(COPY_NAME)),
-        })
+        let file = folder_of_file.join(FILE_NAME);
+        // Its names alone: a `..` would lead out of the copies' folder.
+        let names = file.components().filter_map(|part| match part {
+            Component::Normal(name) => Some(name),
+            _ => None,
+        });
+        let copy = folder("XDG_STATE_HOME", ".local/state")
+            .map(|folder| folder.join(COPIES).join(names.collect::<PathBuf>()));
+        Ok(Places { file, copy })
     }
 }
 
@@ -394,7 +401,7 @@ fn keep_copy(copy: &Path, text: &str) -> io::Result<()> {
         .mode(0o700)
         .create(folder)?;
     // Its own name for each Yuna: two may start at once.
-    let written = folder.join(format!("{COPY_NAME}.{}", std::process::id()));
+    let written = folder.join(format!("{FILE_NAME}.{}", std::process::id()));
     let write = || {
         let mut file = OpenOptions::new()
             .write(true)
@@ -497,7 +504,7 @@ mod tests {
         fn places(&self) -> Places {
             Places {
                 file: self.0.join(FILE_NAME),
-                copy: Some(self.0.join("state/yuna").join(COPY_NAME)),
+                copy: Some(self.0.join("state/yuna").join(COPIES).join(FILE_NAME)),
             }
         }
     }
@@ -522,11 +529,76 @@ mod tests {
         assert_eq!(motion_settings(&settings), yuna_motion::Settings::default());
     }
 
+    /// Every setting of the layout and of the cursor reaches the part of Yuna that it is for.
+    #[test]
+    fn each_setting_reaches_the_layout_and_the_cursor() {
+        let read = |text| yuna_config::read(text, &rest_time).expect("KDL").settings;
+        let settings = read(
+            "layout { tiling \"scrolling\"; gaps 7; default-column-width { fixed 300; }
+              preset-column-widths { proportion 0.25; fixed 400; } }
+             cursor { theme \"Named\"; size 40; }",
+        );
+        assert_eq!(
+            layout_options(&settings),
+            yuna_layout::Options {
+                gap: 7.0,
+                default_width: ColumnWidth::Fixed(300.0),
+                preset_widths: vec![ColumnWidth::Proportion(0.25), ColumnWidth::Fixed(400.0)],
+                default_tiling: yuna_types::Tiling::Scrolling,
+                ..yuna_layout::Options::default()
+            }
+        );
+
+        let variables = |theme: &'static str, size: &'static str| {
+            move |name: &str| match name {
+                "XCURSOR_THEME" => Some(OsString::from(theme)),
+                "XCURSOR_SIZE" => Some(OsString::from(size)),
+                "XCURSOR_PATH" => Some(OsString::from("/cursors")),
+                _ => None,
+            }
+        };
+        let of_the_environment = |theme, size| Theme::of_the_environment(variables(theme, size));
+        for (text, theme, size) in [
+            ("cursor { theme \"Named\"; size 40; }", "Named", "40"),
+            ("cursor { theme \"Named\"; }", "Named", "30"),
+            ("cursor { size 40; }", "Outside", "40"),
+            ("// nothing", "Outside", "30"),
+        ] {
+            assert_eq!(
+                cursor_theme(&read(text), variables("Outside", "30")),
+                of_the_environment(theme, size),
+                "{text}"
+            );
+        }
+    }
+
+    /// Two profiles that share the folder of the state keep a copy each, inside that folder whatever their paths.
+    #[test]
+    fn each_file_has_its_own_copy() {
+        let copy_of = |config: &'static str| {
+            let variable = |name: &str| match name {
+                "XDG_CONFIG_HOME" => Some(OsString::from(config)),
+                "HOME" => Some(OsString::from("/home/user")),
+                _ => None,
+            };
+            let places = Places::of(&Asked::Own, variable);
+            let places = places.unwrap_or_else(|message| panic!("{message:?}"));
+            places.copy.expect("a copy")
+        };
+        let copies = Path::new("/home/user/.local/state/yuna/last-read");
+        assert_eq!(
+            copy_of(""),
+            copies.join("home/user/.config/yuna/config.kdl")
+        );
+        assert_eq!(copy_of("/profile"), copies.join("profile/yuna/config.kdl"));
+        assert_eq!(copy_of("/../../x"), copies.join("x/yuna/config.kdl"));
+    }
+
     /// The ranges that the reader accepts are those of the layout and of the motion: at each end of
     /// each, a file is read without an error and Yuna starts with what it says.
     #[test]
     fn the_layout_and_the_motion_take_the_ends_of_every_range() {
-        for (gaps, share, pixels) in [("0", "0.05", "1"), ("1000", "1", "100000")] {
+        for (gaps, share, pixels) in [("0", "0.05", "100"), ("200", "1", "100000")] {
             let widths = format!("proportion {share}; fixed {pixels}");
             for one in [format!("proportion {share}"), format!("fixed {pixels}")] {
                 let text = format!(
@@ -534,7 +606,7 @@ mod tests {
                       preset-column-widths {{ {widths}; }} }}"
                 );
                 let reading = yuna_config::read(&text, &rest_time).expect("KDL");
-                assert_eq!(reading.messages, [], "{text}");
+                assert_eq!(reading.errors().count(), 0, "{text}");
                 let options = layout_options(&reading.settings);
                 assert!(yuna_layout::Layout::new(options).is_ok(), "{text}");
             }
@@ -720,7 +792,7 @@ mod tests {
                 panic!("{what}: {:?}", loaded.report.messages);
             };
             assert!(message.is_error, "{what}");
-            assert!(message.message.contains(COPY_NAME), "{what}: {message:?}");
+            assert!(message.message.contains(COPIES), "{what}: {message:?}");
         }
     }
 
@@ -785,7 +857,7 @@ mod tests {
         };
         let in_home = (
             PathBuf::from("/h/.config/yuna/config.kdl"),
-            PathBuf::from("/h/.local/state/yuna/last-read-config.kdl"),
+            PathBuf::from("/h/.local/state/yuna/last-read/h/.config/yuna/config.kdl"),
         );
         assert_eq!(at(&[("HOME", "/h")]), in_home);
         // As the XDG specification asks, a path that does not begin at the root counts for nothing.
@@ -795,7 +867,10 @@ mod tests {
         );
         let elsewhere = at(&[("XDG_CONFIG_HOME", "/c"), ("XDG_STATE_HOME", "/s")]);
         assert_eq!(elsewhere.0, PathBuf::from("/c/yuna/config.kdl"));
-        assert_eq!(elsewhere.1, PathBuf::from("/s/yuna/last-read-config.kdl"));
+        assert_eq!(
+            elsewhere.1,
+            PathBuf::from("/s/yuna/last-read/c/yuna/config.kdl")
+        );
         assert!(places(&[]).is_err());
     }
 }

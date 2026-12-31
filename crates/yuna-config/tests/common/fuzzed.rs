@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use yuna_config::{MAX_ERRORS, MAX_WORKSPACES, Spring};
+use yuna_config::{MAX_ERRORS, MAX_OUTPUTS, MAX_WORKSPACES, Spring};
 
 /// Reads `bytes`, which are a file's when they are text.
 pub fn replay(bytes: &[u8]) {
@@ -25,6 +25,7 @@ pub fn check(text: &str) {
     assert!(!settings.bindings.is_empty());
     assert!(!settings.layout.preset_column_widths.is_empty());
     assert!(!settings.layout.preset_window_heights.is_empty());
+    assert!(settings.outputs.len() <= MAX_OUTPUTS);
     assert!(settings.workspaces.len() <= MAX_WORKSPACES);
     assert!(reading.errors().count() <= MAX_ERRORS);
     let mut messages = reading.messages.iter();

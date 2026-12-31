@@ -3,7 +3,7 @@
 mod common;
 
 use common::{read, rest_time};
-use yuna_config::{MAX_ERRORS, MAX_WORKSPACES, Settings, Severity};
+use yuna_config::{MAX_ERRORS, MAX_OUTPUTS, MAX_WORKSPACES, Settings, Severity};
 
 /// The one error of `text`, and the settings that hold.
 fn error(text: &str) -> (Settings, u32, u32, String, String) {
@@ -33,6 +33,12 @@ fn a_wrong_setting_is_told_at_its_place_and_takes_its_default() {
             "put it in `layout`",
         ),
         (
+            "input { off; }",
+            (1, 9),
+            "`input` has no setting \"off\"",
+            "`input` takes keyboard, mouse, touchpad",
+        ),
+        (
             "layout {\n  gasp 6\n}",
             (2, 3),
             "`layout` has no setting \"gasp\"",
@@ -54,19 +60,31 @@ fn a_wrong_setting_is_told_at_its_place_and_takes_its_default() {
             "layout { gaps -1; }",
             (1, 15),
             "`gaps` takes numbers of logical pixels, not -1",
-            "write `gaps 6`, or `gaps inner=6 outer=12`, from 0 to 1000",
+            "write `gaps 6`, or `gaps inner=6 outer=12`, from 0 to 200",
+        ),
+        (
+            "layout { gaps 201; }",
+            (1, 15),
+            "`gaps` takes numbers of logical pixels, not 201",
+            "write `gaps 6`, or `gaps inner=6 outer=12`, from 0 to 200",
+        ),
+        (
+            "layout { default-column-width { fixed 99; }; }",
+            (1, 33),
+            "`fixed` takes one number from 100 to 100000",
+            "write `proportion 0.5`, or `fixed 1200`",
         ),
         (
             "layout { gaps inner=3; }",
             (1, 10),
             "`gaps` takes one number, or `inner=` and `outer=`",
-            "write `gaps 6`, or `gaps inner=6 outer=12`, from 0 to 1000",
+            "write `gaps 6`, or `gaps inner=6 outer=12`, from 0 to 200",
         ),
         (
             "layout { gaps #nan; }",
             (1, 15),
             "`gaps` takes numbers of logical pixels, not #nan",
-            "write `gaps 6`, or `gaps inner=6 outer=12`, from 0 to 1000",
+            "write `gaps 6`, or `gaps inner=6 outer=12`, from 0 to 200",
         ),
         (
             "layout { default-column-width { proportion 1.5; }; }",
@@ -189,7 +207,7 @@ fn what_is_wrong_beside_a_value_leaves_the_value() {
     assert_eq!(what, "`gaps` has no property \"round\"");
     let (settings, _, _, what, _) = error("cursor { size 30; size 40; }");
     assert_eq!(settings.cursor.size, Some(30));
-    assert_eq!(what, "`size` is given twice: line 1 holds");
+    assert_eq!(what, "`size` is given twice, first at line 1");
     let (settings, _, _, _, _) =
         error("layout { preset-column-widths { proportion 0.5; proportion 2; }; }");
     assert_eq!(settings.layout.preset_column_widths.len(), 1);
@@ -265,7 +283,7 @@ fn a_wrong_line_of_the_keys_binds_nothing_and_the_others_hold() {
         ),
         (
             "mod+q { minimise; }",
-            "the key Mod+Q is bound at line 2 already, which holds",
+            "the key Mod+Q is bound twice, first at line 2",
             "keep one of the two lines",
         ),
     ] {
@@ -331,6 +349,25 @@ fn a_file_with_a_thousand_errors_tells_the_first_ones_and_counts_the_rest() {
     assert_eq!(reading.messages.len(), MAX_ERRORS);
     assert_eq!(reading.errors_left_out, 1_000 - MAX_ERRORS);
     assert_eq!(reading.settings, Settings::default());
+}
+
+/// An empty name of XKB's says what holds without it; an empty layout says nothing.
+#[test]
+fn an_empty_variant_and_no_option_are_read() {
+    let reading = read("input { keyboard { xkb { variant \"\"; options \"\"; }; }; }");
+    assert_eq!(reading.errors().count(), 0);
+    assert_eq!(reading.settings, Settings::default());
+    error("input { keyboard { xkb { layout \"\"; }; }; }");
+}
+
+#[test]
+fn a_file_describes_100_monitors_at_most() {
+    let text: String = (0..=MAX_OUTPUTS)
+        .map(|name| format!("output \"{name}\"\n"))
+        .collect();
+    let (settings, line, ..) = error(&text);
+    assert_eq!(settings.outputs.len(), MAX_OUTPUTS);
+    assert_eq!(line as usize, MAX_OUTPUTS + 1);
 }
 
 #[test]

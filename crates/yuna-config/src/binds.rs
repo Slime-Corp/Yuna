@@ -54,7 +54,7 @@ fn bindings(reader: &mut Reader<'_>, lines: Nodes<'_, '_>) -> Vec<Binding> {
         let name = line.name().text();
         let before = reader.errors();
         reader.no_annotation(&line);
-        let key = match Key::read(&name) {
+        let key = match Key::read(&name, reader.tells()) {
             Ok(key) => key,
             Err(fault) => {
                 reader.error(start, of_the_key(&name, fault));
@@ -62,9 +62,11 @@ fn bindings(reader: &mut Reader<'_>, lines: Nodes<'_, '_>) -> Vec<Binding> {
             }
         };
         if let Some(first) = given.get(&key) {
-            let line = reader.line_of(*first);
-            let what = format!("the key {key} is bound at line {line} already, which holds");
-            reader.error(start, Fault::new(what, "keep one of the two lines"));
+            reader.error_with(start, |reader| {
+                let line = reader.line_of(*first);
+                let what = format!("the key {key} is bound twice, first at line {line}");
+                Fault::new(what, "keep one of the two lines")
+            });
             continue;
         }
         // In error or not: a second line on that key would hide which one is meant.
@@ -113,7 +115,9 @@ fn binding(
     }
     let name = action.name().text();
     let Some(entry) = ACTIONS.iter().find(|entry| entry.name == name) else {
-        let fix = match nearest(&name, ACTIONS.iter().map(|entry| entry.name)) {
+        let known = ACTIONS.iter().map(|entry| entry.name);
+        let meant = reader.tells().then(|| nearest(&name, known)).flatten();
+        let fix = match meant {
             Some(meant) => format!("write `{meant}`"),
             None => "docs/configuration.md lists the actions".to_owned(),
         };

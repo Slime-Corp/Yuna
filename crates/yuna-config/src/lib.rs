@@ -3,7 +3,7 @@
 //!
 //! `uwui-kdl` reads the text; this crate gives the meaning, from tables that hold every setting, every
 //! action and every key's name. The reader follows them, an error's fix is found in them, and
-//! [`reference`] writes `docs/configuration.md` from them.
+//! [`reference()`] writes `docs/configuration.md` from them.
 //!
 //! ```
 //! let text = "layout { gaps 6; tilling \"scrolling\"; }";
@@ -21,7 +21,8 @@
 //! - **What is known and not built yet is a warning**, told once, and never an error.
 //! - **[`Settings::default`] holds a terminal and a way out.**
 //! - **No text makes it panic, nor take long**: a text is [`MAX_TEXT`] bytes at most and holds 2^16 nodes
-//!   and values, and [`MAX_ERRORS`] errors are told. The weekly fuzzing checks it.
+//!   and values, and [`MAX_ERRORS`] errors are told.
+//!   `tests/hostile.rs` times the largest, and the weekly fuzzing tries others.
 //!
 //! It opens no file and knows neither the machine nor the compositor: who calls it reads the text, and
 //! turns the settings into the layout's, the motion's and the core's.
@@ -49,9 +50,9 @@ pub use settings::{
     Acceleration, Animations, Binding, Border, Colour, Cursor, Curve, Fade, Gaps, Keyboard, Layout,
     Length, Mode, Output, Pointer, Program, Settings, Spring, Turn, Workspace,
 };
-pub use table::MAX_WORKSPACES;
+pub use table::{MAX_OUTPUTS, MAX_WORKSPACES};
 
-/// The most bytes of a text: a thousand times what a long configuration takes.
+/// The most bytes of a text: a hundred times what a long configuration takes.
 pub const MAX_TEXT: usize = 1 << 20;
 
 /// A text once read.

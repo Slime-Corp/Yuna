@@ -163,9 +163,9 @@ Options:
                      else in ~/.config. The layout, the animations, the cursor's theme and the
                      workspaces follow it; the monitors, the keyboard, the keys and the
                      programs are read alone, until the desktop exists. A file that cannot be
-                     read never stops Yuna: the last of the user's that could be takes its
-                     place, a copy that Yuna keeps, else Yuna's own defaults. What is wrong is
-                     logged, and yuna msg configuration tells it.
+                     read never stops Yuna: Yuna's own defaults take the place of FILE, and a
+                     copy of the last that could be read that of the user's, if there is one.
+                     What is wrong is logged, and yuna msg configuration tells it.
       --check-config[=FILE]
                      Print what is wrong in that file, with its line, its column and what to
                      write instead, and what Yuna has not built yet, without starting.
@@ -721,9 +721,9 @@ fn start_compositor(
             contain: fatal::contain,
             ..XwaylandConfig::default()
         }),
-        cursor_theme: Some(
-            settings.map_or_else(environments_cursor_theme, configuration::cursor_theme),
-        ),
+        cursor_theme: Some(settings.map_or_else(environments_cursor_theme, |settings| {
+            configuration::cursor_theme(settings, |name| std::env::var_os(name))
+        })),
         check_scene: false,
     };
     let mut compositor = start(config)?;

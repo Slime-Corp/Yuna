@@ -75,6 +75,17 @@ const WHEEL_NAMES: [(&str, Direction); 4] = [
     ("WheelScrollRight", Direction::Right),
 ];
 
+/// What a keyboard or another program calls a key, and the name that it has here: too far from it for the
+/// search of the nearest.
+const OTHER_NAMES: [(&str, &str); 6] = [
+    ("Enter", "Return"),
+    ("Esc", "Escape"),
+    ("Del", "Delete"),
+    ("Ins", "Insert"),
+    ("PgUp", "Page_Up"),
+    ("PgDn", "Page_Down"),
+];
+
 /// The names of the keys that type no character, each XKB's own, so that the keyboard in use finds it.
 pub const KEY_NAMES: &[&str] = &[
     "Escape",
@@ -210,8 +221,9 @@ pub const KEY_NAMES: &[&str] = &[
 ];
 
 impl Key {
-    /// The key that `text` names, letter case aside.
-    pub(crate) fn read(text: &str) -> Result<Key, Fault> {
+    /// The key that `text` names, letter case aside. `told` says whether the fault will be read: the
+    /// nearest name is searched only then.
+    pub(crate) fn read(text: &str, told: bool) -> Result<Key, Fault> {
         // The last `+` alone, as in `Mod++`, is the key that types it.
         let (held, name) = match text.strip_suffix('+') {
             Some("") => (None, "+"),
@@ -234,7 +246,7 @@ impl Key {
         }
         let key = Key {
             modifiers,
-            name: KeyName::read(name)?,
+            name: KeyName::read(name, told)?,
         };
         key.check_not_the_consoles()?;
         Ok(key)
@@ -294,8 +306,8 @@ impl Modifiers {
 }
 
 impl KeyName {
-    /// The key that `word` names, without its modifiers.
-    fn read(word: &str) -> Result<KeyName, Fault> {
+    /// The key that `word` names, without its modifiers; `told` as for [`Key::read`].
+    fn read(word: &str, told: bool) -> Result<KeyName, Fault> {
         let mut characters = word.chars();
         if let (Some(character), None) = (characters.next(), characters.next())
             && !character.is_control()
@@ -318,15 +330,15 @@ impl KeyName {
         if let Some(name) = KEY_NAMES.iter().find(|name| is(name)) {
             return Ok(KeyName::Named(name));
         }
-        let meant = MODIFIERS.iter().find(|name| is(name));
-        Err(match meant {
+        let modifier = MODIFIERS.iter().find(|name| is(name));
+        Err(match modifier {
             Some(modifier) => Fault::new(
                 format!("{modifier} is a modifier, and no key follows it"),
                 format!("write a key after it: {modifier}+Space"),
             ),
             None => Fault::new(
                 format!("{} is no key", quoted(word)),
-                match nearest(word, KeyName::all_names()) {
+                match told.then(|| KeyName::meant(word)).flatten() {
                     Some(meant) => format!("write {meant}"),
                     None => "write the character that the key types, or its name in \
                              docs/configuration.md"
@@ -334,6 +346,15 @@ impl KeyName {
                 },
             ),
         })
+    }
+
+    /// The name that `word`, which is none, was probably meant to be.
+    fn meant(word: &str) -> Option<&'static str> {
+        OTHER_NAMES
+            .iter()
+            .find(|(other, _)| word.eq_ignore_ascii_case(other))
+            .map(|(_, name)| *name)
+            .or_else(|| nearest(word, KeyName::all_names()))
     }
 
     /// Every name of a key that is not a character alone.
@@ -398,9 +419,17 @@ mod tests {
             ("xf86audiomute", "XF86AudioMute"),
             ("Mod+Ctrl+Alt+F1", "Mod+Ctrl+Alt+F1"),
         ] {
-            let key = Key::read(text).unwrap_or_else(|fault| panic!("{text}: {fault:?}"));
+            let key = Key::read(text, true).unwrap_or_else(|fault| panic!("{text}: {fault:?}"));
             assert_eq!(key.to_string(), written);
-            assert_eq!(Key::read(written), Ok(key), "{written} reads back");
+            assert_eq!(Key::read(written, true), Ok(key), "{written} reads back");
+        }
+    }
+
+    #[test]
+    fn a_key_known_by_another_name_is_told_by_one_that_is_read() {
+        for (other, name) in OTHER_NAMES {
+            assert!(Key::read(other, true).is_err(), "{other}");
+            assert!(Key::read(name, true).is_ok(), "{name}");
         }
     }
 
@@ -411,15 +440,18 @@ mod tests {
             ("Control+K", "write Ctrl"),
             ("Shfit+K", "write Shift"),
             ("Mod+Escpae", "write Escape"),
+            ("Mod+Enter", "write Return"),
+            ("Mod+esc", "write Escape"),
+            ("Mod+Del", "write Delete"),
             ("Mod+Shift", "write a key after it: Shift+Space"),
             ("Mod+Mod+K", "write each modifier once"),
             ("Ctrl+Alt+F3", "name another key"),
         ] {
-            let fault = Key::read(text).expect_err(text);
+            let fault = Key::read(text, true).expect_err(text);
             assert_eq!(fault.fix, fix, "{text}: {}", fault.message);
         }
         for text in ["", " ", "Mod+", "+K", "Mod+ ", "Mod+\u{7}"] {
-            Key::read(text).expect_err(text);
+            Key::read(text, true).expect_err(text);
         }
     }
 }

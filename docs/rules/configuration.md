@@ -11,14 +11,17 @@ code's own tables, gives every setting. What was decided before, KDL 2.0, includ
   comment alone asks for the defaults. Checked by `a_file_that_cannot_be_read_gives_the_last_one_that_could`.
 - **In a file that can be read, a wrong or unknown setting is an error, and the rest holds**: it takes its default, so that an older Yuna reads a newer file. A
   word misspelt and passed over in silence is what a user looks for longest. **What is known and not built yet is a warning**, and never makes `yuna --check-config` fail.
-- **Yuna reads the file, never writes it**, and copies the user's own alone: a file named on the command line would take its place.
+- **Yuna reads the file, never writes it**, and copies the user's own alone, under its whole path: another profile, or a file
+  named on the command line, would else take its place.
 - **Headless, a file is read only when `--config` asks**, and never for an agent's seat: a test never depends on its user's files.
 - **`uwui-kdl` reads the text, `yuna-config` the meaning, `yuna` the disk.** One set of tables drives the reader, the fix told with an error and the reference:
   a setting is added there alone, with the milestone that it waits for.
 - **A file is right or wrong whatever the monitor**: a spring over 1.5 s is refused by its time across the largest output there can be.
 - **An action has one name everywhere**, that of `yuna-ipc`'s command: `close-window` in the file, `close_window` in JSON. Checked by
   `every_command_is_an_action_under_its_own_name`, which says why five commands have none.
-- **A file names 100 workspaces at most, a seat keeps `MAX_WORKSPACES`**: each is compared whenever one may have changed, and an agent could add them without end.
+- **No file holds Yuna's start**: past `MAX_ERRORS` an error is counted, and nothing is searched for it. Checked by `no_text_takes_long`.
+- **A size leaves a window that can be used**: gaps up to 200 pixels, a width from 100.
+- **A file describes 100 monitors and names 100 workspaces at most, a seat keeps `MAX_WORKSPACES`**: each is compared whenever one may have changed, and an agent could add them without end.
 
 ## How it is written
 
@@ -44,7 +47,7 @@ code's own tables, gives every setting. What was decided before, KDL 2.0, includ
 - **The change of console is no binding**, so that no file can take it away: M2.33.
 - **A key is named by what it types without Shift, else by its place on a US keyboard**, M2.33: on a French AZERTY no key types a digit without Shift, and a Cyrillic layout has no Latin letter. What
   a key types wins over a place, by the first layout of the list. Two lines that fall on one key are an error, told with both.
-- **Sizes act in both tilings (owner)**, M2.33: `change-width` widens a column, or moves dwindle's split. Refused: an action for each tiling.
+- **Sizes act in both tilings (owner)** by one action: `change-width` widens a column, from M2.33, or moves dwindle's split, from M2.42. Refused: an action for each tiling.
 - **`wrap=#true` acts in scrolling columns alone**, M2.33: along the strip, or inside a column. Elsewhere no window is the last, and the focus stops at the output's edge.
 - **The locker is read at login, and the keeper holds it** ([the session](session.md#what-the-keeper-holds)), M2.38: read again by a Yuna that comes back, it could be a program's that changed
   the file and killed Yuna.
