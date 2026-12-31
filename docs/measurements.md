@@ -9,6 +9,30 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.29 — The agents' server on uwui's D-Bus (2026-12-31)
+
+`nix develop .#parity -c references/dbus/cost.sh`: instructions and allocations of one message of a walk, on the client that Yuna had
+and on `uwui-dbus` at `0f93b231`. `ask` writes a call, the others read an application's reply, `children` one of 100 children:
+
+| Message | Instructions, former client | `uwui-dbus` | Change | Allocations, former client | `uwui-dbus` |
+|---|---:|---:|---:|---:|---:|
+| `ask` | 15,099 | 14,682 | −2.8 % | 20 | 16 |
+| `role` | 12,898 | 12,310 | −4.6 % | 12 | 11 |
+| `state` | 14,070 | 14,292 | +1.6 % | 13 | 14 |
+| `name` | 14,319 | 13,805 | −3.6 % | 13 | 14 |
+| `children` | 257,660 | 387,112 | +50.2 % | 224 | 330 |
+
+A list of children costs some 1,300 instructions more for each, since a body is read whole before it is given its types, which is what
+bounds it. A walk makes three calls a node, some 80,000 instructions: it is 1.5 % of them.
+
+`target/release/examples/instances --phase start`, 20 cold and 20 warm starts, without and with `--gpu`, at 61c39d6d, on the high tier's desktop,
+**disturbed**: other programs took 8 to 12 cores on average, and up to the whole GPU. The memory, which that does not change, at the most of
+the 40 starts: on lavapipe 90.0 MiB of its own, 27.4 of it anonymous; on the GPU 43.4 MiB, 7.0 of it anonymous, and 23.6 MiB of
+the GPU's. The start's times say nothing under that load, and are to be measured again: no bus runs before a program asks for accessibility.
+
+`--phase soak`, ten `yuna mcp` with a seat and Alacritty each, 300 s at rest: nothing grew. The seats' Yunas held 308.2 MiB of their own
+at first and 302.5 at the end. Not measured: the memory of a seat while its buses run.
+
 ## M2.24 — Yuna on its own event loop (2026-12-30)
 
 `nix develop .#parity -c cargo run --release -p yuna-bench -- parity run --base 62a08b3 --head 921530e --scenario idle,partial,many,input`,
