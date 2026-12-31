@@ -124,7 +124,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-xwm` | the X11 window manager of an Xwayland: a future that the core moves in turns, on `uwui-x11`; what it posts and the commands it takes are data, the transfers' pipes among them; level 2 of the map | `yuna-types`, `uwui-x11`, rustix, tracing |
 | `yuna-core` | the headless compositor, behind `Compositor` ([rules](rules/core.md)); level 3 of the map | Smithay, every crate above, and the libraries below |
 | `yuna-socket` | [the IPC socket](#the-ipc-socket): its lines and shapes, its server, the seat's log of events | `yuna-core`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-process`, `yuna-types`, serde |
-| `yuna-mcp` | [the MCP server](#the-mcp-server) and its front, the seats' programs, their D-Bus | `yuna-core`, `yuna-socket`, `yuna-clock`, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-output`, `yuna-process`, `yuna-types`, serde, zbus, png |
+| `yuna-mcp` | [the MCP server](#the-mcp-server) and its front, the seats' programs, their D-Bus | `yuna-core`, `yuna-socket`, `yuna-clock`, `yuna-colour`, `yuna-ipc`, `yuna-layout`, `yuna-loop`, `yuna-output`, `yuna-process`, `yuna-types`, serde, `uwui-dbus`, png |
 | `yuna` | [the program](#the-program), and the tests that drive the whole | `yuna-core`, `yuna-socket`, `yuna-mcp`, and what its options and its configuration name: `yuna-clock`, `yuna-colour`, `yuna-config`, `yuna-cursor`, `yuna-input`, `yuna-ipc`, `yuna-layout`, `yuna-motion`, `yuna-process`, `yuna-types` |
 | `yuna-wlcs` | [WLCS](#wlcs)'s integration module, a shared library WLCS loads, on the core's interface | `yuna-core`, `yuna-types` |
 | `yuna-wayland-generator` | the tool that writes `yuna-wayland`'s types of a protocol from its official description; outside the map, as `yuna-bench`: no program holds it | uwui-xml |
@@ -140,7 +140,7 @@ One Cargo workspace; its crates live in `crates/`.
   features. Beside it, named directly though Smithay depends on them too: wayland-server,
   the server side of wayland-protocols and wayland-protocols-wlr, xkbcommon, drm-fourcc, and rustix
   for the system calls; rustc-hash for its maps of ids; `tracing` for the
-  logs. `yuna-xwm` takes uwui's `uwui-x11`, at an exact commit, for X11's messages, and `yuna-config` its `uwui-kdl`, for KDL's text. `yuna-mcp` takes zbus's wire format for D-Bus and `png` for captures; it and `yuna-socket`, `serde` and `serde_json`.
+  logs. `yuna-xwm` takes uwui's `uwui-x11`, at an exact commit, for X11's messages, and `yuna-config` its `uwui-kdl`, for KDL's text. `yuna-mcp` takes its `uwui-dbus`, for D-Bus, whose messages zbus's wire format still encodes, and `png` for captures; it and `yuna-socket`, `serde` and `serde_json`.
   The program's tests and measuring examples add proptest,
   the Wayland client crates, and `yuna-bench`'s readers of `/proc` and the DRM statistics.
 - At run time Yuna needs libxkbcommon, linked; Vulkan's loader, `libvulkan.so.1`, and Mesa's
@@ -1174,7 +1174,7 @@ of tools; `protocol.rs` the two revisions `yuna mcp` serves; `tools/` the tools'
   the buses' daemons leave (`processes.rs`).
 - **A program's memory** ([`memory.rs`](../crates/yuna-mcp/src/programs/memory.rs)). At a seat's
   first program with a bound, Yuna asks the user's systemd for a scope that holds the seat's init
-  (`memory/scope.rs`, through its own D-Bus client, which waits in the loop, 1 s at most), and divides it: a control
+  (`memory/scope.rs`, through `uwui-dbus`, which waits in the loop, 1 s at most), and divides it: a control
   group for the init and the guardians, one for each program. The guardian's child joins its group
   between its fork and its exec, by a descriptor passed with the `spawn`. Whether the bound was
   reached is read in the group when the program, then its tree, ends; the group is then removed.
@@ -1240,7 +1240,7 @@ gives the call and its bounds; `bus.rs` the buses' start; `registry.rs` the regi
 `session.rs` the session bus's; `reader.rs` a walk, bounded in what it keeps of each reply;
 `placement.rs` where a node is in its window; `aiming.rs` the element a `pointer` action names; `flights.rs` the walks' calls waiting, and what a
 program that does not answer owes;
-[`yuna-mcp/src/dbus/`](../crates/yuna-mcp/src/dbus/mod.rs) Yuna's own D-Bus client.
+[`yuna-mcp/src/dbus/`](../crates/yuna-mcp/src/dbus/mod.rs) what Yuna adds to `uwui-dbus`, its client of D-Bus.
 
 - The seat's first `spawn` with `accessibility: true` starts both daemons, never before, once both
   sockets' paths are checked; a bus a failed start began is ended. Yuna owns
@@ -1267,7 +1267,7 @@ program that does not answer owes;
   ones together. An application with a stuck call past its deadline, and nothing heard from it
   since, is not answering: a walk asks it nothing and says so. A reply is taken only from the
   connection its call went to, or from the bus.
-- Yuna's D-Bus client refuses bad input from the bus with an error, never a panic, and refuses to
+- `uwui-dbus` refuses bad input from the bus with an error, never a panic, and refuses to
   send a message the bus would disconnect it for, such as a name a program gave that breaks the
   specification's rules.
 - Each bus is watched on its own. An accessibility bus whose daemon ends is forgotten, its socket
@@ -1545,7 +1545,7 @@ To add a test:
   pinned revision, uncached ([ADR-0122](adr/0122-real-applications-in-ci-and-rest-checked-on-the-program.md)).
 - [`fuzz/`](../fuzz/Cargo.toml): the fuzz targets, a project of its own outside the workspace, so
   that nothing it brings enters Yuna. Each target calls one function, which the tests run too, on
-  the target's seeds. The D-Bus ones are in the module they fuzz (`crates/yuna-mcp/src/dbus/fuzzing.rs`).
+  the target's seeds. The D-Bus ones are `uwui-dbus`'s own, which Yuna runs every week and whose seeds uwui's tests run.
   `input` runs steps of devices, fingers, windows, popups and drags on `yuna-seat` alone. `input_whole` reads steps of a
   pointer, a keyboard, fingers, virtual devices and two programs, runs them on a
   whole headless Yuna with the tests' own clients, and checks what each program was told

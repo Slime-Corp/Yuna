@@ -69,7 +69,7 @@ pub(crate) const START_LIMIT: Duration = Duration::from_secs(5);
 pub(crate) const MAX_CONNECTIONS: usize = 256;
 
 /// The most bytes a bus queues to or from one connection: twice its largest message, what
-/// Yuna itself lets wait to be written (`crate::dbus::MAX_UNSENT`, 8 MiB). A sender past it is
+/// Yuna itself lets wait to be written (`uwui_dbus::MAX_UNSENT`, 8 MiB). A sender past it is
 /// refused, its call failed, rather than the daemon growing.
 pub(crate) const MAX_QUEUED_BYTES: usize = 2 * MAX_MESSAGE;
 
@@ -166,7 +166,7 @@ pub(crate) fn check_socket_path(kind: BusKind, socket: &Path) -> Result<(), Stri
 }
 
 /// The configuration of a bus of `kind`, listening at `address`, which
-/// [`crate::dbus::unix_address`] wrote and which needs no escaping in XML: its bytes are letters,
+/// [`crate::dbus::Address`] wrote and which needs no escaping in XML: its bytes are letters,
 /// digits, `-_/.\*` and `%`. Both buses have the same limits, and neither a reply timeout nor a
 /// service folder.
 pub(crate) fn configuration(kind: BusKind, address: &str) -> String {

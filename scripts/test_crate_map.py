@@ -37,7 +37,7 @@ yuna-wlcs = { level = 4, unsafe-code = true }
 [libraries]
 rustix = { from-level = 2 }
 serde = { from-level = 0 }
-zbus = { owner = "yuna-mcp" }
+uwui-dbus = { owner = "yuna-mcp" }
 wayland-server = { owner = "yuna-wayland", transitional = "yuna-core" }
 
 [unsafe-code]
@@ -109,7 +109,7 @@ WORKSPACE = {
         ("wayland-server", "normal"),
         ("rustix", "normal"),
     ],
-    "yuna-mcp": [("yuna-core", "normal"), ("yuna-ipc", "normal"), ("zbus", "normal")],
+    "yuna-mcp": [("yuna-core", "normal"), ("yuna-ipc", "normal"), ("uwui-dbus", "normal")],
     "yuna": [
         ("yuna-core", "normal"),
         ("yuna-mcp", "normal"),
@@ -262,8 +262,8 @@ class Libraries(CrateMapTest):
     """Rule: an outside library is used by its owner, from its lowest level, and is listed."""
 
     def test_a_second_owner(self):
-        self.dependencies["yuna-wlcs"].append(("zbus", "normal"))
-        self.assertFound("yuna-wlcs depends on zbus, which yuna-mcp owns")
+        self.dependencies["yuna-wlcs"].append(("uwui-dbus", "normal"))
+        self.assertFound("yuna-wlcs depends on uwui-dbus, which yuna-mcp owns")
 
     def test_below_its_lowest_level(self):
         self.dependencies["yuna-motion"].append(("rustix", "normal"))
@@ -276,7 +276,7 @@ class Libraries(CrateMapTest):
     def test_development_and_build_dependencies_and_the_bench_do_not_count(self):
         self.dependencies["yuna-layout"].append(("rustix", "dev"))
         self.dependencies["yuna-wlcs"].append(("cc", "build"))
-        self.dependencies["yuna-bench"].append(("zbus", "normal"))
+        self.dependencies["yuna-bench"].append(("uwui-dbus", "normal"))
         self.assertNoProblem()
 
 

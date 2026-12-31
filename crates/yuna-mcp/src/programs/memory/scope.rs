@@ -14,15 +14,14 @@
 //! bus, one without systemd (a headless run's own), a refusal, silence.
 
 use std::fs;
-use std::os::fd::BorrowedFd;
-use std::os::unix::ffi::OsStringExt;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Serialize;
-use zbus::wire::{OwnedObjectPath, Type, Variant};
-
-use crate::dbus::{BUS_INTERFACE, BUS_NAME, BUS_PATH, Body, Connection, Kind, Message};
+use crate::dbus::{
+    Address, Arguments, BUS_INTERFACE, BUS_NAME, BUS_PATH, Body, Connection, ConnectionError,
+    FromBus, Kind, Message, ObjectPath, ToBus, Variant, connect, explained,
+};
 
 /// The most a seat's first bound program waits for its scope, the whole exchange included.
 pub(in crate::programs) const ANSWER_BOUND: Duration = Duration::from_secs(1);
@@ -72,7 +71,7 @@ enum Step {
     /// The job that starts the scope.
     Job,
     /// The end of this job.
-    Ended(OwnedObjectPath),
+    Ended(ObjectPath),
 }
 
 /// A call made: its serial, who was called, and what.
@@ -101,7 +100,7 @@ impl Asking {
     /// Asks for a scope that holds `first` and `init`, a seat's first process and its init, the same one
     /// in tree mode; or says why there can be none.
     pub(in crate::programs) fn begin(first: i32, init: i32) -> Result<Asking, String> {
-        let bus = users_bus().ok_or("no session bus of the user's")?;
+        let bus = Address::session().map_err(|error| error.to_string())?;
         let own_group = own_group("self").ok_or("this Yuna is in no group of the unified tree")?;
         let mut processes = vec![first];
         if init != first {
@@ -116,10 +115,9 @@ impl Asking {
         Asking::on(&bus, wanted)
     }
 
-    /// Asks for `wanted` on the bus listening at `socket`.
-    fn on(socket: &Path, wanted: Wanted) -> Result<Asking, String> {
-        let bus = Connection::connect(socket)
-            .map_err(|error| format!("{}: {error}", socket.display()))?;
+    /// Asks for `wanted` on the bus at `address`.
+    fn on(address: &Address, wanted: Wanted) -> Result<Asking, String> {
+        let bus = connect(address).map_err(|error| format!("{address}: {}", explained(&error)))?;
         Ok(Asking {
             bus,
             wanted,
@@ -133,7 +131,7 @@ impl Asking {
     /// The bus's socket, to watch until it can be read, and written while
     /// [`Asking::wants_write`].
     pub(in crate::programs) fn fd(&self) -> BorrowedFd<'_> {
-        self.bus.fd()
+        self.bus.as_fd()
     }
 
     pub(in crate::programs) fn wants_write(&self) -> bool {
@@ -164,8 +162,8 @@ impl Asking {
 
     /// As [`Asking::advance`], up to systemd's word that the scope runs.
     fn started(&mut self) -> Result<bool, String> {
-        self.bus.flush().map_err(|error| error.to_string())?;
-        let came = self.bus.read().map_err(|error| error.to_string())?;
+        self.bus.flush().map_err(ended)?;
+        let came = self.bus.read().map_err(ended)?;
         self.came.extend(came);
         loop {
             match self.take_step()? {
@@ -174,7 +172,8 @@ impl Asking {
                 Taken::Started => return Ok(true),
             }
         }
-        self.bus.flush().map_err(|error| error.to_string())?;
+        // After a read that gave what came before the connection's end, this says that it ended.
+        self.bus.flush().map_err(ended)?;
         Ok(false)
     }
 
@@ -184,7 +183,7 @@ impl Asking {
             let Some(name) = self.bus.unique_name().map(str::to_owned) else {
                 return Ok(Taken::Nothing);
             };
-            let body = body("s", &name)?;
+            let body = body((name,))?;
             self.call_bus("GetConnectionUnixProcessID", body)?;
             self.step = Step::OwnPid;
             return Ok(Taken::Step);
@@ -215,8 +214,7 @@ impl Asking {
             Step::Welcome | Step::Ended(_) => return Ok(Taken::Nothing),
             Step::OwnPid => {
                 // In a PID namespace of its own, the pids Yuna would give systemd are other processes'.
-                if answer.body::<u32>("u").map_err(|error| error.to_string())? != std::process::id()
-                {
+                if argument::<u32>(&answer)? != std::process::id() {
                     return Err(
                         "this Yuna is in a PID namespace of its own, which systemd is not in"
                             .to_owned(),
@@ -226,19 +224,19 @@ impl Asking {
                     "type='signal',sender='{SYSTEMD}',path='{SYSTEMD_PATH}',\
                      interface='{MANAGER}',member='JobRemoved'"
                 );
-                self.call_bus("AddMatch", body("s", &ended)?)?;
+                self.call_bus("AddMatch", body((ended,))?)?;
                 Step::Watched
             }
             Step::Watched => {
-                self.call_bus("StartServiceByName", body("su", &(SYSTEMD, 0_u32))?)?;
+                self.call_bus("StartServiceByName", body((SYSTEMD, 0_u32))?)?;
                 Step::Present
             }
             Step::Present => {
-                self.call_bus("GetNameOwner", body("s", &SYSTEMD)?)?;
+                self.call_bus("GetNameOwner", body((SYSTEMD,))?)?;
                 Step::Owner
             }
             Step::Owner => {
-                self.systemd = answer.body("s").map_err(|error| error.to_string())?;
+                self.systemd = argument(&answer)?;
                 self.call_systemd("Subscribe", Body::empty())?;
                 Step::Told
             }
@@ -247,7 +245,7 @@ impl Asking {
                 self.call_systemd("StartTransientUnit", asked)?;
                 Step::Job
             }
-            Step::Job => Step::Ended(answer.body("o").map_err(|error| error.to_string())?),
+            Step::Job => Step::Ended(argument(&answer)?),
         };
         Ok(Taken::Step)
     }
@@ -273,7 +271,7 @@ impl Asking {
         body: Body,
     ) -> Result<(), String> {
         let call = Message::method_call(destination, path, interface, member, body);
-        let serial = self.bus.send(call).map_err(|error| error.to_string())?;
+        let serial = self.bus.send(&call).map_err(ended)?;
         self.call = Called {
             serial,
             called: destination.to_owned(),
@@ -300,22 +298,19 @@ impl Wanted {
             .map(|pid| pid.cast_unsigned())
             .collect();
         let mut properties = vec![
-            Property("Description", Variant::from("The programs of a Yuna seat")),
-            Property("PIDs", Variant::from(pids)),
-            Property("Delegate", Variant::from(true)),
-            Property("CollectMode", Variant::from("inactive-or-failed")),
+            ("Description", Variant::new("The programs of a Yuna seat")),
+            ("PIDs", Variant::new(pids)),
+            ("Delegate", Variant::new(true)),
+            ("CollectMode", Variant::new("inactive-or-failed")),
         ];
         if let Some(slice) = &self.slice {
-            properties.push(Property("Slice", Variant::from(slice.as_str())));
+            properties.push(("Slice", Variant::new(slice.as_str())));
         }
         if let Some(bound) = self.bound {
-            properties.push(Property("MemoryMax", Variant::from(bound)));
+            properties.push(("MemoryMax", Variant::new(bound)));
         }
-        let none: [(&str, Vec<Property<'_>>); 0] = [];
-        body(
-            "ssa(sv)a(sa(sv))",
-            &(self.name.as_str(), "fail", properties, none),
-        )
+        let none: Vec<(&str, Vec<(&str, Variant)>)> = Vec::new();
+        body((self.name.as_str(), "fail", properties, none))
     }
 }
 
@@ -351,40 +346,6 @@ fn slice_of(group: &Path) -> Option<&str> {
         .copied()
 }
 
-/// The socket of the user's session bus: the one the environment names, else the one systemd's
-/// users have.
-fn users_bus() -> Option<PathBuf> {
-    match std::env::var("DBUS_SESSION_BUS_ADDRESS") {
-        Ok(address) => socket_of(&address),
-        Err(_) => std::env::var_os("XDG_RUNTIME_DIR").map(|folder| Path::new(&folder).join("bus")),
-    }
-}
-
-/// The socket of the first `unix:path=` of a bus's `address`, a list separated by semicolons.
-fn socket_of(address: &str) -> Option<PathBuf> {
-    let path = address
-        .split(';')
-        .filter_map(|one| one.strip_prefix("unix:"))
-        .flat_map(|keys| keys.split(','))
-        .find_map(|key| key.strip_prefix("path="))?;
-    let mut bytes = Vec::new();
-    let mut rest = path.bytes();
-    while let Some(byte) = rest.next() {
-        if byte == b'%' {
-            let digit = |byte: u8| char::from(byte).to_digit(16);
-            let value = digit(rest.next()?)? * 16 + digit(rest.next()?)?;
-            bytes.push(u8::try_from(value).ok()?);
-        } else {
-            bytes.push(byte);
-        }
-    }
-    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
-}
-
-/// A scope's property, as `StartTransientUnit` takes it.
-#[derive(Serialize, Type)]
-struct Property<'a>(&'a str, Variant<'a>);
-
 /// Takes from `came` the answer to the call `serial` made to `called`: from `called`, or from the bus,
 /// which answers for a connection that left.
 fn take_answer(came: &mut Vec<Message>, serial: u32, called: &str) -> Option<Message> {
@@ -396,19 +357,30 @@ fn take_answer(came: &mut Vec<Message>, serial: u32, called: &str) -> Option<Mes
 }
 
 /// How `job` ended, `done` when all went well, if `message` is `systemd` telling it.
-fn job_result(message: &Message, systemd: &str, job: &OwnedObjectPath) -> Option<String> {
+fn job_result(message: &Message, systemd: &str, job: &ObjectPath) -> Option<String> {
     if message.sender.as_deref() != Some(systemd) || message.member.as_deref() != Some("JobRemoved")
     {
         return None;
     }
-    let told = message.body::<(u32, OwnedObjectPath, String, String)>("uoss");
+    let told = message.body::<(u32, ObjectPath, String, String)>();
     let (_, ended, _, result) = told.ok()?;
     (ended == *job).then_some(result)
 }
 
-/// `value` as a body of `signature`.
-fn body<T: Serialize>(signature: &str, value: &T) -> Result<Body, String> {
-    Body::new(signature, value).map_err(|error| error.to_string())
+/// `arguments` as a call's body.
+fn body<T: Arguments + ToBus>(arguments: T) -> Result<Body, String> {
+    Body::new(arguments).map_err(|error| error.to_string())
+}
+
+/// `answer`'s one argument.
+fn argument<T: FromBus>(answer: &Message) -> Result<T, String> {
+    let (value,) = answer.body::<(T,)>().map_err(|error| error.to_string())?;
+    Ok(value)
+}
+
+/// Why the bus is lost.
+fn ended(error: ConnectionError) -> String {
+    explained(&error)
 }
 
 #[cfg(test)]
@@ -430,22 +402,6 @@ mod tests {
         let timeout = Timespec::try_from(left).expect("a timeout");
         let mut fds = [PollFd::from_borrowed_fd(fd, PollFlags::IN)];
         matches!(poll(&mut fds, Some(&timeout)), Ok(1..))
-    }
-
-    #[test]
-    fn a_buss_socket_is_read_from_its_address() {
-        let socket = |address| socket_of(address);
-        assert_eq!(
-            socket("unix:path=/run/user/1000/bus,guid=0a"),
-            Some(PathBuf::from("/run/user/1000/bus"))
-        );
-        assert_eq!(
-            socket("tcp:host=localhost;unix:guid=0a,path=/a%20b"),
-            Some(PathBuf::from("/a b"))
-        );
-        for none in ["", "unix:abstract=/tmp/bus", "unix:path=/a%2", "path=/a"] {
-            assert_eq!(socket(none), None, "{none:?}");
-        }
     }
 
     /// As it comes from the bus, which writes who sent it.
@@ -471,10 +427,10 @@ mod tests {
 
     #[test]
     fn a_jobs_end_is_told_by_systemd() {
-        let job = |path: &str| OwnedObjectPath::try_from(path).expect("a path");
+        let job = |path: &str| ObjectPath::new(path).expect("a path");
         let ended = job("/org/freedesktop/systemd1/job/5");
         let told = |sender: &str, result: &str| {
-            let told = body("uoss", &(5_u32, &ended, "a.scope", result)).expect("a body");
+            let told = body((5_u32, ended.clone(), "a.scope", result)).expect("a body");
             from(
                 sender,
                 Message::signal(SYSTEMD_PATH, MANAGER, "JobRemoved", told),
@@ -501,11 +457,10 @@ mod tests {
             (Some("Subscribe"), _) => Some(vec![Message::method_return(call, Body::empty())]),
             (Some("StartTransientUnit"), Asked::Leaves) => None,
             (Some("StartTransientUnit"), Asked::Starts) => {
-                let job = OwnedObjectPath::try_from("/org/freedesktop/systemd1/job/5");
-                let job = job.expect("a path");
-                let ended = body("uoss", &(5_u32, &job, "a.scope", "done")).expect("a body");
+                let job = ObjectPath::new("/org/freedesktop/systemd1/job/5").expect("a path");
+                let ended = body((5_u32, job.clone(), "a.scope", "done")).expect("a body");
                 Some(vec![
-                    Message::method_return(call, body("o", &job).expect("a body")),
+                    Message::method_return(call, body((job,)).expect("a body")),
                     Message::signal(SYSTEMD_PATH, MANAGER, "JobRemoved", ended),
                 ])
             }
@@ -516,17 +471,17 @@ mod tests {
     /// Serves as the systemd of the bus at `socket`, joined after `late`, until the bus ends.
     fn serve_as_systemd(socket: &Path, late: Duration, asked: Asked, until: Instant) {
         std::thread::sleep(late);
-        let mut bus = Connection::connect(socket).expect("the bus");
-        let named = body("su", &(SYSTEMD, 0_u32)).expect("a body");
+        let mut bus = connect(&Address::unix(socket)).expect("the bus");
+        let named = body((SYSTEMD, 0_u32)).expect("a body");
         let name = Message::method_call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "RequestName", named);
-        bus.send(name).expect("sent");
-        while bus.flush().is_ok() && readable(bus.fd(), until) {
+        bus.send(&name).expect("sent");
+        while bus.flush().is_ok() && readable(bus.as_fd(), until) {
             for call in bus.read().unwrap_or_default() {
                 let Some(answers) = answers(&call, asked) else {
                     return;
                 };
                 for answer in answers {
-                    bus.send(answer).expect("sent");
+                    bus.send(&answer).expect("sent");
                 }
             }
         }
@@ -543,7 +498,7 @@ mod tests {
             slice: None,
             bound: None,
         };
-        let mut yuna = Asking::on(&bus.socket, wanted).expect("the bus");
+        let mut yuna = Asking::on(&Address::unix(&bus.socket), wanted).expect("the bus");
         let socket = bus.socket.clone();
         std::thread::scope(|threads| {
             threads.spawn(move || serve_as_systemd(&socket, late, asked, until));

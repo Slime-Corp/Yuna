@@ -24,13 +24,11 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use zbus::wire::{OwnedObjectPath, OwnedVariant, Variant};
-
 use super::registry::{
     ACCESSIBLE, APPLICATION, App, COMPONENT, NULL_PATH, PROPERTIES, TEXT, VALUE,
 };
 use super::{MAX_TEXT, clipped, names};
-use crate::dbus::{BUS_NAME, Body, Kind, Message};
+use crate::dbus::{BUS_NAME, Body, FromBus, Kind, Message, ObjectPath, Variant, structure};
 
 /// How many of one application's calls may wait for their replies at once, in flight and stuck
 /// together, every walk's (`flights.rs`).
@@ -385,7 +383,7 @@ impl Walk {
         }
         if query == Query::Extents {
             let entry = &mut app_walk.nodes[node];
-            match answer.map(|reply| reply.body::<(i32, i32, i32, i32)>("(iiii)")) {
+            match answer.map(structure::<(i32, i32, i32, i32)>) {
                 Ok(Ok(extents)) => entry.extents = Some(extents),
                 Ok(Err(_)) => entry.extents_refused = Some("a reply of another shape".to_owned()),
                 Err(why) => entry.extents_refused = Some(clipped(&why)),
@@ -405,16 +403,12 @@ impl Walk {
         };
         match query {
             Query::Toolkit => app_walk.toolkit = reply.and_then(text_property),
-            Query::Children => {
-                match reply
-                    .and_then(|reply| reply.body::<Vec<(String, OwnedObjectPath)>>("a(so)").ok())
-                {
-                    Some(children) => self.add_children(app, node, children),
-                    None => app_walk.left_out = true,
-                }
-            }
+            Query::Children => match reply.and_then(argument::<Vec<(String, ObjectPath)>>) {
+                Some(children) => self.add_children(app, node, children),
+                None => app_walk.left_out = true,
+            },
             Query::Role => {
-                let role = reply.and_then(|reply| reply.body::<u32>("u").ok());
+                let role = reply.and_then(argument::<u32>);
                 app_walk.nodes[node].role = role;
                 if role.is_none() && self.filter.role.is_some() {
                     app_walk.left_out = true;
@@ -431,21 +425,17 @@ impl Walk {
                 self.apps[app].nodes[node].description = reply.and_then(text_property)
             }
             Query::States => {
-                let states = reply
-                    .and_then(|reply| reply.body::<Vec<u32>>("au").ok())
-                    .map(|mut words| {
-                        words.truncate(STATE_WORDS);
-                        words
-                    });
+                let states = reply.and_then(argument::<Vec<u32>>).map(|mut words| {
+                    words.truncate(STATE_WORDS);
+                    words
+                });
                 if states.is_none() && !self.filter.states.is_empty() {
                     app_walk.left_out = true;
                 }
                 app_walk.nodes[node].states = states;
             }
             Query::Interfaces => {
-                let interfaces = reply
-                    .and_then(|reply| reply.body::<Vec<String>>("as").ok())
-                    .unwrap_or_default();
+                let interfaces = reply.and_then(argument::<Vec<String>>).unwrap_or_default();
                 let has = |wanted: &str| interfaces.iter().any(|interface| interface == wanted);
                 let queue = &mut self.apps[app].queue;
                 if has(TEXT) {
@@ -455,10 +445,10 @@ impl Walk {
                     queue.push_back((node, Query::Value));
                 }
             }
-            Query::TextLength => match reply.and_then(property) {
-                Some(Variant::I32(0)) => self.apps[app].nodes[node].text = Some(String::new()),
+            Query::TextLength => match reply.and_then(property::<i32>) {
+                Some(0) => self.apps[app].nodes[node].text = Some(String::new()),
                 // One more than is given, so that a text cut is seen to be.
-                Some(Variant::I32(length)) if length > 0 => {
+                Some(length) if length > 0 => {
                     let asked = length.min(MAX_TEXT as i32 + 1);
                     self.apps[app].queue.push_back((node, Query::Text(asked)));
                 }
@@ -466,14 +456,11 @@ impl Walk {
             },
             Query::Text(_) => {
                 self.apps[app].nodes[node].text = reply
-                    .and_then(|reply| reply.body::<String>("s").ok())
+                    .and_then(argument::<String>)
                     .map(|text| clipped(&text))
             }
             Query::Value => {
-                self.apps[app].nodes[node].value = match reply.and_then(property) {
-                    Some(Variant::F64(value)) => Some(value),
-                    _ => None,
-                }
+                self.apps[app].nodes[node].value = reply.and_then(property::<f64>);
             }
             Query::Extents => {}
         }
@@ -621,7 +608,7 @@ fn ask_extents(app: &mut AppWalk, node: usize) {
 /// The call that asks `query` of the object `path` of `bus_name`.
 fn call_message(bus_name: &str, path: &str, query: Query) -> Option<Message> {
     let property = |interface: &str, name: &str| {
-        let body = Body::new("ss", &(interface, name)).ok()?;
+        let body = Body::new((interface, name)).ok()?;
         Some(Message::method_call(
             bus_name, path, PROPERTIES, "Get", body,
         ))
@@ -656,7 +643,7 @@ fn call_message(bus_name: &str, path: &str, query: Query) -> Option<Message> {
             Body::empty(),
         )),
         Query::Text(length) => {
-            let body = Body::new("ii", &(0_i32, length)).ok()?;
+            let body = Body::new((0_i32, length)).ok()?;
             Some(Message::method_call(bus_name, path, TEXT, "GetText", body))
         }
         Query::TextLength => property(TEXT, "CharacterCount"),
@@ -665,7 +652,7 @@ fn call_message(bus_name: &str, path: &str, query: Query) -> Option<Message> {
         Query::Description => property(ACCESSIBLE, "Description"),
         Query::Toolkit => property(APPLICATION, "ToolkitName"),
         Query::Extents => {
-            let body = Body::new("u", &WINDOW_COORDINATES).ok()?;
+            let body = Body::new((WINDOW_COORDINATES,)).ok()?;
             Some(Message::method_call(
                 bus_name,
                 path,
@@ -680,15 +667,17 @@ fn call_message(bus_name: &str, path: &str, query: Query) -> Option<Message> {
 /// A property's text, from a `Properties.Get` reply: a variant holding a string, cut as a walk
 /// gives it ([`clipped`]), so that a walk never keeps more of it.
 fn text_property(reply: &Message) -> Option<String> {
-    match property(reply)? {
-        Variant::Str(text) => Some(clipped(text.as_str())),
-        _ => None,
-    }
+    property::<String>(reply).map(|text| clipped(&text))
 }
 
-/// A property, from a `Properties.Get` reply.
-fn property(reply: &Message) -> Option<Variant<'static>> {
-    Some(reply.body::<OwnedVariant>("v").ok()?.into())
+/// A property of the type `T`, from a `Properties.Get` reply.
+fn property<T: FromBus>(reply: &Message) -> Option<T> {
+    argument::<Variant>(reply)?.into_inner()
+}
+
+/// `reply`'s one argument, when it is a `T`.
+fn argument<T: FromBus>(reply: &Message) -> Option<T> {
+    reply.body::<(T,)>().ok().map(|(value,)| value)
 }
 
 #[cfg(test)]

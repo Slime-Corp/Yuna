@@ -388,7 +388,8 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
    ([the rule](docs/rules/outputs.md)): `YUNA_PLAYED_SCREENS=1 cargo test -p yuna --test headless <words>` runs some of them so;
 7. `references`, what Yuna writes itself beside the library that judges it, each in a project of its own: `references/wayland`
    gives Yuna's messages and libwayland the same bytes, `references/loop` gives Yuna's event loop and calloop the same
-   scripts, `references/cursor` gives Yuna and libXcursor the same cursor themes ([the rule](docs/rules/independence.md));
+   scripts, `references/cursor` gives Yuna and libXcursor the same cursor themes, `references/dbus` gives uwui's client of D-Bus and
+   the one that Yuna had the same messages and the same bus ([the rule](docs/rules/independence.md));
 8. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
    module built here ([ADR-0149](docs/adr/0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md));
 9. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
@@ -426,7 +427,7 @@ building in `target/test-check`.
 Every cargo command of the check passes `--locked`: `Cargo.lock` changes only on purpose.
 `fuzz/Cargo.lock` and those of `references/` follow it: once Yuna's dependencies change,
 `cp Cargo.lock fuzz/ && cargo metadata --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null`
-updates the first, and the same with `references/cursor`, `references/loop` and `references/wayland` the others.
+updates the first, and the same with `references/cursor`, `references/dbus`, `references/loop` and `references/wayland` the others.
 
 A new crate goes in `crates/` and its `Cargo.toml` holds the two lines `[lints]` and `workspace = true`, so
 that the workspace's lints (the `// SAFETY:` comment, documentation) reach it; the check refuses it
@@ -707,7 +708,7 @@ home. The owner's decisions:
   [ADR-0138](docs/adr/0138-agents-seats-one-seat-per-yuna-from-stage-2s-core.md),
   [ADR-0121](docs/adr/0121-captures-what-is-seen-at-the-logical-size.md)).
 - 2026-11-18: `zbus`, its D-Bus wire format alone, without its default features, for the
-  accessibility buses
+  accessibility buses, now through `uwui-dbus`, from uwui's repository at an exact commit ([the rule](docs/rules/independence.md))
   ([ADR-0094](docs/adr/0094-the-accessibility-tree-yuna-as-the-registry-of-each-seats-bus.md));
   `rustix`, named directly, the crate Smithay re-exports and `Cargo.lock` held already.
 - 2026-11-19: util-linux in the shell, for the Opium test's `unshare` (ADR-0122).

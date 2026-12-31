@@ -25,25 +25,25 @@ use super::message::{Body, Kind, Message, MessageError};
 
 /// The most bytes waiting to be written: the calls of a walk of an accessibility tree, a few
 /// thousand at most, are far under it.
-pub(crate) const MAX_UNSENT: usize = 8 << 20;
+pub const MAX_UNSENT: usize = 8 << 20;
 
 /// The most bytes [`Connection::read`] reads at a time.
-pub(crate) const READ_BUDGET: usize = 1 << 20;
+pub const READ_BUDGET: usize = 1 << 20;
 
 /// The longest line of the authentication.
-pub(crate) const MAX_AUTH_LINE: usize = 512;
+pub const MAX_AUTH_LINE: usize = 512;
 
 /// How much is read from the socket at a time.
 const CHUNK: usize = 64 * 1024;
 
 /// The bus itself, which answers `Hello` and owns the names.
-pub(crate) const BUS_NAME: &str = "org.freedesktop.DBus";
-pub(crate) const BUS_PATH: &str = "/org/freedesktop/DBus";
-pub(crate) const BUS_INTERFACE: &str = "org.freedesktop.DBus";
+pub const BUS_NAME: &str = "org.freedesktop.DBus";
+pub const BUS_PATH: &str = "/org/freedesktop/DBus";
+pub const BUS_INTERFACE: &str = "org.freedesktop.DBus";
 
 /// Why a connection failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ConnectionError {
+pub enum ConnectionError {
     /// The socket could not be made, reached, read or written.
     Io(String),
     /// The bus closed the connection.
@@ -85,7 +85,7 @@ enum Stage {
 
 /// A connection to a bus.
 #[derive(Debug)]
-pub(crate) struct Connection {
+pub struct Connection {
     socket: OwnedFd,
     stage: Stage,
     /// Bytes read and not yet a whole message or line.
@@ -102,7 +102,7 @@ pub(crate) struct Connection {
 impl Connection {
     /// Connects to the bus listening at `path`, without waiting: the AUTH line and `Hello`
     /// go as soon as the socket takes them.
-    pub(crate) fn connect(path: &Path) -> Result<Connection, ConnectionError> {
+    pub fn connect(path: &Path) -> Result<Connection, ConnectionError> {
         let io = |error: Errno| ConnectionError::Io(error.to_string());
         let socket = rustix::net::socket_with(
             AddressFamily::UNIX,
@@ -120,7 +120,7 @@ impl Connection {
 
     /// A connection over `socket`, a stream connected to a bus, made non-blocking: the AUTH line
     /// and `Hello` go as soon as it takes them.
-    pub(crate) fn over(socket: OwnedFd) -> Result<Connection, ConnectionError> {
+    pub fn over(socket: OwnedFd) -> Result<Connection, ConnectionError> {
         rustix::io::ioctl_fionbio(&socket, true)
             .map_err(|error| ConnectionError::Io(error.to_string()))?;
         let mut connection = Connection {
@@ -146,17 +146,17 @@ impl Connection {
     }
 
     /// The socket, for its owner's event loop.
-    pub(crate) fn fd(&self) -> BorrowedFd<'_> {
+    pub fn fd(&self) -> BorrowedFd<'_> {
         self.socket.as_fd()
     }
 
     /// The name the bus gave Yuna, once it answered `Hello`.
-    pub(crate) fn unique_name(&self) -> Option<&str> {
+    pub fn unique_name(&self) -> Option<&str> {
         self.unique_name.as_deref()
     }
 
     /// Why it failed, if it did.
-    pub(crate) fn failure(&self) -> Option<&ConnectionError> {
+    pub fn failure(&self) -> Option<&ConnectionError> {
         match &self.stage {
             Stage::Failed(error) => Some(error),
             _ => None,
@@ -164,13 +164,13 @@ impl Connection {
     }
 
     /// Whether bytes wait to be written: the owner watches the socket for writing meanwhile.
-    pub(crate) fn wants_write(&self) -> bool {
+    pub fn wants_write(&self) -> bool {
         !self.unsent.is_empty() && self.failure().is_none()
     }
 
     /// Sends `message` with the next serial, which it returns: queued, written by
     /// [`Connection::flush`].
-    pub(crate) fn send(&mut self, mut message: Message) -> Result<u32, ConnectionError> {
+    pub fn send(&mut self, mut message: Message) -> Result<u32, ConnectionError> {
         if let Some(error) = self.failure() {
             return Err(error.clone());
         }
@@ -190,7 +190,7 @@ impl Connection {
     }
 
     /// Writes what waits, as much as the socket takes now.
-    pub(crate) fn flush(&mut self) -> Result<(), ConnectionError> {
+    pub fn flush(&mut self) -> Result<(), ConnectionError> {
         if let Some(error) = self.failure() {
             return Err(error.clone());
         }
@@ -212,7 +212,7 @@ impl Connection {
     /// Reads what came, [`READ_BUDGET`] at most, and gives the whole messages, in order; the
     /// reply to `Hello` is kept. A message of a kind the specification may add later is
     /// dropped, as it asks; one malformed is dropped and logged, the stream still followed.
-    pub(crate) fn read(&mut self) -> Result<Vec<Message>, ConnectionError> {
+    pub fn read(&mut self) -> Result<Vec<Message>, ConnectionError> {
         if let Some(error) = self.failure() {
             return Err(error.clone());
         }
@@ -322,5 +322,12 @@ impl Connection {
     fn fail(&mut self, error: ConnectionError) -> ConnectionError {
         self.stage = Stage::Failed(error.clone());
         error
+    }
+}
+
+// The one thing added here: the tests wait on both clients' sockets alike.
+impl AsFd for Connection {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.fd()
     }
 }

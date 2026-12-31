@@ -30,12 +30,12 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
-use zbus::wire::{ObjectPath, OwnedObjectPath, Variant};
-
 use super::names::DESKTOP_FRAME;
 use super::reader::MAX_OBJECT_PATH;
-use crate::dbus::{Body, FAILED, Kind, Message, NOT_SUPPORTED, UNKNOWN_METHOD};
+use crate::dbus::{
+    Body, FAILED, INVALID_ARGS, Kind, Message, NOT_SUPPORTED, ObjectPath, Refusal, UNKNOWN_METHOD,
+    Variant, asked, encoded, invalid, structure,
+};
 
 /// The name Yuna owns on each seat's bus.
 pub(super) const REGISTRY_NAME: &str = "org.a11y.atspi.Registry";
@@ -96,11 +96,13 @@ pub(super) struct Registry {
 }
 
 /// The empty reference AT-SPI gives for no object.
-fn null_reference(name: &str) -> (String, OwnedObjectPath) {
-    (
-        name.to_owned(),
-        OwnedObjectPath::from(ObjectPath::from_static_str_unchecked(NULL_PATH)),
-    )
+fn null_reference(name: &str) -> Result<(String, ObjectPath), Refusal> {
+    Ok((name.to_owned(), object(NULL_PATH)?))
+}
+
+/// The object at `path`, to be sent.
+fn object(path: &str) -> Result<ObjectPath, Refusal> {
+    ObjectPath::new(path).map_err(|error| (FAILED, error.to_string()))
 }
 
 /// The bus name of the application `call` speaks for, which it names `named`: its sender's, which
@@ -108,7 +110,7 @@ fn null_reference(name: &str) -> (String, OwnedObjectPath) {
 /// and Qt name their own (`yuna/tests/mcp.rs`). Another name is refused, so that no program has Yuna
 /// call, or forget, another connection, nor a name that is no bus name, for which the bus would
 /// disconnect Yuna and end the seat's bus.
-fn caller_name(call: &Message, named: &str) -> Result<String, (&'static str, String)> {
+fn caller_name(call: &Message, named: &str) -> Result<String, Refusal> {
     let Some(sender) = call.sender.as_deref() else {
         return Err((
             FAILED,
@@ -119,7 +121,7 @@ fn caller_name(call: &Message, named: &str) -> Result<String, (&'static str, Str
         Ok(sender.to_owned())
     } else {
         Err((
-            crate::dbus::INVALID_ARGS,
+            INVALID_ARGS,
             format!("an application is its own connection's, {sender}, never another name"),
         ))
     }
@@ -179,8 +181,7 @@ impl Registry {
             (ROOT_PATH, SOCKET, "Embed") => match self.embed(call) {
                 Ok(new) => {
                     embedded = new;
-                    let root = (own_name, ObjectPath::from_static_str_unchecked(ROOT_PATH));
-                    Body::new("(so)", &root).map_err(|e| (FAILED, e.to_string()))
+                    object(ROOT_PATH).and_then(|root| encoded(((own_name, root),)))
                 }
                 Err(failure) => Err(failure),
             },
@@ -189,38 +190,38 @@ impl Registry {
             (ROOT_PATH, PROPERTIES, "Get") => self.root_property(call),
             (ROOT_PATH, PROPERTIES, "GetAll") => self.root_properties(call),
             (REGISTRY_PATH, REGISTRY, "GetRegisteredEvents") => {
-                encoded("a(ss)", &Vec::<(String, String)>::new())
+                encoded((Vec::<(String, String)>::new(),))
             }
             (REGISTRY_PATH, REGISTRY, "RegisterEvent" | "DeregisterEvent") => Ok(Body::empty()),
             (REGISTRY_PATH, REGISTRY, "DeregisterApplication") => self.deregister(call),
-            (CONTROLLER_PATH, CONTROLLER, "NotifyListenersSync") => encoded("b", &false),
+            (CONTROLLER_PATH, CONTROLLER, "NotifyListenersSync") => encoded((false,)),
             (
                 CONTROLLER_PATH,
                 CONTROLLER,
                 "NotifyListenersAsync" | "DeregisterKeystrokeListener",
             ) => Ok(Body::empty()),
-            (CONTROLLER_PATH, CONTROLLER, "RegisterKeystrokeListener") => encoded("b", &false),
+            (CONTROLLER_PATH, CONTROLLER, "RegisterKeystrokeListener") => encoded((false,)),
             (CONTROLLER_PATH, CONTROLLER, "GetKeystrokeListeners") => {
                 type Listener = (
                     String,
-                    OwnedObjectPath,
+                    ObjectPath,
                     u32,
                     u32,
                     Vec<(i32, i32, String, i32)>,
                     u32,
                     (bool, bool, bool),
                 );
-                encoded("a(souua(iisi)u(bbb))", &Vec::<Listener>::new())
+                encoded((Vec::<Listener>::new(),))
             }
             (CONTROLLER_PATH, CONTROLLER, "GetDeviceEventListeners") => {
-                encoded("a(sou)", &Vec::<(String, OwnedObjectPath, u32)>::new())
+                encoded((Vec::<(String, ObjectPath, u32)>::new(),))
             }
             (CONTROLLER_PATH, CONTROLLER, "GenerateKeyboardEvent" | "GenerateMouseEvent") => Err((
                 NOT_SUPPORTED,
                 "Yuna takes input through MCP's keyboard and pointer tools".to_owned(),
             )),
             (CACHE_PATH, CACHE, "GetItems") => {
-                type Reference = (String, OwnedObjectPath);
+                type Reference = (String, ObjectPath);
                 type Item = (
                     Reference,
                     Reference,
@@ -233,7 +234,7 @@ impl Registry {
                     String,
                     Vec<u32>,
                 );
-                encoded("a((so)(so)(so)iiassusau)", &Vec::<Item>::new())
+                encoded((Vec::<Item>::new(),))
             }
             _ => Err((
                 UNKNOWN_METHOD,
@@ -250,13 +251,11 @@ impl Registry {
     /// Records the application `call` embeds, its sender's ([`caller_name`]): its name when it is
     /// new, none when it was embedded already, which is answered the same and neither counted
     /// again nor asked its process again.
-    fn embed(&mut self, call: &Message) -> Result<Option<String>, (&'static str, String)> {
-        let (named, root) = call
-            .body::<(String, OwnedObjectPath)>("(so)")
-            .map_err(|e| (crate::dbus::INVALID_ARGS, e.to_string()))?;
+    fn embed(&mut self, call: &Message) -> Result<Option<String>, Refusal> {
+        let (named, root) = structure::<(String, ObjectPath)>(call).map_err(invalid)?;
         if root.as_str().len() > MAX_OBJECT_PATH {
             return Err((
-                crate::dbus::INVALID_ARGS,
+                INVALID_ARGS,
                 format!("a root's path is {MAX_OBJECT_PATH} bytes at most"),
             ));
         }
@@ -288,8 +287,8 @@ impl Registry {
 
     /// Forgets the application `call` unembeds, its sender's ([`caller_name`]) at the root it
     /// names. A malformed body forgets nothing and is answered all the same.
-    fn unembed(&mut self, call: &Message) -> Result<Body, (&'static str, String)> {
-        let Ok((named, root)) = call.body::<(String, OwnedObjectPath)>("(so)") else {
+    fn unembed(&mut self, call: &Message) -> Result<Body, Refusal> {
+        let Ok((named, root)) = structure::<(String, ObjectPath)>(call) else {
             return Ok(Body::empty());
         };
         let name = caller_name(call, &named)?;
@@ -300,8 +299,8 @@ impl Registry {
 
     /// Forgets the applications of the connection `call` deregisters, its sender's
     /// ([`caller_name`]), as the ATK bridge leaves. A malformed body forgets nothing.
-    fn deregister(&mut self, call: &Message) -> Result<Body, (&'static str, String)> {
-        let Ok(named) = call.body::<String>("s") else {
+    fn deregister(&mut self, call: &Message) -> Result<Body, Refusal> {
+        let Ok((named,)) = call.body::<(String,)>() else {
             return Ok(Body::empty());
         };
         let name = caller_name(call, &named)?;
@@ -310,11 +309,11 @@ impl Registry {
     }
 
     /// The references of the applications embedded, as the root's children.
-    fn children(&self) -> Vec<(String, OwnedObjectPath)> {
+    fn children(&self) -> Vec<(String, ObjectPath)> {
         self.apps
             .iter()
             .filter_map(|app| {
-                let path = OwnedObjectPath::try_from(app.root.clone()).ok()?;
+                let path = ObjectPath::new(app.root.as_str()).ok()?;
                 Some((app.bus_name.clone(), path))
             })
             .collect()
@@ -326,30 +325,25 @@ impl Registry {
         call: &Message,
         member: &str,
         own_name: &str,
-    ) -> Result<Body, (&'static str, String)> {
+    ) -> Result<Body, Refusal> {
         match member {
-            "GetChildren" => encoded("a(so)", &self.children()),
+            "GetChildren" => encoded((self.children(),)),
             "GetChildAtIndex" => {
-                let index = call
-                    .body::<i32>("i")
-                    .map_err(|e| (crate::dbus::INVALID_ARGS, e.to_string()))?;
+                let (index,) = asked::<(i32,)>(call)?;
                 let child = usize::try_from(index)
                     .ok()
-                    .and_then(|index| self.children().into_iter().nth(index))
-                    .unwrap_or_else(|| null_reference(REGISTRY_NAME));
-                encoded("(so)", &child)
+                    .and_then(|index| self.children().into_iter().nth(index));
+                let child = child.map_or_else(|| null_reference(REGISTRY_NAME), Ok)?;
+                encoded((child,))
             }
-            "GetIndexInParent" => encoded("i", &0_i32),
-            "GetRelationSet" => encoded(
-                "a(ua(so))",
-                &Vec::<(u32, Vec<(String, OwnedObjectPath)>)>::new(),
-            ),
-            "GetRole" => encoded("u", &DESKTOP_FRAME),
-            "GetRoleName" | "GetLocalizedRoleName" => encoded("s", "desktop frame"),
-            "GetState" => encoded("au", &[0_u32, 0_u32][..]),
-            "GetAttributes" => encoded("a{ss}", &HashMap::<String, String>::new()),
-            "GetApplication" => encoded("(so)", &null_reference(own_name)),
-            "GetInterfaces" => encoded("as", &[ACCESSIBLE, APPLICATION, SOCKET][..]),
+            "GetIndexInParent" => encoded((0_i32,)),
+            "GetRelationSet" => encoded((Vec::<(u32, Vec<(String, ObjectPath)>)>::new(),)),
+            "GetRole" => encoded((DESKTOP_FRAME,)),
+            "GetRoleName" | "GetLocalizedRoleName" => encoded(("desktop frame",)),
+            "GetState" => encoded((vec![0_u32, 0_u32],)),
+            "GetAttributes" => encoded((HashMap::<String, String>::new(),)),
+            "GetApplication" => encoded((null_reference(own_name)?,)),
+            "GetInterfaces" => encoded((vec![ACCESSIBLE, APPLICATION, SOCKET],)),
             _ => Err((
                 UNKNOWN_METHOD,
                 format!("Yuna's registry has no {ACCESSIBLE}.{member}"),
@@ -358,57 +352,42 @@ impl Registry {
     }
 
     /// One property of the root, as `Properties.Get(ss)` asks.
-    fn root_property(&self, call: &Message) -> Result<Body, (&'static str, String)> {
-        let (interface, name) = call
-            .body::<(String, String)>("ss")
-            .map_err(|e| (crate::dbus::INVALID_ARGS, e.to_string()))?;
+    fn root_property(&self, call: &Message) -> Result<Body, Refusal> {
+        let (interface, name) = asked::<(String, String)>(call)?;
         let value = self
             .property(&interface, &name)
             .ok_or_else(|| (FAILED, "Property unavailable".to_owned()))?;
-        encoded("v", &value)
+        encoded((value,))
     }
 
     /// Every property of one of the root's interfaces, as `Properties.GetAll(s)` asks.
-    fn root_properties(&self, call: &Message) -> Result<Body, (&'static str, String)> {
-        let interface = call
-            .body::<String>("s")
-            .map_err(|e| (crate::dbus::INVALID_ARGS, e.to_string()))?;
+    fn root_properties(&self, call: &Message) -> Result<Body, Refusal> {
+        let (interface,) = asked::<(String,)>(call)?;
         let names: &[&str] = match interface.as_str() {
             ACCESSIBLE => &["Name", "Description", "Parent", "ChildCount"],
             APPLICATION => &["ToolkitName", "Version"],
             _ => &[],
         };
-        let properties: HashMap<&str, Variant<'_>> = names
+        let properties: HashMap<&str, Variant> = names
             .iter()
             .filter_map(|name| Some((*name, self.property(&interface, name)?)))
             .collect();
-        encoded("a{sv}", &properties)
+        encoded((properties,))
     }
 
-    fn property(&self, interface: &str, name: &str) -> Option<Variant<'static>> {
+    fn property(&self, interface: &str, name: &str) -> Option<Variant> {
         Some(match (interface, name) {
-            (ACCESSIBLE, "Name") => Variant::from("main"),
-            (ACCESSIBLE, "Description") => Variant::from(""),
-            (ACCESSIBLE, "Parent") => {
-                let (name, path) = null_reference("");
-                Variant::from(zbus::wire::Structure::from((name, path)))
-            }
+            (ACCESSIBLE, "Name") => Variant::new("main"),
+            (ACCESSIBLE, "Description") => Variant::new(""),
+            (ACCESSIBLE, "Parent") => Variant::new(null_reference("").ok()?),
             (ACCESSIBLE, "ChildCount") => {
-                Variant::from(i32::try_from(self.apps.len()).unwrap_or(i32::MAX))
+                Variant::new(i32::try_from(self.apps.len()).unwrap_or(i32::MAX))
             }
-            (APPLICATION, "ToolkitName") => Variant::from("Yuna"),
-            (APPLICATION, "Version") => Variant::from(env!("CARGO_PKG_VERSION")),
+            (APPLICATION, "ToolkitName") => Variant::new("Yuna"),
+            (APPLICATION, "Version") => Variant::new(env!("CARGO_PKG_VERSION")),
             _ => return None,
         })
     }
-}
-
-/// `value` as a body of `signature`; an encoding that fails is the call's failure.
-fn encoded<T: Serialize + ?Sized>(
-    signature: &str,
-    value: &T,
-) -> Result<Body, (&'static str, String)> {
-    Body::new(signature, value).map_err(|e| (FAILED, e.to_string()))
 }
 
 #[cfg(test)]

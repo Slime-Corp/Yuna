@@ -10,19 +10,19 @@
 //! in the tests.
 
 /// The longest bus name, interface, member or error name.
-pub(super) const MAX_NAME: usize = 255;
+pub const MAX_NAME: usize = 255;
 
 /// The object path the bus reserves: it disconnects whoever sends a message with it.
-pub(super) const LOCAL_PATH: &str = "/org/freedesktop/DBus/Local";
+pub const LOCAL_PATH: &str = "/org/freedesktop/DBus/Local";
 
 /// The interface the bus reserves, which it disconnects a sender for too.
-pub(super) const LOCAL_INTERFACE: &str = "org.freedesktop.DBus.Local";
+pub const LOCAL_INTERFACE: &str = "org.freedesktop.DBus.Local";
 
 /// Whether `name` is a bus name, a destination's or a sender's: a unique name, `:` then two
 /// elements or more, or a well-known name of two elements or more, none beginning with a digit;
 /// each element one character or more of `[A-Za-z0-9_-]`, joined by `.`; 255 bytes at most. The
 /// error says what is wrong.
-pub(super) fn check_bus_name(name: &str) -> Result<(), &'static str> {
+pub fn check_bus_name(name: &str) -> Result<(), &'static str> {
     check_length(name)?;
     let is_allowed = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
     match name.strip_prefix(':') {
@@ -34,14 +34,14 @@ pub(super) fn check_bus_name(name: &str) -> Result<(), &'static str> {
 /// Whether `name` is an interface name, or an error name, whose rules are the same: two elements
 /// or more of `[A-Za-z0-9_]`, joined by `.`, none empty or beginning with a digit; 255 bytes at
 /// most. The error says what is wrong.
-pub(super) fn check_interface_name(name: &str) -> Result<(), &'static str> {
+pub fn check_interface_name(name: &str) -> Result<(), &'static str> {
     check_length(name)?;
     check_elements(name, is_name_byte, false)
 }
 
 /// Whether `name` is a member name, a method's or a signal's: one element of `[A-Za-z0-9_]`,
 /// not beginning with a digit, without `.`; 255 bytes at most. The error says what is wrong.
-pub(super) fn check_member_name(name: &str) -> Result<(), &'static str> {
+pub fn check_member_name(name: &str) -> Result<(), &'static str> {
     check_length(name)?;
     check_element(name, is_name_byte, false)
 }

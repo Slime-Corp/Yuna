@@ -1,42 +1,32 @@
-//! Yuna's own D-Bus client: what the accessibility bus and the session bus of an agent's seat
-//! need, and nothing more (`accessibility/`).
+//! What Yuna adds to uwui's client of D-Bus (`uwui-dbus`), through which it speaks on the accessibility bus
+//! and the session bus of an agent's seat (`accessibility/`), and with the user's systemd
+//! (`programs/memory/scope.rs`):
 //!
-//! - `message.rs`: a message, its header Yuna's own, its header and body encoded through zbus's
-//!   `wire` module, the D-Bus wire format alone: no connection, runtime or executor of zbus's.
-//! - `names.rs`: the specification's rules for bus names, interfaces, members and error names,
-//!   which the encoder checks.
-//! - `connection.rs`: a connection on a non-blocking Unix socket, SASL's EXTERNAL authentication,
-//!   `Hello`, then calls, replies, errors and signals both ways. Its owner watches its socket on
-//!   its event loop: nothing here waits or runs a thread.
-//! - `fuzzing.rs`: what the fuzz targets run (`fuzz/`), and the tests on the targets' seeds.
-//! - [`find_daemon`]: which `dbus-daemon` runs a bus: the one [`DAEMON_VARIABLE`] names, which
-//!   Yuna's package and its development shell set to nixpkgs' own, else the first on `PATH`.
+//! - [`find_daemon`]: which `dbus-daemon` runs a seat's bus: the one [`DAEMON_VARIABLE`] names, which
+//!   Yuna's package and its development shell set to nixpkgs' own, else the first on `PATH`;
+//! - [`connect`]: a connection to a bus, which takes no file descriptor;
+//! - [`structure`]: one structure, read as either of the two ways in which programs write it;
+//! - [`explained`]: an error with its causes, for a log or an agent;
+//! - the names of the errors that Yuna answers with.
 //!
-//! Promises: bad input from the bus, truncated, misaligned, too long or of a wrong signature, is
-//! refused with an error, never a panic, and leaves the connection following its stream when the
-//! frame was whole. Yuna never sends what a bus disconnects it for: a message whose header
-//! breaks the specification's rules, a name or a path a program gave included, is refused by
-//! [`Message::encode`] with an error, and the connection goes on. Bounds: a message is 4 MiB at
-//! most ([`MAX_MESSAGE`]), 8 MiB wait to be written at most ([`connection::MAX_UNSENT`]), 1 MiB
-//! is read at a time ([`connection::READ_BUDGET`]). Yuna never sends or takes file descriptors.
-
-mod connection;
-#[cfg(any(test, fuzzing))]
-pub mod fuzzing;
-mod message;
-mod names;
+//! What comes from a bus is not trusted: `uwui-dbus`'s documentation says what it refuses, and its
+//! bounds. A message is 4 MiB at most ([`MAX_MESSAGE`]), as the seats' buses' own limit; 8 MiB wait to
+//! be written at most. Its owner looks at `Connection::failure` after each read: the messages that came
+//! before an end are given first, and the socket of a connection that failed may stay silent.
 
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use connection::{BUS_INTERFACE, BUS_NAME, BUS_PATH, Connection};
 #[cfg(test)]
-pub(crate) use message::NO_REPLY_EXPECTED;
-pub(crate) use message::{Body, Kind, MAX_MESSAGE, Message};
+pub(crate) use uwui_dbus::NO_REPLY_EXPECTED;
+pub(crate) use uwui_dbus::{
+    Address, Arguments, BUS_INTERFACE, BUS_NAME, BUS_PATH, Body, Connection, ConnectionError,
+    FromBus, Kind, MAX_MESSAGE, Message, MessageError, ObjectPath, ToBus, Variant,
+};
 
-use std::os::unix::ffi::OsStrExt;
+use std::error::Error;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The error a bus gives a call of a method its object does not have.
 pub(crate) const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
@@ -62,19 +52,49 @@ pub(crate) const UNKNOWN_PROPERTY: &str = "org.freedesktop.DBus.Error.UnknownPro
 /// The error of `Properties.Set` for a property that cannot be written.
 pub(crate) const PROPERTY_READ_ONLY: &str = "org.freedesktop.DBus.Error.PropertyReadOnly";
 
-/// The address of a bus listening at `path`: `unix:path=` and the path, each byte outside the
-/// specification's unescaped set written `%xx`, so that a path with a space, a comma or a
-/// semicolon reaches the program whole.
-pub(crate) fn unix_address(path: &Path) -> String {
-    let mut address = String::from("unix:path=");
-    for &byte in path.as_os_str().as_bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_/.\\*".contains(&byte) {
-            address.push(char::from(byte));
-        } else {
-            address.push_str(&format!("%{byte:02x}"));
-        }
+/// Why Yuna refuses a call: an error's name, and its text.
+pub(crate) type Refusal = (&'static str, String);
+
+/// `arguments` as the body of an answer; what cannot be written is the call's failure.
+pub(crate) fn encoded<T: Arguments + ToBus>(arguments: T) -> Result<Body, Refusal> {
+    Body::new(arguments).map_err(|error| (FAILED, error.to_string()))
+}
+
+/// `call`'s arguments; others are the caller's mistake.
+pub(crate) fn asked<T: Arguments + FromBus>(call: &Message) -> Result<T, Refusal> {
+    call.body().map_err(invalid)
+}
+
+/// A call refused for its arguments, which `error` says are wrong.
+pub(crate) fn invalid(error: MessageError) -> Refusal {
+    (INVALID_ARGS, error.to_string())
+}
+
+/// Connects to the bus at `address`, without waiting. File descriptors that come are closed: nothing
+/// that Yuna asks answers with one.
+pub(crate) fn connect(address: &Address) -> Result<Connection, ConnectionError> {
+    Connection::connect(address, uwui_dbus::Descriptors::Refused)
+}
+
+/// `message`'s one argument, the structure `T`. Its fields given as so many arguments are taken too,
+/// `so` for `(so)`: the bytes are the same, and zbus writes them so for a program that gives it the structure alone.
+pub(crate) fn structure<T: Arguments + FromBus>(message: &Message) -> Result<T, MessageError> {
+    if message.signature().starts_with('(') {
+        message.body::<(T,)>().map(|(value,)| value)
+    } else {
+        message.body()
     }
-    address
+}
+
+/// `error` and its causes, on one line.
+pub(crate) fn explained(error: &dyn Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        text.push_str(&format!(": {error}"));
+        cause = error.source();
+    }
+    text
 }
 
 /// The variable that names the `dbus-daemon` Yuna runs, by its absolute path: Yuna's package and

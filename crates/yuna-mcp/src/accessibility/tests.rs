@@ -15,12 +15,11 @@ use std::fs;
 use std::os::fd::OwnedFd;
 
 use serde_json::json;
-use zbus::wire::{OwnedObjectPath, Variant};
 
 use super::aiming::Aiming;
 use super::reader::Node;
 use super::*;
-use crate::dbus::{Body, INVALID_ARGS, UNKNOWN_METHOD};
+use crate::dbus::{INVALID_ARGS, ObjectPath, UNKNOWN_METHOD, Variant};
 use crate::protocol::Revision;
 use crate::tools::{PointerAction, PointerCall};
 use yuna_core::{Config, ServedSeat};
@@ -372,7 +371,7 @@ fn only_the_bus_says_a_connection_left() {
             BUS_PATH,
             BUS_INTERFACE,
             "NameOwnerChanged",
-            Body::new("sss", &(":1.4", ":1.4", new)).expect("a body"),
+            Body::new((":1.4", ":1.4", new)).expect("a body"),
         );
         signal.sender = Some(sender.to_owned());
         signal
@@ -434,7 +433,7 @@ impl Bus {
                 |log| fs::File::create(log).map(OwnedFd::from),
             )
             .expect("dbus-daemon starts");
-        let address = unix_address(&bus.socket());
+        let address = Address::unix(bus.socket()).to_string();
         bus.accessibility.add_bus(daemon, &address);
         bus
     }
@@ -617,7 +616,7 @@ impl Program {
     /// A program on the bus whose socket is `socket`, the seat's session bus's say.
     fn connect_at(bus: &mut Bus, socket: &Path, children: &[&str]) -> Program {
         let mut program = Program {
-            connection: Connection::connect(socket).expect("a connection"),
+            connection: connect(&Address::unix(socket)).expect("a connection"),
             children: children.iter().map(|path| (*path).to_owned()).collect(),
             received: Vec::new(),
             held: None,
@@ -641,7 +640,7 @@ impl Program {
 
     /// Sends `message`, and gives its serial.
     fn send(&mut self, message: Message) -> u32 {
-        self.connection.send(message).expect("the program sends")
+        self.connection.send(&message).expect("the program sends")
     }
 
     /// The reply to its call `serial`, once it came.
@@ -669,7 +668,7 @@ impl Program {
                         held.push(message);
                     } else if message.kind == Kind::MethodCall {
                         let reply = self.answer(&message);
-                        if let Err(error) = self.connection.send(reply) {
+                        if let Err(error) = self.connection.send(&reply) {
                             self.gone = Some(error.to_string());
                             return;
                         }
@@ -701,34 +700,34 @@ impl Program {
         let body = match call.member.as_deref().unwrap_or_default() {
             "GetChildren" => {
                 let own = self.name();
-                let children: Vec<(String, OwnedObjectPath)> = if root {
+                let children: Vec<(String, ObjectPath)> = if root {
                     self.children
                         .iter()
                         .map(|child| {
-                            let path = OwnedObjectPath::try_from(child.as_str()).expect("a path");
+                            let path = ObjectPath::new(child.as_str()).expect("a path");
                             (own.clone(), path)
                         })
                         .collect()
                 } else {
                     Vec::new()
                 };
-                Body::new("a(so)", &children)
+                Body::new((children,))
             }
             "GetRole" => {
                 let role = role(if root { "frame" } else { "button" }).expect("a role");
-                Body::new("u", &u32::try_from(role).expect("a small number"))
+                Body::new((u32::try_from(role).expect("a small number"),))
             }
-            "GetState" => Body::new("au", &[0_u32, 0_u32][..]),
-            "GetExtents" => Body::new("(iiii)", &(10_i32, 20_i32, 30_i32, 40_i32)),
+            "GetState" => Body::new((vec![0_u32, 0_u32],)),
+            "GetExtents" => Body::new(((10_i32, 20_i32, 30_i32, 40_i32),)),
             "Get" => {
-                let (_, property) = call.body::<(String, String)>("ss").expect("a property");
+                let (_, property) = call.body::<(String, String)>().expect("a property");
                 let text = match (property.as_str(), root) {
                     ("Name", true) => "Fake",
                     ("Name", false) => "Press me",
                     ("ToolkitName", _) => "fake",
                     _ => "",
                 };
-                Body::new("v", &Variant::from(text))
+                Body::new((Variant::new(text),))
             }
             _ => return Message::error(call, UNKNOWN_METHOD, "not a fake toolkit's"),
         };
@@ -738,16 +737,13 @@ impl Program {
 
 /// `Socket.<member>((so))` of the registry's root: `named`'s application, at `root`.
 fn socket_call(member: &str, named: &str, root: &str) -> Message {
-    let reference = (
-        named.to_owned(),
-        OwnedObjectPath::try_from(root).expect("a path"),
-    );
+    let reference = (named.to_owned(), ObjectPath::new(root).expect("a path"));
     Message::method_call(
         registry::REGISTRY_NAME,
         registry::ROOT_PATH,
         "org.a11y.atspi.Socket",
         member,
-        Body::new("(so)", &reference).expect("a body"),
+        Body::new((reference,)).expect("a body"),
     )
 }
 
@@ -777,10 +773,10 @@ fn a_program_on_the_bus_speaks_for_its_own_connection_alone() {
         &mut [&mut toolkit],
         |_, programs| programs[0].reply(embedded).is_some(),
     );
-    let (yuna, _) = toolkit
+    let ((yuna, _),) = toolkit
         .reply(embedded)
         .expect("a reply")
-        .body::<(String, OwnedObjectPath)>("(so)")
+        .body::<((String, ObjectPath),)>()
         .expect("the registry's root");
 
     let not_a_name = rogue.send(socket_call("Embed", "x", "/r"));
@@ -789,7 +785,7 @@ fn a_program_on_the_bus_speaks_for_its_own_connection_alone() {
         crate::dbus::BUS_PATH,
         BUS_INTERFACE,
         "NameOwnerChanged",
-        Body::new("sss", &(&toolkit_name, &toolkit_name, "")).expect("a body"),
+        Body::new((toolkit_name.as_str(), toolkit_name.as_str(), "")).expect("a body"),
     );
     left.destination = Some(yuna.clone());
     rogue.send(left);
@@ -1120,7 +1116,7 @@ fn reply_from(sender: &str, serial: u32) -> Message {
         Body::empty(),
     );
     call.serial = serial;
-    let mut reply = Message::method_return(&call, Body::new("u", &7_u32).expect("a body"));
+    let mut reply = Message::method_return(&call, Body::new((7_u32,)).expect("a body"));
     reply.sender = Some(sender.to_owned());
     reply
 }
@@ -1130,6 +1126,47 @@ fn take_message(bus: &mut Bus, message: Message) {
     let seat = bus.seat;
     bus.accessibility
         .handle_accessibility_message(seat, message, &mut Outcome::default());
+}
+
+/// A connection that fails on what it reads gives first the messages that came before, and its socket may then
+/// say nothing more: the bus is ended in the same round, never left waiting.
+#[test]
+fn a_connection_that_fails_after_a_message_ends_its_bus_at_once() {
+    use std::io::Write;
+    let mut bus = Bus::ready("fails");
+    let (ours, mut theirs) = std::os::unix::net::UnixStream::pair().expect("a pair of sockets");
+    theirs
+        .write_all(b"OK 00\r\nAGREE_UNIX_FD\r\n")
+        .expect("a write");
+    let mut signal = Message::signal("/a", "a.b", "Changed", Body::empty())
+        .encode(1)
+        .expect("written");
+    theirs.write_all(&signal).expect("a write");
+    // A byte order that is none: nothing after it can be followed.
+    signal[0] = b'x';
+    theirs.write_all(&signal).expect("a write");
+    let seat = bus.seat;
+    let daemon = bus
+        .accessibility
+        .buses
+        .get_mut(seat, BusKind::Accessibility);
+    let daemon = daemon.expect("the bus");
+    let Stage::Ready(link) = &mut daemon.stage else {
+        panic!("the bus is not ready");
+    };
+    link.connection =
+        Connection::over(ours, uwui_dbus::Descriptors::Refused).expect("a connection");
+    bus.accessibility
+        .service_bus(seat, BusKind::Accessibility, &mut Outcome::default());
+    let daemon = bus.accessibility.buses.get(seat, BusKind::Accessibility);
+    let failure = daemon.and_then(|daemon| daemon.failure.clone());
+    assert!(
+        failure
+            .as_deref()
+            .is_some_and(|why| why.contains("byte order")),
+        "{failure:?}"
+    );
+    drop(theirs);
 }
 
 /// A reply is taken only from the connection its call went to, or from the bus, which answers
@@ -1325,9 +1362,12 @@ fn the_session_bus_names_the_accessibility_bus_and_outlives_it() {
     else {
         panic!("the buses are not ready");
     };
-    assert_eq!(accessibility, unix_address(&bus.socket()));
+    assert_eq!(accessibility, Address::unix(bus.socket()).to_string());
     let session_folder = bus.session_folder.clone().expect("a session bus");
-    assert_eq!(session, unix_address(&session_folder.join("bus")));
+    assert_eq!(
+        session,
+        Address::unix(session_folder.join("bus")).to_string()
+    );
     let mut program = Program::connect_at(&mut bus, &session_folder.join("bus"), &[]);
     let asks = |program: &mut Program| {
         let enabled = program.send(Message::method_call(
@@ -1335,7 +1375,7 @@ fn the_session_bus_names_the_accessibility_bus_and_outlives_it() {
             "/org/a11y/bus",
             registry::PROPERTIES,
             "Get",
-            Body::new("ss", &("org.a11y.Status", "IsEnabled")).expect("a body"),
+            Body::new(("org.a11y.Status", "IsEnabled")).expect("a body"),
         ));
         let address = program.send(Message::method_call(
             session::STATUS_NAME,
@@ -1350,16 +1390,16 @@ fn the_session_bus_names_the_accessibility_bus_and_outlives_it() {
     bus.run_until("both are answered", &mut [&mut program], |_, programs| {
         programs[0].reply(enabled).is_some() && programs[0].reply(address).is_some()
     });
-    let value = program
+    let (value,) = program
         .reply(enabled)
         .expect("a reply")
-        .body::<zbus::wire::OwnedVariant>("v")
+        .body::<(Variant,)>()
         .expect("a variant");
-    assert_eq!(*value, Variant::from(true));
-    let named = program
+    assert_eq!(value, Variant::new(true));
+    let (named,) = program
         .reply(address)
         .expect("a reply")
-        .body::<String>("s")
+        .body::<(String,)>()
         .expect("an address");
     assert_eq!(named, accessibility);
 
@@ -1398,10 +1438,10 @@ fn the_session_bus_names_the_accessibility_bus_and_outlives_it() {
         &mut [&mut program],
         |_, programs| programs[0].reply(enabled).is_some() && programs[0].reply(address).is_some(),
     );
-    let named = program
+    let (named,) = program
         .reply(address)
         .expect("a reply")
-        .body::<String>("s")
+        .body::<(String,)>()
         .expect("an address");
     assert_eq!(named, accessibility);
     assert!(program.gone.is_none(), "{:?}", program.gone);

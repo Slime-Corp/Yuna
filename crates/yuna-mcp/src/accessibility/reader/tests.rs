@@ -3,10 +3,7 @@
 
 use std::collections::HashMap;
 
-use zbus::wire::{OwnedObjectPath, Variant};
-
 use super::*;
-use crate::dbus::Body;
 
 const BUS: &str = ":1.4";
 
@@ -49,10 +46,14 @@ fn fake(children: &[(&'static str, &'static str)], role: u32, name: &'static str
     }
 }
 
+/// `call` as the application reads it, its serial 5.
+fn arrived(call: &Message) -> Message {
+    Message::decode(&call.encode(5).unwrap()).unwrap()
+}
+
 /// The reply `tree` gives to `call`, as the application would.
 fn answer(tree: &HashMap<&str, Fake>, call: &Message) -> Message {
-    let mut call = call.clone();
-    call.serial = 5;
+    let mut call = arrived(call);
     call.sender = Some(":1.0".to_owned());
     let Some(node) = tree.get(call.path.as_deref().unwrap_or_default()) else {
         return Message::error(
@@ -63,41 +64,41 @@ fn answer(tree: &HashMap<&str, Fake>, call: &Message) -> Message {
     };
     let body = match (call.interface.as_deref(), call.member.as_deref()) {
         (Some(ACCESSIBLE), Some("GetChildren")) => {
-            let children: Vec<(String, OwnedObjectPath)> = node
+            let children: Vec<(String, ObjectPath)> = node
                 .children
                 .iter()
-                .map(|(bus, path)| ((*bus).to_owned(), OwnedObjectPath::try_from(*path).unwrap()))
+                .map(|(bus, path)| ((*bus).to_owned(), ObjectPath::new(*path).unwrap()))
                 .collect();
-            Body::new("a(so)", &children)
+            Body::new((children,))
         }
-        (Some(ACCESSIBLE), Some("GetRole")) => Body::new("u", &node.role),
-        (Some(ACCESSIBLE), Some("GetState")) => Body::new("au", &node.states),
+        (Some(ACCESSIBLE), Some("GetRole")) => Body::new((node.role,)),
+        (Some(ACCESSIBLE), Some("GetState")) => Body::new((node.states.clone(),)),
         (Some(ACCESSIBLE), Some("GetInterfaces")) => {
             let mut interfaces = vec![ACCESSIBLE, COMPONENT];
             interfaces.extend(node.text.map(|_| TEXT));
             interfaces.extend(node.value.map(|_| VALUE));
-            Body::new("as", &interfaces)
+            Body::new((interfaces,))
         }
         (Some(TEXT), Some("GetText")) => {
-            let (from, to): (i32, i32) = call.body("ii").unwrap();
+            let (from, to): (i32, i32) = call.body().unwrap();
             let text = node.text.unwrap_or_default().chars();
             let part: String = text
                 .skip(from as usize)
                 .take((to - from) as usize)
                 .collect();
-            Body::new("s", &part)
+            Body::new((part,))
         }
         (Some(PROPERTIES), Some("Get")) => {
-            let (_, property): (String, String) = call.body("ss").unwrap();
+            let (_, property): (String, String) = call.body().unwrap();
             let number = match property.as_str() {
                 "CharacterCount" => node
                     .text
-                    .map(|text| Variant::from(text.chars().count() as i32)),
-                "CurrentValue" => node.value.map(Variant::from),
+                    .map(|text| Variant::new(text.chars().count() as i32)),
+                "CurrentValue" => node.value.map(Variant::new),
                 _ => None,
             };
             if let Some(number) = number {
-                let reply = Message::method_return(&call, Body::new("v", &number).unwrap());
+                let reply = Message::method_return(&call, Body::new((number,)).unwrap());
                 return Message::decode(&reply.encode(9).unwrap()).unwrap();
             }
             let text = match property.as_str() {
@@ -106,10 +107,10 @@ fn answer(tree: &HashMap<&str, Fake>, call: &Message) -> Message {
                 "ToolkitName" => node.toolkit,
                 _ => "",
             };
-            Body::new("v", &Variant::from(text))
+            Body::new((Variant::new(text),))
         }
         (Some(COMPONENT), Some("GetExtents")) => match node.extents {
-            Some(extents) => Body::new("(iiii)", &extents),
+            Some(extents) => Body::new((extents,)),
             None => {
                 return Message::error(
                     &call,
@@ -638,8 +639,7 @@ fn a_nodes_extents_are_given_refused_or_unanswered() {
         message
     };
     let error = |call: &Message| {
-        let mut call = call.clone();
-        call.serial = 5;
+        let call = arrived(call);
         from(BUS, Message::error(&call, "org.a11y.Error", "no component"))
     };
     let (extents, why) = refused(&error);
@@ -647,9 +647,8 @@ fn a_nodes_extents_are_given_refused_or_unanswered() {
     assert!(why.is_some_and(|why| why.contains("no component")));
 
     let other_shape = |call: &Message| {
-        let mut call = call.clone();
-        call.serial = 5;
-        let reply = Message::method_return(&call, Body::new("(ii)", &(1_i32, 2_i32)).unwrap());
+        let call = arrived(call);
+        let reply = Message::method_return(&call, Body::new(((1_i32, 2_i32),)).unwrap());
         Message::decode(&reply.encode(9).unwrap()).unwrap()
     };
     assert_eq!(
@@ -658,8 +657,7 @@ fn a_nodes_extents_are_given_refused_or_unanswered() {
     );
 
     let bus_error = |call: &Message| {
-        let mut call = call.clone();
-        call.serial = 5;
+        let call = arrived(call);
         let error = Message::error(&call, "org.freedesktop.DBus.Error.NoReply", "left");
         from(BUS_NAME, error)
     };

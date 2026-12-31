@@ -746,6 +746,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "uwui-dbus"
+version = "0.6.0"
+source = "git+https://github.com/Slime-Corp/uwui?rev=0f93b2317820bf6e123a9e293c9bf3f5c021ce26#0f93b2317820bf6e123a9e293c9bf3f5c021ce26"
+dependencies = [
+ "rustix",
+ "serde",
+ "thiserror",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "uwui-kdl"
 version = "0.6.0"
 source = "git+https://github.com/Slime-Corp/uwui?rev=0f93b2317820bf6e123a9e293c9bf3f5c021ce26#0f93b2317820bf6e123a9e293c9bf3f5c021ce26"
@@ -1076,6 +1088,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "uwui-dbus",
  "yuna-clock",
  "yuna-colour",
  "yuna-core",
@@ -1086,7 +1099,6 @@ dependencies = [
  "yuna-process",
  "yuna-socket",
  "yuna-types",
- "zbus",
 ]
 
 [[package]]
