@@ -248,6 +248,7 @@ pub struct Reach {
     pub drags: u32,
     pub drops: u32,
     pub enters_again: u32,
+    pub ends: u32,
     pub withheld: u32,
 }
 
@@ -259,6 +260,7 @@ impl Reach {
         self.drags += other.drags;
         self.drops += other.drops;
         self.enters_again += other.enters_again;
+        self.ends += other.ends;
         self.withheld += other.withheld;
     }
 }
@@ -562,6 +564,25 @@ impl World {
                 } else if self.freezes && b & 3 == 0 && self.congested.remove(&client) {
                     self.drain(client);
                 }
+            }
+            // The session is locked, one device's going in four.
+            _ if b & 3 == 0 => {
+                self.reach.ends += 1;
+                // As after a drag's start; but the pointer may enter again the surface that it was
+                // on, which it leaves for the client that a button is taken from.
+                let on = self.seat.pointer_on().map(|on| on.client);
+                let is_taken_from = on.is_some_and(|on| {
+                    let pressed = self.clients.get(&on).map(|client| &client.pressed);
+                    pressed.is_some_and(|pressed| pressed.values().any(|stays| *stays))
+                        && !self.taken_from.contains(&on)
+                });
+                if is_taken_from {
+                    self.was_on = None;
+                }
+                self.taken_from.extend(self.clients.keys());
+                self.seat.end_grabs(stamp, &mut self.desktop, &mut out);
+                assert_eq!(self.seat.drag(), None);
+                assert!(self.seat.popups().is_empty());
             }
             _ => self.device_gone(device),
         }

@@ -44,11 +44,13 @@ fn a_client_that_was_frozen_ends_as_one_that_read_everything() {
         drags,
         drops,
         enters_again,
+        ends,
         withheld,
     } = reach.into_inner();
     println!(
         "{grabs} popups' grabs, {nested_grabs} nested, {dismissals} dismissed; {drags} drags, \
-         {drops} dropped; {enters_again} enters again for a keymap; {withheld} steps withheld"
+         {drops} dropped; {enters_again} enters again for a keymap; all ended {ends} times; \
+         {withheld} steps withheld"
     );
     for reached in [
         grabs,
@@ -57,6 +59,7 @@ fn a_client_that_was_frozen_ends_as_one_that_read_everything() {
         drags,
         drops,
         enters_again,
+        ends,
         withheld,
     ] {
         assert!(reached > 0);
