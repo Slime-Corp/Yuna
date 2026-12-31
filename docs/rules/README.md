@@ -13,7 +13,7 @@ held](agents-programs.md), [what Yuna writes
 itself](independence.md), [the core and what is built around it](core.md), [captures](captures.md), [what shows an output's frames](outputs.md), [frames that fail and the GPU's
 loss](frames-that-fail.md), [Wayland's messages](waylands-wire.md) and [their
 types](wayland-protocols-code.md), [protocol modules and `yuna-wayland`](protocol-modules.md), [layer
-shell](layer-shell.md), [the seat](seat.md), [the keyboards and the chain of inputs](keyboards.md), [the layout by default](layouts.md), [what a program is told of
+shell](layer-shell.md), [the session lock](session-lock.md), [the seat](seat.md), [the keyboards and the chain of inputs](keyboards.md), [the layout by default](layouts.md), [what a program is told of
 accessibility](accessibility.md), and [what wakes Yuna](event-loop.md). For any other topic, the [older
 records of decisions](../adr/README.md#topics-without-a-page), the ADRs, still rule: that table names them. The
 milestone that touches a topic writes its page from them, then takes its row out of the table; where the page covers a

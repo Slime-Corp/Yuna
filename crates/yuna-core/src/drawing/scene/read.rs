@@ -196,7 +196,7 @@ impl Reader {
     }
 
     /// Writes in `picture`, empty, what `output` shows: `shown`, its frame's windows, bottom to
-    /// top, and its X11 menus. `surfaces` gets the surface of each of the picture's, in order.
+    /// top, and its X11 menus; or, while the session is locked, the lock surface alone. `surfaces` gets the surface of each of the picture's, in order.
     pub(super) fn read(
         &mut self,
         state: &State,
@@ -206,6 +206,13 @@ impl Reader {
         surfaces: &mut Vec<WlSurface>,
     ) {
         self.too_large = None;
+        if state.is_locked() {
+            if let Some(surface) = state.lock_surface_on(output.id) {
+                let key = GroupKey::Lock;
+                self.read_at_corner(&surface, (0, 0), key, output, (picture, surfaces));
+            }
+            return;
+        }
         // Most outputs of an agent's: its frames cost nothing more than their windows.
         if state.layer_shell.is_empty() {
             self.read_windows(state, output, shown, menus, picture, surfaces);
@@ -235,26 +242,33 @@ impl Reader {
         picture: &mut Picture,
         surfaces: &mut Vec<WlSurface>,
     ) {
-        let scale = output.mode.scale().get();
         for (surface, position) in state.mapped_layers_on(output.id, layer) {
-            let start = picture.surfaces.len();
-            let bounds = self.read_tree(&surface, picture, surfaces);
-            let corner = (
-                (f64::from(position.0) * scale).round() as i32,
-                (f64::from(position.1) * scale).round() as i32,
-            );
-            let (place, at) = popup_place(corner, bounds, output.mode.scale());
-            move_by(picture, start, at);
-            if let Some(read) = self.surfaces.get(&surface.id()) {
-                push_group(
-                    picture,
-                    start,
-                    GroupKey::Layer(read.id),
-                    &surface,
-                    place,
-                    1.0,
-                );
-            }
+            let key = GroupKey::Layer;
+            self.read_at_corner(&surface, position, key, output, (picture, surfaces));
+        }
+    }
+
+    /// Reads the tree of `surface`, no window's, whose top-left corner is at `position` on `output`, in
+    /// logical units: a group named `key`.
+    fn read_at_corner(
+        &mut self,
+        surface: &WlSurface,
+        position: (i32, i32),
+        key: fn(SurfaceId) -> GroupKey,
+        output: &OutputState,
+        (picture, surfaces): (&mut Picture, &mut Vec<WlSurface>),
+    ) {
+        let scale = output.mode.scale();
+        let start = picture.surfaces.len();
+        let bounds = self.read_tree(surface, picture, surfaces);
+        let corner = (
+            (f64::from(position.0) * scale.get()).round() as i32,
+            (f64::from(position.1) * scale.get()).round() as i32,
+        );
+        let (place, at) = popup_place(corner, bounds, scale);
+        move_by(picture, start, at);
+        if let Some(read) = self.surfaces.get(&surface.id()) {
+            push_group(picture, start, key(read.id), surface, place, 1.0);
         }
     }
 

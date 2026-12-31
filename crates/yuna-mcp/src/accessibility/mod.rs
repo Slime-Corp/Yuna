@@ -73,7 +73,8 @@
 //! at least every [`REWALK_INTERVAL`]. Its first walk always ends; a later one is cut by the
 //! wait's end. Calls count against [`MAX_WAITING_CALLS`](super::tools::MAX_WAITING_CALLS) while
 //! in flight, fail when their seat closes or its accessibility bus ends, and are dropped by
-//! `notifications/cancelled`. At rest, once every call is answered, nothing runs: no timer, no
+//! `notifications/cancelled`. While the session is locked, a call fails, those that wait included.
+//! At rest, once every call is answered, nothing runs: no timer, no
 //! poll, in Yuna or in either daemon.
 
 mod aiming;
@@ -113,7 +114,7 @@ use reader::{AppWalk, Filter, Query, Room, Walk};
 use registry::{ACCESSIBLE, Registry};
 use yuna_core::Sources;
 use yuna_core::rest::{Source, Wake};
-use yuna_core::{Compositor, OutputDescription, WindowDescription, WindowFrame};
+use yuna_core::{Compositor, LOCKED, OutputDescription, WindowDescription, WindowFrame};
 use yuna_ipc::cut_text;
 
 pub(super) use aiming::ReadyElement;
@@ -763,6 +764,9 @@ impl Accessibility {
         aiming: Option<Aiming>,
         compositor: &Compositor,
     ) -> Option<ToolResult> {
+        if compositor.is_locked() {
+            return Some(ToolResult::failed(LOCKED));
+        }
         let seat = SeatId(call.seat);
         let wait = Duration::from_millis(call.wait_ms);
         if wait > MAX_WAIT {
@@ -1012,6 +1016,13 @@ impl Accessibility {
                 continue;
             };
             self.service_bus(seat, kind, &mut outcome);
+        }
+        if compositor.is_locked() {
+            // What a walk read of the windows behind is told no more.
+            let seats: Vec<SeatId> = self.calls.iter().map(|call| call.seat).collect();
+            for seat in seats {
+                outcome.answers.extend(self.fail_calls(seat, LOCKED));
+            }
         }
         if !self.calls.is_empty() {
             self.advance_calls(compositor, may_act, &mut outcome);

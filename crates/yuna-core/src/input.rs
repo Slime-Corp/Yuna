@@ -242,7 +242,11 @@ impl State {
     /// Whether windows move now, as hit tests read them, on the output the seat's pointer is on:
     /// its focus then waits for a pointer event or the motion's end, rather than follow every
     /// frame ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
+    /// None does while the session is locked.
     pub(crate) fn pointer_in_motion(&self) -> bool {
+        if self.is_locked() {
+            return false;
+        }
         let now = self.clock.now();
         self.output_under_pointer().is_some_and(|output| {
             self.motion
@@ -254,7 +258,8 @@ impl State {
     /// The surface under `location`, in logical coordinates, among the windows that the output of
     /// the seat holding it draws now, read at [`OutputState::motion_read_at`], with that surface's
     /// origin in the same coordinates; X11 menus left out unless
-    /// `with_menus`, as a drag's target is picked among the layout's windows alone.
+    /// `with_menus`, as a drag's target is picked among the layout's windows alone. While the session is
+    /// locked, the output's lock surface alone is found.
     pub(crate) fn hit_test(&self, location: Point<f64, Logical>, with_menus: bool) -> Option<Hit> {
         let output = self.output_at(location)?;
         let at = output.motion_read_at(self.clock.now());
@@ -267,6 +272,11 @@ impl State {
             origin,
             x11: None,
         };
+        if self.is_locked() {
+            let corner = Point::from((output.rect.x, output.rect.y));
+            let shown = self.lock_surface_on(output.id)?;
+            return hit(&shown, corner).map(found);
+        }
         // What the output draws then, as its frames do (`frames.rs`): a window moving is where
         // it is drawn, not at its place; a window scrolled out is not, nor its popups. From front
         // to back, in the order that `scene/read.rs` stacks.
@@ -390,6 +400,10 @@ impl State {
     /// [`State::surface_origin`], for the root of a surface's tree.
     fn root_origin(&self, root: &WlSurface) -> Option<Point<f64, Logical>> {
         let id = yuna_wayland::ObjectId::from_raw(root.id());
+        if let Some(output) = self.session_lock.output_of(&id) {
+            let corner = self.outputs[self.output_index(output)?].rect;
+            return Some((corner.x, corner.y).into());
+        }
         if let Some(output) = self.layer_shell.output_of(&id) {
             let output = &self.outputs[self.output_index(output)?];
             let layers = [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background];
@@ -588,10 +602,16 @@ impl State {
     }
 
     /// The seat's pointer just pressed a button: the layer surface or the window that it is on is
-    /// focused.
+    /// focused; while the session is locked, the lock surface.
     fn focus_what_is_pressed(&mut self) {
         let seat = self.seat_id();
         let pressed = self.pointer_surface();
+        if self.is_locked() {
+            if let Some(pressed) = pressed {
+                self.lock_pressed(&tree_root(&pressed));
+            }
+            return;
+        }
         let root = pressed.as_ref().map(tree_root).filter(|root| {
             self.layer_shell
                 .is_layer_surface(&yuna_wayland::ObjectId::from_raw(root.id()))

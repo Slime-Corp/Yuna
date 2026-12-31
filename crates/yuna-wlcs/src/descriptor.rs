@@ -47,6 +47,7 @@ pub const EXTENSIONS: &[(&CStr, u32)] = &[
     (c"ext_output_image_capture_source_manager_v1", 1),
     (c"zwlr_virtual_pointer_manager_v1", 2),
     (c"zwp_virtual_keyboard_manager_v1", 1),
+    (c"ext_session_lock_manager_v1", 1),
 ];
 
 /// [`EXTENSIONS`] in WLCS's form, held by one server: the descriptor points into its list, and

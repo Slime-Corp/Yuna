@@ -473,9 +473,14 @@ impl State {
         }
     }
 
-    /// What a drag is over at `location` on the seat.
+    /// What a drag is over at `location` on the seat: nothing while the session is locked, whose
+    /// locker is given nothing of a program behind it.
     pub(crate) fn drag_pick(&self, location: Point<f64, Logical>) -> DragPick {
-        match self.hit_test(location, false) {
+        let is_locked = self.is_locked();
+        match (!is_locked)
+            .then(|| self.hit_test(location, false))
+            .flatten()
+        {
             None => DragPick {
                 pick: Pick::Nothing,
                 origin: None,

@@ -6,9 +6,11 @@
 //! a submodule each.
 
 mod seat;
+mod session_lock;
 mod virtual_input;
 
 pub use seat::{create_cursor_shape_global, create_seat_global};
+pub use session_lock::create_session_lock_global;
 pub use virtual_input::{create_virtual_keyboard_global, create_virtual_pointer_global};
 
 use std::ffi::CString;

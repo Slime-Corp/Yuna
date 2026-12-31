@@ -457,6 +457,14 @@ impl State {
         });
     }
 
+    /// The session is locked: the seat lets go of the menus, the drag and the buttons that held it,
+    /// `Seat::end_grabs`, before it looks at what shows now.
+    pub(crate) fn seat_lets_go(&mut self) {
+        self.with_seat(|input, space, stamps, out| {
+            input.seat_mut().end_grabs(stamps.next(), space, out);
+        });
+    }
+
     /// `surface` is destroyed: the seat's rules let it go, and forget its name.
     pub(crate) fn surface_leaves_seat(&mut self, surface: &WlSurface) {
         let is_known = self

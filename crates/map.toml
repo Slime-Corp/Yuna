@@ -207,6 +207,7 @@ files = [
     "crates/yuna-core/src/dmabuf.rs",
     "crates/yuna-core/src/drawing/frames.rs",
     "crates/yuna-core/src/input.rs",
+    "crates/yuna-core/src/locking.rs",
     "crates/yuna-core/src/output.rs",
     "crates/yuna-core/src/popups.rs",
     "crates/yuna-core/src/drawing/render.rs",
@@ -247,6 +248,7 @@ files = [
     "crates/yuna-core/src/dmabuf.rs",
     "crates/yuna-core/src/drawing/frames.rs",
     "crates/yuna-core/src/input.rs",
+    "crates/yuna-core/src/locking.rs",
     "crates/yuna-core/src/output.rs",
     "crates/yuna-core/src/popups.rs",
     "crates/yuna-core/src/drawing/render/x11_surface.rs",
@@ -281,6 +283,7 @@ files = [
 [protocol-modules]
 paths = [
     "crates/yuna-core/src/layer_shell",
+    "crates/yuna-core/src/session_lock",
     "crates/yuna-core/src/seat_protocol.rs",
     "crates/yuna-core/src/seat_protocol",
     "crates/yuna-core/src/virtual_input/protocol.rs",
@@ -339,3 +342,4 @@ xwayland_notes = { crate = "yuna-xwm", until = "M2.17" }
 x11 = { crate = "yuna-xwm", until = "M2.17" }
 waits = { crate = "yuna-core", until = "M2.16" }
 layer_shell = { crate = "yuna-core", until = "M2.19", reason = "first protocol module in the new shape (M2.21); it leaves with State" }
+session_lock = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.27); it leaves with State" }

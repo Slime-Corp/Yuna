@@ -111,14 +111,7 @@ impl Seat {
             return Err(DragRefusal);
         };
         let waits = std::mem::replace(dragged, true);
-        // The drag ends the presses for the client: it is told no release, but that the pointer left.
-        for index in 0..self.buttons.len() {
-            let held = &mut self.buttons[index];
-            let left = held.left;
-            if let Some(client) = held.told.take().filter(|_| !left) {
-                self.owe_leave(client);
-            }
-        }
+        self.take_presses_from_clients();
         self.hold = Some(Hold::Drag(Drag {
             id: request.drag,
             from,
@@ -127,6 +120,38 @@ impl Seat {
         }));
         self.aim(false, stamp, space, out);
         Ok(())
+    }
+
+    /// Ends the presses for the clients that were sent them: they are told no release, but that the
+    /// pointer left.
+    fn take_presses_from_clients(&mut self) {
+        for index in 0..self.buttons.len() {
+            let held = &mut self.buttons[index];
+            let left = held.left;
+            if let Some(client) = held.told.take().filter(|_| !left) {
+                self.owe_leave(client);
+            }
+        }
+    }
+
+    /// Ends all that holds the seat: popups are dismissed, a drag ends without a drop, and a button
+    /// held keeps the pointer nowhere. No client is told its release, and no request may name its
+    /// press any more. The session is locked so: `space` no longer finds what is behind, and the core
+    /// gives the keyboard to another surface.
+    pub fn end_grabs(&mut self, stamp: Stamp, space: &mut impl Space, out: &mut Vec<Event>) {
+        self.dismiss_popups(out);
+        self.take_presses_from_clients();
+        for held in &mut self.buttons {
+            held.press = None;
+        }
+        self.last_button_press = None;
+        self.focus_keyboard(stamp, out);
+        if let Some(drag) = self.drag() {
+            self.end_drag(drag, false, stamp, space, out);
+        } else {
+            self.hold = None;
+            self.aim(false, stamp, space, out);
+        }
     }
 
     /// Ends the drag without a drop: its source is gone. Nothing when it is not the seat's drag.

@@ -314,6 +314,9 @@ impl OutputTree {
             let was = matching.group(index);
             let node = match was {
                 Some(was) => built.groups[was],
+                None if matches!(group.key, GroupKey::Lock(_)) => {
+                    create_shown_locked(scene, batch, built.root)
+                }
                 None => {
                     let node = scene.new_node_id(group.owner);
                     batch.create_group(node, Some(built.root), ZOrder::Top);
@@ -394,8 +397,19 @@ pub(super) fn view_at_pointer(
     }
 }
 
+/// Creates a group of Yuna's own in front of all that `root` holds, which shows while the session is
+/// locked.
+fn create_shown_locked(scene: &mut Scene, batch: &mut Batch, root: NodeId) -> NodeId {
+    let node = scene.new_node_id(Owner::Yuna);
+    batch.create_group(node, Some(root), ZOrder::Top);
+    batch.set_snaps_corner(node, true);
+    batch.set_shown_locked(node, true);
+    node
+}
+
 /// Writes in `batch` the nodes of `picture`, what shows at the pointer, in front of all that `root`
-/// holds, and gives them, each after the one that holds it.
+/// holds, and gives them, each after the one that holds it. They show while the session is locked
+/// too: its locker's cursor is one.
 pub(super) fn add_at_pointer(
     scene: &mut Scene,
     batch: &mut Batch,
@@ -405,9 +419,7 @@ pub(super) fn add_at_pointer(
     let nothing = Picture::default();
     let mut nodes = Vec::new();
     for group in &picture.groups {
-        let node = scene.new_node_id(group.owner);
-        batch.create_group(node, Some(root), ZOrder::Top);
-        batch.set_snaps_corner(node, true);
+        let node = create_shown_locked(scene, batch, root);
         batch.set_cursor(node, true);
         set_place(batch, node, group.place, None);
         nodes.push(node);

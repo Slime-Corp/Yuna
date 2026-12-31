@@ -38,6 +38,7 @@ pub mod layer_shell;
 pub mod listening;
 pub mod protocol;
 pub mod seat;
+pub mod session_lock;
 mod types;
 pub mod virtual_input;
 mod wayland_rs;
@@ -46,7 +47,8 @@ pub mod wire;
 pub use types::{ClientId, NewObject, ObjectHandle, ObjectId, ProtocolError, Serial};
 pub use wayland_rs::{
     ClientWriter, Display, Global, create_cursor_shape_global, create_layer_shell_global,
-    create_seat_global, create_virtual_keyboard_global, create_virtual_pointer_global,
+    create_seat_global, create_session_lock_global, create_virtual_keyboard_global,
+    create_virtual_pointer_global,
 };
 
 /// What each protocol's `delegate_…!` expands to; not part of the public interface, and no file of
@@ -54,6 +56,11 @@ pub use wayland_rs::{
 #[doc(hidden)]
 pub mod __wayland_rs {
     pub use crate::wayland_rs::Adaptor;
+    pub use wayland_protocols::ext::session_lock::v1::server::{
+        ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+        ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
+        ext_session_lock_v1::ExtSessionLockV1,
+    };
     pub use wayland_protocols::wp::cursor_shape::v1::server::{
         wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
         wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,

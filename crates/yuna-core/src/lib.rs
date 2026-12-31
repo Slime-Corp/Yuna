@@ -46,6 +46,7 @@ mod frame_record;
 mod input;
 mod keymap_file;
 mod layer_shell;
+mod locking;
 mod locks;
 mod output;
 mod popups;
@@ -57,6 +58,7 @@ mod seat_protocol;
 mod seats;
 mod security_context;
 mod selection;
+mod session_lock;
 mod shell;
 mod showing;
 mod sources;
@@ -106,6 +108,7 @@ pub use input::{
     MAX_HELD_KEYS, MAX_SCROLL_STEPS, MAX_TYPED, PointerDescription,
 };
 pub use layer_shell::{MAX_LAYER_SURFACES, MAX_LAYER_SURFACES_PER_CLIENT};
+pub use locking::LOCKED;
 pub use output::{InvalidOutput, MAX_OUTPUTS, OutputMode, RETIRED_GLOBAL_LIFETIME};
 pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
 pub use screencopy::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
