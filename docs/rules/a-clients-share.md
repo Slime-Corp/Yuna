@@ -17,7 +17,7 @@ the shares that M2.15 set; the older bounds are still in [ADR-0131](../adr/0131-
 - **A surface's damage is joined past 256 rectangles** (`MAX_DAMAGE_RECTS`), as its commit applies: the frame that shows it turns each into the output's
   pixels. More is drawn again than changed, never less. Checked by `damage_is_joined_past_its_bound_and_loses_nothing`.
 - **What a client says is opaque counts for nothing past 256 rectangles** (`MAX_OPAQUE_RECTS`): Smithay compares each with all those before it at each new buffer, so
-  that 100,000 held the loop for seconds. The surface is drawn right, with what lies behind it. Checked by `an_opaque_region_past_its_bound_is_as_none`.
+  that 100,000 would be billions of comparisons on the loop. The surface is drawn right, with what lies behind it. Checked by `an_opaque_region_past_its_bound_is_as_none`.
 - **A client describes 256 planes of dmabufs at once, in buffers not made yet** (`MAX_PLANES_DESCRIBED_PER_CLIENT`): each keeps a descriptor of Yuna's open. A buffer past
   them fails, as any that Yuna cannot use. Checked by `a_client_describes_so_many_planes_at_once_and_no_more`.
 - **A client has 8 reads of an agent's text at once, and a seat 32** (`MAX_CLIPBOARD_WRITES_PER_CLIENT`, `MAX_CLIPBOARD_WRITES`): one that starts reads and takes nothing
