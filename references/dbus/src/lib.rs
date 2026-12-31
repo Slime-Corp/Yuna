@@ -13,6 +13,8 @@
 //! - A message that announces file descriptors is given by uwui's, without them; the former client dropped it, and its
 //!   caller waited for ever.
 //! - A message past 4 MiB is given by uwui's with its header alone; the former client's connection failed.
+//! - When a stream can be followed no further, uwui's gives first the messages that came before; the former client lost
+//!   those of the same read.
 //! - uwui's refuses to write a string that holds a zero, for which a bus disconnects its sender.
 //! - uwui's says all of its authentication at once, and asks for file descriptors, which it then refuses.
 

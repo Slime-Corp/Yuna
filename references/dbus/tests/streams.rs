@@ -124,6 +124,8 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
     /// Both follow the stream past the same messages, give the same ones in the same order, and fail at the same place.
+    /// The former client then loses the messages that came in the same read as the fault: `uwui-dbus` gives all that the
+    /// former one gives of the stream cut before it.
     #[test]
     fn a_stream_with_faults_is_followed_alike(
         sent in proptest::collection::vec(
@@ -133,6 +135,7 @@ proptest! {
         size in prop_oneof![1_usize..40, Just(4096), Just(60_000)],
     ) {
         let mut stream = welcome();
+        let mut followed = None;
         for (rank, (names, texts, number, shape, kind, fault)) in sent.into_iter().enumerate() {
             let bodies = bodies(&texts, &[number], 1.5);
             let message = &messages(&names, &bodies[shape.index(bodies.len())], 0)[kind];
@@ -140,26 +143,34 @@ proptest! {
             let Ok(mut bytes) = message.uwui.encode(serial) else {
                 continue;
             };
-            match fault {
+            match &fault {
                 Fault::None => {}
                 Fault::Version => bytes[3] = 2,
                 Fault::Kind => bytes[1] = 9,
                 Fault::Serial => bytes[8..12].fill(0),
                 Fault::Byte(at, byte) => {
-                    let at = at % bytes.len();
+                    let at = *at % bytes.len();
                     if at >= 16 {
-                        bytes[at] = byte;
+                        bytes[at] = *byte;
                     }
                 }
                 Fault::Order => bytes[0] = b'x',
                 Fault::Length => bytes[4..8].fill(0xff),
             }
             if is_read_alike(&bytes) {
+                if matches!(fault, Fault::Order | Fault::Length) {
+                    followed.get_or_insert(stream.len());
+                }
                 stream.extend(bytes);
             }
         }
         let (old, new) = both_given(&stream, size);
-        prop_assert_eq!(&old, &new);
+        let (old_until_the_fault, _) = both_given(&stream[..followed.unwrap_or(stream.len())], size);
+        prop_assert_eq!(&old_until_the_fault.messages, &new.messages);
+        prop_assert!(new.messages.starts_with(&old.messages), "{:?}", old.messages);
+        prop_assert_eq!(new.goes_on, followed.is_none());
+        prop_assert_eq!(old.goes_on, new.goes_on);
+        prop_assert_eq!(old.name.as_deref(), Some(":1.7"));
         prop_assert_eq!(new.name.as_deref(), Some(":1.7"));
     }
 

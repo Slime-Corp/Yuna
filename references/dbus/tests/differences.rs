@@ -160,6 +160,24 @@ fn a_reply_with_a_file_descriptor_comes_without_it() {
     assert!(reply.into_descriptors().is_empty());
 }
 
+/// The former client lost it, an answer waited for among others, with the bus.
+#[test]
+fn what_came_before_a_fault_is_given_before_the_failure() {
+    let good = header(2, &[(5, Field::Number(3))]);
+    let mut broken = good.clone();
+    broken[0] = b'x';
+    let stream = [good, broken].concat();
+    let ((mut old, mut old_bus), (mut new, mut new_bus)) = connections();
+    old_bus.write_all(&stream).expect("a write");
+    new_bus.write_all(&stream).expect("a write");
+    assert!(old.read().is_err());
+    let came = new.read().expect("the message that came before");
+    assert_eq!(came.len(), 1);
+    assert_eq!(came[0].reply_serial, Some(3));
+    assert!(new.failure().is_some());
+    assert!(new.read().is_err());
+}
+
 /// The former client's connection failed, and its bus was lost for one long message.
 #[test]
 fn a_message_past_4_mib_comes_without_its_arguments() {
