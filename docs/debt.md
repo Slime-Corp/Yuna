@@ -902,13 +902,7 @@ Yuna's code were not traced, but where one is named.
 - The parity script has no scenario for popups, X11 windows or subsurfaces; the held
   captures (`captures_held/`) hold how they look, not what they cost. Paid before the milestones
   that rewrite them: subsurfaces at M2.16 (the store, wired), popups at M2.13;
-  X11 windows at M2.17 (the X11 manager, a task), whose manager runs inline: on a thread of its
-  own, as today, its work falls in one period or the next, and two runs' counts differ.
-- Two X11 stories absorb a race between the manager's thread and the story by retrying:
-  `a_surface_committed_after_its_windows_serial_is_paired_with_it` (three tries, a 500 ms sleep)
-  and the managers' burst in `x11_bounds.rs` (up to eight). Paid at Stage 2a, M2.17 (the X11 manager, a
-  task), where the manager runs inline; no clock removes a race between threads
-  ([ADR-0152](adr/0152-the-table-of-tasks-one-spawner-the-x11-manager-inline-at-m2-17.md)).
+  X11 windows at M2.17 (the X11 manager, a task), whose manager now runs in Yuna's loop.
 - `yuna mcp`'s start is measured on the desktop alone: the laptop and the lowest machine are not,
   and no budget holds with programs open
   ([ADR-0100](adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)). Paid at Stage 2b, with
@@ -953,15 +947,8 @@ Yuna's code were not traced, but where one is named.
   target only a window with a `WM_NAME` and `XdndAware` 5 or more (its `window_cache.cc` and
   `x11_drag_drop_client.cc`, read on 2026-11-18): the proxy window has both. Kept: checked when one
   of them is first needed.
-- On the manual clock, the X11 manager's transfers and drags run on the time Yuna sends it at
-  each round's end, not on Yuna's clock itself: a stamp the manager takes from an X11 event or a
-  pipe may lag Yuna's time by the advances whose time it has not taken yet, one most often,
-  never ahead; Yuna's commands run at the time they were sent with. A time limit an advance
-  passes takes effect once the manager's thread has run, after the advance returns, at the time
-  the advance reached rather than at its own (ADR-0152). Paid at Stage 2a, M2.17 (the X11
-  manager, a task), where the manager runs inline.
 - Four cases of an X11 drag go wrong when the pointer moves and its button changes at once, Yuna's
-  loop never waiting for the manager's thread
+  loop never waiting for Xwayland
   ([drag_session.rs](../crates/yuna-core/src/xwayland/drag_session.rs)). MCP's `release` waits, and avoids
   the first three
   ([ADR-0232](adr/0232-mcps-release-waits-for-a-drag-to-settle-an-x11-programs-or-a-wayland-ones.md)); they stay for a hand,
@@ -1121,9 +1108,6 @@ Yuna's code were not traced, but where one is named.
   `x11_misbehaving.rs`, name the layout's 1,000 where the properties' bound,
   `MAX_PROPERTIES_PER_CLIENT`, of the same figure, stops the windows. Paid at Stage 2a, M2.17 (the
   X11 manager, a task).
-- A backlog of the managers' events that comes back at least every 11 s keeps moving a stalled
-  manager's watchdog, so that it is not ended; its memory stays within what Yuna may owe it. Paid at
-  Stage 2a, M2.17 (the X11 manager, a task): the recovery is wrong, not the memory.
 
 ## Architecture
 
@@ -1140,13 +1124,6 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   but their request handlers still receive the whole `State`, as wayland-server's `Dispatch`
   gives it: that a module reads the core alone and changes it only by what it returns is kept by
   review, not by a type. Paid with the entry above, at M2.19.
-- The X11 manager's thread is not yet a task of ADR-0082 item 6 whole
-  ([ADR-0152](adr/0152-the-table-of-tasks-one-spawner-the-x11-manager-inline-at-m2-17.md)): its
-  inbox is a list under a `Mutex` the state thread locks too (`xwayland/manager/owed.rs`), and
-  when a new Xwayland's pidfd cannot be watched, the state thread kills and reaps it while it
-  serves, waiting up to `REAP_BOUND`, 1 s (`xwayland/mod.rs`), where it waited without end
-  before M2.4b. A process left past the bound stays a zombie until Yuna ends. Paid at Stage 2a,
-  M2.17 (the X11 manager, a task), where it runs inline.
 - wayland-rs grows a client's outgoing buffer, up to its 1 MiB, before it flushes it, and never
   shrinks it, where libwayland flushes at 4 KiB and gives the room back: a healthy client keeps the
   largest burst of events one round sent it, rounded up to a power of two. Yuna's own bursts, a

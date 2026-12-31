@@ -1,6 +1,7 @@
-//! Yuna's X11 window manager, one per Xwayland, on a thread of its own
-//! ([ADR-0066](../../../../../docs/adr/0066-yunas-own-x11-window-manager-on-x11rb.md)): the
-//! thread waits on X11's replies, so that Yuna's loop never does.
+//! Yuna's X11 window manager, one per Xwayland
+//! ([ADR-0066](../../../../../docs/adr/0066-yunas-own-x11-window-manager-on-x11rb.md)): a future that Yuna's loop
+//! moves in turns ([`X11Manager::advance`]), and that gives its turn back wherever it would wait on X11, so that the
+//! loop never does.
 //!
 //! It connects through Xwayland's `-wm` socket once `-displayfd` has said Xwayland is ready, then
 //! takes charge in an order that lets no X11 client read a setting before it exists
@@ -24,8 +25,7 @@
 //!
 //! Then it serves. It follows each top-level window, a child of the root: it reads the
 //! properties Yuna needs when the window appears and each time one changes, bounded
-//! (`properties.rs`), and posts them with what the window does to Yuna's loop, through a
-//! channel, [`ManagerEvent`]: its creation, its asking to be mapped or configured, its mapping,
+//! (`properties.rs`), and posts them with what the window does to Yuna's loop, [`ManagerEvent`]: its creation, its asking to be mapped or configured, its mapping,
 //! unmapping and destruction, an override-redirect window's moves and place in X11's stacking,
 //! which the manager follows from the root's events, the serial that pairs it with its Wayland
 //! surface (`WL_SURFACE_SERIAL`, a client message Xwayland sends the manager; a client's copy is
@@ -37,10 +37,9 @@
 //! window, it lies below every window Yuna stacks, where it takes no click from one Yuna shows,
 //! and it is not in `_NET_CLIENT_LIST`. An override-redirect window past them maps itself, never
 //! asking, and is not lowered: it may lie above windows Yuna shows. Yuna decides, and its [`Command`]s come back through
-//! what Yuna owes the manager (`owed.rs`), bounded, which the thread takes when its wake-up
-//! socket says so and between X11's events: map, configure with or without a sync request, let
-//! commits go, set the states, focus, close, ping, restack. When Yuna's watchdog waits on them,
-//! the thread pings Yuna's loop once it takes them. A manager that stops taking them is ended
+//! what Yuna owes the manager (`owed.rs`), bounded, which it takes in the turn that follows
+//! and between X11's events: map, configure with or without a sync request, let
+//! commits go, set the states, focus, close, ping, restack. A manager that stops taking them is ended
 //! with its Xwayland (`xwayland/mod.rs`). What follows from a decision by ICCCM and EWMH alone,
 //! the manager does itself: `WM_STATE` at the map and at a withdrawal, `_NET_FRAME_EXTENTS`,
 //! `_NET_CLIENT_LIST`, set once per batch of events and commands, the synthetic
@@ -61,22 +60,10 @@
 //! for drags between them, both ways (`xdnd.rs`): it posts what X11 sources and targets say, and
 //! answers them at once from what Yuna last told it.
 //!
-//! **Its time.** The transfers' and the drags' time limits run on the manager's time, chosen at
-//! its start from Yuna's clock (`time.rs`,
-//! [ADR-0152](../../../../../docs/adr/0152-the-table-of-tasks-one-spawner-the-x11-manager-inline-at-m2-17.md)).
-//! On the real clock it is the monotonic clock, Yuna's too, and the thread sleeps until its
-//! earliest limit. On the manual clock it is a time Yuna sent. At each round's end, an advance's
-//! included, Yuna sends its time when it moved, before the round's commands, in its place among
-//! them (`owed.rs`); the manager moves its own to each time as it reaches it, so that it carries
-//! out each command at the time Yuna sent it with, however late it takes it. It tells Yuna its
-//! earliest limit, which Yuna's clock holds as a deadline, so that a test's advance passes it;
-//! the manager is sent the time the advance reaches, at its end. Two things remain there, until
-//! the manager runs inline at M2.17. What the manager does on its own, for X11's events and its
-//! transfers' pipes, it stamps with the last time it took: such a stamp may lag Yuna's time, by
-//! the advances whose time it has not taken yet, and never runs ahead of it. And a limit's effect
-//! comes after the advance that passed it returns, once the manager's thread has run, so that a
-//! story pumps Yuna's loop until it sees it (`serve.rs`). The watchdog of what the manager has
-//! not taken stays on real time: it judges a stalled thread.
+//! **Its time.** The transfers' and the drags' time limits run on Yuna's clock, real or manual, as it is at each of
+//! its turns (`shared.rs`). It says its earliest limit ([`X11Manager::limit`]), which Yuna's clock holds as a
+//! deadline: the manager has its turn then, at that time, within a test's advance too. The watchdog of what it has not
+//! taken stays on real time: it judges an Xwayland that does not answer.
 //!
 //! **No reparenting.** The manager never puts a window inside a frame of its own: Yuna draws no
 //! title bars ([ADR-0024](../../../../../docs/adr/0024-no-title-bars.md)), so a frame would only
@@ -86,24 +73,23 @@
 //!
 //! Its connection (`wire.rs`) carries the bytes that `uwui-x11` makes and reads.
 //!
-//! The thread ends when Xwayland closes the connection, when Yuna lets the commands go, or on an
-//! error; its channel's end tells Yuna, which then ends that Xwayland, even when the thread
-//! panicked. Nothing an X11 client sends can make it panic: every value it reads is checked. A
+//! It ends when Yuna drops it, when Xwayland closes the connection, or on an error, a panic too: it then says why, last
+//! ([`ManagerEvent::Stopped`]), and Yuna ends that Xwayland. A panic ends it alone, since it touches nothing of Yuna's
+//! state (`tasks.rs`). Nothing an X11 client sends can make it panic: every value it reads is checked. A
 //! debug build panics on demand, for the test of that path (`YUNA_PANIC_ON_X11_CLOSE`,
 //! `commands.rs`).
 //!
 //! Its parts, in `manager/`:
 //!
-//! - this file: the thread's start and end, taking charge in the order above with the settings
+//! - this file: what Yuna holds of it, its turns, its end, taking charge in the order above with the settings
 //!   it writes, and what the parts share: the atoms, and the manager's state, [`Manager`], with
 //!   each window it follows, [`Tracked`];
-//! - `messages.rs`: what the thread posts, [`ManagerEvent`], and the commands it takes,
+//! - `messages.rs`: what it posts, [`ManagerEvent`], and the commands it takes,
 //!   [`Command`];
-//! - `owed.rs`: the commands Yuna sent that the thread has not taken yet, bounded, and Yuna's
-//!   times among them on the manual clock;
+//! - `shared.rs`: its time, what it posted, and what wakes Yuna's loop for it;
+//! - `owed.rs`: the commands Yuna sent that it has not taken yet, bounded, each with its time;
 //! - `wire.rs`: the connection, over Xwayland's socket;
-//! - `time.rs`: its time, which its limits run on;
-//! - `serve.rs`: its loop, where it sleeps, what it tells Yuna of its limits, and the root's
+//! - `serve.rs`: its loop, where it sleeps, and the root's
 //!   lists of windows it writes once a batch;
 //! - `x11_events.rs`: X11's events;
 //! - `commands.rs`: Yuna's commands;
@@ -114,17 +100,34 @@ mod messages;
 mod owed;
 mod reading;
 mod serve;
-mod time;
+mod shared;
 mod wire;
 mod x11_events;
 
 use std::collections::HashMap;
+use std::convert::Infallible;
+use std::fmt;
 use std::io;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
-use rustix::net::SendFlags;
+use super::bridge::Bridge;
+use super::properties::{Properties, X11Rect};
+use super::xdnd::{self, Xdnd};
+use crate::tasks::contained;
+#[cfg(debug_assertions)]
+pub use commands::PANIC_ON_X11_CLOSE;
+pub(crate) use messages::{Command, ManagerEvent, NetState, StateAction, StateChange, Stop};
+pub(crate) use owed::OverBound;
+use owed::Owed;
+#[cfg(debug_assertions)]
+pub use owed::X11_OWED_BOUND;
+pub(crate) use shared::Shared;
+use shared::Wakes;
 use uwui_x11::protocol::composite::{self, Redirect, RedirectSubwindows};
 use uwui_x11::protocol::res;
 use uwui_x11::protocol::sync::{self, Alarm, Counter};
@@ -136,28 +139,7 @@ use uwui_x11::protocol::xproto::{
     CreateWindow, CreateWindowValues, EventMask, GetSelectionOwner, InternAtom, SetSelectionOwner,
     Window, WindowClass, atom,
 };
-use yuna_clock::ClockMode;
-use yuna_loop::{Sender, Waker};
-use yuna_types::SeatId;
-
-use super::bridge::Bridge;
-use super::properties::{Properties, X11Rect};
-use super::xdnd::{self, Xdnd};
-use crate::clock::Clock;
-use crate::tasks::{self, Task, TaskThread};
-#[cfg(debug_assertions)]
-pub use commands::PANIC_ON_X11_CLOSE;
-pub(crate) use messages::{Command, ManagerEvent, NetState, StateAction, StateChange, Stop};
-pub(crate) use owed::OverBound;
-use owed::Owed;
-#[cfg(debug_assertions)]
-pub use owed::X11_OWED_BOUND;
-pub(crate) use time::ManagerTime;
 pub(crate) use wire::{CURRENT_TIME, ManagerConnection, NONE, values32};
-
-/// How many of the manager's events wait for Yuna's loop before the thread waits in turn: X11's
-/// own buffers then hold what comes, rather than Yuna's memory.
-pub(crate) const EVENT_QUEUE: usize = 256;
 
 /// The most windows of one X11 client whose properties the manager reads and Yuna is told of:
 /// ADR-0131's figure for one client's windows in the layout (`MAX_WINDOWS_PER_CLIENT`), which no
@@ -174,68 +156,96 @@ const WITHDRAWN_STATE: u32 = 0;
 const NORMAL_STATE: u32 = 1;
 const ICONIC_STATE: u32 = 3;
 
-/// Yuna's side of a manager: what Yuna owes it, and the socket that wakes its thread for it. When
-/// it drops, the thread ends.
-#[derive(Debug)]
-pub(crate) struct Commands {
-    owed: Arc<Mutex<Owed>>,
-    wake: UnixStream,
-    /// On the manual clock, the latest of Yuna's times sent to the manager, from Yuna's time at
-    /// its start; none on the real clock, where the manager reads the monotonic clock itself.
-    time_sent: Option<Duration>,
+/// What a manager does, from its connection's opening on: it ends only as it fails.
+type Work = Pin<Box<dyn Future<Output = Result<Infallible, Failure>>>>;
+
+/// A manager, on Yuna's side: it moves only in the turns that Yuna's loop gives it ([`X11Manager::advance`]), and
+/// ends, its connection closed, when it drops.
+pub(crate) struct X11Manager {
+    /// Its work ([`run`]); none once it stopped.
+    work: Option<Work>,
+    shared: Rc<Shared>,
 }
 
-impl Commands {
-    /// Adds `command` to what Yuna owes the manager's thread, which [`Commands::wake`] wakes for
-    /// it. Never waits. Refused past its bound, [`MAX_OWED_BYTES`](owed::MAX_OWED_BYTES): the
-    /// manager is that far behind, stalled. A thread that has ended never takes it, and Yuna
-    /// learns of its end through the events' channel.
-    pub(crate) fn send(&self, command: Command) -> Result<(), OverBound> {
-        lock(&self.owed).push(command, Instant::now())
+impl X11Manager {
+    /// The manager of the Xwayland whose `-wm` socket `wm` is, for a scale of `scale`. It does nothing before its
+    /// first turn.
+    pub(crate) fn new(wm: UnixStream, scale: f64, now: Duration) -> io::Result<X11Manager> {
+        let owed = Owed::bounded_at(owed::owed_bound());
+        let shared = Rc::new(Shared::new(owed, now, Wakes::on(&wm)?));
+        Ok(X11Manager {
+            work: Some(Box::pin(run(wm, scale, Rc::clone(&shared)))),
+            shared,
+        })
     }
 
-    /// On the manual clock, sends the manager Yuna's time `now`, when it is later than the last
-    /// sent, after the commands sent so far: the manager carries out those sent from then on at
-    /// it. It replaces a time the manager has not taken that no command follows. Returns whether
-    /// it was sent, so that [`Commands::wake`] wakes the thread for it. Never waits. Nothing on
-    /// the real clock.
-    pub(crate) fn send_time(&mut self, now: Duration) -> bool {
-        match self.time_sent {
-            Some(sent) if now > sent => {
-                lock(&self.owed).push_time(now);
-                self.time_sent = Some(now);
-                true
-            }
-            _ => false,
-        }
+    /// What Yuna's loop watches to give it a turn: readable when something it waits for came.
+    pub(crate) fn wakes(&self) -> io::Result<OwnedFd> {
+        self.shared.wakes.as_fd().try_clone_to_owned()
     }
 
-    /// Wakes the manager's thread for the commands sent. Never waits: a full socket wakes the
-    /// thread all the same; NOSIGNAL, so that a thread gone is no SIGPIPE.
-    pub(crate) fn wake(&self) {
-        let _ = rustix::net::send(&self.wake, &[0], SendFlags::DONTWAIT | SendFlags::NOSIGNAL);
+    /// Adds `command`, sent at `now` on Yuna's clock, to what Yuna owes it, which it takes in its next turns. Refused past its bound,
+    /// [`MAX_OWED_BYTES`](owed::MAX_OWED_BYTES): the manager is that far behind, stalled. One that stopped never
+    /// takes it.
+    pub(crate) fn send(&self, command: Command, now: Duration) -> Result<(), OverBound> {
+        let mut owed = self.shared.owed.borrow_mut();
+        owed.push(command, now, Instant::now())
     }
 
-    /// When the oldest command the manager's thread has not taken was sent; none when it owes
-    /// none. While it owes some, Yuna's watchdog waits on them, and the thread pings Yuna's loop
-    /// when it takes them ([`start`]'s `taken`).
-    pub(crate) fn watch(&self) -> Option<Instant> {
-        lock(&self.owed).watch()
+    /// When the oldest command that it has not taken was sent; none when it owes none.
+    pub(crate) fn owes_since(&self) -> Option<Instant> {
+        self.shared.owed.borrow().untaken_since()
+    }
+
+    /// The earliest time limit of its transfers and drags, for which it wants a turn, on its clock's scale.
+    pub(crate) fn limit(&self) -> Option<Duration> {
+        self.shared.limit.get()
+    }
+
+    /// Gives it a turn, at `now` on Yuna's clock: it goes on until it waits for something, or for one event or one
+    /// command. Never waits. Returns what it posted, in order, [`ManagerEvent::Stopped`] last of all, and whether
+    /// it wants another turn at once. A panic of its ends it alone ([`contained`], which tells `contain`).
+    pub(crate) fn advance(
+        &mut self,
+        now: Duration,
+        contain: fn(bool),
+    ) -> (Vec<ManagerEvent>, bool) {
+        let Some(work) = &mut self.work else {
+            return (Vec::new(), false);
+        };
+        // Nothing came to wake one that only gave its turn back.
+        let woken = if self.shared.goes_on.get() {
+            Ok(())
+        } else {
+            self.shared.wakes.take()
+        };
+        self.shared.turn_at(now);
+        let polled = match woken {
+            Ok(()) => contained(contain, || {
+                work.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+            }),
+            Err(error) => Some(Poll::Ready(Err(error.into()))),
+        };
+        let stop = match polled {
+            Some(Poll::Pending) => return (self.shared.take_events(), self.shared.goes_on.get()),
+            Some(Poll::Ready(Err(failure))) if is_closed(&*failure) => Stop::Closed,
+            Some(Poll::Ready(Err(failure))) => Stop::Failed(failure.to_string()),
+            None => Stop::Panicked,
+        };
+        self.work = None;
+        self.shared.limit.set(None);
+        self.shared.post(ManagerEvent::Stopped(stop));
+        (self.shared.take_events(), false)
     }
 }
 
-impl Drop for Commands {
-    /// Lets the manager go, and frees what it was owed now: its thread ends at its next wake-up,
-    /// which the wake-up socket's closing gives, or its next command taken.
-    fn drop(&mut self) {
-        lock(&self.owed).release();
+impl fmt::Debug for X11Manager {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("X11Manager")
+            .field("stopped", &self.work.is_none())
+            .field("shared", &self.shared)
+            .finish_non_exhaustive()
     }
-}
-
-/// What Yuna owes a manager, locked. Each holder leaves it whole between its own steps, so that
-/// a panic elsewhere, the manager's thread's, leaves nothing half done: its poisoning is ignored.
-fn lock(owed: &Mutex<Owed>) -> MutexGuard<'_, Owed> {
-    owed.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Why the manager stopped: an X11 error, an I/O error, or what it found wrong.
@@ -253,14 +263,15 @@ macro_rules! atoms {
 
         impl Atoms {
             #[allow(non_snake_case, reason = "each is named as X11 names it")]
-            fn of(connection: &ManagerConnection) -> Result<Atoms, Failure> {
+            async fn of(connection: &ManagerConnection) -> Result<Atoms, Failure> {
                 $(let $name = connection.ask(&InternAtom {
                     only_if_exists: false,
                     name: stringify!($name).as_bytes(),
                 })?;)*
                 Ok(Atoms {
                     $($name: connection
-                        .answer($name, |reply| reply.atom)?
+                        .answer($name, |reply| reply.atom)
+                        .await?
                         .ok_or("X11 refused an atom")?,)*
                 })
             }
@@ -345,45 +356,6 @@ atoms! {
     XdndActionPrivate,
 }
 
-/// Starts the manager of seat `seat`'s Xwayland on a thread of its own, on `wm`, Xwayland's
-/// `-wm` socket, for a scale of `scale`, its time Yuna's `clock`'s ([`ManagerTime`]). Its events
-/// go to `events`; `taken` pings Yuna's loop when it takes commands a watchdog waited on
-/// ([`Commands::watch`]). Returns Yuna's side of it, and its thread, which Yuna joins when it
-/// stops.
-pub(crate) fn start(
-    seat: SeatId,
-    wm: UnixStream,
-    scale: f64,
-    clock: &Clock,
-    events: Sender<ManagerEvent>,
-    taken: Waker,
-) -> io::Result<(Commands, TaskThread)> {
-    let owed = Arc::new(Mutex::new(Owed::bounded_at(owed::owed_bound())));
-    let (mode, now) = (clock.mode(), clock.now());
-    let time = ManagerTime::new(mode, now);
-    let time_sent = (mode == ClockMode::Manual).then_some(now);
-    let (wake, woken) = UnixStream::pair()?;
-    wake.set_nonblocking(true)?;
-    woken.set_nonblocking(true)?;
-    let shared = Arc::clone(&owed);
-    let thread = tasks::spawn(Task::X11Manager(seat), move || {
-        let stop = match run(wm, scale, &time, &events, &shared, taken, &woken) {
-            Ok(()) => Stop::Released,
-            Err(failure) if is_closed(&*failure) => Stop::Closed,
-            Err(failure) => Stop::Failed(failure.to_string()),
-        };
-        let _ = events.send(ManagerEvent::Stopped(stop));
-    })?;
-    Ok((
-        Commands {
-            owed,
-            wake,
-            time_sent,
-        },
-        thread,
-    ))
-}
-
 /// Whether `failure` is Xwayland closing the connection.
 fn is_closed(failure: &(dyn std::error::Error + 'static)) -> bool {
     failure.downcast_ref::<io::Error>().is_some_and(|error| {
@@ -396,27 +368,18 @@ fn is_closed(failure: &(dyn std::error::Error + 'static)) -> bool {
     })
 }
 
-/// The thread's work: connects, takes charge, says so, then serves until the end.
-fn run(
-    wm: UnixStream,
-    scale: f64,
-    time: &ManagerTime,
-    events: &Sender<ManagerEvent>,
-    owed: &Mutex<Owed>,
-    taken: Waker,
-    woken: &UnixStream,
-) -> Result<(), Failure> {
-    let connection = ManagerConnection::open(wm)?;
-    let charge = take_charge(&connection, scale)?;
-    if events.send(ManagerEvent::Ready).is_err() {
-        return Ok(());
-    }
-    let mut manager = Manager::new(&connection, charge, time, events, owed, taken)?;
+/// The manager's work: connects, takes charge, says so, then serves until Xwayland closes the connection or
+/// something fails.
+async fn run(wm: UnixStream, scale: f64, shared: Rc<Shared>) -> Result<Infallible, Failure> {
+    let connection = ManagerConnection::open(wm, Rc::clone(&shared)).await?;
+    let charge = take_charge(&connection, scale).await?;
+    shared.post(ManagerEvent::Ready);
+    let mut manager = Manager::new(&connection, charge, &shared);
     #[cfg(debug_assertions)]
     {
         manager.panic_on_close = commands::panic_on_close_asked();
     }
-    manager.serve(woken)
+    manager.serve().await
 }
 
 /// What taking charge made: the atoms, the manager's own window and the drags' proxy.
@@ -428,8 +391,8 @@ struct Charge {
 
 /// Takes charge of Xwayland's root, in the order the module's documentation gives, and checks
 /// that `WM_S0` is the manager's.
-fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charge, Failure> {
-    let atoms = Atoms::of(connection)?;
+async fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charge, Failure> {
+    let atoms = Atoms::of(connection).await?;
     let root = connection.root;
 
     // 6 is the version of `SetClientDisconnectMode`; XFixes refuses a request above the version
@@ -440,9 +403,11 @@ fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charge, Fai
             format!("Xwayland's XFixes is version {xfixes:?}: `-terminate` needs 6").into(),
         );
     }
-    connection.send_checked(&SetClientDisconnectMode {
-        disconnect_mode: ClientDisconnectFlags::TERMINATE,
-    })?;
+    connection
+        .send_checked(&SetClientDisconnectMode {
+            disconnect_mode: ClientDisconnectFlags::TERMINATE,
+        })
+        .await?;
 
     connection.set8(
         root,
@@ -452,7 +417,7 @@ fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charge, Fai
     )?;
 
     // One window owns the manager's selections and is its check window; it is never mapped.
-    let window = create_window(connection, root, 1, CreateWindowValues::default())?;
+    let window = create_window(connection, root, 1, CreateWindowValues::default()).await?;
     connection.set8(
         window,
         atoms._XSETTINGS_SETTINGS,
@@ -461,7 +426,7 @@ fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charge, Fai
     )?;
     take_selection(connection, root, window, atoms._XSETTINGS_S0, &atoms)?;
 
-    let proxy = xdnd::create_proxy(connection, root, &atoms)?;
+    let proxy = xdnd::create_proxy(connection, root, &atoms).await?;
     let owners = SelectionEventMask::SET_SELECTION_OWNER
         | SelectionEventMask::SELECTION_WINDOW_DESTROY
         | SelectionEventMask::SELECTION_CLIENT_CLOSE;
@@ -476,17 +441,21 @@ fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charge, Fai
     if !connection.has(&composite::EXTENSION) {
         return Err("Xwayland has no Composite".into());
     }
-    connection.send_checked(&RedirectSubwindows {
-        window: root,
-        update: Redirect::MANUAL,
-    })?;
-    connection.send_checked(&ChangeWindowAttributes {
-        window: root,
-        value_list: ChangeWindowAttributesValues {
-            event_mask: Some(EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY),
-            ..Default::default()
-        },
-    })?;
+    connection
+        .send_checked(&RedirectSubwindows {
+            window: root,
+            update: Redirect::MANUAL,
+        })
+        .await?;
+    connection
+        .send_checked(&ChangeWindowAttributes {
+            window: root,
+            value_list: ChangeWindowAttributesValues {
+                event_mask: Some(EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY),
+                ..Default::default()
+            },
+        })
+        .await?;
 
     connection.set32(root, atoms._NET_SUPPORTED, atom::ATOM, &supported(&atoms))?;
     for on in [root, window] {
@@ -503,7 +472,7 @@ fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charge, Fai
     let owner = connection.ask(&GetSelectionOwner {
         selection: atoms.WM_S0,
     })?;
-    let owner = connection.answer(owner, |reply| reply.owner)?;
+    let owner = connection.answer(owner, |reply| reply.owner).await?;
     if owner != Some(window) {
         return Err(format!("WM_S0 belongs to window {owner:?}, not the manager's").into());
     }
@@ -516,13 +485,13 @@ fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charge, Fai
 
 /// Makes a window of the manager's own in `parent`, a square of `side`, which takes input and shows nothing;
 /// not mapped.
-pub(in crate::xwayland) fn create_window(
+pub(in crate::xwayland) async fn create_window(
     connection: &ManagerConnection,
     parent: Window,
     side: u16,
     value_list: CreateWindowValues,
 ) -> Result<Window, Failure> {
-    let wid = connection.new_id()?;
+    let wid = connection.new_id().await?;
     connection.send(&CreateWindow {
         depth: 0,
         wid,
@@ -650,17 +619,8 @@ struct Manager<'a> {
     order: Vec<Window>,
     /// Whether `clients` or `stacking` changed since the root's lists were last set.
     lists_changed: bool,
-    /// Its time, which the selections' and the drags' time limits run on.
-    time: &'a ManagerTime,
-    /// On the manual clock, the earliest time limit it last told Yuna of
-    /// ([`ManagerEvent::NextLimit`]).
-    limit_told: Option<Duration>,
-    events: &'a Sender<ManagerEvent>,
-    /// What Yuna owes it.
-    owed: &'a Mutex<Owed>,
-    /// Pings Yuna's loop when it takes commands Yuna's watchdog waited on, which Yuna then
-    /// disarms. Apart from `events`, whose kinds Yuna's state reads.
-    taken: Waker,
+    /// Its time, what Yuna owes it and what it posts.
+    shared: &'a Shared,
     /// The seat's selections on X11's side.
     bridge: Bridge<'a>,
     /// The seat's drags on X11's side.
@@ -671,18 +631,8 @@ struct Manager<'a> {
     panic_on_close: bool,
 }
 
-/// Whether the manager goes on: false once Yuna's end of the events' channel has gone.
-pub(super) type GoOn = bool;
-
 impl<'a> Manager<'a> {
-    fn new(
-        connection: &'a ManagerConnection,
-        charge: Charge,
-        time: &'a ManagerTime,
-        events: &'a Sender<ManagerEvent>,
-        owed: &'a Mutex<Owed>,
-        taken: Waker,
-    ) -> Result<Manager<'a>, Failure> {
+    fn new(connection: &'a ManagerConnection, charge: Charge, shared: &'a Shared) -> Manager<'a> {
         let Charge { atoms, own, proxy } = charge;
         let root = connection.root;
         let xres = connection.has(&res::EXTENSION);
@@ -693,7 +643,7 @@ impl<'a> Manager<'a> {
         if !sync {
             tracing::info!("Xwayland has no XSync: X11 windows are resized without sync requests");
         }
-        Ok(Manager {
+        Manager {
             connection,
             atoms,
             root,
@@ -710,21 +660,17 @@ impl<'a> Manager<'a> {
             // Both made before any client's window, the proxy after the manager's own.
             order: vec![own, proxy],
             lists_changed: false,
-            time,
-            limit_told: None,
-            events,
-            owed,
-            taken,
-            bridge: Bridge::new(connection, events, time, atoms, root, own),
-            xdnd: Xdnd::new(connection, events, time, atoms, own, proxy),
+            shared,
+            bridge: Bridge::new(connection, shared, atoms, root, own),
+            xdnd: Xdnd::new(connection, shared, atoms, own, proxy),
             #[cfg(debug_assertions)]
             panic_on_close: false,
-        })
+        }
     }
 
-    /// Posts `event` to Yuna's loop; false once it is gone.
-    fn post(&self, event: ManagerEvent) -> GoOn {
-        self.events.send(event).is_ok()
+    /// Posts `event` to Yuna's loop.
+    fn post(&self, event: ManagerEvent) {
+        self.shared.post(event);
     }
 
     /// Whether Yuna is told of `window`: a window the manager follows, and not past its client's

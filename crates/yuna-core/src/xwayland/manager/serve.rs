@@ -1,138 +1,79 @@
-//! The manager serving: the loop that carries out Yuna's commands, moves the selections'
-//! transfers and the drags, and handles X11's events, Yuna's commands taken between them too; and
-//! its writing of the root's lists of windows. Between them it sleeps in `poll` on its
-//! connection, its wake-up socket and the pipes its transfers wait on.
+//! The manager serving: carrying out Yuna's commands, moving the selections' transfers and the drags, and handling
+//! X11's events, Yuna's commands taken between them too; and its writing of the root's lists of windows. When
+//! nothing is left to do, it gives its turn back until something wakes it (`shared.rs`).
 //!
-//! Its transfers and drags have time limits, on the manager's time (`time.rs`). On the real
-//! clock, the sleep ends at the earliest: with none, only when something comes. On the manual
-//! clock, the manager's time moves only when it takes a time Yuna sent, Yuna waking the thread
-//! for it: the sleep never ends on a timer, and after each round in which its earliest limit
-//! changed, the manager tells Yuna ([`ManagerEvent::NextLimit`]), whose clock then holds it as a
-//! deadline, so that an advance stops at it among Yuna's own; the manager is sent the time the
-//! advance reaches, at its end. What remains on the manual clock, as
-//! [ADR-0152](../../../../../docs/adr/0152-the-table-of-tasks-one-spawner-the-x11-manager-inline-at-m2-17.md)
-//! says, is in the parent module's documentation: a stamp the manager takes on its own may lag
-//! Yuna's time, never run ahead of it; and a limit's effect, a paste refused or a drop cancelled,
-//! comes after the advance that passed it returns, once the manager's thread has run.
+//! Its transfers and drags have time limits, on Yuna's clock, real or manual: before it sleeps, the manager says
+//! which comes first ([`Shared::limit`](super::Shared)), and Yuna's loop gives it a turn then. An advance of the manual
+//! clock gives it that turn at the limit's own time, so that what the limit does is part of the advance.
 //!
-//! It is apart from what each wake-up does, X11's events in `x11_events.rs` and Yuna's commands
-//! in `commands.rs`, so that the order of one round, and why the thread sleeps where it does,
+//! It is apart from what each wake does, X11's events in `x11_events.rs` and Yuna's commands
+//! in `commands.rs`, so that the order of one round, and why the manager sleeps where it does,
 //! reads in one place. The state it serves with, [`Manager`], is the parent module's.
 
-use std::os::fd::AsFd;
-use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::convert::Infallible;
 
-use rustix::event::{PollFd, PollFlags, Timespec};
-use rustix::io::Errno;
-use rustix::net::RecvFlags;
 use uwui_x11::protocol::xproto::atom;
 
 use super::wire::Came;
-use super::{Failure, GoOn, Manager, ManagerEvent};
+use super::{Failure, Manager};
 
 impl Manager<'_> {
     /// Reads X11's events and Yuna's commands, and moves the transfers of selections and the
-    /// drags, until Xwayland closes the connection or Yuna lets the commands go. Sleeps in `poll`
-    /// between them, woken by X11, by Yuna, by a transfer's pipe, or, on the real clock, by a
-    /// transfer's or a drag's time limit: nothing is polled on a timer, and without a limit the
-    /// sleep has no end but those.
-    pub(super) fn serve(&mut self, woken: &UnixStream) -> Result<(), Failure> {
+    /// drags, until Xwayland closes the connection. Nothing is polled: without a time limit, only what comes
+    /// wakes it.
+    pub(super) async fn serve(&mut self) -> Result<Infallible, Failure> {
         loop {
-            if !self.take_commands()? || !self.bridge.run()? || !self.xdnd.run(&self.bridge)? {
-                return Ok(());
-            }
+            self.take_commands().await?;
+            self.bridge.run().await?;
+            self.xdnd.run(&self.bridge)?;
             let xdnd = &self.xdnd;
             self.bridge.keep_drag_moves(
                 |drag| xdnd.follows_x11(drag),
                 |drag| xdnd.follows_wayland(drag),
             );
-            // Flushed before the events are read: a flush that would block reads X11's packets
-            // into the connection's own queue, where `poll` would not see them, so that an event could
-            // wait for unrelated traffic. Handling events sends requests too: flushed again, and
-            // the queue read again, until a flush leaves nothing to handle. At the sleep, the
-            // queue and the socket are both empty.
+            // Flushed before the events are read: a flush reads X11's packets into the connection's own queue,
+            // which wakes nobody. Handling events sends requests too: flushed again, and the queue read again,
+            // until a flush leaves nothing to handle. At the sleep, the queue and the socket are both empty.
             loop {
                 self.write_lists();
-                self.connection.flush()?;
+                self.connection.flush().await?;
                 let mut handled = false;
                 while let Some(came) = self.connection.next()? {
                     handled = true;
+                    match came {
+                        Came::Happened(happened) => self.event(happened).await?,
+                        Came::Refused(refusal) => self.refused(refusal)?,
+                    }
+                    self.connection.send_much().await?;
                     // Yuna's commands are taken between events too: a flood of events, which
                     // may last seconds, never keeps them waiting, nor reads as the stall Yuna's
                     // watchdog ends (`xwayland/mod.rs`).
-                    let goes_on = match came {
-                        Came::Happened(happened) => self.event(happened)?,
-                        Came::Refused(refusal) => self.refused(refusal)?,
-                    };
-                    if !goes_on || !self.take_commands()? {
-                        return Ok(());
-                    }
+                    self.take_commands().await?;
+                    self.shared.pause().await;
                 }
                 if !handled {
                     break;
                 }
             }
-            let deadline = [
+            let limit = [
                 self.bridge.next_deadline(),
                 self.xdnd.next_deadline(&self.bridge),
             ]
             .into_iter()
             .flatten()
             .min();
-            if !self.tell_limit(deadline) {
-                return Ok(());
+            self.shared.limit.set(limit);
+            // What came while it waited for X11, for which no wake comes again.
+            let is_due = limit.is_some_and(|limit| limit <= self.shared.now());
+            if is_due || self.shared.owed.borrow().untaken_since().is_some() {
+                self.shared.pause().await;
+                continue;
             }
-            let timeout = deadline
-                .and_then(|deadline| self.sleep_before(deadline))
-                .and_then(|sleep| Timespec::try_from(sleep).ok());
-            let mut sleep = vec![
-                PollFd::new(self.connection, PollFlags::IN),
-                PollFd::new(woken, PollFlags::IN),
-            ];
-            sleep.extend(
-                self.bridge
-                    .waits()
-                    .into_iter()
-                    .map(|(pipe, flags)| PollFd::from_borrowed_fd(pipe, flags)),
-            );
-            match rustix::event::poll(&mut sleep, timeout.as_ref()) {
-                Ok(_) | Err(Errno::INTR) => {}
-                Err(error) => return Err(error.into()),
+            for (pipe, ready) in self.bridge.waits() {
+                self.shared.wakes.once(pipe, ready)?;
             }
-            drop(sleep);
-            if !drain(woken)? {
-                return Ok(());
-            }
+            self.connection.sleep().await?;
         }
-    }
-
-    /// On the manual clock, tells Yuna the manager's earliest time limit, `deadline`, or none,
-    /// when it changed since last told and is not due yet: a limit due is the manager's own to
-    /// act on at once. False once Yuna's loop is gone. On the real clock, which the manager's
-    /// sleep follows itself, it tells nothing.
-    fn tell_limit(&mut self, deadline: Option<Duration>) -> GoOn {
-        if !self.time.is_manual() || deadline == self.limit_told {
-            return true;
-        }
-        if deadline.is_some_and(|deadline| deadline <= self.time.now()) {
-            return true;
-        }
-        self.limit_told = deadline;
-        self.post(ManagerEvent::NextLimit(deadline))
-    }
-
-    /// How long the sleep may last before the earliest time limit, `deadline`. On the real
-    /// clock, until it. On the manual clock, not at all once it is due, Yuna's time, taken
-    /// between X11's events, having passed it since the transfers and the drags last moved: the
-    /// loop goes on at once. Otherwise as long as nothing comes, since the manager's time moves
-    /// only when Yuna sends it, which wakes the thread.
-    fn sleep_before(&self, deadline: Duration) -> Option<Duration> {
-        let now = self.time.now();
-        if self.time.is_manual() && deadline > now {
-            return None;
-        }
-        Some(deadline.saturating_sub(now))
     }
 
     /// Marks the root's `_NET_CLIENT_LIST` and `_NET_CLIENT_LIST_STACKING` changed: they are set
@@ -155,20 +96,6 @@ impl Manager<'_> {
             if let Err(error) = self.connection.set32(self.root, atom, atom::WINDOW, list) {
                 tracing::debug!(%error, "the root's lists of windows cannot be set");
             }
-        }
-    }
-}
-
-/// Reads every byte waiting on the wake-up socket; false once Yuna's end has closed.
-fn drain(woken: &UnixStream) -> Result<bool, Failure> {
-    let mut bytes = [0; 64];
-    loop {
-        match rustix::net::recv(woken.as_fd(), &mut bytes, RecvFlags::DONTWAIT) {
-            Ok((0, _)) => return Ok(false),
-            Ok(_) => {}
-            Err(Errno::AGAIN) => return Ok(true),
-            Err(Errno::INTR) => {}
-            Err(error) => return Err(error.into()),
         }
     }
 }

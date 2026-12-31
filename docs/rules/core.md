@@ -56,14 +56,16 @@ Concerns: `crates/yuna-core`, `crates/yuna-socket`, `crates/yuna-mcp`, `crates/y
   disk held it 2.5 s. A program's start alone waits for the display, not the seat nor its other calls. On the manual clock the loop does
   it itself, so that a story runs the same each time. Checked by `a_seat_does_not_wait_for_its_displays_files` and
   `a_programs_start_alone_waits_for_its_seats_x_display`.
+- **The X11 manager moves in Yuna's loop, never waits, and shares no lock**: it is a future, polled in a slice of each round, that gives its
+  turn back wherever it would wait on X11. It runs the same on both clocks, so that a story needs no second try. Its panic ends its Xwayland
+  alone. Refused: a thread, whose order against the loop no clock fixes; a state machine written by hand, for some twenty waits.
+  Checked by `a_surface_committed_after_its_windows_serial_is_paired_with_it` and `a_panic_of_the_manager_ends_its_xwayland_alone`.
 - **The map's lists have no global that a state passed down could replace**: the kinds allowed are in `crates/map.toml`.
 - **On a frame's path, a map keyed by an id that Yuna gives hashes with rustc-hash**; the others change when a measure asks it. **One keyed by
   what a client chooses keeps the standard hash**, or a client could choose keys that collide.
 
 ## Not built yet
 
-- **The X11 manager without a lock shared with the state's thread**: M2.17
-  ([debt](../debt.md#architecture)).
 - **No `State` shared by the protocols' handlers**: M2.19. Until then a handler can still reach what is not in `drawing/`, and
   review keeps a module to its own.
 - **A key binding and the configuration's actions as commands**: Stage 2b; a gesture: Stage 2c.

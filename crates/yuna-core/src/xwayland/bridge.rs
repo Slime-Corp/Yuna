@@ -1,5 +1,5 @@
 //! The clipboard and the primary selection between a seat's X11 programs and its Wayland
-//! programs, on X11's side: a part of the seat's X11 window manager, on its thread
+//! programs, on X11's side: a part of the seat's X11 window manager
 //! (`manager/`), which alone speaks X11 and touches the transfers' pipes. Yuna's loop decides
 //! what the seat's Wayland selections are (`selections.rs`); it never reads nor writes a byte of
 //! the data, and never waits.
@@ -41,7 +41,7 @@
 //! focus.
 //!
 //! **Bounds.** A transfer that makes no progress for [`X11_TRANSFER_TIMEOUT`], on the manager's
-//! time (`manager/time.rs`), ends, as does one past [`MAX_X11_TRANSFER_BYTES`];
+//! time (`manager/shared.rs`), ends, as does one past [`MAX_X11_TRANSFER_BYTES`];
 //! [`MAX_X11_TRANSFERS`] run at once each way, and a request past them is refused. A transfer
 //! holds a piece of a property, or a chunk, at a time: its reader's pace sets the next. A reader
 //! or a pipe that closes, a requestor or an owner gone, a reply of the wrong type or too short,
@@ -61,7 +61,7 @@ use std::sync::mpsc::{Receiver, SyncSender as Teller, sync_channel};
 use std::time::Duration;
 
 use rustix::buffer::spare_capacity;
-use rustix::event::PollFlags;
+use rustix::event::epoll::EventFlags;
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
 use uwui_x11::connection::Asked;
@@ -72,12 +72,11 @@ use uwui_x11::protocol::xproto::{
     GetSelectionOwner, InternAtom, Property, PropertyNotify, SelectionNotify, SelectionRequest,
     SetSelectionOwner, Timestamp, Window, atom,
 };
-use yuna_loop::Sender;
 
 use super::latin1::{self, FromUtf8};
 use super::manager::{
-    Atoms, CURRENT_TIME, Failure, GoOn, ManagerConnection, ManagerEvent, ManagerTime, NONE,
-    create_window, values32,
+    Atoms, CURRENT_TIME, Failure, ManagerConnection, ManagerEvent, NONE, Shared, create_window,
+    values32,
 };
 
 /// How long a transfer of a selection between X11 and Wayland may go without progress, no byte
@@ -460,9 +459,8 @@ enum Step<T> {
 /// reads for Wayland, and the transfers each way.
 pub(super) struct Bridge<'a> {
     connection: &'a ManagerConnection,
-    events: &'a Sender<ManagerEvent>,
-    /// The manager's time, which the transfers' progress is stamped with.
-    time: &'a ManagerTime,
+    /// Its time, and what it posts.
+    shared: &'a Shared,
     atoms: Atoms,
     root: Window,
     /// The manager's own window: it owns the selections held for Wayland, and the transfers'
@@ -505,8 +503,7 @@ fn note_move(moves: &mut Vec<(u64, Duration)>, drag: u64, at: Duration) {
 impl<'a> Bridge<'a> {
     pub(super) fn new(
         connection: &'a ManagerConnection,
-        events: &'a Sender<ManagerEvent>,
-        time: &'a ManagerTime,
+        shared: &'a Shared,
         atoms: Atoms,
         root: Window,
         own: Window,
@@ -514,8 +511,7 @@ impl<'a> Bridge<'a> {
         let maximum_request = connection.core_request;
         Bridge {
             connection,
-            events,
-            time,
+            shared,
             atoms,
             root,
             own,
@@ -536,8 +532,8 @@ impl<'a> Bridge<'a> {
         }
     }
 
-    fn post(&self, event: ManagerEvent) -> GoOn {
-        self.events.send(event).is_ok()
+    fn post(&self, event: ManagerEvent) {
+        self.shared.post(event);
     }
 
     fn atom_of(&self, selection: Selection) -> Atom {
@@ -578,19 +574,19 @@ impl<'a> Bridge<'a> {
 
     /// An X11 request of the manager failed with `BadWindow` on `window`: a requestor destroyed
     /// before the manager learnt of it, whose transfers end.
-    pub(super) fn window_failed(&mut self, window: Window) -> Result<GoOn, Failure> {
+    pub(super) fn window_failed(&mut self, window: Window) -> Result<(), Failure> {
         self.to_x11
             .retain(|_, transfer| transfer.request.requestor != window);
         if self.to_wayland.contains_key(&window) {
             return self.end_to_wayland(window, "its window failed");
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Yuna's loop says what the seat's Wayland `selection` is, `serial` its number: a Wayland
     /// client's, of these MIME types, for which the manager takes the X11 selection; or none,
     /// and the manager releases it if it holds it.
-    pub(super) fn own(
+    pub(super) async fn own(
         &mut self,
         selection: Selection,
         serial: u64,
@@ -598,9 +594,9 @@ impl<'a> Bridge<'a> {
     ) -> Result<(), Failure> {
         self.held(selection).wayland_serial = serial;
         let Some(mime_types) = mime_types else {
-            return self.release(selection);
+            return self.release(selection).await;
         };
-        let targets = self.intern(&targets_of_offer(&mime_types))?;
+        let targets = self.intern(&targets_of_offer(&mime_types)).await?;
         if let Some((window, _)) = self.held(selection).x11.take().and_then(|x11| x11.asking) {
             self.connection.send(&DestroyWindow { window })?;
         }
@@ -619,7 +615,7 @@ impl<'a> Bridge<'a> {
 
     /// Releases `selection` if Yuna holds it: at the time it took it, so that an X11 client
     /// that took it since keeps it; when that time is not known yet, only if Yuna still owns it.
-    fn release(&mut self, selection: Selection) -> Result<(), Failure> {
+    async fn release(&mut self, selection: Selection) -> Result<(), Failure> {
         let atom = self.atom_of(selection);
         let held = self.held(selection);
         if held.wayland.take().is_none() {
@@ -631,7 +627,7 @@ impl<'a> Bridge<'a> {
                 let asked = self
                     .connection
                     .ask(&GetSelectionOwner { selection: atom })?;
-                let owner = self.connection.answer(asked, |reply| reply.owner)?;
+                let owner = self.connection.answer(asked, |reply| reply.owner).await?;
                 if owner != Some(self.own) {
                     return Ok(());
                 }
@@ -665,12 +661,12 @@ impl<'a> Bridge<'a> {
     /// XFixes says `selection`'s owner changed: Yuna's own taking, reported; or an X11 client's,
     /// whose targets are asked; or none. A change reported while one of Yuna's takings is not
     /// came before it, in X11's order: that taking ends it, and it is left.
-    pub(super) fn owner_changed(
+    pub(super) async fn owner_changed(
         &mut self,
         changed: &xfixes::SelectionNotify,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let Some(selection) = self.selection_of(changed.selection) else {
-            return Ok(true);
+            return Ok(());
         };
         let own = self.own;
         let held = self.held(selection);
@@ -679,10 +675,10 @@ impl<'a> Bridge<'a> {
             if held.taking == 0 && held.wayland.is_some() {
                 held.owned_at = Some(changed.selection_timestamp);
             }
-            return Ok(true);
+            return Ok(());
         }
         if held.taking > 0 {
-            return Ok(true);
+            return Ok(());
         }
         held.wayland = None;
         held.owned_at = None;
@@ -706,18 +702,17 @@ impl<'a> Bridge<'a> {
                     .map(|(&window, _)| window)
                     .collect();
                 for window in served {
-                    if !self.end_to_wayland(window, "its owner's client left")? {
-                        return Ok(false);
-                    }
+                    self.end_to_wayland(window, "its owner's client left")?;
                 }
             }
         }
         if changed.owner == NONE {
-            return Ok(self.post(ManagerEvent::SelectionDropped(selection)));
+            self.post(ManagerEvent::SelectionDropped(selection));
+            return Ok(());
         }
         let number = self.next_owner;
         self.next_owner += 1;
-        let window = self.transfer_window()?;
+        let window = self.transfer_window().await?;
         self.connection.send(&ConvertSelection {
             requestor: window,
             selection: changed.selection,
@@ -729,9 +724,9 @@ impl<'a> Bridge<'a> {
             number,
             taken_at: changed.selection_timestamp,
             offer: None,
-            asking: Some((window, self.time.now())),
+            asking: Some((window, self.shared.now())),
         });
-        Ok(true)
+        Ok(())
     }
 
     /// The window `selection`'s X11 owner's `TARGETS` are converted onto, until they come.
@@ -745,12 +740,12 @@ impl<'a> Bridge<'a> {
 
     /// A window for one conversion: a child of the manager's own, so that the root's
     /// notifications never name it, listening to its properties' changes.
-    pub(super) fn transfer_window(&self) -> Result<Window, Failure> {
+    pub(super) async fn transfer_window(&self) -> Result<Window, Failure> {
         let listens = CreateWindowValues {
             event_mask: Some(EventMask::PROPERTY_CHANGE),
             ..Default::default()
         };
-        create_window(self.connection, self.own, 1, listens)
+        create_window(self.connection, self.own, 1, listens).await
     }
 
     /// An owner answered a conversion of the manager's: its `TARGETS`, or a transfer's data. Any
@@ -759,11 +754,11 @@ impl<'a> Bridge<'a> {
     /// the first, is left. One that names them all cannot be told from the owner's, and ends that
     /// conversion alone. A drag's read refused is asked again when its source moved on since, a
     /// newer time in `drag_time`, the drag's ([`ask_again`]).
-    pub(super) fn converted(
+    pub(super) async fn converted(
         &mut self,
         answer: &SelectionNotify,
         drag_time: impl Fn(u64) -> Option<Timestamp>,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let window = answer.requestor;
         let targets = self.atoms.TARGETS;
         let asking = Selection::BOTH.into_iter().find(|&selection| {
@@ -773,17 +768,17 @@ impl<'a> Bridge<'a> {
         });
         if let Some(selection) = asking {
             let answered = answer.property != NONE;
-            return self.targets_answered(selection, window, answered);
+            return self.targets_answered(selection, window, answered).await;
         }
         let atoms = self.atoms;
         let Some(transfer) = self.to_wayland.get_mut(&window) else {
-            return Ok(true);
+            return Ok(());
         };
         let asked = transfer.stage == Fetch::Converting
             && answer.selection == transfer.selection
             && answer.target == transfer.target;
         if !asked {
-            return Ok(true);
+            return Ok(());
         }
         // Refused, or answered in a property the manager did not name.
         if answer.property != atoms._YUNA_SELECTION {
@@ -796,7 +791,7 @@ impl<'a> Bridge<'a> {
             };
             transfer.time = time;
             transfer.asks += 1;
-            transfer.progress = self.time.now();
+            transfer.progress = self.shared.now();
             let (selection, target) = (transfer.selection, transfer.target);
             self.connection.send(&ConvertSelection {
                 requestor: window,
@@ -805,36 +800,36 @@ impl<'a> Bridge<'a> {
                 property: atoms._YUNA_SELECTION,
                 time,
             })?;
-            return Ok(true);
+            return Ok(());
         }
         transfer.stage = Fetch::Reading {
             offset: 0,
             incr: false,
         };
-        transfer.progress = self.time.now();
-        self.pump_to_wayland(window)
+        transfer.progress = self.shared.now();
+        self.pump_to_wayland(window).await
     }
 
     /// An X11 owner's `TARGETS` came on `window`, or did not: what it offers is read, mapped to
     /// MIME types and posted, nothing when it refused or sent no list of atoms.
-    fn targets_answered(
+    async fn targets_answered(
         &mut self,
         selection: Selection,
         window: Window,
         answered: bool,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let atoms = if answered {
-            self.read_atoms(window)?
+            self.read_atoms(window).await?
         } else {
             Vec::new()
         };
         self.connection.send(&DestroyWindow { window })?;
-        let named = self.names_of(&atoms)?;
+        let named = self.names_of(&atoms).await?;
         let offer = offer_of_targets(&named);
         let held = self.held(selection);
         let wayland_serial = held.wayland_serial;
         let Some(owner) = held.x11.as_mut() else {
-            return Ok(true);
+            return Ok(());
         };
         owner.asking = None;
         let event = ManagerEvent::SelectionTaken {
@@ -847,12 +842,13 @@ impl<'a> Bridge<'a> {
             wayland_serial,
         };
         owner.offer = Some(offer);
-        Ok(self.post(event))
+        self.post(event);
+        Ok(())
     }
 
     /// The atoms of the list on `window`'s conversion property, at most [`MAX_TARGETS`]: none
     /// when it holds no list of 32-bit values.
-    fn read_atoms(&self, window: Window) -> Result<Vec<Atom>, Failure> {
+    async fn read_atoms(&self, window: Window) -> Result<Vec<Atom>, Failure> {
         let asked = self.connection.ask(&GetProperty {
             delete: true,
             window,
@@ -861,13 +857,19 @@ impl<'a> Bridge<'a> {
             long_offset: 0,
             long_length: MAX_TARGETS,
         })?;
-        let atoms = self.connection.answer(asked, |reply| values32(&reply))?;
+        let atoms = self
+            .connection
+            .answer(asked, |reply| values32(&reply))
+            .await?;
         Ok(atoms.flatten().unwrap_or_default())
     }
 
     /// The names of `atoms`, those X11 knows and no longer than [`MAX_MIME_TYPE_BYTES`], asked
     /// for those not known yet, [`NAMES_ASKED_AT_ONCE`] at a time.
-    pub(super) fn names_of(&mut self, atoms: &[Atom]) -> Result<Vec<(Atom, String)>, Failure> {
+    pub(super) async fn names_of(
+        &mut self,
+        atoms: &[Atom],
+    ) -> Result<Vec<(Atom, String)>, Failure> {
         if self.names.len() > MAX_NAMES {
             self.names.clear();
         }
@@ -886,7 +888,8 @@ impl<'a> Bridge<'a> {
             for (atom, asked) in asked {
                 let name = self
                     .connection
-                    .answer(asked, |reply| kept_name(reply.name.to_vec()))?
+                    .answer(asked, |reply| kept_name(reply.name.to_vec()))
+                    .await?
                     .flatten();
                 self.names.insert(atom, name);
             }
@@ -902,7 +905,7 @@ impl<'a> Bridge<'a> {
 
     /// The atoms of `targets`' names, asked at once, each with its MIME type: past
     /// [`MAX_X11_MIME_ATOMS`] names made, only those X11 has already.
-    pub(super) fn intern(
+    pub(super) async fn intern(
         &mut self,
         targets: &[(String, String)],
     ) -> Result<Vec<(Atom, String)>, Failure> {
@@ -917,7 +920,7 @@ impl<'a> Bridge<'a> {
         }
         let mut interned: Vec<(Atom, String)> = Vec::with_capacity(asked.len());
         for (name, mime_type, asked) in asked {
-            let answer = self.connection.answer(asked, |reply| reply.atom)?;
+            let answer = self.connection.answer(asked, |reply| reply.atom).await?;
             let Some(made) = answer.filter(|&atom| atom != NONE) else {
                 continue;
             };
@@ -953,13 +956,13 @@ impl<'a> Bridge<'a> {
     /// A Wayland client reads `selection`, offered by X11 owner `owner`, as `mime_type`, for
     /// `reader`: converted onto a new window, or refused, its pipe closed, when that owner no
     /// longer holds it, its offer lacks the type, or [`MAX_X11_TRANSFERS`] run.
-    pub(super) fn send_to_wayland(
+    pub(super) async fn send_to_wayland(
         &mut self,
         selection: Selection,
         owner: u64,
         mime_type: &str,
         reader: WaylandReader,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let target = self
             .held(selection)
             .x11
@@ -971,34 +974,36 @@ impl<'a> Bridge<'a> {
         let from = ReadFrom::Selection { selection, owner };
         let atom = self.atom_of(selection);
         self.start_to_wayland(from, atom, target, CURRENT_TIME, reader)
+            .await
     }
 
     /// A Wayland target reads X11 drag `drag`, its `XdndSelection`, as `target`, the target of
     /// one of its MIME types, none when it offers no such type, for `reader`: converted with the
     /// drag's `time`, as XDND asks, or refused as [`Bridge::send_to_wayland`] refuses.
-    pub(super) fn send_drag_to_wayland(
+    pub(super) async fn send_drag_to_wayland(
         &mut self,
         drag: u64,
         target: Option<Atom>,
         time: Timestamp,
         reader: WaylandReader,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let atom = self.atoms.XdndSelection;
         self.start_to_wayland(ReadFrom::Drag(drag), atom, target, time, reader)
+            .await
     }
 
     /// Starts a transfer to Wayland: `selection` converted to `target` at `time` onto a new
     /// window, its answer written for `reader`. Refused, its pipe closed, without a target, with
     /// a pipe that cannot be made non-blocking, or when [`MAX_X11_TRANSFERS`] run. Its end, a
     /// refusal included, is posted.
-    fn start_to_wayland(
+    async fn start_to_wayland(
         &mut self,
         from: ReadFrom,
         selection: Atom,
         target: Option<Atom>,
         time: Timestamp,
         reader: WaylandReader,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let non_blocking = fcntl_getfl(&reader.pipe)
             .and_then(|flags| fcntl_setfl(&reader.pipe, flags | OFlags::NONBLOCK));
         let startable = match (target, non_blocking) {
@@ -1012,10 +1017,11 @@ impl<'a> Bridge<'a> {
             Err(reason) => {
                 tracing::debug!(reason, "X11's data is not sent to Wayland");
                 reader.end(Err(reason));
-                return Ok(self.post(ManagerEvent::TransferToWaylandEnded));
+                self.post(ManagerEvent::TransferToWaylandEnded);
+                return Ok(());
             }
         };
-        let window = self.transfer_window()?;
+        let window = self.transfer_window().await?;
         self.connection.send(&ConvertSelection {
             requestor: window,
             selection,
@@ -1036,26 +1042,26 @@ impl<'a> Bridge<'a> {
                 pending: Vec::new(),
                 written: 0,
                 total: 0,
-                progress: self.time.now(),
+                progress: self.shared.now(),
             },
         );
-        Ok(true)
+        Ok(())
     }
 
     /// Writes what transfer `window` read into its pipe, reads what comes next, and so on, until
     /// the pipe is full, X11 has nothing yet, or the transfer ends.
-    fn pump_to_wayland(&mut self, window: Window) -> Result<GoOn, Failure> {
+    async fn pump_to_wayland(&mut self, window: Window) -> Result<(), Failure> {
         let Some(transfer) = self.to_wayland.remove(&window) else {
-            return Ok(true);
+            return Ok(());
         };
         let from = transfer.from;
-        match self.fetch_and_write(window, transfer)? {
+        match self.fetch_and_write(window, transfer).await? {
             Step::Going(transfer) => {
                 self.to_wayland.insert(window, transfer);
-                Ok(true)
+                Ok(())
             }
             Step::Ended(transfer) => {
-                self.ended_to_wayland(from, self.time.now());
+                self.ended_to_wayland(from, self.shared.now());
                 self.closed_to_wayland(window, transfer.reader, Ok(()))
             }
             Step::Failed(transfer, reason) => {
@@ -1074,7 +1080,7 @@ impl<'a> Bridge<'a> {
     }
 
     /// [`Bridge::pump_to_wayland`]'s work on `transfer`.
-    fn fetch_and_write(
+    async fn fetch_and_write(
         &self,
         window: Window,
         mut transfer: ToWayland,
@@ -1088,7 +1094,7 @@ impl<'a> Bridge<'a> {
                 ) {
                     Ok(written) => {
                         transfer.written += written;
-                        transfer.progress = self.time.now();
+                        transfer.progress = self.shared.now();
                     }
                     Err(Errno::AGAIN) => return Ok(Step::Going(transfer)),
                     Err(Errno::INTR) => {}
@@ -1114,18 +1120,21 @@ impl<'a> Bridge<'a> {
                 long_offset: offset,
                 long_length: PIECE_BYTES / 4,
             })?;
-            let piece = self.connection.answer(asked, |reply| Piece {
-                type_: reply.type_,
-                more: reply.bytes_after > 0,
-                value: reply.value.to_vec(),
-            })?;
+            let piece = self
+                .connection
+                .answer(asked, |reply| Piece {
+                    type_: reply.type_,
+                    more: reply.bytes_after > 0,
+                    value: reply.value.to_vec(),
+                })
+                .await?;
             let Some(piece) = piece else {
                 return Ok(Step::Failed(transfer, "its window is gone"));
             };
             if piece.type_ == NONE {
                 return Ok(Step::Failed(transfer, "its owner set no property"));
             }
-            transfer.progress = self.time.now();
+            transfer.progress = self.shared.now();
             if offset == 0 && !incr && piece.type_ == self.atoms.INCR {
                 // ICCCM 2.7.2: deleting the property asks for the first chunk.
                 self.connection.send(&DeleteProperty { window, property })?;
@@ -1185,7 +1194,7 @@ impl<'a> Bridge<'a> {
         window: Window,
         reader: WaylandReader,
         end: TransferEnd,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         if let Err(reason) = end {
             tracing::debug!(
                 reason,
@@ -1194,13 +1203,14 @@ impl<'a> Bridge<'a> {
         }
         reader.end(end);
         self.connection.send(&DestroyWindow { window })?;
-        Ok(self.post(ManagerEvent::TransferToWaylandEnded))
+        self.post(ManagerEvent::TransferToWaylandEnded);
+        Ok(())
     }
 
     /// Ends transfer `window` to Wayland short, for `reason`.
-    fn end_to_wayland(&mut self, window: Window, reason: &'static str) -> Result<GoOn, Failure> {
+    fn end_to_wayland(&mut self, window: Window, reason: &'static str) -> Result<(), Failure> {
         let Some(transfer) = self.to_wayland.remove(&window) else {
-            return Ok(true);
+            return Ok(());
         };
         self.ended_to_wayland(transfer.from, transfer.progress);
         self.closed_to_wayland(window, transfer.reader, Err(reason))
@@ -1209,7 +1219,7 @@ impl<'a> Bridge<'a> {
     /// An X11 client asks for one of the seat's selections that Yuna holds: served
     /// ([`Bridge::serve`]) while one of the seat's X11 windows has the keyboard, refused
     /// otherwise.
-    pub(super) fn requested(&mut self, asked: &SelectionRequest) -> Result<GoOn, Failure> {
+    pub(super) fn requested(&mut self, asked: &SelectionRequest) -> Result<(), Failure> {
         let Some(selection) = self.selection_of(asked.selection) else {
             return self.refuse(&Request::of(asked));
         };
@@ -1237,7 +1247,7 @@ impl<'a> Bridge<'a> {
         offered: Option<Vec<(Atom, String)>>,
         owned_at: Option<Timestamp>,
         served: Served,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let request = Request::of(asked);
         let property = request.property;
         // The manager's own windows keep their events; INCR would change their mask.
@@ -1307,10 +1317,10 @@ impl<'a> Bridge<'a> {
                 buffer: Vec::new(),
                 total: 0,
                 stage: Answer::AwaitingSource,
-                progress: self.time.now(),
+                progress: self.shared.now(),
             },
         );
-        Ok(self.post(match served {
+        self.post(match served {
             Served::Selection(selection) => ManagerEvent::ReadWayland {
                 selection,
                 mime_type,
@@ -1321,16 +1331,17 @@ impl<'a> Bridge<'a> {
                 mime_type,
                 transfer,
             },
-        }))
+        });
+        Ok(())
     }
 
     /// Refuses `asked`, a request none may be served for.
-    pub(super) fn refuse_request(&self, asked: &SelectionRequest) -> Result<GoOn, Failure> {
+    pub(super) fn refuse_request(&self, asked: &SelectionRequest) -> Result<(), Failure> {
         self.refuse(&Request::of(asked))
     }
 
     /// Tells `request`'s requestor its answer is in `property`; none is a refusal.
-    fn notify(&self, request: &Request, property: Atom) -> Result<GoOn, Failure> {
+    fn notify(&self, request: &Request, property: Atom) -> Result<(), Failure> {
         let answer = SelectionNotify {
             time: request.time,
             requestor: request.requestor,
@@ -1340,10 +1351,10 @@ impl<'a> Bridge<'a> {
         };
         self.connection
             .send_event(request.requestor, EventMask::NO_EVENT, answer.packet()?)?;
-        Ok(true)
+        Ok(())
     }
 
-    fn refuse(&self, request: &Request) -> Result<GoOn, Failure> {
+    fn refuse(&self, request: &Request) -> Result<(), Failure> {
         self.notify(request, NONE)
     }
 
@@ -1353,36 +1364,36 @@ impl<'a> Bridge<'a> {
         &mut self,
         transfer: u64,
         source: Option<OwnedFd>,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let Some(sending) = self.to_x11.get_mut(&transfer) else {
             // Ended meanwhile, out of time: the pipe closes.
-            return Ok(true);
+            return Ok(());
         };
         let Some(source) = source else {
             return self.end_to_x11(transfer, "its source cannot be read");
         };
         sending.source = Some(source);
         sending.stage = Answer::Collecting;
-        sending.progress = self.time.now();
+        sending.progress = self.shared.now();
         self.pump_to_x11(transfer)
     }
 
     /// Reads transfer `transfer`'s source, and sets what came on the requestor's property, whole
     /// or chunk by chunk, until the source has nothing yet, the requestor has not deleted the
     /// last chunk, or the transfer ends.
-    fn pump_to_x11(&mut self, transfer: u64) -> Result<GoOn, Failure> {
+    fn pump_to_x11(&mut self, transfer: u64) -> Result<(), Failure> {
         let Some(sending) = self.to_x11.remove(&transfer) else {
-            return Ok(true);
+            return Ok(());
         };
         let served = sending.served;
         match self.read_and_answer(sending)? {
             Step::Going(sending) => {
                 self.to_x11.insert(transfer, sending);
-                Ok(true)
+                Ok(())
             }
             Step::Ended(_) => {
-                self.moved_to_x11(served, self.time.now());
-                Ok(true)
+                self.moved_to_x11(served, self.shared.now());
+                Ok(())
             }
             Step::Failed(sending, reason) => self.ended_to_x11(&sending, reason),
         }
@@ -1424,7 +1435,7 @@ impl<'a> Bridge<'a> {
                             latin1.push(&came, &mut sending.buffer);
                         }
                         sending.total += read as u64;
-                        sending.progress = self.time.now();
+                        sending.progress = self.shared.now();
                         moved = true;
                         if sending.total > MAX_X11_TRANSFER_BYTES {
                             return Ok(Step::Failed(
@@ -1484,7 +1495,7 @@ impl<'a> Bridge<'a> {
                     )?;
                     sending.buffer.drain(..length);
                     sending.stage = Answer::Incr { deleted: false };
-                    sending.progress = self.time.now();
+                    sending.progress = self.shared.now();
                 }
                 Answer::Incr { deleted: true } if sending.ended => {
                     // The last chunk, an empty one.
@@ -1506,15 +1517,15 @@ impl<'a> Bridge<'a> {
 
     /// Ends transfer `transfer` to X11 short, for `reason`: refused while its requestor was told
     /// nothing; mid-INCR, no next chunk comes, as ICCCM has no other way to say it.
-    fn end_to_x11(&mut self, transfer: u64, reason: &str) -> Result<GoOn, Failure> {
+    fn end_to_x11(&mut self, transfer: u64, reason: &str) -> Result<(), Failure> {
         let Some(sending) = self.to_x11.remove(&transfer) else {
-            return Ok(true);
+            return Ok(());
         };
         self.ended_to_x11(&sending, reason)
     }
 
     /// [`Bridge::end_to_x11`] for `sending`, taken from the transfers already.
-    fn ended_to_x11(&mut self, sending: &ToX11, reason: &str) -> Result<GoOn, Failure> {
+    fn ended_to_x11(&mut self, sending: &ToX11, reason: &str) -> Result<(), Failure> {
         self.moved_to_x11(sending.served, sending.progress);
         tracing::debug!(
             reason,
@@ -1522,26 +1533,26 @@ impl<'a> Bridge<'a> {
         );
         match sending.stage {
             Answer::AwaitingSource | Answer::Collecting => self.refuse(&sending.request),
-            Answer::Incr { .. } => Ok(true),
+            Answer::Incr { .. } => Ok(()),
         }
     }
 
     /// A property changed: an INCR chunk set on a transfer's window, or the property a
     /// requestor deleted to ask for the next chunk. Others are not the bridge's.
-    pub(super) fn property(&mut self, changed: &PropertyNotify) -> Result<GoOn, Failure> {
+    pub(super) async fn property(&mut self, changed: &PropertyNotify) -> Result<(), Failure> {
         if changed.state == Property::NEW_VALUE && changed.atom == self.atoms._YUNA_SELECTION {
             let Some(transfer) = self.to_wayland.get_mut(&changed.window) else {
-                return Ok(true);
+                return Ok(());
             };
             if transfer.stage != (Fetch::AwaitingChunk { arrived: false }) {
-                return Ok(true);
+                return Ok(());
             }
             transfer.stage = Fetch::AwaitingChunk { arrived: true };
-            transfer.progress = self.time.now();
-            return self.pump_to_wayland(changed.window);
+            transfer.progress = self.shared.now();
+            return self.pump_to_wayland(changed.window).await;
         }
         if changed.state != Property::DELETE {
-            return Ok(true);
+            return Ok(());
         }
         let deleted = self.to_x11.iter().find_map(|(&transfer, sending)| {
             let asked = sending.request.requestor == changed.window
@@ -1550,26 +1561,25 @@ impl<'a> Bridge<'a> {
             asked.then_some(transfer)
         });
         let Some(transfer) = deleted else {
-            return Ok(true);
+            return Ok(());
         };
         if let Some(sending) = self.to_x11.get_mut(&transfer) {
             sending.stage = Answer::Incr { deleted: true };
-            sending.progress = self.time.now();
+            sending.progress = self.shared.now();
         }
         self.pump_to_x11(transfer)
     }
 
     /// Moves every transfer as far as it goes without waiting, and ends those that made no
     /// progress for [`X11_TRANSFER_TIMEOUT`], an owner's `TARGETS` that never came among them.
-    pub(super) fn run(&mut self) -> Result<GoOn, Failure> {
-        let now = self.time.now();
+    pub(super) async fn run(&mut self) -> Result<(), Failure> {
+        let now = self.shared.now();
         for selection in Selection::BOTH {
             let asking = self.held(selection).x11.as_ref().and_then(|x11| x11.asking);
             if let Some((window, asked)) = asking
                 && overdue(asked, now)
-                && !self.targets_answered(selection, window, false)?
             {
-                return Ok(false);
+                self.targets_answered(selection, window, false).await?;
             }
         }
         let windows: Vec<Window> = self.to_wayland.keys().copied().collect();
@@ -1578,13 +1588,10 @@ impl<'a> Bridge<'a> {
                 .to_wayland
                 .get(&window)
                 .is_some_and(|transfer| overdue(transfer.progress, now));
-            let go_on = if late {
-                self.end_to_wayland(window, "it made no progress in time")?
+            if late {
+                self.end_to_wayland(window, "it made no progress in time")?;
             } else {
-                self.pump_to_wayland(window)?
-            };
-            if !go_on {
-                return Ok(false);
+                self.pump_to_wayland(window).await?;
             }
         }
         let transfers: Vec<u64> = self.to_x11.keys().copied().collect();
@@ -1593,32 +1600,30 @@ impl<'a> Bridge<'a> {
                 .to_x11
                 .get(&transfer)
                 .is_some_and(|sending| overdue(sending.progress, now));
-            let go_on = if late {
-                self.end_to_x11(transfer, "it made no progress in time")?
+            if late {
+                self.end_to_x11(transfer, "it made no progress in time")?;
             } else {
-                self.pump_to_x11(transfer)?
-            };
-            if !go_on {
-                return Ok(false);
+                self.pump_to_x11(transfer)?;
             }
+            self.connection.send_much().await?;
         }
-        Ok(true)
+        Ok(())
     }
 
-    /// The pipes the manager's sleep watches, and for what: those a transfer waits to write
+    /// The pipes that wake the manager, and when each is ready: those a transfer waits to write
     /// into or to read from.
-    pub(super) fn waits(&self) -> Vec<(BorrowedFd<'_>, PollFlags)> {
+    pub(super) fn waits(&self) -> impl Iterator<Item = (BorrowedFd<'_>, EventFlags)> {
         let writes = self
             .to_wayland
             .values()
             .filter(|transfer| transfer.written < transfer.pending.len())
-            .map(|transfer| (transfer.reader.pipe.as_fd(), PollFlags::OUT));
+            .map(|transfer| (transfer.reader.pipe.as_fd(), EventFlags::OUT));
         let reads = self.to_x11.values().filter_map(|sending| {
             let source = sending.source.as_ref()?;
             let room = !sending.ended && sending.buffer.len() <= self.chunk;
-            room.then(|| (source.as_fd(), PollFlags::IN))
+            room.then(|| (source.as_fd(), EventFlags::IN))
         });
-        writes.chain(reads).collect()
+        writes.chain(reads)
     }
 
     /// When a transfer of X11 drag `drag` to Wayland last moved, running or ended; none if none
@@ -1668,7 +1673,7 @@ impl<'a> Bridge<'a> {
     }
 
     /// X11 drag `drag`'s source left: the transfers reading it end.
-    pub(super) fn end_drag_to_wayland(&mut self, drag: u64) -> Result<GoOn, Failure> {
+    pub(super) fn end_drag_to_wayland(&mut self, drag: u64) -> Result<(), Failure> {
         let reading: Vec<Window> = self
             .to_wayland
             .iter()
@@ -1676,11 +1681,9 @@ impl<'a> Bridge<'a> {
             .map(|(&window, _)| window)
             .collect();
         for window in reading {
-            if !self.end_to_wayland(window, "its drag's source left")? {
-                return Ok(false);
-            }
+            self.end_to_wayland(window, "its drag's source left")?;
         }
-        Ok(true)
+        Ok(())
     }
 
     /// When the first transfer, or the first owner's `TARGETS`, runs out of time, on the

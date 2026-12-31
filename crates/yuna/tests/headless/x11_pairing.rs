@@ -48,8 +48,7 @@ pub(crate) fn pairings_since(compositor: &Compositor, before: (u64, u64)) -> (u6
 }
 
 /// A surface that commits its serial before the manager names its window waits for that window,
-/// and pairs with it once the manager does. It is the order most pairings take, the serial
-/// coming through the manager's thread: but a quick manager may win. One X11 program renames a
+/// and pairs with it once the manager does. Which order a window takes hangs on what reaches Yuna first. One X11 program renames a
 /// window of its own [`RENAMES`] times, then maps a menu: X11 queues the menu's serial for the
 /// manager behind every rename, each of which the manager reads, while Xwayland commits the
 /// menu's surface to Yuna at once. Yuna's counters say the menu was paired commit first, and the
@@ -104,15 +103,10 @@ fn a_surface_committed_before_its_windows_serial_is_paired_with_it() {
     drop(client);
 }
 
-/// How many windows [`a_surface_committed_after_its_windows_serial_is_paired_with_it`] maps at
-/// most, one after another, while each it maps pairs commit first after its serial came late.
-const SERIAL_FIRST_TRIES: usize = 3;
-
 /// `client` makes a window as `spec` says and asks that it be mapped. Yuna's loop runs a round at
 /// a time until it has configured the window, its commands to configure and map it going at that
-/// round's end, then stands still while X11 maps it, and half a second more, while Xwayland
-/// commits its surface and sends its serial to the manager, and the manager posts it. Then one
-/// round runs. Returns the window.
+/// round's end, then stands still until X11 has mapped the window whole: Xwayland has committed its surface, and
+/// sent the manager its serial.
 fn map_while_the_loop_stands_still(
     seat: &mut X11Seat,
     client: &mut X11Client,
@@ -141,26 +135,20 @@ fn map_while_the_loop_stands_still(
             |event| matches!(event, Event::MapNotify(mapped) if mapped.window == window),
         )
         .expect("X11 maps the window without Yuna");
-    std::thread::sleep(Duration::from_millis(500));
-    seat.compositor
-        .dispatch(Some(Duration::ZERO))
-        .expect("Yuna dispatches");
+    // Xwayland sends all it has to say before it takes a request that came after: the second answer comes once
+    // the manager has the serial.
+    for _ in 0..2 {
+        client.sync().expect("X11 has mapped the window whole");
+    }
     window
 }
 
-/// debt.md, XWayland: "serial first, by the unit tests alone, since the managers' slice may end
-/// between a window's map and its serial". The other order: the manager names a window's serial
+/// The other order: the manager names a window's serial
 /// before Yuna reads the commit of its surface, which then pairs with the window. A new window is
 /// mapped while Yuna's loop stands still ([`map_while_the_loop_stands_still`]); the round that
-/// follows handles the managers' events before it reads its clients' requests. Yuna's counters say
-/// the window was paired serial first, and it opens at its tile. On the manual clock, whose slice
-/// no deadline ends, so that the window's map and serial are handled in one round.
-///
-/// A window paired commit first in that round fails the story: the serial came, and was handled
-/// after the commit. A window that round paired neither way met a manager that had not posted its
-/// serial yet, on a loaded machine: the loop runs on until it pairs. Serial first passes; commit
-/// first, the serial posted after the commit was read, maps a new window, [`SERIAL_FIRST_TRIES`]
-/// at most; a window that never pairs fails the story.
+/// follows gives the manager its turns, and handles what it posts, before it reads its clients' requests. Yuna's
+/// counters say the window was paired serial first, and it opens at its tile. On the manual clock, where no real time
+/// ends the managers' slice of a round.
 #[test]
 fn a_surface_committed_after_its_windows_serial_is_paired_with_it() {
     let mut seat = X11Seat::new("pair-serial", &[at_1_5()], ClockMode::Manual, off());
@@ -169,42 +157,17 @@ fn a_surface_committed_after_its_windows_serial_is_paired_with_it() {
         background: Some(0x0040_C040),
         ..WindowSpec::named("serial-first")
     };
-    let mut tries = 0;
-    loop {
-        tries += 1;
-        let before = pairings_since(&seat.compositor, (0, 0));
-        let window = map_while_the_loop_stands_still(&mut seat, &mut client, &spec);
-        let in_that_round = pairings_since(&seat.compositor, before);
-        if in_that_round != (0, 0) {
-            assert_eq!(
-                in_that_round,
-                (0, 1),
-                "the window, the one paired, its serial handled before its surface's commit"
-            );
-            break;
-        }
-        let paired = wait(&mut seat.compositor, "the window pairs", |compositor| {
-            let paired = pairings_since(compositor, before);
-            (paired != (0, 0)).then_some(paired)
-        });
-        if paired == (0, 1) {
-            break;
-        }
-        assert_eq!(paired, (1, 0), "the window, the one paired");
-        assert!(
-            tries < SERIAL_FIRST_TRIES,
-            "{SERIAL_FIRST_TRIES} windows, each paired commit first, their serial posted late"
-        );
-        // Its manager posted its serial late: the window goes, and a new one is mapped.
-        client
-            .connection
-            .destroy_window(window)
-            .expect("the window is destroyed");
-        client.connection.flush().expect("its request is sent");
-        wait(&mut seat.compositor, "the window closes", |compositor| {
-            compositor.windows().is_empty().then_some(())
-        });
-    }
+    let before = pairings_since(&seat.compositor, (0, 0));
+    map_while_the_loop_stands_still(&mut seat, &mut client, &spec);
+    let paired = wait(&mut seat.compositor, "the window pairs", |compositor| {
+        let paired = pairings_since(compositor, before);
+        (paired != (0, 0)).then_some(paired)
+    });
+    assert_eq!(
+        paired,
+        (0, 1),
+        "the window, the one paired, its serial handled before its surface's commit"
+    );
     let opened = window_titled(&mut seat.compositor, "serial-first");
     assert_eq!(opened.place, Some(TILE));
     seat.compositor

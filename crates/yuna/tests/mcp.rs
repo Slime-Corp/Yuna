@@ -399,7 +399,7 @@ fn a_clean_environment_and_the_whole_tree_ending_with_yuna(mode: Mode) {
     let started = yuna.call(
         "spawn",
         json!({"action": "start", "seat": SEAT, "command": [
-            "sh", "-c", "trap '' TERM; sleep 600 & echo grandchild=$!; env; wait"
+            "sh", "-c", "trap '' TERM; sleep 600 & echo grandchild=$!; env; echo environment_printed; wait"
         ]}),
     );
     assert_eq!(started["isError"], json!(false), "{started}");
@@ -416,7 +416,8 @@ fn a_clean_environment_and_the_whole_tree_ending_with_yuna(mode: Mode) {
 
     let output = wait_for("the program's output", || {
         let output = fs::read_to_string(&log).ok()?;
-        output.contains("\nXDG_SESSION_TYPE=").then_some(output)
+        // `env` writes a long one in several pieces.
+        output.contains("\nenvironment_printed\n").then_some(output)
     });
     let variable = |name: &str| {
         output

@@ -1,6 +1,11 @@
 //! The manager's connection to Xwayland, on its `-wm` socket: `uwui-x11` says what the bytes are, and this
-//! module carries them. It waits, on the manager's thread, for the answers its caller asks for; what comes
-//! meanwhile, events and failures, is kept in X11's order for [`ManagerConnection::next`].
+//! module carries them. Waiting for an answer gives Yuna's loop its turn back until bytes come (`shared.rs`); what
+//! comes meanwhile, events and failures, is kept in X11's order for [`ManagerConnection::next`].
+//!
+//! **Making a request never waits**: its bytes are sent as the socket takes them. What the manager made and did not
+//! send yet is bounded by its giving them the time, between what it does for one command, one event or one
+//! transfer ([`ManagerConnection::send_much`]): none makes more than a few of [`MUCH`], far below the 16 MiB past
+//! which `uwui-x11` refuses a request.
 //!
 //! Nothing that another X11 client sends through the server can end the connection: its events are read whole or
 //! left. A server that says what cannot be, or that closes, does.
@@ -8,10 +13,9 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
+use std::rc::Rc;
 
-use rustix::event::{PollFd, PollFlags};
 use rustix::io::Errno;
 use rustix::net::{RecvFlags, SendFlags};
 use uwui_x11::connection::{
@@ -25,6 +29,7 @@ use uwui_x11::protocol::{composite, res, sync, xfixes};
 use uwui_x11::wire::{Extension, Order, Question, Read, Reader};
 
 use super::Failure;
+use super::shared::Shared;
 
 /// X11's value for no window, no atom or no property.
 pub(crate) const NONE: u32 = 0;
@@ -34,6 +39,9 @@ pub(crate) const CURRENT_TIME: u32 = 0;
 
 /// How many bytes are read of the socket at once.
 const READ_AT_ONCE: usize = 16 * 1024;
+
+/// How many bytes made and not sent are much: they are sent before more are made.
+const MUCH: usize = 1 << 20;
 
 /// What came that nobody asked for.
 #[derive(Debug, Clone, Copy)]
@@ -48,6 +56,7 @@ pub(super) enum Came {
 pub(crate) struct ManagerConnection {
     /// Non-blocking.
     stream: UnixStream,
+    shared: Rc<Shared>,
     wire: RefCell<Connection>,
     /// What came while an answer was waited for, in X11's order.
     came: RefCell<VecDeque<Came>>,
@@ -62,12 +71,16 @@ pub(crate) struct ManagerConnection {
 impl ManagerConnection {
     /// Opens a connection on `stream`, Xwayland's `-wm` socket, which asks for no cookie. A server that closes
     /// meanwhile is a failure as any other, not the end of a manager that served.
-    pub(super) fn open(stream: UnixStream) -> Result<ManagerConnection, Failure> {
-        Self::opened(stream)
+    pub(super) async fn open(
+        stream: UnixStream,
+        shared: Rc<Shared>,
+    ) -> Result<ManagerConnection, Failure> {
+        Self::opened(stream, shared)
+            .await
             .map_err(|failure| format!("the X11 connection does not open: {failure}").into())
     }
 
-    fn opened(stream: UnixStream) -> Result<ManagerConnection, Failure> {
+    async fn opened(stream: UnixStream, shared: Rc<Shared>) -> Result<ManagerConnection, Failure> {
         stream.set_nonblocking(true)?;
         let wanted = [
             &xfixes::EXTENSION,
@@ -77,13 +90,21 @@ impl ManagerConnection {
         ];
         let mut opening = Opening::new(b"", b"", &wanted, Limits::default())?;
         let (wire, setup) = loop {
-            wait(&stream, !opening.to_send().is_empty())?;
-            opening.sent(write_some(&stream, opening.to_send())?);
+            let written = write_some(&stream, opening.to_send())?;
+            opening.sent(written);
             let mut bytes = [0; READ_AT_ONCE];
-            opening.receive(read_some(&stream, &mut bytes)?)?;
+            let came = read_some(&stream, &mut bytes)?;
+            opening.receive(came)?;
+            let moved = written > 0 || !came.is_empty();
             match opening.advance()? {
                 Progress::Waiting(still) => opening = still,
                 Progress::Open(wire, setup) => break (wire, setup),
+            }
+            if !moved {
+                shared
+                    .wakes
+                    .when_writable(&stream, !opening.to_send().is_empty())?;
+                shared.sleep().await;
             }
         };
         let setup = Setup::read(&mut Reader::new(&setup))?;
@@ -93,6 +114,7 @@ impl ManagerConnection {
             .ok_or("Xwayland's setup lists no screen")?;
         Ok(ManagerConnection {
             stream,
+            shared,
             wire: RefCell::new(wire),
             came: RefCell::default(),
             root: screen.root,
@@ -113,7 +135,8 @@ impl ManagerConnection {
 
     /// Makes a request that has no answer: its failure, if it fails, comes by [`ManagerConnection::next`].
     pub(in crate::xwayland) fn send<O: Order>(&self, order: &O) -> Result<(), Failure> {
-        self.make(|wire| wire.send(order)).map(|_| ())
+        self.wire.borrow_mut().send(order)?;
+        Ok(())
     }
 
     /// Makes a request that has an answer, which [`ManagerConnection::answer`] waits for. Several are asked, then
@@ -122,28 +145,12 @@ impl ManagerConnection {
         &self,
         question: &Q,
     ) -> Result<Asked<Q::Lasting>, Failure> {
-        self.make(|wire| wire.ask(question))
-    }
-
-    /// Makes a request by `make`, again once what waited is sent when too much did.
-    fn make<T>(&self, make: impl Fn(&mut Connection) -> Result<T, Unsent>) -> Result<T, Failure> {
-        loop {
-            let made = make(&mut self.wire.borrow_mut());
-            match made {
-                // Without a look at what came: an answer to a question already asked may be there.
-                Err(Unsent::Full) if !self.wire.borrow().to_send().is_empty() => {
-                    while !self.wire.borrow().to_send().is_empty() {
-                        self.exchange(true)?;
-                    }
-                }
-                made => return Ok(made?),
-            }
-        }
+        Ok(self.wire.borrow_mut().ask(question)?)
     }
 
     /// Waits for `asked`'s answer, and gives what `read` makes of it: none when X11 refused the question, one of
     /// a window gone, most often.
-    pub(in crate::xwayland) fn answer<Q: Question, T>(
+    pub(in crate::xwayland) async fn answer<Q: Question, T>(
         &self,
         asked: Asked<Q>,
         read: impl FnOnce(Q::Reply<'_>) -> T,
@@ -167,16 +174,16 @@ impl ManagerConnection {
                     }
                 }
             }
-            self.exchange(true)?;
+            self.exchange_some().await?;
         }
     }
 
     /// Makes a request that has no answer, and waits until it did not fail.
-    pub(in crate::xwayland) fn send_checked<O: Order>(&self, order: &O) -> Result<(), Failure> {
-        let number = self.make(|wire| wire.send(order))?;
+    pub(super) async fn send_checked<O: Order>(&self, order: &O) -> Result<(), Failure> {
+        let number = self.wire.borrow_mut().send(order)?;
         // A failure comes before the answer to anything asked after.
         let after = self.ask(&GetInputFocus)?;
-        self.answer(after, |_| ())?;
+        self.answer(after, |_| ()).await?;
         let failed = self.came.borrow().iter().find_map(|came| match came {
             Came::Refused(refusal) if refusal.request == number => Some(*refusal),
             _ => None,
@@ -188,16 +195,14 @@ impl ManagerConnection {
     }
 
     /// An id for something that the manager is about to make. No answer is waited for meanwhile.
-    pub(in crate::xwayland) fn new_id(&self) -> Result<u32, Failure> {
+    pub(super) async fn new_id(&self) -> Result<u32, Failure> {
         use uwui_x11::connection::NoId;
         loop {
             // First: what came already may be what it waits for.
             self.keep_messages()?;
             let id = self.wire.borrow_mut().new_id();
             match id {
-                Err(NoId::Waiting | NoId::Unsent(Unsent::Full)) => {
-                    self.exchange(true)?;
-                }
+                Err(NoId::Waiting | NoId::Unsent(Unsent::Full)) => self.exchange_some().await?,
                 id => return Ok(id?),
             }
         }
@@ -289,17 +294,26 @@ impl ManagerConnection {
             if let Some(came) = self.came.borrow_mut().pop_front() {
                 return Ok(Some(came));
             }
-            if !self.exchange(false)? {
+            if !self.exchange()? {
                 return Ok(None);
             }
         }
     }
 
     /// Sends every request made so far. Reads what comes meanwhile: a server that waits to write reads nothing.
-    pub(in crate::xwayland) fn flush(&self) -> Result<(), Failure> {
+    pub(super) async fn flush(&self) -> Result<(), Failure> {
         while !self.wire.borrow().to_send().is_empty() {
-            self.exchange(true)?;
+            self.exchange_some().await?;
             self.keep_messages()?;
+        }
+        Ok(())
+    }
+
+    /// Sends what was made so far if that is [`MUCH`].
+    pub(in crate::xwayland) async fn send_much(&self) -> Result<(), Failure> {
+        let unsent = self.wire.borrow().to_send().len();
+        if unsent > MUCH {
+            self.flush().await?;
         }
         Ok(())
     }
@@ -322,19 +336,32 @@ impl ManagerConnection {
         self.came.borrow_mut().push_back(came);
     }
 
-    /// Writes what the socket takes and reads what it has, once; first sleeps until it does either if it
-    /// `waits`. Whether bytes came.
-    fn exchange(&self, waits: bool) -> Result<bool, Failure> {
-        let mut wire = self.wire.borrow_mut();
-        if waits {
-            wait(&self.stream, !wire.to_send().is_empty())?;
+    /// Writes what the socket takes and reads what it has, giving the turn back until it does either.
+    /// Whoever calls it again and again keeps the turn for as long as Xwayland has bytes at hand: no slice cuts it.
+    async fn exchange_some(&self) -> Result<(), Failure> {
+        while !self.exchange()? {
+            self.sleep().await?;
         }
+        Ok(())
+    }
+
+    /// Gives the turn back until bytes come, the socket takes those that wait, or something else wakes the manager.
+    pub(super) async fn sleep(&self) -> Result<(), Failure> {
+        let to_write = !self.wire.borrow().to_send().is_empty();
+        self.shared.wakes.when_writable(&self.stream, to_write)?;
+        self.shared.sleep().await;
+        Ok(())
+    }
+
+    /// Writes what the socket takes and reads what it has, once. Whether it did either.
+    fn exchange(&self) -> Result<bool, Failure> {
+        let mut wire = self.wire.borrow_mut();
         let written = write_some(&self.stream, wire.to_send())?;
         wire.sent(written);
         let mut bytes = [0; READ_AT_ONCE];
         let came = read_some(&self.stream, &mut bytes)?;
         wire.receive(came)?;
-        Ok(!came.is_empty())
+        Ok(written > 0 || !came.is_empty())
     }
 }
 
@@ -342,26 +369,6 @@ impl ManagerConnection {
 pub(crate) fn values32(reply: &GetPropertyReply<'_>) -> Option<Vec<u32>> {
     let (values, _) = reply.value.as_chunks::<4>();
     (reply.format == 32).then(|| values.iter().copied().map(u32::from_ne_bytes).collect())
-}
-
-impl AsFd for ManagerConnection {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.stream.as_fd()
-    }
-}
-
-/// Sleeps until `stream` has bytes to read, or, with some `to_write`, takes some.
-fn wait(stream: &UnixStream, to_write: bool) -> io::Result<()> {
-    let mut wanted = PollFlags::IN;
-    if to_write {
-        wanted |= PollFlags::OUT;
-    }
-    loop {
-        match rustix::event::poll(&mut [PollFd::new(stream, wanted)], None) {
-            Err(Errno::INTR) => {}
-            woken => return woken.map(|_| ()).map_err(io::Error::from),
-        }
-    }
 }
 
 /// Writes as many of `bytes` as `stream` takes now, and says how many.
@@ -402,12 +409,19 @@ fn read_some<'b>(stream: &UnixStream, bytes: &'b mut [u8]) -> io::Result<&'b [u8
 mod tests {
     use std::io::{Read as _, Write as _};
     use std::ops::ControlFlow::{self, Break, Continue};
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
     use std::thread;
+    use std::time::Duration;
+
+    use rustix::event::{PollFd, PollFlags};
 
     use uwui_x11::protocol::Event;
     use uwui_x11::protocol::xproto::{GetProperty, InternAtom, MapWindow};
 
     use super::super::is_closed;
+    use super::super::owed::Owed;
+    use super::super::shared::Wakes;
     use super::*;
 
     /// The first bytes of the requests that the tests make.
@@ -472,6 +486,35 @@ mod tests {
         bytes
     }
 
+    /// What a manager on `stream` shares, without a Yuna.
+    fn shared_on(stream: &UnixStream) -> Rc<Shared> {
+        let wakes = Wakes::on(stream).expect("an epoll");
+        Rc::new(Shared::new(Owed::bounded_at(0), Duration::ZERO, wakes))
+    }
+
+    /// Gives `work` its turns, each time something wakes it, as Yuna's loop would.
+    fn wait<T>(shared: &Shared, work: impl Future<Output = T>) -> T {
+        let mut work = pin!(work);
+        loop {
+            let polled = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+            if let Poll::Ready(done) = polled {
+                return done;
+            }
+            let mut woken = [PollFd::new(&shared.wakes, PollFlags::IN)];
+            rustix::event::poll(&mut woken, None).expect("a wake");
+            shared.wakes.take().expect("the wakes");
+        }
+    }
+
+    /// The answer to `asked`, as `read` reads it.
+    fn answered<Q: Question, T>(
+        connection: &ManagerConnection,
+        asked: Asked<Q>,
+        read: impl FnOnce(Q::Reply<'_>) -> T,
+    ) -> Result<Option<T>, Failure> {
+        wait(&connection.shared, connection.answer(asked, read))
+    }
+
     /// Runs `story` with a connection to a server that says what `answer` gives for each request and its
     /// number, then closes if it breaks.
     fn beside_a_server(
@@ -480,7 +523,9 @@ mod tests {
     ) {
         let (ours, theirs) = UnixStream::pair().expect("a socket pair");
         let server = thread::spawn(move || serve(theirs, answer));
-        let connection = ManagerConnection::open(ours).expect("it opens");
+        let shared = shared_on(&ours);
+        let opening = ManagerConnection::open(ours, Rc::clone(&shared));
+        let connection = wait(&shared, opening).expect("it opens");
         story(&connection);
         drop(connection);
         server.join().expect("the server ends");
@@ -553,9 +598,9 @@ mod tests {
         beside_a_server(answer, |connection| {
             let first = connection.ask(&INTERN).expect("asked");
             let second = connection.ask(&INTERN).expect("asked");
-            let atom = connection.answer(first, |reply| reply.atom);
+            let atom = answered(connection, first, |reply| reply.atom);
             assert_eq!(atom.expect("the server is true"), Some(42));
-            let refused = connection.answer(second, |reply| reply.atom);
+            let refused = answered(connection, second, |reply| reply.atom);
             assert_eq!(refused.expect("the server is true"), None);
             assert_eq!(windows_that_came(connection), [1, 0, 2]);
         });
@@ -571,9 +616,15 @@ mod tests {
             })
         };
         beside_a_server(answer, |connection| {
-            let refused = connection.send_checked(&MapWindow { window: 7 });
+            let refused = wait(
+                &connection.shared,
+                connection.send_checked(&MapWindow { window: 7 }),
+            );
             assert!(refused.is_err(), "{refused:?}");
-            let made = connection.send_checked(&MapWindow { window: 8 });
+            let made = wait(
+                &connection.shared,
+                connection.send_checked(&MapWindow { window: 8 }),
+            );
             assert!(made.is_ok(), "{made:?}");
         });
     }
@@ -593,9 +644,10 @@ mod tests {
             let data = vec![0; 256_000];
             for _ in 0..70 {
                 connection.set8(1, 2, 3, &data).expect("made");
+                wait(&connection.shared, connection.send_much()).expect("sent");
             }
             let asked = connection.ask(&GetInputFocus).expect("asked");
-            let set = connection.answer(asked, |reply| reply.focus);
+            let set = answered(connection, asked, |reply| reply.focus);
             assert_eq!(set.expect("the server is true"), Some(70));
         });
     }
@@ -609,7 +661,7 @@ mod tests {
         };
         beside_a_server(answer, |connection| {
             let ids: Vec<u32> = (0..6)
-                .map(|_| connection.new_id().expect("an id") - FIRST_ID)
+                .map(|_| wait(&connection.shared, connection.new_id()).expect("an id") - FIRST_ID)
                 .collect();
             assert_eq!(ids, [0, 1, 2, 3, 1, 2]);
             assert_eq!(windows_that_came(connection), [5]);
@@ -621,7 +673,7 @@ mod tests {
         let answer = |number, _: &[u8]| Break(reply(number, &[])[..20].to_vec());
         beside_a_server(answer, |connection| {
             let asked = connection.ask(&INTERN).expect("asked");
-            let failure = connection.answer(asked, |reply| reply.atom).unwrap_err();
+            let failure = answered(connection, asked, |reply| reply.atom).unwrap_err();
             assert!(is_closed(&*failure), "{failure}");
         });
     }
@@ -645,7 +697,7 @@ mod tests {
                 long_length: 1,
             };
             let asked = connection.ask(&question).expect("asked");
-            let failure = connection.answer(asked, |_| ()).unwrap_err();
+            let failure = answered(connection, asked, |_| ()).unwrap_err();
             assert!(!is_closed(&*failure), "{failure}");
         });
     }
@@ -660,7 +712,9 @@ mod tests {
                     .write_all(&setup()[..said])
                     .expect("the setup's start");
             });
-            let Err(failure) = ManagerConnection::open(ours) else {
+            let shared = shared_on(&ours);
+            let opening = ManagerConnection::open(ours, Rc::clone(&shared));
+            let Err(failure) = wait(&shared, opening) else {
                 panic!("{said} bytes open a connection");
             };
             assert!(!is_closed(&*failure), "{said} bytes: {failure}");

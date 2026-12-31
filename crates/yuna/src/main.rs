@@ -621,7 +621,10 @@ fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString)
         clock: ClockMode::Real,
         listen: true,
         tiling: Config::default().tiling,
-        xwayland: Some(XwaylandConfig::default()),
+        xwayland: Some(XwaylandConfig {
+            contain: fatal::contain,
+            ..XwaylandConfig::default()
+        }),
         cursor_theme: Some(cursor_theme()),
         check_scene: false,
     };
@@ -783,7 +786,10 @@ fn start_seat_server(
         tiling: Config::default().tiling,
         animations: animations_of(&headless),
         // The seat gets a display with its socket.
-        xwayland: Some(XwaylandConfig::default()),
+        xwayland: Some(XwaylandConfig {
+            contain: fatal::contain,
+            ..XwaylandConfig::default()
+        }),
         cursor_theme: Some(cursor_theme()),
         check_scene: false,
     };

@@ -19,7 +19,7 @@ use uwui_x11::protocol::xproto::{
 use super::messages::{ManagerEvent, StateAction, StateChange};
 use super::reading::Read;
 use super::{
-    Failure, GoOn, ICONIC_STATE, MAX_PROPERTIES_PER_CLIENT, Manager, NONE, Tracked, WITHDRAWN_STATE,
+    Failure, ICONIC_STATE, MAX_PROPERTIES_PER_CLIENT, Manager, NONE, Tracked, WITHDRAWN_STATE,
 };
 use crate::xwayland::properties::{Properties, X11Rect};
 
@@ -31,17 +31,17 @@ const STATE_TOGGLE: u32 = 2;
 impl Manager<'_> {
     /// Handles a request of the manager's that failed: on a window its client destroyed meanwhile, most
     /// often.
-    pub(super) fn refused(&mut self, refusal: Refusal) -> Result<GoOn, Failure> {
+    pub(super) fn refused(&mut self, refusal: Refusal) -> Result<(), Failure> {
         tracing::debug!(?refusal, "an X11 request of the manager failed");
         if refusal.code != error::WINDOW {
-            return Ok(true);
+            return Ok(());
         }
-        Ok(self.bridge.window_failed(refusal.value)?
-            && self.xdnd.window_destroyed(refusal.value)?)
+        self.bridge.window_failed(refusal.value)?;
+        self.xdnd.window_destroyed(refusal.value)
     }
 
     /// Handles one X11 event.
-    pub(super) fn event(&mut self, happened: Happened) -> Result<GoOn, Failure> {
+    pub(super) async fn event(&mut self, happened: Happened) -> Result<(), Failure> {
         let Happened {
             event,
             is_from_a_client,
@@ -54,19 +54,19 @@ impl Manager<'_> {
         if is_from_a_client && !matches!(event, Event::ClientMessage(_) | Event::SelectionNotify(_))
         {
             tracing::trace!(?event, "an event another X11 client made up, left");
-            return Ok(true);
+            return Ok(());
         }
-        let go_on = match event {
-            Event::CreateNotify(created) if created.parent == self.root => self.track(
-                created.window,
-                X11Rect {
+        match event {
+            Event::CreateNotify(created) if created.parent == self.root => {
+                let geometry = X11Rect {
                     x: i32::from(created.x),
                     y: i32::from(created.y),
                     width: u32::from(created.width),
                     height: u32::from(created.height),
-                },
-                created.override_redirect,
-            )?,
+                };
+                self.track(created.window, geometry, created.override_redirect)
+                    .await?;
+            }
             Event::ReparentNotify(moved) if moved.window != self.own => {
                 if moved.parent == self.root {
                     let geometry = X11Rect {
@@ -74,14 +74,16 @@ impl Manager<'_> {
                         y: i32::from(moved.y),
                         ..X11Rect::default()
                     };
-                    self.track(moved.window, geometry, moved.override_redirect)?
+                    self.track(moved.window, geometry, moved.override_redirect)
+                        .await?;
                 } else {
-                    self.forget(moved.window)
+                    self.forget(moved.window);
                 }
             }
             Event::DestroyNotify(destroyed) => {
                 self.bridge.window_destroyed(destroyed.window);
-                self.xdnd.window_destroyed(destroyed.window)? && self.forget(destroyed.window)
+                self.xdnd.window_destroyed(destroyed.window)?;
+                self.forget(destroyed.window);
             }
             Event::MapRequest(request) => {
                 let past_limit = self
@@ -93,27 +95,30 @@ impl Manager<'_> {
                     });
                 if past_limit {
                     self.map(request.window)?;
-                    true
                 } else {
-                    self.post(ManagerEvent::MapRequest(request.window))
+                    self.post(ManagerEvent::MapRequest(request.window));
                 }
             }
-            Event::MapNotify(mapped) if !self.xdnd.mapped(mapped.window)? => false,
-            Event::MapNotify(mapped) => match self.windows.get_mut(&mapped.window) {
-                Some(tracked) if !tracked.mapped => {
+            Event::MapNotify(mapped) => {
+                let window = mapped.window;
+                let override_redirect = mapped.override_redirect;
+                self.xdnd.mapped(window)?;
+                if let Some(tracked) = self.windows.get_mut(&window)
+                    && !tracked.mapped
+                {
                     tracked.mapped = true;
-                    tracked.override_redirect = mapped.override_redirect;
-                    let window = mapped.window;
-                    !self.told(window)
-                        || self.post(ManagerEvent::Mapped {
+                    tracked.override_redirect = override_redirect;
+                    if self.told(window) {
+                        self.post(ManagerEvent::Mapped {
                             window,
-                            override_redirect: mapped.override_redirect,
-                        }) && self.post_place_in_stacking(window)
+                            override_redirect,
+                        });
+                        self.post_place_in_stacking(window);
+                    }
                 }
-                _ => true,
-            },
+            }
             Event::UnmapNotify(unmapped) if unmapped.window == self.xdnd.proxy() => {
-                self.xdnd.proxy_unmapped()
+                self.xdnd.proxy_unmapped();
             }
             // A client withdrawing its window sends a synthetic one too (ICCCM 4.1.4): either
             // comes first, the other finds it unmapped.
@@ -125,69 +130,65 @@ impl Manager<'_> {
                     Place::ON_TOP => self.order.iter().rev().find(|&&w| w != window).copied(),
                     _ => None,
                 };
-                self.restacked(window, above)
+                self.restacked(window, above);
             }
             Event::ConfigureRequest(request) => self.configure_request(&request),
             Event::PropertyNotify(changed) => {
-                self.bridge.property(&changed)?
-                    && self.property_changed(changed.window, changed.atom)?
+                self.bridge.property(&changed).await?;
+                self.property_changed(changed.window, changed.atom).await?;
             }
             Event::ClientMessage(message) if self.xdnd.takes(&message) => {
-                self.xdnd.client_message(&message, &mut self.bridge)?
+                self.xdnd.client_message(&message, &mut self.bridge).await?;
             }
             Event::ClientMessage(message) => self.client_message(&message, is_from_a_client),
             Event::XfixesSelectionNotify(changed)
                 if changed.selection == self.atoms.XdndSelection =>
             {
-                self.xdnd.owner_changed(&changed, &mut self.bridge)?
+                self.xdnd.owner_changed(&changed, &mut self.bridge)?;
             }
-            Event::XfixesSelectionNotify(changed) => self.bridge.owner_changed(&changed)?,
+            Event::XfixesSelectionNotify(changed) => self.bridge.owner_changed(&changed).await?,
             Event::SelectionNotify(answer) => {
-                if self.xdnd.converted(&answer)? {
-                    let xdnd = &self.xdnd;
-                    self.bridge
-                        .converted(&answer, |drag: u64| xdnd.drag_time(drag))?
-                } else {
-                    false
-                }
+                self.xdnd.converted(&answer)?;
+                let xdnd = &self.xdnd;
+                self.bridge
+                    .converted(&answer, |drag: u64| xdnd.drag_time(drag))
+                    .await?;
             }
             // The keyboard may have come to one of the seat's X11 windows just before the
             // request that follows from it, or a drag moved: the commands sent so far are
             // carried out first.
             Event::SelectionRequest(request) if request.selection == self.atoms.XdndSelection => {
-                self.take_commands()? && self.xdnd.requested(&request, &mut self.bridge)?
+                self.take_commands().await?;
+                self.xdnd.requested(&request, &mut self.bridge)?;
             }
             Event::SelectionRequest(request) => {
-                self.take_commands()? && self.bridge.requested(&request)?
+                self.take_commands().await?;
+                self.bridge.requested(&request)?;
             }
-            Event::SyncAlarmNotify(alarm) => match self.alarms.get(&alarm.alarm) {
-                Some(&window) => {
+            Event::SyncAlarmNotify(alarm) => {
+                if let Some(&window) = self.alarms.get(&alarm.alarm) {
                     let value = alarm.counter_value;
                     // A counter below 0 has reached no value Yuna sends.
                     let value = (i64::from(value.hi) << 32 | i64::from(value.lo)).max(0) as u64;
-                    self.post(ManagerEvent::SyncCounter { window, value })
+                    self.post(ManagerEvent::SyncCounter { window, value });
                 }
-                None => true,
-            },
-            event => {
-                tracing::trace!(?event, "an X11 event the manager leaves");
-                true
             }
-        };
-        Ok(go_on)
+            event => tracing::trace!(?event, "an X11 event the manager leaves"),
+        }
+        Ok(())
     }
 
     /// Follows a new top-level window: its properties' changes, its properties now and its
     /// process, posted together. A window past its client's [`MAX_PROPERTIES_PER_CLIENT`] is
     /// followed without them, and never posted.
-    fn track(
+    async fn track(
         &mut self,
         window: Window,
         geometry: X11Rect,
         override_redirect: bool,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         if window == self.own || window == self.xdnd.proxy() || self.windows.contains_key(&window) {
-            return Ok(true);
+            return Ok(());
         }
         let client = window & !self.resource_mask;
         let with_properties = self.with_properties.entry(client).or_default();
@@ -212,7 +213,7 @@ impl Manager<'_> {
                 "an X11 window past its client's limit is followed without its properties"
             );
             self.windows.insert(window, tracked);
-            return Ok(true);
+            return Ok(());
         }
         *with_properties += 1;
         // Selected before the properties are read, so that no change between falls through.
@@ -223,32 +224,33 @@ impl Manager<'_> {
                 ..Default::default()
             },
         })?;
-        let pid = self.pid_of(window)?;
-        for (read, raw) in self.read_all(window)? {
+        let pid = self.pid_of(window).await?;
+        for (read, raw) in self.read_all(window).await? {
             self.apply(window, &mut tracked, read, raw.as_ref());
         }
         let properties = Box::new(tracked.properties.clone());
         self.windows.insert(window, tracked);
-        Ok(self.post(ManagerEvent::Created {
+        self.post(ManagerEvent::Created {
             window,
             client,
             override_redirect,
             geometry,
             pid,
             properties,
-        }))
+        });
+        Ok(())
     }
 
     /// Forgets a window gone from the root, and tells Yuna, if Yuna was told of it.
-    fn forget(&mut self, window: Window) -> GoOn {
+    fn forget(&mut self, window: Window) {
         self.bridge.window_left(window);
         let Some(tracked) = self.windows.remove(&window) else {
-            return true;
+            return;
         };
         self.order.retain(|&stacked| stacked != window);
         self.unlist(window);
         if tracked.past_limit {
-            return true;
+            return;
         }
         let client = window & !self.resource_mask;
         if let Some(count) = self.with_properties.get_mut(&client) {
@@ -260,21 +262,21 @@ impl Manager<'_> {
         if let Some((alarm, _)) = tracked.alarm {
             self.destroy_alarm(alarm);
         }
-        self.post(ManagerEvent::Destroyed(window))
+        self.post(ManagerEvent::Destroyed(window));
     }
 
     /// A window moved, changed size or was restacked. An override-redirect window's new
     /// rectangle goes to Yuna, which draws it where its client puts it; so does its new place in
     /// the stacking once it is mapped. A managed window's place is Yuna's own already.
-    fn configured(&mut self, configured: &ConfigureNotify) -> GoOn {
+    fn configured(&mut self, configured: &ConfigureNotify) {
         let window = configured.window;
         let above = Some(configured.above_sibling).filter(|&sibling| sibling != NONE);
         let Some(tracked) = self.windows.get_mut(&window) else {
             // The proxy, raised: its place counts for the menus mapped above it.
             if window == self.xdnd.proxy() {
-                return self.restacked(window, above);
+                self.restacked(window, above);
             }
-            return true;
+            return;
         };
         let rect = X11Rect {
             x: i32::from(configured.x),
@@ -285,40 +287,39 @@ impl Manager<'_> {
         let moved = std::mem::replace(&mut tracked.geometry, rect) != rect;
         tracked.override_redirect = configured.override_redirect;
         let posted = tracked.override_redirect && moved && !tracked.past_limit;
-        if posted && !self.post(ManagerEvent::Configured { window, rect }) {
-            return false;
+        if posted {
+            self.post(ManagerEvent::Configured { window, rect });
         }
-        self.restacked(window, above)
+        self.restacked(window, above);
     }
 
     /// `window` now lies just above `above` in X11's stacking, or at the bottom with none; a
     /// sibling the manager does not follow puts it at the bottom. Yuna is told when it is a mapped
     /// override-redirect window whose place changed.
-    fn restacked(&mut self, window: Window, above: Option<Window>) -> GoOn {
+    fn restacked(&mut self, window: Window, above: Option<Window>) {
         let Some(from) = self.order.iter().position(|&stacked| stacked == window) else {
-            return true;
+            return;
         };
         self.order.remove(from);
         let to = above
             .and_then(|above| self.order.iter().position(|&stacked| stacked == above))
             .map_or(0, |below| below + 1);
         self.order.insert(to, window);
-        if from == to {
-            return true;
+        if from != to {
+            self.post_place_in_stacking(window);
         }
-        self.post_place_in_stacking(window)
     }
 
     /// Tells Yuna where `window`, if it is a mapped override-redirect window it was told of, lies
     /// among the others: just above the first one mapped below it.
-    fn post_place_in_stacking(&self, window: Window) -> GoOn {
+    fn post_place_in_stacking(&self, window: Window) {
         let is_menu = |window: &Window| {
             self.windows.get(window).is_some_and(|tracked| {
                 tracked.mapped && tracked.override_redirect && !tracked.past_limit
             })
         };
         if !is_menu(&window) {
-            return true;
+            return;
         }
         let above = self
             .order
@@ -327,19 +328,19 @@ impl Manager<'_> {
             .filter(|stacked| is_menu(stacked))
             .last()
             .copied();
-        self.post(ManagerEvent::Restacked { window, above })
+        self.post(ManagerEvent::Restacked { window, above });
     }
 
     /// A window was unmapped: a managed one is withdrawn (ICCCM 4.1.4) and leaves the lists. Its
     /// `_NET_WM_STATE` goes, as EWMH asks of a manager at withdrawal: mapped again, the window
     /// starts from what its client sets then, not from the states it had.
-    fn unmapped(&mut self, window: Window) -> Result<GoOn, Failure> {
+    fn unmapped(&mut self, window: Window) -> Result<(), Failure> {
         self.bridge.window_left(window);
         let Some(tracked) = self.windows.get_mut(&window) else {
-            return Ok(true);
+            return Ok(());
         };
         if !tracked.mapped {
-            return Ok(true);
+            return Ok(());
         }
         tracked.mapped = false;
         tracked.iconic = false;
@@ -365,7 +366,10 @@ impl Manager<'_> {
             }
             self.unlist(window);
         }
-        Ok(!told || self.post(ManagerEvent::Unmapped(window)))
+        if told {
+            self.post(ManagerEvent::Unmapped(window));
+        }
+        Ok(())
     }
 
     /// Takes `window` out of `_NET_CLIENT_LIST` and `_NET_CLIENT_LIST_STACKING`, if it is there.
@@ -381,9 +385,9 @@ impl Manager<'_> {
     /// Passes a client's `ConfigureRequest` to Yuna: what it asks, its current place on the axes
     /// it does not name. Its stacking is left: Yuna stacks windows. A window Yuna was not told of
     /// keeps its size.
-    fn configure_request(&self, request: &ConfigureRequest) -> GoOn {
+    fn configure_request(&self, request: &ConfigureRequest) {
         if !self.told(request.window) {
-            return true;
+            return;
         }
         let current = self
             .windows
@@ -415,24 +419,24 @@ impl Manager<'_> {
         self.post(ManagerEvent::ConfigureRequest {
             window: request.window,
             asked,
-        })
+        });
     }
 
     /// A property changed: when Yuna reads it, read again, and every property posted.
-    fn property_changed(&mut self, window: Window, atom: Atom) -> Result<GoOn, Failure> {
+    async fn property_changed(&mut self, window: Window, atom: Atom) -> Result<(), Failure> {
         let Some(read) = Read::ALL
             .into_iter()
             .find(|read| read.atom(&self.atoms) == atom)
         else {
-            return Ok(true);
+            return Ok(());
         };
         if !self.told(window) {
-            return Ok(true);
+            return Ok(());
         }
         let Some(mut tracked) = self.windows.remove(&window) else {
-            return Ok(true);
+            return Ok(());
         };
-        let raw = self.read_one(window, read)?;
+        let raw = self.read_one(window, read).await?;
         self.apply(window, &mut tracked, read, raw.as_ref());
         // Another counter: the next sync request watches it from 0, as Yuna counts again.
         if let Some((alarm, counter)) = tracked.alarm
@@ -443,30 +447,32 @@ impl Manager<'_> {
         }
         let properties = Box::new(tracked.properties.clone());
         self.windows.insert(window, tracked);
-        Ok(self.post(ManagerEvent::Properties { window, properties }))
+        self.post(ManagerEvent::Properties { window, properties });
+        Ok(())
     }
 
     /// The client messages the manager takes; others are left. A request to be minimised, by
     /// `WM_CHANGE_STATE` or `_NET_WM_STATE_HIDDEN`, goes to Yuna, which decides.
-    fn client_message(&self, message: &ClientMessage, is_from_a_client: bool) -> GoOn {
+    fn client_message(&self, message: &ClientMessage, is_from_a_client: bool) {
         let atoms = &self.atoms;
         let data = message.data.data32();
         let window = message.window;
         if message.format != 32 {
-            return true;
+            return;
         }
         if message.type_ == atoms.WL_SURFACE_SERIAL {
             // Xwayland delivers its own from within the server; a copy with SendEvent's bit came
             // from a client, which could pair its window with another's surface.
             if is_from_a_client {
                 tracing::debug!(window, "a WL_SURFACE_SERIAL sent by a client is ignored");
-                return true;
+                return;
             }
             if !self.told(window) {
-                return true;
+                return;
             }
             let serial = u64::from(data[0]) | (u64::from(data[1]) << 32);
-            return self.post(ManagerEvent::SurfaceSerial { window, serial });
+            self.post(ManagerEvent::SurfaceSerial { window, serial });
+            return;
         }
         // A ping's answer comes back on the root, naming its window (EWMH, `_NET_WM_PING`).
         if window == self.root
@@ -475,19 +481,19 @@ impl Manager<'_> {
         {
             let pinged = data[2];
             if self.told(pinged) {
-                return self.post(ManagerEvent::PingAnswered(pinged));
+                self.post(ManagerEvent::PingAnswered(pinged));
             }
-            return true;
+            return;
         }
         if !self.told(window) {
-            return true;
+            return;
         }
         if message.type_ == atoms._NET_WM_STATE {
             let action = match data[0] {
                 STATE_REMOVE => StateAction::Remove,
                 STATE_ADD => StateAction::Add,
                 STATE_TOGGLE => StateAction::Toggle,
-                _ => return true,
+                _ => return,
             };
             let names = |atom: Atom| data[1] == atom || data[2] == atom;
             let change = StateChange {
@@ -500,25 +506,21 @@ impl Manager<'_> {
             // ignored too, as EWMH advises a manager to: a window hidden by its workspace holds
             // `_NET_WM_STATE_HIDDEN` already, and its client's toggle would minimise it.
             if names(atoms._NET_WM_STATE_HIDDEN) && action == StateAction::Add {
-                let posted = self.post(ManagerEvent::MinimiseRequest(window));
-                if !posted {
-                    return false;
-                }
+                self.post(ManagerEvent::MinimiseRequest(window));
             }
             if change.fullscreen || change.maximized {
-                return self.post(ManagerEvent::StateRequest { window, change });
+                self.post(ManagerEvent::StateRequest { window, change });
             }
         } else if message.type_ == atoms._NET_ACTIVE_WINDOW {
-            return self.post(ManagerEvent::ActivateRequest(window));
+            self.post(ManagerEvent::ActivateRequest(window));
         } else if message.type_ == atoms._NET_WM_MOVERESIZE {
             tracing::debug!(
                 window,
                 "an X11 window asks to be moved: Yuna has no interactive move"
             );
         } else if message.type_ == atoms.WM_CHANGE_STATE && data[0] == ICONIC_STATE {
-            return self.post(ManagerEvent::MinimiseRequest(window));
+            self.post(ManagerEvent::MinimiseRequest(window));
         }
-        true
     }
 
     /// Destroys a sync alarm; an error, for a client gone, goes to the event queue.
