@@ -334,6 +334,7 @@ impl ManagerConnection {
     }
 
     /// Writes what the socket takes and reads what it has, giving the turn back until it does either.
+    /// Whoever calls it again and again keeps the turn for as long as Xwayland has bytes at hand: no slice cuts it.
     async fn exchange_some(&self) -> Result<(), Failure> {
         while !self.exchange()? {
             self.sleep().await?;
