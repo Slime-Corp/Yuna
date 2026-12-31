@@ -858,6 +858,7 @@ impl State {
 
     /// An Xwayland's surface is gone: it no longer waits, nor is any window's.
     pub(crate) fn x11_surface_destroyed(&mut self, surface: &WlSurface) {
+        self.unshown_surface_stops_waiting(surface);
         let mut unpaired = Vec::new();
         for (&server, record) in &mut self.x11.servers {
             if let Some(window) = record.pairing.surface_destroyed(surface) {
@@ -924,6 +925,8 @@ impl State {
             toplevel.waiting_activation = activation;
             toplevel
         });
+        // Its frames come as a window's from now on.
+        self.unshown_surface_stops_waiting(&surface);
         self.x11_try_open(&surface);
     }
 

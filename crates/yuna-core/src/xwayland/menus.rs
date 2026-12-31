@@ -248,15 +248,15 @@ impl State {
         let Some(x11_window) = record.windows.get(&window) else {
             return;
         };
-        let showable = x11_window.mapped
-            && x11_window.override_redirect
-            && record
-                .pairing
-                .surface(window)
-                .is_some_and(|surface| surface.is_alive() && has_buffer(surface));
+        let showable = record
+            .pairing
+            .surface(window)
+            .filter(|_| x11_window.mapped && x11_window.override_redirect)
+            .filter(|surface| surface.is_alive() && has_buffer(surface))
+            .cloned();
         let client = x11_window.client;
         match (showable, x11_window.menu.is_some()) {
-            (true, false) => {
+            (Some(surface), false) => {
                 if self
                     .x11
                     .servers
@@ -271,8 +271,12 @@ impl State {
                 }
                 self.x11_set_menu(server, window, Some(place));
                 self.x11_redraw(server);
+                // Its frames come as a menu's from now on.
+                if self.unshown_surface_stops_waiting(&surface) {
+                    self.arm_hidden_frames();
+                }
             }
-            (false, true) => {
+            (None, true) => {
                 self.x11_set_menu(server, window, None);
                 self.x11_redraw(server);
                 self.x11_show_waiting_menus(server);
@@ -605,19 +609,18 @@ impl State {
     /// A commit of `surface`, an Xwayland surface that is no managed window's: an
     /// override-redirect window's may show or hide it, and arms what its window's commits arm,
     /// or, drawn alone, the refresh of each output that shows it; on none, its content update is
-    /// discarded and its frame callbacks wait for the hidden windows' deadline.
+    /// discarded and its frame callbacks wait for the hidden windows' deadline. So do those of a
+    /// window that Yuna shows nowhere: past a cap, or not known yet.
     pub(crate) fn x11_menu_committed(&mut self, surface: &WlSurface) {
-        let Some((server, window)) = self.x11_window_of_surface(surface) else {
-            return;
-        };
-        self.x11_update_menu(server, window);
-        let Some(place) = self
-            .x11
-            .servers
-            .get(&server)
-            .and_then(|record| record.windows.get(&window))
-            .and_then(|x11_window| x11_window.menu)
-        else {
+        let shown = self
+            .x11_window_of_surface(surface)
+            .and_then(|(server, window)| {
+                self.x11_update_menu(server, window);
+                let record = self.x11.servers.get(&server)?;
+                Some((server, window, record.windows.get(&window)?.menu?))
+            });
+        let Some((server, window, place)) = shown else {
+            self.unshown_surface_waits(surface);
             return;
         };
         match place {

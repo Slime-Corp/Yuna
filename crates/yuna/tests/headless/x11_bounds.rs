@@ -661,12 +661,14 @@ fn unmapped_windows_hold_at_most_the_debts_figure() {
 /// [`MAX_PROPERTIES_PER_CLIENT`], ADR-0131's figure for one X11 client's windows in the layout,
 /// 1,000, bounds the windows whose properties Yuna follows: an X11 client makes 1,000 windows it
 /// does not map, then a thousand and first, which it maps. That one is followed without its
-/// properties and counts as past its client's limit: X11 maps it, and it never shows. The first
-/// of the thousand, mapped after it, shows.
+/// properties and counts as past its client's limit: X11 maps it, and it never shows, yet its
+/// surface gets its frame callbacks, by which Xwayland paces its program. The first of the thousand,
+/// mapped after it, shows.
 #[test]
 fn a_window_past_its_clients_thousand_followed_never_shows() {
     let mut seat = X11Seat::new("past-thousand", &[at_1_5()], ClockMode::Real, off());
     let client = seat.client();
+    let called_back = seat.compositor.counters().frame_callbacks;
     let (client, first) = step(&mut seat.compositor, client, |client| {
         let fail = |e: x11rb::errors::ConnectionError| e.to_string();
         let mut first = None;
@@ -688,6 +690,11 @@ fn a_window_past_its_clients_thousand_followed_never_shows() {
             |event| matches!(event, Event::MapNotify(mapped) if mapped.window == past),
         )?;
         first.ok_or_else(|| "no window made".to_owned())
+    });
+    // No other window is mapped: the callbacks are its own.
+    let what = "the window past the limit gets its frame callbacks";
+    wait(&mut seat.compositor, what, |compositor| {
+        (compositor.counters().frame_callbacks > called_back).then_some(())
     });
     // The manager handles X11's events in their order: once a window mapped after it shows, the
     // one past the limit had its turn.
