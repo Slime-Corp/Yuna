@@ -75,6 +75,16 @@
 //!     its work from then on.
 //!   - Class: normal. Clock: none; on the manual clock the loop does its work in its place.
 //!
+//! - **[`Task::Cursors`]**, `yuna-cursors`, on the real clock, one at a time (`drawing/named_cursors.rs`).
+//!   - Owner: the state, whose captures show the cursor that a program names.
+//!   - Inbox: none; it reads one cursor of the theme, sends it on a channel that holds it, by a ping,
+//!     and ends.
+//!   - Stop: joined when the compositor drops, within its bound; past it, detached: it holds the file
+//!     that it reads, and nothing else.
+//!   - Failure: contained; Yuna's own arrow shows in its place. One that the disk keeps is waited for a quarter
+//!     of a second, then no other is read until it ends.
+//!   - Class: normal. Clock: none; on the manual clock the loop reads in its place.
+//!
 //! - **[`Task::Sweep`]**, `yuna-sweep`, in `yuna mcp`'s front (`yuna-mcp/src/front/`), which has no state
 //!   thread: its process's first thread runs it.
 //!   - Owner: the front.
@@ -123,6 +133,8 @@ pub enum Task {
     GpuWatch,
     /// What makes captures' memory, waits for the GPU to copy them and writes them to their clients.
     Captures,
+    /// What reads a cursor that a program names from its theme's files.
+    Cursors,
     /// The sweep of the folders that killed Yunas left, in `yuna mcp`'s front.
     Sweep,
 }
@@ -137,6 +149,7 @@ impl Task {
             Task::Encoder => "yuna-capture".to_owned(),
             Task::GpuWatch => "yuna-gpu".to_owned(),
             Task::Captures => "yuna-copies".to_owned(),
+            Task::Cursors => "yuna-cursors".to_owned(),
             Task::Sweep => "yuna-sweep".to_owned(),
         };
         // Every name is ASCII, so any byte is a character's boundary.
@@ -158,6 +171,8 @@ impl Task {
             Task::GpuWatch => Duration::from_secs(1),
             // The same while the GPU copies; else milliseconds, what it makes or writes.
             Task::Captures => Duration::from_secs(1),
+            // Milliseconds; only a disk that does not answer takes longer, for nobody any more.
+            Task::Cursors => Duration::from_millis(100),
             // Seconds on a loaded disk; the seats' homes may hold anything. Only the front's exit
             // waits, its client answered and its Yunas ended.
             Task::Sweep => Duration::from_secs(5),
@@ -253,6 +268,7 @@ mod tests {
             Task::Encoder,
             Task::GpuWatch,
             Task::Captures,
+            Task::Cursors,
             Task::Sweep,
             Task::X11Manager(SeatId(u64::MAX)),
         ] {

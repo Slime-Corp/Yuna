@@ -339,12 +339,16 @@ impl SceneFeed {
         let root = root.ok_or_else(|| no_frame(id, "it has no node"))?;
         let mut picture = std::mem::take(&mut self.at_pointer);
         picture.clear();
-        for (surface, corner) in &shown.surfaces {
-            if let Some(surface) = state.wl_surface_of(surface) {
+        for at_pointer in &shown.surfaces {
+            if let Some(surface) = state.wl_surface_of(&at_pointer.surface) {
+                let place = (at_pointer.corner, at_pointer.x11_scale);
                 let surfaces = &mut self.surfaces;
                 self.reader
-                    .read_at_pointer(&surface, *corner, scale, &mut picture, surfaces);
+                    .read_at_pointer(&surface, place, scale, &mut picture, surfaces);
             }
+        }
+        if let Some(named) = &shown.named {
+            self.reader.read_named_cursor(named, scale, &mut picture);
         }
         self.batch.clear();
         let nodes = tree::add_at_pointer(&mut self.scene, &mut self.batch, root, &picture);
@@ -459,6 +463,14 @@ impl Drawing {
     pub(crate) fn surface_emptied(&mut self, surface: &WlSurface) {
         if let Some(feed) = &mut self.scene_feed {
             feed.surface_emptied(surface);
+        }
+    }
+
+    /// No capture shows the cursor that a client names any more.
+    pub(crate) fn named_cursor_hidden(&mut self) {
+        self.buffers_changed = true;
+        if let Some(feed) = &mut self.scene_feed {
+            feed.reader.named_cursor_hidden();
         }
     }
 

@@ -17,8 +17,9 @@ const MOST_ENTRIES: u32 = 0x1_0000;
 /// The bytes of a picture's own header: its length, its type, its subtype, its version, its width, its height, its
 /// hotspot's two coordinates, its delay.
 const PICTURE_HEADER_LENGTH: usize = 9 * 4;
-/// The largest side of a picture: eight times the largest that the themes known have, 128. libXcursor takes 32,767.
-const LARGEST_SIDE: u32 = 1024;
+/// The largest side of a picture that is read, in pixels: eight times the largest that the themes known have, 128.
+/// libXcursor takes 32,767.
+pub const LARGEST_SIDE: u32 = 1024;
 /// The most bytes that the pixels of one cursor take, all its pictures together: some 128 of 256 by 256.
 const MOST_BYTES: usize = 32 << 20;
 

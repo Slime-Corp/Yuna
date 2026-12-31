@@ -584,7 +584,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for InputState {
                 ));
             }
             "wp_cursor_shape_manager_v1" => {
-                state.cursor_shapes = Some(registry.bind(name, 1, qh, ()));
+                state.cursor_shapes = Some(registry.bind(name, version.min(2), qh, ()));
             }
             "wl_data_device_manager" => {
                 state.data_device_manager = Some(registry.bind(name, version.min(3), qh, ()));

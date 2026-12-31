@@ -46,11 +46,14 @@ pub(crate) struct Story {
 
 impl Story {
     pub(crate) fn new(clock: ClockMode) -> Story {
-        let mut compositor = Compositor::new(Config {
+        Story::with(Config {
             clock,
             ..crate::of_an_agents_seat()
         })
-        .expect("the compositor starts");
+    }
+
+    pub(crate) fn with(config: Config) -> Story {
+        let mut compositor = Compositor::new(config).expect("the compositor starts");
         let output = compositor
             .add_output(small_output())
             .expect("the seat's output");

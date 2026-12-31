@@ -308,6 +308,7 @@ impl Driver {
                 ..Settings::default()
             },
             xwayland: None,
+            cursor_theme: None,
             check_scene: false,
         })
         .map_err(|e| format!("Yuna does not start: {e}"))?;

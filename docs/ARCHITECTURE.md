@@ -115,7 +115,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-seat` | the rules of a seat: focus, held keys and buttons, grabs, what a client that stopped reading is owed ([rules](rules/seat.md)) | `yuna-types` |
 | `yuna-clock` | the time, real or manual, and a set of deadlines, each armed once at most; its user names them | nothing |
 | `yuna-loop` | the event loop: descriptors, timers, wakes and bounded channels, each with its name, served in rounds ([rules](rules/event-loop.md)); level 2 of the map | `yuna-clock`, rustix |
-| `yuna-cursor` | the machine's cursor themes: the pictures of a cursor that a program only names, read from files, so called from a task; not wired yet ([M2.26](plan/m2.26-cursor-themes.md)); level 2 of the map | rustix |
+| `yuna-cursor` | the machine's cursor themes: the pictures of a cursor that a program only names, or Yuna's own arrow; a theme is read from files, so from a task (`drawing/named_cursors.rs`); level 2 of the map | rustix |
 | `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
 | `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
@@ -321,6 +321,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`capture.rs`](../crates/yuna-core/src/drawing/capture.rs) | captures: which frame, which pixels, the image's mapping |
 | [`captures_out.rs`](../crates/yuna-core/src/drawing/captures_out.rs), [`capture_task.rs`](../crates/yuna-core/src/drawing/capture_task.rs) | captures from their frame's end to their answer: the copies given to the GPU; the task that finishes them |
 | [`at_pointer.rs`](../crates/yuna-core/src/drawing/at_pointer.rs) | what shows at the pointer, a cursor or a drag's icon, for the captures that ask it |
+| [`named_cursors.rs`](../crates/yuna-core/src/drawing/named_cursors.rs) | the cursors that programs only name: read from the theme on the task `yuna-cursors`, kept, and which picture shows |
 | [`screencopy.rs`](../crates/yuna-core/src/screencopy.rs) | `ext-image-copy-capture-v1`, on captures |
 | [`wlr_screencopy.rs`](../crates/yuna-core/src/wlr_screencopy.rs) | `wlr-screencopy-unstable-v1`, on captures |
 | [`colour/`](../crates/yuna-core/src/colour/mod.rs) | `color-management-v1`: what outputs announce and surfaces declare |
@@ -1002,6 +1003,8 @@ A capture copies an output's *newest frame*
 draws, if one is armed, else the frame its buffer holds. Nothing is drawn for a capture, but what shows at the
 pointer for one that asks it: the refresh that gives its frame draws it apart, over what the output shows there, and the copy
 lays it over the output's image ([`at_pointer.rs`](../crates/yuna-core/src/drawing/at_pointer.rs)).
+A cursor that a program only names is read from the machine's theme by a task of one read, `yuna-cursors`, which the capture waits for
+([`named_cursors.rs`](../crates/yuna-core/src/drawing/named_cursors.rs)).
 [`capture.rs`](../crates/yuna-core/src/drawing/capture.rs) holds what each shows and when it is taken.
 
 No frame waits for one. As the frame it shows ends, before the output is drawn again, the loop gives
@@ -1406,7 +1409,7 @@ and each test file's documentation says what the file covers.
   on `yuna-loop`, and compares what ran, in which order.
 - **The cursor themes**: `crates/yuna-cursor/tests/`: `pictures.rs`, a cursor's file, right, faulty or hostile; `themes.rs`, which
   theme's cursor is found. `references/cursor/` gives `yuna-cursor` and libXcursor the same random files and folders, and by hand the
-  machine's own themes.
+  machine's own themes. In the captures: `tests/headless/named_cursors.rs`, with a theme made for the tests.
 - **Wayland's messages**: `crates/yuna-wayland/tests/`: `wire/`, one test per behaviour, libwayland's own cases among them;
   `exhausted.rs`, a program of its own, whose limit of open files it changes; `listening.rs`, the socket. `references/wayland/`
   compares random sessions, the generated types and the trace with libwayland's. `crates/yuna-wayland-generator/tests/` reads

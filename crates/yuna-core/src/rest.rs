@@ -73,6 +73,8 @@ pub enum Source {
     Screen,
     /// A capture's memory was made, or its pixels copied and written (`capture_task.rs`).
     CaptureCopied,
+    /// A cursor that a program names was read from its theme, for a capture (`named_cursors.rs`).
+    CursorRead,
     /// A seat's socket, its Wayland socket or its IPC socket, listens again, after an `accept`
     /// that failed paused it.
     SocketPause,
@@ -90,6 +92,9 @@ pub enum Source {
     /// The clock's timer, due when an X11 program's drag released goes without its source's
     /// drop or leave.
     ClockDrags,
+    /// The clock's timer, due for an animated cursor's next picture, which a capture waits for, or when
+    /// a cursor is not read in time.
+    ClockCursors,
     /// The clock's timer, due when the connections that a seat's socket refused since the last told
     /// are told.
     ClockRefusals,
@@ -172,7 +177,7 @@ pub enum Source {
 
 impl Source {
     /// How many there are.
-    pub const COUNT: usize = 48;
+    pub const COUNT: usize = 50;
 
     /// Every source, in the order results give them.
     pub const ALL: [Source; Source::COUNT] = [
@@ -182,6 +187,7 @@ impl Source {
         Source::FrameDone,
         Source::Screen,
         Source::CaptureCopied,
+        Source::CursorRead,
         Source::SocketPause,
         Source::IpcSocket,
         Source::ClockRefresh,
@@ -189,6 +195,7 @@ impl Source {
         Source::ClockHiddenFrames,
         Source::ClockX11Answers,
         Source::ClockDrags,
+        Source::ClockCursors,
         Source::ClockRefusals,
         Source::ClockX11Manager,
         Source::StopSignal,
@@ -235,6 +242,7 @@ impl Source {
             Source::FrameDone => "frame_done",
             Source::Screen => "screen",
             Source::CaptureCopied => "capture_copied",
+            Source::CursorRead => "cursor_read",
             Source::SocketPause => "socket_pause",
             Source::IpcSocket => "ipc_socket",
             Source::ClockRefresh => "clock_refresh",
@@ -242,6 +250,7 @@ impl Source {
             Source::ClockHiddenFrames => "clock_hidden_frames",
             Source::ClockX11Answers => "clock_x11_answers",
             Source::ClockDrags => "clock_drags",
+            Source::ClockCursors => "clock_cursors",
             Source::ClockRefusals => "clock_refusals",
             Source::ClockX11Manager => "clock_x11_manager",
             Source::StopSignal => "stop_signal",
@@ -288,7 +297,7 @@ impl Source {
     /// which one of its clients had something. The others are Yuna's own parts: the fences of every
     /// client's drawing, watched together, the ends of every output's frames, the signals,
     /// the test seams' waker, MCP's input and output, its encoders, its waiting calls and its
-    /// captures' timers, the throttle every program shares, the hidden windows', the X11
+    /// captures' timers, the cursors read and their next pictures, the throttle every program shares, the hidden windows', the X11
     /// answers' and the drags' deadlines.
     pub fn serves_a_seat(self) -> bool {
         matches!(

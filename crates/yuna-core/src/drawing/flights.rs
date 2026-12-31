@@ -493,6 +493,9 @@ impl State {
 
     /// Lets `drawn` go, which its output no longer holds, once the GPU uses nothing of it.
     pub(crate) fn let_go_of_drawn_at_pointer(&mut self, drawn: DrawnAtPointer) {
+        if drawn.shown.named.is_some() {
+            self.drawing.named_cursor_hidden();
+        }
         match drawn.given {
             Some(given) => self.drawing.frames_out.aside.push((given, drawn.target)),
             None => self.let_go_of_image(drawn.target),

@@ -27,6 +27,8 @@ tracing-subscriber.workspace = true
 x11rb.workspace = true
 yuna-clock = { path = "../yuna-clock" }
 yuna-colour = { path = "../yuna-colour" }
+# The pictures of the cursors that programs only name.
+yuna-cursor = { path = "../yuna-cursor" }
 # The virtual screens; `src/compositor.rs` alone names it (docs/rules/outputs.md).
 yuna-headless = { path = "../yuna-headless" }
 yuna-ipc = { path = "../yuna-ipc" }

@@ -320,7 +320,8 @@ impl CaptureTask {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ended;
 
-struct PingedAtTheEnd(Waker);
+/// Wakes the loop once dropped.
+pub(crate) struct PingedAtTheEnd(pub Waker);
 
 impl Drop for PingedAtTheEnd {
     fn drop(&mut self) {

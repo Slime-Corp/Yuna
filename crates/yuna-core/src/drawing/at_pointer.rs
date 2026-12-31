@@ -1,5 +1,5 @@
-//! What shows at the pointer, for the captures that ask it: the cursor that a client draws, over the
-//! icon of the drag that the pointer leads ([the captures](../../../docs/rules/captures.md)).
+//! What shows at the pointer, for the captures that ask it: the cursor that a client draws, or that it
+//! names and the machine's theme draws (`named_cursors.rs`), over the icon of the drag that the pointer leads ([the captures](../../../docs/rules/captures.md)).
 //!
 //! An output's image holds neither, so that a pointer that moves costs its output no frame, and a
 //! capture that does not ask them is a copy of that image. For one that asks them, the refresh that
@@ -10,14 +10,13 @@
 //! What shows at the pointer is part of what such a capture has of its output ([`Shown`]): a pointer
 //! that moves, a cursor that changes or a drag that ends is something new for the ones that wait for
 //! news ([`State::reconsider_waiting_captures`]), and for no other.
-//!
-//! A cursor that a client names rather than draws shows nothing yet.
 
 use yuna_render::Over;
 use yuna_types::{FrameId, PixelRect};
 use yuna_wayland::ObjectId;
 
-use crate::drawing::render::Target;
+use crate::drawing::named_cursors::NamedShown;
+use crate::drawing::render::{Target, x11_surface_size};
 use crate::drawing::scene::{GivenFrame, SurfaceShown};
 use crate::output::OutputState;
 use crate::seat_protocol::Cursor;
@@ -29,12 +28,24 @@ const NOT_DRAWN: &str = "the pointer could not be drawn";
 /// What shows at the pointer on an output.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AtPointer {
-    /// Its surfaces, back to front, each with the output's pixel where its top-left corner lies.
-    pub surfaces: Vec<(ObjectId, (i32, i32))>,
+    /// Its surfaces, back to front.
+    pub surfaces: Vec<SurfaceAtPointer>,
     /// What each surface of their trees shows.
     shown: Vec<SurfaceShown>,
+    /// The cursor that a client names, over them.
+    pub named: Option<NamedShown>,
     /// The output's pixels that hold them.
     pub rect: PixelRect,
+}
+
+/// A cursor or a drag's icon that a client draws.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SurfaceAtPointer {
+    pub surface: ObjectId,
+    /// The output's pixel where its top-left corner lies.
+    pub corner: (i32, i32),
+    /// XWayland's scale, where it is another than 1: its size is then in X11 pixels.
+    pub x11_scale: Option<f64>,
 }
 
 /// What a capture has of an output: what a later one of the same client is new against.
@@ -96,44 +107,75 @@ impl State {
             Cursor::Surface { surface, hotspot } => {
                 Some((surface.clone(), (-hotspot.0, -hotspot.1)))
             }
+            // The other comes from the theme, below.
             Cursor::Hidden | Cursor::Named(_) => None,
         };
+        let named = self.named_at_pointer(index);
         let (mut surfaces, mut shown) = (Vec::new(), Vec::new());
         // The pixels that hold them all: left, top, right, bottom.
         let mut held: Option<[f64; 4]> = None;
-        for (id, from_pointer) in [self.x11.drags.icon(), cursor].into_iter().flatten() {
-            let bounds = self
-                .wl_surface_of(&id)
-                .and_then(|surface| crate::drawing::scene::shown_in(&surface, &mut shown));
-            let Some([left, top, right, bottom]) = bounds else {
-                continue;
-            };
-            let x = ((place.x + from_pointer.0 - output.rect.x) * scale).round();
-            let y = ((place.y + from_pointer.1 - output.rect.y) * scale).round();
-            // A pixel more on each side, whichever way its edges round.
+        let mut hold = |[left, top, right, bottom]: [f64; 4]| {
             let [left, top, right, bottom] = [
-                (x + (left * scale).floor() - 1.0).max(0.0),
-                (y + (top * scale).floor() - 1.0).max(0.0),
-                (x + (right * scale).ceil() + 1.0).min(f64::from(width)),
-                (y + (bottom * scale).ceil() + 1.0).min(f64::from(height)),
+                left.max(0.0),
+                top.max(0.0),
+                right.min(f64::from(width)),
+                bottom.min(f64::from(height)),
             ];
-            if left >= right || top >= bottom {
-                continue;
-            }
-            surfaces.push((id, (x as i32, y as i32)));
-            held = Some(held.map_or([left, top, right, bottom], |held| {
-                [
+            let shows = left < right && top < bottom;
+            if shows {
+                let held = held.get_or_insert([left, top, right, bottom]);
+                *held = [
                     held[0].min(left),
                     held[1].min(top),
                     held[2].max(right),
                     held[3].max(bottom),
-                ]
-            }));
+                ];
+            }
+            shows
+        };
+        for (id, from_pointer) in [self.x11.drags.icon(), cursor].into_iter().flatten() {
+            let Some(surface) = self.wl_surface_of(&id) else {
+                continue;
+            };
+            let bounds = crate::drawing::scene::shown_in(&surface, &mut shown);
+            let Some([left, top, mut right, mut bottom]) = bounds else {
+                continue;
+            };
+            let x11_scale = self.x11_scale_of(&id);
+            if let Some(x11_scale) = x11_scale
+                && let Some(size) = x11_surface_size(&surface, x11_scale)
+            {
+                // The bounds are in whole logical units, which its size may not be.
+                right = f64::from(size.w) / x11_scale;
+                bottom = f64::from(size.h) / x11_scale;
+            }
+            let x = ((place.x + from_pointer.0 - output.rect.x) * scale).round();
+            let y = ((place.y + from_pointer.1 - output.rect.y) * scale).round();
+            // A pixel more on each side, whichever way its edges round.
+            let shows = hold([
+                x + (left * scale).floor() - 1.0,
+                y + (top * scale).floor() - 1.0,
+                x + (right * scale).ceil() + 1.0,
+                y + (bottom * scale).ceil() + 1.0,
+            ]);
+            if shows {
+                surfaces.push(SurfaceAtPointer {
+                    surface: id,
+                    corner: (x as i32, y as i32),
+                    x11_scale,
+                });
+            }
+        }
+        if let Some(NamedShown { picture, corner }) = &named {
+            let (x, y) = (f64::from(corner.0), f64::from(corner.1));
+            let (width, height) = (picture.picture.width, picture.picture.height);
+            hold([x, y, x + f64::from(width), y + f64::from(height)]);
         }
         let [left, top, right, bottom] = held?;
         Some(AtPointer {
             surfaces,
             shown,
+            named,
             rect: PixelRect {
                 x: left as u32,
                 y: top as u32,
@@ -191,6 +233,10 @@ impl State {
     ) -> Result<(), crate::Error> {
         let size = (shown.rect.width, shown.rect.height);
         let last = self.outputs[index].at_pointer.take();
+        let showed_named = last.as_ref().is_some_and(|last| last.shown.named.is_some());
+        if showed_named && shown.named.is_none() {
+            self.drawing.named_cursor_hidden();
+        }
         let mut target = match last {
             Some(last) if last.given.is_none() && last.target.canvas.size() == size => last.target,
             last => {
@@ -208,13 +254,14 @@ impl State {
         let given = match self.draw_over_output(index, &shown, &mut target) {
             Ok(given) => given,
             Err(error) => {
+                self.drawing.named_cursor_hidden();
                 self.let_go_of_image(target);
                 return Err(error);
             }
         };
         let drawn = given.frame;
         target.holds(drawn);
-        let surfaces: Vec<_> = shown.surfaces.iter().map(|(id, _)| id.clone()).collect();
+        let surfaces: Vec<_> = shown.surfaces.iter().map(|it| it.surface.clone()).collect();
         self.outputs[index].at_pointer = Some(DrawnAtPointer {
             frame,
             shown,
