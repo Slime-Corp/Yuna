@@ -823,8 +823,25 @@ struct Animation {
     due_without_frame: u32,
     /// The most such rounds in a row.
     most_due_without_frame: u32,
+    /// Each of the rounds that `due_without_frame` counts, then of those that `most_due_without_frame`
+    /// does: what a failure needs to tell its cause.
+    due_rounds: Vec<DueRound>,
+    most_due_rounds: Vec<DueRound>,
     /// The longest round, in CPU time of Yuna's thread.
     longest_round: Duration,
+}
+
+/// A round that ended without the sentinel's frame, which was due.
+#[derive(Debug, Clone)]
+#[allow(dead_code, reason = "read by its `Debug`, as the story fails")]
+struct DueRound {
+    /// How long after the frame was asked it began.
+    asked_ago: Duration,
+    lasted: Duration,
+    /// How late Yuna's next deadline was as it began; none when it was to come, or none was armed.
+    deadline_late: Option<Duration>,
+    /// Whether the GPU drew a frame as it began, and as it ended.
+    drawing: (bool, bool),
 }
 
 impl Animation {
@@ -838,6 +855,8 @@ impl Animation {
             asked: Instant::now(),
             due_without_frame: 0,
             most_due_without_frame: 0,
+            due_rounds: Vec::new(),
+            most_due_rounds: Vec::new(),
             longest_round: Duration::ZERO,
         }
     }
@@ -845,9 +864,13 @@ impl Animation {
     /// One round of the loop, then the sentinel's next frame asked if its callback came.
     fn round(&mut self, compositor: &mut Compositor, sentinel: &mut Client) {
         let began = Instant::now();
+        let drew = compositor.is_drawing();
+        let deadline = compositor.next_deadline();
+        let deadline_late = deadline.and_then(|at| compositor.now().checked_sub(at));
         let before = thread_cpu_time();
         pump(compositor);
         let took = thread_cpu_time().saturating_sub(before);
+        let lasted = began.elapsed();
         self.longest_round = self.longest_round.max(took);
         let frames = sentinel.window(self.window).frames.len();
         sentinel.read_events();
@@ -857,9 +880,19 @@ impl Animation {
             sentinel.send();
             self.asked = Instant::now();
             self.due_without_frame = 0;
+            self.due_rounds.clear();
         } else if began >= self.asked + 2 * SENTINEL_PERIOD {
             self.due_without_frame += 1;
-            self.most_due_without_frame = self.most_due_without_frame.max(self.due_without_frame);
+            self.due_rounds.push(DueRound {
+                asked_ago: began.saturating_duration_since(self.asked),
+                lasted,
+                deadline_late,
+                drawing: (drew, compositor.is_drawing()),
+            });
+            if self.due_without_frame > self.most_due_without_frame {
+                self.most_due_without_frame = self.due_without_frame;
+                self.most_due_rounds.clone_from(&self.due_rounds);
+            }
         }
     }
 }
@@ -988,8 +1021,9 @@ fn five_thousand_windows_and_menus_hold_the_caps_and_stall_no_frame() {
     );
     assert!(
         animation.most_due_without_frame <= MOST_DUE_WITHOUT_FRAME,
-        "{} rounds in a row, each begun when the sentinel's frame was due, ended without it",
-        animation.most_due_without_frame
+        "{} rounds in a row, each begun when the sentinel's frame was due, ended without it: {:?}",
+        animation.most_due_without_frame,
+        animation.most_due_rounds
     );
     if !cfg!(debug_assertions) {
         assert!(
