@@ -68,7 +68,8 @@ and the seat are done. Three milestones of 2b that touch neither begin before ([
 ## The order of Stage 2b
 
 Chosen by the owner on 2026-12-31, at a framing session that built nothing. Rules: [the session](../rules/session.md), [the lock](../rules/session-lock.md#not-built-yet),
-[the configuration](../rules/configuration.md). A rough size: 14 to 18 milestones, some of these being cut as they begin.
+[the configuration](../rules/configuration.md). They change [ADR-0139](../adr/0139-stage-2-in-three-gated-parts-2as-path-revised.md) (two monitors, not one) and
+[ADR-0107](../adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md) (a shell without a patch: from 2c). A rough size: 14 to 18 milestones, some of these being cut as they begin.
 
 | When | Milestones |
 |---|---|

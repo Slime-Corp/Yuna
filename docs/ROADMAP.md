@@ -176,7 +176,6 @@ audit.
 
 | Topic | Decided at |
 |---|---|
-| The KDL reader | the milestone that reads the configuration |
 | The games' band: its floor and smoothing | Stage 4, on the light sensor's figures |
 | How a film's rate is known | Stage 5 |
 | The session's Yuna's priority turned on or not | Stage 2b, on its measure ([ADR-0135](adr/0135-priority-against-a-game-amds-master-override-turned-on-at-2b-on-a-measure.md)) |

@@ -84,7 +84,7 @@ locker keeps its seat locked.
 - **A key brings a dead locker back; `yuna unlock` is the last way, typed on a text console (owner)**. Yuna takes it only while no locker
   lives, from a process whose logind session is the same user's, local, and on a console. Refused: logind's `Unlock`, which any
   program of the user may ask without a password, unnamed; and no way at all.
-- **A locker is judged frozen only once it has answered before**: by `xdg_wm_base`'s ping where it binds it, else by a new `configure` of its surface, which
-  it may answer late. It is asked when it should answer, never by a timer at rest.
+- **A frozen locker counts as dead**: asked by `xdg_wm_base`'s ping where it binds it, else by a new `configure` of its surface, which
+  it may answer late: one that never answered yet has longer. It is asked at a key, never by a timer at rest.
 
 This page was written with M2.27.

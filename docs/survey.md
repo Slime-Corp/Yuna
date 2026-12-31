@@ -1496,7 +1496,7 @@ Steam and Discord.
 - The kernel's input: 7.5 gives a pen's twist an axis of its own, `ABS_TWIST`, that Wacom's driver now
   reports, and wakes a `hidraw` reader whose access is revoked
   ([pull](https://github.com/torvalds/linux/commit/2bab49aaa), 2026-12-21); the rest is drivers and
-  fixes. *Nothing: a tablet's axes reach Yuna through libinput, at Stage 2b.*
+  fixes. *Nothing: a tablet's axes reach Yuna through libinput, at Stage 2c.*
 - [Mesa 26.3.3](https://docs.mesa3d.org/relnotes/26.3.3.html) (2026-12-21): two overflows of llvmpipe,
   on which Yuna draws without a GPU, a dmabuf of Intel's driver that KWin refused, AMD's anti-lag that
   held a game at 20 frames a second. llvmpipe's shortcut that reads the wrong colour is not among its
