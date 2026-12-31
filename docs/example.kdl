@@ -1,5 +1,5 @@
 // The configuration of a Yuna desktop, in KDL 2.0. Yuna reads it once, as it starts, and never writes it.
-// A key left out keeps its default. A key that Yuna does not know is an error, and the rest of the file holds.
+// A setting left out keeps its default. One that Yuna does not know is an error, and the rest of the file holds.
 // Sizes and positions are in logical pixels.
 
 // ---- Screens ----
@@ -14,7 +14,7 @@ output "DP-1" {
     scale 1.0
     position x=2560 y=0 // DP-2 is 3840 / 1.5 = 2560 wide
     // transform "90" // turned by 90 degrees, counter-clockwise; or "180", "270"
-    // off // left dark, without a workspace
+    // off // left dark, as if it were unplugged
 }
 
 // A named workspace always exists, on its own screen: here, odd ones on the large one, even ones on the other.
@@ -76,6 +76,7 @@ layout {
         proportion 0.66667
     }
 
+    // Not drawn yet: borders come with the effects.
     border {
         width 2
         active-color "#3a3a3a"
@@ -100,9 +101,12 @@ spawn-at-startup "awww-daemon"
 
 // ---- Keys ----
 //
-// A line is a key, then one action between braces. An action has the same name here and in `yuna msg`.
-// Mod is the Super key. A letter or a digit is the key that types it without Shift.
-// A held key repeats, unless `repeat=#false`. `allow-when-locked=#true` lets it work on the lock screen.
+// A line is a key, then one action between braces. An action has the same name here and in `yuna msg`, which writes it
+// with underscores. This block takes the place of Yuna's own keys: a key that is not here does nothing.
+// Mod is the Super key. A key is named by what it types without Shift; if none types it so, it is the one at that
+// place on a US keyboard.
+// Held, a key repeats what begins with `focus`, `move` or `change`, and the rest only with `repeat=#true`.
+// `allow-when-locked=#true` lets it work on the lock screen.
 // Ctrl+Alt+F1 to F12 always change the console: they are not set here.
 
 binds {
@@ -130,7 +134,7 @@ binds {
     Mod+Alt+Right { focus "down" wrap=#true; }
     Mod+Alt+Left { focus "up" wrap=#true; }
     // Between floating windows and the others.
-    Mod+Shift+T repeat=#false { switch-focus-floating; }
+    Mod+Shift+T { switch-focus-floating; }
 
     // Move
     Mod+Shift+Left { move-focused "left"; }
@@ -173,11 +177,11 @@ binds {
     Mod+Shift+K { move-window-to-workspace-relative "up"; }
     Mod+Shift+J { move-window-to-workspace-relative "down"; }
     // A special workspace is hidden, and shows over the others.
-    Mod+X repeat=#false { toggle-special "notes"; }
+    Mod+X { toggle-special "notes"; }
     Mod+Shift+X { move-window-to-special "notes"; }
 
     // One window
-    Mod+Q repeat=#false { close-window; }
+    Mod+Q { close-window; }
     Mod+V { toggle-floating; }
     Mod+F { toggle-full-width; }
     Mod+Ctrl+F { toggle-full-width; }
@@ -191,26 +195,26 @@ binds {
     Mod+Shift+Minus { change-height "-10%"; }
     Mod+Shift+Equal { change-height "+10%"; }
     // In dwindle, side by side or one above the other.
-    Mod+Alt+R repeat=#false { turn-split; }
+    Mod+Alt+R { turn-split; }
     // A floating window shown over every workspace of its screen.
-    Mod+Alt+P repeat=#false { toggle-pinned; }
+    Mod+Alt+P { toggle-pinned; }
     Mod+Alt+H { move-window-to-output "left"; }
     Mod+Alt+L { move-window-to-output "right"; }
 
     // The session
-    // Mod+Alt+Space repeat=#false { switch-keyboard-layout "next"; }
+    // Mod+Alt+Space { switch-keyboard-layout "next"; }
     Mod+Escape { lock; }
-    Mod+Shift+Escape repeat=#false { log-out; }
+    Mod+Shift+Escape { log-out; }
     // A key or the mouse turns them on again.
-    Mod+Alt+Escape repeat=#false { turn-off-outputs; }
+    Mod+Alt+Escape { turn-off-outputs; }
 
     // Sound, light, music
-    XF86AudioRaiseVolume allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "volume" "up"; }
-    XF86AudioLowerVolume allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "volume" "down"; }
+    XF86AudioRaiseVolume repeat=#true allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "volume" "up"; }
+    XF86AudioLowerVolume repeat=#true allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "volume" "down"; }
     XF86AudioMute allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "volume" "mute"; }
     XF86AudioMicMute allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "microphone" "mute"; }
-    XF86MonBrightnessUp allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "brightness" "up"; }
-    XF86MonBrightnessDown allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "brightness" "down"; }
+    XF86MonBrightnessUp repeat=#true allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "brightness" "up"; }
+    XF86MonBrightnessDown repeat=#true allow-when-locked=#true { spawn "amane" "ipc" "call" "osd" "brightness" "down"; }
     XF86AudioNext allow-when-locked=#true { spawn "playerctl" "next"; }
     XF86AudioPrev allow-when-locked=#true { spawn "playerctl" "previous"; }
     XF86AudioPlay allow-when-locked=#true { spawn "playerctl" "play-pause"; }
