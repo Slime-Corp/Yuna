@@ -2,10 +2,10 @@
 //! ([the rules](../../../../docs/rules/protocol-modules.md)): the viewport of each surface, which part
 //! of its buffer it shows and how large it is.
 //!
-//! A viewport is double-buffered: what a request writes applies with the surface's next commit. A value
-//! that is nonsense is refused as it comes. What depends on the rest of the commit, a source out of the
-//! buffer or of a size not whole, is an error once it applied ([`Viewporter::check_applied`]), as the
-//! protocol says: only then is the buffer known.
+//! A viewport is double-buffered: what a request writes applies with the surface's next commit. Its
+//! values are checked as they come, its source's size as a commit is asked ([`Viewporter::pre_commit`]),
+//! and that its source lies in the buffer once a commit applied ([`Viewporter::check_applied`]): only
+//! then is the buffer known.
 
 use std::collections::HashMap;
 
@@ -174,6 +174,19 @@ impl Viewporter {
         record.map_or_else(Viewport::default, |record| *record.state.pending())
     }
 
+    /// The client of `surface` asks for a commit: a protocol error, if it is one.
+    pub(crate) fn pre_commit(&self, surface: &ObjectId) -> Option<ProtocolError> {
+        let record = self.by_surface.get(surface)?;
+        let pending = record.state.pending();
+        if pending.destination.is_some() || pending.source?.has_whole_size() {
+            return None;
+        }
+        Some(ViewportError::BadSize.on(
+            record.object.clone()?,
+            "without a destination, a source needs a whole size",
+        ))
+    }
+
     /// The state of `surface` applied through its commit `commit`, asked only for a surface that has
     /// had a viewport: how it shows its buffer now. None for the others.
     pub(crate) fn surface_applied(
@@ -186,27 +199,21 @@ impl Viewporter {
         Some(*record.state.current())
     }
 
-    /// A commit of `surface` applied, and its buffer was taken: a protocol error, if what applied is
-    /// one. `buffer` gives the buffer's size in surface units, `None` without a buffer; it is asked only
-    /// for a surface with a source.
+    /// A commit of `surface` applied, and its buffer was taken: a protocol error, if the source is out
+    /// of it. `buffer` gives the buffer's size in surface units, `None` without a buffer; it is asked
+    /// only for a surface with a source.
     pub(crate) fn check_applied(
         &self,
         surface: &ObjectId,
         buffer: impl FnOnce() -> Option<(f64, f64)>,
     ) -> Option<ProtocolError> {
         let record = self.by_surface.get(surface)?;
-        let current = record.state.current();
-        let source = current.source?;
+        let source = record.state.current().source?;
         let object = record.object.as_ref()?;
-        if buffer().is_some_and(|(width, height)| !source.is_within(width, height)) {
-            let why = "the source reaches out of the buffer";
-            return Some(ViewportError::OutOfBuffer.on(object.clone(), why));
-        }
-        if current.destination.is_none() && !source.has_whole_size() {
-            let why = "without a destination, a source needs a whole size";
-            return Some(ViewportError::BadSize.on(object.clone(), why));
-        }
-        None
+        let (width, height) = buffer()?;
+        (!source.is_within(width, height)).then(|| {
+            ViewportError::OutOfBuffer.on(object.clone(), "the source reaches out of the buffer")
+        })
     }
 
     pub(crate) fn surface_destroyed(&mut self, surface: &ObjectId) {

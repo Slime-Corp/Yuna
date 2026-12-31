@@ -487,13 +487,13 @@ enum LateNonsense {
     SecondFractionalScale,
     FractionalSourceAlone,
     SourceUnderAPixel,
-    SourceOutsideItsBufferOnceScaled,
+    SourceOutsideItsBuffer,
 }
 
 /// A second viewport or fractional scale object on one surface ends its client by an error on the
-/// global asked, not on the surface; a source of 23.25 x 100, or of 0.5 x 0.5, without a destination, by `bad_size`; and
-/// a source inside a buffer of 200 x 100 at scale 1, but not at the scale 2 of its commit, by
-/// `out_of_buffer`. Each alone, though its viewport was made after its first image.
+/// global asked, not on the surface; a source of 23.25 x 100, or of 0.5 x 0.5, without a destination, by
+/// `bad_size`; and one that reaches out of its buffer, by `out_of_buffer`. Each alone, though its
+/// viewport was made after its first image.
 #[test]
 fn a_viewport_made_late_is_checked_as_one_made_early() {
     let mut compositor = manual_compositor();
@@ -519,7 +519,7 @@ fn a_viewport_made_late_is_checked_as_one_made_early() {
             u32::from(wp_viewport::Error::BadSize),
         ),
         (
-            LateNonsense::SourceOutsideItsBufferOnceScaled,
+            LateNonsense::SourceOutsideItsBuffer,
             "wp_viewport",
             u32::from(wp_viewport::Error::OutOfBuffer),
         ),
@@ -547,9 +547,8 @@ fn a_viewport_made_late_is_checked_as_one_made_early() {
                 leaving.attach(w, 200, 100, BLUE);
                 leaving.commit(w);
             }
-            LateNonsense::SourceOutsideItsBufferOnceScaled => {
-                leaving.window(w).surface.set_buffer_scale(2);
-                leaving.set_viewport_source(w, (50.0, 0.0), (50.5, 50.0));
+            LateNonsense::SourceOutsideItsBuffer => {
+                leaving.set_viewport_source(w, (150.0, 0.0), (50.5, 50.0));
                 leaving.set_viewport_destination(w, 50, 50);
                 leaving.commit(w);
             }

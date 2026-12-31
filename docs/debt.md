@@ -57,9 +57,12 @@ read again.
   output's physical size through fractional scale and a viewport, is scaled when drawn: where its
   window geometry starts inside its surface, its right and bottom edges may blend up to one pixel
   of its margin ([Scale](ARCHITECTURE.md#scale)). Kept: such a client's pixels are scaled anyway.
-- A buffer scale or a transform committed without a new buffer changes nothing drawn until the next one:
-  Smithay takes them with the buffer. Paid at M2.16
-  ([rules](rules/viewports-and-scales.md)).
+- A buffer scale or a transform committed without a new buffer changes nothing until the next one:
+  Smithay takes them with the buffer. A viewport's source right at the new scale and out of the
+  buffer at the old one ends its client. Paid at M2.16 ([rules](rules/viewports-and-scales.md)).
+- Damage whose corner and size are both near 2^31, sent with a turned buffer, overflows in Smithay's
+  `transform_rect_in`: a panic in a debug build, a wrong rectangle in a release. Read on 2026-12-31,
+  not run. Paid at M2.16, which takes the damage off Smithay.
 - The lead's floor and margin, 2 ms and 1 ms, are KWin's, kept at M2.8e: shorter ones missed more
   frames of those recorded, at 1080p and 240 Hz ([measurements](measurements.md)). No 4K frame was
   recorded so. On llvmpipe, the lead sits at its cap, one period.
@@ -830,6 +833,9 @@ Yuna's code were not traced, but where one is named.
   `copy_from_primary_selection_client_reaches_clipboard`). WLCS says its test works only "while Mir
   fails to validate the serial". Kept: the owner's rule
   ([ADR-0219](adr/0219-who-sets-a-selection-the-keyboard-or-a-later-action.md)).
+- **A viewport's source out of a buffer whose scale changed without a new one**
+  (`source_rectangle_out_of_buffer_bounds_raises_protocol_error`) gets `bad_size`, not `out_of_buffer`:
+  the test's source breaks both rules, and Smithay takes a scale with the next buffer. Paid at M2.16.
 - **Decorations.** xdg-decoration's `set_mode` and `unset_mode` are answered with no configure; the two
   tests that make a decoration again stop there. A decoration asked of version 1 after a buffer raises
   no error. Paid at M2.13 (xdg-shell and popups), which takes decorations off Smithay.

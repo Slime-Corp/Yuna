@@ -150,9 +150,8 @@ fn a_viewport_whose_surface_went_can_only_go() {
     assert_eq!(module.records(), (0, 0));
 }
 
-/// The code of the error that the surface's last commit applied is, with a buffer of this size.
-fn check(module: &Viewporter, buffer: Option<(f64, f64)>) -> Option<u32> {
-    let error = module.check_applied(object(SURFACE).id(), || buffer)?;
+fn code_of(error: Option<ProtocolError>) -> Option<u32> {
+    let error = error?;
     assert_eq!(&error.object, object(VIEWPORT).id());
     Some(error.code)
 }
@@ -160,38 +159,31 @@ fn check(module: &Viewporter, buffer: Option<(f64, f64)>) -> Option<u32> {
 #[test]
 fn a_source_of_a_size_not_whole_needs_a_destination() {
     let (mut module, view) = with_viewport();
-    let buffer = Some((200.0, 100.0));
+    let surface = object(SURFACE);
     let bad_size = Some(ViewportError::BadSize as u32);
     ask(&mut module, &view, source(0.5, 0.0, 23.25, 100.0));
-    assert_eq!(check(&module, buffer), None, "not applied yet");
-    commit(&mut module, &view);
-    assert_eq!(check(&module, buffer), bad_size);
-    assert_eq!(check(&module, None), bad_size);
+    assert_eq!(code_of(module.pre_commit(surface.id())), bad_size);
 
     ask(&mut module, &view, destination(23, 100));
-    commit(&mut module, &view);
-    assert_eq!(check(&module, buffer), None);
+    assert_eq!(module.pre_commit(surface.id()), None);
     ask(&mut module, &view, destination(-1, -1));
     ask(&mut module, &view, source(0.5, 0.0, 23.0, 100.0));
-    commit(&mut module, &view);
-    assert_eq!(check(&module, buffer), None);
+    assert_eq!(module.pre_commit(surface.id()), None);
 }
 
 #[test]
 fn a_source_out_of_the_buffer_is_an_error_once_applied() {
     let (mut module, view) = with_viewport();
+    let surface = object(SURFACE);
     let out_of_buffer = Some(ViewportError::OutOfBuffer as u32);
-    let small = Some((100.0, 50.0));
+    let small = || Some((100.0, 50.0));
     ask(&mut module, &view, source(50.0, 0.0, 50.5, 50.0));
     ask(&mut module, &view, destination(10, 10));
-    assert_eq!(check(&module, small), None, "not applied yet");
+    assert_eq!(module.check_applied(surface.id(), small), None);
     commit(&mut module, &view);
-    assert_eq!(check(&module, Some((100.5, 50.0))), None);
-    assert_eq!(check(&module, None), None);
-    assert_eq!(check(&module, small), out_of_buffer);
-
-    // Of the two errors that it then is, the one that says more.
-    ask(&mut module, &view, destination(-1, -1));
-    commit(&mut module, &view);
-    assert_eq!(check(&module, small), out_of_buffer);
+    let large = || Some((100.5, 50.0));
+    assert_eq!(module.check_applied(surface.id(), large), None);
+    assert_eq!(module.check_applied(surface.id(), || None), None);
+    let error = module.check_applied(surface.id(), small);
+    assert_eq!(code_of(error), out_of_buffer);
 }

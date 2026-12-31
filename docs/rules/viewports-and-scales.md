@@ -15,16 +15,16 @@ by its viewport. How a place is rounded is
   makes it late would else wait for a change that may never come.
 - **A client that has once asked a surface's fractional scale is taken to draw at it until that surface goes**, even if it destroys the object: its buffers go
   on as it chose. Checked by `a_surface_follows_its_scale_until_it_goes`.
-- **A viewport's error is told on the object that the protocol names**, whenever the viewport was made: a second viewport or fractional scale
-  object on the global that was asked for it, not on the surface. A source out of the buffer, or not whole without a destination, is judged
-  once its commit applied, as the protocol says. Checked by `a_viewport_made_late_is_checked_as_one_made_early`.
-- **A source is checked against the buffer at the scale and the transform of the commit that applied**, though that commit brings no
-  buffer: the protocol says so, and to check it against the scale that the buffer came with would end a client that is right.
-  Checked by the same test.
+- **An error is told on the object that the protocol names, whenever that object was made**: a second viewport or fractional scale
+  object, on the global that was asked for it, not on the surface. A source not whole without a destination is one as the commit is
+  asked; a source out of the buffer, once the commit applied, since only then is the buffer known. Checked by
+  `a_viewport_made_late_is_checked_as_one_made_early`.
+- **A viewport applies with the commit that follows its requests**, a synchronised subsurface's with its parent's, one whose image is
+  not drawn once it is. Checked by `a_viewport_waits_with_its_image`.
 
 ## Not built yet
 
-- **A scale or a transform changed without a new buffer changes what is drawn**: with M2.16, the surfaces' store. Until then the picture
-  keeps those that its buffer came with, and the core gives Smithay the viewport applied at each commit.
+- **A buffer's scale and its transform apply with their commit, even without a new buffer**: with M2.16, the surfaces' store. Until
+  then Smithay takes them with the buffer: the picture, and what a viewport's source is checked against, keep those that it came with.
 
 This page was written with M2.15.

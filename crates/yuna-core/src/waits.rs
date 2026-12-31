@@ -32,12 +32,10 @@
 
 use std::collections::HashMap;
 use std::os::fd::{AsFd, OwnedFd};
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
 use smithay::backend::allocator::dmabuf::Dmabuf;
-use smithay::backend::renderer::buffer_dimensions;
-use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
+use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::utils::Rectangle;
 use smithay::wayland::compositor::{
     Barrier, BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_blocker, get_parent,
@@ -307,20 +305,6 @@ fn log_waits_let_go(client: &Client, waiting: usize) {
     }
 }
 
-/// The size of a surface's buffer at the scale and the transform of its last commit applied. Smithay
-/// takes those with a buffer alone (`RendererSurfaceState::buffer_size`).
-fn buffer_in_surface_units(states: &SurfaceData) -> Option<(f64, f64)> {
-    let size = {
-        let state = states.data_map.get::<RendererSurfaceStateUserData>()?;
-        let state = state.lock().unwrap_or_else(PoisonError::into_inner);
-        buffer_dimensions(state.buffer()?)?
-    };
-    let mut attributes = states.cached_state.get::<SurfaceAttributes>();
-    let attributes = attributes.current();
-    let size = size.to_logical(attributes.buffer_scale, attributes.buffer_transform.into());
-    Some((f64::from(size.w), f64::from(size.h)))
-}
-
 impl State {
     /// A commit of `surface`, whose state is `states`, applied: Smithay is given the viewport that
     /// applied with it, before it takes the buffer.
@@ -352,7 +336,10 @@ impl State {
     /// viewport shows what lies out of it.
     pub(crate) fn check_viewport_applied(&self, surface: &WlSurface) {
         let id = yuna_wayland::ObjectId::from_raw(surface.id());
-        let buffer = || with_states(surface, buffer_in_surface_units);
+        let buffer = || {
+            let size = with_renderer_surface_state(surface, |state| state.buffer_size())??;
+            Some((f64::from(size.w), f64::from(size.h)))
+        };
         self.post_viewport_error(self.viewporter.check_applied(&id, buffer));
     }
 
@@ -370,6 +357,9 @@ impl State {
                 None => (None, false, role),
             }
         });
+        if self.viewport_pre_commit(&yuna_wayland::ObjectId::from_raw(surface.id())) {
+            return;
+        }
         if role == Some(yuna_wayland::layer_shell::SURFACE_ROLE) {
             let change = match (&buffer, removed) {
                 (Some(_), _) => BufferChange::Attached,

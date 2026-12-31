@@ -45,10 +45,16 @@ impl ViewporterDispatch for State {
 yuna_wayland::delegate_viewporter!(State);
 
 impl State {
-    /// Ends the client of `error`, if there is one.
-    pub(crate) fn post_viewport_error(&self, error: Option<ProtocolError>) {
-        if let Some(error) = error {
-            Display::from_wayland(self.display_handle.clone()).post_error(&error);
+    /// Ends the client of `error`, if there is one. True if there is.
+    pub(crate) fn post_viewport_error(&self, error: Option<ProtocolError>) -> bool {
+        if let Some(error) = &error {
+            Display::from_wayland(self.display_handle.clone()).post_error(error);
         }
+        error.is_some()
+    }
+
+    /// The client of `surface` asks for a commit (`waits.rs`). True if its viewport makes it an error.
+    pub(crate) fn viewport_pre_commit(&self, surface: &ObjectId) -> bool {
+        self.post_viewport_error(self.viewporter.pre_commit(surface))
     }
 }

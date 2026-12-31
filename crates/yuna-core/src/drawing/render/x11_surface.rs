@@ -264,7 +264,7 @@ struct View {
 /// The view of a surface whose buffer is `buffer` texels, if it has a viewport. Smithay keeps
 /// the destination in logical units, the X11 pixels Xwayland gave divided by XWayland's scale
 /// `x11_scale` and rounded: they are multiplied back, rounded to whole X11 pixels. A source
-/// outside the buffer, which Smithay refuses with a protocol error, is cut to it.
+/// outside the buffer, whose client is ended for it (`viewporter.rs`), is cut to it.
 fn viewed(states: &SurfaceData, buffer: Size<i32, Buffer>, x11_scale: f64) -> Option<View> {
     let (source, destination) = {
         let mut cached = states.cached_state.get::<ViewportCachedState>();
