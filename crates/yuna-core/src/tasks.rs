@@ -85,6 +85,16 @@
 //!     of a second, then no other is read until it ends.
 //!   - Class: normal. Clock: none; on the manual clock the loop reads in its place.
 //!
+//! - **[`Task::X11Files`]**, `yuna-x11-files`, on the real clock (`xwayland/mod.rs`): one to make the
+//!   files of the seat's X display, one to remove them.
+//!   - Owner: the core's XWayland.
+//!   - Inbox: none; the first sends the display on a channel that holds it, and ends.
+//!   - Stop: joined when the compositor drops, within its bound; past it, detached: a lock left names a
+//!     process that is gone, and the next server takes it.
+//!   - Failure: contained; the seat has no X display. A `/tmp` that does not answer is waited for
+//!     `DISPLAY_BOUND`, then the seat's programs start without one.
+//!   - Class: normal. Clock: none; on the manual clock the loop does it in its place.
+//!
 //! - **[`Task::Sweep`]**, `yuna-sweep`, in `yuna mcp`'s front (`yuna-mcp/src/front/`), which has no state
 //!   thread: its process's first thread runs it.
 //!   - Owner: the front.
@@ -135,6 +145,8 @@ pub enum Task {
     Captures,
     /// What reads a cursor that a program names from its theme's files.
     Cursors,
+    /// What makes or removes the files of a seat's X display.
+    X11Files,
     /// The sweep of the folders that killed Yunas left, in `yuna mcp`'s front.
     Sweep,
 }
@@ -150,6 +162,7 @@ impl Task {
             Task::GpuWatch => "yuna-gpu".to_owned(),
             Task::Captures => "yuna-copies".to_owned(),
             Task::Cursors => "yuna-cursors".to_owned(),
+            Task::X11Files => "yuna-x11-files".to_owned(),
             Task::Sweep => "yuna-sweep".to_owned(),
         };
         // Every name is ASCII, so any byte is a character's boundary.
@@ -173,6 +186,8 @@ impl Task {
             Task::Captures => Duration::from_secs(1),
             // Milliseconds; only a disk that does not answer takes longer, for nobody any more.
             Task::Cursors => Duration::from_millis(100),
+            // Milliseconds, a second or two on a loaded disk.
+            Task::X11Files => Duration::from_secs(3),
             // Seconds on a loaded disk; the seats' homes may hold anything. Only the front's exit
             // waits, its client answered and its Yunas ended.
             Task::Sweep => Duration::from_secs(5),
@@ -269,6 +284,7 @@ mod tests {
             Task::GpuWatch,
             Task::Captures,
             Task::Cursors,
+            Task::X11Files,
             Task::Sweep,
             Task::X11Manager(SeatId(u64::MAX)),
         ] {

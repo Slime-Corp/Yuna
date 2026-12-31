@@ -898,7 +898,9 @@ it; `manager/` the X11 window manager.
 
 - **A seat's display** comes with its Wayland socket: a number, an abstract and a file socket, a
   lock in `/tmp`, and a cookie in an Xauthority file in a folder of the seat's own. At rest it
-  holds the two sockets and nothing else: no process, no timer.
+  holds the two sockets and nothing else: no process, no timer. On the real clock, a seat already
+  served has its files made and removed by the task `yuna-x11-files`; an agent's calls wait for the display meanwhile,
+  `DISPLAY_BOUND` at most.
 - **Watching, serving, paused**, all on Yuna's loop, none waiting. The first connection starts
   Xwayland, rootless; its Wayland connection is a client of the seat, at XWayland's scale. Once
   Xwayland is ready, the manager's thread connects and takes charge, and Xwayland accepts the

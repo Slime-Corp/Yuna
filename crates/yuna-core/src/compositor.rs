@@ -50,7 +50,9 @@ use crate::security_context::{Sandbox, SandboxNumber};
 use crate::selection::SelectionRead;
 use crate::sources::Sources;
 use crate::state::{Access, ListeningId, OWNER_SEAT, State};
-use crate::xwayland::{DrawnX11Menu, HeldPress, Selection, X11Display, Xwayland, XwaylandConfig};
+use crate::xwayland::{
+    DrawnX11Menu, FilesWork, HeldPress, Selection, X11Display, Xwayland, XwaylandConfig,
+};
 
 /// The most bytes of events Yuna keeps for one client that does not read them: 1 MiB, as KWin,
 /// Mutter, sway, Hyprland and niri give libwayland
@@ -670,7 +672,8 @@ impl Compositor {
                 (None, None) => None,
             };
             if let Some(folder) = folder {
-                xwayland.add_seat(seat, &folder, &handle);
+                // Nobody is served yet.
+                xwayland.add_seat(seat, &folder, FilesWork::InPlace, &handle);
             }
         }
         let canary = ParityCanary::from_environment();
@@ -746,7 +749,7 @@ impl Compositor {
         if self.sockets.contains_key(&ListeningId::Seat) {
             return Err(Error::Refused(format!("seat {} listens already", seat.0)));
         }
-        if self.x11_display().is_some() {
+        if self.x11_display().is_some() || self.x11_display_is_coming() {
             return Err(Error::Refused(format!(
                 "seat {} has an X display already",
                 seat.0
@@ -760,19 +763,37 @@ impl Compositor {
         let seat = self.state.seat_id();
         let token = insert_seat_socket(&self.event_loop.handle(), seat, socket, &self.noted)?;
         self.sockets.insert(ListeningId::Seat, token);
+        let work = self.files_work();
         if let Some(xwayland) = &mut self.xwayland {
             let folder = crate::xwayland::folder_beside(path);
-            xwayland.add_seat(seat, &folder, &self.event_loop.handle());
+            xwayland.add_seat(seat, &folder, work, &self.event_loop.handle());
         }
         Ok(())
     }
 
     /// The seat's X display, while it has one: its number, its Xauthority file, and its
     /// Xwayland's process id while one runs. None when XWayland is off, when Xwayland is not
-    /// found, and for a seat without a socket.
+    /// found, for a seat without a socket, and while it is made
+    /// ([`Compositor::x11_display_is_coming`]).
     pub fn x11_display(&self) -> Option<X11Display> {
         let seat = self.state.seat_id();
         self.xwayland.as_ref()?.display(seat)
+    }
+
+    /// Whether the seat's X display is being made, its files written to `/tmp`: what gives it to a
+    /// program waits. It says no again once [`Compositor::x11_display`] gives it, once it cannot be
+    /// made, or after [`DISPLAY_BOUND`](crate::DISPLAY_BOUND), and a round of the loop ends then. Only after
+    /// [`Compositor::listen_for_seat`] on the real clock: elsewhere it is made at once.
+    pub fn x11_display_is_coming(&self) -> bool {
+        self.xwayland.as_ref().is_some_and(Xwayland::is_reserving)
+    }
+
+    /// Where the seat's X display's files are made and removed, once the compositor serves.
+    fn files_work(&self) -> FilesWork {
+        match self.state.clock.mode() {
+            ClockMode::Real => FilesWork::OnAThread,
+            ClockMode::Manual => FilesWork::InPlace,
+        }
     }
 
     /// Tells the compositor that the process it runs in reaped its child `pid`, which ended
@@ -807,8 +828,9 @@ impl Compositor {
         for number in sandboxes {
             self.stop_serving_sandbox(number);
         }
+        let work = self.files_work();
         if let Some(xwayland) = &mut self.xwayland {
-            xwayland.remove_seat(seat, &self.event_loop.handle());
+            xwayland.remove_seat(seat, work, &self.event_loop.handle());
         }
         let pids = self.state.end_seat_clients();
         self.free_departed_clients();

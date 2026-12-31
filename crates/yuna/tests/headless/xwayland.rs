@@ -12,7 +12,7 @@
 
 use std::fs;
 use std::os::linux::net::SocketAddrExt;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
@@ -26,8 +26,8 @@ use x11rb::rust_connection::{DefaultStream, RustConnection};
 use yuna_clock::ClockMode;
 use yuna_core::rest::Source;
 use yuna_core::{
-    AGENT_SEAT, Compositor, Config, FIRST_PAUSE, IDLE_SECONDS, MAX_DISPLAYS, OWNER_SEAT,
-    OutputMode, ServedSeat, X11Display, XwaylandConfig,
+    AGENT_SEAT, Compositor, Config, DISPLAY_BOUND, FIRST_PAUSE, IDLE_SECONDS, MAX_DISPLAYS,
+    OWNER_SEAT, OutputMode, ServedSeat, X11Display, XwaylandConfig,
 };
 use yuna_types::SeatId;
 
@@ -59,6 +59,14 @@ fn compositor(folder: &Folder, outputs: Vec<OutputMode>, idle_seconds: u32) -> C
 /// The owner's seat's display.
 fn display_of(compositor: &Compositor) -> X11Display {
     compositor.x11_display().expect("the seat has a display")
+}
+
+/// The seat's display, once its files are made: on the real clock, a thread makes them.
+pub(crate) fn display_made(compositor: &mut Compositor) -> X11Display {
+    dispatch_until(compositor, "the display's files", |compositor| {
+        !compositor.x11_display_is_coming()
+    });
+    display_of(compositor)
 }
 
 /// The process id of the Xwayland serving `seat`'s display; none at rest.
@@ -414,7 +422,11 @@ fn a_seat_s_cookie_does_not_open_another_seat_s_display() {
         !exists(server_a)
     });
     assert_eq!(a.compositor.x11_display(), None);
-    assert!(!a.xauthority.exists());
+    // A thread removes its files.
+    let xauthority = a.xauthority.clone();
+    dispatch_until(&mut a.compositor, "a's display's files go", |_| {
+        !xauthority.exists()
+    });
     assert!(b.xauthority.exists());
     assert_eq!(server_of(&b.compositor), Some(server_b));
 }
@@ -661,6 +673,85 @@ fn a_seat_with_a_display_is_refused_another() {
     assert!(refused.to_string().contains("an X display already"));
     assert_eq!(display_of(&compositor), first);
     assert!(!folder.0.join("seat").exists());
+}
+
+/// A seat that listens on the real clock, its display's file held up as by a disk that does not answer: the
+/// file is written through a pipe, which opens to its writer once a reader opens it.
+struct HeldUp {
+    compositor: Compositor,
+    folder: Folder,
+}
+
+impl HeldUp {
+    fn new(story: &str) -> HeldUp {
+        let folder = Folder::new(story);
+        let display = folder.0.join("seat.x11");
+        fs::create_dir(&display).expect("the display's folder");
+        let pipe = display.join("Xauthority.new");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.expect("mkfifo runs").success());
+        let mut compositor = Compositor::new(Config {
+            clock: ClockMode::Real,
+            xwayland: Some(XwaylandConfig::default()),
+            ..crate::of_an_agents_seat()
+        })
+        .expect("the compositor starts");
+        let start = Instant::now();
+        compositor
+            .listen_for_seat(folder.0.join("seat"))
+            .expect("the seat listens");
+        // Far under the bound: it would wait for ever in place.
+        assert!(start.elapsed() < DISPLAY_BOUND / 2);
+        assert!(compositor.x11_display_is_coming());
+        assert_eq!(compositor.x11_display(), None);
+        HeldUp { compositor, folder }
+    }
+
+    /// The disk answers. What it returns keeps the pipe open.
+    fn let_go(&self) -> fs::File {
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+            .open(self.folder.0.join("seat.x11/Xauthority.new"))
+            .expect("the pipe")
+    }
+}
+
+/// A seat serves its Wayland programs while its display's files wait on a disk that does not answer; what waits
+/// for the display is let go after [`DISPLAY_BOUND`], and the display is taken all the same once it comes.
+#[test]
+fn a_seat_does_not_wait_for_its_displays_files() {
+    let mut seat = HeldUp::new("xwayland-held-up");
+    let start = Instant::now();
+    let _client = crate::client::Client::connect(&mut seat.compositor);
+    assert!(seat.compositor.x11_display_is_coming(), "served meanwhile");
+    dispatch_until(
+        &mut seat.compositor,
+        "nothing waits any more",
+        |compositor| !compositor.x11_display_is_coming(),
+    );
+    assert!(start.elapsed() >= DISPLAY_BOUND - Duration::from_secs(1));
+    assert_eq!(seat.compositor.x11_display(), None);
+    let _pipe = seat.let_go();
+    dispatch_until(
+        &mut seat.compositor,
+        "the display comes late",
+        |compositor| compositor.x11_display().is_some(),
+    );
+}
+
+/// A seat that closes while its display's files are being made leaves none of them.
+#[test]
+fn a_seat_closed_before_its_display_came_leaves_no_file() {
+    let mut seat = HeldUp::new("xwayland-closed-early");
+    seat.compositor.close_seat().expect("the seat closes");
+    assert!(!seat.compositor.x11_display_is_coming());
+    let _pipe = seat.let_go();
+    let folder = seat.folder.0.join("seat.x11");
+    dispatch_until(&mut seat.compositor, "the display's files go", |_| {
+        !folder.exists()
+    });
+    assert_eq!(seat.compositor.x11_display(), None);
 }
 
 /// A display waiting for its first connection costs nothing: no process, no timer, no wake-up.

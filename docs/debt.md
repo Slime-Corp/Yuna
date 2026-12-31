@@ -1186,10 +1186,9 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   kernel refuse one. That the seat and its programs live through it, SIGTERM sent again, was checked
   on 2026-12-27 in a copy of Yuna whose sends fail on demand. Kept: to refuse one in a test asks for
   a seccomp filter, and a dependency to write it.
-- Yuna makes and removes its X displays' files, in `/tmp`, on its state thread, which draws nothing
-  meanwhile: at once on a quiet machine, up to 1.8 s to close a seat and 2.5 s to create one on
-  2026-12-27, eight runs of `mcp.rs` at once writing to a `/tmp` on a disk, load average near 100.
-  Paid at Stage 2a, M2.17 (the X11 manager, a task), which takes the other waits off that thread.
+- `yuna mcp` makes and removes each program's folder and log, on the disk, on its state thread: a seat waits for a disk that
+  is slow to answer at each start, and when an ended program is forgotten. Found on 2026-12-31, by reading; not measured. A few small files, where an X
+  display's needed a task of their own. For the owner: its milestone.
 - The bench does not mark as failed a `game` run in which its client showed no frame: one of
   Mutter's three on 2026-12-23. Until it does, a run's frames are read before its figures. Before
   the rivals are next measured, at Stage 2a's exit.

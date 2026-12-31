@@ -4,7 +4,9 @@
 //! [ADR-0068](../../../../docs/adr/0068-x11-windows-drawn-by-yuna-through-an-area-filter.md)).
 //!
 //! When XWayland is on ([`XwaylandConfig`]), the seat gets, with its Wayland socket, an X
-//! display: a number, two listening sockets, a lock and a cookie (`display.rs`). Yuna
+//! display: a number, two listening sockets, a lock and a cookie (`display.rs`). Its files are in
+//! `/tmp`, on a disk that may be slow: once Yuna serves, on the real clock, a thread makes them and
+//! removes them ([`Task::X11Files`]). Yuna
 //! watches the sockets; nothing runs until an X11 program connects. The display then goes
 //! through three phases, all on Yuna's loop, none of them waiting:
 //!
@@ -77,14 +79,14 @@ use crate::clock::Deadline;
 use crate::drawing::render::Device;
 use crate::rest::{Source, Wake};
 use crate::state::State;
-use crate::tasks::{Task, TaskThread};
+use crate::tasks::{Task, TaskThread, spawn};
 pub use answers::{X11_PING_TIMEOUT, X11_SYNC_TIMEOUT};
 pub(crate) use bridge::{MAX_MIME_TYPE_BYTES, MAX_MIME_TYPES, WaylandReader};
 pub use bridge::{
     MAX_X11_MIME_ATOMS, MAX_X11_TRANSFER_BYTES, MAX_X11_TRANSFERS, Selection, TransferEnd,
     X11_TRANSFER_TIMEOUT,
 };
-use display::Display;
+use display::{Display, ReserveError, Shortfall};
 pub use display::{MAX_DISPLAYS, remove_displays_after_panic};
 pub use drag_session::HeldPress;
 pub(crate) use drags::{DRAG_ICON_ROLE, DragPick, X11DragSource};
@@ -101,6 +103,10 @@ pub(crate) use windows::{X11Client, X11Toplevel, X11Windows};
 /// `-terminate`'s delay, as KWin has it. A program started again within it finds Xwayland
 /// running.
 pub const IDLE_SECONDS: u32 = 10;
+
+/// How long what needs a seat's X display waits for its files, before it goes without: they take
+/// milliseconds, a second or two on a disk loaded far past its speed.
+pub const DISPLAY_BOUND: Duration = Duration::from_secs(5);
 
 /// How long a start may take, from the spawn to the manager owning `WM_S0`, before Yuna ends it
 /// as failed: a start takes a fraction of a second, a few seconds on a loaded machine.
@@ -244,6 +250,11 @@ pub(crate) fn folder_beside(socket: &Path) -> PathBuf {
 /// What the event loop's sources noted during a round, for [`Xwayland::handle_notes`].
 #[derive(Debug)]
 pub(crate) enum Note {
+    /// A seat's display is reserved, or cannot be; none when the thread that was to do it ended without
+    /// a word.
+    Reserved(SeatId, Option<Reserved>),
+    /// A seat's display is not reserved after [`DISPLAY_BOUND`].
+    ReservedLate(SeatId),
     /// A seat's socket has a connection waiting.
     Connection(SeatId),
     /// An Xwayland wrote its display number on `-displayfd`, or closed it without one.
@@ -267,6 +278,30 @@ pub(crate) enum Note {
     PauseEnded(SeatId),
 }
 
+/// A display reserved, with what `/tmp` could not hold, or why there is none.
+type Reserved = Result<(Display, Shortfall), ReserveError>;
+
+/// Where a display's files are made and removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FilesWork {
+    /// Where it is asked: before Yuna serves anyone, and on the manual clock, whose rounds are the same
+    /// at each run.
+    InPlace,
+    /// On a thread of their own.
+    OnAThread,
+}
+
+/// A display that its thread reserves.
+#[derive(Debug)]
+struct Reserving {
+    seat: SeatId,
+    thread: TaskThread,
+    /// Its channel's source.
+    answer: SourceKey,
+    /// The timer of [`DISPLAY_BOUND`]; none once it came: nothing waits for the display any more.
+    limit: Option<SourceKey>,
+}
+
 /// XWayland in a compositor: Xwayland's program, each seat's display, and each Xwayland that
 /// runs or ends.
 #[derive(Debug)]
@@ -277,6 +312,10 @@ pub(crate) struct Xwayland {
     /// (`server.rs`).
     software: bool,
     seats: HashMap<SeatId, SeatDisplay>,
+    /// The seat's display, while it is not there yet.
+    reserving: Option<Reserving>,
+    /// The threads that remove displays' files: one a seat closed, joined when Yuna stops.
+    removing: Vec<TaskThread>,
     /// Every Xwayland from its start until it is reaped, by its id; ids are never reused.
     servers: HashMap<u64, XServer>,
     next_server: u64,
@@ -432,6 +471,8 @@ impl Xwayland {
             idle_seconds: config.idle_seconds,
             software: *device == Device::Software,
             seats: HashMap::new(),
+            reserving: None,
+            removing: Vec::new(),
             servers: HashMap::new(),
             next_server: 1,
             tmp_logged: false,
@@ -444,8 +485,75 @@ impl Xwayland {
     /// display that cannot be made is logged, and the seat goes without: X11 programs never stop
     /// a seat
     /// ([ADR-0080](../../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).
-    pub(crate) fn add_seat(&mut self, seat: SeatId, folder: &Path, handle: &LoopHandle<State>) {
-        let (display, shortfall) = match Display::reserve(folder) {
+    ///
+    /// On a thread, the display is there once the thread is done: until then [`Xwayland::is_reserving`]
+    /// says so.
+    pub(crate) fn add_seat(
+        &mut self,
+        seat: SeatId,
+        folder: &Path,
+        work: FilesWork,
+        handle: &LoopHandle<State>,
+    ) {
+        if work == FilesWork::OnAThread {
+            match reserve_on_a_thread(seat, folder.to_owned(), handle) {
+                Ok(reserving) => {
+                    self.reserving = Some(reserving);
+                    return;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "an X display's files are made on Yuna's own thread");
+                }
+            }
+        }
+        self.reserved(seat, Display::reserve(folder), handle);
+    }
+
+    /// Whether the seat's display is being made, and is worth waiting for.
+    pub(crate) fn is_reserving(&self) -> bool {
+        self.reserving
+            .as_ref()
+            .is_some_and(|reserving| reserving.limit.is_some())
+    }
+
+    /// Takes what `seat`'s thread did; nothing for a seat that closed since.
+    fn take_reserved(
+        &mut self,
+        seat: SeatId,
+        reserved: Option<Reserved>,
+        handle: &LoopHandle<State>,
+    ) {
+        let Some(reserving) = self.reserving.take_if(|reserving| reserving.seat == seat) else {
+            return;
+        };
+        handle.remove(reserving.answer);
+        if let Some(limit) = reserving.limit {
+            handle.remove(limit);
+        }
+        match reserved {
+            Some(reserved) => self.reserved(seat, reserved, handle),
+            None => tracing::warn!(seat = seat.0, "no X display for a seat: its thread ended"),
+        }
+    }
+
+    /// `seat`'s display is late: what waits for it goes without. It is taken all the same once it comes.
+    fn reserved_late(&mut self, seat: SeatId) {
+        if let Some(reserving) = self
+            .reserving
+            .as_mut()
+            .filter(|reserving| reserving.seat == seat)
+        {
+            reserving.limit = None;
+            tracing::warn!(
+                seat = seat.0,
+                "/tmp does not answer: a seat's programs start without an X display"
+            );
+        }
+    }
+
+    /// Gives `seat` the display `reserved`, and watches its sockets.
+    fn reserved(&mut self, seat: SeatId, reserved: Reserved, handle: &LoopHandle<State>) {
+        let (display, shortfall) = match reserved {
             Ok(reserved) => reserved,
             Err(error) => {
                 tracing::warn!(%error, seat = seat.0, "no X display for a seat");
@@ -490,7 +598,20 @@ impl Xwayland {
 
     /// Takes `seat`'s display away: ends its Xwayland, stops watching its sockets, and removes
     /// its files.
-    pub(crate) fn remove_seat(&mut self, seat: SeatId, handle: &LoopHandle<State>) {
+    pub(crate) fn remove_seat(
+        &mut self,
+        seat: SeatId,
+        work: FilesWork,
+        handle: &LoopHandle<State>,
+    ) {
+        if let Some(reserving) = self.reserving.take_if(|reserving| reserving.seat == seat) {
+            // Its thread finds nobody to give the display to, and removes its files.
+            handle.remove(reserving.answer);
+            if let Some(limit) = reserving.limit {
+                handle.remove(limit);
+            }
+            self.removing.push(reserving.thread);
+        }
         let Some(removed) = self.seats.remove(&seat) else {
             return;
         };
@@ -506,11 +627,17 @@ impl Xwayland {
                 }
             }
         }
-        tracing::info!(
-            seat = seat.0,
-            display = removed.display.number,
-            "X display removed"
-        );
+        let display = removed.display;
+        tracing::info!(seat = seat.0, display = display.number, "X display removed");
+        if work == FilesWork::OnAThread {
+            // Refused a thread, the work is dropped here, the display with it.
+            match spawn(Task::X11Files, move || drop(display)) {
+                Ok(thread) => self.removing.push(thread),
+                Err(error) => {
+                    tracing::warn!(%error, "an X display's files are removed on Yuna's own thread");
+                }
+            }
+        }
     }
 
     /// `seat`'s display, while it has one.
@@ -540,6 +667,8 @@ impl Xwayland {
         let slice_end = manager_slice_end(state);
         let notes = std::mem::take(&mut state.xwayland_notes);
         let mut backlog = handle_within_slice(notes, slice_end, |note| match note {
+            Note::Reserved(seat, reserved) => self.take_reserved(seat, reserved, handle),
+            Note::ReservedLate(seat) => self.reserved_late(seat),
             Note::Connection(seat) => self.start(seat, state, handle),
             Note::Displayed { server, number } => self.displayed(server, number, state, handle),
             Note::Manager { server, event } => self.manager_event(server, event, state, handle),
@@ -1077,7 +1206,8 @@ impl Xwayland {
 impl Drop for Xwayland {
     /// The stop order at exit (`tasks.rs`): lets every manager go, ends every Xwayland and
     /// reaps each, waiting at most `REAP_BOUND` for each, with no loop left to watch them; then
-    /// joins the managers' threads within their bound. The displays' files go after.
+    /// joins the managers' threads within their bound, and those of the displays' files. The files of
+    /// a display still there go after.
     fn drop(&mut self) {
         for xserver in self.servers.values_mut() {
             xserver.manager = None;
@@ -1093,7 +1223,57 @@ impl Drop for Xwayland {
                 );
             }
         }
+        let files_by = Instant::now() + Task::X11Files.join_bound();
+        // A display reserved and not taken: its thread's send fails, and its files go.
+        let reserving = self.reserving.take().map(|reserving| reserving.thread);
+        for thread in self.removing.drain(..).chain(reserving) {
+            thread.join_by(files_by);
+        }
     }
+}
+
+/// Reserves `seat`'s display on a thread, its Xauthority file in `folder`: noted once done.
+fn reserve_on_a_thread(
+    seat: SeatId,
+    folder: PathBuf,
+    handle: &LoopHandle<State>,
+) -> std::io::Result<Reserving> {
+    let (sender, answers) = yuna_loop::channel(1)?;
+    let answer = handle.on_message(
+        Wake::of_seat(Source::XwaylandDisplay, seat),
+        answers,
+        move |received, state: &mut State| {
+            let reserved = match received {
+                Received::Message(reserved) => Some(reserved),
+                Received::Closed => None,
+            };
+            state.xwayland_notes.push(Note::Reserved(seat, reserved));
+        },
+    )?;
+    let limit = handle
+        .timer(
+            Wake::of_seat(Source::XwaylandTimeout, seat),
+            DISPLAY_BOUND,
+            move |state| {
+                state.xwayland_notes.push(Note::ReservedLate(seat));
+                Rearm::Never
+            },
+        )
+        .inspect_err(|_| handle.remove(answer))?;
+    let thread = spawn(Task::X11Files, move || {
+        // Not taken, its seat closed or Yuna stopped: the display is dropped here.
+        let _ = sender.send(Display::reserve(&folder));
+    })
+    .inspect_err(|_| {
+        handle.remove(answer);
+        handle.remove(limit);
+    })?;
+    Ok(Reserving {
+        seat,
+        thread,
+        answer,
+        limit: Some(limit),
+    })
 }
 
 /// How long `seat`'s display pauses after `failures` starts failed in a row: none after one, so
