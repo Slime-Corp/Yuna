@@ -51,21 +51,22 @@
 
 use std::time::Duration;
 
-use x11rb::connection::Connection;
-use x11rb::protocol::xfixes::{self, SelectionEvent};
-use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask,
-    PropMode, SelectionNotifyEvent, SelectionRequestEvent, StackMode, Timestamp, Window,
+use uwui_x11::protocol::xfixes::{self, SelectionEvent};
+use uwui_x11::protocol::xproto::{
+    Atom, ClientMessage, ConfigureWindow, ConfigureWindowValues, ConvertSelection,
+    CreateWindowValues, DestroyWindow, GetProperty, MapWindow, SelectionNotify, SelectionRequest,
+    SetSelectionOwner, StackMode, Timestamp, UnmapWindow, Window, atom,
 };
-use x11rb::wrapper::ConnectionExt as _;
 use yuna_loop::Sender;
 
 use super::bridge::{
-    Bridge, Served, WaylandReader, X11_TRANSFER_TIMEOUT, offer_of_targets, refused_is_none,
-    targets_of_offer,
+    Bridge, Served, WaylandReader, X11_TRANSFER_TIMEOUT, offer_of_targets, targets_of_offer,
 };
 use super::drag_session::DragAction;
-use super::manager::{Atoms, Failure, GoOn, ManagerConnection, ManagerEvent, ManagerTime};
+use super::manager::{
+    Atoms, CURRENT_TIME, Failure, GoOn, ManagerConnection, ManagerEvent, ManagerTime, NONE,
+    create_window, values32,
+};
 
 /// The XDND version Yuna speaks: the last.
 const XDND_VERSION: u8 = 5;
@@ -122,9 +123,9 @@ fn enter_data(source: Window, version: u8, types: &[Atom]) -> Data {
     let mut data = [
         source,
         (u32::from(version) << 24) | u32::from(types.len() > 3),
-        x11rb::NONE,
-        x11rb::NONE,
-        x11rb::NONE,
+        NONE,
+        NONE,
+        NONE,
     ];
     for (slot, &atom) in data[2..].iter_mut().zip(types) {
         *slot = atom;
@@ -171,7 +172,7 @@ fn read_position(data: Data) -> Position {
 /// `XdndStatus` from `target`: bit 0 when it accepts, with `action`, none otherwise; bit 1 always
 /// and an empty rectangle, so that the source sends a position at every motion.
 fn status_data(target: Window, accepted: bool, action: Atom) -> Data {
-    let action = if accepted { action } else { x11rb::NONE };
+    let action = if accepted { action } else { NONE };
     [target, u32::from(accepted) | 2, 0, 0, action]
 }
 
@@ -207,7 +208,7 @@ fn finished_data(target: Window, version: u8, accepted: bool, action: Atom) -> D
     if version < 5 {
         return [target, 0, 0, 0, 0];
     }
-    let action = if accepted { action } else { x11rb::NONE };
+    let action = if accepted { action } else { NONE };
     [target, u32::from(accepted), action, 0, 0]
 }
 
@@ -225,7 +226,7 @@ fn read_finished(data: Data, version: u8) -> Finished {
         return Finished {
             target: data[0],
             accepted: true,
-            action: x11rb::NONE,
+            action: NONE,
         };
     }
     Finished {
@@ -259,7 +260,7 @@ impl Actions {
     /// The atom of `action`: none for none.
     fn atom(self, action: DragAction) -> Atom {
         match action {
-            DragAction::None => x11rb::NONE,
+            DragAction::None => NONE,
             DragAction::Copy => self.copy,
             DragAction::Move => self.move_,
             DragAction::Ask => self.ask,
@@ -271,7 +272,7 @@ impl Actions {
     /// neither. None for none and for an action XDND does not name.
     fn action(self, atom: Atom) -> Option<DragAction> {
         match atom {
-            x11rb::NONE => None,
+            NONE => None,
             a if a == self.copy || a == self.link || a == self.private => Some(DragAction::Copy),
             a if a == self.move_ => Some(DragAction::Move),
             a if a == self.ask => Some(DragAction::Ask),
@@ -440,7 +441,7 @@ impl<'a> Xdnd<'a> {
             actions: Actions::of(&atoms),
             own,
             proxy,
-            resource_mask: connection.setup().resource_id_mask,
+            resource_mask: connection.resource_mask,
             proxy_mapped: false,
             from_x11: Vec::new(),
             next_from_x11: 1,
@@ -468,14 +469,11 @@ impl<'a> Xdnd<'a> {
     /// Sends `data`, an XDND message of type `type_` about `window`, to `to`, delivered to the
     /// client that made it.
     fn send(&self, to: Window, window: Window, type_: Atom, data: Data) -> Result<(), Failure> {
-        let message = ClientMessageEvent::new(32, window, type_, data);
-        self.connection
-            .send_event(false, to, EventMask::NO_EVENT, message)?;
-        Ok(())
+        self.connection.send_message(to, window, type_, data)
     }
 
     /// Whether `message` is XDND's: the manager's only.
-    pub(super) fn takes(&self, message: &ClientMessageEvent) -> bool {
+    pub(super) fn takes(&self, message: &ClientMessage) -> bool {
         let atoms = &self.atoms;
         message.format == 32
             && [
@@ -492,10 +490,10 @@ impl<'a> Xdnd<'a> {
     /// An XDND message: a source's to the proxy, or a target's to the manager's window.
     pub(super) fn client_message(
         &mut self,
-        message: &ClientMessageEvent,
+        message: &ClientMessage,
         bridge: &mut Bridge<'_>,
     ) -> Result<GoOn, Failure> {
-        let data = message.data.as_data32();
+        let data = message.data.data32();
         let type_ = message.type_;
         let atoms = self.atoms;
         if type_ == atoms.XdndEnter {
@@ -557,7 +555,7 @@ impl<'a> Xdnd<'a> {
             enter
                 .types
                 .into_iter()
-                .filter(|&atom| atom != x11rb::NONE)
+                .filter(|&atom| atom != NONE)
                 .collect()
         };
         let named = bridge.names_of(&types)?;
@@ -579,24 +577,30 @@ impl<'a> Xdnd<'a> {
 
     /// The atoms of `source`'s `XdndTypeList`, at most [`MAX_TYPES`]; none when it holds no list.
     fn type_list(&self, source: Window) -> Result<Vec<Atom>, Failure> {
-        let reply = self
-            .connection
-            .get_property(
-                false,
-                source,
-                self.atoms.XdndTypeList,
-                AtomEnum::ATOM,
-                0,
-                MAX_TYPES,
-            )?
-            .reply();
-        let Some(reply) = refused_is_none(reply)? else {
-            return Ok(Vec::new());
-        };
-        Ok(reply
-            .value32()
-            .map(|atoms| atoms.filter(|&atom| atom != x11rb::NONE).collect())
-            .unwrap_or_default())
+        let mut atoms = self.values_of(source, self.atoms.XdndTypeList, atom::ATOM, MAX_TYPES)?;
+        atoms.retain(|&atom| atom != NONE);
+        Ok(atoms)
+    }
+
+    /// The 32-bit values of `window`'s `property` of type `type_`, the first `most`; none when it is not
+    /// set, not of 32-bit values, or the window is gone.
+    fn values_of(
+        &self,
+        window: Window,
+        property: Atom,
+        type_: Atom,
+        most: u32,
+    ) -> Result<Vec<u32>, Failure> {
+        let asked = self.connection.ask(&GetProperty {
+            delete: false,
+            window,
+            property,
+            type_,
+            long_offset: 0,
+            long_length: most,
+        })?;
+        let values = self.connection.answer(asked, |reply| values32(&reply))?;
+        Ok(values.flatten().unwrap_or_default())
     }
 
     /// `XdndPosition` from the source: its time names the conversions from now on, its action
@@ -607,7 +611,7 @@ impl<'a> Xdnd<'a> {
         let Some(drag) = self.x11_from(position.source) else {
             return Ok(true);
         };
-        if position.time != x11rb::CURRENT_TIME {
+        if position.time != CURRENT_TIME {
             drag.time = position.time;
         }
         // XDND's default, for an action Yuna does not know.
@@ -678,7 +682,7 @@ impl<'a> Xdnd<'a> {
         let Some(drag) = self.x11_from(data[0]) else {
             return Ok(true);
         };
-        if data[2] != x11rb::CURRENT_TIME {
+        if data[2] != CURRENT_TIME {
             drag.time = data[2];
         }
         drag.dropped = Some(now);
@@ -709,19 +713,21 @@ impl<'a> Xdnd<'a> {
         self.proxy_mapped = wanted;
         if wanted {
             self.raise_proxy()?;
-            self.connection.map_window(self.proxy)?;
+            self.connection.send(&MapWindow { window: self.proxy })?;
         } else {
-            self.connection.unmap_window(self.proxy)?;
+            self.connection.send(&UnmapWindow { window: self.proxy })?;
         }
         Ok(())
     }
 
     fn raise_proxy(&self) -> Result<(), Failure> {
-        self.connection.configure_window(
-            self.proxy,
-            &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-        )?;
-        Ok(())
+        self.connection.send(&ConfigureWindow {
+            window: self.proxy,
+            value_list: ConfigureWindowValues {
+                stack_mode: Some(StackMode::ABOVE),
+                ..Default::default()
+            },
+        })
     }
 
     /// A child of the root was mapped: the proxy, which Yuna is told of, so that the source is
@@ -800,7 +806,7 @@ impl<'a> Xdnd<'a> {
                     .map(|&(_, target)| target),
                 of.time,
             ),
-            None => (None, x11rb::CURRENT_TIME),
+            None => (None, CURRENT_TIME),
         };
         bridge.send_drag_to_wayland(drag, target, time, reader)
     }
@@ -825,8 +831,13 @@ impl<'a> Xdnd<'a> {
         if accepted && action == DragAction::Move && of.source.is_some() {
             let time = of.time;
             let window = bridge.transfer_window()?;
-            self.connection
-                .convert_selection(window, selection, delete, property, time)?;
+            self.connection.send(&ConvertSelection {
+                requestor: window,
+                selection,
+                target: delete,
+                property,
+                time,
+            })?;
             let now = self.time.now();
             if let Some(of) = self.x11_drag(drag) {
                 of.deleting = Some((window, now));
@@ -844,7 +855,7 @@ impl<'a> Xdnd<'a> {
         };
         let of = self.from_x11.remove(index);
         if let Some((window, _)) = of.deleting {
-            self.connection.destroy_window(window)?;
+            self.connection.send(&DestroyWindow { window })?;
         }
         if let (Some(finished), Some(source)) = (finished, of.source) {
             self.send_finished(source, finished)?;
@@ -898,7 +909,7 @@ impl<'a> Xdnd<'a> {
 
     /// An answer to a conversion of the manager's: a move's `DELETE`, after which its
     /// `XdndFinished` goes. Others are the bridge's.
-    pub(super) fn converted(&mut self, answer: &SelectionNotifyEvent) -> Result<GoOn, Failure> {
+    pub(super) fn converted(&mut self, answer: &SelectionNotify) -> Result<GoOn, Failure> {
         let deleted =
             answer.selection == self.atoms.XdndSelection && answer.target == self.atoms.DELETE;
         let drag = self
@@ -922,7 +933,7 @@ impl<'a> Xdnd<'a> {
     /// it ends; an X11 drag whose owner gave it up or left ends.
     pub(super) fn owner_changed(
         &mut self,
-        changed: &xfixes::SelectionNotifyEvent,
+        changed: &xfixes::SelectionNotify,
         bridge: &mut Bridge<'_>,
     ) -> Result<GoOn, Failure> {
         if changed.owner == self.own {
@@ -941,7 +952,7 @@ impl<'a> Xdnd<'a> {
             return Ok(false);
         }
         let previous = self.x11_owner.take();
-        if changed.owner == x11rb::NONE {
+        if changed.owner == NONE {
             let Some(drag) = previous else {
                 return Ok(true);
             };
@@ -1012,8 +1023,11 @@ impl<'a> Xdnd<'a> {
             .rposition(|of| of.taken == Taken::Asked)
         else {
             // Its drag ended before the report: the selection goes back at once.
-            self.connection
-                .set_selection_owner(x11rb::NONE, self.atoms.XdndSelection, time)?;
+            self.connection.send(&SetSelectionOwner {
+                owner: NONE,
+                selection: self.atoms.XdndSelection,
+                time,
+            })?;
             return Ok(true);
         };
         self.from_wayland[index].taken = Taken::At(time);
@@ -1150,14 +1164,8 @@ impl<'a> Xdnd<'a> {
     /// The first 32-bit value of `window`'s `property`; none when it is not set, not of 32-bit
     /// values, or the window is gone.
     fn window_property(&self, window: Window, property: Atom) -> Result<Option<u32>, Failure> {
-        let reply = self
-            .connection
-            .get_property(false, window, property, AtomEnum::ANY, 0, 1)?
-            .reply();
-        let Some(reply) = refused_is_none(reply)? else {
-            return Ok(None);
-        };
-        Ok(reply.value32().and_then(|mut values| values.next()))
+        let values = self.values_of(window, property, atom::ANY, 1)?;
+        Ok(values.first().copied())
     }
 
     /// Leaves drag `index`'s target, if it entered it: `XdndLeave`, and no status any more.
@@ -1205,11 +1213,11 @@ impl<'a> Xdnd<'a> {
             Taken::No => {
                 self.from_wayland[index].taken = Taken::Asked;
                 self.taking += 1;
-                self.connection.set_selection_owner(
-                    self.own,
-                    self.atoms.XdndSelection,
-                    x11rb::CURRENT_TIME,
-                )?;
+                self.connection.send(&SetSelectionOwner {
+                    owner: self.own,
+                    selection: self.atoms.XdndSelection,
+                    time: CURRENT_TIME,
+                })?;
                 return Ok(true);
             }
             Taken::Asked => return Ok(true),
@@ -1241,27 +1249,16 @@ impl<'a> Xdnd<'a> {
         let of = &self.from_wayland[index];
         let types: Vec<Atom> = of.targets.iter().map(|&(atom, _)| atom).collect();
         if types.len() > 3 {
-            self.connection.change_property32(
-                PropMode::REPLACE,
-                self.own,
-                atoms.XdndTypeList,
-                AtomEnum::ATOM,
-                &types,
-            )?;
+            self.connection
+                .set32(self.own, atoms.XdndTypeList, atom::ATOM, &types)?;
         }
         if let Some((list, descriptions)) = listed_actions(self.actions, of.action) {
-            self.connection.change_property32(
-                PropMode::REPLACE,
-                self.own,
-                atoms.XdndActionList,
-                AtomEnum::ATOM,
-                &list,
-            )?;
-            self.connection.change_property8(
-                PropMode::REPLACE,
+            self.connection
+                .set32(self.own, atoms.XdndActionList, atom::ATOM, &list)?;
+            self.connection.set8(
                 self.own,
                 atoms.XdndActionDescription,
-                AtomEnum::STRING,
+                atom::STRING,
                 descriptions,
             )?;
         }
@@ -1341,8 +1338,11 @@ impl<'a> Xdnd<'a> {
         {
             self.owner = None;
             // At its own time, so that an X11 client that took it since keeps it.
-            self.connection
-                .set_selection_owner(x11rb::NONE, self.atoms.XdndSelection, time)?;
+            self.connection.send(&SetSelectionOwner {
+                owner: NONE,
+                selection: self.atoms.XdndSelection,
+                time,
+            })?;
         }
         if !tell {
             return Ok(true);
@@ -1414,7 +1414,7 @@ impl<'a> Xdnd<'a> {
     /// holds it, only to windows of its target's client; refused otherwise.
     pub(super) fn requested(
         &mut self,
-        asked: &SelectionRequestEvent,
+        asked: &SelectionRequest,
         bridge: &mut Bridge<'_>,
     ) -> Result<GoOn, Failure> {
         let requestor = self.client_of(asked.requestor);
@@ -1580,34 +1580,18 @@ pub(super) fn create_proxy(
     root: Window,
     atoms: &Atoms,
 ) -> Result<Window, Failure> {
-    let proxy = connection.generate_id()?;
-    connection.create_window(
-        0,
-        proxy,
-        root,
-        0,
-        0,
-        PROXY_SIDE,
-        PROXY_SIDE,
-        0,
-        x11rb::protocol::xproto::WindowClass::INPUT_ONLY,
-        x11rb::COPY_FROM_PARENT,
-        &x11rb::protocol::xproto::CreateWindowAux::new().override_redirect(1),
-    )?;
-    connection.change_property32(
-        PropMode::REPLACE,
+    let above_all = CreateWindowValues {
+        override_redirect: Some(true),
+        ..Default::default()
+    };
+    let proxy = create_window(connection, root, PROXY_SIDE, above_all)?;
+    connection.set32(
         proxy,
         atoms.XdndAware,
-        AtomEnum::ATOM,
+        atom::ATOM,
         &[u32::from(XDND_VERSION)],
     )?;
-    connection.change_property8(
-        PropMode::REPLACE,
-        proxy,
-        AtomEnum::WM_NAME,
-        AtomEnum::STRING,
-        PROXY_NAME,
-    )?;
+    connection.set8(proxy, atom::WM_NAME, atom::STRING, PROXY_NAME)?;
     Ok(proxy)
 }
 
@@ -1799,10 +1783,10 @@ mod tests {
         for action in [DragAction::Copy, DragAction::Move, DragAction::Ask] {
             assert_eq!(ACTIONS.action(ACTIONS.atom(action)), Some(action));
         }
-        assert_eq!(ACTIONS.atom(DragAction::None), x11rb::NONE);
+        assert_eq!(ACTIONS.atom(DragAction::None), NONE);
         assert_eq!(ACTIONS.action(103), Some(DragAction::Copy));
         assert_eq!(ACTIONS.action(105), Some(DragAction::Copy));
-        assert_eq!(ACTIONS.action(x11rb::NONE), None);
+        assert_eq!(ACTIONS.action(NONE), None);
         assert_eq!(ACTIONS.action(999), None);
     }
 }

@@ -84,8 +84,7 @@
 //! reparenting manager unless told otherwise, needs `_JAVA_AWT_WM_NONREPARENTING=1`
 //! ([debt](../../../../../docs/debt.md#xwayland)).
 //!
-//! Its connection reads Xwayland's socket through a stream of its own (`stream.rs`), which keeps a
-//! made-up `KeymapNotify` from making x11rb lose its place among the replies.
+//! Its connection (`wire.rs`) carries the bytes that `uwui-x11` makes and reads.
 //!
 //! The thread ends when Xwayland closes the connection, when Yuna lets the commands go, or on an
 //! error; its channel's end tells Yuna, which then ends that Xwayland, even when the thread
@@ -102,7 +101,7 @@
 //!   [`Command`];
 //! - `owed.rs`: the commands Yuna sent that the thread has not taken yet, bounded, and Yuna's
 //!   times among them on the manual clock;
-//! - `stream.rs`: the connection's stream, which follows X11's framing as it reads;
+//! - `wire.rs`: the connection, over Xwayland's socket;
 //! - `time.rs`: its time, which its limits run on;
 //! - `serve.rs`: its loop, where it sleeps, what it tells Yuna of its limits, and the root's
 //!   lists of windows it writes once a batch;
@@ -115,8 +114,8 @@ mod messages;
 mod owed;
 mod reading;
 mod serve;
-mod stream;
 mod time;
+mod wire;
 mod x11_events;
 
 use std::collections::HashMap;
@@ -126,18 +125,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use rustix::net::SendFlags;
-use x11rb::connection::{Connection, RequestConnection};
-use x11rb::errors::{ConnectionError, ReplyError};
-use x11rb::protocol::composite::{ConnectionExt as _, Redirect};
-use x11rb::protocol::res;
-use x11rb::protocol::sync::{self, Alarm, Counter};
-use x11rb::protocol::xfixes::{ClientDisconnectFlags, ConnectionExt as _, SelectionEventMask};
-use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _,
-    CreateWindowAux, EventMask, PropMode, Window, WindowClass,
+use uwui_x11::protocol::composite::{self, Redirect, RedirectSubwindows};
+use uwui_x11::protocol::res;
+use uwui_x11::protocol::sync::{self, Alarm, Counter};
+use uwui_x11::protocol::xfixes::{
+    self, ClientDisconnectFlags, SelectSelectionInput, SelectionEventMask, SetClientDisconnectMode,
 };
-use x11rb::rust_connection::{DefaultStream, RustConnection};
-use x11rb::wrapper::ConnectionExt as _;
+use uwui_x11::protocol::xproto::{
+    Atom, ChangeWindowAttributes, ChangeWindowAttributesValues, ClientMessage, ClientMessageData,
+    CreateWindow, CreateWindowValues, EventMask, GetSelectionOwner, InternAtom, SetSelectionOwner,
+    Window, WindowClass, atom,
+};
 use yuna_clock::ClockMode;
 use yuna_loop::{Sender, Waker};
 use yuna_types::SeatId;
@@ -154,8 +152,8 @@ pub(crate) use owed::OverBound;
 use owed::Owed;
 #[cfg(debug_assertions)]
 pub use owed::X11_OWED_BOUND;
-pub(crate) use stream::{ManagerConnection, ManagerStream};
 pub(crate) use time::ManagerTime;
+pub(crate) use wire::{CURRENT_TIME, ManagerConnection, NONE, values32};
 
 /// How many of the manager's events wait for Yuna's loop before the thread waits in turn: X11's
 /// own buffers then hold what comes, rather than Yuna's memory.
@@ -243,84 +241,108 @@ fn lock(owed: &Mutex<Owed>) -> MutexGuard<'_, Owed> {
 /// Why the manager stopped: an X11 error, an I/O error, or what it found wrong.
 pub(super) type Failure = Box<dyn std::error::Error + Send + Sync>;
 
-x11rb::atom_manager! {
-    /// The atoms the manager names.
-    pub(crate) Atoms: AtomsCookie {
-        WM_S0,
-        MANAGER,
-        UTF8_STRING,
-        COMPOUND_TEXT,
-        WL_SURFACE_SERIAL,
-        WM_PROTOCOLS,
-        WM_DELETE_WINDOW,
-        WM_TAKE_FOCUS,
-        WM_STATE,
-        WM_CHANGE_STATE,
-        _NET_SUPPORTED,
-        _NET_SUPPORTING_WM_CHECK,
-        _NET_WM_NAME,
-        _NET_WM_PID,
-        _NET_WM_PING,
-        _NET_WM_SYNC_REQUEST,
-        _NET_WM_SYNC_REQUEST_COUNTER,
-        _NET_STARTUP_ID,
-        _NET_WM_STATE,
-        _NET_WM_STATE_FULLSCREEN,
-        _NET_WM_STATE_MAXIMIZED_HORZ,
-        _NET_WM_STATE_MAXIMIZED_VERT,
-        _NET_WM_STATE_HIDDEN,
-        _NET_ACTIVE_WINDOW,
-        _NET_WM_MOVERESIZE,
-        _NET_CLIENT_LIST,
-        _NET_CLIENT_LIST_STACKING,
-        _NET_FRAME_EXTENTS,
-        _NET_WM_WINDOW_TYPE,
-        _NET_WM_WINDOW_TYPE_NORMAL,
-        _NET_WM_WINDOW_TYPE_DIALOG,
-        _NET_WM_WINDOW_TYPE_UTILITY,
-        _NET_WM_WINDOW_TYPE_TOOLBAR,
-        _NET_WM_WINDOW_TYPE_SPLASH,
-        _NET_WM_WINDOW_TYPE_MENU,
-        _NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
-        _NET_WM_WINDOW_TYPE_POPUP_MENU,
-        _NET_WM_WINDOW_TYPE_TOOLTIP,
-        _NET_WM_WINDOW_TYPE_NOTIFICATION,
-        _NET_WM_WINDOW_TYPE_COMBO,
-        _NET_WM_WINDOW_TYPE_DND,
-        _NET_WM_WINDOW_TYPE_DOCK,
-        _NET_WM_WINDOW_TYPE_DESKTOP,
-        _MOTIF_WM_HINTS,
-        _GTK_FRAME_EXTENTS,
-        _XWAYLAND_RANDR_EMU_MONITOR_RECTS,
-        _XWAYLAND_ALLOW_COMMITS,
-        _XSETTINGS_S0,
-        _XSETTINGS_SETTINGS,
-        CLIPBOARD,
-        TARGETS,
-        TIMESTAMP,
-        INCR,
-        TEXT,
-        DELETE,
-        NULL,
-        _YUNA_SELECTION,
-        XdndAware,
-        XdndProxy,
-        XdndSelection,
-        XdndTypeList,
-        XdndActionList,
-        XdndActionDescription,
-        XdndEnter,
-        XdndPosition,
-        XdndStatus,
-        XdndLeave,
-        XdndDrop,
-        XdndFinished,
-        XdndActionCopy,
-        XdndActionMove,
-        XdndActionLink,
-        XdndActionAsk,
-        XdndActionPrivate,
-    }
+/// The atoms the manager names, each by its own name, all asked at once.
+macro_rules! atoms {
+    ($($name:ident,)*) => {
+        /// The atoms the manager names.
+        #[derive(Debug, Clone, Copy)]
+        #[allow(non_snake_case, reason = "each is named as X11 names it")]
+        pub(crate) struct Atoms {
+            $(pub(crate) $name: Atom,)*
+        }
+
+        impl Atoms {
+            #[allow(non_snake_case, reason = "each is named as X11 names it")]
+            fn of(connection: &ManagerConnection) -> Result<Atoms, Failure> {
+                $(let $name = connection.ask(&InternAtom {
+                    only_if_exists: false,
+                    name: stringify!($name).as_bytes(),
+                })?;)*
+                Ok(Atoms {
+                    $($name: connection
+                        .answer($name, |reply| reply.atom)?
+                        .ok_or("X11 refused an atom")?,)*
+                })
+            }
+        }
+    };
+}
+
+atoms! {
+    WM_S0,
+    MANAGER,
+    UTF8_STRING,
+    COMPOUND_TEXT,
+    WL_SURFACE_SERIAL,
+    WM_PROTOCOLS,
+    WM_DELETE_WINDOW,
+    WM_TAKE_FOCUS,
+    WM_STATE,
+    WM_CHANGE_STATE,
+    _NET_SUPPORTED,
+    _NET_SUPPORTING_WM_CHECK,
+    _NET_WM_NAME,
+    _NET_WM_PID,
+    _NET_WM_PING,
+    _NET_WM_SYNC_REQUEST,
+    _NET_WM_SYNC_REQUEST_COUNTER,
+    _NET_STARTUP_ID,
+    _NET_WM_STATE,
+    _NET_WM_STATE_FULLSCREEN,
+    _NET_WM_STATE_MAXIMIZED_HORZ,
+    _NET_WM_STATE_MAXIMIZED_VERT,
+    _NET_WM_STATE_HIDDEN,
+    _NET_ACTIVE_WINDOW,
+    _NET_WM_MOVERESIZE,
+    _NET_CLIENT_LIST,
+    _NET_CLIENT_LIST_STACKING,
+    _NET_FRAME_EXTENTS,
+    _NET_WM_WINDOW_TYPE,
+    _NET_WM_WINDOW_TYPE_NORMAL,
+    _NET_WM_WINDOW_TYPE_DIALOG,
+    _NET_WM_WINDOW_TYPE_UTILITY,
+    _NET_WM_WINDOW_TYPE_TOOLBAR,
+    _NET_WM_WINDOW_TYPE_SPLASH,
+    _NET_WM_WINDOW_TYPE_MENU,
+    _NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+    _NET_WM_WINDOW_TYPE_POPUP_MENU,
+    _NET_WM_WINDOW_TYPE_TOOLTIP,
+    _NET_WM_WINDOW_TYPE_NOTIFICATION,
+    _NET_WM_WINDOW_TYPE_COMBO,
+    _NET_WM_WINDOW_TYPE_DND,
+    _NET_WM_WINDOW_TYPE_DOCK,
+    _NET_WM_WINDOW_TYPE_DESKTOP,
+    _MOTIF_WM_HINTS,
+    _GTK_FRAME_EXTENTS,
+    _XWAYLAND_RANDR_EMU_MONITOR_RECTS,
+    _XWAYLAND_ALLOW_COMMITS,
+    _XSETTINGS_S0,
+    _XSETTINGS_SETTINGS,
+    CLIPBOARD,
+    TARGETS,
+    TIMESTAMP,
+    INCR,
+    TEXT,
+    DELETE,
+    NULL,
+    _YUNA_SELECTION,
+    XdndAware,
+    XdndProxy,
+    XdndSelection,
+    XdndTypeList,
+    XdndActionList,
+    XdndActionDescription,
+    XdndEnter,
+    XdndPosition,
+    XdndStatus,
+    XdndLeave,
+    XdndDrop,
+    XdndFinished,
+    XdndActionCopy,
+    XdndActionMove,
+    XdndActionLink,
+    XdndActionAsk,
+    XdndActionPrivate,
 }
 
 /// Starts the manager of seat `seat`'s Xwayland on a thread of its own, on `wm`, Xwayland's
@@ -364,16 +386,14 @@ pub(crate) fn start(
 
 /// Whether `failure` is Xwayland closing the connection.
 fn is_closed(failure: &(dyn std::error::Error + 'static)) -> bool {
-    let connection = failure.downcast_ref::<ConnectionError>().or_else(|| {
-        match failure.downcast_ref::<ReplyError>() {
-            Some(ReplyError::ConnectionError(error)) => Some(error),
-            _ => None,
-        }
-    });
-    matches!(connection, Some(ConnectionError::IoError(error))
-        if matches!(error.kind(), io::ErrorKind::UnexpectedEof
-            | io::ErrorKind::ConnectionReset
-            | io::ErrorKind::BrokenPipe))
+    failure.downcast_ref::<io::Error>().is_some_and(|error| {
+        matches!(
+            error.kind(),
+            io::ErrorKind::UnexpectedEof
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::BrokenPipe
+        )
+    })
 }
 
 /// The thread's work: connects, takes charge, says so, then serves until the end.
@@ -386,9 +406,7 @@ fn run(
     taken: Waker,
     woken: &UnixStream,
 ) -> Result<(), Failure> {
-    let (stream, _) = DefaultStream::from_unix_stream(wm)?;
-    // Xwayland has a single screen.
-    let connection = RustConnection::connect_to_stream(ManagerStream::new(stream), 0)?;
+    let connection = ManagerConnection::open(wm)?;
     let charge = take_charge(&connection, scale)?;
     if events.send(ManagerEvent::Ready).is_err() {
         return Ok(());
@@ -411,53 +429,31 @@ struct Charge {
 /// Takes charge of Xwayland's root, in the order the module's documentation gives, and checks
 /// that `WM_S0` is the manager's.
 fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charge, Failure> {
-    let atoms = Atoms::new(connection)?.reply()?;
-    let root = connection
-        .setup()
-        .roots
-        .first()
-        .ok_or("Xwayland's setup lists no screen")?
-        .root;
+    let atoms = Atoms::of(connection)?;
+    let root = connection.root;
 
     // 6 is the version of `SetClientDisconnectMode`; XFixes refuses a request above the version
-    // its client asked.
-    let xfixes = connection.xfixes_query_version(6, 0)?.reply()?;
-    if xfixes.major_version < 6 {
-        return Err(format!(
-            "Xwayland's XFixes is version {}: `-terminate` needs 6",
-            xfixes.major_version
-        )
-        .into());
+    // its client asked, which the connection did as it opened.
+    let xfixes = connection.version(&xfixes::EXTENSION);
+    if xfixes.is_none_or(|(major, _)| major < 6) {
+        return Err(
+            format!("Xwayland's XFixes is version {xfixes:?}: `-terminate` needs 6").into(),
+        );
     }
-    connection
-        .xfixes_set_client_disconnect_mode(ClientDisconnectFlags::TERMINATE)?
-        .check()?;
+    connection.send_checked(&SetClientDisconnectMode {
+        disconnect_mode: ClientDisconnectFlags::TERMINATE,
+    })?;
 
-    connection.change_property8(
-        PropMode::REPLACE,
+    connection.set8(
         root,
-        AtomEnum::RESOURCE_MANAGER,
-        AtomEnum::STRING,
+        atom::RESOURCE_MANAGER,
+        atom::STRING,
         resources(scale).as_bytes(),
     )?;
 
     // One window owns the manager's selections and is its check window; it is never mapped.
-    let window = connection.generate_id()?;
-    connection.create_window(
-        0,
-        window,
-        root,
-        0,
-        0,
-        1,
-        1,
-        0,
-        WindowClass::INPUT_ONLY,
-        x11rb::COPY_FROM_PARENT,
-        &CreateWindowAux::new(),
-    )?;
-    connection.change_property8(
-        PropMode::REPLACE,
+    let window = create_window(connection, root, 1, CreateWindowValues::default())?;
+    connection.set8(
         window,
         atoms._XSETTINGS_SETTINGS,
         atoms._XSETTINGS_SETTINGS,
@@ -469,71 +465,78 @@ fn take_charge(connection: &ManagerConnection, scale: f64) -> Result<Charge, Fai
     let owners = SelectionEventMask::SET_SELECTION_OWNER
         | SelectionEventMask::SELECTION_WINDOW_DESTROY
         | SelectionEventMask::SELECTION_CLIENT_CLOSE;
-    for selection in [
-        atoms.CLIPBOARD,
-        AtomEnum::PRIMARY.into(),
-        atoms.XdndSelection,
-    ] {
-        connection.xfixes_select_selection_input(window, selection, owners)?;
+    for selection in [atoms.CLIPBOARD, atom::PRIMARY, atoms.XdndSelection] {
+        connection.send(&SelectSelectionInput {
+            window,
+            selection,
+            event_mask: owners,
+        })?;
     }
 
-    connection.composite_query_version(0, 4)?.reply()?;
-    connection
-        .composite_redirect_subwindows(root, Redirect::MANUAL)?
-        .check()?;
-    connection
-        .change_window_attributes(
-            root,
-            &ChangeWindowAttributesAux::new()
-                .event_mask(EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY),
-        )?
-        .check()?;
+    if !connection.has(&composite::EXTENSION) {
+        return Err("Xwayland has no Composite".into());
+    }
+    connection.send_checked(&RedirectSubwindows {
+        window: root,
+        update: Redirect::MANUAL,
+    })?;
+    connection.send_checked(&ChangeWindowAttributes {
+        window: root,
+        value_list: ChangeWindowAttributesValues {
+            event_mask: Some(EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY),
+            ..Default::default()
+        },
+    })?;
 
-    connection.change_property32(
-        PropMode::REPLACE,
-        root,
-        atoms._NET_SUPPORTED,
-        AtomEnum::ATOM,
-        &supported(&atoms),
-    )?;
+    connection.set32(root, atoms._NET_SUPPORTED, atom::ATOM, &supported(&atoms))?;
     for on in [root, window] {
-        connection.change_property32(
-            PropMode::REPLACE,
-            on,
-            atoms._NET_SUPPORTING_WM_CHECK,
-            AtomEnum::WINDOW,
-            &[window],
-        )?;
+        connection.set32(on, atoms._NET_SUPPORTING_WM_CHECK, atom::WINDOW, &[window])?;
     }
-    connection.change_property8(
-        PropMode::REPLACE,
-        window,
-        atoms._NET_WM_NAME,
-        atoms.UTF8_STRING,
-        b"Yuna",
-    )?;
+    connection.set8(window, atoms._NET_WM_NAME, atoms.UTF8_STRING, b"Yuna")?;
     for list in [atoms._NET_CLIENT_LIST, atoms._NET_CLIENT_LIST_STACKING] {
-        connection.change_property32(PropMode::REPLACE, root, list, AtomEnum::WINDOW, &[])?;
+        connection.set32(root, list, atom::WINDOW, &[])?;
     }
-    connection.change_property32(
-        PropMode::REPLACE,
-        root,
-        atoms._NET_ACTIVE_WINDOW,
-        AtomEnum::WINDOW,
-        &[x11rb::NONE],
-    )?;
+    connection.set32(root, atoms._NET_ACTIVE_WINDOW, atom::WINDOW, &[NONE])?;
 
     take_selection(connection, root, window, atoms.WM_S0, &atoms)?;
     // A reply after every request above: each was handled, and the selection is the manager's.
-    let owner = connection.get_selection_owner(atoms.WM_S0)?.reply()?.owner;
-    if owner != window {
-        return Err(format!("WM_S0 belongs to window {owner}, not the manager's").into());
+    let owner = connection.ask(&GetSelectionOwner {
+        selection: atoms.WM_S0,
+    })?;
+    let owner = connection.answer(owner, |reply| reply.owner)?;
+    if owner != Some(window) {
+        return Err(format!("WM_S0 belongs to window {owner:?}, not the manager's").into());
     }
     Ok(Charge {
         atoms,
         own: window,
         proxy,
     })
+}
+
+/// Makes a window of the manager's own in `parent`, a square of `side`, which takes input and shows nothing;
+/// not mapped.
+pub(in crate::xwayland) fn create_window(
+    connection: &ManagerConnection,
+    parent: Window,
+    side: u16,
+    value_list: CreateWindowValues,
+) -> Result<Window, Failure> {
+    let wid = connection.new_id()?;
+    connection.send(&CreateWindow {
+        depth: 0,
+        wid,
+        parent,
+        x: 0,
+        y: 0,
+        width: side,
+        height: side,
+        border_width: 0,
+        class: WindowClass::INPUT_ONLY,
+        visual: atom::NONE,
+        value_list,
+    })?;
+    Ok(wid)
 }
 
 /// What the manager supports, for `_NET_SUPPORTED`: the hints it reads or sets and the messages
@@ -573,15 +576,18 @@ fn take_selection(
     selection: Atom,
     atoms: &Atoms,
 ) -> Result<(), Failure> {
-    connection.set_selection_owner(window, selection, x11rb::CURRENT_TIME)?;
-    let announcement = ClientMessageEvent::new(
-        32,
-        root,
-        atoms.MANAGER,
-        [x11rb::CURRENT_TIME, selection, window, 0, 0],
-    );
-    connection.send_event(false, root, EventMask::STRUCTURE_NOTIFY, announcement)?;
-    Ok(())
+    connection.send(&SetSelectionOwner {
+        owner: window,
+        selection,
+        time: CURRENT_TIME,
+    })?;
+    let announcement = ClientMessage {
+        format: 32,
+        window: root,
+        type_: atoms.MANAGER,
+        data: ClientMessageData::from_data32([CURRENT_TIME, selection, window, 0, 0]),
+    };
+    connection.send_event(root, EventMask::STRUCTURE_NOTIFY, announcement.packet()?)
 }
 
 /// What the manager knows of a top-level window.
@@ -678,21 +684,12 @@ impl<'a> Manager<'a> {
         taken: Waker,
     ) -> Result<Manager<'a>, Failure> {
         let Charge { atoms, own, proxy } = charge;
-        let setup = connection.setup();
-        let root = setup
-            .roots
-            .first()
-            .ok_or("Xwayland's setup lists no screen")?
-            .root;
-        let xres = connection
-            .extension_information(res::X11_EXTENSION_NAME)?
-            .is_some();
+        let root = connection.root;
+        let xres = connection.has(&res::EXTENSION);
         if !xres {
             tracing::debug!("Xwayland has no XRes: X11 windows' processes come from _NET_WM_PID");
         }
-        let sync = connection
-            .extension_information(sync::X11_EXTENSION_NAME)?
-            .is_some();
+        let sync = connection.has(&sync::EXTENSION);
         if !sync {
             tracing::info!("Xwayland has no XSync: X11 windows are resized without sync requests");
         }
@@ -701,7 +698,7 @@ impl<'a> Manager<'a> {
             atoms,
             root,
             own,
-            resource_mask: setup.resource_id_mask,
+            resource_mask: connection.resource_mask,
             xres,
             sync,
             alarms: HashMap::new(),

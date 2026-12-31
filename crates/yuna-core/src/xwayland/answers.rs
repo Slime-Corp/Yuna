@@ -18,7 +18,7 @@
 
 use std::time::Duration;
 
-use x11rb::protocol::xproto::Window;
+use uwui_x11::protocol::xproto::Window;
 
 use super::manager::Command;
 use super::properties::X11Rect;

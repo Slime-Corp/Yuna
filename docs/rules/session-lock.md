@@ -73,11 +73,18 @@ Concerns: `crates/yuna-core/src/session_lock`, `crates/yuna-core/src/locking.rs`
 
 ## Not built yet
 
-- **On the desktop, only the locker that the configuration names takes over from a dead one (owner)**: Stage 2b, whose
-  desktop does not ship without it. `SessionLock::handle_manager_request` is where it is to be asked. Until then the rule above
-  holds, headless alone.
-- **The lock begun by Yuna, the dead locker's screen, the ping, sleep and logind's `Unlock`, the lock kept through a restart**:
-  Stage 2b ([ADR-0108](../adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)). Until then a locker that is
-  frozen keeps its seat locked until it is ended.
+Stage 2b's, with [M2.38](../plan/m2.38-the-lock-on-the-desktop.md), by
+[ADR-0108](../adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md) but for logind's `Unlock` and the ping. Until then a frozen
+locker keeps its seat locked.
+
+- **On the desktop, only the locker that the configuration names takes over from a dead one (owner)**: Yuna does not ship there without it.
+  To ask in `SessionLock::handle_manager_request`.
+- **It is the program that Yuna itself starts**, known by its private connection, and [read at login](session.md#what-the-keeper-holds).
+  Refused: a name or a path, which any program can take.
+- **A key brings a dead locker back; `yuna unlock` is the last way, typed on a text console (owner)**. Yuna takes it only while no locker
+  lives, from a process whose logind session is the same user's, local, and on a console. Refused: logind's `Unlock`, which any
+  program of the user may ask without a password, unnamed; and no way at all.
+- **A frozen locker counts as dead**: asked by `xdg_wm_base`'s ping where it binds it, else by a new `configure` of its surface, which
+  it may answer late: one that never answered yet has longer. It is asked at a key, never by a timer at rest.
 
 This page was written with M2.27.

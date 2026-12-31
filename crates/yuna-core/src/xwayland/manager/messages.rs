@@ -14,7 +14,7 @@
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
-use x11rb::protocol::xproto::Window;
+use uwui_x11::protocol::xproto::Window;
 
 use crate::xwayland::bridge::{Selection, WaylandReader};
 use crate::xwayland::drag_session::DragAction;
