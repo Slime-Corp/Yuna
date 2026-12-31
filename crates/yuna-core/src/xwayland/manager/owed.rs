@@ -1,6 +1,5 @@
-//! What Yuna owes a manager: the commands its loop sent that the manager's thread has not taken
-//! yet, in the order sent, shared between the two under a lock (`mod.rs`'s `Commands` on Yuna's
-//! side, `commands.rs`'s `take_commands` on the thread's).
+//! What Yuna owes a manager: the commands its loop sent that the manager has not taken yet, in the order sent. The
+//! manager takes them in its turns (`commands.rs`), unless it waits for X11's answer to something else.
 //!
 //! A manager that stops taking them, its Xwayland stopped or hung, must not make Yuna's memory
 //! grow with each round. So the commands of a kind whose latest says all it sets, the focus, the
@@ -8,17 +7,10 @@
 //! its clipboard at each round is owed one. And what is owed is bounded, about, in bytes
 //! ([`MAX_OWED_BYTES`]): past it, Yuna takes the manager as stalled and ends its Xwayland. Before
 //! that, a watchdog on Yuna's side ends it once it has taken no command for
-//! [`MANAGER_STALL`](crate::xwayland::MANAGER_STALL) ([`Owed::watch`]). While that watchdog
-//! waits, the manager tells Yuna when it takes what it owes ([`Taken::watched`]), so that the
-//! watchdog is disarmed at once and nothing is left armed at rest.
+//! [`MANAGER_STALL`](crate::xwayland::MANAGER_STALL) ([`Owed::untaken_since`]).
 //!
-//! On the manual clock, Yuna's time rides along, in its place among the commands
-//! ([`Owed::push_time`]): the manager moves its own time to each as it reaches it, so that it
-//! carries out each command at the time Yuna sent it with, however late it takes it. A time sent
-//! right after another replaces it: one lies between two commands at most, so that the times owed
-//! outnumber the commands by one at most. Each takes a place, counted against the bound as a
-//! command's is, but never refused: only commands make a manager stalled. The watchdog judges the
-//! commands alone.
+//! The time of Yuna's clock at which commands were sent goes before them: the manager carries each out at the
+//! time Yuna sent it with, however late it takes it. It takes a place, counted against the bound as a command's is.
 
 use std::mem::size_of;
 use std::time::{Duration, Instant};
@@ -32,8 +24,8 @@ use crate::xwayland::bridge::Selection;
 /// cost Yuna, beside what it held when it stalled. One round owes a manager at most about three
 /// commands for each X11 window, mapped, placed and told its states: 30,000 for the 10,000
 /// windows Yuna holds at most (`MAX_WINDOWS`), 1.2 MB in commands of 40 bytes on x86-64. 8 MiB
-/// holds more than five such rounds that a manager's thread did not reach, which a loaded machine
-/// never makes it wait.
+/// holds more than five such rounds while a manager waits for X11, which a loaded machine
+/// never makes it do.
 pub(crate) const MAX_OWED_BYTES: usize = 8 * 1024 * 1024;
 
 /// The variable that, in a debug build, lowers the bound on what Yuna owes each X11 manager to
@@ -99,30 +91,20 @@ pub(crate) struct OverBound {
 /// One thing Yuna sent a manager, in its place among the others.
 #[derive(Debug)]
 pub(super) enum Sent {
+    /// Yuna's time: the commands after it were sent at it.
+    Time(Duration),
     /// A command, carried out at the time before it.
     Command(Command),
-    /// On the manual clock, Yuna's time: the commands after it were sent at it.
-    Time(Duration),
-}
-
-/// What the manager took of what it was owed ([`Owed::take`]).
-#[derive(Debug, Default)]
-pub(super) struct Taken {
-    /// Every command it was owed and, on the manual clock, Yuna's times among them, in the order
-    /// sent.
-    pub(super) sent: Vec<Sent>,
-    /// Whether Yuna's watchdog waited on the commands ([`Owed::watch`]): the manager then tells
-    /// Yuna it took them.
-    pub(super) watched: bool,
 }
 
 /// What Yuna owes a manager.
 #[derive(Debug)]
 pub(super) struct Owed {
-    /// The commands and, on the manual clock, Yuna's times, in the order sent; a place emptied
-    /// held a command a later one of its kind replaced, and stays counted until the manager takes
-    /// the list.
+    /// The commands and the times they were sent at, in the order sent; a place emptied held a command a later
+    /// one of its kind replaced, and stays counted until the manager takes the list.
     sent: Vec<Option<Sent>>,
+    /// The latest time in `sent`.
+    time: Option<Duration>,
     /// The place in `sent` of the one command owed of each [`Latest`] kind.
     latest: [Option<usize>; Latest::COUNT],
     /// What `sent` holds, about: each place, and the text and lists each command points to.
@@ -131,11 +113,6 @@ pub(super) struct Owed {
     bound: usize,
     /// When the oldest command the manager has not taken was sent, replaced or not.
     untaken_since: Option<Instant>,
-    /// Whether Yuna's watchdog waits on the commands owed now: set by [`Owed::watch`], and
-    /// cleared when the manager takes them, which it then tells Yuna.
-    watched: bool,
-    /// Whether Yuna let the manager go: its thread ends.
-    released: bool,
 }
 
 impl Owed {
@@ -143,30 +120,40 @@ impl Owed {
     pub(super) fn bounded_at(bound: usize) -> Owed {
         Owed {
             sent: Vec::new(),
+            time: None,
             latest: [None; Latest::COUNT],
             bytes: 0,
             bound,
             untaken_since: None,
-            watched: false,
-            released: false,
         }
     }
 
-    /// Adds `command`, sent at `now`; a command of a [`Latest`] kind replaces the one owed.
-    /// Refused, and nothing changed, when what is owed would pass its bound.
-    pub(super) fn push(&mut self, command: Command, now: Instant) -> Result<(), OverBound> {
+    /// Adds `command`, sent at `time` on Yuna's clock and `now` on the real one; a command of a [`Latest`] kind
+    /// replaces the one owed. Refused, and nothing changed, when what is owed would pass its bound.
+    pub(super) fn push(
+        &mut self,
+        command: Command,
+        time: Duration,
+        now: Instant,
+    ) -> Result<(), OverBound> {
         let latest = Latest::of(&command);
         let replaced = latest.and_then(|kind| self.latest[kind as usize]);
         let freed = match replaced.and_then(|at| self.sent[at].as_ref()) {
             Some(Sent::Command(command)) => heap_bytes(command),
             _ => 0,
         };
-        let bytes = self.bytes - freed + SLOT + heap_bytes(&command);
+        let is_later = self.time.is_none_or(|sent| sent < time);
+        let places = if is_later { 2 * SLOT } else { SLOT };
+        let bytes = self.bytes - freed + places + heap_bytes(&command);
         if bytes > self.bound {
             return Err(OverBound { bound: self.bound });
         }
         if let Some(at) = replaced {
             self.sent[at] = None;
+        }
+        if is_later {
+            self.time = Some(time);
+            self.sent.push(Some(Sent::Time(time)));
         }
         if let Some(kind) = latest {
             self.latest[kind as usize] = Some(self.sent.len());
@@ -177,56 +164,19 @@ impl Owed {
         Ok(())
     }
 
-    /// Adds Yuna's time `now`, on the manual clock, after the commands owed: those sent from
-    /// then on were sent at it. A time owed right before it is replaced, unless that one is
-    /// later. Otherwise it takes a place of its own, counted, never refused, nor watched: a
-    /// time follows a command, or opens the list, so that it passes the bound by one place at
-    /// most, past which the next command is refused.
-    pub(super) fn push_time(&mut self, now: Duration) {
-        if let Some(Some(Sent::Time(owed))) = self.sent.last_mut() {
-            *owed = (*owed).max(now);
-            return;
-        }
-        self.sent.push(Some(Sent::Time(now)));
-        self.bytes += SLOT;
-    }
-
-    /// Every command and time owed, in the order sent, the manager owing none from then on;
-    /// and whether Yuna's watchdog waited on the commands, which it waits on no longer.
-    pub(super) fn take(&mut self) -> Taken {
-        if self.sent.is_empty() {
-            return Taken::default();
-        }
+    /// Every command owed, with the times they were sent at, in the order sent, the manager owing none from then
+    /// on.
+    pub(super) fn take(&mut self) -> impl Iterator<Item = Sent> + use<> {
+        self.time = None;
         self.latest = [None; Latest::COUNT];
         self.bytes = 0;
         self.untaken_since = None;
-        let sent = std::mem::take(&mut self.sent)
-            .into_iter()
-            .flatten()
-            .collect();
-        Taken {
-            sent,
-            watched: std::mem::take(&mut self.watched),
-        }
+        std::mem::take(&mut self.sent).into_iter().flatten()
     }
 
     /// When the oldest command the manager has not taken was sent; none when it owes none.
-    /// While it owes some, Yuna's watchdog waits on them: the manager tells Yuna when it takes
-    /// them ([`Taken::watched`]).
-    pub(super) fn watch(&mut self) -> Option<Instant> {
-        self.watched = self.untaken_since.is_some();
+    pub(super) fn untaken_since(&self) -> Option<Instant> {
         self.untaken_since
-    }
-
-    /// Lets the manager go, and frees what it was owed.
-    pub(super) fn release(&mut self) {
-        self.released = true;
-        self.take();
-    }
-
-    /// Whether Yuna let the manager go.
-    pub(super) fn released(&self) -> bool {
-        self.released
     }
 }
 
@@ -256,6 +206,9 @@ mod tests {
     use super::*;
     use crate::xwayland::manager::NetState;
 
+    /// Yuna's time at which the commands are sent, where it does not matter.
+    const AT: Duration = Duration::from_secs(9);
+
     fn own(serial: u64, types: usize) -> Command {
         Command::OwnSelection {
             selection: Selection::Clipboard,
@@ -283,14 +236,14 @@ mod tests {
         let mut owed = Owed::bounded_at(MAX_OWED_BYTES);
         let now = Instant::now();
         let later = now + Duration::from_secs(1);
-        owed.push(Command::Focus(Some(1)), now).expect("owed");
-        owed.push(Command::Map(2), now).expect("owed");
-        owed.push(Command::Restack(vec![1]), now).expect("owed");
-        owed.push(own(1, 64), now).expect("owed");
-        owed.push(Command::Focus(Some(2)), later).expect("owed");
-        owed.push(Command::Restack(vec![1, 2]), later)
+        owed.push(Command::Focus(Some(1)), AT, now).expect("owed");
+        owed.push(Command::Map(2), AT, now).expect("owed");
+        owed.push(Command::Restack(vec![1]), AT, now).expect("owed");
+        owed.push(own(1, 64), AT, now).expect("owed");
+        owed.push(Command::Focus(Some(2)), AT, later).expect("owed");
+        owed.push(Command::Restack(vec![1, 2]), AT, later)
             .expect("owed");
-        owed.push(own(2, 64), later).expect("owed");
+        owed.push(own(2, 64), AT, later).expect("owed");
         // The primary selection is a kind of its own.
         owed.push(
             Command::OwnSelection {
@@ -298,42 +251,20 @@ mod tests {
                 serial: 3,
                 mime_types: None,
             },
+            AT,
             later,
         )
         .expect("owed");
         assert_eq!(owed.untaken_since, Some(now), "since the first, replaced");
-        let taken = owed.take().sent;
+        let taken: Vec<Sent> = owed.take().collect();
         assert_eq!(
             named(&taken)[..4],
-            ["map 2", "focus Some(2)", "restack [1, 2]", "own 2"]
+            ["time 9s", "map 2", "focus Some(2)", "restack [1, 2]"]
         );
-        assert_eq!(taken.len(), 5);
+        assert_eq!(named(&taken[4..5]), ["own 2"]);
+        assert_eq!(taken.len(), 6);
         assert_eq!(owed.untaken_since, None);
-        assert!(owed.take().sent.is_empty());
-    }
-
-    #[test]
-    fn the_manager_tells_yuna_it_took_only_what_a_watchdog_waited_on() {
-        let mut owed = Owed::bounded_at(MAX_OWED_BYTES);
-        let now = Instant::now();
-        // Nothing owed: no watchdog waits.
-        assert_eq!(owed.watch(), None);
-        owed.push(Command::Map(1), now).expect("owed");
-        assert!(!owed.take().watched, "taken before a watchdog waited");
-        owed.push(Command::Map(2), now).expect("owed");
-        assert_eq!(owed.watch(), Some(now));
-        let taken = owed.take();
-        assert_eq!(named(&taken.sent), ["map 2"]);
-        assert!(taken.watched, "the watchdog that waited is told");
-        // Told once: what is owed next has no watchdog until one is armed for it.
-        owed.push(Command::Map(3), now).expect("owed");
-        assert!(!owed.take().watched);
-        // A manager let go tells nothing.
-        owed.push(Command::Map(4), now).expect("owed");
-        owed.watch();
-        owed.release();
-        assert_eq!(owed.watch(), None);
-        assert!(!owed.take().watched);
+        assert!(owed.take().next().is_none());
     }
 
     #[test]
@@ -341,7 +272,7 @@ mod tests {
         let mut owed = Owed::bounded_at(MAX_OWED_BYTES);
         let now = Instant::now();
         for serial in 0..10_000 {
-            owed.push(own(serial, 64), now).expect("owed");
+            owed.push(own(serial, 64), AT, now).expect("owed");
         }
         // One list of 64 types, and an emptied place for each change.
         assert!(
@@ -349,7 +280,10 @@ mod tests {
             "{} bytes",
             owed.bytes
         );
-        assert_eq!(named(&owed.take().sent), ["own 9999"]);
+        assert_eq!(
+            named(&owed.take().collect::<Vec<Sent>>()),
+            ["time 9s", "own 9999"]
+        );
     }
 
     #[test]
@@ -357,31 +291,32 @@ mod tests {
         let mut owed = Owed::bounded_at(MAX_OWED_BYTES);
         let now = Instant::now();
         let mut sent = 0;
-        while owed.push(Command::Map(sent), now).is_ok() {
+        while owed.push(Command::Map(sent), AT, now).is_ok() {
             sent += 1;
         }
         assert!(owed.bytes <= MAX_OWED_BYTES);
         assert!(owed.bytes + SLOT > MAX_OWED_BYTES);
-        assert_eq!(sent as usize, MAX_OWED_BYTES / SLOT);
+        // All but the place of the time they were sent at.
+        assert_eq!(sent as usize, MAX_OWED_BYTES / SLOT - 1);
         // Refused, a replacement changes nothing either.
         let over = Err(OverBound {
             bound: MAX_OWED_BYTES,
         });
-        assert_eq!(owed.push(Command::Focus(None), now), over);
-        assert_eq!(owed.take().sent.len(), sent as usize);
+        assert_eq!(owed.push(Command::Focus(None), AT, now), over);
+        assert_eq!(owed.take().count(), sent as usize + 1);
         // Taken, the manager is owed anew.
-        assert_eq!(owed.push(Command::Map(0), now), Ok(()));
+        assert_eq!(owed.push(Command::Map(0), AT, now), Ok(()));
     }
 
     #[test]
     fn a_lower_bound_refuses_sooner() {
         let mut owed = Owed::bounded_at(4 * SLOT);
         let now = Instant::now();
-        for window in 0..4 {
-            owed.push(Command::Map(window), now).expect("owed");
+        for window in 0..3 {
+            owed.push(Command::Map(window), AT, now).expect("owed");
         }
         assert_eq!(
-            owed.push(Command::Map(4), now),
+            owed.push(Command::Map(3), AT, now),
             Err(OverBound { bound: 4 * SLOT })
         );
     }
@@ -401,60 +336,33 @@ mod tests {
     }
 
     #[test]
-    fn yunas_times_are_owed_in_their_place_among_the_commands() {
+    fn each_command_goes_after_the_time_it_was_sent_at() {
         let mut owed = Owed::bounded_at(MAX_OWED_BYTES);
         let second = Duration::from_secs(1);
         let now = Instant::now();
-        owed.push_time(3 * second);
-        owed.push_time(5 * second);
-        owed.push_time(4 * second);
-        assert_eq!(owed.watch(), None, "no watchdog waits on a time");
-        assert_eq!(named(&owed.take().sent), ["time 5s"], "the latest of a row");
-        assert!(owed.take().sent.is_empty(), "taken once");
-        // Each command goes after the time it was sent at; a command of a kind replaced goes in
-        // its own place, after its own time.
-        owed.push(Command::Map(1), now).expect("owed");
-        owed.push(Command::Focus(Some(1)), now).expect("owed");
-        owed.push_time(6 * second);
-        owed.push(Command::Map(2), now).expect("owed");
-        owed.push(Command::Focus(Some(2)), now).expect("owed");
-        owed.push_time(7 * second);
-        owed.push_time(8 * second);
-        assert_eq!(
-            named(&owed.take().sent),
-            ["map 1", "time 6s", "map 2", "focus Some(2)", "time 8s"]
-        );
-    }
-
-    #[test]
-    fn a_time_takes_a_place_never_refused_past_the_bound_by_one_at_most() {
-        let mut owed = Owed::bounded_at(4 * SLOT);
-        let second = Duration::from_secs(1);
-        let now = Instant::now();
-        for window in 0..4 {
-            owed.push(Command::Map(window), now).expect("owed");
+        let sent = [
+            (Command::Map(1), 5 * second),
+            (Command::Focus(Some(1)), 5 * second),
+            (Command::Map(2), 6 * second),
+            // One of a kind replaced goes in its own place, after its own time.
+            (Command::Focus(Some(2)), 7 * second),
+            // Time never goes back.
+            (Command::Map(3), 6 * second),
+        ];
+        for (command, time) in sent {
+            owed.push(command, time, now).expect("owed");
         }
-        owed.push_time(second);
-        assert_eq!(owed.bytes, 5 * SLOT, "counted, and never refused");
-        assert_eq!(owed.untaken_since, Some(now), "the commands' alone");
-        let over = Err(OverBound { bound: 4 * SLOT });
-        assert_eq!(owed.push(Command::Map(4), now), over);
-        owed.push_time(2 * second);
-        assert_eq!(owed.bytes, 5 * SLOT, "a time after a time replaces it");
-        assert_eq!(
-            named(&owed.take().sent),
-            ["map 0", "map 1", "map 2", "map 3", "time 2s"]
-        );
+        let taken: Vec<Sent> = owed.take().collect();
+        let order = [
+            "time 5s",
+            "map 1",
+            "time 6s",
+            "map 2",
+            "time 7s",
+            "focus Some(2)",
+            "map 3",
+        ];
+        assert_eq!(named(&taken), order);
         assert_eq!(owed.bytes, 0);
-    }
-
-    #[test]
-    fn a_manager_let_go_is_owed_nothing() {
-        let mut owed = Owed::bounded_at(MAX_OWED_BYTES);
-        owed.push(own(1, 64), Instant::now()).expect("owed");
-        owed.release();
-        assert!(owed.released());
-        assert_eq!(owed.untaken_since, None);
-        assert!(owed.take().sent.is_empty());
     }
 }

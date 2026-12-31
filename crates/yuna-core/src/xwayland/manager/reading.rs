@@ -96,7 +96,7 @@ impl Read {
 impl Manager<'_> {
     /// The process of `window`'s client, as XRes gives it from its connection; none without
     /// XRes, or for a window gone.
-    pub(super) fn pid_of(&self, window: Window) -> Result<Option<i32>, Failure> {
+    pub(super) async fn pid_of(&self, window: Window) -> Result<Option<i32>, Failure> {
         if !self.xres {
             return Ok(None);
         }
@@ -105,35 +105,46 @@ impl Manager<'_> {
             mask: ClientIdMask::LOCAL_CLIENT_PID,
         };
         let asked = self.connection.ask(&QueryClientIds { specs: vec![spec] })?;
-        let pid = self.connection.answer(asked, |reply| {
-            reply
-                .ids
-                .iter()
-                .find(|id| id.spec.mask.contains(ClientIdMask::LOCAL_CLIENT_PID))
-                .and_then(|id| id.value.first())
-                .and_then(|&pid| i32::try_from(pid).ok())
-                .filter(|&pid| pid > 0)
-        })?;
+        let pid = self
+            .connection
+            .answer(asked, |reply| {
+                reply
+                    .ids
+                    .iter()
+                    .find(|id| id.spec.mask.contains(ClientIdMask::LOCAL_CLIENT_PID))
+                    .and_then(|id| id.value.first())
+                    .and_then(|&pid| i32::try_from(pid).ok())
+                    .filter(|&pid| pid > 0)
+            })
+            .await?;
         Ok(pid.flatten())
     }
 
     /// Every property the manager reads of `window`, asked at once, then waited for: none for a
     /// window gone meanwhile.
-    pub(super) fn read_all(&self, window: Window) -> Result<Vec<(Read, Option<Reply>)>, Failure> {
+    pub(super) async fn read_all(
+        &self,
+        window: Window,
+    ) -> Result<Vec<(Read, Option<Reply>)>, Failure> {
         let mut asked = Vec::with_capacity(Read::ALL.len());
         for read in Read::ALL {
             asked.push((read, self.ask_property(window, read)?));
         }
-        asked
-            .into_iter()
-            .map(|(read, asked)| Ok((read, self.connection.answer(asked, Reply::of)?)))
-            .collect()
+        let mut answers = Vec::with_capacity(asked.len());
+        for (read, asked) in asked {
+            answers.push((read, self.connection.answer(asked, Reply::of).await?));
+        }
+        Ok(answers)
     }
 
     /// One property of `window`; none for a window gone meanwhile.
-    pub(super) fn read_one(&self, window: Window, read: Read) -> Result<Option<Reply>, Failure> {
+    pub(super) async fn read_one(
+        &self,
+        window: Window,
+        read: Read,
+    ) -> Result<Option<Reply>, Failure> {
         let asked = self.ask_property(window, read)?;
-        self.connection.answer(asked, Reply::of)
+        self.connection.answer(asked, Reply::of).await
     }
 
     fn ask_property(&self, window: Window, read: Read) -> Result<Asked<GetProperty>, Failure> {

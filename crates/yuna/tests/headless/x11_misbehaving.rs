@@ -959,7 +959,7 @@ fn five_thousand_windows_and_menus_hold_the_caps_and_stall_no_frame() {
         MAX_MENUS_PER_CLIENT,
         "the cap of menus holds"
     );
-    // While the manager's channel was full, every round of Yuna's loop that began when the
+    // While the manager had more than its slice to do, every round of Yuna's loop that began when the
     // sentinel's frame was due sent it, or the next one did: the managers' events, handled in a
     // slice of each round, never kept it from its frames, however long the machine made a round.
     // How many frames came in a second, and how long a round took, are the machine's: printed.
