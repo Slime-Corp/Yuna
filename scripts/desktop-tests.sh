@@ -10,15 +10,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Without it, QEMU would play the processor too, some twenty times slower, and the story would time out.
+# Without it, QEMU would play the processor too, many times slower, and the story would run out of time.
 if [ ! -w /dev/kvm ]; then
     echo "/dev/kvm is missing, or closed to this user: the test machine needs it" >&2
+    exit 2
+fi
+
+# One at a time for this user, whatever the checkout: the machine takes two processors.
+exec 9>"${OWNER_RUNTIME_DIR:-/run/user/$(id -u)}/yuna-desktop-tests.lock"
+if ! flock --nonblock 9; then
+    echo "another test machine runs already" >&2
     exit 2
 fi
 
 out=$PWD/target/desktop-tests
 rm -rf "$out"
 mkdir -p "$out"
-driver=$(nix build --no-update-lock-file --no-link --print-out-paths --max-jobs 2 \
+driver=$(nix build --no-update-lock-file --no-link --print-out-paths --max-jobs 1 --cores 2 \
     .#checks.x86_64-linux.desktop-tests.driver)
 "$driver/bin/nixos-test-driver" --output_directory "$out" 2>&1 | tee "$out/driver.log"

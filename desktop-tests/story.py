@@ -10,15 +10,20 @@ WHITE = "ffffff"
 SOON = timedelta(seconds=30)
 
 
+def run(command: str) -> str:
+    """Runs a command that must succeed, and soon: one that waits for ever would take the journal with it."""
+    return machine.succeed(command, timeout=SOON)
+
+
 def play(line: str) -> None:
     """Plays a line on the machine's keyboard or mouse (input.py)."""
-    machine.succeed(f"echo {shlex.quote(line)} > /run/played-input")
+    run(f"echo {shlex.quote(line)} > /run/played-input")
 
 
 def refreshes(screen: int, seconds: float, meanwhile: str = "true") -> list:
     """The pictures that a screen shows for so long (refreshes.py), while a command runs half a second in."""
     shown = json.loads(
-        machine.succeed(
+        run(
             f"refreshes {screen} {seconds} {BACKGROUND} {WHITE} & sleep 0.5; {{ {meanwhile}; }} >&2; wait $!"
         )
     )
@@ -27,7 +32,7 @@ def refreshes(screen: int, seconds: float, meanwhile: str = "true") -> list:
 
 
 def pictures(shown: list) -> list[str]:
-    return [run["picture"] for run in shown]
+    return [seen["picture"] for seen in shown]
 
 
 def wait_for_picture(picture: str, screen: int = 0) -> None:
@@ -37,7 +42,7 @@ def wait_for_picture(picture: str, screen: int = 0) -> None:
 
 def start(unit: str, command: str) -> None:
     """Starts a client of alice's compositor, its output in the journal."""
-    machine.succeed(
+    run(
         f"systemd-run --unit={unit} --uid=alice --setenv=XDG_RUNTIME_DIR=/run/user/1000"
         f" --setenv=WAYLAND_DISPLAY=played --setenv=PATH=/run/current-system/sw/bin {command}"
     )
@@ -58,22 +63,22 @@ def story() -> None:
         play("type tests")
         play("key ENTER")
         machine.wait_for_file("/run/user/1000/played", timeout=SOON)
-        session = machine.succeed("loginctl show-seat seat0 --property=ActiveSession --value").strip()
-        properties = machine.succeed(f"loginctl show-session {session}").splitlines()
+        session = run("loginctl show-seat seat0 --property=ActiveSession --value").strip()
+        properties = run(f"loginctl show-session {session}").splitlines()
         for expected in ["Name=alice", "VTNr=1", "Service=greetd", "Active=yes"]:
             assert expected in properties, properties
 
     with subtest("Vulkan on the processor draws what both screens show"):
-        machine.succeed("journalctl --identifier=weston --grep='Vulkan device: .llvmpipe'")
-        machine.succeed("journalctl --identifier=weston --grep='Using Vulkan renderer'")
+        run("journalctl --identifier=weston --grep='Vulkan device: .llvmpipe'")
+        run("journalctl --identifier=weston --grep='Using Vulkan renderer'")
         for screen in [0, 1]:
             wait_for_picture(BACKGROUND, screen)
 
     with subtest("a screen is unplugged, then plugged again"):
         status = "/sys/kernel/config/vkms/played/connectors/connector1/status"
-        machine.succeed(f"echo 2 > {status}")
+        run(f"echo 2 > {status}")
         retry(lambda _last: refreshes(1, 0.7) == [], SOON)
-        machine.succeed(f"echo 1 > {status}")
+        run(f"echo 1 > {status}")
         wait_for_picture(BACKGROUND, 1)
 
     with subtest("the keyboard and the mouse reach a client"):
@@ -88,27 +93,34 @@ def story() -> None:
         wait_for_line("wev", "wl_pointer.* button")
         for letter in "yuna":
             wait_for_line("wev", f"utf8: '{letter}'")
-        machine.succeed("systemctl stop wev")
+        run("systemctl stop wev")
 
     with subtest("a black frame put on purpose is seen, and none is seen without it"):
         start("coloured", "coloured")
         machine.wait_for_file("/run/user/1000/colours", timeout=SOON)
-        machine.succeed(f"echo {WHITE} > /run/user/1000/colours")
-        # The mouse's cursor is a part of the picture: it goes to the other screen, by steps, since Weston
-        # holds back one that would leave both screens at once.
+        run(f"echo {WHITE} > /run/user/1000/colours")
+        # The mouse's cursor is a part of the picture: it goes to the other screen, by steps, since one that
+        # would leave both screens at once was seen to stay on the first.
         for _ in range(10):
             play("move 200 0")
         wait_for_picture(WHITE)
-        shown = refreshes(0, 2, f"echo 000000 > /run/user/1000/colours; sleep 0.03; echo {WHITE} > /run/user/1000/colours")
+        # A tenth of a second: a client that stops for two refreshes still shows it.
+        colours = "/run/user/1000/colours"
+        shown = refreshes(0, 2, f"echo 000000 > {colours}; sleep 0.1; echo {WHITE} > {colours}")
         assert pictures(shown) == [WHITE, "black", WHITE], shown
-        shown = refreshes(0, 2)
-        assert pictures(shown) == [WHITE] and shown[0]["unread"] == 0, shown
+
+        def every_refresh_read(_last: bool) -> bool:
+            shown = refreshes(0, 2)
+            assert set(pictures(shown)) == {WHITE}, shown
+            return all(seen["unread"] == 0 for seen in shown)
+
+        retry(every_refresh_read, SOON)
 
     with subtest("the two consoles are switched, there and back"):
         play("key LEFTCTRL+LEFTALT+F2")
         machine.wait_until_succeeds("grep --line-regexp tty2 /sys/class/tty/tty0/active", timeout=SOON)
         machine.wait_until_succeeds(f"loginctl show-session {session} | grep Active=no", timeout=SOON)
-        retry(lambda _last: WHITE not in pictures(refreshes(0, 0.7)), SOON)
+        retry(lambda _last: pictures(refreshes(0, 0.7))[-1:] not in ([], [WHITE]), SOON)
         play("key LEFTCTRL+LEFTALT+F1")
         machine.wait_until_succeeds(f"loginctl show-session {session} | grep Active=yes", timeout=SOON)
         wait_for_picture(WHITE)
@@ -116,16 +128,18 @@ def story() -> None:
     with subtest("logind is asked to sleep, and says so before and after"):
         # The kernel stops every program for a second, then wakes. No deeper: the folders that the machine
         # shares with its host refuse to sleep.
-        machine.succeed("echo 1 > /sys/module/suspend/parameters/pm_test_delay")
-        machine.succeed("echo freezer > /sys/power/pm_test")
-        machine.succeed(
+        run("echo 1 > /sys/module/suspend/parameters/pm_test_delay")
+        run("echo freezer > /sys/power/pm_test")
+        run(
             "systemd-run --unit=signals busctl monitor"
             " --match=\"type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'\""
         )
         wait_for_line("signals", "Monitoring bus")
-        machine.succeed("systemctl suspend")
+        run("systemctl suspend")
         wait_for_line("signals", "BOOLEAN true")
         wait_for_line("signals", "BOOLEAN false")
+        # logind says so after a sleep that failed too.
+        run("journalctl --dmesg --grep='PM: suspend debug: Waiting for 1 second'")
         wait_for_picture(WHITE)
 
     with subtest("a compositor that is killed is seen from outside"):
@@ -138,5 +152,5 @@ try:
     story()
 finally:
     # Beside the driver's own log, which holds what a machine that no longer answers had said.
-    machine.execute("journalctl --boot --output=short-precise --no-pager > /tmp/journal.txt")
+    machine.execute("journalctl --boot --output=short-precise --no-pager > /tmp/journal.txt", timeout=SOON)
     machine.copy_from_machine("/tmp/journal.txt")

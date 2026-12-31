@@ -14,10 +14,12 @@ The kernel is read at 7.4, Weston at 16.0.0; what is said to be seen ran in the 
   every wait would run out. On the owner's machine it runs alone among all virtual machines, on its two processors, without a window nor the GPU, once the
   temperature is read (owner). Refused: Nix's sandbox alone (`nix build`), which throws away the journal of a run that fails.
 - **A failure leaves two files**, in CI as the job's artifact: the machine's journal, and the driver's log, which has the journal's lines as
-  they came, for a machine that no longer answers.
-- **Every wait has a bound of seconds**: the framework's own is a quarter of an hour, on a machine of CI's that others wait for.
+  they came and is alone left by a machine that no longer answers.
+- **Every wait and every command has a bound of seconds, and the whole story five minutes**: the framework's own are a quarter of an hour, or none,
+  on a machine of CI's that others wait for.
 - **Until Yuna runs in it, a compositor of nixpkgs proves the machine**: Weston, whose Vulkan renderer takes the first driver it is
-  given. Refused: sway, since wlroots takes no Vulkan driver but the display device's own, which leaves lavapipe out.
+  given, and draws in buffers of the display's device, as Yuna will. wlroots, sway's base, takes the display device's own driver unless told to draw in
+  software: that was not tried.
 
 ## What is judged from outside the compositor
 

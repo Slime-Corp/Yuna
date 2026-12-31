@@ -400,7 +400,7 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
     lists the pages that concern the files given to it);
 14. `script-tests`: the tests of those scripts and of the crate map's, and of the workflows: every step
     and every parity scenario is in a job of CI, the tests' two halves leave none out, and the path
-    filters of SlimeEngine's and Opium's jobs.
+    filters of SlimeEngine's, Opium's and the test machine's jobs.
 
 `scripts/check.sh --fast` runs the documents' steps, `rules` and `format`, then clippy over the workspace alone and the
 crates' unit tests (`cargo test --lib --bins`), without the tests of `crates/*/tests`. It ends by naming what it left out.
@@ -414,7 +414,7 @@ in the crate map, `unsafe` or a `static` it does not list, a `thread_local!`, a 
 outside `tasks::spawn`, a failing test, a faulty message answered otherwise than by libwayland, a
 contract or a protocol changed without its file, a broken link, a licence refused, `AGENTS.md` too
 long, an ADR added, a fragment misnamed, SlimeEngine's or Opium's job leaving out the
-drawing path, a step or a parity scenario that no job of CI runs), and expects the step that guards against it to fail, for that reason; then does the same with the fast
+drawing path, the test machine's its own files, a step or a parity scenario that no job of CI runs), and expects the step that guards against it to fail, for that reason; then does the same with the fast
 checks, and that they name what they leave out; and compares the tests that the two halves list with
 the whole list. Run it after
 changing `check.sh` or a check, and before a release; it takes about as long as `check.sh` twice,
