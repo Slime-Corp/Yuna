@@ -75,15 +75,15 @@
 //!
 //! It ends when Yuna drops it, when Xwayland closes the connection, or on an error, a panic too: it then says why, last
 //! ([`ManagerEvent::Stopped`]), and Yuna ends that Xwayland. A panic ends it alone, since it touches nothing of Yuna's
-//! state ([`contained`]). Nothing an X11 client sends can make it panic: every value it reads is checked. A
+//! state (`contained`). Nothing an X11 client sends can make it panic: every value it reads is checked. A
 //! debug build panics on demand, for the test of that path (`YUNA_PANIC_ON_X11_CLOSE`,
 //! `commands.rs`).
 //!
 //! Its parts:
 //!
 //! - this file: what Yuna holds of it, its turns, its end, taking charge in the order above with the settings
-//!   it writes, and what the parts share: the atoms, and the manager's state, [`Manager`], with
-//!   each window it follows, [`Tracked`];
+//!   it writes, and what the parts share: the atoms, and the manager's state, `Manager`, with
+//!   each window it follows, `Tracked`;
 //! - `messages.rs`: what it posts, [`ManagerEvent`], and the commands it takes,
 //!   [`Command`];
 //! - `shared.rs`: its time, what it posted, and what wakes Yuna's loop for it;
@@ -197,7 +197,7 @@ impl X11Manager {
     }
 
     /// Adds `command`, sent at `now` on Yuna's clock, to what Yuna owes it, which it takes in its next turns. Refused past its bound,
-    /// [`MAX_OWED_BYTES`](owed::MAX_OWED_BYTES): the manager is that far behind, stalled. One that stopped never
+    /// `MAX_OWED_BYTES`: the manager is that far behind, stalled. One that stopped never
     /// takes it.
     pub fn send(&self, command: Command, now: Duration) -> Result<(), OverBound> {
         let mut owed = self.shared.owed.borrow_mut();

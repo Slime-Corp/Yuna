@@ -81,7 +81,7 @@ use super::{
 
 /// How long a transfer of a selection between X11 and Wayland may go without progress, no byte
 /// read or written and no step of its X11 peer, before it ends: as long as a ping waits
-/// ([`X11_PING_TIMEOUT`]), as KWin waits 5 to 10 s. A transfer that
+/// (`X11_PING_TIMEOUT`), as KWin waits 5 to 10 s. A transfer that
 /// moves is never ended by it, however long it takes.
 pub const X11_TRANSFER_TIMEOUT: Duration = Duration::from_secs(5);
 

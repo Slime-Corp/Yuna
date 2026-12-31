@@ -7,7 +7,7 @@
 //! its clipboard at each round is owed one. And what is owed is bounded, about, in bytes
 //! ([`MAX_OWED_BYTES`]): past it, Yuna takes the manager as stalled and ends its Xwayland. Before
 //! that, a watchdog on Yuna's side ends it once it has taken no command for
-//! [`MANAGER_STALL`](crate::MANAGER_STALL) ([`Owed::untaken_since`]).
+//! `MANAGER_STALL` ([`Owed::untaken_since`]).
 //!
 //! The time of Yuna's clock at which commands were sent goes before them: the manager carries each out at the
 //! time Yuna sent it with, however late it takes it. It takes a place, counted against the bound as a command's is.
