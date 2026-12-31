@@ -1,5 +1,5 @@
 //! Drag and drop between a seat's X11 programs and its Wayland programs, on X11's side: a part of
-//! the seat's X11 window manager, on its thread (`manager/`), which alone speaks XDND, version 5
+//! the seat's X11 window manager (`manager/`), which alone speaks XDND, version 5
 //! (<https://www.freedesktop.org/wiki/Specifications/XDND/>), and owns the proxy and
 //! `XdndSelection`. Yuna's loop decides (`drag_session.rs`, carried out by `drags.rs`) and never
 //! waits on X11; the manager answers each X11 peer at once from what Yuna last told it. A drag's
@@ -57,15 +57,14 @@ use uwui_x11::protocol::xproto::{
     CreateWindowValues, DestroyWindow, GetProperty, MapWindow, SelectionNotify, SelectionRequest,
     SetSelectionOwner, StackMode, Timestamp, UnmapWindow, Window, atom,
 };
-use yuna_loop::Sender;
 
 use super::bridge::{
     Bridge, Served, WaylandReader, X11_TRANSFER_TIMEOUT, offer_of_targets, targets_of_offer,
 };
 use super::drag_session::DragAction;
 use super::manager::{
-    Atoms, CURRENT_TIME, Failure, GoOn, ManagerConnection, ManagerEvent, ManagerTime, NONE,
-    create_window, values32,
+    Atoms, CURRENT_TIME, Failure, ManagerConnection, ManagerEvent, NONE, Shared, create_window,
+    values32,
 };
 
 /// The XDND version Yuna speaks: the last.
@@ -76,7 +75,7 @@ const XDND_VERSION: u8 = 5;
 const OLDEST_VERSION: u8 = 3;
 
 /// How long the manager waits on a drag's X11 peer or on Yuna, on its time
-/// (`manager/time.rs`): a target's status at the release; a target's `XdndFinished`, or a
+/// (`manager/shared.rs`): a target's status at the release; a target's `XdndFinished`, or a
 /// Wayland target's finish, after the drop, with no transfer of the drag moving; a source's
 /// answer to a move's `DELETE`. As long as a transfer waits ([`X11_TRANSFER_TIMEOUT`]): KWin
 /// gives a target 2 s, Mutter waits on.
@@ -392,9 +391,8 @@ enum Stage {
 /// Drag and drop on X11's side of a seat's manager.
 pub(super) struct Xdnd<'a> {
     connection: &'a ManagerConnection,
-    events: &'a Sender<ManagerEvent>,
-    /// The manager's time, which the drags' stages are stamped with.
-    time: &'a ManagerTime,
+    /// Its time, and what it posts.
+    shared: &'a Shared,
     atoms: Atoms,
     actions: Actions,
     /// The manager's own window: the source of Wayland clients' drags, and their
@@ -427,16 +425,14 @@ pub(super) struct Xdnd<'a> {
 impl<'a> Xdnd<'a> {
     pub(super) fn new(
         connection: &'a ManagerConnection,
-        events: &'a Sender<ManagerEvent>,
-        time: &'a ManagerTime,
+        shared: &'a Shared,
         atoms: Atoms,
         own: Window,
         proxy: Window,
     ) -> Xdnd<'a> {
         Xdnd {
             connection,
-            events,
-            time,
+            shared,
             atoms,
             actions: Actions::of(&atoms),
             own,
@@ -458,8 +454,8 @@ impl<'a> Xdnd<'a> {
         self.proxy
     }
 
-    fn post(&self, event: ManagerEvent) -> GoOn {
-        self.events.send(event).is_ok()
+    fn post(&self, event: ManagerEvent) {
+        self.shared.post(event);
     }
 
     fn client_of(&self, window: Window) -> u32 {
@@ -488,16 +484,16 @@ impl<'a> Xdnd<'a> {
     }
 
     /// An XDND message: a source's to the proxy, or a target's to the manager's window.
-    pub(super) fn client_message(
+    pub(super) async fn client_message(
         &mut self,
         message: &ClientMessage,
         bridge: &mut Bridge<'_>,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let data = message.data.data32();
         let type_ = message.type_;
         let atoms = self.atoms;
         if type_ == atoms.XdndEnter {
-            self.entered(data, bridge)
+            self.entered(data, bridge).await
         } else if type_ == atoms.XdndPosition {
             self.positioned(data)
         } else if type_ == atoms.XdndLeave {
@@ -536,21 +532,21 @@ impl<'a> Xdnd<'a> {
     /// Wayland target, offered them already, is not entered again, so that a source repeating
     /// `XdndEnter` makes no new offer each time; an action its positions change goes as any
     /// position's does.
-    fn entered(&mut self, data: Data, bridge: &mut Bridge<'_>) -> Result<GoOn, Failure> {
+    async fn entered(&mut self, data: Data, bridge: &mut Bridge<'_>) -> Result<(), Failure> {
         let Some(enter) = read_enter(data) else {
             tracing::debug!(
                 version = data[1] >> 24,
                 "an XdndEnter of a version Yuna does not take is ignored"
             );
-            return Ok(true);
+            return Ok(());
         };
         self.is_given_up_no_more(enter.source);
         let client = self.client_of(enter.source);
         if !self.current_x11().is_some_and(|drag| drag.client == client) {
-            return Ok(true);
+            return Ok(());
         }
         let types: Vec<Atom> = if enter.type_list {
-            self.type_list(enter.source)?
+            self.type_list(enter.source).await?
         } else {
             enter
                 .types
@@ -558,10 +554,10 @@ impl<'a> Xdnd<'a> {
                 .filter(|&atom| atom != NONE)
                 .collect()
         };
-        let named = bridge.names_of(&types)?;
+        let named = bridge.names_of(&types).await?;
         let offer = offer_of_targets(&named);
         let Some(drag) = self.current_x11() else {
-            return Ok(true);
+            return Ok(());
         };
         let again = drag.announced
             && drag
@@ -572,19 +568,21 @@ impl<'a> Xdnd<'a> {
         drag.offer = offer;
         drag.sent = None;
         drag.announced = again;
-        Ok(true)
+        Ok(())
     }
 
     /// The atoms of `source`'s `XdndTypeList`, at most [`MAX_TYPES`]; none when it holds no list.
-    fn type_list(&self, source: Window) -> Result<Vec<Atom>, Failure> {
-        let mut atoms = self.values_of(source, self.atoms.XdndTypeList, atom::ATOM, MAX_TYPES)?;
+    async fn type_list(&self, source: Window) -> Result<Vec<Atom>, Failure> {
+        let mut atoms = self
+            .values_of(source, self.atoms.XdndTypeList, atom::ATOM, MAX_TYPES)
+            .await?;
         atoms.retain(|&atom| atom != NONE);
         Ok(atoms)
     }
 
     /// The 32-bit values of `window`'s `property` of type `type_`, the first `most`; none when it is not
     /// set, not of 32-bit values, or the window is gone.
-    fn values_of(
+    async fn values_of(
         &self,
         window: Window,
         property: Atom,
@@ -599,17 +597,20 @@ impl<'a> Xdnd<'a> {
             long_offset: 0,
             long_length: most,
         })?;
-        let values = self.connection.answer(asked, |reply| values32(&reply))?;
+        let values = self
+            .connection
+            .answer(asked, |reply| values32(&reply))
+            .await?;
         Ok(values.flatten().unwrap_or_default())
     }
 
     /// `XdndPosition` from the source: its time names the conversions from now on, its action
     /// changing is posted, and it is answered at once.
-    fn positioned(&mut self, data: Data) -> Result<GoOn, Failure> {
+    fn positioned(&mut self, data: Data) -> Result<(), Failure> {
         let position = read_position(data);
         let actions = self.actions;
         let Some(drag) = self.x11_from(position.source) else {
-            return Ok(true);
+            return Ok(());
         };
         if position.time != CURRENT_TIME {
             drag.time = position.time;
@@ -631,13 +632,10 @@ impl<'a> Xdnd<'a> {
                 action: proposed,
             })
         };
-        if let Some(event) = event
-            && !self.post(event)
-        {
-            return Ok(false);
+        if let Some(event) = event {
+            self.post(event);
         }
-        self.send_status(number)?;
-        Ok(true)
+        self.send_status(number)
     }
 
     /// Sends X11 drag `drag`'s source the Wayland target's answer.
@@ -660,27 +658,28 @@ impl<'a> Xdnd<'a> {
     }
 
     /// `XdndLeave` from the source: posted; a later `XdndEnter` starts again.
-    fn left(&mut self, data: Data) -> Result<GoOn, Failure> {
+    fn left(&mut self, data: Data) -> Result<(), Failure> {
         self.is_given_up_no_more(data[0]);
         let Some(drag) = self.x11_from(data[0]) else {
-            return Ok(true);
+            return Ok(());
         };
         drag.source = None;
         let drag = drag.drag;
-        Ok(self.post(ManagerEvent::X11DragLeft(drag)))
+        self.post(ManagerEvent::X11DragLeft(drag));
+        Ok(())
     }
 
     /// `XdndDrop` from the source: its time names the conversions, Yuna's finish is waited for,
     /// and the proxy hides. One whose drag Yuna gave up is refused at once: its source would else
     /// wait for its own time limit.
-    fn dropped(&mut self, data: Data) -> Result<GoOn, Failure> {
-        let now = self.time.now();
+    fn dropped(&mut self, data: Data) -> Result<(), Failure> {
+        let now = self.shared.now();
         if let Some(version) = self.is_given_up_no_more(data[0]) {
             self.send_finished((data[0], version), (false, DragAction::None))?;
-            return Ok(true);
+            return Ok(());
         }
         let Some(drag) = self.x11_from(data[0]) else {
-            return Ok(true);
+            return Ok(());
         };
         if data[2] != CURRENT_TIME {
             drag.time = data[2];
@@ -688,7 +687,8 @@ impl<'a> Xdnd<'a> {
         drag.dropped = Some(now);
         let drag = drag.drag;
         self.update_proxy()?;
-        Ok(self.post(ManagerEvent::X11DragDropped(drag)))
+        self.post(ManagerEvent::X11DragDropped(drag));
+        Ok(())
     }
 
     /// Shows the proxy for X11 drag `drag`, or hides it, as Yuna asks.
@@ -733,32 +733,25 @@ impl<'a> Xdnd<'a> {
     /// A child of the root was mapped: the proxy, which Yuna is told of, so that the source is
     /// shown the pointer again; or another window while the proxy is mapped, which the proxy
     /// goes over again.
-    pub(super) fn mapped(&mut self, window: Window) -> Result<GoOn, Failure> {
+    pub(super) fn mapped(&mut self, window: Window) -> Result<(), Failure> {
         if window == self.proxy {
-            return match self.current_x11() {
-                Some(drag) => {
-                    let drag = drag.drag;
-                    Ok(self.post(ManagerEvent::DragProxyMapped(drag)))
-                }
-                None => Ok(true),
-            };
-        }
-        if self.proxy_mapped {
+            if let Some(drag) = self.current_x11() {
+                let drag = drag.drag;
+                self.post(ManagerEvent::DragProxyMapped(drag));
+            }
+        } else if self.proxy_mapped {
             self.raise_proxy()?;
         }
-        Ok(true)
+        Ok(())
     }
 
     /// The proxy was unmapped: Yuna is told, while a drag is in the hand, so that the source is
     /// shown the pointer again. A source that looked for its target while the proxy was still
     /// there, the pointer just come over an X11 window, then finds that window.
-    pub(super) fn proxy_unmapped(&mut self) -> GoOn {
-        match self.current_x11() {
-            Some(drag) => {
-                let drag = drag.drag;
-                self.post(ManagerEvent::DragProxyUnmapped(drag))
-            }
-            None => true,
+    pub(super) fn proxy_unmapped(&mut self) {
+        if let Some(drag) = self.current_x11() {
+            let drag = drag.drag;
+            self.post(ManagerEvent::DragProxyUnmapped(drag));
         }
     }
 
@@ -791,13 +784,13 @@ impl<'a> Xdnd<'a> {
 
     /// A Wayland target reads X11 drag `drag` as `mime_type`, for `reader`: `XdndSelection`
     /// converted with the drag's latest time, through the bridge.
-    pub(super) fn send_to_wayland(
+    pub(super) async fn send_to_wayland(
         &mut self,
         drag: u64,
         mime_type: &str,
         reader: WaylandReader,
         bridge: &mut Bridge<'_>,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let (target, time) = match self.x11_drag(drag) {
             Some(of) => (
                 of.offer
@@ -808,12 +801,14 @@ impl<'a> Xdnd<'a> {
             ),
             None => (None, CURRENT_TIME),
         };
-        bridge.send_drag_to_wayland(drag, target, time, reader)
+        bridge
+            .send_drag_to_wayland(drag, target, time, reader)
+            .await
     }
 
     /// Yuna ends X11 drag `drag` with `XdndFinished`: for a move accepted, once the source
     /// answered its `DELETE`, as XDND asks.
-    pub(super) fn finish(
+    pub(super) async fn finish(
         &mut self,
         drag: u64,
         accepted: bool,
@@ -830,7 +825,7 @@ impl<'a> Xdnd<'a> {
         };
         if accepted && action == DragAction::Move && of.source.is_some() {
             let time = of.time;
-            let window = bridge.transfer_window()?;
+            let window = bridge.transfer_window().await?;
             self.connection.send(&ConvertSelection {
                 requestor: window,
                 selection,
@@ -838,7 +833,7 @@ impl<'a> Xdnd<'a> {
                 property,
                 time,
             })?;
-            let now = self.time.now();
+            let now = self.shared.now();
             if let Some(of) = self.x11_drag(drag) {
                 of.deleting = Some((window, now));
             }
@@ -909,7 +904,7 @@ impl<'a> Xdnd<'a> {
 
     /// An answer to a conversion of the manager's: a move's `DELETE`, after which its
     /// `XdndFinished` goes. Others are the bridge's.
-    pub(super) fn converted(&mut self, answer: &SelectionNotify) -> Result<GoOn, Failure> {
+    pub(super) fn converted(&mut self, answer: &SelectionNotify) -> Result<(), Failure> {
         let deleted =
             answer.selection == self.atoms.XdndSelection && answer.target == self.atoms.DELETE;
         let drag = self
@@ -923,7 +918,7 @@ impl<'a> Xdnd<'a> {
         if let Some(drag) = drag.filter(|_| deleted) {
             self.end_x11(drag, Some((true, DragAction::Move)))?;
         }
-        Ok(true)
+        Ok(())
     }
 
     // The owner of `XdndSelection`.
@@ -935,34 +930,31 @@ impl<'a> Xdnd<'a> {
         &mut self,
         changed: &xfixes::SelectionNotify,
         bridge: &mut Bridge<'_>,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         if changed.owner == self.own {
             self.taking = self.taking.saturating_sub(1);
             if self.taking == 0 {
                 return self.taken(changed.selection_timestamp);
             }
-            return Ok(true);
+            return Ok(());
         }
         // A change before one of the manager's takings, which ends it.
         if self.taking > 0 {
-            return Ok(true);
+            return Ok(());
         }
         self.owner = None;
-        if !self.lose_selection()? {
-            return Ok(false);
-        }
+        self.lose_selection()?;
         let previous = self.x11_owner.take();
         if changed.owner == NONE {
             let Some(drag) = previous else {
-                return Ok(true);
+                return Ok(());
             };
-            if changed.subtype == SelectionEvent::SELECTION_CLIENT_CLOSE
-                && !bridge.end_drag_to_wayland(drag)?
-            {
-                return Ok(false);
+            if changed.subtype == SelectionEvent::SELECTION_CLIENT_CLOSE {
+                bridge.end_drag_to_wayland(drag)?;
             }
             self.end_x11(drag, None)?;
-            return Ok(self.post(ManagerEvent::X11DragEnded(drag)));
+            self.post(ManagerEvent::X11DragEnded(drag));
+            return Ok(());
         }
         // A new X11 drag: one in the hand before it is over, the oldest beyond the bound ends.
         if let Some(drag) = previous.filter(|&drag| {
@@ -971,16 +963,12 @@ impl<'a> Xdnd<'a> {
                 .any(|of| of.drag == drag && of.dropped.is_none())
         }) {
             self.end_x11(drag, None)?;
-            if !self.post(ManagerEvent::X11DragEnded(drag)) {
-                return Ok(false);
-            }
+            self.post(ManagerEvent::X11DragEnded(drag));
         }
         while self.from_x11.len() >= MAX_DRAGS {
             let oldest = self.from_x11[0].drag;
             self.end_x11(oldest, Some((false, DragAction::None)))?;
-            if !self.post(ManagerEvent::X11DragEnded(oldest)) {
-                return Ok(false);
-            }
+            self.post(ManagerEvent::X11DragEnded(oldest));
         }
         let drag = self.next_from_x11;
         self.next_from_x11 += 1;
@@ -1000,12 +988,13 @@ impl<'a> Xdnd<'a> {
             deleting: None,
         });
         self.x11_owner = Some(drag);
-        Ok(self.post(ManagerEvent::X11DragOffered { drag, client }))
+        self.post(ManagerEvent::X11DragOffered { drag, client });
+        Ok(())
     }
 
     /// The manager's taking of `XdndSelection` was reported, at `time`: the newest Wayland drag
     /// that asked it holds it, and speaks; an X11 drag in the hand lost it.
-    fn taken(&mut self, time: Timestamp) -> Result<GoOn, Failure> {
+    fn taken(&mut self, time: Timestamp) -> Result<(), Failure> {
         if let Some(drag) = self.x11_owner.take()
             && self
                 .from_x11
@@ -1013,9 +1002,7 @@ impl<'a> Xdnd<'a> {
                 .any(|of| of.drag == drag && of.dropped.is_none())
         {
             self.end_x11(drag, None)?;
-            if !self.post(ManagerEvent::X11DragEnded(drag)) {
-                return Ok(false);
-            }
+            self.post(ManagerEvent::X11DragEnded(drag));
         }
         let Some(index) = self
             .from_wayland
@@ -1028,7 +1015,7 @@ impl<'a> Xdnd<'a> {
                 selection: self.atoms.XdndSelection,
                 time,
             })?;
-            return Ok(true);
+            return Ok(());
         };
         self.from_wayland[index].taken = Taken::At(time);
         self.owner = Some((self.from_wayland[index].drag, time));
@@ -1036,7 +1023,7 @@ impl<'a> Xdnd<'a> {
     }
 
     /// Another took `XdndSelection`: the Wayland drags that held it before their drop end.
-    fn lose_selection(&mut self) -> Result<GoOn, Failure> {
+    fn lose_selection(&mut self) -> Result<(), Failure> {
         let stolen: Vec<u64> = self
             .from_wayland
             .iter()
@@ -1050,11 +1037,9 @@ impl<'a> Xdnd<'a> {
                 drag,
                 "a Wayland drag's XdndSelection was taken by X11: it ends"
             );
-            if !self.end_wayland(drag, true)? {
-                return Ok(false);
-            }
+            self.end_wayland(drag, true)?;
         }
-        Ok(true)
+        Ok(())
     }
 
     // Wayland clients' drags.
@@ -1065,23 +1050,21 @@ impl<'a> Xdnd<'a> {
 
     /// Wayland drag `drag` reached an X11 window for the first time, offering `mime_types` and
     /// proposing `action`.
-    pub(super) fn start_wayland(
+    pub(super) async fn start_wayland(
         &mut self,
         drag: u64,
         mime_types: &[String],
         action: DragAction,
         bridge: &mut Bridge<'_>,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         if self.wayland_index(drag).is_some() {
-            return Ok(true);
+            return Ok(());
         }
         while self.from_wayland.len() >= MAX_DRAGS {
             let oldest = self.from_wayland[0].drag;
-            if !self.end_wayland(oldest, true)? {
-                return Ok(false);
-            }
+            self.end_wayland(oldest, true)?;
         }
-        let targets = bridge.intern(&targets_of_offer(mime_types))?;
+        let targets = bridge.intern(&targets_of_offer(mime_types)).await?;
         self.from_wayland.push(FromWayland {
             drag,
             targets,
@@ -1095,31 +1078,29 @@ impl<'a> Xdnd<'a> {
             told: (false, DragAction::None),
             stage: Stage::Dragging,
         });
-        Ok(true)
+        Ok(())
     }
 
     /// Wayland drag `drag` is over X11 window `window` at a root point, or over none: a new
     /// window is resolved to its target, once, the last one left; the point goes once the target
     /// answered the last.
-    pub(super) fn wayland_over(
+    pub(super) async fn wayland_over(
         &mut self,
         drag: u64,
         over: Option<(Window, (i16, i16))>,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let Some(index) = self.wayland_index(drag) else {
-            return Ok(true);
+            return Ok(());
         };
         if self.from_wayland[index].stage != Stage::Dragging {
-            return Ok(true);
+            return Ok(());
         }
         let window = over.map(|(window, _)| window);
         let current = self.from_wayland[index].over.map(|(window, _)| window);
         if current != window {
-            if !self.leave_target(index)? {
-                return Ok(false);
-            }
+            self.leave_target(index)?;
             let target = match window {
-                Some(window) => self.resolve(window)?,
+                Some(window) => self.resolve(window).await?,
                 None => None,
             };
             self.from_wayland[index].target = target;
@@ -1132,15 +1113,17 @@ impl<'a> Xdnd<'a> {
 
     /// The XDND target of top-level window `window`: its `XdndProxy` when that names a window
     /// whose own `XdndProxy` names itself, else the window; none without `XdndAware` 3 or more.
-    fn resolve(&self, window: Window) -> Result<Option<Target>, Failure> {
-        let proxy = self.window_property(window, self.atoms.XdndProxy)?;
+    async fn resolve(&self, window: Window) -> Result<Option<Target>, Failure> {
+        let proxy = self.window_property(window, self.atoms.XdndProxy).await?;
         let dest = match proxy {
-            Some(proxy) if self.window_property(proxy, self.atoms.XdndProxy)? == Some(proxy) => {
+            Some(proxy)
+                if self.window_property(proxy, self.atoms.XdndProxy).await? == Some(proxy) =>
+            {
                 proxy
             }
             _ => window,
         };
-        let Some(version) = self.window_property(dest, self.atoms.XdndAware)? else {
+        let Some(version) = self.window_property(dest, self.atoms.XdndAware).await? else {
             return Ok(None);
         };
         let version = u8::try_from(version).unwrap_or(u8::MAX);
@@ -1163,13 +1146,17 @@ impl<'a> Xdnd<'a> {
 
     /// The first 32-bit value of `window`'s `property`; none when it is not set, not of 32-bit
     /// values, or the window is gone.
-    fn window_property(&self, window: Window, property: Atom) -> Result<Option<u32>, Failure> {
-        let values = self.values_of(window, property, atom::ANY, 1)?;
+    async fn window_property(
+        &self,
+        window: Window,
+        property: Atom,
+    ) -> Result<Option<u32>, Failure> {
+        let values = self.values_of(window, property, atom::ANY, 1).await?;
         Ok(values.first().copied())
     }
 
     /// Leaves drag `index`'s target, if it entered it: `XdndLeave`, and no status any more.
-    fn leave_target(&mut self, index: usize) -> Result<GoOn, Failure> {
+    fn leave_target(&mut self, index: usize) -> Result<(), Failure> {
         let (own, leave) = (self.own, self.atoms.XdndLeave);
         let of = &mut self.from_wayland[index];
         of.in_flight = false;
@@ -1184,28 +1171,29 @@ impl<'a> Xdnd<'a> {
     }
 
     /// Posts drag `index`'s status to Yuna, when it changed: not accepted without a target.
-    fn tell_status(&mut self, index: usize) -> Result<GoOn, Failure> {
+    fn tell_status(&mut self, index: usize) -> Result<(), Failure> {
         let of = &mut self.from_wayland[index];
         let status = match (of.target, of.status) {
             (Some(_), Some(status)) => status,
             _ => (false, DragAction::None),
         };
         if status == of.told {
-            return Ok(true);
+            return Ok(());
         }
         of.told = status;
         let drag = of.drag;
-        Ok(self.post(ManagerEvent::WaylandDragStatus {
+        self.post(ManagerEvent::WaylandDragStatus {
             drag,
             accepted: status.0,
             action: status.1,
-        }))
+        });
+        Ok(())
     }
 
     /// Moves drag `index` as far as it goes: takes `XdndSelection`, once it has a target; once
     /// the taking is reported, enters the target and sends the point kept, one awaiting its
     /// status at a time; released, decides once nothing is awaited.
-    fn advance(&mut self, index: usize) -> Result<GoOn, Failure> {
+    fn advance(&mut self, index: usize) -> Result<(), Failure> {
         let Some(target) = self.from_wayland[index].target else {
             return self.decide_if_released(index);
         };
@@ -1218,9 +1206,9 @@ impl<'a> Xdnd<'a> {
                     selection: self.atoms.XdndSelection,
                     time: CURRENT_TIME,
                 })?;
-                return Ok(true);
+                return Ok(());
             }
-            Taken::Asked => return Ok(true),
+            Taken::Asked => return Ok(()),
             Taken::At(time) => time,
         };
         if !target.entered {
@@ -1272,30 +1260,30 @@ impl<'a> Xdnd<'a> {
 
     /// Drag `index`, released, drops or leaves once no position awaits its status; at once when
     /// its target never answered, as XDND asks.
-    fn decide_if_released(&mut self, index: usize) -> Result<GoOn, Failure> {
+    fn decide_if_released(&mut self, index: usize) -> Result<(), Failure> {
         let of = &self.from_wayland[index];
         if !matches!(of.stage, Stage::Releasing { .. }) {
-            return Ok(true);
+            return Ok(());
         }
         if awaits_status(of.status.is_some(), of.in_flight, of.kept) {
-            return Ok(true);
+            return Ok(());
         }
         self.decide(index)
     }
 
     /// Drag `index` released: `XdndDrop` with its taking's time if the target's last status
     /// accepted, else `XdndLeave`, and the source is cancelled.
-    fn decide(&mut self, index: usize) -> Result<GoOn, Failure> {
+    fn decide(&mut self, index: usize) -> Result<(), Failure> {
         let of = &mut self.from_wayland[index];
         let accepted = of.status.is_some_and(|(accepted, _)| accepted);
         match (of.target, of.taken) {
             (Some(target), Taken::At(time)) if accepted && target.entered => {
                 of.stage = Stage::Dropped {
-                    at: self.time.now(),
+                    at: self.shared.now(),
                 };
                 let data = drop_data(self.own, time);
                 self.send(target.dest, target.window, self.atoms.XdndDrop, data)?;
-                Ok(true)
+                Ok(())
             }
             _ => {
                 let drag = of.drag;
@@ -1305,25 +1293,25 @@ impl<'a> Xdnd<'a> {
     }
 
     /// Wayland drag `drag` was released.
-    pub(super) fn drop_wayland(&mut self, drag: u64) -> Result<GoOn, Failure> {
+    pub(super) fn drop_wayland(&mut self, drag: u64) -> Result<(), Failure> {
         let Some(index) = self.wayland_index(drag) else {
-            return Ok(true);
+            return Ok(());
         };
         let of = &mut self.from_wayland[index];
         if of.stage != Stage::Dragging {
-            return Ok(true);
+            return Ok(());
         }
         of.stage = Stage::Releasing {
-            since: self.time.now(),
+            since: self.shared.now(),
         };
         self.advance(index)
     }
 
     /// Ends Wayland drag `drag` on X11's side: `XdndLeave` to a target entered before the drop,
     /// `XdndSelection` released if it holds it, and, when `tell`, Yuna told it was not performed.
-    fn end_wayland(&mut self, drag: u64, tell: bool) -> Result<GoOn, Failure> {
+    fn end_wayland(&mut self, drag: u64, tell: bool) -> Result<(), Failure> {
         let Some(index) = self.wayland_index(drag) else {
-            return Ok(true);
+            return Ok(());
         };
         let of = self.from_wayland.remove(index);
         if let Some(target) = of.target
@@ -1345,16 +1333,17 @@ impl<'a> Xdnd<'a> {
             })?;
         }
         if !tell {
-            return Ok(true);
+            return Ok(());
         }
-        Ok(self.post(ManagerEvent::WaylandDragEnded {
+        self.post(ManagerEvent::WaylandDragEnded {
             drag,
             performed: None,
-        }))
+        });
+        Ok(())
     }
 
     /// Yuna ends Wayland drag `drag`: its source cancelled, gone, or its seat closing.
-    pub(super) fn cancel_wayland(&mut self, drag: u64) -> Result<GoOn, Failure> {
+    pub(super) fn cancel_wayland(&mut self, drag: u64) -> Result<(), Failure> {
         self.end_wayland(drag, false)
     }
 
@@ -1368,11 +1357,11 @@ impl<'a> Xdnd<'a> {
 
     /// `XdndStatus` from a target: its drag's answer, posted when it changed; the point kept
     /// goes; released, the drag decides.
-    fn status(&mut self, data: Data) -> Result<GoOn, Failure> {
+    fn status(&mut self, data: Data) -> Result<(), Failure> {
         let status = read_status(data);
         let not_dropped = |stage: Stage| !matches!(stage, Stage::Dropped { .. });
         let Some(index) = self.wayland_with_target(status.target, not_dropped) else {
-            return Ok(true);
+            return Ok(());
         };
         let action = match self.actions.action(status.action) {
             Some(action) => action,
@@ -1383,18 +1372,16 @@ impl<'a> Xdnd<'a> {
         let of = &mut self.from_wayland[index];
         of.in_flight = false;
         of.status = Some((status.accepted, action));
-        if !self.tell_status(index)? {
-            return Ok(false);
-        }
+        self.tell_status(index)?;
         self.advance(index)
     }
 
     /// `XdndFinished` from a target after its drop: the drag performed, or not; one before the
     /// drop, or from another window, is left.
-    fn finished(&mut self, data: Data) -> Result<GoOn, Failure> {
+    fn finished(&mut self, data: Data) -> Result<(), Failure> {
         let dropped = |stage: Stage| matches!(stage, Stage::Dropped { .. });
         let Some(index) = self.wayland_with_target(data[0], dropped) else {
-            return Ok(true);
+            return Ok(());
         };
         let of = &self.from_wayland[index];
         let version = of.target.map_or(XDND_VERSION, |target| target.version);
@@ -1404,10 +1391,9 @@ impl<'a> Xdnd<'a> {
             .accepted
             .then(|| self.actions.action(finished.action).unwrap_or(last));
         let drag = of.drag;
-        if !self.end_wayland(drag, false)? {
-            return Ok(false);
-        }
-        Ok(self.post(ManagerEvent::WaylandDragEnded { drag, performed }))
+        self.end_wayland(drag, false)?;
+        self.post(ManagerEvent::WaylandDragEnded { drag, performed });
+        Ok(())
     }
 
     /// A Wayland drag's request for `XdndSelection` from an X11 client: served from the drag that
@@ -1416,7 +1402,7 @@ impl<'a> Xdnd<'a> {
         &mut self,
         asked: &SelectionRequest,
         bridge: &mut Bridge<'_>,
-    ) -> Result<GoOn, Failure> {
+    ) -> Result<(), Failure> {
         let requestor = self.client_of(asked.requestor);
         let served = self.owner.and_then(|(drag, time)| {
             let of = self.from_wayland.iter().find(|of| of.drag == drag)?;
@@ -1431,7 +1417,7 @@ impl<'a> Xdnd<'a> {
     }
 
     /// `window` was destroyed: a Wayland drag over it forgets it, and one dropping on it ends.
-    pub(super) fn window_destroyed(&mut self, window: Window) -> Result<GoOn, Failure> {
+    pub(super) fn window_destroyed(&mut self, window: Window) -> Result<(), Failure> {
         self.is_given_up_no_more(window);
         let gone: Vec<usize> = self
             .from_wayland
@@ -1449,26 +1435,22 @@ impl<'a> Xdnd<'a> {
                 of.in_flight = false;
                 of.kept = false;
                 of.status = None;
-                if !self.tell_status(index)? {
-                    return Ok(false);
-                }
+                self.tell_status(index)?;
             } else {
                 let drag = of.drag;
                 if let Some(target) = self.from_wayland[index].target.as_mut() {
                     target.entered = false;
                 }
-                if !self.end_wayland(drag, true)? {
-                    return Ok(false);
-                }
+                self.end_wayland(drag, true)?;
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Moves the drags waiting on time: a release whose status did not come leaves; a drop or a
     /// finish not answered in time ends, refused.
-    pub(super) fn run(&mut self, bridge: &Bridge<'_>) -> Result<GoOn, Failure> {
-        let now = self.time.now();
+    pub(super) fn run(&mut self, bridge: &Bridge<'_>) -> Result<(), Failure> {
+        let now = self.shared.now();
         let late: Vec<u64> = self
             .from_wayland
             .iter()
@@ -1480,9 +1462,7 @@ impl<'a> Xdnd<'a> {
             .collect();
         for drag in late {
             tracing::debug!(drag, "a Wayland drag's X11 target did not answer in time");
-            if !self.end_wayland(drag, true)? {
-                return Ok(false);
-            }
+            self.end_wayland(drag, true)?;
         }
         let late: Vec<(u64, bool)> = self
             .from_x11
@@ -1502,11 +1482,9 @@ impl<'a> Xdnd<'a> {
                 (false, DragAction::None)
             };
             self.end_x11(drag, Some(finished))?;
-            if !self.post(ManagerEvent::X11DragEnded(drag)) {
-                return Ok(false);
-            }
+            self.post(ManagerEvent::X11DragEnded(drag));
         }
-        Ok(true)
+        Ok(())
     }
 
     fn wayland_deadline(&self, of: &FromWayland, bridge: &Bridge<'_>) -> Option<Duration> {
@@ -1575,7 +1553,7 @@ fn listed_actions(actions: Actions, proposed: DragAction) -> Option<(Vec<Atom>, 
 
 /// Makes the proxy, unmapped, over X11's whole root, `XdndAware` 5 and named [`PROXY_NAME`]:
 /// before the manager listens to the root, so that no `CreateNotify` makes a window of it.
-pub(super) fn create_proxy(
+pub(super) async fn create_proxy(
     connection: &ManagerConnection,
     root: Window,
     atoms: &Atoms,
@@ -1584,7 +1562,7 @@ pub(super) fn create_proxy(
         override_redirect: Some(true),
         ..Default::default()
     };
-    let proxy = create_window(connection, root, PROXY_SIDE, above_all)?;
+    let proxy = create_window(connection, root, PROXY_SIDE, above_all).await?;
     connection.set32(
         proxy,
         atoms.XdndAware,

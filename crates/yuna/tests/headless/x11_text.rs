@@ -354,7 +354,7 @@ fn a_clear_that_crosses_a_newer_x11_copy_leaves_it() {
             .map_err(|error| error.to_string())?;
         notify(client, &request, request.property)
     };
-    let (mut client, first) = step_pumping(&mut seat.compositor, client, pump, move |client| {
+    let (client, first) = step_pumping(&mut seat.compositor, client, pump, move |client| {
         let clipboard = atoms_of(client).CLIPBOARD;
         let owner = take_selection(client, clipboard)?;
         offer(client, owner)?;
@@ -370,11 +370,14 @@ fn a_clear_that_crosses_a_newer_x11_copy_leaves_it() {
         },
     );
 
-    // Yuna's loop does not run here: its manager, a thread of its own, knows of the second copy
-    // once it asks for its types, while Yuna still holds the first.
+    // The manager knows of the second copy once it asks for its types, and tells Yuna once it has them: Yuna still
+    // holds the first.
     let selection = atoms_of(&client).CLIPBOARD;
-    let second = take_selection(&mut client, selection).expect("the second copy");
-    let request = next_request(&mut client, second).expect("the manager asks for its types");
+    let (client, (second, request)) =
+        step_pumping(&mut seat.compositor, client, pump, move |client| {
+            let second = take_selection(client, selection)?;
+            Ok((second, next_request(client, second)?))
+        });
     wl.clear_clipboard(wl.enter_serial());
     wl.roundtrip(&mut seat.compositor);
     std::thread::sleep(std::time::Duration::from_millis(100));

@@ -49,7 +49,7 @@ of this page that is written again explains its own.
 - **An agent's call** over MCP creates a seat, starts programs, types, clicks, captures and reads
   events, on the agent's own seat only.
 - **An X11 program** connects to its seat's display, which starts Xwayland on demand. Yuna's X11
-  window manager, on a thread of its own, makes windows of the layout of its windows
+  window manager, which its loop moves in turns, makes windows of the layout of its windows
   ([An X11 window's life](#an-x11-windows-life)).
 
 **Who owns which state:**
@@ -72,13 +72,12 @@ of this page that is written again explains its own.
   rounds through the `Compositor`'s interface ([The IPC socket](#the-ipc-socket)). On an agent's
   seat, MCP's `Server` owns the socket too, with or without an MCP client.
 - Each X11 window manager owns its X11 connection and its view of X11's windows. It shares
-  nothing with `State`: it talks to Yuna's loop through its channel of events and what Yuna owes
-  it.
+  nothing with `State`: it takes what Yuna owes it, and posts what X11's windows do, which Yuna reads after each of its turns.
 
 **What runs on which thread** (the table of tasks, [`tasks.rs`](../crates/yuna-core/src/tasks.rs), gives
 each its owner, inbox, stop and failure): the *state thread* runs the event loop and everything
 `State` holds, and in a seat's Yuna of `yuna mcp` the server, and never waits on a client, a pipe or
-an X server; each running Xwayland's X11 window manager waits on X11 on a thread of its own; in a
+an X server: each running Xwayland's X11 window manager moves there in turns, and gives its turn back where it would wait on X11. In a
 seat's Yuna, encoder threads make the captures' PNGs, four at most, or the cores less one if fewer;
 one thread waits for the frames the GPU draws, and one finishes captures. `yuna mcp`'s front is one thread, and one
 more while it sweeps old folders. Every thread
@@ -343,17 +342,16 @@ what it holds. Each module's documentation gives its contracts.
 serves what came; tests call `dispatch` themselves, and `Compositor::advance` on the manual clock.
 
 1. The loop (`yuna-loop`) waits for a source, on the real clock until the clock's earliest deadline at
-   most: a client, a new connection, an X11 window manager's events,
+   most: a client, a new connection, what an X11 window manager waits for,
    in `yuna --headless` the IPC socket's connections, or in a seat's Yuna the MCP server's pipes
    and timers. Every source is inserted with its name, by which the
    [rest auditor](#the-rest-auditor) counts what woke Yuna.
 2. The sockets that paused on a failed `accept` listen again once their pause ends. The
-   X11 window manager's events are handled, in a slice of the round (`MANAGER_SLICE`).
+   X11 window managers have their turns, and what they post is handled, in a slice of the round (`MANAGER_SLICE`).
 3. The clients' requests are read: Smithay dispatches them to Yuna's handlers.
 4. The clock's deadlines due by now run.
 5. The round ends (`Compositor::flush`): the clients the display ended are freed, Yuna's writes
-   of agents' clipboards go on, the X11 window managers get their commands (on the manual
-   clock, with Yuna's time before them), what closed windows and destroyed surfaces left is
+   of agents' clipboards go on, the X11 window managers get their commands and a turn to carry them out, what closed windows and destroyed surfaces left is
    freed, and the events written are sent.
 
 ### Time and deadlines
@@ -368,11 +366,8 @@ loop. `Deadline` ([`clock.rs`](../crates/yuna-core/src/clock.rs)) names each kin
   that wait for them, kept in a set ordered by that time (`frames.rs`);
 - the X11 windows' sync requests and pings (`xwayland/answers.rs`);
 - the drags between X11 and Wayland (`xwayland/drags.rs`);
-- on the manual clock, each X11 window manager's earliest transfer or drag time limit, which the
-  manager tells Yuna. The manager runs on Yuna's time, which Yuna sends it at each round's end:
-  an advance that passes the limit sends the time it reached, and the limit takes effect once
-  the manager's thread has run (`xwayland/manager/time.rs`,
-  [ADR-0152](adr/0152-the-table-of-tasks-one-spawner-the-x11-manager-inline-at-m2-17.md)).
+- each X11 window manager's earliest transfer or drag time limit, at which it has a turn: within an advance of the manual clock,
+  at the limit's own time (`xwayland/manager/shared.rs`).
 
 In real mode, time is `CLOCK_MONOTONIC`; with no deadline armed, no timer is. In manual mode,
 for tests and for `yuna mcp --manual-clock`, time starts at the real monotonic time and moves only
@@ -837,7 +832,7 @@ its own copy before its next request is answered.
 
 - **Between X11 and Wayland**, both ways
   ([ADR-0091](adr/0091-the-clipboard-between-x11-and-wayland-who-reads-and-its-bounds.md)). The
-  seat's X11 window manager speaks X11's side on its thread
+  seat's X11 window manager speaks X11's side
   ([`xwayland/bridge.rs`](../crates/yuna-core/src/xwayland/bridge.rs), which tells the flow step by
   step). Yuna's loop decides what the seat's Wayland selections are
   ([`xwayland/selections.rs`](../crates/yuna-core/src/xwayland/selections.rs)) and never touches X11's
@@ -877,11 +872,11 @@ Three parts share the work, so that each rule is tested alone:
   drag's flow.
 - [`xwayland/drags.rs`](../crates/yuna-core/src/xwayland/drags.rs) carries out its decisions, with
   the drag's data (`selection/drag.rs`) and the manager's commands.
-- [`xwayland/xdnd.rs`](../crates/yuna-core/src/xwayland/xdnd.rs), on the manager's thread, speaks
+- [`xwayland/xdnd.rs`](../crates/yuna-core/src/xwayland/xdnd.rs), in the manager, speaks
   XDND. It answers each X11 peer at once from what Yuna last told it. An X11 source finds a
   Wayland target through a proxy window over the root, shown while the drag is over a Wayland
   window or over nothing. After the release, the proxy stays until the source drops or leaves,
-  the drag ends, or the pointer comes over an X11 window. Yuna never waits for the manager, so
+  the drag ends, or the pointer comes over an X11 window. Yuna never waits for Xwayland, so
   a few races are left ([debt](debt.md#xwayland)).
 
 A drag's data moves through the clipboard's transfers, in their count and bounds. A seat holds
@@ -907,16 +902,16 @@ it; `manager/` the X11 window manager.
   `DISPLAY_BOUND` at most.
 - **Watching, serving, paused**, all on Yuna's loop, none waiting. The first connection starts
   Xwayland, rootless; its Wayland connection is a client of the seat, at XWayland's scale. Once
-  Xwayland is ready, the manager's thread connects and takes charge, and Xwayland accepts the
+  Xwayland is ready, the manager connects and takes charge, and Xwayland accepts the
   waiting program. Xwayland ends itself `IDLE_SECONDS` after its last X11 client leaves. Starts
   that fail in a row pause the display, longer each time.
-- **The manager's thread** waits on X11, so that Yuna's loop never does. It posts what X11 windows
-  do through a bounded channel; Yuna handles those events in a slice of each round, so that a
+- **The manager** is a future that Yuna's loop moves in turns, never waiting on X11
+  ([rules](rules/core.md#threads-and-maps)). It posts what X11 windows
+  do, handled before its next turn; both take a slice of each round, so that a
   burst of thousands of windows never holds another window's frames long
   ([measured](measurements.md#m18--a-flood-of-x11-windows-and-menus-2026-11-15)). Yuna's commands
   go back at the round's end, through what Yuna owes the manager, bounded
-  (`manager/owed.rs`). A watchdog is armed only while a manager owes commands from an earlier
-  round.
+  (`manager/owed.rs`). A watchdog is armed only while a manager that waits for X11 owes commands.
 - **On llvmpipe**, Xwayland draws in shared memory and has no GLX, so that it touches no GPU.
 - **How it fails.** Xwayland may crash or be killed. Yuna ends it, with SIGKILL through its
   pidfd, when its start fails, when its manager fails, panics or stalls, when what Yuna owes the
@@ -924,7 +919,7 @@ it; `manager/` the X11 window manager.
   seat's X11 programs end with it, and the display is watched again. Its pidfd reaps it; in
   `yuna mcp`, whose reaping of every child may take it first, `Compositor::child_reaped` hands its
   status over. When the compositor drops, it lets its X11 managers go, ends its Xwaylands,
-  reaps each within `REAP_BOUND` (1 s), joins the managers within their bound, and removes the
+  reaps each within `REAP_BOUND` (1 s), and removes the
   displays' files; past a bound it leaves a process or a thread with a warning
   ([`tasks.rs`](../crates/yuna-core/src/tasks.rs)).
 

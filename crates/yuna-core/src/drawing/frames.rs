@@ -429,8 +429,7 @@ impl State {
             Deadline::Drags => self.drags_due(),
             Deadline::Cursors => self.cursors_due(),
             Deadline::Refusals => self.tell_refusals(),
-            // Yuna's state holds no manager: the advance's end sends it the time it reaches,
-            // this limit or past it (`Xwayland::send_commands`).
+            // Yuna's state holds no manager: the compositor gives it its turn (`Compositor::fire`).
             Deadline::X11Manager(_) => {}
             Deadline::Again => self.try_again(),
         }
