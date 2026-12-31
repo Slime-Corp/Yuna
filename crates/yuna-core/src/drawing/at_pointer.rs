@@ -233,6 +233,10 @@ impl State {
     ) -> Result<(), crate::Error> {
         let size = (shown.rect.width, shown.rect.height);
         let last = self.outputs[index].at_pointer.take();
+        let showed_named = last.as_ref().is_some_and(|last| last.shown.named.is_some());
+        if showed_named && shown.named.is_none() {
+            self.drawing.named_cursor_hidden();
+        }
         let mut target = match last {
             Some(last) if last.given.is_none() && last.target.canvas.size() == size => last.target,
             last => {
@@ -250,6 +254,7 @@ impl State {
         let given = match self.draw_over_output(index, &shown, &mut target) {
             Ok(given) => given,
             Err(error) => {
+                self.drawing.named_cursor_hidden();
                 self.let_go_of_image(target);
                 return Err(error);
             }

@@ -572,6 +572,8 @@ pub(crate) struct PendingCapture {
     pub memory: Memory,
     /// Whether it waits for a cursor being read (`named_cursors.rs`).
     pub waits_for_cursor: bool,
+    /// When it stops waiting for one, since it first did, until it has what it needs.
+    pub cursor_wait_ends: Option<Duration>,
     pub destination: Destination,
 }
 
@@ -834,6 +836,7 @@ impl State {
             frame: None,
             memory,
             waits_for_cursor: false,
+            cursor_wait_ends: None,
             destination,
         };
         let (capture, bytes) = (pending.capture, self.bytes_to_copy(&pending));
@@ -968,11 +971,9 @@ impl State {
             return self.fail_capture(capture, why, Failure::OutputGone);
         };
         let with_pointer = pending.destination.with_pointer();
-        if with_pointer && self.waits_for_cursor(index) {
-            let pending = &mut self.captures.pending[at];
-            pending.output = Some(output);
-            pending.waits_for_cursor = true;
-            return;
+        if with_pointer && self.capture_waits_for_cursor(at, index) {
+            self.captures.pending[at].output = Some(output);
+            return self.arm_cursors();
         }
         let pending = &self.captures.pending[at];
         let has_it = self.last_shown(pending) == Some(self.shown_on(index, with_pointer));
@@ -991,6 +992,10 @@ impl State {
         if with_pointer {
             // The frame in flight is new too, and was drawn without what shows at the pointer.
             pending.new_content &= shown.frame_to_show().is_none();
+            if pending.new_content {
+                // It has nothing to give yet: the next cursor to read is waited for anew.
+                pending.cursor_wait_ends = None;
+            }
             if !pending.new_content && !armed {
                 self.note_draw_cause(output, crate::rest::DrawCause::Capture);
                 self.arm_late_refresh(output);

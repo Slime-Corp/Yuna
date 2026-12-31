@@ -11,5 +11,5 @@ mod names;
 mod pictures;
 mod theme;
 
-pub use pictures::{Picture, Refused, read_pictures};
+pub use pictures::{LARGEST_SIDE, Picture, Refused, read_pictures};
 pub use theme::{Found, RefusedFile, Theme};

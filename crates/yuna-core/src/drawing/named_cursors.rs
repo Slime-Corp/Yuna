@@ -4,7 +4,8 @@
 //! A cursor is read once a capture first needs it, at the size nearest to the theme's times its output's scale, then kept:
 //! its files hold every size, megabytes of which one serves. The read waits for the disk, so it has a thread of its own
 //! ([`Task::Cursors`]), which ends with it; on the manual clock the loop reads in its place. Until then the captures that ask
-//! the pointer wait, for [`READ_BOUND`] at most: a disk that does not answer costs them the cursor, and nothing else.
+//! the pointer wait, for [`WAIT_BOUND`] at most: a disk that does not answer costs them the cursor, and nothing else. A theme
+//! changed since is not seen for the cursors already read.
 //!
 //! An animated cursor changes by the clock alone. Its next picture is a deadline only while a capture waits for something new:
 //! at rest nothing runs, and the output draws no frame for it.
@@ -14,7 +15,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use yuna_cursor::{Found, Picture, Theme};
+use yuna_cursor::{Found, LARGEST_SIDE, Picture, Theme};
 use yuna_loop::Waker;
 
 use crate::clock::Deadline;
@@ -24,11 +25,14 @@ use crate::seat_protocol::Cursor;
 use crate::state::State;
 use crate::tasks::{Task, TaskThread, spawn};
 
-/// How long the captures wait for a cursor's file.
-const READ_BOUND: Duration = Duration::from_millis(250);
+/// How long a capture waits for the cursors that it needs, all together, and how long any waits for one read.
+const WAIT_BOUND: Duration = Duration::from_millis(250);
 
-/// The most bytes of pictures kept, unless the last cursor read has more alone (32 MiB at most, `yuna-cursor` says). One of
-/// 48 pixels has 9 KiB, and 38 times that when it moves.
+/// How long a cursor that was not found is not looked for again.
+const NOT_FOUND_KEPT: Duration = Duration::from_secs(10);
+
+/// The most bytes of pictures kept, but for those that an output needs now: the cursor named, at its scale, of 32 MiB at most
+/// (`yuna-cursor`). One of 48 pixels has 9 KiB, and 38 times that when it moves.
 const MOST_KEPT: usize = 16 << 20;
 
 /// A cursor's name, and the size wanted, in pixels.
@@ -66,7 +70,7 @@ pub(crate) struct NamedCursors {
     theme: Option<Theme>,
     /// Wakes the loop once a read is over; none when the loop reads itself.
     answered: Option<Waker>,
-    /// The oldest first. One that no theme has is here too, without a picture, so that it is looked for once.
+    /// The oldest first. One that was not found is here too, without a picture, for [`NOT_FOUND_KEPT`].
     read: Vec<ReadCursor>,
     /// One at a time.
     reading: Option<Reading>,
@@ -91,7 +95,7 @@ struct Reading {
     asked: Asked,
     found: Receiver<Found>,
     thread: TaskThread,
-    /// Until when the captures wait for it; none once they do no more.
+    /// Until when captures wait for it; none once they do no more.
     until: Option<Duration>,
 }
 
@@ -142,20 +146,28 @@ impl NamedCursors {
         named
     }
 
-    fn find(&self, asked: Asked) -> Option<&ReadCursor> {
-        self.read.iter().find(|read| read.asked == asked)
+    /// The cursor `asked`, if it was read, or looked for in vain not long before `now`.
+    fn find(&self, asked: Asked, now: Duration) -> Option<&ReadCursor> {
+        let read = self.read.iter().find(|read| read.asked == asked)?;
+        let is_kept = !read.pictures.is_empty() || now.saturating_sub(read.since) < NOT_FOUND_KEPT;
+        is_kept.then_some(read)
     }
 
-    /// Keeps `found`, read for `asked`, whose first picture shows from `now` on.
-    fn keep(&mut self, asked: Asked, found: Found, now: Duration) {
-        for refused in &found.refused {
-            tracing::warn!(cursor = asked.name, path = ?refused.path, why = %refused.why, "a cursor's file is refused");
-        }
-        if found.pictures.is_empty() {
-            tracing::info!(
-                cursor = asked.name,
-                "no cursor theme has it: it does not show"
-            );
+    /// Keeps `found`, read for `asked`, whose first picture shows from `now` on, and lets go of the oldest past
+    /// [`MOST_KEPT`], but for those `in_use`: dropped, they would be read again at once, and drop this one.
+    fn keep(&mut self, asked: Asked, found: Found, now: Duration, in_use: &[Asked]) {
+        let last = self.read.iter().position(|read| read.asked == asked);
+        // Looked for again, it is not told again.
+        if last.map(|at| self.read.remove(at)).is_none() {
+            for refused in &found.refused {
+                tracing::warn!(cursor = asked.name, path = ?refused.path, why = %refused.why, "a cursor's file is refused");
+            }
+            if found.pictures.is_empty() {
+                tracing::info!(
+                    cursor = asked.name,
+                    "no cursor theme has it: it does not show"
+                );
+            }
         }
         let pictures = found.pictures.into_iter().map(|picture| {
             self.last_picture += 1;
@@ -170,9 +182,13 @@ impl NamedCursors {
             since: now,
         };
         let mut bytes = read.bytes() + self.read.iter().map(ReadCursor::bytes).sum::<usize>();
-        while bytes > MOST_KEPT && !self.read.is_empty() {
-            bytes -= self.read.remove(0).bytes();
-        }
+        self.read.retain(|kept| {
+            let goes = bytes > MOST_KEPT && !in_use.contains(&kept.asked);
+            if goes {
+                bytes -= kept.bytes();
+            }
+            !goes
+        });
         self.read.push(read);
     }
 
@@ -196,7 +212,7 @@ impl NamedCursors {
             asked,
             found,
             thread,
-            until: Some(now.saturating_add(READ_BOUND)),
+            until: Some(now.saturating_add(WAIT_BOUND)),
         });
         Ok(())
     }
@@ -212,14 +228,26 @@ impl Drop for NamedCursors {
 }
 
 impl State {
-    /// The cursor that the program under the pointer names, at output `index`'s scale; none without a theme.
+    /// The cursor that the program under the pointer names, at output `index`'s scale; none without a theme, nor where the
+    /// pointer is too far for a cursor to show on that output.
     fn cursor_named(&self, index: usize) -> Option<Asked> {
         let theme = self.captures.named.theme.as_ref()?;
-        self.pointer_place()?;
+        let place = self.pointer_place()?;
         let Cursor::Named(name) = self.seat()?.protocol.cursor() else {
             return None;
         };
-        let size = f64::from(theme.size()) * self.outputs[index].mode.scale().get();
+        let output = &self.outputs[index];
+        let scale = output.mode.scale().get();
+        let is_near = |place: f64, side: u32| {
+            let farthest = f64::from(LARGEST_SIDE);
+            (-farthest..=f64::from(side) + farthest).contains(&(place * scale))
+        };
+        if !is_near(place.x - output.rect.x, output.mode.width())
+            || !is_near(place.y - output.rect.y, output.mode.height())
+        {
+            return None;
+        }
+        let size = f64::from(theme.size()) * scale;
         Some(Asked {
             name,
             size: size.round().max(1.0) as u32,
@@ -234,35 +262,56 @@ impl State {
             .reading
             .as_ref()
             .is_some_and(|reading| reading.until.is_none());
-        (!is_late && named.find(asked).is_none()).then_some(asked)
+        (!is_late && named.find(asked, self.clock.now()).is_none()).then_some(asked)
     }
 
-    /// Whether a capture of output `index` that asks the pointer has a cursor to wait for, which is then being read, or will
-    /// be once the one being read is.
-    pub(crate) fn waits_for_cursor(&mut self, index: usize) -> bool {
+    /// The cursors that the outputs' captures would show now.
+    fn cursors_in_use(&self) -> Vec<Asked> {
+        let outputs = 0..self.outputs.len();
+        outputs
+            .filter_map(|index| self.cursor_named(index))
+            .collect()
+    }
+
+    /// Whether the waiting capture at `at`, of output `index`, has a cursor to wait for, as it is told then.
+    pub(crate) fn capture_waits_for_cursor(&mut self, at: usize, index: usize) -> bool {
+        let is_read = !self.is_cursor_being_read(index);
+        let now = self.clock.now();
+        let pending = &mut self.captures.pending[at];
+        if is_read {
+            pending.cursor_wait_ends = None;
+            return false;
+        }
+        let ends = now.saturating_add(WAIT_BOUND);
+        let ends = *pending.cursor_wait_ends.get_or_insert(ends);
+        pending.waits_for_cursor = now < ends;
+        pending.waits_for_cursor
+    }
+
+    /// Whether the cursor named is still to read for output `index`: it is then being read, or will be once the one being
+    /// read is.
+    fn is_cursor_being_read(&mut self, index: usize) -> bool {
         let Some(asked) = self.cursor_to_read(index) else {
             return false;
         };
-        let now = self.clock.now();
-        let named = &mut self.captures.named;
-        if named.reading.is_some() {
+        if self.captures.named.reading.is_some() {
             return true;
         }
+        let (now, in_use) = (self.clock.now(), self.cursors_in_use());
+        let named = &mut self.captures.named;
         let Some(theme) = named.theme.clone() else {
             return false;
         };
         let Some(answered) = named.answered.clone() else {
-            named.keep(asked, theme.cursor(asked.name, asked.size), now);
+            let found = theme.cursor(asked.name, asked.size);
+            named.keep(asked, found, now, &in_use);
             return false;
         };
         match named.start_to_read(asked, theme, answered, now) {
-            Ok(()) => {
-                self.arm_cursors();
-                true
-            }
+            Ok(()) => true,
             Err(error) => {
                 tracing::error!(cursor = asked.name, %error, "no thread to read a cursor on: it does not show");
-                named.keep(asked, Found::default(), now);
+                named.keep(asked, Found::default(), now, &in_use);
                 false
             }
         }
@@ -272,23 +321,23 @@ impl State {
     /// than be of this frame without it.
     pub(crate) fn have_captures_wait_for_cursor(&mut self, index: usize) {
         let output = self.outputs[index].id;
-        let asks = |pending: &PendingCapture| {
-            pending.is_queued()
+        let mut waits = false;
+        for at in 0..self.captures.pending.len() {
+            let pending = &self.captures.pending[at];
+            let asks = pending.is_queued()
                 && pending.output == Some(output)
                 && pending.frame.is_none()
-                && pending.destination.with_pointer()
-        };
-        if !self.captures.pending.iter().any(asks) || !self.waits_for_cursor(index) {
-            return;
+                && pending.destination.with_pointer();
+            waits |= asks && self.capture_waits_for_cursor(at, index);
         }
-        for pending in &mut self.captures.pending {
-            pending.waits_for_cursor |= asks(pending);
+        if waits {
+            self.arm_cursors();
         }
     }
 
     /// The thread that read a cursor is over: keeps what it read, and the captures that waited for it go on.
     pub(crate) fn cursor_read(&mut self) {
-        let now = self.clock.now();
+        let (now, in_use) = (self.clock.now(), self.cursors_in_use());
         let named = &mut self.captures.named;
         if named.is_held {
             return;
@@ -310,16 +359,19 @@ impl State {
             }
         };
         named.reading = None;
-        named.keep(asked, found, now);
-        self.end_waits_for_cursor();
+        named.keep(asked, found, now, &in_use);
+        self.end_waits_for_cursor(|_| true);
     }
 
-    /// The captures that wait for a cursor wait no more, or for another one that they need now.
-    fn end_waits_for_cursor(&mut self) {
-        let waiting = self.captures.pending.iter_mut().filter_map(|pending| {
-            std::mem::take(&mut pending.waits_for_cursor).then_some(pending.capture)
-        });
-        let waiting: Vec<u64> = waiting.collect();
+    /// The captures that wait for a cursor, and that `ends` names, wait no more, or for another one that they need now.
+    fn end_waits_for_cursor(&mut self, ends: impl Fn(&PendingCapture) -> bool) {
+        let mut waiting = Vec::new();
+        for pending in &mut self.captures.pending {
+            if pending.waits_for_cursor && ends(pending) {
+                pending.waits_for_cursor = false;
+                waiting.push(pending.capture);
+            }
+        }
         for capture in waiting {
             self.capture_ready(capture);
         }
@@ -337,8 +389,11 @@ impl State {
                 cursor = reading.asked.name,
                 "a cursor is not read yet: the captures go on without it"
             );
-            self.end_waits_for_cursor();
+            self.end_waits_for_cursor(|_| true);
         }
+        self.end_waits_for_cursor(|pending| {
+            pending.cursor_wait_ends.is_some_and(|ends| ends <= now)
+        });
         self.reconsider_waiting_captures();
     }
 
@@ -362,11 +417,14 @@ impl State {
             self.named_at_pointer(index)?;
             self.captures
                 .named
-                .find(self.cursor_named(index)?)?
+                .find(self.cursor_named(index)?, self.clock.now())?
                 .shown_at(self.clock.now())?
                 .1
         });
-        let next = next_picture.chain(read_by).min();
+        let waits = self.captures.pending.iter();
+        let waits = waits.filter(|pending| pending.waits_for_cursor);
+        let waits = waits.filter_map(|pending| pending.cursor_wait_ends);
+        let next = next_picture.chain(read_by).chain(waits).min();
         if self.captures.named.is_armed {
             self.clock.disarm(Deadline::Cursors);
         }
@@ -379,8 +437,9 @@ impl State {
     /// The cursor named, where it shows on output `index`: its picture pixel for pixel, its hotspot at the pixel nearest to
     /// the pointer. None before it is read, nor where nothing of it is on the output.
     pub(crate) fn named_at_pointer(&self, index: usize) -> Option<NamedShown> {
-        let read = self.captures.named.find(self.cursor_named(index)?)?;
-        let (shown, _) = read.shown_at(self.clock.now())?;
+        let now = self.clock.now();
+        let read = self.captures.named.find(self.cursor_named(index)?, now)?;
+        let (shown, _) = read.shown_at(now)?;
         let output = &self.outputs[index];
         let (place, scale) = (self.pointer_place()?, output.mode.scale().get());
         let along = |place: f64, hotspot: u32| {
@@ -437,8 +496,8 @@ mod tests {
     fn shown(delays: &[u32], at: &[u64]) -> Vec<(u64, Option<u64>)> {
         let mut named = NamedCursors::default();
         let since = Duration::from_secs(5);
-        named.keep(CURSOR, pictures(delays), since);
-        let read = named.find(CURSOR).expect("it was read");
+        named.keep(CURSOR, pictures(delays), since, &[]);
+        let read = named.find(CURSOR, since).expect("it was read");
         let shown_at = |&at: &u64| {
             let now = since + Duration::from_millis(at);
             let (picture, next) = read.shown_at(now).expect("a picture");
@@ -481,7 +540,7 @@ mod tests {
         assert_eq!(shown(&longest, &[0]), [(1, Some(u32::MAX.into()))]);
     }
 
-    /// The oldest cursors read go first; the last stays however large it is.
+    /// The oldest cursors read go first; the last stays however large it is, and those that an output needs.
     #[test]
     fn the_pictures_kept_are_bounded() {
         let of = |megabytes: usize| Found {
@@ -495,18 +554,21 @@ mod tests {
             refused: Vec::new(),
         };
         let mut named = NamedCursors::default();
-        let mut keep = |size, megabytes| {
-            let asked = Asked { size, ..CURSOR };
-            named.keep(asked, of(megabytes), Duration::ZERO);
+        let mut keep = |size, megabytes, in_use: &[u32]| {
+            let asked = |&size: &u32| Asked { size, ..CURSOR };
+            let in_use: Vec<Asked> = in_use.iter().map(asked).collect();
+            named.keep(asked(&size), of(megabytes), Duration::ZERO, &in_use);
             named
                 .read
                 .iter()
                 .map(|read| read.asked.size)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(keep(1, 6), [1]);
-        assert_eq!(keep(2, 10), [1, 2]);
-        assert_eq!(keep(3, 1), [2, 3]);
-        assert_eq!(keep(4, 20), [4]);
+        assert_eq!(keep(1, 6, &[]), [1]);
+        assert_eq!(keep(2, 10, &[]), [1, 2]);
+        assert_eq!(keep(3, 1, &[]), [2, 3]);
+        assert_eq!(keep(4, 20, &[]), [4]);
+        assert_eq!(keep(5, 20, &[4, 5]), [4, 5]);
+        assert_eq!(keep(6, 1, &[4]), [4, 6]);
     }
 }

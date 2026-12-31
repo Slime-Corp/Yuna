@@ -129,7 +129,7 @@ wl_registry#2 = wl_display#1.get_registry
   <- global(name of zxdg_output_manager_v1, "zxdg_output_manager_v1", 3)
   -> bind(name of wl_data_device_manager#1, "wl_data_device_manager", 3, new wl_data_device_manager#1)
   -> bind(name of wl_seat#2, "wl_seat", 8, new wl_seat#2)
-  -> bind(name of wp_cursor_shape_manager_v1#1, "wp_cursor_shape_manager_v1", 1, new wp_cursor_shape_manager_v1#1)
+  -> bind(name of wp_cursor_shape_manager_v1#1, "wp_cursor_shape_manager_v1", 2, new wp_cursor_shape_manager_v1#1)
   -> bind(name of zwp_text_input_manager_v3#1, "zwp_text_input_manager_v3", 1, new zwp_text_input_manager_v3#1)
 wl_seat#1 = wl_registry#1.bind
   <- capabilities(3)

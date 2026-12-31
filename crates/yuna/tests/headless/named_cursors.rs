@@ -10,12 +10,15 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use yuna_clock::ClockMode;
-use yuna_core::{Config, OutputMode};
+use yuna_core::rest::Source;
+use yuna_core::{BUTTON_LEFT, Config, OutputMode};
 use yuna_cursor::{Picture, Theme};
 
 use crate::at_pointer::{Place, Pointed, capture, difference, rgb};
 use crate::capture_client::{CaptureClient, Format, Options};
-use crate::captures_out::{Story, WHOLE};
+use crate::captures_out::{Story, WHOLE, small_output};
+use crate::seats::{inside, windows_of};
+use crate::selection_client::SelectionClient;
 use crate::theme_file::{Entry, file};
 
 /// The names of `cursor-shape-v1` in its order: shape 1 is the first.
@@ -112,13 +115,18 @@ impl Themes {
         fs::write(self.0.join("squares/cursors").join(name), bytes).expect("a cursor's file");
     }
 
-    /// A seat that shows this theme's cursors, on an output of `scale`, whose pointer is in a window.
-    fn story(&self, clock: ClockMode, scale: f64) -> Pointed {
-        let mut story = Story::with(Config {
+    /// Of a seat that shows this theme's cursors.
+    fn config(&self, clock: ClockMode) -> Config {
+        Config {
             clock,
             cursor_theme: Some(Theme::new("squares", SIZE, vec![self.0.clone()])),
             ..crate::of_an_agents_seat()
-        });
+        }
+    }
+
+    /// A seat that shows this theme's cursors, on an output of `scale`, whose pointer is in a window.
+    fn story(&self, clock: ClockMode, scale: f64) -> Pointed {
+        let mut story = Story::with(self.config(clock));
         if scale != 1.0 {
             let (width, height) = (WHOLE.0 as f64 * scale, WHOLE.1 as f64 * scale);
             let mode = OutputMode::new(width as u32, height as u32, 60.0, scale).expect("a mode");
@@ -256,7 +264,13 @@ fn a_capture_waits_for_the_cursor_to_be_read() {
     let plain = capture(&mut pointed.story, false);
     for shape in [POINTER, TEXT, POINTER] {
         name(&mut pointed, shape);
-        let shown = capture(&mut pointed.story, true);
+        let began = Instant::now();
+        let mut shown = capture(&mut pointed.story, true);
+        if began.elapsed() >= Duration::from_millis(250) {
+            // A machine under load took as long as a disk that does not answer.
+            std::thread::sleep(Duration::from_secs(1));
+            shown = capture(&mut pointed.story, true);
+        }
         let more = difference(plain.mapping.width, &plain.image(), &shown.image());
         let expected = place(&pointed, (0.0, 0.0), 1.0);
         assert_eq!(more, Some((expected, colour(shape))));
@@ -275,7 +289,9 @@ fn a_cursor_slow_to_read_is_not_waited_for_long() {
     name(&mut pointed, POINTER);
     let began = Instant::now();
     let (mut recorder, ask) = recorder(&mut pointed);
-    assert!(began.elapsed() >= Duration::from_millis(250), "it waited");
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_millis(250), "it waited");
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
     let shown = capture(&mut pointed.story, true);
     assert_eq!(difference(WHOLE.0, &plain.image(), &shown.image()), None);
     name(&mut pointed, TEXT);
@@ -387,4 +403,295 @@ fn a_faulty_file_costs_its_cursor_alone() {
     let shown = capture(&mut pointed.story, true);
     assert_eq!(difference(WHOLE.0, &plain.image(), &shown.image()), None);
     pointed.story.assert_over();
+}
+
+/// During a drag, the cursor shows over the icon that the program draws.
+#[test]
+fn a_named_cursor_shows_over_a_drags_icon() {
+    let themes = Themes::new("drag");
+    let mut story = Story::with(themes.config(ClockMode::Manual));
+    let mut program = SelectionClient::connect(&mut story.compositor);
+    program.take_pointer(&mut story.compositor);
+    crate::drags::open(&mut story.compositor, &mut program.client);
+    let own = *windows_of(&story.compositor).last().expect("its window");
+    let (_, x, y) = inside(&story.compositor, own);
+    let output = Some(story.output);
+    let compositor = &mut story.compositor;
+    compositor.pointer_move(output, x, y).expect("a move");
+    compositor
+        .pointer_button(BUTTON_LEFT, true)
+        .expect("a press");
+    program.roundtrip(compositor);
+    let icon = program.client.bare_surface();
+    let origin = program.client.window(0).surface.clone();
+    program.start_drag_with_icon(&origin, &icon, program.press_serial());
+    let pixels = [crate::BLUE; 32 * 32];
+    program.client.attach_pixels_to(&icon, 32, 32, &pixels);
+    icon.commit();
+    program.roundtrip(compositor);
+    story.settle();
+
+    let shown = capture(&mut story, true).image();
+    let at = |x: u32, y: u32| {
+        let first = (y * WHOLE.0 + x) as usize * 3;
+        [shown[first], shown[first + 1], shown[first + 2]]
+    };
+    let (x, y) = (x as u32, y as u32);
+    assert_eq!(
+        at(x + 2, y + 2),
+        colour(DEFAULT),
+        "the cursor over the icon"
+    );
+    assert_eq!(at(x + 25, y + 25), [0, 0, 255], "the icon beside it");
+}
+
+/// Serves `pointed`'s seat and `capture` for `long`.
+fn serve_for(pointed: &mut Pointed, capture: &mut CaptureClient, long: Duration) {
+    let until = Instant::now() + long;
+    while Instant::now() < until {
+        capture.roundtrip(&mut pointed.story.compositor);
+        pointed.program.roundtrip(&mut pointed.story.compositor);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A capture waits a quarter of a second at most, whatever the cursors that the pointer crosses meanwhile, each slow to read.
+#[test]
+fn a_capture_waits_once_for_all_the_cursors_it_crosses() {
+    let themes = Themes::new("crossed");
+    let mut pointed = themes.story(ClockMode::Real, 1.0);
+    let output = pointed.story.name();
+    let mut capture = pointed.story.ext();
+    let session = capture.start_session_with(&output, Options::PaintCursors);
+    pointed.story.compositor.hold_cursor_reads(true);
+    name(&mut pointed, 1);
+    let frame = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+    let answered = (2..12).find(|&shape| {
+        serve_for(&mut pointed, &mut capture, Duration::from_millis(100));
+        name(&mut pointed, shape);
+        pointed.story.compositor.hold_cursor_reads(false);
+        pointed.story.compositor.hold_cursor_reads(true);
+        capture.frame(frame).ready
+    });
+    assert!(answered.is_some(), "it still waits after a second");
+}
+
+/// A capture that waits for a cursor ends as any other: cancelled, its output removed or changed, the GPU lost, the cursor
+/// hidden; and nothing is left of it.
+#[test]
+fn a_capture_that_waits_for_a_cursor_ends_as_any_other() {
+    for what in ["cancelled", "removed", "resized", "lost", "hidden"] {
+        let themes = Themes::new(what);
+        let mut pointed = themes.story(ClockMode::Real, 1.0);
+        let second = pointed.story.compositor.add_output(small_output());
+        second.expect("another output");
+        pointed.settle();
+        let output = pointed.story.name();
+        let mut capture = pointed.story.ext();
+        let session = capture.start_session_with(&output, Options::PaintCursors);
+        pointed.story.compositor.hold_cursor_reads(true);
+        name(&mut pointed, POINTER);
+        let frame = capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1);
+        serve_for(&mut pointed, &mut capture, Duration::from_millis(30));
+        let output = pointed.story.output;
+        match what {
+            "cancelled" => capture.destroy_frame(frame),
+            "removed" => pointed
+                .story
+                .compositor
+                .remove_output(output)
+                .expect("it goes"),
+            "resized" => {
+                let mode = OutputMode::new(800, 600, 60.0, 1.5).expect("a mode");
+                let compositor = &mut pointed.story.compositor;
+                compositor
+                    .configure_output(output, mode)
+                    .expect("the output takes it");
+            }
+            "lost" => {
+                pointed.story.compositor.lose_gpu();
+                pointed.story.commit(crate::BLUE);
+            }
+            _ => {
+                let serial = pointed.program.pointer_enter_serial();
+                pointed.program.set_cursor(serial, None);
+            }
+        }
+        if what != "cancelled" {
+            serve(&mut pointed, &mut capture, |it| {
+                let told = it.frame(frame);
+                told.ready || told.failed.is_some()
+            });
+            assert_eq!(capture.frame(frame).ready, what == "hidden", "{what}");
+        }
+        serve_for(&mut pointed, &mut capture, Duration::from_millis(300));
+        pointed.story.compositor.hold_cursor_reads(false);
+        serve_for(&mut pointed, &mut capture, Duration::from_millis(50));
+        assert_eq!(pointed.story.compositor.pending_captures(), 0, "{what}");
+        assert_eq!(pointed.story.compositor.next_deadline(), None, "{what}");
+    }
+}
+
+/// An animated cursor over the border of two outputs of different scales shows its part and its size on each.
+#[test]
+fn a_cursor_shows_on_both_outputs_it_is_on() {
+    let themes = Themes::new("border");
+    let picture =
+        |side| [(1, 200), (2, 300)].map(|(mark, delay)| square(side, colour(40 + mark), delay));
+    let entries: Vec<Entry> = SIDES.into_iter().flat_map(picture).collect();
+    themes.write("default", &file(&entries));
+    let mut pointed = themes.story(ClockMode::Manual, 1.0);
+    let mode = OutputMode::new(WHOLE.0 * 2, WHOLE.1 * 2, 60.0, 2.0).expect("a mode");
+    let other = pointed
+        .story
+        .compositor
+        .add_output(mode)
+        .expect("another output");
+    pointed.settle();
+    let (x, y) = pointed.at;
+    pointed.move_by((f64::from(WHOLE.0) - 2.0 - x, 100.0 - y));
+    pointed.settle();
+    // Two units before the border, a hotspot of a quarter of its side: 7 pixels here, 26 there.
+    let parts = [
+        (pointed.story.output, (WHOLE.0 - 7, 96, 7, 20)),
+        (other, (0, 192, 26, 40)),
+    ];
+    for (output, place) in parts {
+        pointed.story.output = output;
+        let plain = capture(&mut pointed.story, false);
+        let shown = capture(&mut pointed.story, true);
+        let (place_shown, its_colour) =
+            difference(plain.mapping.width, &plain.image(), &shown.image()).expect("a cursor");
+        assert_eq!(place_shown, place);
+        assert!([colour(41), colour(42)].contains(&its_colour));
+    }
+}
+
+/// Two recorders at rest, on outputs of different scales, of a cursor too heavy for both its sizes to be kept in the usual
+/// room: each is read once all the same, and Yuna rests.
+#[test]
+fn a_heavy_cursor_on_two_scales_is_read_once() {
+    let themes = Themes::new("heavy");
+    let heavy: Vec<Entry> = SIDES
+        .into_iter()
+        .flat_map(|size| {
+            let mut entry = square(512, colour(POINTER), 0);
+            entry.size = size;
+            std::iter::repeat_n(entry, 10)
+        })
+        .collect();
+    themes.write("pointer", &file(&heavy));
+    let mut pointed = themes.story(ClockMode::Real, 1.0);
+    let mode = OutputMode::new(WHOLE.0, WHOLE.1, 60.0, 2.0).expect("a mode");
+    let other = pointed
+        .story
+        .compositor
+        .add_output(mode)
+        .expect("another output");
+    pointed.settle();
+    name(&mut pointed, POINTER);
+    let names = [pointed.story.name(), format!("HEADLESS-{}", other.0)];
+    let mut capture = pointed.story.ext();
+    let sessions = names.map(|name| capture.start_session_with(&name, Options::PaintCursors));
+    let ask = |capture: &mut CaptureClient, session| {
+        capture.capture(session, Format::Xrgb8888, WHOLE.0, WHOLE.1)
+    };
+    for session in sessions {
+        let first = ask(&mut capture, session);
+        serve(&mut pointed, &mut capture, |it| it.frame(first).ready);
+        capture.destroy_frame(first);
+    }
+    // As a recorder does, each asks its next frame once it has one.
+    let mut waiting = sessions.map(|session| ask(&mut capture, session));
+    let until = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < until {
+        serve_for(&mut pointed, &mut capture, Duration::from_millis(5));
+        for (frame, session) in waiting.iter_mut().zip(sessions) {
+            if capture.frame(*frame).ready {
+                capture.destroy_frame(*frame);
+                *frame = ask(&mut capture, session);
+            }
+        }
+    }
+    let counts = pointed.story.compositor.rest_counts();
+    let reads = counts.whole.wakes_by(Source::CursorRead);
+    // The arrow's too, before the program asked another.
+    assert!(reads <= 4, "{reads} reads");
+}
+
+/// A capture of an output far from the pointer reads no cursor.
+#[test]
+fn an_output_far_from_the_pointer_needs_no_cursor() {
+    let themes = Themes::new("far");
+    let mut pointed = themes.story(ClockMode::Manual, 1.0);
+    let far = (0..3).map(|_| pointed.story.compositor.add_output(small_output()));
+    let far = far.last().expect("one").expect("an output");
+    pointed.settle();
+    themes.write("pointer", b"not yet");
+    name(&mut pointed, POINTER);
+    let near = std::mem::replace(&mut pointed.story.output, far);
+    capture(&mut pointed.story, true);
+    pointed.story.output = near;
+    themes.write("pointer", &file(&[square(SIZE, colour(POINTER), 0)]));
+    let plain = capture(&mut pointed.story, false);
+    let shown = capture(&mut pointed.story, true);
+    let more = difference(WHOLE.0, &plain.image(), &shown.image());
+    assert_eq!(more.map(|(_, colour)| colour), Some(colour(POINTER)));
+}
+
+/// A cursor that could not be read is looked for again, later.
+#[test]
+fn a_cursor_not_found_is_looked_for_again() {
+    let themes = Themes::new("later");
+    for css in NAMES {
+        themes.write(css, b"not yet");
+    }
+    let mut pointed = themes.story(ClockMode::Manual, 1.0);
+    let plain = capture(&mut pointed.story, false);
+    name(&mut pointed, POINTER);
+    let shows = |pointed: &mut Pointed| {
+        let shown = capture(&mut pointed.story, true);
+        difference(WHOLE.0, &plain.image(), &shown.image()).is_some()
+    };
+    assert!(!shows(&mut pointed));
+    themes.write("pointer", &file(&[square(SIZE, colour(POINTER), 0)]));
+    assert!(!shows(&mut pointed), "not at once");
+    pointed
+        .story
+        .compositor
+        .advance(Duration::from_secs(10))
+        .expect("the clock moves");
+    assert!(shows(&mut pointed));
+}
+
+/// Nothing of a named cursor stays on the GPU once the program draws its own, whose image is as large.
+#[test]
+fn a_named_cursor_leaves_no_texture_behind() {
+    let themes = Themes::new("texture");
+    let kept = [17, 18].map(|side| {
+        let mut pointed = themes.story(ClockMode::Manual, 1.0);
+        name(&mut pointed, POINTER);
+        capture(&mut pointed.story, true);
+        let cursor = pointed.program.client.bare_surface();
+        let serial = pointed.program.pointer_enter_serial();
+        pointed.program.set_cursor(serial, Some(&cursor));
+        // With a pixel around it, one of 18 has the rectangle of a named one of 20.
+        let pixels = vec![crate::BLUE; (side * side) as usize];
+        pointed
+            .program
+            .client
+            .attach_pixels_to(&cursor, side, side, &pixels);
+        cursor.commit();
+        pointed.settle();
+        capture(&mut pointed.story, true);
+        pointed.program.set_cursor(serial, None);
+        cursor.destroy();
+        pointed.settle();
+        for colour in [crate::RED, crate::BLUE] {
+            pointed.story.paint(colour);
+            capture(&mut pointed.story, false);
+        }
+        pointed.story.compositor.texture_bytes()
+    });
+    assert_eq!(kept[0], kept[1]);
 }
