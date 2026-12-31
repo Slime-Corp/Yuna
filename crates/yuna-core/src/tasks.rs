@@ -32,7 +32,7 @@
 //!     its next turn; the managers' turns and events take slices of a round, of `MANAGER_SLICE` at most each: as it
 //!     begins, at a manager's time limit, and once commands went to the managers.
 //!   - Stop: dropped, its Xwayland killed and reaped within `REAP_BOUND`, 1 s.
-//!   - Failure: contained ([`contained`]). Its end, a panic too, ends its Xwayland and that seat's X11 programs; the
+//!   - Failure: contained (`contained`, below). Its end, a panic too, ends its Xwayland and that seat's X11 programs; the
 //!     seat's next X11 connection starts another.
 //!   - Class: the state thread's. Clock: Yuna's.
 //! - **[`Task::Encoder`]**, `yuna-capture`, in `yuna mcp` (`yuna-mcp/src/captures.rs`).
