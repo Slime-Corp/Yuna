@@ -171,6 +171,12 @@ read again.
 - A sandbox that ends while Yuna is out of descriptors loses the programs that had connected and waited: its socket goes at once,
   where a living one tries again. That last round takes 256 connections: any more are closed, and no refusal is told. And many
   sandboxes that end together, each with a full queue, make one long round: 20 of 256 programs took about 25 ms. Kept: both are rare, and end nothing else.
+- A `wl_region` takes any number of rectangles, kept, and copied at each commit of the surface that has it; those that say where a surface takes
+  the pointer are read one by one at each motion. No bound is decided: a pointer's region cut short would take clicks from a program. To weigh at
+  [M2.16](plan/m2.16-the-store.md), whose store holds them. A region of 256 crossed rectangles, within
+  [its bound](rules/a-clients-share.md), is still cut into 16,512 pieces at each new buffer.
+- The planes that clients describe are bounded for each connection, not together: 256 connections of one program hold 65,536 descriptors. Paid
+  at [M2.25](plan/m2.25-waylands-wire.md), which counts descriptors.
 - A client's shared-memory pools and the descriptors they hold, its buffers' memory, a window's
   subsurfaces and a client's windows not yet mapped are unbounded: their protocols refuse only by
   ending the client. The owner kept them so on 2026-11-18, until Stage 2's core and its queue of
@@ -180,6 +186,12 @@ read again.
   ([ADR-0164](adr/0164-the-bounds-of-the-queue-and-the-surfaces-a-merge-at-32-inert-objects.md)):
   modelled at M2.6 (the queue and the store, alone), paid when wired, at M2.16 (the store, wired
   behind a switch), the buffers' memory a client set then.
+- A client that writes as fast as Yuna reads holds the loop: wayland-backend reads it until its socket is empty, before any other
+  client, deadline or frame. And one that attaches descriptors to requests that take none has them kept until it leaves: 28 a request, without
+  end. Neither ends by accident; a program of the seat's own user can do both. Kept: `wayland-server` offers no bound. Paid at
+  [M2.25](plan/m2.25-waylands-wire.md), whose wire reads a client once a round and counts its descriptors.
+- The flood of damage is tested on the manual clock: that each commit makes its frame, not what the flood costs the frame. Timed on a quiet
+  machine, with the owner's leave.
 - The queue's worst cases at its bounds take about a frame at 240 Hz: a client gone with 4,096
   surfaces each holding 32 updates, 4.1 ms at the median and 4.7 at the longest, and a window
   destroyed whose held updates reach 1,023 children's full queues, 3.8 ms
@@ -213,7 +225,8 @@ read again.
   ([ADR-0136](adr/0136-a-client-that-stops-reading-1-mib-and-its-motion-merged.md)). The owner
   accepted it until Stage 2a bounds it
   ([ADR-0147](adr/0147-a-seat-connects-256-clients-at-most.md)): Yuna knows
-  which clients are congested, and M2.15 (the other protocols) brings per-client budgets. One
+  which clients are congested, but libwayland tells no one how much each was sent and did not read.
+  Paid at Stage 2a, M2.25 (Wayland's wire), which counts it. One
   program may still open 256 connections on each seat it reaches: a bound per process follows
   Stage 2's client identity
   ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)
@@ -245,9 +258,9 @@ read again.
 
 ## Colours
 
-- A client may make any number of `color-management-v1` objects: each is a map entry, made and
+- A client may make any number of `color-management-v1` objects, and of explicit synchronisation's timelines, which the kernel keeps too: each is a map entry, made and
   dropped in constant time, and a feedback object is checked after every arrangement. The maps
-  keep their greatest size until the seat closes, M2.15's last part. Kept: the
+  keep their greatest size until the seat closes, as those of the other protocols do. Kept: the
   protocol has no graceful refusal, wayland-server bounds no count of objects, and a cap per
   client would end the client ([ADR-0047](adr/0047-color-management-v1-kwins-list.md)).
 - An HDR output's captures show its clients' values unconverted: nothing is drawn in its
@@ -257,8 +270,6 @@ read again.
   with games' VRR, once wayland-protocols has version 3.
 - Presentation feedback of a commit that another replaced before a frame, without asking feedback itself, is told the refresh of
   that other's content, where the protocol says discarded. As Smithay did, kept when the protocol left it (M2.15).
-- A client may pile up presentation feedback on a surface that never commits, or on a synchronised subsurface whose parent never
-  does: each is an entry, kept until the surface goes. Paid with the budgets of each client, the last part of M2.15.
 
 ## VRR
 
@@ -590,15 +601,13 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - A `clipboard get` of a Wayland program that closes its pipe at once answers empty data, as a
   paste would: nothing tells a refusal from an empty copy. Kept: Wayland gives a source no way to
   refuse.
-- Yuna's writes of an agent's text, and the transfers between X11 and Wayland, are bounded per
-  seat, not per program: 8 at once, each ended after 5 s without progress. A Wayland client that
-  starts 8 reads and never drains them holds every other program's paste of the agent's text, or
-  of X11 data, up to that limit, at a time; an X11 program that starts 8 requests, the same for
-  X11. It is one seat and one user's programs. An offer a client keeps keeps the text it offered,
-  256 KiB at most, until the client destroys it. Paid at Stage 2a, M2.15 (the other protocols), with
-  per-client budgets
-  ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md) item
-  15).
+- The transfers between X11 and Wayland are bounded per seat, not per program: 8 at once each way,
+  each ended after 5 s without progress. A Wayland client that starts 8 reads of X11 data and never
+  drains them holds every other program's paste of it, up to that limit, at a time; an X11 program
+  that starts 8 requests, the same for X11, and for its reads of an agent's text, which count as one
+  client's. It is one seat and one user's programs. Paid at Stage 2a, M2.17 (the X11 manager).
+- An offer that a client keeps keeps the text it offered, an agent's, 256 KiB at most, until the client
+  destroys it. Kept: a client's memory of its own is worth as much.
 - A press aimed at a capture is let through when what it aims at changed and is not drawn yet: Yuna
   looks at what it drew, and a program's commit waits for the output's next refresh. It is the
   refresh in which a hand would miss it too. Kept: counting commits would refuse every press on an
@@ -880,8 +889,8 @@ Yuna's code were not traced, but where one is named.
   or rewriting history, is the owner's decision when it first happens. Kept: a move is tried first in
   a pull request, whose run checks it on the same runner without `main`
   ([CONTRIBUTING](../CONTRIBUTING.md)).
-- The parity script's `full: heap growth a frame` was called worse three times by chance, on `main` on 2026-12-29 and in M2.23's pull request on
-  2026-12-30: 5 bytes a frame for 2 allowed, and passed when run again on the same commit. Its spread on CI's machines is not measured; until
+- The parity script's `full: heap growth a frame` was called worse four times by chance, on `main` on 2026-12-29, in M2.23's pull request on
+  2026-12-30 and in M2.15's on 2026-12-31: 5 bytes a frame for 2 allowed, and passed when run again on the same commit. Its spread on CI's machines is not measured; until
   it is, a CI job that fails on it alone is run again.
 - So was its `scaled: instructions a frame` once, on `main` on 2026-12-29 at `a21ff682`: 229,782 for the baseline's
   226,404, 3,000 allowed, on an AMD EPYC 7763, of which 423 are Yuna's own; it passed when run again. The push before, `5a379c32`, was as bad in
@@ -1000,8 +1009,7 @@ Yuna's code were not traced, but where one is named.
   tells no more.
 - The bound on the MIME types made known to X11, 4,096 (`MAX_X11_MIME_ATOMS`), is the seat's, not
   each program's: one that offers thousands of invented types keeps the others from offering X11 a
-  type it never saw, until Xwayland starts again. Paid at Stage 2a, M2.15 (the other protocols),
-  with per-client budgets.
+  type it never saw, until Xwayland starts again. Paid at Stage 2a, M2.17 (the X11 manager).
 - An X11 requestor window the manager does not follow, given a Wayland selection through INCR,
   keeps the manager's `PropertyChange` mask for its life: its property changes wake the manager,
   which leaves them. Kept: the wakes are harmless.
@@ -1224,8 +1232,8 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   Stage 2c ([the rules](rules/captures.md#not-built-yet)): paid there.
 - Reordering what an output shows sends the fewest moves, but the scene applies each by walking
   its siblings: a client that shuffles thousands of subsurfaces at each commit costs the square of
-  their number. ADR-0164 bounds them at 4,096. Paid, if a measure shows a cost, at M2.15 (budgets
-  per client).
+  their number. ADR-0164 bounds them at 4,096. Paid, if a measure shows a cost, at Stage 2a,
+  M2.16 (the store), which sets that bound.
 - Reading an output's popups allocates at each frame that shows some: Smithay lists them in a
   vector, though Yuna keeps the room of its own list. Paid at Stage 2a, M2.13 (xdg-shell and popups),
   which keeps them itself.
@@ -1320,6 +1328,8 @@ and Yuna drawing with it
   ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 - Videos are not measured: neither what a frame that shows one costs, on a GPU or on the processor, where each pixel reads two textures and is computed; nor how long the
   first one waits for its pipelines. Measured on a quiet machine, with Stage 2b's first films.
+- Videos' pipelines that fail to compile are tried three times in all, so in two frames after the first failure, or in one refresh if two outputs show a video; then videos
+  are missing until the GPU is opened again. And a still video is not tried again until its output is drawn. Never seen: it takes a GPU short of memory for a few megabytes.
 - A film in `P010` shows without its wide colours nor its HDR: Yuna applies its matrix alone, and reads its pixels as sRGB's. KWin takes such a film for BT.2020 in PQ,
   and converts it. Paid at Stage 5, with the conversions, or with `color-representation` for what its client says.
 - On one GPU, Yuna's drawing starts after what clients gave the GPU before it: a frame comes as late as

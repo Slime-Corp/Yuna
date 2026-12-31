@@ -855,7 +855,8 @@ its own copy before its next request is answered.
   [ADR-0132](adr/0132-an-agents-clipboard-data-with-control-characters-in-base64.md)). `get`
   reads the selection as a client's paste would; the server watches the pipe on the loop and never
   waits. `set` makes text the seat's selection, held by Yuna, which writes it into each reader's
-  pipe at the reader's pace (`MAX_CLIPBOARD_WRITES`, `CLIPBOARD_TIMEOUT`). `clear` empties the
+  pipe at the reader's pace (`MAX_CLIPBOARD_WRITES_PER_CLIENT`,
+  `CLIPBOARD_TIMEOUT`). `clear` empties the
   selection, whoever holds it. A read that the X11 bridge refuses fails the call.
 
 #### Drag and drop
