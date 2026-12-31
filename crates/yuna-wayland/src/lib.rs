@@ -59,9 +59,9 @@ pub use wayland_rs::{
     ClientWriter, Display, Global, create_activation_global, create_colour_global,
     create_cursor_shape_global, create_fractional_scale_global, create_image_capture_globals,
     create_layer_shell_global, create_linux_dmabuf_global, create_output_global,
-    create_presentation_global, create_seat_global, create_security_context_global, create_session_lock_global,
-    create_viewporter_global, create_virtual_keyboard_global, create_virtual_pointer_global,
-    create_wlr_screencopy_global, create_xdg_output_global,
+    create_presentation_global, create_seat_global, create_security_context_global,
+    create_session_lock_global, create_viewporter_global, create_virtual_keyboard_global,
+    create_virtual_pointer_global, create_wlr_screencopy_global, create_xdg_output_global,
 };
 
 /// What each protocol's `delegate_…!` expands to; not part of the public interface, and no file of

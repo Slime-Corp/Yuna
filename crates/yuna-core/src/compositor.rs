@@ -1688,6 +1688,12 @@ impl Compositor {
         ]
     }
 
+    /// How many buffers being described are kept for `linux-dmabuf`. For tests.
+    #[doc(hidden)]
+    pub fn dmabuf_records(&self) -> usize {
+        self.state.dmabufs.records()
+    }
+
     /// The layout model, to read. Windows' ids start at 1 and increase in the order they map.
     pub fn layout(&self) -> &Layout {
         &self.state.layout

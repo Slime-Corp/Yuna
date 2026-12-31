@@ -61,9 +61,9 @@ use yuna_types::DeviceId;
 use yuna_wayland::linux_dmabuf::{DmabufRequest, Image, LinuxDmabufDispatch, ParamsRequest};
 use yuna_wayland::{Display, ObjectHandle, ObjectId};
 
+use crate::dmabuf::protocol::{Described, LinuxDmabuf};
 use crate::drawing::Drawing;
 use crate::drawing::fences::is_unused;
-use crate::dmabuf::protocol::{Described, LinuxDmabuf};
 use crate::state::State;
 
 /// What the `linux-dmabuf` global offers, and how the renderer reads the buffers it takes.

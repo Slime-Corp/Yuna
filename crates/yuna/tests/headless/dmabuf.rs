@@ -56,6 +56,8 @@ const FILE_SIZE: u64 = 64 * 64 * 4;
 #[derive(Debug, Clone, Copy)]
 enum ParamsNonsense {
     NoPlane,
+    /// None, of a buffer made at once: the `wl_buffer` it names is never made.
+    NoPlaneAtOnce,
     PlanePastItsFilesEnd,
     UsedTwice,
 }
@@ -126,6 +128,10 @@ fn dmabuf_on_the_software_device() {
                 zwp_linux_buffer_params_v1::Error::Incomplete,
             ),
             (
+                ParamsNonsense::NoPlaneAtOnce,
+                zwp_linux_buffer_params_v1::Error::Incomplete,
+            ),
+            (
                 ParamsNonsense::PlanePastItsFilesEnd,
                 zwp_linux_buffer_params_v1::Error::OutOfBounds,
             ),
@@ -141,6 +147,9 @@ fn dmabuf_on_the_software_device() {
             let (modifier_hi, modifier_lo) = ((modifier >> 32) as u32, modifier as u32);
             match nonsense {
                 ParamsNonsense::NoPlane => {}
+                ParamsNonsense::NoPlaneAtOnce => {
+                    leaving.create_dmabuf_buffer_at_once(&params, (SIDE, SIDE), format);
+                }
                 ParamsNonsense::PlanePastItsFilesEnd => {
                     let past_the_end = u32::try_from(FILE_SIZE).expect("a small file") + 4096;
                     params.add(
@@ -209,6 +218,13 @@ const SHARED_SIDE: i32 = 256;
 const SHARED_STRIDE: u32 = 256 * 4;
 const SHARED_FILE_SIZE: u64 = 256 * 256 * 4;
 const GREEN: u32 = 0xFF_00_FF_00;
+/// The pixels of the output of [`manual_compositor`].
+const WHOLE_OUTPUT: PixelRect = PixelRect {
+    x: 0,
+    y: 0,
+    width: 3840,
+    height: 2160,
+};
 /// `GREEN` as `read_pixels` gives it: R, G, B, A.
 const GREEN_PIXEL: [u8; 4] = [0, 255, 0, 255];
 
@@ -244,10 +260,10 @@ fn add_shared_plane(params: &zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
 
 /// A dmabuf whose plane lies in a file that may shrink, a memfd its client did not seal, is
 /// refused. With `create_immed`, as a client that attaches the buffer, commits, then shrinks the
-/// file to nothing before the next boundary: the client gets `invalid_wl_buffer`, which ends it
-/// alone, its window never maps, and the drawing at that boundary reads nothing of the file
+/// file to nothing before the next boundary: the client is told `failed` and stays connected, its
+/// window shows nothing, and the drawing at that boundary reads nothing of the file
 /// (were it imported, reading it would kill Yuna with SIGBUS). Another client gets its frame
-/// callback at that exact boundary, and no configure. With `create`: the client is told
+/// callback at that exact boundary. With `create`: the client is told
 /// `failed`, and stays connected. Then Yuna rests.
 #[test]
 fn a_dmabuf_in_a_file_that_may_shrink_is_refused() {
@@ -256,21 +272,20 @@ fn a_dmabuf_in_a_file_that_may_shrink_is_refused() {
     let start = compositor.now();
     let a = open_and_commit(&mut compositor, &mut staying, RED);
     advance_to(&mut compositor, &mut staying, boundary(start, 1));
-    let configures = staying.window(a).configures.len();
     let mut k = 1;
 
     if offers_linear_argb8888(&compositor, &staying) {
-        let mut leaving = Client::connect(&mut compositor);
-        let w = leaving.open_window(&mut compositor);
-        leaving.ack(w);
+        let mut refused = Client::connect(&mut compositor);
+        let w = refused.open_window(&mut compositor);
+        refused.ack(w);
         let file = memory_file(SHARED_FILE_SIZE);
-        let params = leaving.create_dmabuf_params();
+        let params = refused.create_dmabuf_params();
         add_shared_plane(&params, &file);
         let buffer =
-            leaving.create_dmabuf_buffer_at_once(&params, (SHARED_SIDE, SHARED_SIDE), ARGB8888);
-        leaving.attach_buffer(w, &buffer, SHARED_SIDE, SHARED_SIDE);
-        leaving.commit(w);
-        leaving.send();
+            refused.create_dmabuf_buffer_at_once(&params, (SHARED_SIDE, SHARED_SIDE), ARGB8888);
+        refused.attach_buffer(w, &buffer, SHARED_SIDE, SHARED_SIDE);
+        refused.commit(w);
+        refused.send();
         staying.request_frame(a);
         staying.commit(a);
         // Yuna handles what both clients sent.
@@ -282,17 +297,10 @@ fn a_dmabuf_in_a_file_that_may_shrink_is_refused() {
             staying.window(a).frames.last(),
             Some(&millis(boundary(start, k) - LEAD))
         );
-        assert_eq!(staying.window(a).configures.len(), configures);
-        let error = leaving.protocol_error(&mut compositor);
-        assert_eq!(
-            error,
-            ProtocolError {
-                interface: "zwp_linux_buffer_params_v1".to_owned(),
-                code: u32::from(zwp_linux_buffer_params_v1::Error::InvalidWlBuffer),
-            }
-        );
-        assert_eq!(compositor.layout().window(WindowId(2)), None);
-        drop(leaving);
+        refused.roundtrip(&mut compositor);
+        assert_eq!(refused.state.dmabuf_results, [false]);
+        assert!(compositor.layout().window(WindowId(2)).is_some());
+        drop(refused);
 
         let mut asking = Client::connect(&mut compositor);
         let file = memory_file(SHARED_FILE_SIZE);
@@ -568,6 +576,77 @@ fn a_hidden_window_is_let_go_before_the_frame_that_no_longer_shows_it() {
     assert_rests(&mut compositor);
 }
 
+/// A buffer refused after its client had it shows nothing, in the place of what its surface showed, and
+/// the surface goes on: it is told its frames, and shows the next buffer that is good. Nothing is kept
+/// of what describes buffers.
+#[test]
+fn a_surface_goes_on_after_a_buffer_refused() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    if !offers_linear_argb8888(&compositor, &client) {
+        return;
+    }
+    let good = shared_buffer(&mut client, GREEN);
+    let unsealed = memory_file(SHARED_FILE_SIZE);
+    let params = client.create_dmabuf_params();
+    add_shared_plane(&params, &unsealed);
+    let side = (SHARED_SIDE, SHARED_SIDE);
+    let bad = client.create_dmabuf_buffer_at_once(&params, side, ARGB8888);
+
+    let window = client.open_window(&mut compositor);
+    client.ack(window);
+    show(&mut compositor, &mut client, window, &good);
+    let size = 384 * 384;
+    assert_eq!(green_pixels(&mut compositor, WHOLE_OUTPUT), size);
+
+    let frames = client.window(window).frames.len();
+    client.request_frame(window);
+    show(&mut compositor, &mut client, window, &bad);
+    assert_eq!(client.state.dmabuf_results, [false]);
+    assert_eq!(green_pixels(&mut compositor, WHOLE_OUTPUT), 0);
+    assert_eq!(client.window(window).frames.len(), frames + 1);
+    assert_eq!(compositor.imported_bytes(), 0, "the last one is let go");
+
+    show(&mut compositor, &mut client, window, &good);
+    assert_eq!(green_pixels(&mut compositor, WHOLE_OUTPUT), size);
+
+    assert_eq!(compositor.dmabuf_records(), 2);
+    params.destroy();
+    client.roundtrip(&mut compositor);
+    assert_eq!(compositor.dmabuf_records(), 1);
+    drop(client);
+    compositor.dispatch(Some(Duration::ZERO)).expect("it runs");
+    assert_eq!(compositor.dmabuf_records(), 0);
+}
+
+/// A client may name the device its buffer is for: the one Yuna told is taken; another is refused, and
+/// its client lives, as the protocol asks for a device that went meanwhile. A number of another size
+/// than a `dev_t` ends it.
+#[test]
+fn a_dmabuf_for_another_device_is_refused() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    if !offers_linear_argb8888(&compositor, &client) {
+        return;
+    }
+    let file = sealed_memory_file(&vec![GREEN; SHARED_FILE_SIZE as usize / 4]);
+    // Linux's `makedev(226, 128)`, a GPU's render node.
+    for device in [NO_DEVICE, 226 << 8 | 128] {
+        let params = client.create_dmabuf_params_at(6);
+        add_shared_plane(&params, &file);
+        params.set_sampling_device(device.to_ne_bytes().to_vec());
+        params.create(SHARED_SIDE, SHARED_SIDE, ARGB8888, Flags::empty());
+    }
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.state.dmabuf_results, [true, false]);
+
+    let params = client.create_dmabuf_params_at(6);
+    params.set_sampling_device(vec![0; 4]);
+    let error = client.protocol_error(&mut compositor);
+    let too_short = u32::from(zwp_linux_buffer_params_v1::Error::InvalidDevTSize);
+    assert_eq!(error.code, too_short);
+}
+
 /// A dmabuf said turned or interlaced is refused: it would be drawn as if it were not.
 #[test]
 fn a_dmabuf_with_flags_is_refused() {
@@ -804,7 +883,6 @@ struct Refusals {
     window: usize,
     start: Duration,
     boundary: u64,
-    configures: usize,
 }
 
 impl Refusals {
@@ -815,14 +893,12 @@ impl Refusals {
         let start = compositor.now();
         let window = open_and_commit(&mut compositor, &mut staying, RED);
         advance_to(&mut compositor, &mut staying, boundary(start, 1));
-        let configures = staying.window(window).configures.len();
         Refusals {
             compositor,
             staying,
             window,
             start,
             boundary: 1,
-            configures,
         }
     }
 
@@ -844,23 +920,23 @@ impl Refusals {
         self.assert_refused_when_asked(plane, when, case);
     }
 
-    /// Asserts that Yuna refuses a buffer of `plane` made with `create_immed`, at `when`, as a
-    /// client that attaches the buffer and commits: the client gets `invalid_wl_buffer`, which
-    /// ends it alone, its window never maps, and the next boundary draws; the staying client
-    /// gets its frame callback at that exact boundary, and no configure.
+    /// Asserts that Yuna refuses a buffer of `plane`, green, made with `create_immed`, at `when`, as a
+    /// client that attaches the buffer and commits: the client is told `failed` and lives, its
+    /// window maps and shows nothing, and the next boundary draws; the staying client
+    /// gets its frame callback at that exact boundary.
     fn assert_refused_at_once(&mut self, plane: &Plane<'_>, when: Refused, case: &str) {
         let imports = self.imports();
         let (compositor, staying, a) = (&mut self.compositor, &mut self.staying, self.window);
-        let mut leaving = Client::connect(compositor);
-        let w = leaving.open_window(compositor);
-        leaving.ack(w);
-        let params = leaving.create_dmabuf_params();
+        let mut refused = Client::connect(compositor);
+        let w = refused.open_window(compositor);
+        refused.ack(w);
+        let params = refused.create_dmabuf_params();
         plane.add_to(&params);
         let buffer =
-            leaving.create_dmabuf_buffer_at_once(&params, (plane.width, plane.height), ARGB8888);
-        leaving.attach_buffer(w, &buffer, plane.width, plane.height);
-        leaving.commit(w);
-        leaving.send();
+            refused.create_dmabuf_buffer_at_once(&params, (plane.width, plane.height), ARGB8888);
+        refused.attach_buffer(w, &buffer, plane.width, plane.height);
+        refused.commit(w);
+        refused.send();
         staying.request_frame(a);
         staying.commit(a);
         // Yuna handles what both clients sent.
@@ -873,23 +949,14 @@ impl Refusals {
             Some(&millis(at - LEAD)),
             "{case}"
         );
-        assert_eq!(
-            staying.window(a).configures.len(),
-            self.configures,
-            "{case}"
-        );
-        let error = leaving.protocol_error(compositor);
-        assert_eq!(
-            error,
-            ProtocolError {
-                interface: "zwp_linux_buffer_params_v1".to_owned(),
-                code: u32::from(zwp_linux_buffer_params_v1::Error::InvalidWlBuffer),
-            },
-            "{case}"
-        );
-        // The only window besides the staying one, had any leaving client's mapped.
-        assert_eq!(compositor.layout().window(WindowId(2)), None, "{case}");
-        drop(leaving);
+        refused.roundtrip(compositor);
+        assert_eq!(refused.state.dmabuf_results, [false], "{case}");
+        let shown = compositor.layout().arrange(OUTPUT).expect("the output");
+        assert_eq!(shown.len(), 2, "{case}");
+        assert_eq!(green_pixels(compositor, WHOLE_OUTPUT), 0, "{case}");
+        // Its window goes with it, for the next case.
+        drop(refused);
+        staying.roundtrip(compositor);
         assert_eq!(self.imports(), imports + when.imports(), "{case}, at once");
     }
 
@@ -925,14 +992,16 @@ impl Refusals {
 
 /// Asserts that every pixel of `region` of the output is `GREEN`.
 fn assert_all_green(compositor: &mut Compositor, region: PixelRect) {
+    let green = green_pixels(compositor, region);
+    let all = region.width as usize * region.height as usize;
+    assert_eq!(green, all, "pixels of {region:?} that are green");
+}
+
+/// How many pixels of `region` of the output are `GREEN`.
+fn green_pixels(compositor: &mut Compositor, region: PixelRect) -> usize {
     let pixels = compositor
         .read_pixels(OUTPUT, region)
         .expect("the region reads");
-    let wrong = pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|&&pixel| pixel != GREEN_PIXEL)
-        .count();
-    assert_eq!(wrong, 0, "pixels of {region:?} that are not green");
+    let pixels = pixels.as_chunks::<4>().0.iter();
+    pixels.filter(|&&pixel| pixel == GREEN_PIXEL).count()
 }
