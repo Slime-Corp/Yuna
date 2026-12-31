@@ -1288,7 +1288,7 @@ and Yuna drawing with it
 - Videos' pipelines that fail to compile are tried three times in all, so in two frames after the first failure, or in one refresh if two outputs show a video; then videos
   are missing until the GPU is opened again. And a still video is not tried again until its output is drawn. Never seen: it takes a GPU short of memory for a few megabytes.
 - A film in `P010` shows without its wide colours nor its HDR: Yuna applies its matrix alone, and reads its pixels as sRGB's. KWin takes such a film for BT.2020 in PQ,
-  and converts it. Paid at Stage 5, with the conversions, or with `color-representation` for what its client says.
+  and converts it. Paid at Stage 5, with the conversions.
 - On one GPU, Yuna's drawing starts after what clients gave the GPU before it: a frame comes as late as
   they are slow ([measurements](measurements.md)). Mesa refuses Yuna a higher priority without a
   privilege (ADR-0226). Agents' Yunas stay so, by ADR-0135; the session's is weighed at Stage 2b.

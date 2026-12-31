@@ -501,7 +501,7 @@ fn prepare(
             descriptions
                 .entries
                 .iter()
-                .map(|entry| entry.as_ref().map(|interned| interned.description.clone())),
+                .map(|entry| entry.as_ref().map(|interned| interned.meaning.clone())),
         );
         data.descriptions_version = Some(descriptions.version);
     }

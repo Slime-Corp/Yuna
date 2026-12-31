@@ -133,6 +133,9 @@ pub(crate) struct State {
     pub explicit_sync: crate::explicit_sync::ExplicitSync,
     /// `wp_viewporter`: each surface's viewport (`viewporter.rs`).
     pub viewporter: crate::viewporter::Viewporter,
+    /// `color-representation-v1`: how each surface's client says that its picture is coded
+    /// (`colour_representation.rs`).
+    pub colour_representation: crate::colour_representation::ColourRepresentation,
     /// `wp_fractional_scale_v1`: who tells each surface its scale (`scale.rs`).
     pub fractional_scale: crate::scale::FractionalScale,
     /// The popups that are open (`popups/tree.rs`).
@@ -279,6 +282,10 @@ impl State {
             viewporter: {
                 yuna_wayland::create_viewporter_global::<State>(dh);
                 crate::viewporter::Viewporter::default()
+            },
+            colour_representation: {
+                yuna_wayland::create_colour_representation_global::<State>(dh);
+                crate::colour_representation::ColourRepresentation::default()
             },
             fractional_scale: {
                 yuna_wayland::create_fractional_scale_global::<State>(dh);
@@ -527,6 +534,7 @@ impl CompositorHandler for State {
         self.colour.surface_destroyed(&id);
         self.explicit_sync.surface_destroyed(&id);
         self.viewporter.surface_destroyed(&id);
+        self.colour_representation.surface_destroyed(&id);
         self.fractional_scale.surface_destroyed(&id);
         self.output_objects.surface_destroyed(&id);
         let never_shown = self.presentation.surface_destroyed(&id);
@@ -639,6 +647,7 @@ impl State {
             let commit = || crate::waits::applied_commit(surface);
             let id = yuna_wayland::ObjectId::from_raw(surface.id());
             self.colour.surface_applied(&id, commit);
+            self.representation_applied(surface, &id);
             self.explicit_sync.surface_applied(&id, commit);
             let never_shown = self.presentation.surface_applied(&id, commit);
             self.discard_feedback(never_shown);

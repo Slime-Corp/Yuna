@@ -1673,6 +1673,12 @@ impl Compositor {
         ]
     }
 
+    /// How many surfaces, and how many objects of theirs, colour representation keeps a record of. For tests.
+    #[doc(hidden)]
+    pub fn colour_representation_records(&self) -> (usize, usize) {
+        self.state.colour_representation.records()
+    }
+
     /// How many surfaces have presentation feedback that no frame took yet. For tests.
     #[doc(hidden)]
     pub fn presentation_records(&self) -> usize {
