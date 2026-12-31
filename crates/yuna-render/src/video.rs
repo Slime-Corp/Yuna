@@ -3,10 +3,14 @@
 //! and `shaders/entry.frag` makes red, green and blue of them. Refused: Vulkan's own conversion
 //! (`VkSamplerYcbcrConversion`), which asks for a pipeline for each format, matrix, range and place of
 //! the chroma, reads no texel by its place, and rounds as each driver likes.
+//!
+//! Nothing in a buffer says how its codes were made. Each format is read as most of its videos are: of
+//! limited range, luma from 16 to 235 and chroma from 16 to 240 in 8 bits, and each chroma taken on the
+//! left column of the two that share it, between their rows.
 
 use ash::vk;
 use drm_fourcc::DrmFourcc;
-use yuna_colour::video::{ChromaSite, Matrix, Range, VideoCoding};
+use yuna_types::BufferRect;
 
 /// A format of two planes.
 #[derive(Debug)]
@@ -17,10 +21,9 @@ pub(crate) struct VideoFormat {
     pub(crate) planes: [vk::Format; 2],
     /// The bytes of one number: a luma, or half a chroma.
     number: u32,
-    /// The bits of one number that mean something, the highest ones.
-    bits: i32,
-    /// What its pictures are taken for when their client does not say.
-    unsaid: VideoCoding,
+    /// The parts of red and of blue in luma, the rest being green: the matrix its videos are taken to
+    /// be made with.
+    red_and_blue: [f64; 2],
 }
 
 /// The formats read: those of hardware decoders, 8 bits a number and 10.
@@ -30,24 +33,16 @@ const FORMATS: [VideoFormat; 2] = [
         image: vk::Format::G8_B8R8_2PLANE_420_UNORM,
         planes: [vk::Format::R8_UNORM, vk::Format::R8G8_UNORM],
         number: 1,
-        bits: 8,
-        unsaid: VideoCoding {
-            matrix: Matrix::Bt709,
-            range: Range::Limited,
-            site: ChromaSite::Left,
-        },
+        // BT.709's.
+        red_and_blue: [0.2126, 0.0722],
     },
     VideoFormat {
         code: DrmFourcc::P010,
         image: vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
         planes: [vk::Format::R16_UNORM, vk::Format::R16G16_UNORM],
         number: 2,
-        bits: 10,
-        unsaid: VideoCoding {
-            matrix: Matrix::Bt2020,
-            range: Range::Limited,
-            site: ChromaSite::Left,
-        },
+        // BT.2020's.
+        red_and_blue: [0.2627, 0.0593],
     },
 ];
 
@@ -63,8 +58,6 @@ pub(crate) struct Numbers {
     pub(crate) luma_gain: f32,
     pub(crate) red_part: f32,
     pub(crate) blue_part: f32,
-    /// Two 16-bit floats, the first in the low bits.
-    pub(crate) site: u32,
     pub(crate) grey: f32,
     pub(crate) chroma_gain: f32,
 }
@@ -84,42 +77,45 @@ impl VideoFormat {
         [(row, height), (row, height / 2)]
     }
 
-    /// The numbers of a picture coded as `coding` says, or as its format's are by habit.
-    pub(crate) fn numbers(&self, coding: Option<VideoCoding>) -> Numbers {
-        let VideoCoding {
-            matrix,
-            range,
-            site,
-        } = coding.unwrap_or(self.unsaid);
-        // H.273 gives the codes of 8 bits; those of more bits are the same, times a power of 2. A
-        // texel is its number over the highest of its bytes, whose low bits may mean nothing.
-        let code = f64::from(1u32 << (8 * self.number)) - 1.0;
-        let texel_of_8_bits = f64::from(1u32 << (8 * self.number - 8)) / code;
-        let highest = (f64::from(1u32 << self.bits) - 1.0) / 2f64.powi(self.bits - 8);
-        let (black, white, chroma) = match range {
-            Range::Limited => (16.0, 235.0, 224.0),
-            Range::Full => (0.0, highest, highest),
-        };
-        let [red_part, blue_part] = matrix.red_and_blue().map(|part| part as f32);
-        let [right, down] = site.offset().map(half_float);
+    /// The numbers of its pictures.
+    pub(crate) fn numbers(&self) -> Numbers {
+        // H.273 gives the codes of 8 bits; those of more bits are the same, times a power of 2, in the
+        // highest bits of a number. A texel is its number over the highest of its bytes.
+        let highest = f64::from(1u32 << (8 * self.number)) - 1.0;
+        let of_8_bits = f64::from(1u32 << (8 * self.number - 8)) / highest;
+        let (black, white, grey, chroma) = (16.0, 235.0, 128.0, 224.0);
+        let [red_part, blue_part] = self.red_and_blue.map(|part| part as f32);
         Numbers {
-            black: (black * texel_of_8_bits) as f32,
-            luma_gain: (1.0 / ((white - black) * texel_of_8_bits)) as f32,
+            black: (black * of_8_bits) as f32,
+            luma_gain: (1.0 / ((white - black) * of_8_bits)) as f32,
             red_part,
             blue_part,
-            site: u32::from(down) << 16 | u32::from(right),
-            grey: (128.0 * texel_of_8_bits) as f32,
-            chroma_gain: (1.0 / (chroma * texel_of_8_bits)) as f32,
+            grey: (grey * of_8_bits) as f32,
+            chroma_gain: (1.0 / (chroma * of_8_bits)) as f32,
         }
     }
 }
 
-/// 0, a half or 1 as a 16-bit float.
-fn half_float(offset: f64) -> u16 {
-    match offset {
-        0.0 => 0,
-        0.5 => 0x3800,
-        _ => 0x3C00,
+/// The pixels of a buffer of `format` and `size` whose colours change with those of `changed`: more than
+/// them in a video, whose chroma is shared by two columns and two rows, and filtered at any size. What a
+/// scene is told changed of a buffer is widened so, or old colours stay around the change.
+pub fn recoloured(format: DrmFourcc, changed: BufferRect, size: (u32, u32)) -> BufferRect {
+    if video_format(format).is_none() {
+        return changed;
+    }
+    // The pairs that it touches, and one more on each side.
+    let widened = |start: u32, length: u32, side: u32| {
+        let near = (start / 2 * 2).saturating_sub(2);
+        let far = start.saturating_add(length).saturating_add(3) / 2 * 2;
+        (near, far.min(side).saturating_sub(near))
+    };
+    let (x, width) = widened(changed.x, changed.width, size.0);
+    let (y, height) = widened(changed.y, changed.height, size.1);
+    BufferRect {
+        x,
+        y,
+        width,
+        height,
     }
 }
 
@@ -148,53 +144,49 @@ mod tests {
     }
 
     /// The colours of the bars that broadcasters send, whose codes the standards print: SMPTE RP 219
-    /// for BT.709, ITU-R BT.1729 for BT.601, ITU-R BT.2111 for BT.2020 in 10 bits.
+    /// for BT.709, ITU-R BT.2111 for BT.2020 in 10 bits.
     #[test]
     fn known_codes_give_the_colours_they_stand_for() {
         let [nv12, p010] = &FORMATS;
-        let limited = |matrix| {
-            Some(VideoCoding {
-                matrix,
-                range: Range::Limited,
-                site: ChromaSite::Left,
-            })
-        };
         let eight = |[luma, cb, cr]: [u32; 3]| [luma, cb, cr].map(|code| f64::from(code) / 255.0);
         let ten = |codes: [u32; 3]| codes.map(|code| f64::from(code << 6) / 65_535.0);
         let one_code = 2.5 / 219.0;
-        for (format, matrix, [luma, cb, cr], colour) in [
-            (nv12, Matrix::Bt709, eight([235, 128, 128]), [1.0; 3]),
-            (nv12, Matrix::Bt709, eight([16, 128, 128]), [0.0; 3]),
-            (nv12, Matrix::Bt709, eight([63, 102, 240]), [1.0, 0.0, 0.0]),
-            (nv12, Matrix::Bt709, eight([173, 42, 26]), [0.0, 1.0, 0.0]),
-            (nv12, Matrix::Bt709, eight([32, 240, 118]), [0.0, 0.0, 1.0]),
-            (nv12, Matrix::Bt601, eight([81, 90, 240]), [1.0, 0.0, 0.0]),
-            (nv12, Matrix::Bt601, eight([145, 54, 34]), [0.0, 1.0, 0.0]),
-            (nv12, Matrix::Bt601, eight([41, 240, 110]), [0.0, 0.0, 1.0]),
-            (p010, Matrix::Bt2020, ten([940, 512, 512]), [1.0; 3]),
-            (p010, Matrix::Bt2020, ten([294, 387, 960]), [1.0, 0.0, 0.0]),
-            (p010, Matrix::Bt2020, ten([658, 189, 100]), [0.0, 1.0, 0.0]),
-            (p010, Matrix::Bt2020, ten([116, 960, 476]), [0.0, 0.0, 1.0]),
+        for (format, [luma, cb, cr], colour) in [
+            (nv12, eight([235, 128, 128]), [1.0; 3]),
+            (nv12, eight([16, 128, 128]), [0.0; 3]),
+            (nv12, eight([63, 102, 240]), [1.0, 0.0, 0.0]),
+            (nv12, eight([173, 42, 26]), [0.0, 1.0, 0.0]),
+            (nv12, eight([32, 240, 118]), [0.0, 0.0, 1.0]),
+            (p010, ten([940, 512, 512]), [1.0; 3]),
+            (p010, ten([294, 387, 960]), [1.0, 0.0, 0.0]),
+            (p010, ten([658, 189, 100]), [0.0, 1.0, 0.0]),
+            (p010, ten([116, 960, 476]), [0.0, 0.0, 1.0]),
         ] {
-            let numbers = format.numbers(limited(matrix));
-            let what = format!("{matrix:?}, {luma}, {cb}, {cr}");
-            assert_near(shown(&numbers, luma, [cb, cr]), colour, one_code, &what);
+            let what = format!("{:?}, {luma}, {cb}, {cr}", format.code);
+            let shown = shown(&format.numbers(), luma, [cb, cr]);
+            assert_near(shown, colour, one_code, &what);
         }
     }
 
     #[test]
-    fn a_full_range_goes_from_the_lowest_code_to_the_highest() {
-        for (format, highest, grey) in [
-            (&FORMATS[0], 1.0, 128.0 / 255.0),
-            (&FORMATS[1], 65_472.0 / 65_535.0, 32_768.0 / 65_535.0),
+    fn a_change_recolours_the_pairs_around_it() {
+        let size = (41, 30);
+        let rect = |x, y, width, height| BufferRect {
+            x,
+            y,
+            width,
+            height,
+        };
+        for (changed, widened) in [
+            (rect(10, 10, 2, 2), rect(8, 8, 6, 6)),
+            (rect(11, 11, 1, 1), rect(8, 8, 6, 6)),
+            (rect(11, 10, 2, 3), rect(8, 8, 8, 8)),
+            (rect(0, 0, 1, 1), rect(0, 0, 4, 4)),
+            (rect(40, 29, 1, 1), rect(38, 26, 3, 4)),
+            (rect(0, 0, 41, 30), rect(0, 0, 41, 30)),
         ] {
-            let numbers = format.numbers(Some(VideoCoding {
-                matrix: Matrix::Bt601,
-                range: Range::Full,
-                site: ChromaSite::Centre,
-            }));
-            assert_near(shown(&numbers, 0.0, [grey; 2]), [0.0; 3], 1e-6, "black");
-            assert_near(shown(&numbers, highest, [grey; 2]), [1.0; 3], 1e-6, "white");
+            assert_eq!(recoloured(DrmFourcc::Nv12, changed, size), widened);
+            assert_eq!(recoloured(DrmFourcc::Xrgb8888, changed, size), changed);
         }
     }
 

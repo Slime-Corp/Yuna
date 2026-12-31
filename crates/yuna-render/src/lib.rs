@@ -179,4 +179,5 @@ pub use gpu::{FrameTimes, QueuePriority};
 pub use pipelines::PipelineCompiler;
 pub use renderer::{Frame, GpuMemory, GpuTimes, GpuWaiter, Renderer, Submission};
 pub use textures::{BufferInfo, BufferPixels, ClientBuffers};
+pub use video::recoloured;
 pub use vulkan::{DeviceInfo, DeviceKind, Vulkan};

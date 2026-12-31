@@ -240,11 +240,27 @@ pub struct Video {
 
 impl Video {
     /// A picture of any codes, at least `padding` bytes after each row.
-    pub fn noise(format: DrmFourcc, (width, height): (u32, u32), seed: u32, padding: u32) -> Video {
+    pub fn noise(format: DrmFourcc, size: (u32, u32), seed: u32, padding: u32) -> Video {
+        Video::of(format, size, padding, |_, _| seed)
+    }
+
+    /// The same, the codes of the pixels that share the chroma (`column`, `row`) drawn from the seed
+    /// that `seed` gives.
+    pub fn of(
+        format: DrmFourcc,
+        (width, height): (u32, u32),
+        padding: u32,
+        seed: impl Fn(u32, u32) -> u32,
+    ) -> Video {
         let whole = |side: u32| side.next_multiple_of(2);
         let (across, down) = (whole(width), whole(height));
         let deep = format == DrmFourcc::P010;
         let code = |x: u32, y: u32, plane: usize| {
+            let seed = if plane == 0 {
+                seed(x / 2, y / 2)
+            } else {
+                seed(x, y)
+            };
             let [first, second, third, _] = noise_pixel(seed, all((across, down)), x, y);
             let level = [first, second, third][plane];
             if deep { level * 4 + level % 4 } else { level }
@@ -642,6 +658,12 @@ impl Stage {
         self.batch
             .create_surface(node, Some(self.root), ZOrder::Top);
         self.place(node, place);
+        self.attach_video(node, id, video, &[]);
+        node
+    }
+
+    /// `node` shows `video` under the name `id`, of which `damage` changed.
+    pub fn attach_video(&mut self, node: NodeId, id: u64, video: Video, damage: &[BufferRect]) {
         let (width, height) = video.size;
         let new = NewBuffer {
             id: self.name(id),
@@ -649,9 +671,8 @@ impl Stage {
             bytes: 2 * u64::from(width) * u64::from(height),
         };
         let generation = NEXT.fetch_add(1, Ordering::Relaxed);
-        self.batch.set_buffer(node, Some(new), generation, &[]);
+        self.batch.set_buffer(node, Some(new), generation, damage);
         self.buffers.videos.insert(self.name(id), video);
-        node
     }
 
     /// The same, its client saying that all of it is opaque.

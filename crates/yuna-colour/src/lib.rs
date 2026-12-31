@@ -10,7 +10,6 @@
 //!   primaries Yuna lists, and the descriptions Yuna's outputs announce.
 //! - [`steps`]: a view's final steps after blending, in their fixed order, and what it blends
 //!   into: its primaries, its image's format and its alpha bits.
-//! - [`video`]: how a video's luma and chroma become red, green and blue.
 //!
 //! Nothing here converts a colour: the renderer's shaders (M2.8b) and Stage 5's pipeline read
 //! these types.
@@ -19,4 +18,3 @@
 
 pub mod description;
 pub mod steps;
-pub mod video;

@@ -5,9 +5,9 @@ use std::os::fd::AsFd;
 
 use drm_fourcc::DrmFourcc;
 use yuna_colour::steps::BlendFormat;
-use yuna_render::{Dmabuf, RenderError, Renderer};
+use yuna_render::{Dmabuf, RenderError, Renderer, recoloured};
 use yuna_scene::{Content, Entry, RenderList};
-use yuna_types::{BufferSourceRect, Rect, Transform};
+use yuna_types::{BufferRect, BufferSourceRect, Rect, Transform};
 
 use crate::common::{
     Image, Stage, Video, all, assert_valid, contains, footprint, imports, neighbours, noise,
@@ -213,6 +213,57 @@ fn a_video_of_an_odd_size_shows_its_own_pixels() {
     let memory = renderer.memory();
     assert!(memory.imported > 0 && memory.textures == 0, "{memory:?}");
     drop(renderer);
+    assert_valid();
+}
+
+/// Only what `recoloured` says of a change is drawn again: the frame is the one drawn whole, to the bit.
+#[test]
+fn a_video_changed_in_part_leaves_no_old_colour_around_the_change() {
+    let mut renderer = renderer(&[BlendFormat::Unorm8]);
+    if !imports(&renderer) {
+        return;
+    }
+    // The pixel changed: at a corner, inside, at the last one; each with the three that share its chroma.
+    for (x, y) in [(0, 0), (13, 10), (20, 17), (39, 29)] {
+        for (w, h) in [(40.0, 30.0), (50.0, 37.0), (80.0, 60.0), (27.0, 19.0)] {
+            let mut stage = Stage::new(VIEW, 120);
+            let seen = |seed| {
+                Video::of(DrmFourcc::Nv12, SIZE, 0, move |column, row| {
+                    if (column, row) == (x / 2, y / 2) {
+                        seed
+                    } else {
+                        1
+                    }
+                })
+            };
+            let node = stage.video(Rect::new(4.0, 3.0, w, h), 1, seen(1));
+            let mut canvas = renderer
+                .canvas(VIEW, stage.config.target.format(), 1)
+                .expect("a canvas");
+            let list = stage.latch().expect("a list");
+            crate::common::draw(&mut renderer, &mut canvas, &list, &mut stage.buffers);
+            stage.give_back(list);
+
+            let changed = BufferRect {
+                x: x / 2 * 2,
+                y: y / 2 * 2,
+                width: 2,
+                height: 2,
+            };
+            let changed = recoloured(DrmFourcc::Nv12, changed, SIZE);
+            stage.attach_video(node, 2, seen(2), &[changed]);
+            let list = stage.latch().expect("a list");
+            let from_damage =
+                crate::common::draw(&mut renderer, &mut canvas, &list, &mut stage.buffers).1;
+            let mut fresh = renderer
+                .canvas(VIEW, stage.config.target.format(), 1)
+                .expect("a canvas");
+            let whole = crate::common::draw(&mut renderer, &mut fresh, &list, &mut stage.buffers).1;
+            let differs = from_damage.differs(&whole);
+            assert_eq!(differs, None, "({x}, {y}) shown at {w} x {h}");
+            stage.give_back(list);
+        }
+    }
     assert_valid();
 }
 

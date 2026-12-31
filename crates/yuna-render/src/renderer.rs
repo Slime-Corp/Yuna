@@ -1303,7 +1303,7 @@ impl Entries<'_> {
             (Source::Entry(_), Some(Content::Fill(_))) => Some((None, None)),
             (Source::Entry(_), Some(Content::Buffer { buffer, .. })) => {
                 let used = self.textures.use_set(*buffer, self.submission);
-                used.map(|(set, video)| (Some(set), video.map(|format| format.numbers(None))))
+                used.map(|(set, video)| (Some(set), video.map(|format| format.numbers())))
             }
             (Source::Entry(_), None) => None,
         };

@@ -61,9 +61,6 @@ layout(push_constant) uniform Entry {
     vec4 group_edges;
     float group_radius;
 #ifdef VIDEO
-    // How far right of the first of the pixels that share a chroma it lies, and below it: two 16-bit
-    // floats.
-    uint site;
     // Chroma's texel at grey, and what takes the rest of a texel from -0.5 to 0.5.
     float grey;
     float chroma_gain;
@@ -130,8 +127,9 @@ layout(set = 0, binding = 1) uniform sampler2D chroma_texture;
 vec4 content(vec2 place) {
     vec2 from = place - pixel;
     vec2 centre = texel + from.x * stride.xy + from.y * stride.zw;
-    // The same point in the chroma's texels, and those that the source touches.
-    vec2 chroma_centre = 0.5 * (centre + 0.5 - unpackHalf2x16(site));
+    // The same point in the chroma's texels, each taken on the left column of the two that share it and
+    // between their rows; and those that the source touches.
+    vec2 chroma_centre = 0.5 * (centre + vec2(0.5, 0.0));
     vec4 touched = vec4(floor(0.5 * bounds.xy), ceil(0.5 * bounds.zw));
     float luma;
     vec2 chroma;
