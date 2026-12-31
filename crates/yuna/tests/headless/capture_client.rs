@@ -11,14 +11,16 @@ use std::os::unix::fs::FileExt;
 use std::time::Duration;
 
 use rustix::fs::{MemfdFlags, memfd_create};
-use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool};
+use wayland_client::protocol::{
+    wl_buffer, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+};
 use wayland_client::{Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::ext::image_capture_source::v1::client::{
     ext_image_capture_source_v1, ext_output_image_capture_source_manager_v1,
 };
 use wayland_protocols::ext::image_copy_capture::v1::client::{
-    ext_image_copy_capture_frame_v1, ext_image_copy_capture_manager_v1,
-    ext_image_copy_capture_session_v1,
+    ext_image_copy_capture_cursor_session_v1, ext_image_copy_capture_frame_v1,
+    ext_image_copy_capture_manager_v1, ext_image_copy_capture_session_v1,
 };
 use yuna_core::Compositor;
 
@@ -73,6 +75,8 @@ pub struct CaptureState {
     manager: Option<ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1>,
     /// Every `wl_output`, with the name it gave.
     outputs: Vec<(wl_output::WlOutput, Option<String>)>,
+    /// The seat's registry and name, bound by the tests of a cursor's sessions alone.
+    seat: Option<(wl_registry::WlRegistry, u32)>,
     sessions: Vec<(
         ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
         SessionEvents,
@@ -127,18 +131,8 @@ impl CaptureClient {
     /// As [`CaptureClient::start_session`], its frames with what `options` ask.
     pub fn start_session_with(&mut self, name: &str, options: Options) -> usize {
         let qh = self.queue.handle();
+        let source = self.source(name);
         let state = &mut self.state;
-        let output = state
-            .outputs
-            .iter()
-            .find(|(_, given)| given.as_deref() == Some(name))
-            .map(|(output, _)| output.clone())
-            .unwrap_or_else(|| panic!("no wl_output named {name}"));
-        let source = state
-            .sources
-            .as_ref()
-            .expect("the source manager")
-            .create_source(&output, &qh, ());
         let index = state.sessions.len();
         let session = state
             .manager
@@ -147,6 +141,36 @@ impl CaptureClient {
             .create_session(&source, options, &qh, index);
         state.sessions.push((session, SessionEvents::default()));
         index
+    }
+
+    /// Makes a source of the output named `name`.
+    fn source(&self, name: &str) -> ext_image_capture_source_v1::ExtImageCaptureSourceV1 {
+        let mut outputs = self.state.outputs.iter();
+        let (output, _) = outputs
+            .find(|(_, given)| given.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("no wl_output named {name}"));
+        let sources = self.state.sources.as_ref().expect("the source manager");
+        sources.create_source(output, &self.queue.handle(), ())
+    }
+
+    /// Asks `count` sessions of the images of the cursor alone, on the output named `name`, of one cursor
+    /// session, which has one; returns the first's index. The seat has a pointer.
+    pub fn start_cursor_sessions(&mut self, name: &str, count: usize) -> usize {
+        let qh = self.queue.handle();
+        let source = self.source(name);
+        let (registry, seat) = self.state.seat.as_ref().expect("a seat");
+        let seat: wl_seat::WlSeat = registry.bind(*seat, 1, &qh, ());
+        let pointer = seat.get_pointer(&qh, ());
+        let manager = self.state.manager.as_ref().expect("the capture manager");
+        let cursor = manager.create_pointer_cursor_session(&source, &pointer, &qh, ());
+        let first = self.state.sessions.len();
+        for index in first..first + count {
+            let session = cursor.get_capture_session(&qh, index);
+            self.state
+                .sessions
+                .push((session, SessionEvents::default()));
+        }
+        first
     }
 
     pub fn session(&self, index: usize) -> &SessionEvents {
@@ -222,6 +246,28 @@ impl CaptureClient {
         self.state.frames[index].frame.capture();
     }
 
+    /// Frame `index`'s object, for what the protocol does not allow.
+    pub fn frame_object(
+        &self,
+        index: usize,
+    ) -> &ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1 {
+        &self.state.frames[index].frame
+    }
+
+    /// Asks a session of the output named `name` with option bits of any kind.
+    pub fn start_session_with_bits(&mut self, name: &str, bits: u32) -> usize {
+        self.start_session_with(name, Options::from_bits_retain(bits))
+    }
+
+    /// Makes a frame of session `session` without a buffer, whose events are not kept: none may come.
+    pub fn frame_alone(
+        &self,
+        session: usize,
+    ) -> ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1 {
+        let session = &self.state.sessions[session].0;
+        session.create_frame(&self.queue.handle(), usize::MAX)
+    }
+
     /// Destroys session `index`, which leaves its frames.
     pub fn destroy_session(&mut self, index: usize) {
         self.state.sessions[index].0.destroy();
@@ -288,6 +334,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for CaptureState {
             return;
         };
         match interface.as_str() {
+            "wl_seat" => state.seat = Some((registry.clone(), name)),
             "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
             "wl_output" => {
                 let index = state.outputs.len();
@@ -382,6 +429,9 @@ impl Dispatch<ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1, usize
 }
 
 delegate_noop!(CaptureState: ignore wl_shm::WlShm);
+delegate_noop!(CaptureState: ignore wl_seat::WlSeat);
+delegate_noop!(CaptureState: ignore wl_pointer::WlPointer);
+delegate_noop!(CaptureState: ignore ext_image_copy_capture_cursor_session_v1::ExtImageCopyCaptureCursorSessionV1);
 delegate_noop!(CaptureState: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(CaptureState: ignore wl_buffer::WlBuffer);
 delegate_noop!(CaptureState: ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1);

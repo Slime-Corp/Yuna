@@ -34,7 +34,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 36
+state-fields-from-before = 34
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
@@ -235,9 +235,6 @@ files = [
 # protocol modules move to `yuna-wayland`'s types (M2.21, docs/rules/protocol-modules.md).
 [wayland-rs]
 files = [
-    "crates/yuna-core/src/drawing/capture.rs",
-    "crates/yuna-core/src/drawing/capture_task.rs",
-    "crates/yuna-core/src/drawing/captures_out.rs",
     "crates/yuna-core/src/colour/mod.rs",
     "crates/yuna-core/src/compositor.rs",
     "crates/yuna-core/src/dialog.rs",
@@ -266,7 +263,6 @@ files = [
     "crates/yuna-core/src/state.rs",
     "crates/yuna-core/src/text_input.rs",
     "crates/yuna-core/src/waits.rs",
-    "crates/yuna-core/src/wlr_screencopy.rs",
     "crates/yuna-core/src/xwayland/drags.rs",
     "crates/yuna-core/src/xwayland/menus.rs",
     "crates/yuna-core/src/xwayland/shell.rs",
@@ -285,6 +281,8 @@ paths = [
     "crates/yuna-core/src/output_objects/protocol.rs",
     "crates/yuna-core/src/output_objects/protocol",
     "crates/yuna-core/src/presentation/protocol.rs",
+    "crates/yuna-core/src/screencopy/protocol.rs",
+    "crates/yuna-core/src/screencopy/protocol",
     "crates/yuna-core/src/security_context/protocol.rs",
     "crates/yuna-core/src/session_lock",
     "crates/yuna-core/src/seat_protocol.rs",
@@ -293,6 +291,8 @@ paths = [
     "crates/yuna-core/src/viewporter/protocol.rs",
     "crates/yuna-core/src/viewporter/protocol",
     "crates/yuna-core/src/virtual_input/protocol.rs",
+    "crates/yuna-core/src/wlr_screencopy/protocol.rs",
+    "crates/yuna-core/src/wlr_screencopy/protocol",
 ]
 
 # Every field of `struct State` in `crates/yuna-core/src/state.rs`: the crate it moves to and the
@@ -335,8 +335,8 @@ fractional_scale = { crate = "yuna-core", until = "M2.19", reason = "a protocol 
 popups = { crate = "yuna-core", until = "M2.13" }
 activation = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 _xdg_dialog_state = { crate = "yuna-core", until = "M2.13" }
-screencopy = { crate = "yuna-output", until = "M2.15" }
-wlr_copies = { crate = "yuna-output", until = "M2.15" }
+screencopy = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15), and what its sessions last copied; it leaves with State" }
+wlr_copies = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15), and what its managers last copied; it leaves with State" }
 applied = { crate = "yuna-core", until = "M2.16" }
 applied_in_tree = { crate = "yuna-core", until = "M2.16" }
 applied_unread = { crate = "yuna-core", until = "M2.16" }

@@ -328,7 +328,8 @@ pub(crate) struct Xwayland {
     /// Whether Xwayland draws on the CPU alone, without GLX: when Yuna draws on llvmpipe
     /// (`server.rs`).
     software: bool,
-    seats: HashMap<SeatId, SeatDisplay>,
+    /// The seat's display, once it is there.
+    seat: Option<SeatDisplay>,
     /// The seat's display, while it is not there yet.
     reserving: Option<Reserving>,
     /// The threads that remove displays' files: one a seat closed, joined when Yuna stops.
@@ -349,6 +350,7 @@ pub(crate) struct Xwayland {
 /// A seat's display and where it stands.
 #[derive(Debug)]
 struct SeatDisplay {
+    seat: SeatId,
     display: Display,
     /// The sources that watch its sockets.
     watchers: Vec<SourceKey>,
@@ -490,7 +492,7 @@ impl Xwayland {
             idle_seconds: config.idle_seconds,
             contain: config.contain,
             software: *device == Device::Software,
-            seats: HashMap::new(),
+            seat: None,
             reserving: None,
             removing: Vec::new(),
             servers: HashMap::new(),
@@ -612,16 +614,14 @@ impl Xwayland {
         }
         let number = display.number;
         tracing::info!(seat = seat.0, display = number, "X display reserved");
-        self.seats.insert(
+        self.seat = Some(SeatDisplay {
             seat,
-            SeatDisplay {
-                display,
-                watchers,
-                phase: Phase::Watching,
-                failures: 0,
-                last_failure: None,
-            },
-        );
+            display,
+            watchers,
+            phase: Phase::Watching,
+            failures: 0,
+            last_failure: None,
+        });
     }
 
     /// Takes `seat`'s display away: ends its Xwayland, stops watching its sockets, and removes
@@ -643,7 +643,7 @@ impl Xwayland {
                 handle.remove(limit);
             }
         }
-        let Some(removed) = self.seats.remove(&seat) else {
+        let Some(removed) = self.seat.take_if(|it| it.seat == seat) else {
             return;
         };
         for &token in &removed.watchers {
@@ -681,7 +681,7 @@ impl Xwayland {
 
     /// `seat`'s display, while it has one.
     pub(crate) fn display(&self, seat: SeatId) -> Option<X11Display> {
-        let seat_display = self.seats.get(&seat)?;
+        let seat_display = self.seat.as_ref().filter(|it| it.seat == seat)?;
         let server = match seat_display.phase {
             Phase::Serving(id) => self
                 .servers
@@ -871,7 +871,7 @@ impl Xwayland {
     /// Xwayland's parent-death signal follows the thread that starts it, which lives as long as
     /// Yuna.
     fn start(&mut self, seat: SeatId, state: &mut State, handle: &LoopHandle<State>) {
-        let Some(seat_display) = self.seats.get_mut(&seat) else {
+        let Some(seat_display) = self.seat.as_mut().filter(|it| it.seat == seat) else {
             return;
         };
         if seat_display.phase != Phase::Watching {
@@ -1139,9 +1139,9 @@ impl Xwayland {
             tracing::info!(seat = seat.0, ?end, "Xwayland stopped");
         }
         let serving = self
-            .seats
-            .get(&seat)
-            .is_some_and(|seat_display| seat_display.phase == Phase::Serving(id));
+            .seat
+            .as_ref()
+            .is_some_and(|it| it.seat == seat && it.phase == Phase::Serving(id));
         if serving {
             self.after_server(seat, failed, handle);
         }
@@ -1150,7 +1150,7 @@ impl Xwayland {
     /// Once `seat`'s Xwayland has ended, or failed to start: counts a failure in a row, then
     /// watches the display again, at once or after a pause.
     fn after_server(&mut self, seat: SeatId, failed: bool, handle: &LoopHandle<State>) {
-        let Some(seat_display) = self.seats.get_mut(&seat) else {
+        let Some(seat_display) = self.seat.as_mut().filter(|it| it.seat == seat) else {
             return;
         };
         let now = Instant::now();
@@ -1200,7 +1200,7 @@ impl Xwayland {
 
     /// Watches `seat`'s sockets again for a connection.
     fn watch(&mut self, seat: SeatId, handle: &LoopHandle<State>) {
-        let Some(seat_display) = self.seats.get_mut(&seat) else {
+        let Some(seat_display) = self.seat.as_mut().filter(|it| it.seat == seat) else {
             return;
         };
         seat_display.phase = Phase::Watching;

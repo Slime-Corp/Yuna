@@ -1085,6 +1085,7 @@ dependencies = [
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "wayland-server",
+ "yuna-types",
 ]
 
 [[package]]

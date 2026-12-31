@@ -43,7 +43,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | ext-foreign-toplevel-list-v1 | — | Planned, 2c: other shells than the owner's ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y1* | N | Y1 |
 | ext-idle-notify-v1 | — | Planned, 2c: idle is Yuna's ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | Chromium | Y | Y2 | Y2 |
 | ext-image-capture-source-v1 | `ext_output_image_capture_source_manager_v1` | Offered, outputs alone, every client outside a sandbox ([ADR-0121](adr/0121-captures-what-is-seen-at-the-logical-size.md)) | grim, the portals | N (main: Y) | N | Y |
-| ext-image-copy-capture-v1 | `ext_image_copy_capture_manager_v1` | Offered, every client outside a sandbox, its own seat's outputs, `paint_cursors` included; the sessions of a cursor alone are stopped ([rules](rules/captures.md)) | grim, wf-recorder, the portals | N (main: Y) | N | Y1 |
+| ext-image-copy-capture-v1 | `ext_image_copy_capture_manager_v1` | Offered, every client outside a sandbox, its own seat's outputs, `paint_cursors` included; the sessions of a cursor alone are stopped ([rules](rules/captures-for-clients.md)) | grim, wf-recorder, the portals | N (main: Y) | N | Y1 |
 | ext-session-lock-v1 | `ext_session_lock_manager_v1` | Offered, every client outside a sandbox ([rules](rules/session-lock.md)); the locker that the configuration names, at 2b ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)) | Hollow, Amane | Y | N | Y1 |
 | ext-transient-seat-v1 | — | Not decided: no application needs it | — | N | N | N |
 | ext-workspace-v1 | — | Planned, 2c: other shells than the owner's ([ADR-0107](adr/0107-what-yuna-does-itself-and-what-it-leaves-to-the-shell.md)) | — | Y | N | Y1 |
@@ -73,7 +73,7 @@ refuses will say why here. A test, `crates/yuna/tests/headless/protocols.rs`, co
 | relative-pointer-unstable-v1 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Games, SDL3, Wine, Xwayland, Chromium, Magnolia | Y | Y1 | Y1 |
 | text-input-unstable-v3 | `zwp_text_input_manager_v3` | Offered, every client; Yuna is the input method of agents' seats alone ([ADR-0117](adr/0117-an-agents-seat-through-mcp-tools-input-keyboard-text-and-closing.md)) | Wine, SlimeEngine | Y | Y2 | Y1 |
 | xdg-decoration-unstable-v1 | `zxdg_decoration_manager_v1` | Offered, every client | Qt, SlimeEngine | Y | Y2 | Y2 |
-| xdg-foreign-unstable-v2 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Chromium, SlimeEngine, Magnolia | Y | Y | Y |
+| xdg-foreign-unstable-v2 | — | Planned, 2c ([ADR-0061](adr/0061-yunas-uses.md)) | Chromium, SlimeEngine, Magnolia, uwui | Y | Y | Y |
 | xdg-output-unstable-v1 | `zxdg_output_manager_v1` | Offered, v3, every client | uwui's measures | Y | Y3 | Y3 |
 | xwayland-keyboard-grab-unstable-v1 | — | Planned, Stage 2 ([ADR-0066](adr/0066-yunas-own-x11-window-manager-on-x11rb.md)) | Xwayland | N | Y | N |
 | input-method-unstable-v2 | — | Planned, 2c | Input methods | Y | N | Y1 |

@@ -9,6 +9,7 @@
 
 use std::collections::HashSet;
 
+use uwui_x11::connection::RequestNumber;
 use uwui_x11::protocol::sync::{
     CreateAlarm, CreateAlarmValues, Int64, SetCounter, Testtype, Valuetype,
 };
@@ -153,36 +154,18 @@ impl Manager<'_> {
                     connection.send(&KillClient { resource: window })?;
                 }
             }
-            Command::Restack(order) => {
+            Command::Restack(mut order) => {
+                // One gone before Yuna learnt of it: X11 would refuse to stack the next above it.
+                order.retain(|window| self.windows.contains_key(window));
                 // From the first window whose place in the order changed: those below it stand
                 // as they were, so that one window opening among a thousand restacks a few.
-                let kept = self
-                    .restacked
+                self.in_place = self.restacked[..self.in_place]
                     .iter()
                     .zip(&order)
                     .take_while(|(was, is)| was == is)
                     .count();
-                let bottom = order.first().filter(|_| kept == 0);
-                if let Some(&bottom) = bottom {
-                    lower(connection, bottom)?;
-                }
-                for pair in order.windows(2).skip(kept.saturating_sub(1)) {
-                    connection.send(&ConfigureWindow {
-                        window: pair[1],
-                        value_list: ConfigureWindowValues {
-                            sibling: Some(pair[0]),
-                            stack_mode: Some(StackMode::ABOVE),
-                            ..Default::default()
-                        },
-                    })?;
-                }
-                // The windows past their client's limit, which went below the old bottom, are
-                // above the new one: they go below it again. A restack from a window above the
-                // bottom leaves them where they are.
-                if bottom.is_some() {
-                    self.lower_past_limit()?;
-                }
                 self.restacked.clone_from(&order);
+                self.restack()?;
                 let clients: HashSet<Window> = self.clients.iter().copied().collect();
                 let listed: Vec<Window> = order
                     .into_iter()
@@ -261,10 +244,9 @@ impl Manager<'_> {
     }
 
     /// Maps a window that asked to be, its `WM_STATE` Normal, without a frame: when Yuna asks, or
-    /// at once for a window past its client's limit, which Yuna is never told of. Yuna maps a
-    /// window past its client's limit in the layout so too, never shows it, and stacks it below
-    /// those it shows: this one goes below every window Yuna stacks, before it is mapped, and
-    /// stays out of `_NET_CLIENT_LIST`.
+    /// at once for a window past its client's limit, which Yuna is never told of and which stays out
+    /// of `_NET_CLIENT_LIST`. It is mapped below the floor, unless Yuna stacked it already: until Yuna
+    /// has placed and stacked it, it covers no window that shows.
     pub(super) fn map(&mut self, window: Window) -> Result<(), Failure> {
         let connection = self.connection;
         let atoms = &self.atoms;
@@ -282,10 +264,8 @@ impl Manager<'_> {
                 property: atoms._XWAYLAND_ALLOW_COMMITS,
             })?;
         }
-        // Xwayland finds the window under the pointer through X11's stacking: one Yuna never
-        // shows must lie below those it does, or it would take their clicks.
-        if past_limit {
-            lower(connection, window)?;
+        if !self.restacked.contains(&window) {
+            self.put_below_the_floor(window)?;
         }
         connection.set32(
             window,
@@ -312,16 +292,26 @@ impl Manager<'_> {
         Ok(())
     }
 
-    /// Puts each window past its client's limit that the manager mapped at the bottom of X11's
-    /// stacking, below every window Yuna stacks.
-    fn lower_past_limit(&self) -> Result<(), Failure> {
-        let past_limit = self
-            .windows
-            .iter()
-            .filter(|(_, tracked)| tracked.past_limit && tracked.managed);
-        for (&window, _) in past_limit {
-            lower(self.connection, window)?;
+    /// Stacks the windows of `restacked` that are not in place, each above the one before it; the lowest
+    /// goes just above the floor, whatever lies below it. X11 refuses to stack a window above one gone:
+    /// `forget` finds that out, and what it left out of place is stacked again.
+    pub(super) fn restack(&mut self) -> Result<(), Failure> {
+        let (in_place, left) = self.restacked.split_at(self.in_place);
+        let mut below = in_place.last().copied().unwrap_or(self.floor);
+        for &window in left {
+            let number = stack(self.connection, window, StackMode::ABOVE, below)?;
+            self.restacked_by = Some(number);
+            below = window;
         }
+        self.in_place = self.restacked.len();
+        Ok(())
+    }
+
+    /// Puts `window` just below the [floor](Manager::floor), so below every window Yuna stacks. Xwayland
+    /// finds the window under the pointer through X11's stacking: one that Yuna does not show, or not
+    /// yet, would take the clicks of those it does.
+    pub(super) fn put_below_the_floor(&self, window: Window) -> Result<(), Failure> {
+        stack(self.connection, window, StackMode::BELOW, self.floor)?;
         Ok(())
     }
 
@@ -441,12 +431,19 @@ impl Manager<'_> {
     }
 }
 
-/// Puts `window` at the bottom of X11's stacking, below every sibling.
-fn lower(connection: &ManagerConnection, window: Window) -> Result<(), Failure> {
-    connection.send(&ConfigureWindow {
+/// Puts `window` just above or just below `sibling` in X11's stacking, as `mode` says; gives the
+/// request's number.
+fn stack(
+    connection: &ManagerConnection,
+    window: Window,
+    mode: StackMode,
+    sibling: Window,
+) -> Result<RequestNumber, Failure> {
+    connection.send_numbered(&ConfigureWindow {
         window,
         value_list: ConfigureWindowValues {
-            stack_mode: Some(StackMode::BELOW),
+            sibling: Some(sibling),
+            stack_mode: Some(mode),
             ..Default::default()
         },
     })

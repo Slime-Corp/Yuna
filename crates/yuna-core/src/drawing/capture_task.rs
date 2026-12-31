@@ -12,11 +12,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use wayland_server::protocol::wl_buffer::WlBuffer;
 use yuna_loop::Waker;
 use yuna_render::{DmabufTarget, GpuWaiter, Readback, RenderError, Submission};
 
-use crate::screencopy::copy_into_shm;
+use crate::screencopy::{ShmBuffer, copy_into_shm};
 use crate::tasks::{Joined, Task, TaskThread, spawn};
 
 /// How long the task waits for the GPU before it looks whether it is asked to stop.
@@ -50,7 +49,7 @@ impl Abandoned {
 /// A client's `wl_shm` buffer to write a copy's pixels into.
 #[derive(Debug)]
 pub(crate) struct ShmWrite {
-    pub buffer: WlBuffer,
+    pub buffer: ShmBuffer,
     pub abandoned: Arc<Abandoned>,
     /// Whether it was written whole.
     pub made: bool,
