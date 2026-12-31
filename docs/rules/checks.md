@@ -11,10 +11,10 @@ Concerns: `scripts/check.sh`, `scripts/test-check.sh`, `.github/workflows`, `scr
 
 ## One script
 
-- **`scripts/check.sh` holds every check that a push needs, and CI runs its steps unchanged**, in the Nix shell that a
-  contributor uses. A new check is a step of it, never of a workflow alone: what fails in CI can then be reproduced.
+- **`scripts/check.sh` holds every check that a push needs, and CI runs its steps unchanged**, in a contributor's
+  Nix shell. A new check is a step of it, never of a workflow alone: what fails in CI can then be reproduced.
   Apart, since they build or measure for long: the parity script, WLCS's whole suite, the Nix package, SlimeEngine,
-  Opium, Chromium and egui, and fuzzing, each with its command.
+  Opium, Chromium and egui, fuzzing, and [the test machine](test-machine.md), each with its command.
 - **`--fast` is for each commit, never enough to push to `main` nor to say that the work is done.** It names what it left
   out. A check that it leaves out stays in the whole run.
 - **Each step is proved to stop what it guards against.** A new check, or a new way for one to fail, has its case in
