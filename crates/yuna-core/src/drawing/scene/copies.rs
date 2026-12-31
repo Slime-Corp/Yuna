@@ -1,6 +1,7 @@
 //! What the Vulkan renderer reads of the clients' buffers, by the names the reader gave them: each
-//! surface's content in shared memory, its rows copied out of its client's pool; and each dmabuf
-//! shown, which the renderer imports and reads where it lies.
+//! surface's content in shared memory, its rows copied out of its client's pool; each dmabuf
+//! shown, which the renderer imports and reads where it lies; and the picture of a cursor that Yuna
+//! draws, from its own memory.
 
 #![expect(
     unsafe_code,
@@ -8,6 +9,7 @@
 )]
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use drm_fourcc::DrmFourcc;
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -15,12 +17,15 @@ use smithay::wayland::shm::{BufferData, with_buffer_contents};
 use wayland_server::Resource;
 use wayland_server::backend::ObjectId;
 use wayland_server::protocol::wl_buffer::WlBuffer;
+use wayland_server::protocol::wl_shm::Format;
 use wayland_server::protocol::wl_surface::WlSurface;
+use yuna_cursor::Picture;
 use yuna_render::{BufferInfo, BufferPixels, ClientBuffers};
 use yuna_scene::Owner;
 use yuna_types::{BufferId, BufferRect, DeviceId};
 
 use crate::dmabuf::described;
+use crate::drawing::named_cursors::NamedPicture;
 
 /// The bytes of a pixel in the two formats of `wl_shm` Yuna announces, ARGB and XRGB in 8 bits.
 const PIXEL: usize = 4;
@@ -32,6 +37,8 @@ pub(super) struct Copies {
     /// The dmabufs surfaces show, until their clients get them back: those the renderer may hold
     /// imported.
     shown: HashMap<BufferId, ShownDmabuf>,
+    /// The picture of the cursor that a client names, in Yuna's memory: one at a time.
+    named: Option<(BufferId, Arc<NamedPicture>)>,
 }
 
 /// A dmabuf a surface shows.
@@ -63,6 +70,11 @@ impl Copies {
     /// What `name` names from now on.
     pub(super) fn set(&mut self, name: BufferId, content: SharedMemory) {
         self.contents.insert(name, content);
+    }
+
+    /// Has `name` name the picture `cursor`, and none name another.
+    pub(super) fn set_named(&mut self, name: BufferId, cursor: Arc<NamedPicture>) {
+        self.named = Some((name, cursor));
     }
 
     /// Has `name` name the dmabuf that `surface` shows, which `dmabuf` gives unless `name` names it
@@ -118,9 +130,10 @@ impl Copies {
         self.contents.contains_key(&name)
     }
 
-    /// Forgets `name`, of shared memory, which nothing draws any more.
+    /// Forgets `name`, of shared memory or of a named cursor, which nothing draws any more.
     pub(super) fn forget(&mut self, name: BufferId) {
         self.contents.remove(&name);
+        self.named.take_if(|(named, _)| *named == name);
     }
 }
 
@@ -130,6 +143,12 @@ impl ClientBuffers for Copies {
             return Some(BufferInfo {
                 pixels: BufferPixels::Dmabuf(described(&shown.dmabuf, shown.device)),
                 owner: shown.owner,
+            });
+        }
+        if self.named.as_ref().is_some_and(|(name, _)| *name == buffer) {
+            return Some(BufferInfo {
+                pixels: BufferPixels::Copied(DrmFourcc::Argb8888),
+                owner: Owner::Yuna,
             });
         }
         let content = self.contents.get(&buffer)?;
@@ -142,6 +161,9 @@ impl ClientBuffers for Copies {
     /// A client that shrinks its pool under the copy is ended by Smithay, which catches the fault:
     /// `false` then.
     fn copy(&mut self, buffer: BufferId, rect: BufferRect, into: &mut [u8]) -> bool {
+        if let Some((_, cursor)) = self.named.as_ref().filter(|(name, _)| *name == buffer) {
+            return copy_own_rows(&cursor.picture, rect, into);
+        }
         self.contents.get(&buffer).is_some_and(|content| {
             with_buffer_contents(&content.buffer, |pool, length, data| {
                 copy_rows((pool, length), &data, rect, into)
@@ -179,6 +201,28 @@ fn copy_rows(
                 row.as_mut_ptr(),
                 rows.bytes,
             );
+        }
+    }
+    true
+}
+
+/// Copies the pixels `rect` of `picture` to `into`, row after row. `false`, with nothing copied, unless
+/// `rect` lies in it and `into` holds exactly their bytes.
+fn copy_own_rows(picture: &Picture, rect: BufferRect, into: &mut [u8]) -> bool {
+    let data = BufferData {
+        offset: 0,
+        width: picture.width as i32,
+        height: picture.height as i32,
+        stride: picture.width as i32 * PIXEL as i32,
+        format: Format::Argb8888,
+    };
+    let fits = |rows: &Rows| rows.fit(picture.pixels.len(), into.len());
+    let Some(rows) = Rows::of(&data, rect).filter(fits) else {
+        return false;
+    };
+    if rows.bytes > 0 {
+        for (index, row) in into.chunks_exact_mut(rows.bytes).enumerate() {
+            row.copy_from_slice(&picture.pixels[rows.start + index * rows.stride..][..rows.bytes]);
         }
     }
     true
@@ -274,6 +318,23 @@ mod tests {
         // A part that starts below the first row.
         let below = copied(&data, 40, part(2, 1, 1, 1), 4);
         assert_eq!(below, Some((32..36).collect()));
+    }
+
+    /// A named cursor's rows have no gap between them, whatever part is asked.
+    #[test]
+    fn a_part_of_a_cursors_picture_is_copied() {
+        let picture = Picture {
+            width: 3,
+            height: 2,
+            hotspot: (0, 0),
+            delay_ms: 0,
+            pixels: (0..24).collect(),
+        };
+        let mut two_by_two = [0; 16];
+        assert!(copy_own_rows(&picture, part(1, 0, 2, 2), &mut two_by_two));
+        assert!(two_by_two.into_iter().eq((4..12).chain(16..24)));
+        assert!(!copy_own_rows(&picture, part(2, 0, 2, 2), &mut two_by_two));
+        assert!(!copy_own_rows(&picture, part(0, 0, 3, 2), &mut two_by_two));
     }
 
     #[test]

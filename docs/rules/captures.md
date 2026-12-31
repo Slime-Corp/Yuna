@@ -1,7 +1,7 @@
 # Captures, and what they hide
 
 Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawing/captures_out.rs`, `crates/yuna-core/src/drawing/capture_task.rs`, `crates/yuna-core/src/drawing/at_pointer.rs`,
-`crates/yuna-core/src/screencopy.rs`, `crates/yuna-core/src/wlr_screencopy.rs`, `crates/yuna-mcp/src/captures.rs`,
+`crates/yuna-core/src/drawing/named_cursors.rs`, `crates/yuna-core/src/screencopy.rs`, `crates/yuna-core/src/wlr_screencopy.rs`, `crates/yuna-mcp/src/captures.rs`,
 `crates/yuna-scene/src/latch.rs`, `crates/yuna-scene/src/view.rs`
 
 ## When and how
@@ -12,11 +12,14 @@ Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawi
   copy lays over the output's. A moving pointer costs no frame, and is news to such a capture alone. Refused: in the output's image,
   which others need without it.
 - **That capture comes at the refresh itself and counts as no frame**: a program's next shows as soon as
-  without it. Refused: drawing it ahead, as a frame, which put the program's off by a refresh. Checked by
+  without it. Refused: drawing it ahead, which put the program's off by a refresh. Checked by
   `a_session_that_asks_cursors_delays_no_frame`.
+- **A cursor that a program only names is the machine's theme's (owner)**, pixel for pixel. A thread reads it when a capture first
+  needs it, which waits a quarter of a second at most. An animated one wakes Yuna only while a capture waits. Refused:
+  one arrow for every name.
 - **No frame waits for a capture.** The GPU copies the image between its frame and the next; a task waits for the copy
   and writes it out. Refused: reading on the loop, which cost an agent's program 6 % of its frames; a second
-  queue, which not every GPU has, kept for when a measure shows a frame lost.
+  queue, which not every GPU has.
 - **Clients that ask the same part of one output in `wl_shm` share its copy**, one a refresh at most. A dmabuf
   has its own copy, written there by the GPU.
 - **A client's dmabuf is imported for its copy alone, and given to the GPU once no program uses it.** A driver may have every
@@ -26,7 +29,7 @@ Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawi
 - **A waiting capture keeps its memory**, 33 MB at 4K. Agents and clients have separate limits. A copy counts until it
   ends, even after its frame or session is destroyed. Refused: one buffer for all, held by the slowest reader.
 - **Destroying the buffer fails the frame even at rest.** Checked by `a_destroyed_buffer_ends_the_wait_for_damage`.
-- **A refused copy gives its client's buffer back at once.** wlroots kept it for ever. Checked by
+- **A refused copy gives its client's buffer back at once.** Checked by
   `a_frame_refused_gives_its_buffer_back`.
 - **A dmabuf that the GPU was told to write may be written though its copy then fails.** The client reads the buffer
   after a `ready` alone.
@@ -38,7 +41,7 @@ Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawi
 - **Its mapping, and an id that `pointer` takes.** Refused: the mapping alone, since a model that adds wrong clicks elsewhere
   without a word.
 - **A window's capture is what is seen of it**, cut from its output, with whatever covers it: a click reaches what
-  the picture shows. Refused: the window drawn alone, whose covered part would take the click of another. A hidden
+  the picture shows. Refused: the window drawn alone. A hidden
   window is refused, with what shows it.
 
 ## What a client gets
@@ -77,11 +80,9 @@ Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawi
 - **A capture lowers its own rate rather than cost a game a frame, and says so**: Stage 4, with a game's frames measured beside
   one.
 - **Consent, asked before a client captures**: with the desktop, through the share picker.
-- **A cursor that a program only names** (an arrow, a hand) shows in no capture until
-  [M2.26](../plan/m2.26-cursor-themes.md) reads the themes (owner).
 - **HDR captures**: Stage 5.
 
-This page was written with M2.10, from ADRs
+Written with M2.10, from ADRs
 [0121](../adr/0121-captures-what-is-seen-at-the-logical-size.md),
 [0199](../adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md),
 [0216](../adr/0216-a-window-never-captured-is-hidden-from-what-asks-yuna.md) and

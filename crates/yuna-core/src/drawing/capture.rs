@@ -570,6 +570,8 @@ pub(crate) struct PendingCapture {
     /// The frame it is a copy of, once that one is known, until it is drawn.
     pub frame: Option<FrameId>,
     pub memory: Memory,
+    /// Whether it waits for a cursor being read (`named_cursors.rs`).
+    pub waits_for_cursor: bool,
     pub destination: Destination,
 }
 
@@ -579,9 +581,11 @@ impl PendingCapture {
         self.frame.filter(|_| self.destination.with_pointer())
     }
 
-    /// Whether it is queued for a frame: it has the memory it needs, and someone waits for it.
-    fn is_queued(&self) -> bool {
+    /// Whether it is queued for a frame: it has the memory and the cursor it needs, and someone waits
+    /// for it.
+    pub(crate) fn is_queued(&self) -> bool {
         !matches!(self.memory, Memory::Asked | Memory::InUse(_))
+            && !self.waits_for_cursor
             && !matches!(self.destination, Destination::Nobody(_))
     }
 }
@@ -829,6 +833,7 @@ impl State {
             new_content: false,
             frame: None,
             memory,
+            waits_for_cursor: false,
             destination,
         };
         let (capture, bytes) = (pending.capture, self.bytes_to_copy(&pending));
@@ -936,8 +941,8 @@ impl State {
     /// An agent's, one at a time, is copied at once instead, unless the output lost its frame to a
     /// drawing that failed: a refresh then draws it again. One that asks what shows at the pointer
     /// waits for a refresh, which draws that for it, and none comes sooner nor later for it
-    /// ([`State::arm_late_refresh`]).
-    fn capture_ready(&mut self, capture: u64) {
+    /// ([`State::arm_late_refresh`]); and first for the cursor's picture, if that is still to read.
+    pub(crate) fn capture_ready(&mut self, capture: u64) {
         let mut waiting = self.captures.pending.iter();
         let Some(at) = waiting.position(|pending| pending.capture == capture) else {
             return;
@@ -963,6 +968,13 @@ impl State {
             return self.fail_capture(capture, why, Failure::OutputGone);
         };
         let with_pointer = pending.destination.with_pointer();
+        if with_pointer && self.waits_for_cursor(index) {
+            let pending = &mut self.captures.pending[at];
+            pending.output = Some(output);
+            pending.waits_for_cursor = true;
+            return;
+        }
+        let pending = &self.captures.pending[at];
         let has_it = self.last_shown(pending) == Some(self.shown_on(index, with_pointer));
         let shown = &self.outputs[index];
         // One for captures alone counts for those that ask the pointer: it is late for the others.
@@ -1082,7 +1094,7 @@ impl State {
     }
 
     /// Looks again at the captures that wait for something new, when what is new comes with no frame:
-    /// what shows at the pointer changed, for those that ask it; or a manager waited behind a copy
+    /// what shows at the pointer changed, for those that ask it, or is still to read; or a manager waited behind a copy
     /// that failed or was abandoned, and can still use the current picture.
     pub(crate) fn reconsider_waiting_captures(&mut self) {
         let may_go = |pending: &&PendingCapture| {
@@ -1092,7 +1104,8 @@ impl State {
                 && pending.frame.is_none()
                 && index.is_some_and(|index| {
                     let with_pointer = pending.destination.with_pointer();
-                    self.last_shown(pending) != Some(self.shown_on(index, with_pointer))
+                    (with_pointer && self.cursor_to_read(index).is_some())
+                        || self.last_shown(pending) != Some(self.shown_on(index, with_pointer))
                 })
         };
         // Their numbers first: one made ready may end others.
@@ -1106,6 +1119,7 @@ impl State {
         for capture in waiting {
             self.capture_ready(capture);
         }
+        self.arm_cursors();
     }
 
     /// Fails every capture that waits on output `id`, saying `why`.

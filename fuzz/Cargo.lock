@@ -896,6 +896,7 @@ dependencies = [
  "x11rb",
  "yuna-clock",
  "yuna-colour",
+ "yuna-cursor",
  "yuna-headless",
  "yuna-input",
  "yuna-ipc",
@@ -910,6 +911,13 @@ dependencies = [
  "yuna-surfaces",
  "yuna-types",
  "yuna-wayland",
+]
+
+[[package]]
+name = "yuna-cursor"
+version = "0.1.0"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]

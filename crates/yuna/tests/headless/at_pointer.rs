@@ -32,15 +32,15 @@ const BLUE_RGB: [u8; 3] = [0, 0, 255];
 const HOTSPOT: (i32, i32) = (4, 6);
 
 /// A place or a size in an output's pixels: x, y, width, height.
-type Place = (u32, u32, u32, u32);
+pub(crate) type Place = (u32, u32, u32, u32);
 
 /// A seat whose pointer is in a window of `program`, which drew a cursor of 16 × 16 green units.
-struct Pointed {
-    story: Story,
-    program: InputClient,
+pub(crate) struct Pointed {
+    pub(crate) story: Story,
+    pub(crate) program: InputClient,
     cursor: WlSurface,
     /// The window's place 10 units inside its corner, where the pointer is first.
-    at: (f64, f64),
+    pub(crate) at: (f64, f64),
 }
 
 /// Fills `surface` with `side` × `side` pixels of `colour`.
@@ -54,7 +54,7 @@ impl Pointed {
         Pointed::in_story(Story::new(clock))
     }
 
-    fn in_story(mut story: Story) -> Pointed {
+    pub(crate) fn in_story(mut story: Story) -> Pointed {
         let mut program = InputClient::connect(&mut story.compositor, SEAT);
         open(&mut program, &mut story.compositor);
         story.settle();
@@ -85,14 +85,14 @@ impl Pointed {
         self.settle();
     }
 
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         self.program.roundtrip(&mut self.story.compositor);
         self.story.settle();
         self.program.roundtrip(&mut self.story.compositor);
     }
 
     /// Moves the pointer to the place `(dx, dy)` past [`Pointed::at`].
-    fn move_by(&mut self, (dx, dy): (f64, f64)) {
+    pub(crate) fn move_by(&mut self, (dx, dy): (f64, f64)) {
         let output = self.story.output;
         let compositor = &mut self.story.compositor;
         compositor
@@ -118,7 +118,7 @@ impl Pointed {
     }
 }
 
-fn rgb(bgrx: [u8; 4]) -> [u8; 3] {
+pub(crate) fn rgb(bgrx: [u8; 4]) -> [u8; 3] {
     [bgrx[2], bgrx[1], bgrx[0]]
 }
 
@@ -127,7 +127,7 @@ fn advance(pointed: &mut Pointed, by: Duration) {
     compositor.advance(by).expect("the clock moves");
 }
 
-fn capture(story: &mut Story, with_pointer: bool) -> CapturedFrame {
+pub(crate) fn capture(story: &mut Story, with_pointer: bool) -> CapturedFrame {
     let target = CaptureTarget::Output {
         output: Some(story.output),
         region: None,
@@ -152,7 +152,7 @@ fn more(story: &mut Story) -> Option<(Place, [u8; 3])> {
 /// Where the images `one` and `other`, `width` wide, differ, and the one colour that `other` has all
 /// over there; none where they are the same.
 #[track_caller]
-fn difference(width: u32, one: &[u8], other: &[u8]) -> Option<(Place, [u8; 3])> {
+pub(crate) fn difference(width: u32, one: &[u8], other: &[u8]) -> Option<(Place, [u8; 3])> {
     assert_eq!(one.len(), other.len());
     let pixels = one.as_chunks::<3>().0.iter().zip(other.as_chunks::<3>().0);
     let differ: Vec<(u32, u32, [u8; 3])> = (0..)

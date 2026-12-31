@@ -16,6 +16,8 @@ tracing.workspace = true
 yuna-clock = { path = "../yuna-clock" }
 yuna-colour = { path = "../yuna-colour" }
 yuna-core = { path = "../yuna-core" }
+# The theme that the program gives the core.
+yuna-cursor = { path = "../yuna-cursor" }
 # `yuna-keymap`'s work.
 yuna-input = { path = "../yuna-input" }
 yuna-mcp = { path = "../yuna-mcp" }

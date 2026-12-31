@@ -18,6 +18,7 @@ use rustix::process::{Pid, WaitStatus};
 use wayland_server::backend::ClientId;
 use wayland_server::{BindError, Display, ListeningSocket};
 use yuna_clock::{Clock, ClockMode};
+use yuna_cursor::Theme;
 use yuna_headless::{PlayedScreens, VirtualScreens};
 use yuna_input::KeyboardLayout;
 use yuna_ipc::{Caller, Command, Done, Event, Refusal};
@@ -37,6 +38,7 @@ use crate::drawing::capture::{
 };
 use crate::drawing::changes::Watch;
 use crate::drawing::flights::HeldFrames;
+use crate::drawing::named_cursors::NamedCursors;
 use crate::drawing::render::Device;
 use crate::drawing::render::vulkan::red_first;
 use crate::frame_record::{FramePage, PageLimits};
@@ -102,6 +104,10 @@ pub struct Config {
     /// Xwayland for it ([ADR-0067](../../../docs/adr/0067-one-xwayland-per-seat-on-demand-behind-a-cookie.md)).
     /// Off with none, as in tests; `yuna --headless` and `yuna mcp` turn it on.
     pub xwayland: Option<XwaylandConfig>,
+    /// The theme that draws the cursors programs only name, an arrow or a hand, in the captures that ask
+    /// what shows at the pointer: the machine's, for the program. None shows none of them, by default,
+    /// so that a test sees the same whatever the machine has.
+    pub cursor_theme: Option<Theme>,
     /// Whether each frame's render list is checked against what Smithay makes of the same frame, and
     /// what the scene is told changed against the clients' buffers: a difference panics, saying what
     /// differs. For tests: it reads each buffer that changed whole. Off by default
@@ -126,6 +132,7 @@ impl Default for Config {
                 ..Settings::default()
             },
             xwayland: None,
+            cursor_theme: None,
             check_scene: false,
         }
     }
@@ -621,6 +628,20 @@ impl Compositor {
             })
             .map_err(|e| Error::EventLoop(e.to_string()))?;
         state.finish_captures_apart(copied)?;
+        if let Some(theme) = config.cursor_theme {
+            let answered = match config.clock {
+                ClockMode::Real => {
+                    let (read, source) = waker().map_err(|e| Error::EventLoop(e.to_string()))?;
+                    handle
+                        .on_wake(Wake::of(Source::CursorRead), source, State::cursor_read)
+                        .map_err(|e| Error::EventLoop(e.to_string()))?;
+                    Some(read)
+                }
+                ClockMode::Manual => None,
+            };
+            let named = NamedCursors::of_theme(theme, answered);
+            state.captures.show_named_cursors(named);
+        }
         let mut sockets = HashMap::new();
         let socket_name = match socket {
             Some(socket) => {
@@ -1986,6 +2007,13 @@ impl Compositor {
     #[doc(hidden)]
     pub fn hold_captures(&mut self, hold: bool) {
         self.state.hold_captures(hold);
+    }
+
+    /// Has the reads of cursors from the theme kept from ending, as a disk that does not answer would, or
+    /// ends the one kept: a test then chooses what happens meanwhile. The real clock's alone.
+    #[doc(hidden)]
+    pub fn hold_cursor_reads(&mut self, hold: bool) {
+        self.state.hold_cursor_reads(hold);
     }
 
     /// Takes back the memory of `frame`, whose image was made. For tests, but in this crate.

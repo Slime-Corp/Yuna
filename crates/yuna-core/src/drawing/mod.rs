@@ -11,7 +11,7 @@
 //! - `recovery.rs`: what follows a frame that failed, or a GPU lost;
 //! - `capture.rs`: the captures asked; `captures_out.rs` and `capture_task.rs`: their copies;
 //!   `changes.rs`: what is drawn again of what a capture showed; `at_pointer.rs`: the cursor and a
-//!   drag's icon, for those that ask them;
+//!   drag's icon, for those that ask them, and `named_cursors.rs`: the cursor's pictures, from the theme;
 //! - `fences.rs`: when a client's buffer is drawn.
 
 use yuna_render::{Dmabuf, GpuMemory, RenderError, Renderer};
@@ -29,6 +29,7 @@ use captures_out::{CapturesOut, ClientEnd};
 use changes::{Watch, Watches};
 use flights::FramesOut;
 use frames::FrameLists;
+use named_cursors::NamedCursors;
 use recovery::Recovery;
 use render::{Device, Target};
 use scene::SceneFeed;
@@ -41,6 +42,7 @@ pub(crate) mod changes;
 pub(crate) mod fences;
 pub(crate) mod flights;
 pub(crate) mod frames;
+pub(crate) mod named_cursors;
 pub(crate) mod recovery;
 pub(crate) mod render;
 pub(crate) mod scene;
@@ -162,6 +164,8 @@ pub(crate) struct Captures {
     done: Vec<(CaptureTicket, Result<WatchedFrame, String>)>,
     /// Who watches what is drawn again (`changes.rs`).
     watches: Watches,
+    /// The cursors that programs name, for the captures that ask what shows at the pointer.
+    named: NamedCursors,
     /// The next agent's capture's ticket: tickets increase and are never reused.
     next_ticket: u64,
 }
@@ -174,8 +178,14 @@ impl Captures {
             out: CapturesOut::new(&drawing.renderer),
             done: Vec::new(),
             watches: Watches::default(),
+            named: NamedCursors::default(),
             next_ticket: 1,
         }
+    }
+
+    /// Shows the cursors that programs name as `named` says.
+    pub(crate) fn show_named_cursors(&mut self, named: NamedCursors) {
+        self.named = named;
     }
 
     /// How many wait for their memory or their output's refresh.

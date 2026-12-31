@@ -58,6 +58,7 @@ use yuna_core::{
     AGENT_SEAT, Compositor, Config, Device, Error, OWNER_SEAT, OutputMode, ServedSeat,
     XwaylandConfig,
 };
+use yuna_cursor::Theme;
 use yuna_mcp::{Server, Stop};
 use yuna_motion::Settings;
 use yuna_process::Interruption;
@@ -184,6 +185,10 @@ Environment:
                      systemd is asked for a control group that holds each program to its
                      memory; bus in XDG_RUNTIME_DIR if unset. Without a systemd there,
                      each process of a program is held alone.
+  XCURSOR_THEME, XCURSOR_SIZE, XCURSOR_PATH
+                     The cursor theme that captures show, its size and the folders it is
+                     looked for in, as programs read them; the theme named default, at 24,
+                     in the usual folders if unset.
   YUNA_LOG           What is logged: error, warn, info (the default), debug or trace.
   TMPDIR             With mcp or --agent-seat: the folder of the programs' throwaway homes,
                      /tmp if unset.
@@ -593,6 +598,11 @@ fn adopt_children() -> Result<OwnedFd, Error> {
     Ok(children)
 }
 
+/// The machine's cursor theme, as programs find it from the environment. Nothing is read yet.
+fn cursor_theme() -> Theme {
+    Theme::of_the_environment(|name| std::env::var_os(name))
+}
+
 /// Starts the compositor `yuna --headless` asks for, listening on a socket in `XDG_RUNTIME_DIR`:
 /// it serves the owner's seat, or with `--agent-seat` an agent's. Returns it with its seat and the
 /// socket's name; reports why it cannot.
@@ -611,6 +621,7 @@ fn start_compositor(headless: Headless) -> Result<(Compositor, SeatId, OsString)
         listen: true,
         tiling: Config::default().tiling,
         xwayland: Some(XwaylandConfig::default()),
+        cursor_theme: Some(cursor_theme()),
         check_scene: false,
     };
     let mut compositor = start(config)?;
@@ -772,6 +783,7 @@ fn start_seat_server(
         animations: animations_of(&headless),
         // The seat gets a display with its socket.
         xwayland: Some(XwaylandConfig::default()),
+        cursor_theme: Some(cursor_theme()),
         check_scene: false,
     };
     let mut compositor = Compositor::new(config)?;

@@ -18,9 +18,9 @@ use x11rb::protocol::Event;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::sync::{ConnectionExt as _, Counter, Int64};
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask,
-    Gcontext, ImageFormat, ImageOrder, PropMode, UNMAP_NOTIFY_EVENT, UnmapNotifyEvent, Window,
-    WindowClass,
+    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, CreateGCAux,
+    CreateWindowAux, EventMask, Gcontext, ImageFormat, ImageOrder, PropMode, Rectangle,
+    UNMAP_NOTIFY_EVENT, UnmapNotifyEvent, Window, WindowClass,
 };
 use x11rb::rust_connection::{DefaultStream, RustConnection};
 use x11rb::wrapper::ConnectionExt as _;
@@ -296,6 +296,46 @@ impl X11Client {
             |event| matches!(event, Event::MapNotify(mapped) if mapped.window == window),
         )?;
         Ok(window)
+    }
+
+    /// Has `window` show a green square of `side` X11 pixels as its cursor, whose pixel `hotspot` points.
+    pub(crate) fn set_green_cursor(
+        &mut self,
+        window: Window,
+        side: u16,
+        hotspot: (u16, u16),
+    ) -> Result<(), String> {
+        let connection = &self.connection;
+        let fail = |e: x11rb::errors::ConnectionError| e.to_string();
+        let id = || connection.generate_id().map_err(|e| e.to_string());
+        let (shape, gc, cursor) = (id()?, id()?, id()?);
+        let whole = Rectangle {
+            x: 0,
+            y: 0,
+            width: side,
+            height: side,
+        };
+        connection
+            .create_pixmap(1, shape, window, side, side)
+            .map_err(fail)?;
+        connection
+            .create_gc(gc, shape, &CreateGCAux::new().foreground(1))
+            .map_err(fail)?;
+        connection
+            .poly_fill_rectangle(shape, gc, &[whole])
+            .map_err(fail)?;
+        let (green, black) = ((0, u16::MAX, 0), (0, 0, 0));
+        connection
+            .create_cursor(
+                cursor, shape, shape, green.0, green.1, green.2, black.0, black.1, black.2,
+                hotspot.0, hotspot.1,
+            )
+            .map_err(fail)?;
+        let shown = ChangeWindowAttributesAux::new().cursor(cursor);
+        connection
+            .change_window_attributes(window, &shown)
+            .map_err(fail)?;
+        self.sync()
     }
 
     /// Makes a window as `spec` says, its events selected, its properties set, not mapped.

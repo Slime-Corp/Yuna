@@ -6,10 +6,12 @@
 //!   while the surface has shared memory of the same size and format, whichever `wl_buffer` its
 //!   client draws in. One texture a surface then, and only what changed copied to it (ADR-0208);
 //! - **a dmabuf** is read where it lies: the name is of the `wl_buffer`, for its life, whichever
-//!   surfaces show it. The renderer holds it imported only while one does (ADR-0210).
+//!   surfaces show it. The renderer holds it imported only while one does (ADR-0210);
+//! - **a cursor that a client only names** is Yuna's own picture, copied as a surface's shared memory
+//!   is: one name while its size is the same, whichever picture shows.
 
 use std::collections::HashMap;
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use drm_fourcc::DrmFourcc;
 use smithay::backend::renderer::utils::{
@@ -42,6 +44,7 @@ use super::copies::{Copies, SharedMemory, ShownDmabuf};
 use super::picture::{
     Bounds, GroupKey, Picture, Place, ShownGroup, ShownSurface, popup_place, whole_of,
 };
+use crate::drawing::named_cursors::NamedShown;
 use crate::drawing::render;
 use crate::output::OutputState;
 use crate::state::{State, client_number};
@@ -62,7 +65,9 @@ pub(super) struct Reader {
     dmabufs: HashMap<ObjectId, ReadBuffer>,
     /// What the renderer reads for each name, until nothing draws it.
     copies: Copies,
-    /// The names of shared memory that no surface has any more, which the scene may still draw.
+    /// The cursor that a client names, as last read, while a capture shows it.
+    named: Option<ReadNamed>,
+    /// The names of shared memory that no surface has any more, and of named cursors', which the scene may still draw.
     ended: Vec<BufferId>,
     /// The last names given: they grow and are never reused.
     last_surface: u64,
@@ -83,6 +88,16 @@ struct ReadSurface {
     content: Option<(ObjectId, ReadBuffer, CommitCounter)>,
     /// Its shared memory, as Yuna's copy of it is named, since it last had none.
     shared: Option<ReadBuffer>,
+}
+
+/// A cursor from the theme, as last read.
+#[derive(Debug, Clone, Copy)]
+struct ReadNamed {
+    id: SurfaceId,
+    /// The number of its picture.
+    picture: u64,
+    generation: u64,
+    buffer: NewBuffer,
 }
 
 /// A client's buffer.
@@ -112,6 +127,7 @@ impl Reader {
             surfaces: HashMap::new(),
             dmabufs: HashMap::new(),
             copies: Copies::default(),
+            named: None,
             ended: Vec::new(),
             last_surface: 0,
             last_buffer: 0,
@@ -281,7 +297,7 @@ impl Reader {
                     self.read_menu(
                         &menu.surface,
                         (corner, x11.scale, opacity),
-                        output,
+                        output.mode.scale(),
                         picture,
                         surfaces,
                     );
@@ -314,20 +330,102 @@ impl Reader {
     }
 
     /// Reads a cursor or a drag's icon, `surface`, whose top-left corner is on the output's pixel
-    /// `corner`, as a popup's is read.
+    /// `corner`, as a popup's is read, or as an X11 menu's at XWayland's scale.
     pub(super) fn read_at_pointer(
         &mut self,
         surface: &WlSurface,
-        corner: (i32, i32),
+        (corner, x11_scale): ((i32, i32), Option<f64>),
         scale: Scale,
         picture: &mut Picture,
         surfaces: &mut Vec<WlSurface>,
     ) {
+        if let Some(x11_scale) = x11_scale {
+            let shown = (corner, x11_scale, 1.0);
+            return self.read_menu(surface, shown, scale, picture, surfaces);
+        }
         let start = picture.surfaces.len();
         let bounds = self.read_tree(surface, picture, surfaces);
         let (place, at) = popup_place(corner, bounds, scale);
         move_by(picture, start, at);
         self.push_popup(picture, start, surface, place, 1.0);
+    }
+
+    /// Reads the cursor `named`, one of the output's pixels for each of its own.
+    pub(super) fn read_named_cursor(
+        &mut self,
+        named: &NamedShown,
+        scale: Scale,
+        picture: &mut Picture,
+    ) {
+        let cursor = &named.picture.picture;
+        let size = BufferSize {
+            width: cursor.width,
+            height: cursor.height,
+        };
+        let last = self.named.take();
+        let read = match last {
+            Some(last) if last.picture == named.picture.id => last,
+            Some(last) if last.buffer.size == size => ReadNamed {
+                picture: named.picture.id,
+                generation: last.generation + 1,
+                ..last
+            },
+            last => {
+                self.ended.extend(last.map(|last| last.buffer.id));
+                self.last_surface += 1;
+                self.last_buffer += 1;
+                ReadNamed {
+                    id: SurfaceId(self.last_surface),
+                    picture: named.picture.id,
+                    generation: 1,
+                    buffer: NewBuffer {
+                        id: BufferId(self.last_buffer),
+                        size,
+                        bytes: cursor.pixels.len() as u64,
+                    },
+                }
+            }
+        };
+        self.named = Some(read);
+        self.copies
+            .set_named(read.buffer.id, Arc::clone(&named.picture));
+        let logical = Size {
+            w: f64::from(size.width) / scale.get(),
+            h: f64::from(size.height) / scale.get(),
+        };
+        let bounds = Bounds::default().and((0, 0), whole_units(logical));
+        let (place, at) = popup_place(named.corner, bounds, scale);
+        let start = picture.surfaces.len();
+        let nothing = picture.opaque.len()..picture.opaque.len();
+        picture.surfaces.push(ShownSurface {
+            id: read.id,
+            place: Place {
+                corner: at,
+                size: logical,
+            },
+            // The one that keeps a size in pixels whole, wherever its corner is.
+            placement: Placement::X11,
+            source: None,
+            transform: Transform::Normal,
+            opaque: nothing,
+            buffer: read.buffer,
+            generation: read.generation,
+            damaged_since: read.generation,
+            damage: picture.damage.len()..picture.damage.len(),
+        });
+        picture.groups.push(ShownGroup {
+            key: GroupKey::Popup(read.id),
+            owner: Owner::Yuna,
+            place,
+            opacity: 1.0,
+            surfaces: start..start + 1,
+        });
+    }
+
+    /// Forgets the cursor that a client names, which no capture shows any more.
+    pub(super) fn named_cursor_hidden(&mut self) {
+        let named = self.named.take();
+        self.ended.extend(named.map(|named| named.buffer.id));
     }
 
     /// Reads lone X11 menus, back to front.
@@ -343,20 +441,20 @@ impl Reader {
             self.read_menu(
                 &lone.surface,
                 (corner, lone.x11_scale, 1.0),
-                output,
+                output.mode.scale(),
                 picture,
                 surfaces,
             );
         }
     }
 
-    /// Adds an X11 menu, its surface's corner on the output's pixel `corner`, at XWayland's scale
-    /// and its opacity.
+    /// Adds an X11 menu, or an X11 program's cursor, its surface's corner on the output's pixel
+    /// `corner`, at XWayland's scale and its opacity, on an output of `scale`.
     fn read_menu(
         &mut self,
         surface: &WlSurface,
         (corner, x11_scale, opacity): ((i32, i32), f64, f32),
-        output: &OutputState,
+        scale: Scale,
         picture: &mut Picture,
         surfaces: &mut Vec<WlSurface>,
     ) {
@@ -365,8 +463,8 @@ impl Reader {
         let Some(size) = picture.surfaces.get(start).map(|shown| shown.place.size) else {
             return;
         };
-        let bounds = Bounds::default().and((0, 0), (size.w.ceil() as i32, size.h.ceil() as i32));
-        let (place, _) = popup_place(corner, bounds, output.mode.scale());
+        let bounds = Bounds::default().and((0, 0), whole_units(size));
+        let (place, _) = popup_place(corner, bounds, scale);
         self.push_popup(picture, start, surface, place, opacity);
     }
 
@@ -729,6 +827,11 @@ fn push_group(
             surfaces: start..end,
         });
     }
+}
+
+/// The whole logical units that hold `size`.
+fn whole_units(size: Size) -> (i32, i32) {
+    (size.w.ceil() as i32, size.h.ceil() as i32)
 }
 
 /// Moves the surfaces from `start` by whole logical units: their places stay exact.

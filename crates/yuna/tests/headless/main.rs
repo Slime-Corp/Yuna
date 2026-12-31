@@ -14,6 +14,8 @@
 
 #[path = "../common/renderer.rs"]
 mod renderer;
+#[path = "../../../yuna-cursor/tests/common/mod.rs"]
+mod theme_file;
 #[path = "../common/tool_result.rs"]
 mod tool_result;
 
@@ -50,6 +52,7 @@ mod minimising;
 mod misbehaving;
 mod motion;
 mod motion_pacing;
+mod named_cursors;
 mod output_commands;
 mod outputs;
 mod played_screen;

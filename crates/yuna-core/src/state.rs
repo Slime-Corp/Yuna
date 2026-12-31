@@ -821,6 +821,13 @@ impl State {
         live_wl_surface(&self.display_handle, id)
     }
 
+    /// How many X11 pixels a logical unit of `surface` is, if it is Xwayland's and that is not 1.
+    pub(crate) fn x11_scale_of(&self, surface: &yuna_wayland::ObjectId) -> Option<f64> {
+        let client = self.wl_surface_of(surface)?.client()?;
+        let scale = client.get_data::<ClientState>()?.compositor.client_scale();
+        (scale != 1.0).then_some(scale)
+    }
+
     /// Runs `f` with a narrow read-only view of `State` beside `&mut self.layer_shell`, then
     /// applies every returned [`crate::layer_shell::LayerShellChange`] immediately before
     /// returning.

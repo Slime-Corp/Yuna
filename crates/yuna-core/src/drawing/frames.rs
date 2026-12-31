@@ -427,6 +427,7 @@ impl State {
             Deadline::Again => Wake::of(Source::ClockRefresh),
             Deadline::X11Answers => Wake::of(Source::ClockX11Answers),
             Deadline::Drags => Wake::of(Source::ClockDrags),
+            Deadline::Cursors => Wake::of(Source::ClockCursors),
             Deadline::Refusals => Wake::of_seat(Source::ClockRefusals, self.seat_id()),
             Deadline::X11Manager(seat) => Wake::of_seat(Source::ClockX11Manager, seat),
         }
@@ -441,6 +442,7 @@ impl State {
             Deadline::HiddenFrames => self.send_hidden_frames(),
             Deadline::X11Answers => self.x11_answers_due(),
             Deadline::Drags => self.drags_due(),
+            Deadline::Cursors => self.cursors_due(),
             Deadline::Refusals => self.tell_refusals(),
             // Yuna's state holds no manager: the advance's end sends it the time it reaches,
             // this limit or past it (`Xwayland::send_commands`).
@@ -565,6 +567,7 @@ impl State {
         if drawing.is_ok() {
             // Those it will hold the pixels of: a capture asked from here on is another's, unless
             // nothing changes meanwhile.
+            self.have_captures_wait_for_cursor(index);
             self.claim_captures(output_id, drew, running.frame);
             self.draw_for_captures(index, running.frame);
         }

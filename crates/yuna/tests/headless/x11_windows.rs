@@ -34,6 +34,7 @@ use yuna_ipc::{Caller, Command, Event as Told};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_types::{Direction, OutputId, Rect, SeatId, WindowId, WindowShell};
 
+use crate::at_pointer::difference;
 use crate::virtual_input_client::VirtualDriver;
 use crate::x11_client::{
     Geometry, Image, PATIENCE, WindowSpec, X11Client, connect, step, step_pumping,
@@ -551,6 +552,50 @@ fn an_x11_window_is_sharp_at_the_x11_scale() {
         is_exactly(&frame, &image),
         "the capture of the window at 1.5 is the pixels drawn, exactly"
     );
+}
+
+/// The cursor of an X11 program, whose size is no whole number of logical units, shows pixel for pixel at
+/// XWayland's scale, its hotspot at the pointer.
+#[test]
+fn an_x11_programs_cursor_is_sharp_at_the_x11_scale() {
+    const SIDE: u16 = 25;
+    const HOTSPOT: (u16, u16) = (3, 7);
+    let mut seat = X11Seat::at_both("cursor");
+    let output = seat.outputs[0];
+    let client = seat.client();
+    let mut spec = WindowSpec::named("cursor");
+    spec.background = Some(0x80_00_80);
+    let (_client, ()) = step(&mut seat.compositor, client, move |client| {
+        let window = client.open(&spec)?;
+        client.set_green_cursor(window, SIDE, HOTSPOT)
+    });
+    window_titled(&mut seat.compositor, "cursor");
+    seat.compositor
+        .pointer_move(Some(output), 100.0, 200.0)
+        .expect("a move");
+    rest(&mut seat);
+    let target = CaptureTarget::Output {
+        output: Some(output),
+        region: None,
+    };
+    let mut image = |with_pointer: bool| {
+        let compositor = &mut seat.compositor;
+        let asked = if with_pointer {
+            compositor.capture_with_pointer(target, CaptureSize::Physical, None)
+        } else {
+            compositor.capture(target, CaptureSize::Physical, None)
+        };
+        asked.expect("a capture is taken");
+        let what = "the capture comes";
+        let taken = wait(compositor, what, |it| it.take_captures().pop());
+        taken.1.expect("an image")
+    };
+    let (plain, with_pointer) = (image(false), image(true));
+    let width = plain.mapping.width;
+    let shown = difference(width, &plain.image(), &with_pointer.image());
+    let side = u32::from(SIDE);
+    let place = (150 - 3, 300 - 7, side, side);
+    assert_eq!(shown, Some((place, [0, 255, 0])));
 }
 
 #[test]
