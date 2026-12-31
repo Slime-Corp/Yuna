@@ -3,7 +3,7 @@
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_popup::XdgPopup;
 use wayland_protocols::xdg::shell::client::xdg_positioner::{
-    Anchor as MenuAnchor, ConstraintAdjustment, Gravity,
+    Anchor as MenuAnchor, ConstraintAdjustment, Gravity, XdgPositioner,
 };
 use wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface;
 
@@ -24,10 +24,16 @@ pub(super) struct Menu {
 impl LayerClient {
     /// Makes a menu that has no parent yet, below the middle of a rectangle of its parent to be, `adjustment`
     /// saying what may be done for it to fit.
-    fn make_menu(
+    fn make_menu(&self, of: (i32, i32, i32, i32), adjustment: ConstraintAdjustment) -> Menu {
+        self.make_menu_that(of, adjustment, |_| ())
+    }
+
+    /// As [`LayerClient::make_menu`], its positioner asked `more`.
+    fn make_menu_that(
         &self,
         (x, y, width, height): (i32, i32, i32, i32),
         adjustment: ConstraintAdjustment,
+        more: impl FnOnce(&XdgPositioner),
     ) -> Menu {
         let handle = self.queue.handle();
         let shell = self.state.xdg_wm_base.as_ref().expect("xdg_wm_base");
@@ -37,6 +43,7 @@ impl LayerClient {
         positioner.set_anchor(MenuAnchor::Bottom);
         positioner.set_gravity(Gravity::Bottom);
         positioner.set_constraint_adjustment(adjustment);
+        more(&positioner);
         let compositor = self.state.compositor.as_ref().expect("wl_compositor");
         let surface = compositor.create_surface(&handle, ());
         let role = shell.get_xdg_surface(&surface, &handle, ());
@@ -235,6 +242,37 @@ fn a_bar_that_moves_takes_its_menu_with_it() {
     shell.roundtrip(&mut compositor);
     assert_eq!(shell.state.called_back, called_back + 1);
     assert_eq!(shell.state.shown, [true]);
+}
+
+/// A bar moves against the right edge of its output, its reactive menu open: the menu is told once where it fits
+/// there, and nothing more as the bar commits again without moving.
+#[test]
+fn a_bars_reactive_menu_is_placed_again_as_the_bar_moves() {
+    let (mut compositor, output) = agents_output(full_hd());
+    let mut shell = LayerClient::connect(&mut compositor);
+    shell.bind_seat_devices(&mut compositor);
+    let bar = (Layer::Top, TOP_LEFT, (400, 40));
+    let bar = show_layer(&mut compositor, &mut shell, bar, NO_KEYBOARD, GREEN);
+    let menu = shell.make_menu_that((0, 0, 100, 40), FITS, XdgPositioner::set_reactive);
+    shell.state.surfaces[bar]
+        .layer_surface
+        .get_popup(&menu.popup);
+    menu.surface.commit();
+    shell.show_asked(&mut compositor, &menu);
+    assert_eq!(pixel_at(&mut compositor, output, 50, 100), MAGENTA);
+    assert_eq!(shell.state.window_serial, None);
+
+    let record = &shell.state.surfaces[bar];
+    record.layer_surface.set_margin(0, 0, 0, 1850);
+    record.surface.commit();
+    // From 1,850 to 1,950, but for the edge at 1,920: from 1,820.
+    shell.show_asked(&mut compositor, &menu);
+    assert_eq!(pixel_at(&mut compositor, output, 1821, 100), MAGENTA);
+    shell.state.surfaces[bar].surface.commit();
+    shell.roundtrip(&mut compositor);
+    settle(&mut compositor);
+    shell.roundtrip(&mut compositor);
+    assert_eq!(shell.state.window_serial, None);
 }
 
 /// The menu of a bar that goes past the edge of its output shows on the one beside, where the pointer finds
