@@ -1118,7 +1118,8 @@ for [ADR-0207](adr/0207-intel-and-nvidia-supported-by-design-said-unverified-unt
 - **Colour**: `DEGAMMA_LUT`, `CTM` and `GAMMA_LUT` on a CRTC; no `COLOR_ENCODING` nor `COLOR_RANGE`
   on a plane.
 - **Display buffers**: the KMS page says that submitting GBM's buffers "is not currently supported",
-  while the same README has a chapter on GBM. *To settle at Stage 2b's design.*
+  while the same README has a chapter on GBM. Nothing in its pages settles it: its driver is
+  tried when one of the owner's machines has one ([M2.31](plan/m2.31-the-kernels-display.md)).
 - **KMS** is on by default.
 
 ## The uses of a desktop, read on 2026-12-25

@@ -74,10 +74,10 @@ Concerns: `crates/yuna-core/src/drawing/capture.rs`, `crates/yuna-core/src/drawi
 - **Windows never captured, for the user**: Stage 2c, in every capture that Yuna serves, the portals included. A program that
   reads the display through the kernel sees them: the setting's documentation will say so
   ([ADR-0216](../adr/0216-a-window-never-captured-is-hidden-from-what-asks-yuna.md)).
-- **A Wayland client's capture of one window**: Stage 2b, with `ext-foreign-toplevel-list-v1`. Whether it shows the window's
+- **A Wayland client's capture of one window**: Stage 2c, with `ext-foreign-toplevel-list-v1`. Whether it shows the window's
   popups is put to the owner then, and such a view gets its rate and its priority: until then a capture has no view.
 - **A capture lowers its own rate rather than cost a game a frame, and says so**: Stage 4, measured beside a game.
-- **Consent, asked before a client captures**: with the desktop, through the share picker.
+- **Consent, asked before a client captures**: Stage 2c, through the share picker.
 - **HDR captures**: Stage 5.
 
 From ADRs

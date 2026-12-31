@@ -263,25 +263,26 @@ holds; the headless scenarios of the bar that ADR-0139 lists pass.
 #### 2b — A desktop the owner can log in to
 
 - DRM and KMS by Yuna's own calls to the kernel, libinput, and the session asked of logind over D-Bus
-  ([the rule](rules/independence.md)); VKMS studied first; one
-  output at a fixed rate, with no VRR flicker; a fullscreen surface scanned out on the primary
+  ([the rule](rules/independence.md)); both of the owner's
+  monitors, each at a fixed rate, with no VRR flicker; a fullscreen surface scanned out on the primary
   plane and the cursor plane ([ADR-0137](adr/0137-planes-yunas-own-allocator-scanout-and-the-cursor-plane-at-2b.md));
   Yuna's priority against a game measured, turned on if it must be
   ([ADR-0135](adr/0135-priority-against-a-game-amds-master-override-turned-on-at-2b-on-a-measure.md)).
-- The lock, begun by Yuna and relieved by the locker, logind's `Unlock` when no locker lives
+- The lock, begun by Yuna and relieved by the locker that the configuration names
   ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)), a
   locker that stops answering counted dead
   ([ADR-0108](adr/0108-the-lock-begun-by-yuna-a-dead-or-frozen-locker-relieved.md)); the crash restart by
   the keeper; a crash report kept on the machine; recovery from a GPU reset without a restart ([ADR-0080](adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).
-- The configuration read; the package's NixOS and home-manager modules; Amane on top through
-  standard protocols.
+- The configuration read; the package's NixOS and home-manager modules; Amane on top,
+  taught Yuna's command socket.
 
 **Gate.** The owner works in Yuna an evening, by the steps its milestone writes; the scenarios
 on the KMS mock pass. The owner then sets 2c's scope from 2a's and 2b's figures.
 
 #### 2c — The features
 
-- Several outputs at different rates, hotplug with workspaces put back, mirroring.
+- Hotplug with workspaces put back, mirroring.
+- The protocols of other shells: workspaces, the list of windows, one window's capture.
 - What Yuna takes from the shell's tools ([ADR-0057](adr/0057-what-yuna-does-and-what-the-shell-does.md)):
   idle with dimming and the lock started; the wallpaper; the theme file and variants; the
   fullscreen state for the shell; `yuna-portal` with screen sharing, screenshots, global shortcuts,
