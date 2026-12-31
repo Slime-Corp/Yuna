@@ -604,6 +604,8 @@ impl World {
                     self.desktop.0.retain(|surface| surface.client != client);
                     self.clients.remove(&client);
                     self.congested.remove(&client);
+                    // Another may come under its number: nothing was taken from that one.
+                    self.taken_from.remove(&client);
                     self.seat
                         .client_gone(client, stamp, &mut self.desktop, &mut out);
                     assert!(out.iter().all(|event| client_of(event) != Some(client)));
