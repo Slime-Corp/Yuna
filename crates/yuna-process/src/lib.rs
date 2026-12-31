@@ -181,8 +181,9 @@ pub use environment::{SHARED_PREFIXES, SHARED_VARIABLES, is_kept};
 pub use executables::own_executable;
 pub use init::run_yuna_init;
 pub use process::{
-    End, PeerCredentials, REAP_BOUND, find_program, has_exited, kill, kill_and_reap,
+    End, PeerCredentials, REAP_BOUND, Work, find_program, has_exited, kill, kill_and_reap,
     lineage_under_yuna, peer_credentials, peer_pidfd, pid_of_pidfd, raise_open_files_limit, reap,
+    work_of,
 };
 pub use random::fill_random;
 pub use seat::{
