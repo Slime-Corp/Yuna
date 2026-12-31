@@ -213,6 +213,11 @@ fn copy_target(renderer: &Renderer, dmabuf: &Dmabuf, offer: Offer) -> Result<Dma
     Ok(target)
 }
 
+/// Whether `buffer` holds a video's picture, in luma and chroma.
+pub(crate) fn is_video(buffer: &WlBuffer) -> bool {
+    get_dmabuf(buffer).is_ok_and(|dmabuf| yuna_render::is_video(dmabuf.format().code))
+}
+
 /// The bytes the planes of `buffer` take, if it is a dmabuf: each plane's rows over the buffer's
 /// height, at least what a plane of fewer rows takes.
 pub(crate) fn plane_bytes(buffer: &WlBuffer) -> Option<u64> {
@@ -500,6 +505,9 @@ impl State {
         if planes_mapped && !dmabuf.handles().all(maps_as_llvmpipe_maps_it) {
             tracing::debug!("a client's dmabuf stopped mapping while it was imported");
             return None;
+        }
+        if yuna_render::is_video(dmabuf.format().code) {
+            self.drawing.video_made(self.clock.mode());
         }
         Some(dmabuf)
     }

@@ -51,6 +51,12 @@ pub(crate) fn video_format(code: DrmFourcc) -> Option<&'static VideoFormat> {
     FORMATS.iter().find(|format| format.code == code)
 }
 
+/// Whether a buffer of `format` holds a video's picture, in luma and chroma, which has pipelines of its own
+/// ([`Renderer::video_compiler`](crate::Renderer::video_compiler)).
+pub fn is_video(format: DrmFourcc) -> bool {
+    video_format(format).is_some()
+}
+
 /// What the shader takes of a video, by the names it gives them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Numbers {

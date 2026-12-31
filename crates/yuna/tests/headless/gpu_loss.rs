@@ -159,6 +159,13 @@ fn a_buffer_made_while_the_gpu_is_lost_is_shown() {
     story.settle();
     assert!(story.client.state.dmabuf_results.is_empty(), "refused");
     assert_eq!(story.shown_at(100, 100), BLUE_SHOWN);
+
+    // A first video's too, whose pipelines are the next renderer's.
+    story.compositor.lose_gpu();
+    let _video = crate::dmabuf::video_of(&mut story.client, crate::dmabuf::GREEN_CHROMA);
+    story.client.roundtrip(&mut story.compositor);
+    story.settle();
+    assert!(story.compositor.is_ready_for_videos());
     assert_rests(&mut story.compositor);
 }
 

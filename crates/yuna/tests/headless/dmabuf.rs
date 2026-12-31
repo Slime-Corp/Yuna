@@ -11,13 +11,15 @@ use std::fs::File;
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use rustix::fs::{SealFlags, fcntl_add_seals};
 use wayland_client::Proxy;
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::{self, Flags};
-use yuna_core::{Compositor, HeldFrames};
+use yuna_clock::ClockMode;
+use yuna_core::{Compositor, Config, HeldFrames, OutputMode};
 use yuna_ipc::Command;
 use yuna_types::{PixelRect, WindowId};
 
@@ -403,35 +405,21 @@ fn a_video_is_drawn_in_its_colours() {
     if !offers_linear_argb8888(&compositor, &client) {
         return;
     }
-    // BT.709's green in 8 bits, whose luma goes from 16 to 235. Four numbers in each word. `other` is
-    // the chroma of the four pixels from (100, 100) and of their neighbours on the right.
-    let video_of = |client: &mut Client, other: u32| {
-        let luma = [0xAD_AD_AD_AD; 256 * 256 / 4];
-        let mut chroma = [0x1A_2A_1A_2A; 256 * 128 / 4];
-        chroma[50 * 64 + 25] = other;
-        let file = sealed_memory_file(&[&luma[..], &chroma[..]].concat());
-        let params = client.create_dmabuf_params();
-        let (modifier_hi, modifier_lo) = ((LINEAR >> 32) as u32, LINEAR as u32);
-        for (index, offset) in [(0, 0), (1, 256 * 256)] {
-            params.add(file.as_fd(), index, offset, 256, modifier_hi, modifier_lo);
-        }
-        let nv12 = u32::from_le_bytes(*b"NV12");
-        client.create_dmabuf_buffer_at_once(&params, (SHARED_SIDE, SHARED_SIDE), nv12)
-    };
-    let video = video_of(&mut client, 0x1A_2A_1A_2A);
     let window = client.open_window(&mut compositor);
     client.ack(window);
+    let no_video = shared_buffer(&mut client, BLUE);
+    show(&mut compositor, &mut client, window, &no_video);
+    // They take megabytes, and most Yunas show no video.
+    assert!(!compositor.is_ready_for_videos());
+    let video = video_of(&mut client, GREEN_CHROMA);
     show(&mut compositor, &mut client, window, &video);
+    assert!(compositor.is_ready_for_videos());
     assert!(client.state.dmabuf_results.is_empty(), "refused");
     // 256 logical units at scale 1.5, 24 pixels in.
     for (x, y) in [(24, 24), (200, 200), (407, 407)] {
         let pixel = compositor.read_pixels(OUTPUT, PixelRect::pixel(x, y));
         let pixel = pixel.expect("a pixel");
-        let near = |(drawn, green): (&u8, u8)| drawn.abs_diff(green) <= 2;
-        assert!(
-            pixel.iter().zip(GREEN_PIXEL).all(near),
-            "at ({x}, {y}): {pixel:?}"
-        );
+        assert!(is_green(&pixel), "at ({x}, {y}): {pixel:?}");
     }
 
     // Around (100, 100), 16 logical units in and at scale 1.5.
@@ -456,6 +444,104 @@ fn a_video_is_drawn_in_its_colours() {
     assert!(in_part == whole, "old colours are left around the change");
     run_armed_deadlines(&mut compositor);
     assert_rests(&mut compositor);
+}
+
+/// On the real clock, the pipelines that draw videos are compiled beside the loop, and the first video's
+/// commit waits for them whole: what its window showed stays shown, and frames go on being drawn.
+#[test]
+fn a_first_video_waits_for_its_pipelines_and_no_frame_does() {
+    let mut compositor = Compositor::new(Config {
+        clock: ClockMode::Real,
+        ..crate::of_an_agents_seat()
+    })
+    .expect("the compositor starts");
+    let mode = OutputMode::new(1280, 720, 60.0, 1.0).expect("a mode");
+    let output = compositor.add_output(mode).expect("the seat's output");
+    let mut client = Client::connect(&mut compositor);
+    if !offers_linear_argb8888(&compositor, &client) {
+        return;
+    }
+    let until = Instant::now() + Duration::from_secs(60);
+    let run_until = |compositor: &mut Compositor,
+                     client: &mut Client,
+                     done: &mut dyn FnMut(&mut Compositor) -> bool,
+                     what: &str| {
+        while !done(compositor) {
+            assert!(Instant::now() < until, "never {what}");
+            let wait = Some(Duration::from_millis(1));
+            compositor
+                .dispatch(wait)
+                .expect("the compositor dispatches");
+            client.roundtrip(compositor);
+        }
+    };
+    // None before a first frame.
+    let shows = |compositor: &mut Compositor, is_it: fn(&[u8]) -> bool| {
+        let pixel = compositor.read_pixels(output, PixelRect::pixel(100, 100));
+        pixel.is_ok_and(|pixel| is_it(&pixel))
+    };
+    let window = client.open_window(&mut compositor);
+    client.ack(window);
+    let commit = |compositor: &mut Compositor, client: &mut Client, buffer: &WlBuffer| {
+        client.attach_buffer(window, buffer, SHARED_SIDE, SHARED_SIDE);
+        client.commit(window);
+        client.roundtrip(compositor);
+    };
+    let blue = shared_buffer(&mut client, BLUE);
+    commit(&mut compositor, &mut client, &blue);
+    let mut is_blue =
+        |compositor: &mut Compositor| shows(compositor, |pixel| pixel[..3] == [0, 0, 255]);
+    run_until(&mut compositor, &mut client, &mut is_blue, "blue");
+
+    let (go_on, held) = mpsc::channel::<()>();
+    compositor.set_video_compile_hook(move || {
+        let _ = held.recv();
+    });
+    let video = video_of(&mut client, GREEN_CHROMA);
+    commit(&mut compositor, &mut client, &video);
+    assert_eq!(compositor.fences_waited(), 1);
+
+    // Another client's window opens meanwhile, beside it.
+    let mut other = Client::connect(&mut compositor);
+    let beside = other.open_window(&mut compositor);
+    other.ack(beside);
+    let drawn = compositor.counters().frames_drawn;
+    other.attach(beside, 64, 64, RED);
+    other.commit(beside);
+    let mut is_drawn = |compositor: &mut Compositor| compositor.counters().frames_drawn > drawn;
+    run_until(&mut compositor, &mut other, &mut is_drawn, "drawn");
+    assert!(!compositor.is_ready_for_videos());
+    assert!(is_blue(&mut compositor), "the video's window changed");
+
+    go_on.send(()).expect("the task waits");
+    let mut shows_the_video = |compositor: &mut Compositor| shows(compositor, is_green);
+    run_until(&mut compositor, &mut client, &mut shows_the_video, "green");
+    assert_eq!(compositor.fences_waited(), 0);
+}
+
+/// The chroma of BT.709's green in 8 bits, whose luma goes from 16 to 235: two pairs in a word.
+pub(crate) const GREEN_CHROMA: u32 = 0x1A_2A_1A_2A;
+
+/// Whether `pixel`, as read back, is the green of [`video_of`].
+fn is_green(pixel: &[u8]) -> bool {
+    let near = |(drawn, green): (&u8, u8)| drawn.abs_diff(green) <= 2;
+    pixel.iter().zip(GREEN_PIXEL).all(near)
+}
+
+/// A video's green picture, 256 × 256 pixels in `NV12`, but for the four pixels from (100, 100) and their
+/// neighbours on the right, whose chroma is `other`.
+pub(crate) fn video_of(client: &mut Client, other: u32) -> WlBuffer {
+    let luma = [0xAD_AD_AD_AD; 256 * 256 / 4];
+    let mut chroma = [GREEN_CHROMA; 256 * 128 / 4];
+    chroma[50 * 64 + 25] = other;
+    let file = sealed_memory_file(&[&luma[..], &chroma[..]].concat());
+    let params = client.create_dmabuf_params();
+    let (modifier_hi, modifier_lo) = ((LINEAR >> 32) as u32, LINEAR as u32);
+    for (index, offset) in [(0, 0), (1, 256 * 256)] {
+        params.add(file.as_fd(), index, offset, 256, modifier_hi, modifier_lo);
+    }
+    let nv12 = u32::from_le_bytes(*b"NV12");
+    client.create_dmabuf_buffer_at_once(&params, (SHARED_SIDE, SHARED_SIDE), nv12)
 }
 
 /// A buffer of `colour`, 256 × 256 pixels, in a file of its own that never shrinks.

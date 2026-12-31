@@ -1311,9 +1311,8 @@ and Yuna drawing with it
   ([measurements](measurements.md)). Timed on a loaded machine alone. Timed again at Stage
   2b, and once uwui draws in Yuna, whose work an unmapping would wait for
   ([ADR-0230](adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
-- Videos are not measured: neither what a frame that shows one costs, on a GPU or on the processor, where each pixel reads two textures and is computed; nor what their
-  six pipelines for each output format add to Yuna's start, whose first frame has [a budget](budgets.md). Measured on a quiet machine, the start first, the frame with
-  Stage 2b's first films.
+- Videos are not measured: neither what a frame that shows one costs, on a GPU or on the processor, where each pixel reads two textures and is computed; nor how long the
+  first one waits for its pipelines. Measured on a quiet machine, with Stage 2b's first films.
 - A film in `P010` shows without its wide colours nor its HDR: Yuna applies its matrix alone, and reads its pixels as sRGB's. KWin takes such a film for BT.2020 in PQ,
   and converts it. Paid at Stage 5, with the conversions, or with `color-representation` for what its client says.
 - On one GPU, Yuna's drawing starts after what clients gave the GPU before it: a frame comes as late as
