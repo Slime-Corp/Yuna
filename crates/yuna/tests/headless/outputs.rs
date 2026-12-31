@@ -269,11 +269,8 @@ fn an_xdg_output_asked_of_an_output_long_gone_says_nothing() {
     drop(outputs);
     let mut other = Client::connect(&mut compositor);
     other.roundtrip(&mut compositor);
-    let alone = compositor.output_records();
-    drop(other);
-    let mut last = Client::connect(&mut compositor);
-    last.roundtrip(&mut compositor);
-    assert_eq!(compositor.output_records(), alone);
+    let kept = compositor.output_records();
+    assert_eq!(kept, (1, 1, 0), "the `wl_output` of the other alone");
 }
 
 /// A compositor on the manual clock whose owner's seat has one output of `mode`.

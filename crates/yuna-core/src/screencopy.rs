@@ -59,7 +59,7 @@ pub const MAX_CAPTURE_SESSIONS: usize = 16;
 /// and Yuna's offers alone, B, G, R, A in memory, as the renderer gives its pixels.
 pub(crate) const FORMATS: [Format; 2] = [Format::Argb8888, Format::Xrgb8888];
 
-/// The three protocol states, kept by [`State`].
+/// The protocols' states, kept by [`State`].
 pub(crate) struct ScreencopyState {
     _sources: ImageCaptureSourceState,
     copy: ImageCopyCaptureState,
