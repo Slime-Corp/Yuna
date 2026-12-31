@@ -51,7 +51,7 @@ use crate::drawing::{Captures, Drawing};
 use crate::output::{OutputState, Outputs};
 use crate::popups::Popups;
 use crate::rest::DrawCause;
-use crate::screencopy::ScreencopyState;
+use crate::screencopy::Screencopy;
 use crate::seats::{SeatData, ServedSeat, Serving};
 use crate::security_context::{SandboxNumber, Sandboxes};
 use crate::selection::Selections;
@@ -156,8 +156,8 @@ pub(crate) struct State {
     pub activation: crate::activation::Activation,
     _xdg_dialog_state: XdgDialogState,
     /// `ext-image-copy-capture-v1` and its sessions (`screencopy.rs`).
-    pub screencopy: ScreencopyState,
-    /// What each manager of `wlr-screencopy` last copied (`wlr_screencopy.rs`).
+    pub screencopy: Screencopy,
+    /// `wlr-screencopy`'s frames, and what each manager last copied (`wlr_screencopy.rs`).
     pub wlr_copies: crate::wlr_screencopy::WlrCopies,
     /// The surfaces whose state Smithay has applied so far in the transaction it is applying, in its
     /// order; empty between transactions ([`State::transaction_applied`]).
@@ -313,10 +313,13 @@ impl State {
             },
             _xdg_dialog_state: XdgDialogState::new::<State>(dh),
             screencopy: {
-                crate::wlr_screencopy::manager_global(dh);
-                ScreencopyState::new(dh)
+                yuna_wayland::create_image_capture_globals::<State>(dh, is_trusted);
+                Screencopy::default()
             },
-            wlr_copies: crate::wlr_screencopy::WlrCopies::default(),
+            wlr_copies: {
+                yuna_wayland::create_wlr_screencopy_global::<State>(dh, is_trusted);
+                crate::wlr_screencopy::WlrCopies::default()
+            },
             applied: Vec::new(),
             applied_in_tree: Vec::new(),
             applied_unread: HashSet::new(),
@@ -738,7 +741,7 @@ pub(crate) fn tree_root(surface: &WlSurface) -> WlSurface {
 
 impl BufferHandler for State {
     fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
-        self.capture_buffer_destroyed(buffer);
+        self.capture_buffer_destroyed(&yuna_wayland::ObjectId::from_raw(buffer.id()));
         self.drawing
             .buffer_destroyed(buffer, get_dmabuf(buffer).is_ok());
     }

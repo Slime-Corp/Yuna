@@ -1700,6 +1700,16 @@ impl Compositor {
         self.state.output_objects.records()
     }
 
+    /// How many objects and last copies are kept for each capture protocol, `ext-image-copy-capture`
+    /// then `wlr-screencopy`. For tests.
+    #[doc(hidden)]
+    pub fn capture_records(&self) -> [usize; 2] {
+        [
+            self.state.screencopy.records(),
+            self.state.wlr_copies.records(),
+        ]
+    }
+
     /// The layout model, to read. Windows' ids start at 1 and increase in the order they map.
     pub fn layout(&self) -> &Layout {
         &self.state.layout
@@ -2142,7 +2152,6 @@ impl Compositor {
         }
         self.state.drawing.release_textures();
         self.state.destroy_retired_globals();
-        self.state.screencopy.cleanup();
         self.state.pointer_follows_changes();
         // A pointer that moved, a cursor that changed or a drag that ended.
         self.state.reconsider_waiting_captures();

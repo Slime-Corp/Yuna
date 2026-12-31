@@ -8,6 +8,7 @@
 mod activation;
 mod colour;
 mod fractional_scale;
+mod image_capture;
 mod output;
 mod presentation;
 mod seat;
@@ -15,10 +16,12 @@ mod security_context;
 mod session_lock;
 mod viewporter;
 mod virtual_input;
+mod wlr_screencopy;
 
 pub use activation::create_activation_global;
 pub use colour::create_colour_global;
 pub use fractional_scale::create_fractional_scale_global;
+pub use image_capture::create_image_capture_globals;
 pub use output::{create_output_global, create_xdg_output_global};
 pub use presentation::create_presentation_global;
 pub use seat::{create_cursor_shape_global, create_seat_global};
@@ -26,6 +29,7 @@ pub use security_context::create_security_context_global;
 pub use session_lock::create_session_lock_global;
 pub use viewporter::create_viewporter_global;
 pub use virtual_input::{create_virtual_keyboard_global, create_virtual_pointer_global};
+pub use wlr_screencopy::create_wlr_screencopy_global;
 
 use std::ffi::CString;
 
@@ -62,7 +66,7 @@ impl ClientWriter {
 
 /// A Wayland display handle wrapped by `yuna-wayland`, used by the core to send protocol events
 /// and post protocol errors without naming `wayland-server` in protocol modules.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Display {
     handle: DisplayHandle,
     /// The pointer last written to: a motion's frame follows it there, and looking an object up costs
