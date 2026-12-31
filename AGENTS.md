@@ -96,8 +96,8 @@ Only a state that passes every check is pushed to `main`, and its CI is followed
 A milestone ends with a review by an agent that did not write it, against this file, the pages of rules, the ADRs that
 still rule and the quality bar. Then the agent that built it reports what was done; the choices, why, and the
 alternatives rejected; what to read first; the figures; shortcuts and debt; the next step. **The owner's go
-covers the stage, or its part (2a, 2b, 2c), up to its gate**: that agent then launches in a new session, without asking,
-the next milestone in [the order](docs/plan/README.md#the-order-to-the-end-of-stage-2a) that waits for nothing and that
+covers the stage, or for Stage 2 its current part, up to its gate**: that agent then launches in a new session, without asking,
+the next milestone in [the order](docs/plan/README.md) that waits for nothing and that
 no open branch nor session has, and marks it in `docs/PLAN.md`. It stops at the gate, when a milestone turns out larger
 than its file says, or when all that is left waits for the owner; the section below still holds. A stage ends with an
 audit, and one precedes each release: its findings go to the debt, the plan or a page of rules.
