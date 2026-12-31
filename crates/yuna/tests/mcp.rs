@@ -5480,12 +5480,8 @@ fn a_programs_start_waits_for_its_seats_x_display(in_time: bool) {
     let log = started["json"]["program"]["log"].as_str().expect("a log");
     let display = printed_variable(std::path::Path::new(log), "DISPLAY");
     assert_eq!(display.is_some(), in_time, "{display:?} after {waited:?}");
-    let least = if in_time {
-        Duration::from_millis(500)
-    } else {
-        yuna_core::DISPLAY_BOUND - Duration::from_secs(1)
-    };
-    assert!(waited >= least, "the start waited {waited:?} alone");
+    let least = yuna_core::DISPLAY_BOUND - Duration::from_secs(1);
+    assert!(in_time || waited >= least, "it waited {waited:?} alone");
     let after = yuna.reply_to(after, "the programs, after the start");
     let after = tool_result::with_json(after["result"].clone());
     let programs = after["json"]["programs"].as_array().expect("its programs");

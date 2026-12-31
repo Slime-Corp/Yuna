@@ -48,7 +48,7 @@ pub(super) struct SpawnWait {
 /// The call whose program's start, or signal, was asked of its seat's init.
 #[derive(Debug)]
 pub(super) struct InitCall {
-    /// Whom to answer: none once cancelled, what it asked going on.
+    /// Whom to answer: none once cancelled, what it asked going on, or never asked if it still waits.
     pub(super) asker: Option<Asker>,
     /// The bytes reserved for its answer's line, if it waited for its seat's buses before.
     pub(super) reserved: Option<usize>,
@@ -56,13 +56,6 @@ pub(super) struct InitCall {
     tells: Tells,
     /// Its program, not asked for yet, while its seat's X display is made.
     waiting: Option<Start>,
-}
-
-impl InitCall {
-    /// Whether it starts a program that nobody was asked for yet, its seat's X display being made.
-    pub(super) fn waits_for_display(&self) -> bool {
-        self.waiting.is_some()
-    }
 }
 
 /// What its answer tells, once it is done.
@@ -234,10 +227,13 @@ impl Server {
     /// buses became ready meanwhile.
     pub(super) fn finish_init_call(&mut self) {
         if !self.compositor.x11_display_is_coming()
-            && let Some(mut call) = self.init_call.take_if(|call| call.waits_for_display())
+            && let Some(mut call) = self.init_call.take_if(|call| call.waiting.is_some())
             && let Some(start) = call.waiting.take()
         {
-            self.start_waited(call, start);
+            // Cancelled meanwhile, its program never starts; those behind it do.
+            if call.asker.is_some() {
+                self.start_waited(call, start);
+            }
             self.start_next_ready();
         }
         while let Some((programs, _)) = &mut self.programs
@@ -295,7 +291,7 @@ impl Server {
     /// Gives up the starts and the signals not done, as Yuna stops: the one asked is answered so.
     pub(super) fn abandon_init_calls(&mut self) {
         self.starts.clear();
-        if let Some(call) = self.init_call.take_if(|call| call.waits_for_display()) {
+        if let Some(call) = self.init_call.take_if(|call| call.waiting.is_some()) {
             self.answer_init_call(call, ToolResult::failed("Yuna stops"));
         }
         if let Some((programs, _)) = &mut self.programs {

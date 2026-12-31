@@ -653,10 +653,6 @@ impl Server {
         self.unwatch_held_release(asker);
         self.spawn_waits.retain(|wait| !wait.asker.is_of(asker));
         self.starts.retain(|wait| !wait.asker.is_of(asker));
-        // Its program was not asked for yet: it never starts.
-        self.init_call.take_if(|call| {
-            call.waits_for_display() && call.asker.as_ref().is_some_and(|by| by.is_of(asker))
-        });
         if let Some(call) = &mut self.init_call {
             call.asker.take_if(|waiting| waiting.is_of(asker));
         }

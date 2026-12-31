@@ -1171,7 +1171,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   processor or of memory. `a_slowed_program_runs_half_the_time_and_its_stops_wake_nothing` read 0.39
   and 0.64 of the time for 0.4 to 0.6, load average 45 to 70, on 2026-12-25. On 2026-12-27, eight
   runs of the file at once, load average near 100: `closing_a_seat_ends_its_processes_and_no_other_yunas`
-  and the two tests of a panic, up to 4 s: they waited for the X displays' files too, until 2026-12-31. One run at a time, load average 50, all pass. Near 120, on
+  and the two tests of a panic, up to 4 s: they wait for the X displays' files too, the first until 2026-12-31. One run at a time, load average 50, all pass. Near 120, on
   2026-12-25, three stories of `x11_selections.rs`, drawn with Vulkan, waited in vain for Xwayland:
   not seen since. Kept: a wider bound would hide a slow end.
 - `wlcs::tests::the_breaker_stops_after_five_hangs_or_timeouts_in_a_row` (`yuna-bench`) failed once on 2026-12-28,
@@ -1188,6 +1188,10 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - `yuna mcp` makes and removes each program's folder and log, on the disk, on its state thread: a seat waits for a disk that
   is slow to answer at each start, and when an ended program is forgotten. Found on 2026-12-31, by reading; not measured. A few small files, where an X
   display's needed a task of their own. For the owner: its milestone.
+- While a program's start waits for its seat's X display, on a `/tmp` that does not answer, up to 5 s, the front's limits do not know of it
+  (`yuna-mcp/src/front/mod.rs`): a `seat list` sent behind it tells the seat as not answering after 2 s, and a `seat close` may have its
+  Yuna killed. An accessibility bus that ends in those 5 s is not looked at again: the program starts without it. Found on 2026-12-31, by
+  reading. Kept: a client that waits for its start's answer never sees it.
 - The bench does not mark as failed a `game` run in which its client showed no frame: one of
   Mutter's three on 2026-12-23. Until it does, a run's frames are read before its figures. Before
   the rivals are next measured, at Stage 2a's exit.
