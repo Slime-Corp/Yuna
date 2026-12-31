@@ -30,8 +30,8 @@
 //! Smithay counts the commits as it takes its own state, so a module's applies exactly when
 //! Smithay's does. When the surface is destroyed, each module drops its record. Colour management
 //! (`colour/`), the X11 shell (`xwayland/shell.rs`), viewporter (`viewporter.rs`), presentation
-//! (`presentation.rs`), explicit synchronisation
-//! (`explicit_sync.rs`), layer-shell (`layer_shell/`) and the session's lock (`session_lock/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
+//! (`presentation.rs`), explicit synchronisation (`explicit_sync.rs`), xdg-shell (`xdg_shell/`),
+//! layer-shell (`layer_shell/`) and the session's lock (`session_lock/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
 //! ([`State::viewport_applied`]).
 
 use std::collections::HashMap;
@@ -52,6 +52,7 @@ use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_surfaces::UpdateNumber;
+use yuna_wayland::xdg_shell::{POPUP_ROLE, TOPLEVEL_ROLE};
 
 use crate::dmabuf::{ClientDmabuf, is_video, shows_nothing};
 use crate::drawing::fences::{FenceId, Fences, is_done, pending_drawing, pending_use};
@@ -369,12 +370,17 @@ impl State {
         if self.viewport_pre_commit(&id) {
             return;
         }
-        if role == Some(yuna_wayland::layer_shell::SURFACE_ROLE) {
-            let change = match (&buffer, removed) {
-                (Some(_), _) => BufferChange::Attached,
-                (None, true) => BufferChange::Removed,
-                (None, false) => BufferChange::Kept,
-            };
+        let change = match (&buffer, removed) {
+            (Some(_), _) => BufferChange::Attached,
+            (None, true) => BufferChange::Removed,
+            (None, false) => BufferChange::Kept,
+        };
+        // One without a role may have an `xdg_surface`.
+        if matches!(role, None | Some(TOPLEVEL_ROLE | POPUP_ROLE)) {
+            if self.xdg_shell_pre_commit(surface, change) {
+                return;
+            }
+        } else if role == Some(yuna_wayland::layer_shell::SURFACE_ROLE) {
             if self.layer_shell_pre_commit(surface, change) {
                 return;
             }
@@ -442,7 +448,7 @@ impl State {
             // A subsurface's detach can itself wait behind another drawing. Until it
             // applies, an earlier transaction can still show the image it removes.
             if removed && !synchronised && get_parent(surface).is_none() {
-                // Smithay resets the role of a window or a popup unmapped at once, not when the
+                // A window or a popup unmapped starts again at once (`xdg_shell/`), not when the
                 // commit applies: nothing asked after it may meet the window still shown.
                 self.waits.let_go(&id, |wait| {
                     is_within(&wait.surface, surface)
