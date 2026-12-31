@@ -928,10 +928,6 @@ Yuna's code were not traced, but where one is named.
   half of them must read 3 for that verdict. Kept: it is measured again before it is believed.
   So is `full`'s "heap growth a frame", read once a side: on 2026-12-28, the pinned baseline read -5.00
   bytes where it had read 0.00 or -0.25, and a head at 0.00 was called worse.
-- The story of 5,000 X11 windows and menus failed once in CI (2026-12-31, played screens, an unoptimised build): 31 rounds in a
-  row ended without the sentinel's frame, due, and it passed on its next try. Its cause is not known. 33 runs on GitHub's
-  machines and about twelve on a loaded processor showed no such round; neither did a frame held 100 ms in flight, nor
-  the loop stopped from 20 to 155 ms. It now tells of each such round when it fails. Looked at again at its next failure.
 
 ## XWayland
 
