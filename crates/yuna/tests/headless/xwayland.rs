@@ -422,11 +422,8 @@ fn a_seat_s_cookie_does_not_open_another_seat_s_display() {
         !exists(server_a)
     });
     assert_eq!(a.compositor.x11_display(), None);
-    // A thread removes its files.
-    let xauthority = a.xauthority.clone();
-    dispatch_until(&mut a.compositor, "a's display's files go", |_| {
-        !xauthority.exists()
-    });
+    // On the manual clock, its files are gone as the seat closes.
+    assert!(!a.xauthority.exists());
     assert!(b.xauthority.exists());
     assert_eq!(server_of(&b.compositor), Some(server_b));
 }
@@ -718,7 +715,8 @@ impl HeldUp {
 }
 
 /// A seat serves its Wayland programs while its display's files wait on a disk that does not answer; what waits
-/// for the display is let go after [`DISPLAY_BOUND`], and the display is taken all the same once it comes.
+/// for the display is let go after [`DISPLAY_BOUND`], and the display is taken all the same once it comes. Its
+/// files go once the seat closes.
 #[test]
 fn a_seat_does_not_wait_for_its_displays_files() {
     let mut seat = HeldUp::new("xwayland-held-up");
@@ -738,6 +736,12 @@ fn a_seat_does_not_wait_for_its_displays_files() {
         "the display comes late",
         |compositor| compositor.x11_display().is_some(),
     );
+    let folder = seat.folder.0.join("seat.x11");
+    assert!(folder.exists());
+    seat.compositor.close_seat().expect("the seat closes");
+    dispatch_until(&mut seat.compositor, "the display's files go", |_| {
+        !folder.exists()
+    });
 }
 
 /// A seat that closes while its display's files are being made leaves none of them.

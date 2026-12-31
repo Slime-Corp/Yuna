@@ -90,7 +90,9 @@
 //!   - Owner: the core's XWayland.
 //!   - Inbox: none; the first sends the display on a channel that holds it, and ends.
 //!   - Stop: joined when the compositor drops, within its bound; past it, detached: a lock left names a
-//!     process that is gone, and the next server takes it.
+//!     process that is gone, and the next server takes it. Ended while it writes the lock, it may leave
+//!     `/tmp/.tX<n>-lock-<pid>`, a few bytes that only a Yuna of the same pid takes away; ended while it
+//!     makes the seat's folder, that folder, which `yuna mcp`'s next sweep takes.
 //!   - Failure: contained; the seat has no X display. A `/tmp` that does not answer is waited for
 //!     `DISPLAY_BOUND`, then the seat's programs start without one.
 //!   - Class: normal. Clock: none; on the manual clock the loop does it in its place.

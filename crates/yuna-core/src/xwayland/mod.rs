@@ -5,8 +5,8 @@
 //!
 //! When XWayland is on ([`XwaylandConfig`]), the seat gets, with its Wayland socket, an X
 //! display: a number, two listening sockets, a lock and a cookie (`display.rs`). Its files are in
-//! `/tmp`, on a disk that may be slow: once Yuna serves, on the real clock, a thread makes them and
-//! removes them ([`Task::X11Files`]). Yuna
+//! `/tmp`, on a disk that may be slow: while Yuna serves, on the real clock, a thread makes them, and
+//! another removes them when the seat closes ([`Task::X11Files`]). Yuna
 //! watches the sockets; nothing runs until an X11 program connects. The display then goes
 //! through three phases, all on Yuna's loop, none of them waiting:
 //!
@@ -298,8 +298,11 @@ struct Reserving {
     thread: TaskThread,
     /// Its channel's source.
     answer: SourceKey,
-    /// The timer of [`DISPLAY_BOUND`]; none once it came: nothing waits for the display any more.
+    /// The timer of [`DISPLAY_BOUND`]; none once it came, or once the seat closed: nothing waits for the
+    /// display any more.
     limit: Option<SourceKey>,
+    /// Whether the seat closed since: the display goes as soon as it comes.
+    unwanted: bool,
 }
 
 /// XWayland in a compositor: Xwayland's program, each seat's display, and each Xwayland that
@@ -516,7 +519,7 @@ impl Xwayland {
             .is_some_and(|reserving| reserving.limit.is_some())
     }
 
-    /// Takes what `seat`'s thread did; nothing for a seat that closed since.
+    /// Takes what `seat`'s thread did: a display that a seat closed since does not want goes at once.
     fn take_reserved(
         &mut self,
         seat: SeatId,
@@ -529,6 +532,13 @@ impl Xwayland {
         handle.remove(reserving.answer);
         if let Some(limit) = reserving.limit {
             handle.remove(limit);
+        }
+        if reserving.unwanted {
+            self.removing.push(reserving.thread);
+            if let Some(Ok((display, _))) = reserved {
+                self.remove_files(display, FilesWork::OnAThread);
+            }
+            return;
         }
         match reserved {
             Some(reserved) => self.reserved(seat, reserved, handle),
@@ -604,13 +614,16 @@ impl Xwayland {
         work: FilesWork,
         handle: &LoopHandle<State>,
     ) {
-        if let Some(reserving) = self.reserving.take_if(|reserving| reserving.seat == seat) {
-            // Its thread finds nobody to give the display to, and removes its files.
-            handle.remove(reserving.answer);
-            if let Some(limit) = reserving.limit {
+        if let Some(reserving) = self
+            .reserving
+            .as_mut()
+            .filter(|reserving| reserving.seat == seat)
+        {
+            // Its display is taken when it comes, so that this thread never removes its files.
+            reserving.unwanted = true;
+            if let Some(limit) = reserving.limit.take() {
                 handle.remove(limit);
             }
-            self.removing.push(reserving.thread);
         }
         let Some(removed) = self.seats.remove(&seat) else {
             return;
@@ -632,9 +645,14 @@ impl Xwayland {
             display = removed.display.number,
             "X display removed"
         );
+        self.remove_files(removed.display, work);
+    }
+
+    /// Removes the files of `display`, which nothing uses any more.
+    fn remove_files(&mut self, display: Display, work: FilesWork) {
         if work == FilesWork::OnAThread {
             // Refused a thread, the work is dropped here, the display with it.
-            match spawn(Task::X11Files, move || drop(removed.display)) {
+            match spawn(Task::X11Files, move || drop(display)) {
                 Ok(thread) => self.removing.push(thread),
                 Err(error) => {
                     tracing::warn!(%error, "an X display's files are removed on Yuna's own thread");
@@ -1227,7 +1245,7 @@ impl Drop for Xwayland {
             }
         }
         let files_by = Instant::now() + Task::X11Files.join_bound();
-        // A display reserved and not taken: its thread's send fails, and its files go.
+        // A display reserved and not taken waits in its channel: it goes with the loop, its files with it.
         let reserving = self.reserving.take().map(|reserving| reserving.thread);
         for thread in self.removing.drain(..).chain(reserving) {
             thread.join_by(files_by);
@@ -1264,7 +1282,7 @@ fn reserve_on_a_thread(
         )
         .inspect_err(|_| handle.remove(answer))?;
     let thread = spawn(Task::X11Files, move || {
-        // Not taken, its seat closed or Yuna stopped: the display is dropped here.
+        // Not taken, Yuna having stopped: the display is dropped here.
         let _ = sender.send(Display::reserve(&folder));
     })
     .inspect_err(|_| {
@@ -1276,6 +1294,7 @@ fn reserve_on_a_thread(
         thread,
         answer,
         limit: Some(limit),
+        unwanted: false,
     })
 }
 
