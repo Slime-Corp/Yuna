@@ -3,7 +3,7 @@
 //! alone, as the layout's are. `drags.rs` feeds a seat's [`SeatDrags`] what happens, the
 //! pointer's picks and release, the X11 manager's events and the Wayland side's answers, and
 //! carries out the [`Effect`]s it returns: a Wayland target's offer (`selection/drag.rs`), commands for
-//! the seat's X11 manager, events to a Wayland source. `xdnd.rs` speaks XDND on X11's side, in the
+//! the seat's X11 manager, events to a Wayland source. `yuna-xwm/src/xdnd.rs` speaks XDND on X11's side, in the
 //! manager, and answers the X11 peer at once from what Yuna last told it.
 //!
 //! **What a drag is over** ([`Pick`]): among the seat's layout windows shown under the pointer,
@@ -58,12 +58,14 @@
 
 use std::time::Duration;
 
+use yuna_xwm::DragAction;
+
 /// How many drags a seat holds at once: the one in the pointer's hand, and one ending.
 pub(crate) const MAX_SESSIONS: usize = 2;
 
 /// How long an X11 program's drag waits, after the pointer's release, for its source's
 /// `XdndDrop` or `XdndLeave`: a source sends one at once, or after its own wait for a status,
-/// as long as an X11 transfer waits ([`X11_TRANSFER_TIMEOUT`](crate::X11_TRANSFER_TIMEOUT)).
+/// as long as an X11 transfer waits ([`X11_TRANSFER_TIMEOUT`](yuna_xwm::X11_TRANSFER_TIMEOUT)).
 pub(crate) const X11_DROP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How many times an X11 program's drag may enter the proxy for each time the proxy is shown: a
@@ -79,17 +81,6 @@ pub(crate) const MAX_X11_ENTERS: u8 = 2;
 /// On as many devices as a client may have (`MAX_DEVICES_PER_CLIENT`), they are some 800 KiB of offers
 /// in all, less than the 1 MiB that Yuna keeps for it.
 const MAX_X11_ENTERS_KEPT: u8 = 6;
-
-/// What a drop does with the data, as Wayland and XDND both name it; none for a target that
-/// accepts nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum DragAction {
-    #[default]
-    None,
-    Copy,
-    Move,
-    Ask,
-}
 
 /// Which drag a session is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

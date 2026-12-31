@@ -134,10 +134,10 @@ mod tests {
         Chromaticities, Description, Luminances, PG32UCDM, TransferFunction,
     };
     use yuna_core::OutputMode;
-    use yuna_core::Selection;
     use yuna_core::colour::{SurfaceColourDescription, SurfaceRole};
     use yuna_core::rest::{RestCounts, Source};
     use yuna_core::{ClientProcess, OutputDescription, WindowDescription};
+    use yuna_types::Selection;
     use yuna_types::{OutputId, Rect, SeatId, WindowId, WindowShell, WorkspaceId};
 
     fn args(value: Value) -> Map<String, Value> {

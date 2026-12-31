@@ -19,8 +19,8 @@ use super::{
     MAX_WINDOWS_PER_PAGE, TEXT_TYPES,
 };
 use crate::events::Kind;
-use yuna_core::Selection;
 use yuna_core::{CaptureSize, CaptureTarget, LogicalRegion};
+use yuna_types::Selection;
 
 /// `seat`'s arguments.
 #[derive(Debug, Deserialize)]

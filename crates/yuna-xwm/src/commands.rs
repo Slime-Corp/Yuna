@@ -1,11 +1,11 @@
 //! The manager carrying out Yuna's commands, [`Command`], with what ICCCM and EWMH make follow
-//! from each; the selections' and the drags' commands go on to `xwayland/bridge.rs` and
-//! `xwayland/xdnd.rs`.
+//! from each; the selections' and the drags' commands go on to `bridge.rs` and
+//! `xdnd.rs`.
 //!
 //! It is apart from X11's events (`x11_events.rs`), so that what Yuna asks of the manager and
 //! what X11 tells it read one at a time. `serve.rs` takes the commands at each turn and
 //! between X11's events, and `x11_events.rs` before it answers a selection request; what Yuna
-//! owes is `owed.rs`'s; the state they change is the parent module's.
+//! owes is `owed.rs`'s; the state they change is `lib.rs`'s.
 
 use std::collections::HashSet;
 
@@ -20,11 +20,11 @@ use uwui_x11::protocol::xproto::{
 use super::messages::{Command, ManagerEvent};
 use super::owed::Sent;
 use super::{CURRENT_TIME, Failure, ICONIC_STATE, Manager, ManagerConnection, NONE, NORMAL_STATE};
-use crate::xwayland::properties::X11Rect;
+use crate::properties::X11Rect;
 
 /// The variable that, in a debug build, makes an X11 manager panic when Yuna asks it to
 /// close a window: what the test of a manager's panic uses
-/// ([ADR-0080](../../../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).
+/// ([ADR-0080](../../../docs/adr/0080-what-survives-a-failure-and-yunas-own-panics.md)).
 /// It is read as each manager starts, and passed down to it (`Manager::panic_on_close`). A
 /// release build has neither the variable nor the panic.
 #[cfg(debug_assertions)]

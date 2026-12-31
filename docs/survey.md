@@ -1440,7 +1440,7 @@ Steam and Discord.
 - **Four faults that others fixed, looked for in Yuna's code**, none there: X11 events read while a
   reply is awaited, then left until the next one comes
   (wlroots [`3ced153d`](https://gitlab.freedesktop.org/wlroots/wlroots/-/commit/3ced153d); Yuna's manager
-  empties its queue before each sleep, `xwayland/manager/serve.rs`); a fullscreen request that changes
+  empties its queue before each sleep, `yuna-xwm/src/serve.rs`); a fullscreen request that changes
   nothing left without its configure
   (sway [`eb64a3501`](https://github.com/swaywm/sway/commit/eb64a3501); read in `shell.rs`, where
   fullscreen goes the way of the maximised state, which alone

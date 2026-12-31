@@ -8,7 +8,7 @@
 //!
 //! It is apart from what each wake does, X11's events in `x11_events.rs` and Yuna's commands
 //! in `commands.rs`, so that the order of one round, and why the manager sleeps where it does,
-//! reads in one place. The state it serves with, [`Manager`], is the parent module's.
+//! reads in one place. The state it serves with, [`Manager`], is `lib.rs`'s.
 
 use std::convert::Infallible;
 
@@ -47,7 +47,7 @@ impl Manager<'_> {
                     self.connection.send_much().await?;
                     // Yuna's commands are taken between events too: a flood of events, which
                     // may last seconds, never keeps them waiting, nor reads as the stall Yuna's
-                    // watchdog ends (`xwayland/mod.rs`).
+                    // watchdog ends (yuna-core's `xwayland/mod.rs`).
                     self.take_commands().await?;
                     self.shared.pause().await;
                 }
