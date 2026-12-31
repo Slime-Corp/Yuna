@@ -318,7 +318,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`congestion.rs`](../crates/yuna-core/src/congestion.rs) | the clients that stop reading |
 | [`virtual_input/`](../crates/yuna-core/src/virtual_input/mod.rs) | the virtual keyboards and pointers of agents' seats' clients, and their keymaps |
 | [`locks.rs`](../crates/yuna-core/src/locks.rs) | the lock of what Yuna's thread alone holds |
-| [`security_context.rs`](../crates/yuna-core/src/security_context.rs) | `wp-security-context-v1`: sandboxes' sockets, and which clients see the sensitive protocols |
+| [`security_context.rs`](../crates/yuna-core/src/security_context.rs) | `wp-security-context-v1`: sandboxes' sockets |
 | [`selection/`](../crates/yuna-core/src/selection/mod.rs) | the clipboard, the primary selection, data control and a drag's data; the selections Yuna holds itself |
 | [`flights.rs`](../crates/yuna-core/src/drawing/flights.rs), [`render/watch.rs`](../crates/yuna-core/src/drawing/render/watch.rs) | a frame from its drawing to its end, with Vulkan while the GPU draws it; the task that waits for the GPU |
 | [`recovery.rs`](../crates/yuna-core/src/drawing/recovery.rs) | what follows a frame that failed: the output drawn again, the GPU opened again if it was lost |

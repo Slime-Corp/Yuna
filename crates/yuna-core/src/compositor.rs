@@ -1632,11 +1632,11 @@ impl Compositor {
         self.state.window_colours(window)
     }
 
-    /// How many surfaces colour management keeps a record of: each that has had a colour
-    /// management surface, while it lives (ADR-0159). For tests.
+    /// How many surfaces, and how many objects, colour management keeps a record of: each surface
+    /// that has had a colour management surface, while it lives (ADR-0159). For tests.
     #[doc(hidden)]
-    pub fn colour_surface_records(&self) -> usize {
-        self.state.colour.surface_records()
+    pub fn colour_records(&self) -> (usize, usize) {
+        self.state.colour.records()
     }
 
     /// How many objects that ask activation tokens Yuna keeps a record of. For tests.

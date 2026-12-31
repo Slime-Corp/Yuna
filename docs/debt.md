@@ -237,8 +237,9 @@ read again.
 
 ## Colours
 
-- A client may make any number of `color-management-v1` feedback objects: each is a map entry,
-  made and dropped in constant time, which Yuna checks after every arrangement. Kept: the
+- A client may make any number of `color-management-v1` objects: each is a map entry, made and
+  dropped in constant time, and a feedback object is checked after every arrangement. The maps
+  keep their greatest size until the seat closes, M2.15's last part. Kept: the
   protocol has no graceful refusal, wayland-server bounds no count of objects, and a cap per
   client would end the client ([ADR-0047](adr/0047-color-management-v1-kwins-list.md)).
 - An HDR output's captures show its clients' values unconverted: nothing is drawn in its

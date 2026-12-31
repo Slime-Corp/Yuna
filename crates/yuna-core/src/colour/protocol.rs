@@ -499,9 +499,14 @@ impl Colour {
         Some(&record.description)
     }
 
-    /// How many surfaces it keeps a record of.
-    pub(crate) fn surface_records(&self) -> usize {
-        self.surfaces.len()
+    /// How many surfaces, and how many objects, it keeps a record of.
+    pub(crate) fn records(&self) -> (usize, usize) {
+        let objects = self.outputs.len()
+            + self.feedbacks.len()
+            + self.creators.len()
+            + self.descriptions.len()
+            + self.surface_objects.len();
+        (self.surfaces.len(), objects)
     }
 
     /// The `wp_color_management_output_v1` of `output`, each to be told that its colours changed.
