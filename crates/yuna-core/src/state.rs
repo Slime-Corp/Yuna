@@ -17,9 +17,9 @@ use smithay::desktop::PopupManager;
 use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
-    TraversalAction, add_pre_commit_hook, get_parent, get_role, give_role, is_sync_subsurface,
-    with_states, with_surface_tree_downward,
+    BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
+    SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent, get_role, give_role,
+    is_sync_subsurface, with_states, with_surface_tree_downward,
 };
 use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
@@ -625,6 +625,7 @@ impl State {
                     self.viewport_applied(surface, states);
                 }
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+                bound_damage(&mut attributes.current().damage);
                 let assigned = &attributes.current().buffer;
                 content |= assigned.is_some();
                 if matches!(assigned, Some(BufferAssignment::Removed)) {
@@ -704,6 +705,35 @@ impl State {
     pub(crate) fn output_of_object(&self, output: &yuna_wayland::ObjectId) -> Option<OutputId> {
         self.output_objects.output_of(output)
     }
+}
+
+/// The most rectangles of damage that a surface's state holds once applied: past it they are joined
+/// ([`bound_damage`]). Each is compared with those that a frame gathered already, so that a client that
+/// damages its window piece by piece, 100,000 a second, would cost the others their frame. A
+/// toolkit gives a few, a terminal one a line.
+const MAX_DAMAGE_RECTS: usize = 256;
+
+/// Joins `damage` past [`MAX_DAMAGE_RECTS`]: what its client gave on its surface into one
+/// rectangle, what it gave on its buffer into another. More is drawn again than changed, never less.
+fn bound_damage(damage: &mut Vec<Damage>) {
+    if damage.len() <= MAX_DAMAGE_RECTS {
+        return;
+    }
+    let (mut on_surface, mut on_buffer) = (None, None);
+    for given in damage.drain(..) {
+        match given {
+            Damage::Surface(rect) => {
+                on_surface = Some(on_surface.map_or(rect, |joined| rect.merge(joined)));
+            }
+            Damage::Buffer(rect) => {
+                on_buffer = Some(on_buffer.map_or(rect, |joined| rect.merge(joined)));
+            }
+        }
+    }
+    damage.extend(on_surface.map(Damage::Surface));
+    damage.extend(on_buffer.map(Damage::Buffer));
+    // The room that the flood took.
+    damage.shrink_to(MAX_DAMAGE_RECTS);
 }
 
 /// The highest surface of the tree of `surface`, itself or above it, whose state applied with that
@@ -1132,3 +1162,38 @@ impl LayerShellDispatch for State {
 
 smithay::delegate_dispatch2!(State);
 yuna_wayland::delegate_layer_shell!(State);
+
+#[cfg(test)]
+mod tests {
+    use smithay::utils::Rectangle;
+
+    use super::*;
+
+    fn on_buffer(x: i32, y: i32, side: i32) -> Damage {
+        Damage::Buffer(Rectangle::new((x, y).into(), (side, side).into()))
+    }
+
+    #[test]
+    fn damage_is_joined_past_its_bound_and_loses_nothing() {
+        let given = || (0..256).map(|n| on_buffer(n, 2 * n, 1));
+        let mut damage: Vec<Damage> = given().collect();
+        bound_damage(&mut damage);
+        assert!(
+            damage.iter().eq(&given().collect::<Vec<_>>()),
+            "at the bound, as it was given"
+        );
+
+        let on_surface = || Damage::Surface(Rectangle::new((7, 8).into(), (9, 10).into()));
+        damage.push(on_surface());
+        bound_damage(&mut damage);
+        let whole = Damage::Buffer(Rectangle::new((0, 0).into(), (256, 511).into()));
+        assert_eq!(damage, [on_surface(), whole]);
+
+        // Clients damage everything with sizes that end past the last number.
+        let mut damage: Vec<Damage> = (0..100_000).map(|_| on_buffer(5, 5, i32::MAX)).collect();
+        bound_damage(&mut damage);
+        let to_the_end = i32::MAX - 5;
+        assert_eq!(damage, [on_buffer(5, 5, to_the_end)]);
+        assert!(damage.capacity() <= 2 * MAX_DAMAGE_RECTS);
+    }
+}

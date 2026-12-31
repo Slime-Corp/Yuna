@@ -201,7 +201,8 @@ read again.
   ([ADR-0136](adr/0136-a-client-that-stops-reading-1-mib-and-its-motion-merged.md)). The owner
   accepted it until Stage 2a bounds it
   ([ADR-0147](adr/0147-a-seat-connects-256-clients-at-most.md)): Yuna knows
-  which clients are congested, and M2.15 (the other protocols) brings per-client budgets. One
+  which clients are congested, but libwayland tells no one how much each was sent and did not read.
+  Paid at Stage 2a, M2.25 (Wayland's wire), which counts it. One
   program may still open 256 connections on each seat it reaches: a bound per process follows
   Stage 2's client identity
   ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md)
@@ -229,7 +230,7 @@ read again.
 
 - A client may make any number of `color-management-v1` objects: each is a map entry, made and
   dropped in constant time, and a feedback object is checked after every arrangement. The maps
-  keep their greatest size until the seat closes, M2.15's last part. Kept: the
+  keep their greatest size until the seat closes, as those of the other protocols do. Kept: the
   protocol has no graceful refusal, wayland-server bounds no count of objects, and a cap per
   client would end the client ([ADR-0047](adr/0047-color-management-v1-kwins-list.md)).
 - An HDR output's captures show its clients' values unconverted: nothing is drawn in its
@@ -239,8 +240,6 @@ read again.
   with games' VRR, once wayland-protocols has version 3.
 - Presentation feedback of a commit that another replaced before a frame, without asking feedback itself, is told the refresh of
   that other's content, where the protocol says discarded. As Smithay did, kept when the protocol left it (M2.15).
-- A client may pile up presentation feedback on a surface that never commits, or on a synchronised subsurface whose parent never
-  does: each is an entry, kept until the surface goes. Paid with the budgets of each client, the last part of M2.15.
 
 ## VRR
 
@@ -571,15 +570,13 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - A `clipboard get` of a Wayland program that closes its pipe at once answers empty data, as a
   paste would: nothing tells a refusal from an empty copy. Kept: Wayland gives a source no way to
   refuse.
-- Yuna's writes of an agent's text, and the transfers between X11 and Wayland, are bounded per
-  seat, not per program: 8 at once, each ended after 5 s without progress. A Wayland client that
-  starts 8 reads and never drains them holds every other program's paste of the agent's text, or
-  of X11 data, up to that limit, at a time; an X11 program that starts 8 requests, the same for
-  X11. It is one seat and one user's programs. An offer a client keeps keeps the text it offered,
-  256 KiB at most, until the client destroys it. Paid at Stage 2a, M2.15 (the other protocols), with
-  per-client budgets
-  ([ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md) item
-  15).
+- The transfers between X11 and Wayland are bounded per seat, not per program: 8 at once each way,
+  each ended after 5 s without progress. A Wayland client that starts 8 reads of X11 data and never
+  drains them holds every other program's paste of it, up to that limit, at a time; an X11 program
+  that starts 8 requests, the same for X11, and for its reads of an agent's text, which count as one
+  client's. It is one seat and one user's programs. Paid at Stage 2a, M2.17 (the X11 manager).
+- An offer that a client keeps keeps the text it offered, an agent's, 256 KiB at most, until the client
+  destroys it. Kept: a client's memory of its own is worth as much.
 - A press aimed at a capture is let through when what it aims at changed and is not drawn yet: Yuna
   looks at what it drew, and a program's commit waits for the output's next refresh. It is the
   refresh in which a hand would miss it too. Kept: counting commits would refuse every press on an
@@ -980,8 +977,7 @@ Yuna's code were not traced, but where one is named.
   tells no more.
 - The bound on the MIME types made known to X11, 4,096 (`MAX_X11_MIME_ATOMS`), is the seat's, not
   each program's: one that offers thousands of invented types keeps the others from offering X11 a
-  type it never saw, until Xwayland starts again. Paid at Stage 2a, M2.15 (the other protocols),
-  with per-client budgets.
+  type it never saw, until Xwayland starts again. Paid at Stage 2a, M2.17 (the X11 manager).
 - An X11 requestor window the manager does not follow, given a Wayland selection through INCR,
   keeps the manager's `PropertyChange` mask for its life: its property changes wake the manager,
   which leaves them. Kept: the wakes are harmless.
@@ -1217,8 +1213,8 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
   Stage 2c ([the rules](rules/captures.md#not-built-yet)): paid there.
 - Reordering what an output shows sends the fewest moves, but the scene applies each by walking
   its siblings: a client that shuffles thousands of subsurfaces at each commit costs the square of
-  their number. ADR-0164 bounds them at 4,096. Paid, if a measure shows a cost, at M2.15 (budgets
-  per client).
+  their number. ADR-0164 bounds them at 4,096. Paid, if a measure shows a cost, at Stage 2a,
+  M2.16 (the store), which sets that bound.
 - Reading an output's popups allocates at each frame that shows some: Smithay lists them in a
   vector, though Yuna keeps the room of its own list. Paid at Stage 2a, M2.13 (xdg-shell and popups),
   which keeps them itself.

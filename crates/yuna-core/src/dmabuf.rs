@@ -406,7 +406,7 @@ impl LinuxDmabufDispatch for State {
         };
         match request {
             DmabufRequest::Destroy => {}
-            DmabufRequest::CreateParams { id } => global.protocol.params_created(id.id()),
+            DmabufRequest::CreateParams { id } => global.protocol.params_created(&id.into_handle()),
             // One device reads the buffers of every surface.
             DmabufRequest::GetDefaultFeedback { id }
             | DmabufRequest::GetSurfaceFeedback { id, .. } => {

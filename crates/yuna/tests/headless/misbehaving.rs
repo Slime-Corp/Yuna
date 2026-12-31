@@ -746,6 +746,62 @@ fn ten_thousand_commits_between_two_boundaries_draw_one_frame() {
     the_others_go_on(&mut compositor, start, &mut sentinel);
 }
 
+/// The [ROADMAP's scenario](../../../docs/ROADMAP.md#architecture-and-stability-scenarios): for a second,
+/// a client damages its window 100,000 times, piece by piece, with a new buffer each boundary. One
+/// round is enough for the sentinel, whose requests come after the flood's: each of its commits makes
+/// its own boundary, and the flood's window shows its last content whole.
+#[test]
+fn a_hundred_thousand_damages_a_second_delay_no_other_client() {
+    /// The refreshes of a second, and the damages of each: 100,080 in all.
+    const BOUNDARIES: u64 = 240;
+    const PIECES: i32 = 417;
+    /// Its window's buffer: each piece is two rows of it.
+    const SIZE: (i32, i32) = (64, 2 * PIECES);
+    let mut compositor = manual_compositor();
+    let start = compositor.now();
+    let mut sentinel = sentinel(&mut compositor, start);
+    let mut client = Client::connect(&mut compositor);
+    let w = open_and_commit(&mut compositor, &mut client, BLUE);
+    advance_to(&mut compositor, &mut client, boundary(start, 2));
+
+    let surface = client.window(w).surface.clone();
+    for n in 1..=BOUNDARIES {
+        let (colour, shown) = if n % 2 == 0 {
+            (RED, RED_PIXEL)
+        } else {
+            (GREEN, GREEN_PIXEL)
+        };
+        client.attach_without_damage(&surface, SIZE, colour);
+        for piece in 0..PIECES {
+            surface.damage_buffer(0, 2 * piece, SIZE.0, 2);
+        }
+        client.commit(w);
+        client.send();
+        let frames = sentinel.client.window(sentinel.window).frames.len();
+        sentinel.client.request_frame(sentinel.window);
+        sentinel.client.commit(sentinel.window);
+        sentinel.client.send();
+        compositor
+            .dispatch(Some(Duration::ZERO))
+            .expect("the compositor dispatches");
+        let aimed = boundary(start, 2 + n);
+        advance_to(&mut compositor, &mut sentinel.client, aimed);
+        assert_eq!(
+            sentinel.client.window(sentinel.window).frames[frames..],
+            [millis(aimed - LEAD)],
+            "boundary {n} of the flood"
+        );
+        // It hears that its buffers are free.
+        client.roundtrip(&mut compositor);
+        if n % 48 < 2 {
+            let last_row = 24 + SIZE.1 * 3 / 2 - 2;
+            assert_eq!(pixel(&mut compositor, 1940, 30), shown);
+            assert_eq!(pixel(&mut compositor, 1940, last_row), shown);
+        }
+    }
+    the_others_go_on(&mut compositor, start, &mut sentinel);
+}
+
 /// A client that never reads its socket, and keeps asking for answers, fills its connection's
 /// buffers: the display drops it once the 1 MiB it buffers for the client cannot take the next
 /// event (ADR-0136), and the others go on. Each `wl_display.sync` is answered by two events of 12

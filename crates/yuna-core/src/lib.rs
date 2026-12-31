@@ -119,7 +119,10 @@ pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
 pub use screencopy::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
 pub use seats::{MAX_CLIENTS_PER_SEAT, ServedSeat};
 pub use security_context::MAX_SANDBOXES_PER_SEAT;
-pub use selection::{AGENT_MIME_TYPES, CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES, SelectionRead};
+pub use selection::{
+    AGENT_MIME_TYPES, CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES, MAX_CLIPBOARD_WRITES_PER_CLIENT,
+    SelectionRead,
+};
 pub use shell::{MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT};
 pub use sources::Sources;
 pub use state::{AGENT_SEAT, OWNER_SEAT};
