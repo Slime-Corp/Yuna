@@ -19,7 +19,6 @@ pub(crate) mod protocol;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use smithay::output::Output;
 use smithay::wayland::compositor::{TraversalAction, get_role, with_surface_tree_downward};
 use smithay::wayland::shell::xdg::XDG_POPUP_ROLE;
 use wayland_protocols::wp::color_management::v1::server::{
@@ -152,11 +151,9 @@ pub struct SurfaceColourDescription {
 
 impl State {
     /// The record an output announces, if Yuna has it.
-    pub(crate) fn output_record(&self, output: &Output) -> Option<Arc<Record>> {
-        self.outputs
-            .iter()
-            .find(|o| o.output == *output)
-            .map(|o| o.colour.clone())
+    pub(crate) fn output_record(&self, output: OutputId) -> Option<Arc<Record>> {
+        let index = self.output_index(output)?;
+        Some(self.outputs[index].colour.clone())
     }
 
     /// The output whose description `surface` is told to prefer: its window's workspace's,

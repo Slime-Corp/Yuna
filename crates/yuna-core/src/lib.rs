@@ -49,6 +49,7 @@ mod layer_shell;
 mod locking;
 mod locks;
 mod output;
+mod output_objects;
 mod popups;
 mod presentation;
 pub mod rest;

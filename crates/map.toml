@@ -34,7 +34,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 40
+state-fields-from-before = 39
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
@@ -201,13 +201,11 @@ SETUP = { kind = "fatal-or-signal", reason = "the panic hook that aborts, and Yu
 files = [
     "crates/yuna-core/src/drawing/capture.rs",
     "crates/yuna-core/src/colour/mod.rs",
-    "crates/yuna-core/src/colour/protocol.rs",
     "crates/yuna-core/src/dialog.rs",
     "crates/yuna-core/src/dmabuf.rs",
     "crates/yuna-core/src/drawing/frames.rs",
     "crates/yuna-core/src/input.rs",
     "crates/yuna-core/src/locking.rs",
-    "crates/yuna-core/src/output.rs",
     "crates/yuna-core/src/popups.rs",
     "crates/yuna-core/src/drawing/render.rs",
     "crates/yuna-core/src/drawing/render/x11_surface.rs",
@@ -283,6 +281,8 @@ paths = [
     "crates/yuna-core/src/activation/protocol.rs",
     "crates/yuna-core/src/activation/protocol",
     "crates/yuna-core/src/layer_shell",
+    "crates/yuna-core/src/output_objects/protocol.rs",
+    "crates/yuna-core/src/output_objects/protocol",
     "crates/yuna-core/src/presentation/protocol.rs",
     "crates/yuna-core/src/session_lock",
     "crates/yuna-core/src/seat_protocol.rs",
@@ -324,7 +324,7 @@ xdg_shell_state = { crate = "yuna-core", until = "M2.13" }
 _xdg_decoration_state = { crate = "yuna-core", until = "M2.13" }
 shm_state = { crate = "yuna-wayland", until = "M2.16" }
 serving = { crate = "yuna-core", until = "M2.19", reason = "the seat with all that follows it, in the place of seven fields, which the core holds whole" }
-_output_manager_state = { crate = "yuna-core", until = "M2.15" }
+output_objects = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 presentation = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 dmabuf_state = { crate = "yuna-wayland", until = "M2.15" }
 dmabuf_offer = { crate = "yuna-wayland", until = "M2.15" }

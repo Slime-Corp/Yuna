@@ -290,9 +290,10 @@ what it holds. Each module's documentation gives its contracts.
 |---|---|
 | [`compositor.rs`](../crates/yuna-core/src/compositor.rs) | `Compositor`, the public face: the event loop, the display and `State`; a round; its one seat closed, outputs added and removed |
 | [`command.rs`](../crates/yuna-core/src/command.rs) | `yuna-ipc`'s commands turned into the layout's operations for their caller's seat, or, to close a window, a request to its client |
-| [`state.rs`](../crates/yuna-core/src/state.rs) | `State`, and the handlers that are not the shell's: surfaces, shared memory, outputs, cursors |
+| [`state.rs`](../crates/yuna-core/src/state.rs) | `State`, and the handlers that are not the shell's: surfaces, shared memory, cursors |
 | [`clock.rs`](../crates/yuna-core/src/clock.rs) | the deadlines that `yuna-clock` holds for the frame loop |
 | [`output.rs`](../crates/yuna-core/src/output.rs) | the outputs: their screen, mode, image and damage; added, changed and removed |
+| [`output_objects.rs`](../crates/yuna-core/src/output_objects.rs) | `wl_output` and `xdg-output`: what clients are told of the outputs, and each surface of those it is on, a module [in the new shape](#the-boundary) |
 | [`frames.rs`](../crates/yuna-core/src/drawing/frames.rs) | the frame loop |
 | [`showing.rs`](../crates/yuna-core/src/showing.rs) | a frame drawn, from its screen to its refresh: promised, refused, or given again to a busy screen; what a screen tells |
 | [`frame_record.rs`](../crates/yuna-core/src/frame_record.rs) | each seat's record of its frames, inputs and commits: three rings, written in place |

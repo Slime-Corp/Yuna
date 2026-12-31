@@ -1127,7 +1127,7 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 50 fields implements 11 of Smithay's handler traits on
+- One `State` of 50 fields implements 9 of Smithay's handler traits on
   2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).

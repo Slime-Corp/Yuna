@@ -12,7 +12,7 @@
 //! changed since the session's last frame: all of it for the first.
 //! A session that asks cursors painted has what shows at the pointer (`at_pointer.rs`), whose changes
 //! are news to it. The sessions of a cursor alone are stopped. No window is captured: a toplevel source needs
-//! `ext-foreign-toplevel-list-v1`, which Yuna does not offer.
+//! `ext-foreign-toplevel-list-v1`, which Yuna does not offer. The manager of outputs' sources is Yuna's own.
 
 #![expect(
     unsafe_code,
@@ -21,20 +21,21 @@
 
 use std::time::Duration;
 
-use smithay::output::Output;
 use smithay::utils::{Buffer, Rectangle, Transform};
 use smithay::wayland::image_capture_source::{
-    ImageCaptureSource, ImageCaptureSourceHandler, ImageCaptureSourceState,
-    OutputCaptureSourceHandler, OutputCaptureSourceState,
+    ImageCaptureSource, ImageCaptureSourceData, ImageCaptureSourceHandler, ImageCaptureSourceState,
 };
 use smithay::wayland::image_copy_capture::{
     BufferConstraints, CaptureFailureReason, Frame, FrameRef, ImageCopyCaptureHandler,
     ImageCopyCaptureState, Session, SessionRef,
 };
 use smithay::wayland::shm::with_buffer_contents_mut;
-use wayland_server::Resource;
+use wayland_protocols::ext::image_capture_source::v1::server::ext_output_image_capture_source_manager_v1::{
+    self, ExtOutputImageCaptureSourceManagerV1,
+};
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_shm::Format;
+use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 use yuna_types::{OutputId, PixelRect};
 
 use crate::OutputMode;
@@ -62,7 +63,6 @@ pub(crate) const FORMATS: [Format; 2] = [Format::Argb8888, Format::Xrgb8888];
 /// The three protocol states, kept by [`State`].
 pub(crate) struct ScreencopyState {
     _sources: ImageCaptureSourceState,
-    output_sources: OutputCaptureSourceState,
     copy: ImageCopyCaptureState,
     /// Each live session, its output, and its last frame; none before its first.
     sessions: Vec<(Session, OutputId, Option<LastCopy>)>,
@@ -71,11 +71,9 @@ pub(crate) struct ScreencopyState {
 impl ScreencopyState {
     /// Announces the globals to every client but the sandboxed ones.
     pub(crate) fn new(display: &wayland_server::DisplayHandle) -> ScreencopyState {
+        display.create_global::<State, ExtOutputImageCaptureSourceManagerV1, _>(1, SourceGlobal);
         ScreencopyState {
             _sources: ImageCaptureSourceState::new(),
-            output_sources: OutputCaptureSourceState::new_with_filter::<State, _>(
-                display, is_trusted,
-            ),
             copy: ImageCopyCaptureState::new_with_filter::<State, _>(display, is_trusted),
             sessions: Vec::new(),
         }
@@ -311,17 +309,52 @@ impl State {
 
 impl ImageCaptureSourceHandler for State {}
 
-impl OutputCaptureSourceHandler for State {
-    fn output_capture_source_state(&mut self) -> &mut OutputCaptureSourceState {
-        &mut self.screencopy.output_sources
+/// The global's data.
+pub(crate) struct SourceGlobal;
+
+impl GlobalDispatch<ExtOutputImageCaptureSourceManagerV1, SourceGlobal> for State {
+    fn bind(
+        _: &mut State,
+        _: &DisplayHandle,
+        _: &Client,
+        resource: New<ExtOutputImageCaptureSourceManagerV1>,
+        _: &SourceGlobal,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        data_init.init(resource, ());
     }
 
-    fn output_source_created(&mut self, source: ImageCaptureSource, output: &Output) {
-        if let Some(found) = self.outputs.iter().find(|o| o.output == *output) {
-            source
-                .user_data()
-                .insert_if_missing(|| SourceOutput(found.id));
+    fn can_view(client: Client, _: &SourceGlobal) -> bool {
+        is_trusted(&client)
+    }
+}
+
+/// The sources of outputs: Yuna's own, as Smithay's reads the output of its own `wl_output`; the sources
+/// themselves stay Smithay's, whose sessions read them.
+impl Dispatch<ExtOutputImageCaptureSourceManagerV1, ()> for State {
+    fn request(
+        state: &mut State,
+        _: &Client,
+        _: &ExtOutputImageCaptureSourceManagerV1,
+        request: ext_output_image_capture_source_manager_v1::Request,
+        _: &(),
+        _: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        use ext_output_image_capture_source_manager_v1::Request;
+        let Request::CreateSource { source, output } = request else {
+            return;
+        };
+        let made = ImageCaptureSource::new();
+        let output = yuna_wayland::ObjectId::from_raw(output.id());
+        // One of an output gone shows none: its sessions are stopped.
+        if let Some(output) = state.output_of_object(&output) {
+            made.user_data().insert_if_missing(|| SourceOutput(output));
         }
+        let data = ImageCaptureSourceData {
+            source: made.clone(),
+        };
+        made.add_instance(&data_init.init(source, data));
     }
 }
 

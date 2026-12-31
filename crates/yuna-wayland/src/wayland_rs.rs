@@ -7,6 +7,7 @@
 
 mod activation;
 mod fractional_scale;
+mod output;
 mod presentation;
 mod seat;
 mod session_lock;
@@ -15,6 +16,7 @@ mod virtual_input;
 
 pub use activation::create_activation_global;
 pub use fractional_scale::create_fractional_scale_global;
+pub use output::{create_output_global, create_xdg_output_global};
 pub use presentation::create_presentation_global;
 pub use seat::{create_cursor_shape_global, create_seat_global};
 pub use session_lock::create_session_lock_global;
@@ -93,6 +95,11 @@ impl Display {
     pub fn flush_client(&self, client: &ClientId) -> bool {
         let raw = client.raw();
         raw.is_none_or(|raw| ClientWriter::new(&self.handle).write(raw))
+    }
+
+    /// The object of `id`, while it lives.
+    fn resource<R: Resource>(&self, id: &ObjectId) -> Option<R> {
+        R::from_id(&self.handle, id.raw()?.clone()).ok()
     }
 
     /// Closes the connection of `client`.
