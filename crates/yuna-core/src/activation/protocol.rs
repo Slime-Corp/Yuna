@@ -183,7 +183,15 @@ impl Activation {
         self.asked.remove(object);
     }
 
+    /// How many objects it keeps a record of.
+    pub(crate) fn objects(&self) -> usize {
+        self.asked.len()
+    }
+
     /// The origin of the token whose text is `text`, if Yuna gave it and it was not used: it is now.
+    ///
+    /// It reads every token kept, which nearly always are a few: at worst 64 for each of a seat's 256
+    /// clients, and those of clients gone.
     pub(crate) fn take(&mut self, text: &str) -> Option<TokenOrigin> {
         let token = Token::read(text)?;
         let (client, at) = self.kept.iter().find_map(|(client, tokens)| {

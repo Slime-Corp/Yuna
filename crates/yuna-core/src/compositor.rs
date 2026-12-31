@@ -1617,6 +1617,12 @@ impl Compositor {
         self.state.colour.surfaces.len()
     }
 
+    /// How many objects that ask activation tokens Yuna keeps a record of. For tests.
+    #[doc(hidden)]
+    pub fn activation_token_records(&self) -> usize {
+        self.state.activation.objects()
+    }
+
     /// The layout model, to read. Windows' ids start at 1 and increase in the order they map.
     pub fn layout(&self) -> &Layout {
         &self.state.layout
