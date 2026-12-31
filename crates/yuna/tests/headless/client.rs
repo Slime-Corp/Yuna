@@ -390,6 +390,12 @@ impl Client {
             .then(|| self.add_toplevel(surface, xdg_surface))
     }
 
+    /// Makes an `xdg_toplevel` on the `xdg_surface` of `window`, without a decoration object nor a record.
+    pub fn create_undecorated_toplevel(&mut self, window: usize) {
+        let xdg_surface = &self.state.windows[window].xdg_surface;
+        xdg_surface.get_toplevel(&self.queue.handle(), window);
+    }
+
     /// Records a new window: an `xdg_toplevel` on `xdg_surface`, with a decoration object.
     fn add_toplevel(
         &mut self,

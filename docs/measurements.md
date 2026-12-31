@@ -33,6 +33,39 @@ the GPU's. The start's times say nothing under that load, and are to be measured
 `--phase soak`, ten `yuna mcp` with a seat and Alacritty each, 300 s at rest: nothing grew. The seats' Yunas held 308.2 MiB of their own
 at first and 302.5 at the end. Not measured: the memory of a seat while its buses run.
 
+## M2.17 — Yuna's memory at rest on lavapipe (2026-12-31)
+
+`yuna --headless --output 3840x2160@120,1`, a release build of the parity shell, each figure of the table on its own machine of
+GitHub's: the `Anonymous` of `/proc/<pid>/smaps` summed 4 s after the start, the median of nine runs. *By value*: the same commit,
+the parameters of `entry.frag`'s functions `const`.
+
+| Commit | As it was, KiB | By value | Change |
+|---|---:|---:|---:|
+| `1930df89` | 21,804 | 21,140 | −664 |
+| `f4e285dd` | 21,756 | 21,328 | −428 |
+| `c1e063e1` | 21,600 | 21,104 | −496 |
+| `44f76db6` | 21,596 | 21,324 | −272 |
+
+The same commit read again on another machine moves by up to 240 KiB, and so may a change that has nothing to do with memory, the
+heap growing in steps: the gain is one of the four together, not a figure for each. The parity baseline, `910898b7`, takes 21,348
+(seven runs, on another machine still). The shader does not explain what was added since: `1930df89` has the baseline's.
+
+One run on each machine, at every commit, takes some 6 MiB more: most likely the first, Mesa's cache of shaders still empty. The
+medians are those of runs that found it full. The real GPUs' drivers were not measured.
+
+## M2.13 — Menus in Yuna's own store (2026-12-31)
+
+The parity script's CI tier on GitHub's runner (AMD EPYC 7763), 400 runs (seed `1798735814540072497`), the pinned baseline
+`910898b`, where Smithay keeps the menus, against `90b78b5`. **Parity holds**: no figure is worse. `menus` is a window that draws
+under two menus and a submenu; `scaled` has no menu, and shows what the other work since the baseline is worth.
+
+| Scenario | Figure, Yuna's part of a frame | Base | Head | Change |
+|---|---|---:|---:|---:|
+| `menus` | instructions | 141,658 | 119,741 | -15.5 % |
+| `menus` | allocations | 34.9 | 24.6 | -29.4 % |
+| `scaled` | instructions | 107,252 | 97,359 | -9.2 % |
+| `scaled` | allocations | 20 | 19 | -5.0 % |
+
 ## M2.24 — Yuna on its own event loop (2026-12-30)
 
 `nix develop .#parity -c cargo run --release -p yuna-bench -- parity run --base 62a08b3 --head 921530e --scenario idle,partial,many,input`,
@@ -2081,6 +2114,24 @@ No bound on a debug round's CPU time tells the slice from one huge round under l
 now checks that at most 2 rounds in a row, each begun when the sentinel's frame was due, end
 without it, and prints the frames a second; the 16 ms a round stays checked in a release build
 alone.
+
+Since 2026-12-31 a round that began with the next deadline to come, or while the GPU drew, is excused, for two periods and for
+500 ms in all for one frame: on a slow machine Yuna read the sentinel's commit after its refresh, aimed at the next, and the short
+rounds until it, 3 to 31 of them, were counted. On GitHub's machines, unoptimised, the played screens, this story alone, the loop
+stopped at random for up to 25, 40 or 60 ms: 24 runs of 24 pass, the most excused for one frame 6.5 ms of deadlines and none of the
+GPU. How much a loaded processor adds to what lavapipe draws was not measured. Faults put in while the managers have more to do, each
+failed by the story:
+
+| Fault | Rounds in a row |
+|---|---:|
+| No deadline served | 12,167 |
+| Each refresh put off by 5 ms, again and again | 1,199 |
+| Half the refreshes late by 66 or 132 ms | 158 and 163 |
+| No frame's end heard for a second (one run of four; in the others it fell outside what the story watches, which proves nothing) | 516, past the 500 ms |
+
+A frame's end missed for one round alone is caught up in the next: the story passes. The longest gap that the story prints holds
+the time its second client takes to connect, when it does not serve the sentinel: 0.5 to 3 s in 12 of the 24 runs, 46 to 157 ms in
+the others.
 
 Yuna's side of XWayland, disturbed, load 20 to 190:
 

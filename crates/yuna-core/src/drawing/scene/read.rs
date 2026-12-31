@@ -329,7 +329,7 @@ impl Reader {
                 .of(&yuna_wayland::ObjectId::from_raw(root.id()))
             {
                 let start = picture.surfaces.len();
-                let surface = popup.shown.wl_surface();
+                let surface = &popup.shown;
                 let bounds = self.read_tree(surface, picture, surfaces);
                 let placed = (popup.at, popup.geometry);
                 let corner = render::popup_surface_corner(drawn.rect, placed, output);

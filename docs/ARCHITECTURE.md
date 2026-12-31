@@ -307,12 +307,12 @@ what it holds. Each module's documentation gives its contracts.
 | [`viewporter.rs`](../crates/yuna-core/src/viewporter.rs) | `wp_viewporter`: which part of its buffer a surface shows, and how large, a module [in the new shape](#the-boundary) |
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`explicit_sync.rs`](../crates/yuna-core/src/explicit_sync.rs) | `linux-drm-syncobj`: the points that clients give with their buffers, a module [in the new shape](#the-boundary); the kernel's timelines (`explicit_sync/timelines.rs`) |
-| [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell` and `xdg-decoration` in front of the layout; `Toplevel`, the record both shells' windows share |
+| [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell`'s windows in front of the layout; `Toplevel`, the record both shells' windows share |
+| [`xdg_shell/`](../crates/yuna-core/src/xdg_shell/mod.rs) | `xdg-shell`, with `xdg-decoration` and `xdg-dialog-v1` ([rules](rules/xdg-shell.md)): what programs say of their windows and menus, and their configures, a module [in the new shape](#the-boundary) |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
 | [`session_lock/`](../crates/yuna-core/src/session_lock/mod.rs), [`locking.rs`](../crates/yuna-core/src/locking.rs) | `ext-session-lock-v1` ([rules](rules/session-lock.md)): who holds the lock and its surfaces, a module [in the new shape](#the-boundary); what a lock does to the picture, the captures and the input |
-| [`popups.rs`](../crates/yuna-core/src/popups.rs) | `xdg_popup`: the store of those open, placement, grabs, dismissal |
+| [`popups.rs`](../crates/yuna-core/src/popups.rs) | the popups: the store of those open, placement, grabs, dismissal |
 | [`activation.rs`](../crates/yuna-core/src/activation.rs) | `xdg-activation-v1`: tokens, activation, urgent windows |
-| [`dialog.rs`](../crates/yuna-core/src/dialog.rs) | `xdg-dialog-v1`: the modal hint, read and not used yet |
 | [`seats.rs`](../crates/yuna-core/src/seats.rs) | the seat served, the owner's or an agent's, and its clients |
 | [`input.rs`](../crates/yuna-core/src/input.rs) | pointer and keyboard input on an agent's seat, and what is under a place |
 | [`touch.rs`](../crates/yuna-core/src/touch.rs) | the fingers that an agent puts on its seat's touchscreen |
@@ -658,8 +658,8 @@ screen; a token that Yuna does not keep does nothing. An X11 window's
 `_NET_STARTUP_ID` may name a token, and its client's `_NET_ACTIVE_WINDOW` is an activation without
 one ([An X11 window's life](#an-x11-windows-life)).
 
-[`dialog.rs`](../crates/yuna-core/src/dialog.rs) offers `xdg-dialog-v1`. Dialogs open on their
-parent through `xdg_toplevel.set_parent`; the modal hint is read, and nothing uses it yet.
+Dialogs open on their parent through `xdg_toplevel.set_parent`; `xdg-dialog-v1`'s modal hint is read, and nothing uses it
+yet.
 
 ### Outputs
 
@@ -989,8 +989,8 @@ Smithay's surface data ([`waits.rs`](../crates/yuna-core/src/waits.rs),
   the core applies them before the request returns. Its checks of a commit run before Smithay applies it,
   but for a viewport's source, checked against the buffer that the commit brought.
 - When the surface is destroyed, each module drops its record.
-- On it: colour management, the X11 shell, layer-shell, the session's lock, presentation, explicit synchronisation and viewporter, whose state of a commit the core gives
-  Smithay before it takes the buffer, until M2.16. Xdg-shell is still Smithay's, until M2.13.
+- On it: colour management, the X11 shell, xdg-shell, layer-shell, the session's lock, presentation, explicit synchronisation and viewporter, whose state of a commit the core gives
+  Smithay before it takes the buffer, until M2.16.
 
 ### Colours
 

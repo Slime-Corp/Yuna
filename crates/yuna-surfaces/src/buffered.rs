@@ -63,6 +63,11 @@ impl<T: Clone> Buffered<T> {
         &self.current
     }
 
+    /// Whether a commit's copy waits for its apply.
+    pub fn is_waiting(&self) -> bool {
+        !self.copies.is_empty()
+    }
+
     /// The surface committed, and its commit joined update `number`, the number
     /// [`Surfaces::commit`](crate::Surfaces::commit) returned. When pending changed since the last
     /// copy, the copy of update `number` takes it: made if there is none, replaced if a commit

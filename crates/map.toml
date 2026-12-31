@@ -34,7 +34,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 32
+state-fields-from-before = 29
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
@@ -203,7 +203,6 @@ SETUP = { kind = "fatal-or-signal", reason = "the panic hook that aborts, and Yu
 files = [
     "crates/yuna-core/src/drawing/capture.rs",
     "crates/yuna-core/src/colour/mod.rs",
-    "crates/yuna-core/src/dialog.rs",
     "crates/yuna-core/src/dmabuf.rs",
     "crates/yuna-core/src/drawing/frames.rs",
     "crates/yuna-core/src/input.rs",
@@ -238,7 +237,6 @@ files = [
 files = [
     "crates/yuna-core/src/colour/mod.rs",
     "crates/yuna-core/src/compositor.rs",
-    "crates/yuna-core/src/dialog.rs",
     "crates/yuna-core/src/dmabuf.rs",
     "crates/yuna-core/src/drawing/frames.rs",
     "crates/yuna-core/src/input.rs",
@@ -298,6 +296,7 @@ paths = [
     "crates/yuna-core/src/virtual_input/protocol.rs",
     "crates/yuna-core/src/wlr_screencopy/protocol.rs",
     "crates/yuna-core/src/wlr_screencopy/protocol",
+    "crates/yuna-core/src/xdg_shell",
 ]
 
 # Every field of `struct State` in `crates/yuna-core/src/state.rs`: the crate it moves to and the
@@ -327,8 +326,7 @@ departed_clients = { crate = "yuna-wayland", until = "M2.25" }
 client_arrivals = { crate = "yuna-wayland", until = "M2.25" }
 pidfd_refusal_warned = { crate = "yuna-wayland", until = "M2.25" }
 compositor_state = { crate = "yuna-wayland", until = "M2.16" }
-xdg_shell_state = { crate = "yuna-core", until = "M2.13" }
-_xdg_decoration_state = { crate = "yuna-core", until = "M2.13" }
+xdg_shell = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.13); it leaves with State" }
 shm_state = { crate = "yuna-wayland", until = "M2.16" }
 serving = { crate = "yuna-core", until = "M2.19", reason = "the seat with all that follows it, in the place of seven fields, which the core holds whole" }
 output_objects = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
@@ -339,7 +337,6 @@ viewporter = { crate = "yuna-core", until = "M2.19", reason = "a protocol module
 fractional_scale = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 popups = { crate = "yuna-core", until = "M2.13" }
 activation = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
-_xdg_dialog_state = { crate = "yuna-core", until = "M2.13" }
 screencopy = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15), and what its sessions last copied; it leaves with State" }
 wlr_copies = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15), and what its managers last copied; it leaves with State" }
 applied = { crate = "yuna-core", until = "M2.16" }

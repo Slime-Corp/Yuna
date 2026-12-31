@@ -401,9 +401,9 @@ fn popups_misused_take_nothing_down() {
     let second = client.map_popup(&mut compositor, Parent::Popup(first), menu(), BLUE);
     assert!(!client.popup(second).done);
     client.destroy_popup_role(first);
-    // On the surface of the popup on it: `xdg_wm_base.not_the_topmost_popup`.
+    // `xdg_wm_base.not_the_topmost_popup`.
     let error = client.protocol_error(&mut compositor);
-    assert_eq!((error.interface.as_str(), error.code), ("wl_surface", 2));
+    assert_eq!((error.interface.as_str(), error.code), ("xdg_wm_base", 2));
     drop(client);
     next_boundary(&mut compositor, &mut other);
     next_boundary(&mut compositor, &mut other);
@@ -571,12 +571,12 @@ fn a_popup_dismissed_with_the_older_grab_takes_no_grab() {
     assert_rests(&mut compositor);
 }
 
-/// A popup that commits without a buffer is unmapped, which Smithay takes as the end of its role,
-/// its parent forgotten, before Yuna sees the commit. Yuna dismisses it with the popup over it,
-/// sends neither a configure, gives the keyboard its grab held back to the window, and the next
-/// boundary draws the window without them.
+/// A popup that commits without a buffer is unmapped: the popup over it is dismissed, neither is told a
+/// configure, the keyboard its grab held goes back to the window, and the next boundary draws the
+/// window without them. It is not dismissed itself: a commit without a buffer has it configured
+/// again, and it shows again.
 #[test]
-fn a_popup_that_commits_without_a_buffer_is_dismissed_and_drawn_away() {
+fn a_popup_that_commits_without_a_buffer_is_drawn_away_and_may_show_again() {
     let mut compositor = manual_compositor();
     let mut client = Client::connect(&mut compositor);
     let start = compositor.now();
@@ -603,7 +603,7 @@ fn a_popup_that_commits_without_a_buffer_is_dismissed_and_drawn_away() {
 
     client.unmap_popup(p);
     client.roundtrip(&mut compositor);
-    assert!(client.popup(p).done);
+    assert!(!client.popup(p).done);
     assert!(client.popup(over).done);
     assert_eq!(
         (
@@ -618,8 +618,20 @@ fn a_popup_that_commits_without_a_buffer_is_dismissed_and_drawn_away() {
     assert_eq!(pixel(&mut compositor, 41, 41), RED_PIXEL);
     assert_eq!(pixel(&mut compositor, 60, 60), RED_PIXEL);
     client.destroy_popup(over);
+
+    client.commit_popup(p);
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.popup(p).configures.len(), configures.0 + 1);
+    client.ack_popup(p);
+    client.attach_popup(p, 200, 100, GREEN);
+    client.commit_popup(p);
+    client.roundtrip(&mut compositor);
+    advance_to(&mut compositor, &mut client, boundary(start, 4));
+    assert_eq!(pixel(&mut compositor, 41, 41), GREEN_PIXEL);
     client.destroy_popup(p);
     client.roundtrip(&mut compositor);
+    advance_to(&mut compositor, &mut client, boundary(start, 5));
+    assert_eq!(pixel(&mut compositor, 41, 41), RED_PIXEL);
     assert_rests(&mut compositor);
 }
 
@@ -824,4 +836,88 @@ fn a_surface_that_loses_its_role_leaves_its_output() {
     assert_eq!(client.popup(destroyed).on_outputs, 0);
     assert_eq!(client.popup(unmapped).on_outputs, 0);
     assert_eq!(client.subsurface(subsurface).leaves, 1);
+}
+
+/// A menu unmapped, then asked again with a grab, is a new one: it takes the keyboard.
+#[test]
+fn a_popup_shown_again_takes_its_grab() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    client.bind_keyboard(&mut compositor);
+    let p = open_grabbing_popup(&mut compositor, &mut client, Parent::Window(w));
+    let popup_surface = client.popup(p).surface.clone();
+    show(&mut compositor, &mut client, p);
+    assert_eq!(client.keyboard_focus().surface, Some(popup_surface.clone()));
+    client.unmap_popup(p);
+    client.roundtrip(&mut compositor);
+    assert_ne!(client.keyboard_focus().surface, Some(popup_surface.clone()));
+
+    client.grab_popup(p, client.enter_serial());
+    client.commit_popup(p);
+    client.roundtrip(&mut compositor);
+    show(&mut compositor, &mut client, p);
+    assert!(!client.popup(p).done);
+    assert_eq!(client.keyboard_focus().surface, Some(popup_surface));
+}
+
+/// Answers the last configure of `popup` with a first buffer.
+fn show(compositor: &mut Compositor, client: &mut Client, popup: usize) {
+    client.ack_popup(popup);
+    client.attach_popup(popup, 200, 100, GREEN);
+    client.commit_popup(popup);
+    client.roundtrip(compositor);
+}
+
+/// A popup asked on a window whose `wl_surface` is gone is dismissed; its client is not ended.
+#[test]
+fn a_popup_on_a_window_without_its_surface_is_dismissed() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    client.destroy_surface(w);
+    let p = client.create_popup(Parent::Window(w), menu());
+    client.commit_popup(p);
+    client.roundtrip(&mut compositor);
+    assert!(client.popup(p).done);
+}
+
+/// A client that answers no configure is told 64 of them; once it answers one, it is told where its
+/// popup and its window are by then.
+#[test]
+fn configures_past_the_bound_are_told_once_one_is_answered() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    let p = client.open_popup(&mut compositor, Parent::Window(w), menu());
+    for token in 1..=100 {
+        client.reposition_popup(p, menu(), token);
+    }
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.popup(p).configures.len(), 64);
+    client.ack_first_of_popup(p);
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.popup(p).configures.len(), 65);
+    assert_eq!(client.popup(p).repositioned.last(), Some(&100));
+
+    client.ack(w);
+    let answered = client.window(w).configures.len();
+    for k in 0..101 {
+        client.set_fullscreen(w, k % 2 == 0);
+        client.roundtrip(&mut compositor);
+        advance_to(&mut compositor, &mut client, boundary(start, 2 + k));
+    }
+    let configures = &client.window(w).configures;
+    assert_eq!(configures.len(), answered + 64);
+    let first = configures[answered].serial;
+    client.ack_serial(w, first);
+    client.roundtrip(&mut compositor);
+    advance_to(&mut compositor, &mut client, boundary(start, 104));
+    let configures = &client.window(w).configures;
+    assert_eq!(configures.len(), answered + 65);
+    let last = configures.last().expect("the one owed");
+    assert_eq!((last.width, last.height), (2560, 1440));
 }
