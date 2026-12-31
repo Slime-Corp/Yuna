@@ -135,7 +135,10 @@ impl Scene {
             clock: ClockMode::Manual,
             listen: false,
             // The seeds aim at windows in columns.
-            tiling: Tiling::Scrolling,
+            layout: yuna_layout::Options {
+                default_tiling: Tiling::Scrolling,
+                ..yuna_layout::Options::default()
+            },
             ..Config::default()
         })
         .expect("the compositor starts");

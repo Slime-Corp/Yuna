@@ -1,6 +1,7 @@
 # The buffers that clients share through `linux-dmabuf`
 
-Concerns: `crates/yuna-core/src/dmabuf.rs`, `crates/yuna-core/src/dmabuf`, `crates/yuna-wayland/src/linux_dmabuf.rs`
+Concerns: `crates/yuna-core/src/dmabuf.rs`, `crates/yuna-core/src/dmabuf`, `crates/yuna-wayland/src/linux_dmabuf.rs`,
+`crates/yuna-render/src/dmabuf.rs`, `crates/yuna-render/src/video.rs`, `crates/yuna-core/src/drawing/video_pipelines.rs`
 
 Which formats are offered on the processor, and why each check of a file exists, is in
 [ADR-0123](../adr/0123-the-headless-backend-virtual-outputs-llvmpipe-and-dmabufs.md) and in the module; when the renderer imports a
@@ -26,11 +27,27 @@ buffer, in [ADR-0210](../adr/0210-clients-dmabufs-with-vulkan-imported-while-sho
   memory. Refused: the protocol's version without a table, one more way that no test would take. Checked by
   `the_table_lists_the_formats_and_never_changes`.
 - **A `wl_buffer` carries Smithay's `Dmabuf`**, where the objects of Yuna's other modules [carry nothing](protocol-modules.md): Smithay's surfaces read it there until M2.16.
+- **A video is taken in `NV12` and `P010`, the formats of hardware decoders, and in no other**: a plane of luma and one of chroma, of 8 bits or 10.
+  Another comes once a program needs it.
+- **Yuna turns a video's codes into colours itself**, each plane read as a texture of its own. Refused: Vulkan's conversion, `VkSamplerYcbcrConversion`, which wants
+  a pipeline for each format, matrix and range, where [every pipeline is made before the frame that needs it](../adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md),
+  and whose rounding Vulkan leaves to each driver. Checked against a plain model by `a_video_shows_the_colours_that_its_codes_stand_for`.
+- **The pipelines that draw videos are compiled once a client makes a first video's buffer**, on a task, and the commits that show one wait for its end: a
+  Yuna without a video is spared their 4 MiB, and no frame compiles them. Refused: with the others at the start, which every agent's Yuna would pay. After a loss of
+  the GPU, they are compiled with the others, before the next frame, which shows the videos that were there. Those that fail are tried again by the next frames that show
+  a video, three times in all. Checked by `a_first_video_waits_for_its_pipelines_and_no_frame_does`, `a_loss_lets_a_first_video_go_that_waits_for_its_pipelines`,
+  `a_video_shown_is_drawn_by_the_next_renderer` and `videos_pipelines_that_failed_are_tried_again`.
+- **A video whose client says nothing has BT.709's matrix in 8 bits and BT.2020's in 10**, of limited range: KWin's matrices, which programs are tried against. Its chroma
+  is taken on the left column, as H.264's and most videos' is. Refused: guessing by the picture's size, which changes the colours of one film with its definition. The matrix
+  alone is applied: a film in `P010` shows without its wide colours nor its HDR, which KWin shows, until Stage 5 converts them.
+- **A video's change is told to the scene wider than its client gives it** (`recoloured`): two columns and two rows share a chroma, which the filter spreads further, and
+  old colours would stay around the change. Checked by `a_video_changed_in_part_leaves_no_old_colour_around_the_change`.
+- **A buffer's planes lie in one file**; two descriptors of one file are one file. Vulkan can bind a video's planes apart, but
+  RADV allows it for no layout that it shares, and lavapipe, which says that it does, crashes. Such a buffer fails, and its client lives.
 
 ## Not built yet
 
-- **Buffers in YUV, and planes that lie in several files**, with the next part of [M2.15](../plan/m2.15-the-other-protocols.md): Vulkan binds several
-  memories to an image of several planes of pixels alone. Until then such a buffer is refused.
+- **What a video's client says of its colours**, by `color-representation`: when is the owner's to say. Until then, the habits above hold.
 - **A tranche for the screen**, the formats that it shows without a copy, told to the surface that covers it: with
   [direct scanout](../plan/m2.37-direct-scanout.md), at Stage 2b. A headless Yuna has no such screen.
 

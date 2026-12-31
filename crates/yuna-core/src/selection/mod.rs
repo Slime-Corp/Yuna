@@ -50,7 +50,7 @@ pub(crate) use drag::{DragOffer, DragSource};
 use protocol::{ClientSource, Device};
 pub(crate) use protocol::{drag_devices, is_selection};
 use writes::Writes;
-pub use writes::{CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES};
+pub use writes::{CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES, MAX_CLIPBOARD_WRITES_PER_CLIENT};
 
 /// The MIME types an agent's text is offered as, UTF-8 under each: what Wayland programs paste
 /// text as; X11 is offered `UTF8_STRING`, `STRING` and `TEXT` from them.
@@ -552,14 +552,15 @@ impl State {
             self.x11_send_selection(offer, mime_type, reader);
             return Ok(SelectionRead::X11(read, end));
         }
-        self.send_selection(&owner, mime_type, write);
+        // An agent's text is given whole above: a client writes it.
+        self.send_selection(&owner, mime_type, write, None);
         Ok(SelectionRead::Client(read))
     }
 
     /// Reads the seat's `selection`, as Wayland's side set it, as `mime_type`, for X11: the read
     /// end, non-blocking, of a new pipe its source writes into, a client or Yuna for an agent;
     /// none when no such selection is there, it lacks the type, Yuna writes
-    /// [`MAX_CLIPBOARD_WRITES`] of it already, or no pipe can be made.
+    /// [`MAX_CLIPBOARD_WRITES_PER_CLIENT`] for X11 already, or no pipe can be made.
     pub(crate) fn read_wayland_selection(
         &mut self,
         selection: Selection,
@@ -571,14 +572,21 @@ impl State {
             .filter(|owner| owner.offers(&mime_type))?
             .clone();
         let (read, write) = reader_pipe()?;
-        self.send_selection(&owner, mime_type, write)
+        self.send_selection(&owner, mime_type, write, None)
             .then_some(read)
     }
 
     /// Has `owner`, an owner of a selection of the seat, write it as `mime_type`, a type it
     /// offers, into `pipe`: its client is asked, its X11 manager is, or Yuna writes the agent's
-    /// text. False when it is refused, and `pipe` dropped.
-    fn send_selection(&mut self, owner: &SelectionOwner, mime_type: String, pipe: OwnedFd) -> bool {
+    /// text for `reader`, the client that reads it; none for X11's programs. False when it is refused, and
+    /// `pipe` dropped.
+    fn send_selection(
+        &mut self,
+        owner: &SelectionOwner,
+        mime_type: String,
+        pipe: OwnedFd,
+        reader: Option<yuna_wayland::ClientId>,
+    ) -> bool {
         match owner {
             SelectionOwner::Client(source) => {
                 source.send(mime_type, &pipe);
@@ -588,7 +596,7 @@ impl State {
                 self.x11_send_selection(*offer, mime_type, WaylandReader::of_client(pipe));
                 true
             }
-            SelectionOwner::Agent(text) => self.write_agent_selection(pipe, text.clone()),
+            SelectionOwner::Agent(text) => self.write_agent_selection(reader, pipe, text.clone()),
         }
     }
 

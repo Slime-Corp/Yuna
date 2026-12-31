@@ -54,7 +54,7 @@ const FITS: Image = Image {
 fn asked(version: u32, requests: Vec<ParamsRequest>) -> Result<Option<Described>, u32> {
     let mut protocol = protocol();
     let object = object(version);
-    protocol.params_created(object.id());
+    protocol.params_created(&object);
     let mut last = Ok(None);
     for request in requests {
         assert!(last.is_ok(), "an error before the last request: {last:?}");
@@ -214,10 +214,56 @@ fn what_breaks_the_protocol_is_the_error_it_names() {
 fn an_object_is_kept_until_it_goes() {
     let mut protocol = protocol();
     let object = object(6);
-    protocol.params_created(object.id());
+    protocol.params_created(&object);
     let made = protocol.described(&object, FITS);
     assert!(made.is_err_and(|error| error.code == 3));
     assert_eq!(protocol.records(), 1);
     protocol.params_destroyed(object.id());
+    assert_eq!(protocol.records(), 0);
+}
+
+/// A client that describes buffers without making them holds so many of Yuna's descriptors and no
+/// more: one past them fails, whatever is said of it, and the other clients are not refused.
+#[test]
+fn a_client_describes_so_many_planes_at_once_and_no_more() {
+    let mut protocol = protocol();
+    let params = |client, id| ObjectHandle::synthetic(client, id, 6);
+    let add = |protocol: &mut LinuxDmabuf, object: &ObjectHandle, index| {
+        let added = protocol.handle_params_request(object, plane(index, 0, LINEAR));
+        assert!(added.is_ok_and(|made| made.is_none()));
+    };
+    let bound = u32::try_from(MAX_PLANES_DESCRIBED_PER_CLIENT).expect("a small bound");
+    // One of two planes, the second past the bound: the first is let go.
+    let past = params(1, bound);
+    protocol.params_created(&past);
+    add(&mut protocol, &past, 0);
+    for id in 1..bound {
+        protocol.params_created(&params(1, id));
+        add(&mut protocol, &params(1, id), 0);
+    }
+    add(&mut protocol, &past, 1);
+    add(&mut protocol, &past, 2);
+    let held = |protocol: &LinuxDmabuf, client| {
+        let held = protocol.planes.get(&ClientId::synthetic(client));
+        held.copied().unwrap_or(0)
+    };
+    assert_eq!(held(&protocol, 1), MAX_PLANES_DESCRIBED_PER_CLIENT - 1);
+    let refused = protocol.described(&past, FITS).expect("no error");
+    assert_eq!((refused.size, refused.planes.len()), ((10, 4), 0));
+
+    let other = params(2, 1);
+    protocol.params_created(&other);
+    add(&mut protocol, &other, 0);
+    let made = protocol.described(&other, FITS).expect("no error");
+    assert_eq!(made.planes.len(), 1);
+
+    // One made or destroyed gives its place back.
+    assert!(protocol.described(&params(1, 1), FITS).is_ok());
+    protocol.params_destroyed(params(1, 2).id());
+    assert_eq!(held(&protocol, 1), MAX_PLANES_DESCRIBED_PER_CLIENT - 3);
+    for id in 1..=bound {
+        protocol.params_destroyed(params(1, id).id());
+    }
+    protocol.params_destroyed(other.id());
     assert_eq!(protocol.records(), 0);
 }

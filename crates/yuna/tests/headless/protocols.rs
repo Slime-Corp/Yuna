@@ -21,6 +21,8 @@ enum ShownTo {
     Xwayland,
     /// Every client, when the renderer imports a dmabuf format.
     IfTheRendererImports,
+    /// Every client, when Yuna draws on a GPU: never here.
+    OnAGpu,
 }
 
 /// A row `Offered`.
@@ -59,6 +61,8 @@ fn offered_rows() -> Vec<Offered> {
             ShownTo::Xwayland
         } else if yuna.contains("when the renderer imports") {
             ShownTo::IfTheRendererImports
+        } else if yuna.contains("on a GPU alone") {
+            ShownTo::OnAGpu
         } else {
             ShownTo::Everyone
         };
@@ -115,7 +119,7 @@ fn the_offered_rows_are_the_globals_announced() {
             .filter(|row| match row.shown_to {
                 ShownTo::Everyone => true,
                 ShownTo::IfTheRendererImports => dmabuf_offered,
-                ShownTo::Xwayland => false,
+                ShownTo::Xwayland | ShownTo::OnAGpu => false,
                 kind => kind == own,
             })
             .flat_map(|row| row.globals.clone())

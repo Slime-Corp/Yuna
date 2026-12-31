@@ -377,6 +377,31 @@ fn an_opaque_region_changed_without_damage() {
     }
 }
 
+/// What is said opaque in more than 256 pieces counts for nothing: a half transparent subsurface so said shows
+/// its window behind it. Smithay would compare each piece with all the others, at each buffer.
+#[test]
+fn an_opaque_region_past_its_bound_is_as_none() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let window = client.open_window(&mut compositor);
+    client.ack(window);
+    client.attach(window, TILE.0, TILE.1, BLUE);
+    let sub = client.add_subsurface_at(window, (100, 100));
+    let surface = client.subsurface(sub).surface.clone();
+    client.attach_without_damage(&surface, (50, 50), 0x80_00_80_00);
+    let mut region = vec![(0, 0, 50, 50)];
+    region.extend((0..256).map(|n| (n % 50, n / 50, 1, 1)));
+    client.set_opaque_region(&surface, &region);
+    surface.commit();
+    client.commit(window);
+    client.roundtrip(&mut compositor);
+    run_armed_deadlines(&mut compositor);
+    let pixel = compositor.read_pixels(OutputId(1), PixelRect::pixel(180, 180));
+    let pixel = pixel.expect("a pixel");
+    assert_eq!(pixel[1], 128, "{pixel:?}");
+    assert!((126..=128).contains(&pixel[2]), "{pixel:?}");
+}
+
 /// Opaque regions whose edges fall between pixels at scale 1.5: rectangles that meet on half a
 /// pixel, more of them than the scene keeps, and a content within its shadow.
 #[test]

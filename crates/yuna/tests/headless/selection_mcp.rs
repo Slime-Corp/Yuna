@@ -24,7 +24,8 @@ use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, PropMode, Wind
 use x11rb::wrapper::ConnectionExt as _;
 use yuna_clock::ClockMode;
 use yuna_core::{
-    CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES, X11Display, XwaylandConfig,
+    CLIPBOARD_TIMEOUT, Compositor, Config, MAX_CLIPBOARD_WRITES, MAX_CLIPBOARD_WRITES_PER_CLIENT,
+    X11Display, XwaylandConfig,
 };
 use yuna_ipc::{Caller, Command};
 use yuna_mcp::{
@@ -679,8 +680,8 @@ fn a_waiting_get_counts_among_the_waiting_calls_and_is_cancelled() {
     }
 }
 
-/// Readers that never read the agent's text: at most 8 are written at once, the 9th's pipe
-/// ending at once, empty; the others hold what their pipe takes, their pipe still open just
+/// A client's readers that never read the agent's text: at most 8 are written at once, the 9th's pipe
+/// ending at once, empty; another client pastes the whole text meanwhile, until four hold the seat's 32; the others hold what their pipe takes, their pipe still open just
 /// before [`CLIPBOARD_TIMEOUT`] without progress, and closed soon after. A reader after them gets
 /// the whole text, and Yuna then rests.
 #[test]
@@ -688,6 +689,7 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
     let mut mcp = Mcp::new(ClockMode::Real);
     let seat = light_seat(&mut mcp);
     let mut wl = focused_client(&mut mcp);
+    let mut other = SelectionClient::connect_data_control(mcp.server.compositor());
     let text = long_text(256 * 1024);
     let since = wl.state.events.len();
     let set = set_long_text(
@@ -698,7 +700,7 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
     assert_eq!(set["isError"], json!(false), "{set}");
     let offer = new_offer(&mut mcp, &mut wl, since, false);
     let asked = Instant::now();
-    let mut pipes: Vec<Pipe> = (0..=MAX_CLIPBOARD_WRITES)
+    let mut pipes: Vec<Pipe> = (0..=MAX_CLIPBOARD_WRITES_PER_CLIENT)
         .map(|_| wl.receive(offer, TEXT))
         .collect();
     wl.client.send();
@@ -709,6 +711,40 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
         "past the bound, refused"
     );
     assert!(asked.elapsed() < Duration::from_secs(1), "at once");
+    other.roundtrip(mcp.server.compositor());
+    let Some(&SelectionEvent::ControlClipboard(Some(offered))) = other.state.events.last() else {
+        panic!("the other client is offered the text");
+    };
+    let pasted = other.receive(offered, TEXT);
+    other.client.send();
+    assert!(
+        read_to_end(&mut mcp, pasted) == text,
+        "whole, while another client's readers wait"
+    );
+    // Clients enough take every write of the seat: the next reader is refused.
+    let mut others: Vec<SelectionClient> = (1..MAX_CLIPBOARD_WRITES
+        / MAX_CLIPBOARD_WRITES_PER_CLIENT)
+        .map(|_| SelectionClient::connect_data_control(mcp.server.compositor()))
+        .collect();
+    for reader in &mut others {
+        reader.roundtrip(mcp.server.compositor());
+        let offered = reader.state.events.iter().find_map(|event| match event {
+            SelectionEvent::ControlClipboard(offer) => *offer,
+            _ => None,
+        });
+        let offered = offered.expect("each client is offered the text");
+        pipes.extend((0..MAX_CLIPBOARD_WRITES_PER_CLIENT).map(|_| reader.receive(offered, TEXT)));
+        reader.client.send();
+    }
+    mcp.replies();
+    let last_asked = Instant::now();
+    let refused = other.receive(offered, TEXT);
+    other.client.send();
+    assert_eq!(
+        read_to_end(&mut mcp, refused),
+        b"",
+        "past the seat's bound, refused"
+    );
     pump_until(
         &mut mcp,
         asked + CLIPBOARD_TIMEOUT - Duration::from_millis(500),
@@ -717,7 +753,7 @@ fn readers_that_never_read_are_bounded_and_closed_in_time() {
         pipes.iter().all(|pipe| !pipe.writer_closed()),
         "every write still open before the limit"
     );
-    let deadline = asked + CLIPBOARD_TIMEOUT + Duration::from_secs(2);
+    let deadline = last_asked + CLIPBOARD_TIMEOUT + Duration::from_secs(2);
     while !pipes.iter().all(Pipe::writer_closed) {
         assert!(
             Instant::now() < deadline,

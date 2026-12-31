@@ -10,12 +10,12 @@ scripts/rules.py             # checks the pages; scripts/check.sh runs it
 
 The pages so far: [the checks](checks.md), [CI](ci.md), [the test machine](test-machine.md), [the agents' tools](agents-tools.md), [how their programs are
 held](agents-programs.md), [what Yuna writes
-itself](independence.md), [the core and what is built around it](core.md), [captures](captures.md), [what a Wayland client gets of them](captures-for-clients.md), [the buffers that clients share](clients-dmabufs.md), [what shows an output's frames](outputs.md), [what clients know of the outputs](what-clients-know-of-outputs.md), [frames that fail and the GPU's
+itself](independence.md), [the core and what is built around it](core.md), [captures](captures.md), [what a Wayland client gets of them](captures-for-clients.md), [the buffers that clients share](clients-dmabufs.md), [explicit synchronisation](explicit-synchronisation.md), [what shows an output's frames](outputs.md), [what clients know of the outputs](what-clients-know-of-outputs.md), [frames that fail and the GPU's
 loss](frames-that-fail.md), [Wayland's messages](waylands-wire.md) and [their
 types](wayland-protocols-code.md), [protocol modules and `yuna-wayland`](protocol-modules.md), [layer
-shell](layer-shell.md), [the session lock](session-lock.md), [what activates a window](activation.md), [a surface's scale and its viewport](viewports-and-scales.md), [the colours that programs declare](colours-declared.md), [what a sandboxed program sees](sandboxes.md), [the seat](seat.md), [where X11 windows stack](x11-stacking.md), [the touchscreen](touch.md), [a window's menus](popups.md), [the keyboards and the chain of inputs](keyboards.md), [the layout by default](layouts.md), [what a program is told of
-accessibility](accessibility.md), [what wakes Yuna](event-loop.md), [how it holds its session](session.md) and [what its
-configuration promises](configuration.md), the last two not built yet. For any other topic, the [older
+shell](layer-shell.md), [the session lock](session-lock.md), [what activates a window](activation.md), [a surface's scale and its viewport](viewports-and-scales.md), [the colours that programs declare](colours-declared.md), [what a sandboxed program sees](sandboxes.md), [what one client may take of what all share](a-clients-share.md), [the seat](seat.md), [where X11 windows stack](x11-stacking.md), [the touchscreen](touch.md), [a window's menus](popups.md), [the keyboards and the chain of inputs](keyboards.md), [the layout by default](layouts.md), [what a program is told of
+accessibility](accessibility.md), [what wakes Yuna](event-loop.md), [how it holds its session](session.md), not built yet, and [what its
+configuration promises](configuration.md). For any other topic, the [older
 records of decisions](../adr/README.md#topics-without-a-page), the ADRs, still rule: that table names them. The
 milestone that touches a topic writes its page from them, then takes its row out of the table; where the page covers a
 part of the topic, the row stays, less that part. They are never all written at once: the milestones to come change the

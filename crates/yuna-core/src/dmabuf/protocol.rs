@@ -11,7 +11,7 @@ use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use yuna_wayland::linux_dmabuf::{
     Feedback, FormatEvent, Image, MOST_PLANES, ParamsError, ParamsRequest, SAMPLING,
 };
-use yuna_wayland::{ObjectHandle, ObjectId, ProtocolError};
+use yuna_wayland::{ClientId, ObjectHandle, ObjectId, ProtocolError};
 
 use super::file_size;
 
@@ -27,6 +27,11 @@ const ONE_MODIFIER_SINCE: u32 = 5;
 /// The version from which a tranche says what its device is for, and none is the main one.
 const SAMPLING_SINCE: u32 = 6;
 
+/// The most planes that a client describes at once, of buffers that it did not make yet. Each keeps a
+/// descriptor of Yuna's open: past it a buffer fails, and what was given of it is closed. A program
+/// describes a buffer and makes it at once, so holds four at most; 256 is 64 such buffers.
+const MAX_PLANES_DESCRIBED_PER_CLIENT: usize = 256;
+
 /// A buffer as its client describes it: its planes lie in their files, and nothing else of it is
 /// checked.
 #[derive(Debug)]
@@ -40,7 +45,8 @@ pub(crate) struct Described {
     pub flags: u32,
     /// The device that is to read it, a `dev_t`; none if its client names none.
     pub device: Option<u64>,
-    /// One plane at least, in order.
+    /// In order. None for a client that describes too many buffers at once
+    /// ([`MAX_PLANES_DESCRIBED_PER_CLIENT`]): this one is refused.
     pub planes: Vec<Plane>,
 }
 
@@ -53,14 +59,17 @@ pub(crate) struct Plane {
 }
 
 /// What a client said of a buffer it did not make yet.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Params {
+    client: ClientId,
     planes: [Option<Plane>; MOST_PLANES],
     /// The modifier of the first plane given.
     modifier: Option<u64>,
     device: Option<u64>,
     /// Whether it made its buffer, or was refused it.
     used: bool,
+    /// Whether its client had described too many planes: its buffer is to fail, and no plane is kept.
+    is_past_bound: bool,
 }
 
 /// What is offered, and every client's descriptions, by object. Bounded by the objects alive.
@@ -73,6 +82,8 @@ pub(crate) struct LinuxDmabuf {
     /// The device that reads the buffers, as a `dev_t`.
     device: u64,
     params: FxHashMap<ObjectId, Params>,
+    /// How many planes `params` holds of each client that has some.
+    planes: FxHashMap<ClientId, usize>,
 }
 
 impl LinuxDmabuf {
@@ -83,6 +94,7 @@ impl LinuxDmabuf {
             formats,
             device,
             params: FxHashMap::default(),
+            planes: FxHashMap::default(),
         })
     }
 
@@ -117,8 +129,16 @@ impl LinuxDmabuf {
     }
 
     /// A client begins to describe a buffer.
-    pub(crate) fn params_created(&mut self, params: &ObjectId) {
-        self.params.insert(params.clone(), Params::default());
+    pub(crate) fn params_created(&mut self, params: &ObjectHandle) {
+        let described = Params {
+            client: params.client().clone(),
+            planes: Default::default(),
+            modifier: None,
+            device: None,
+            used: false,
+            is_past_bound: false,
+        };
+        self.params.insert(params.id().clone(), described);
     }
 
     /// Handles what a client says of its buffer. The error, if any, ends it.
@@ -165,6 +185,7 @@ impl LinuxDmabuf {
         modifier: u64,
     ) -> Result<(), ProtocolError> {
         let refuse = |error: ParamsError, why| Err(error.on(object.id().clone(), why));
+        let held = self.planes.get(object.client()).copied().unwrap_or(0);
         let params = self.unused(object)?;
         let Some(place) = params.planes.get_mut(index as usize) else {
             return refuse(
@@ -180,8 +201,30 @@ impl LinuxDmabuf {
             let why = "the planes of a buffer have one modifier";
             return refuse(ParamsError::InvalidFormat, why);
         }
-        *place = Some(plane);
+        if params.is_past_bound {
+            return Ok(());
+        }
+        if held < MAX_PLANES_DESCRIBED_PER_CLIENT {
+            *place = Some(plane);
+            self.planes.insert(object.client().clone(), held + 1);
+            return Ok(());
+        }
+        tracing::debug!("a client describes too many dmabufs at once: one will fail");
+        params.is_past_bound = true;
+        let given = std::mem::take(&mut params.planes);
+        self.planes_let_go(object.client(), &given);
         Ok(())
+    }
+
+    /// `given`, planes of a buffer that `client` described, are held no more.
+    fn planes_let_go(&mut self, client: &ClientId, given: &[Option<Plane>]) {
+        let count = given.iter().flatten().count();
+        if let Some(held) = self.planes.get_mut(client) {
+            *held = held.saturating_sub(count);
+            if *held == 0 {
+                self.planes.remove(client);
+            }
+        }
     }
 
     /// The buffer that `object` describes, with `image` in it: once.
@@ -196,6 +239,8 @@ impl LinuxDmabuf {
         params.used = true;
         let given = std::mem::take(&mut params.planes);
         let (modifier, device) = (params.modifier, params.device);
+        let is_past_bound = params.is_past_bound;
+        self.planes_let_go(object.client(), &given);
         if !is_offered {
             return refuse(ParamsError::InvalidFormat, "the format is not offered");
         }
@@ -204,6 +249,16 @@ impl LinuxDmabuf {
             let why = "a buffer has a width and a height above 0";
             return refuse(ParamsError::InvalidDimensions, why);
         };
+        if is_past_bound {
+            return Ok(Described {
+                size: (image.width, image.height),
+                format: image.format,
+                modifier: modifier.unwrap_or(LINEAR),
+                flags: image.flags,
+                device,
+                planes: Vec::new(),
+            });
+        }
         let count = given.iter().flatten().count();
         let planes: Vec<Plane> = given.into_iter().map_while(|plane| plane).collect();
         let Some(modifier) = modifier.filter(|_| planes.len() == count) else {
@@ -238,12 +293,14 @@ impl LinuxDmabuf {
     }
 
     pub(crate) fn params_destroyed(&mut self, params: &ObjectId) {
-        self.params.remove(params);
+        if let Some(described) = self.params.remove(params) {
+            self.planes_let_go(&described.client, &described.planes);
+        }
     }
 
-    /// How many objects it keeps a record of.
+    /// How many objects, and clients with planes, it keeps a record of.
     pub(crate) fn records(&self) -> usize {
-        self.params.len()
+        self.params.len() + self.planes.len()
     }
 }
 

@@ -116,7 +116,7 @@ check_lints() {
     # them broke one. The others read modules of `yuna-mcp` that `--cfg fuzzing` alone compiles, a flag
     # that would build every dependency again.
     cargo clippy --manifest-path fuzz/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
-        --bin input --bin input_whole --bin requests --bin wire --locked -- -D warnings
+        --bin configuration --bin input --bin input_whole --bin requests --bin wire --locked -- -D warnings
     local project
     for project in "${REFERENCES[@]}"; do
         cargo clippy --manifest-path "$project/Cargo.toml" --target-dir "${CARGO_TARGET_DIR:-target}" \

@@ -42,6 +42,7 @@ mod dialog;
 mod dmabuf;
 mod drawing;
 mod events;
+mod explicit_sync;
 mod frame_record;
 mod input;
 mod keymap_file;
@@ -83,7 +84,8 @@ pub use activation::{MAX_KEPT_TOKENS_OF_CLIENTS_GONE, TOKEN_LIFETIME};
 #[doc(hidden)]
 pub use clock::Deadline;
 pub use command::{
-    MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME, agent_output_fits, new_output_mode,
+    MAX_OUTPUT_PIXELS, MAX_OUTPUT_SIDE, MAX_WORKSPACE_NAME, MAX_WORKSPACES, agent_output_fits,
+    new_output_mode,
 };
 pub use compositor::{
     CLIENT_BUFFER_BYTES, ClientArrival, ClientProcess, Compositor, Config, Counters, Identity,
@@ -103,6 +105,7 @@ pub use drawing::frames::HIDDEN_FRAME_INTERVAL;
 #[doc(hidden)]
 pub use drawing::recovery::Reopened;
 pub use drawing::render::Device;
+pub use explicit_sync::TimelineDevice;
 pub use frame_record::{
     CommitRecord, FrameOutcome, FramePage, FrameRecord, InputDevice, InputKind, InputRecord,
     KEPT_COMMITS, KEPT_FRAMES, KEPT_INPUTS, PageLimits,
@@ -118,7 +121,10 @@ pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
 pub use screencopy::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};
 pub use seats::{MAX_CLIENTS_PER_SEAT, ServedSeat};
 pub use security_context::MAX_SANDBOXES_PER_SEAT;
-pub use selection::{AGENT_MIME_TYPES, CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES, SelectionRead};
+pub use selection::{
+    AGENT_MIME_TYPES, CLIPBOARD_TIMEOUT, MAX_CLIPBOARD_WRITES, MAX_CLIPBOARD_WRITES_PER_CLIENT,
+    SelectionRead,
+};
 pub use shell::{MAX_WINDOWS, MAX_WINDOWS_PER_CLIENT};
 pub use sources::Sources;
 pub use state::{AGENT_SEAT, OWNER_SEAT};

@@ -1,0 +1,19 @@
+[package]
+name = "yuna-config"
+description = "Yuna's configuration: a KDL 2.0 text read into settings, or into errors placed by line and column"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+uwui-kdl.workspace = true
+yuna-ipc = { path = "../yuna-ipc" }
+yuna-types = { path = "../yuna-types" }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

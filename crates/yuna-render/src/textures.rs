@@ -16,12 +16,16 @@ use crate::dmabuf::{Dmabuf, ImportedTo};
 use crate::error::RenderError;
 use crate::gpu::{Gpu, Image, Use, texture_uses};
 use crate::pipelines::Pipelines;
+use crate::video::{VideoFormat, video_format};
 
 /// The bytes of a pixel, in every format a client's buffer is copied in.
 pub(crate) const PIXEL: usize = 4;
 
 /// The descriptor sets a pool holds: a pool is made when the last is full.
 const SETS_PER_POOL: u32 = 64;
+
+/// The textures a set names at most: a video's two planes.
+const TEXTURES_PER_SET: u32 = 2;
 
 /// What the renderer asks of a client's buffer to make its texture.
 #[derive(Debug, Clone)]
@@ -82,6 +86,8 @@ struct Texture {
     set: vk::DescriptorSet,
     owner: Owner,
     pixels: Pixels,
+    /// Its format, if it is a video's.
+    video: Option<&'static VideoFormat>,
     /// The last submission that uses it.
     used: u64,
 }
@@ -264,14 +270,17 @@ impl Textures {
         size: (u32, u32),
         pipelines: &Pipelines,
     ) -> Result<Texture, RenderError> {
-        let (image, pixels) = match info.pixels {
+        let (image, pixels, video) = match info.pixels {
             BufferPixels::Copied(format) => (
                 self.image_to_copy_into(format, size)?,
                 Pixels::Copied(Copied::default()),
+                None,
             ),
-            BufferPixels::Dmabuf(dmabuf) if dmabuf.size == size => {
-                (self.import(&dmabuf)?, Pixels::InPlace { read: false })
-            }
+            BufferPixels::Dmabuf(dmabuf) if dmabuf.size == size => (
+                self.import(&dmabuf)?,
+                Pixels::InPlace { read: false },
+                video_format(dmabuf.format.code),
+            ),
             BufferPixels::Dmabuf(_) => {
                 return Err(RenderError::Refused("it has another size than its name"));
             }
@@ -284,6 +293,7 @@ impl Textures {
             set,
             owner: info.owner,
             pixels,
+            video,
             used: 0,
         })
     }
@@ -370,14 +380,15 @@ impl Textures {
         }
     }
 
-    /// The set of the texture that holds `buffer`'s content, for a frame of `submission`; none when
-    /// it holds none.
+    /// The set of the texture that holds `buffer`'s content, and its format if it is a video's, for a
+    /// frame of `submission`; none when it holds none.
     pub(crate) fn use_set(
         &mut self,
         buffer: BufferId,
         submission: u64,
-    ) -> Option<vk::DescriptorSet> {
-        self.used(buffer, submission).map(|texture| texture.set)
+    ) -> Option<(vk::DescriptorSet, Option<&'static VideoFormat>)> {
+        self.used(buffer, submission)
+            .map(|texture| (texture.set, texture.video))
     }
 
     /// The image of that texture, to copy from into one of `format`; none too when its texels are of
@@ -644,7 +655,7 @@ fn bounding(a: BufferRect, b: BufferRect) -> BufferRect {
     }
 }
 
-/// The descriptor sets, each naming one image: never freed, but taken again.
+/// The descriptor sets, each naming one image, by its texels or by each of its planes: never freed, but taken again.
 pub(crate) struct Sets {
     gpu: Arc<Gpu>,
     per_pool: u32,
@@ -677,16 +688,26 @@ impl Sets {
             Some(set) => set,
             None => self.allocate(pipelines)?,
         };
-        let images = [vk::DescriptorImageInfo::default()
-            .image_view(image.view)
-            .image_layout(layout)];
-        let write = vk::WriteDescriptorSet::default()
-            .dst_set(set)
-            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .image_info(&images);
+        let views = [image.view, image.second_view];
+        let planes = views.map(|view| {
+            [vk::DescriptorImageInfo::default()
+                .image_view(view)
+                .image_layout(layout)]
+        });
+        let write = |binding: u32| {
+            vk::WriteDescriptorSet::default()
+                .dst_set(set)
+                .dst_binding(binding)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&planes[binding as usize])
+        };
+        let writes = [write(0), write(1)];
+        // An image of one plane is drawn by shaders that never read the second.
+        let of_one_plane = image.second_view == vk::ImageView::null();
+        let writes = if of_one_plane { &writes[..1] } else { &writes };
         // SAFETY: the set is this device's, and no submission still running names it: it is new, or
-        // its image was freed once the GPU was done; the view is alive, `write` lives for the call.
-        unsafe { self.gpu.device.update_descriptor_sets(&[write], &[]) };
+        // its image was freed once the GPU was done; the views are alive, `writes` lives for the call.
+        unsafe { self.gpu.device.update_descriptor_sets(writes, &[]) };
         Ok(set)
     }
 
@@ -695,7 +716,7 @@ impl Sets {
         if self.left == 0 {
             let sizes = [vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(self.per_pool)];
+                .descriptor_count(self.per_pool * TEXTURES_PER_SET)];
             let info = vk::DescriptorPoolCreateInfo::default()
                 .max_sets(self.per_pool)
                 .pool_sizes(&sizes);

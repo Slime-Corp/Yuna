@@ -7,6 +7,9 @@
 //! then. No frame of Yuna's waits. The commits of the same surface that follow wait behind it, and
 //! a synchronised subsurface's wait holds its parent's commit.
 //!
+//! A commit that shows a video waits too for the pipelines that draw videos, while they are compiled
+//! (`drawing/video_pipelines.rs`).
+//!
 //! A wait has no time limit: a drawing that never ends holds its own window alone. It is let go
 //! before that, its commit then applying at once and a frame perhaps waiting for the drawing as if
 //! nothing held it, when:
@@ -27,7 +30,8 @@
 //! Smithay counts the commits as it takes its own state, so a module's applies exactly when
 //! Smithay's does. When the surface is destroyed, each module drops its record. Colour management
 //! (`colour/`), the X11 shell (`xwayland/shell.rs`), viewporter (`viewporter.rs`), presentation
-//! (`presentation.rs`), layer-shell (`layer_shell/`) and the session's lock (`session_lock/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
+//! (`presentation.rs`), explicit synchronisation
+//! (`explicit_sync.rs`), layer-shell (`layer_shell/`) and the session's lock (`session_lock/`) are on it. A viewport applies before Smithay takes the buffer, which reads it
 //! ([`State::viewport_applied`]).
 
 use std::collections::HashMap;
@@ -49,8 +53,9 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{Client, DisplayHandle, Resource};
 use yuna_surfaces::UpdateNumber;
 
-use crate::dmabuf::{ClientDmabuf, shows_nothing};
-use crate::drawing::fences::{FenceId, Fences, pending_drawing, pending_use};
+use crate::dmabuf::{ClientDmabuf, is_video, shows_nothing};
+use crate::drawing::fences::{FenceId, Fences, is_done, pending_drawing, pending_use};
+use crate::explicit_sync::{Asked, Attached, Awaited};
 use crate::layer_shell::BufferChange;
 use crate::state::{ClientState, State};
 
@@ -111,7 +116,7 @@ pub(crate) fn applied_commit_of(states: &SurfaceData) -> UpdateNumber {
     UpdateNumber(states.cached_state.get::<Commits>().current().number)
 }
 
-/// A commit held by one fence. A buffer has one a plane: planes of the same file are not told apart.
+/// A commit held by one fence. A buffer has one a plane, and a first video's one more: planes of the same file are not told apart.
 #[derive(Debug)]
 struct Wait {
     fence: FenceId,
@@ -253,9 +258,7 @@ impl Waits {
         for (surface, buffer, dmabuf) in shown {
             let unfinished = match &mut self.shown_unfinished {
                 Some(unfinished) => unfinished(buffer.id().protocol_id()),
-                None => dmabuf
-                    .handles()
-                    .any(|file| crate::drawing::fences::is_done(file) == Ok(false)),
+                None => dmabuf.handles().any(|file| is_done(file) == Ok(false)),
             };
             if !unfinished {
                 continue;
@@ -362,7 +365,8 @@ impl State {
                 None => (None, false, role),
             }
         });
-        if self.viewport_pre_commit(&yuna_wayland::ObjectId::from_raw(surface.id())) {
+        let id = yuna_wayland::ObjectId::from_raw(surface.id());
+        if self.viewport_pre_commit(&id) {
             return;
         }
         if role == Some(yuna_wayland::layer_shell::SURFACE_ROLE) {
@@ -379,9 +383,34 @@ impl State {
         {
             return;
         }
-        let drawing = buffer
-            .as_ref()
-            .map_or_else(Vec::new, |buffer| self.waits.pending_fences(buffer));
+        let attached = match &buffer {
+            Some(buffer) if get_dmabuf(buffer).is_ok() => Attached::Dmabuf,
+            Some(_) => Attached::Other,
+            None if removed => Attached::Removed,
+            None => Attached::Nothing,
+        };
+        let commit = || Asked {
+            number: next_commit(surface),
+            taken_by: is_sync_subsurface(surface)
+                .then(|| get_parent(surface))
+                .flatten()
+                .map(|parent| {
+                    let id = yuna_wayland::ObjectId::from_raw(parent.id());
+                    (id, next_commit(&parent))
+                }),
+        };
+        let mut drawing = match self.explicit_sync_pre_commit(&id, attached, commit) {
+            Ok(Awaited::ItsFences) => buffer
+                .as_ref()
+                .map_or_else(Vec::new, |buffer| self.waits.pending_fences(buffer)),
+            Ok(Awaited::Point(reached)) if is_done(&reached) == Ok(true) => Vec::new(),
+            Ok(Awaited::Point(reached)) => vec![reached],
+            Ok(Awaited::Nothing) => Vec::new(),
+            Err(error) => return self.post(&error),
+        };
+        if buffer.as_ref().is_some_and(is_video) {
+            drawing.extend(self.drawing.video_pipelines.pending());
+        }
         // Nearly every commit's end: nothing waits, and this one need not.
         if drawing.is_empty() && self.waits.waited() == 0 {
             return;
