@@ -7,11 +7,12 @@
 //! that no feedback was asked of leaves what was asked of the one before, which the next frame that shows
 //! the surface tells.
 //!
-//! What a client asks of a surface that it never commits is kept until the surface goes, without a
-//! bound of its own.
+//! What a client asks of a surface that it never commits, or of a synchronised subsurface whose parent
+//! never does, is kept until the surface goes, without a bound of its own (`docs/debt.md`).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
+use rustc_hash::FxHashMap;
 use yuna_surfaces::UpdateNumber;
 use yuna_wayland::presentation::PresentationRequest;
 use yuna_wayland::{ObjectHandle, ObjectId};
@@ -35,7 +36,7 @@ struct Record {
 /// The feedback asked by every client, of what no frame has shown yet.
 #[derive(Debug, Default)]
 pub(crate) struct Presentation {
-    by_surface: HashMap<ObjectId, Record>,
+    by_surface: FxHashMap<ObjectId, Record>,
 }
 
 impl Presentation {

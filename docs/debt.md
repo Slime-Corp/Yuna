@@ -245,6 +245,8 @@ read again.
   with games' VRR, once wayland-protocols has version 3.
 - Presentation feedback of a commit that another replaced before a frame, without asking feedback itself, is told the refresh of
   that other's content, where the protocol says discarded. As Smithay did, kept when the protocol left it (M2.15).
+- A client may pile up presentation feedback on a surface that never commits, or on a synchronised subsurface whose parent never
+  does: each is an entry, kept until the surface goes. Paid with the budgets of each client, the last part of M2.15.
 
 ## VRR
 
