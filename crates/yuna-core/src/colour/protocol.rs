@@ -1,51 +1,96 @@
-//! `color-management-v1` on wayland-server: Yuna's own handler, not Smithay's
-//! ([ADR-0039](../../../../docs/adr/0039-leaving-smithay-step-by-step.md),
-//! [ADR-0047](../../../../docs/adr/0047-color-management-v1-kwins-list.md)).
+//! `color-management-v1`, a protocol module in Yuna's own shape
+//! ([the rules](../../../../docs/rules/protocol-modules.md)): what each output announces, what each
+//! surface declares, and the descriptions that clients make or are given.
 //!
-//! Each object's state lives in its own user data; Yuna keeps no registry of descriptions, so
-//! that a client's descriptions cost it only its own objects. Every event goes out only at the
-//! version the client bound: `ready2` and `preferred_changed2` from version 2, `ready` and
-//! `preferred_changed` before. A surface's description is double-buffered in the module's own
-//! record of the surface ([`ColourSurface`](super::ColourSurface)), applied as Smithay applies the
-//! surface's state
-//! ([ADR-0159](../../../../docs/adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md)).
+//! A description belongs to its object: once that goes, only the surfaces that use it keep what it
+//! describes. An object of an output or a surface that went stays, inert, until its client destroys it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use wayland_protocols::wp::color_management::v1::server::{
-    wp_color_management_output_v1::{self, WpColorManagementOutputV1},
-    wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1},
-    wp_color_management_surface_v1::{self, WpColorManagementSurfaceV1},
-    wp_color_manager_v1::{self, WpColorManagerV1},
-    wp_image_description_creator_icc_v1::{self, WpImageDescriptionCreatorIccV1},
-    wp_image_description_creator_params_v1::{self, WpImageDescriptionCreatorParamsV1},
-    wp_image_description_info_v1::{self, WpImageDescriptionInfoV1},
-    wp_image_description_reference_v1::{self, WpImageDescriptionReferenceV1},
-    wp_image_description_v1::{self, WpImageDescriptionV1},
-};
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{
-    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum, Weak,
-};
-
-use yuna_types::OutputId;
-use yuna_wayland::ObjectId;
-
-use super::{ColourState, Record};
-use crate::state::State;
-use crate::waits::next_commit;
+use rustc_hash::FxHashMap;
 use yuna_colour::description::{
     Chromaticities, Description, Luminances, NamedPrimaries, Params, ParamsError, TransferFunction,
+    sdr_description,
 };
+use yuna_surfaces::{Buffered, UpdateNumber};
+use yuna_types::OutputId;
+use yuna_wayland::colour::{
+    Cause, CreatorError, CreatorRequest, DescriptionError, DescriptionEvent, DescriptionInterface,
+    DescriptionRequest, Feature, FeedbackError, FeedbackRequest, InformationEvent, ManagerError,
+    ManagerEvent, ManagerRequest, ObjectKind, OutputRequest, PERCEPTUAL_INTENT, SurfaceError,
+    SurfaceRequest,
+};
+use yuna_wayland::{NewObject, ObjectHandle, ObjectId, ProtocolError};
 
-/// The version Yuna offers: wayland-protocols 0.32.13's.
-pub const VERSION: u32 = 3;
+/// An image description record: a description and its identity, which no other record ever
+/// has, so that clients can tell copies apart from new ones.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Record {
+    /// Never 0, never reused.
+    pub identity: u64,
+    /// What it describes.
+    pub description: Description,
+}
 
-/// The global's data.
-pub(crate) struct ManagerGlobal;
+/// What this module reads of the core.
+pub(crate) trait ColourView {
+    /// The output that a client's `wl_output` tells of; none once Yuna removed it.
+    fn output_of(&self, output: &ObjectId) -> Option<OutputId>;
 
-/// What a `wp_image_description_v1` refers to: a record, ready, or nothing, having failed.
-pub(crate) enum ImageDescription {
+    /// What `output` announces, while Yuna has it.
+    fn output_record(&self, output: OutputId) -> Option<Arc<Record>>;
+
+    /// The output whose colours `surface` had best use.
+    fn preferred_output(&self, surface: &ObjectId) -> Preferred;
+
+    /// The number of the commit that will take what `surface`'s requests write now; none once the
+    /// surface goes.
+    fn next_commit(&self, surface: &ObjectId) -> Option<UpdateNumber>;
+}
+
+/// The colours that a surface had best use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Preferred {
+    /// An output's.
+    Output(Arc<Record>),
+    /// The seat has no output.
+    NoOutput,
+    /// The surface is gone.
+    NoSurface,
+}
+
+/// What a request changes, for the core to apply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ColourChange {
+    /// Ends the client.
+    PostError(ProtocolError),
+    /// Tells a new `wp_image_description_v1` what became of it.
+    Tell {
+        description: ObjectId,
+        event: DescriptionEvent,
+    },
+}
+
+/// What the module keeps of a surface: the description its client set, if any, double-buffered, and
+/// whether it has a `wp_color_management_surface_v1`, of which at most one may live. Made by
+/// `get_surface`, dropped with the surface. The intent is always perceptual, the one Yuna lists.
+#[derive(Debug, Default)]
+struct ColourSurface {
+    description: Buffered<Option<Arc<Record>>>,
+    has_object: bool,
+}
+
+/// A `wp_color_management_surface_feedback_v1`.
+#[derive(Debug)]
+struct Feedback {
+    surface: ObjectId,
+    /// The identity it was last told, or would have been when it was made.
+    told: u64,
+}
+
+/// A `wp_image_description_v1`.
+#[derive(Debug)]
+enum ImageDescription {
     Ready {
         record: Arc<Record>,
         /// Whether `get_information` is allowed: for an output's or a preferred description,
@@ -55,531 +100,478 @@ pub(crate) enum ImageDescription {
     Failed,
 }
 
-/// A feedback object's surface, and the identity it was last told.
-pub(crate) struct Feedback {
-    surface: Weak<WlSurface>,
-    told: Mutex<u64>,
+/// The colours that outputs announce and surfaces declare: every client's objects, by object, and what
+/// each surface declared. Bounded by the objects and the surfaces alive.
+#[derive(Debug, Default)]
+pub(crate) struct Colour {
+    /// How many records were made: the last one's identity.
+    records: u64,
+    /// The output of each `wp_color_management_output_v1`; none when it was gone already.
+    outputs: FxHashMap<ObjectId, Option<OutputId>>,
+    feedbacks: FxHashMap<ObjectId, Feedback>,
+    creators: FxHashMap<ObjectId, Params>,
+    descriptions: FxHashMap<ObjectId, ImageDescription>,
+    /// The surface of each `wp_color_management_surface_v1`.
+    surface_objects: FxHashMap<ObjectId, ObjectId>,
+    surfaces: FxHashMap<ObjectId, ColourSurface>,
+    /// The SDR record of surfaces whose seat has no output, made when first needed.
+    sdr: Option<Arc<Record>>,
+    /// The information asked during the dispatch, told after it.
+    pending_information: Vec<(ObjectId, Arc<Record>)>,
 }
 
-/// Creates the global.
-pub(crate) fn manager_global(display: &DisplayHandle) {
-    display.create_global::<State, WpColorManagerV1, _>(VERSION, ManagerGlobal);
+/// What a client that binds the manager at `version` is told that Yuna offers.
+pub(crate) fn offer(version: u32) -> impl Iterator<Item = ManagerEvent> {
+    let features = [
+        Feature::Parametric,
+        Feature::SetPrimaries,
+        Feature::SetLuminances,
+        Feature::SetMasteringDisplayPrimaries,
+    ];
+    let curves = TransferFunction::ALL.into_iter();
+    let curves = curves.filter(move |curve| version >= curve.since());
+    std::iter::once(ManagerEvent::SupportedIntent(PERCEPTUAL_INTENT))
+        .chain(features.map(ManagerEvent::SupportedFeature))
+        .chain(curves.map(|curve| ManagerEvent::SupportedTransferFunction(curve.wire())))
+        .chain(NamedPrimaries::ALL.map(|named| ManagerEvent::SupportedPrimaries(named.wire())))
+        .chain([ManagerEvent::Done])
 }
 
-impl GlobalDispatch<WpColorManagerV1, ManagerGlobal> for State {
-    fn bind(
-        _state: &mut State,
-        _display: &DisplayHandle,
-        _client: &Client,
-        resource: New<WpColorManagerV1>,
-        _global: &ManagerGlobal,
-        data_init: &mut DataInit<'_, State>,
-    ) {
-        let manager = data_init.init(resource, ());
-        let version = manager.version();
-        manager.supported_intent(wp_color_manager_v1::RenderIntent::Perceptual);
-        for feature in [
-            wp_color_manager_v1::Feature::Parametric,
-            wp_color_manager_v1::Feature::SetPrimaries,
-            wp_color_manager_v1::Feature::SetLuminances,
-            wp_color_manager_v1::Feature::SetMasteringDisplayPrimaries,
-        ] {
-            manager.supported_feature(feature);
-        }
-        for tf in TransferFunction::ALL {
-            if version >= tf.since()
-                && let Ok(tf) = wp_color_manager_v1::TransferFunction::try_from(tf.wire())
-            {
-                manager.supported_tf_named(tf);
-            }
-        }
-        for primaries in NamedPrimaries::ALL {
-            if let Ok(primaries) = wp_color_manager_v1::Primaries::try_from(primaries.wire()) {
-                manager.supported_primaries_named(primaries);
-            }
-        }
-        manager.done();
+/// Everything that `description` holds, as a client that asks for its information is told it.
+pub(crate) fn information(description: &Description) -> Vec<InformationEvent> {
+    let Luminances {
+        min,
+        max,
+        reference,
+    } = description.luminances;
+    let (target_min, target_max) = description.target_luminance;
+    let named = description.named_primaries;
+    let max_cll = description.max_cll.map(InformationEvent::TargetMaxCll);
+    let max_fall = description.max_fall.map(InformationEvent::TargetMaxFall);
+    [InformationEvent::Primaries(description.primaries.values())]
+        .into_iter()
+        .chain(named.map(|named| InformationEvent::NamedPrimaries(named.wire())))
+        .chain([
+            InformationEvent::TransferFunction(description.transfer_function.wire()),
+            InformationEvent::Luminances {
+                min,
+                max,
+                reference,
+            },
+            InformationEvent::TargetPrimaries(description.target_primaries.values()),
+            InformationEvent::TargetLuminance {
+                min: target_min,
+                max: target_max,
+            },
+        ])
+        .chain(max_cll)
+        .chain(max_fall)
+        .chain([InformationEvent::Done])
+        .collect()
+}
+
+impl Colour {
+    /// A new record of `description`, with an identity never used before.
+    pub(crate) fn record(&mut self, description: Description) -> Arc<Record> {
+        // Never 0, which is invalid in the protocol.
+        self.records += 1;
+        Arc::new(Record {
+            identity: self.records,
+            description,
+        })
     }
-}
 
-impl Dispatch<WpColorManagerV1, ()> for State {
-    fn request(
-        state: &mut State,
-        _client: &Client,
-        manager: &WpColorManagerV1,
-        request: wp_color_manager_v1::Request,
-        _data: &(),
-        _display: &DisplayHandle,
-        data_init: &mut DataInit<'_, State>,
-    ) {
-        use wp_color_manager_v1::{Error, Request};
-        match request {
-            Request::GetOutput { id, output } => {
-                // Inert from the start when the output is gone already.
-                let output = state.output_of_object(&ObjectId::from_raw(output.id()));
-                let colour_output = data_init.init(id, output);
-                state
-                    .colour
-                    .outputs
-                    .insert(colour_output.id(), colour_output);
+    /// What `surface` is told to prefer; none once it is gone.
+    fn preferred(&mut self, view: &impl ColourView, surface: &ObjectId) -> Option<Arc<Record>> {
+        match view.preferred_output(surface) {
+            Preferred::Output(record) => Some(record),
+            Preferred::NoSurface => None,
+            Preferred::NoOutput => {
+                if self.sdr.is_none() {
+                    self.sdr = Some(self.record(sdr_description()));
+                }
+                self.sdr.clone()
             }
-            Request::GetSurface { id, surface } => {
-                let record = state.colour.surfaces.entry(surface.id()).or_default();
+        }
+    }
+
+    pub(crate) fn handle_manager_request(
+        &mut self,
+        view: &impl ColourView,
+        object: &ObjectHandle,
+        request: ManagerRequest,
+    ) -> Option<ColourChange> {
+        let refused = |error: ManagerError, message| {
+            Some(ColourChange::PostError(
+                error.on(object.id().clone(), message),
+            ))
+        };
+        match request {
+            ManagerRequest::Destroy => None,
+            ManagerRequest::GetOutput { id, output } => {
+                // Inert from the start when the output is gone already.
+                let output = view.output_of(&output);
+                self.outputs.insert(id.id().clone(), output);
+                None
+            }
+            ManagerRequest::GetSurface { id, surface } => {
+                let record = self.surfaces.entry(surface.clone()).or_default();
                 if std::mem::replace(&mut record.has_object, true) {
-                    manager.post_error(
-                        Error::SurfaceExists,
+                    return refused(
+                        ManagerError::SurfaceExists,
                         "the surface has a colour management surface already",
                     );
-                    return;
                 }
-                data_init.init(id, surface.downgrade());
+                self.surface_objects.insert(id.id().clone(), surface);
+                None
             }
-            Request::GetSurfaceFeedback { id, surface } => {
+            ManagerRequest::GetSurfaceFeedback { id, surface } => {
                 // What it would be told first: a change from it is what it is told later.
-                let identity = state.preferred_record(&surface).identity;
-                let feedback = data_init.init(
-                    id,
-                    Feedback {
-                        surface: surface.downgrade(),
-                        told: Mutex::new(identity),
-                    },
-                );
-                state.colour.feedbacks.insert(feedback.id(), feedback);
+                let told = self.preferred(view, &surface);
+                let told = told.map_or(0, |record| record.identity);
+                let feedback = Feedback { surface, told };
+                self.feedbacks.insert(id.id().clone(), feedback);
+                None
             }
-            Request::CreateParametricCreator { obj } => {
-                data_init.init(obj, Mutex::new(Params::default()));
+            ManagerRequest::CreateParametricCreator { id } => {
+                self.creators.insert(id.id().clone(), Params::default());
+                None
             }
-            Request::CreateIccCreator { .. } => {
-                manager.post_error(Error::UnsupportedFeature, "Yuna does not take ICC profiles")
-            }
-            Request::CreateWindowsScrgb { .. } | Request::CreateWindowsBt2100 { .. } => manager
-                .post_error(
-                    Error::UnsupportedFeature,
-                    "Yuna does not list Windows' descriptions",
-                ),
-            Request::GetImageDescription {
-                image_description, ..
-            } => {
-                // Yuna makes no reference: one can only come from another protocol, which Yuna
-                // does not offer.
-                let description = data_init.init(image_description, ImageDescription::Failed);
-                description.failed(
-                    wp_image_description_v1::Cause::Unsupported,
-                    "Yuna knows no reference".to_owned(),
-                );
-            }
-            Request::Destroy => {}
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<WpColorManagementOutputV1, Option<OutputId>> for State {
-    fn request(
-        state: &mut State,
-        _client: &Client,
-        _object: &WpColorManagementOutputV1,
-        request: wp_color_management_output_v1::Request,
-        output: &Option<OutputId>,
-        _display: &DisplayHandle,
-        data_init: &mut DataInit<'_, State>,
-    ) {
-        if let wp_color_management_output_v1::Request::GetImageDescription { image_description } =
-            request
-        {
-            // Inert once Yuna removed the output, at once, not when its global goes.
-            let record = output.and_then(|output| state.output_record(output));
-            match record {
-                Some(record) => ready(data_init, image_description, record, true),
-                None => {
-                    let description = data_init.init(image_description, ImageDescription::Failed);
-                    description.failed(
-                        wp_image_description_v1::Cause::NoOutput,
-                        "the output is gone".to_owned(),
-                    );
-                }
+            ManagerRequest::CreateIccCreator => refused(
+                ManagerError::UnsupportedFeature,
+                "Yuna does not take ICC profiles",
+            ),
+            ManagerRequest::CreateWindowsScrgb | ManagerRequest::CreateWindowsBt2100 => refused(
+                ManagerError::UnsupportedFeature,
+                "Yuna does not list Windows' descriptions",
+            ),
+            // Yuna makes no reference: one can only come from another protocol, which Yuna does not
+            // offer.
+            ManagerRequest::GetImageDescription { id } => {
+                Some(self.failed(&id, Cause::Unsupported, "Yuna knows no reference"))
             }
         }
     }
 
-    fn destroyed(
-        state: &mut State,
-        _client: wayland_server::backend::ClientId,
-        object: &WpColorManagementOutputV1,
-        _output: &Option<OutputId>,
-    ) {
-        state.colour.outputs.remove(&object.id());
-    }
-}
-
-/// Sends `image_description_changed` to every `wp_color_management_output_v1` of `output`, whose
-/// colours changed; the `wl_output.done` that must follow is the caller's.
-pub(crate) fn tell_output_colours_changed(colour: &ColourState, output: OutputId) {
-    for colour_output in colour.outputs.values() {
-        let of_output = colour_output
-            .data::<Option<OutputId>>()
-            .is_some_and(|of| *of == Some(output));
-        if of_output {
-            colour_output.image_description_changed();
-        }
-    }
-}
-
-impl Dispatch<WpColorManagementSurfaceV1, Weak<WlSurface>> for State {
-    fn request(
-        state: &mut State,
-        _client: &Client,
-        object: &WpColorManagementSurfaceV1,
-        request: wp_color_management_surface_v1::Request,
-        surface: &Weak<WlSurface>,
-        _display: &DisplayHandle,
-        _data_init: &mut DataInit<'_, State>,
-    ) {
-        use wp_color_management_surface_v1::{Error, Request};
-        let Ok(surface) = surface.upgrade() else {
-            if !matches!(request, Request::Destroy) {
-                object.post_error(Error::Inert, "the surface is gone");
-            }
-            return;
+    pub(crate) fn handle_output_request(
+        &mut self,
+        view: &impl ColourView,
+        object: &ObjectHandle,
+        request: OutputRequest,
+    ) -> Option<ColourChange> {
+        let OutputRequest::GetImageDescription { id } = request else {
+            return None;
         };
-        let pending = match request {
-            Request::SetImageDescription {
-                image_description,
+        // Inert once Yuna removed the output, at once, not when its global goes.
+        let output = self.outputs.get(object.id()).copied().flatten();
+        Some(match output.and_then(|output| view.output_record(output)) {
+            Some(record) => self.ready(&id, record, true),
+            None => self.failed(&id, Cause::NoOutput, "the output is gone"),
+        })
+    }
+
+    pub(crate) fn handle_surface_request(
+        &mut self,
+        view: &impl ColourView,
+        object: &ObjectHandle,
+        request: SurfaceRequest,
+    ) -> Option<ColourChange> {
+        let refused = |error: SurfaceError, message| {
+            Some(ColourChange::PostError(
+                error.on(object.id().clone(), message),
+            ))
+        };
+        if request == SurfaceRequest::Destroy {
+            return None;
+        }
+        let surface = self.surface_objects.get(object.id());
+        let surface = surface.filter(|surface| self.surfaces.contains_key(surface));
+        let Some(surface) = surface.cloned() else {
+            return refused(SurfaceError::Inert, "the surface is gone");
+        };
+        let described = match request {
+            SurfaceRequest::SetImageDescription {
+                description,
                 render_intent,
             } => {
                 let Some(ImageDescription::Ready { record, .. }) =
-                    image_description.data::<ImageDescription>()
+                    self.descriptions.get(&description)
                 else {
-                    object.post_error(Error::ImageDescription, "the description is not ready");
-                    return;
+                    return refused(
+                        SurfaceError::ImageDescription,
+                        "the description is not ready",
+                    );
                 };
-                if render_intent != WEnum::Value(wp_color_manager_v1::RenderIntent::Perceptual) {
-                    object.post_error(
-                        Error::RenderIntent,
+                if render_intent != PERCEPTUAL_INTENT {
+                    return refused(
+                        SurfaceError::RenderIntent,
                         "Yuna lists the perceptual intent alone",
                     );
-                    return;
                 }
                 Some(record.clone())
             }
-            Request::UnsetImageDescription => None,
-            Request::Destroy => {
-                if let Some(record) = state.colour.surfaces.get_mut(&surface.id()) {
-                    record.has_object = false;
-                }
-                None
-            }
-            _ => return,
+            SurfaceRequest::UnsetImageDescription | SurfaceRequest::Destroy => None,
         };
-        // Made by `get_surface`; gone only with the surface, which this object's is not yet.
-        if let Some(record) = state.colour.surfaces.get_mut(&surface.id()) {
-            *record.description.pending_mut() = pending;
-            record.description.commit(next_commit(&surface));
+        self.describe(view, &surface, described);
+        None
+    }
+
+    /// `surface` has `described` for its description from its next commit on.
+    fn describe(
+        &mut self,
+        view: &impl ColourView,
+        surface: &ObjectId,
+        described: Option<Arc<Record>>,
+    ) {
+        if let Some(record) = self.surfaces.get_mut(surface)
+            && let Some(commit) = view.next_commit(surface)
+        {
+            *record.description.pending_mut() = described;
+            record.description.commit(commit);
         }
     }
-}
 
-impl Dispatch<WpColorManagementSurfaceFeedbackV1, Feedback> for State {
-    fn request(
-        state: &mut State,
-        _client: &Client,
-        object: &WpColorManagementSurfaceFeedbackV1,
-        request: wp_color_management_surface_feedback_v1::Request,
-        feedback: &Feedback,
-        _display: &DisplayHandle,
-        data_init: &mut DataInit<'_, State>,
-    ) {
-        use wp_color_management_surface_feedback_v1::{Error, Request};
-        let image_description = match request {
-            Request::GetPreferred { image_description }
-            | Request::GetPreferredParametric { image_description } => image_description,
-            _ => return,
+    pub(crate) fn handle_feedback_request(
+        &mut self,
+        view: &impl ColourView,
+        object: &ObjectHandle,
+        request: FeedbackRequest,
+    ) -> Option<ColourChange> {
+        let FeedbackRequest::GetPreferred { id } = request else {
+            return None;
         };
-        let Ok(surface) = feedback.surface.upgrade() else {
-            object.post_error(Error::Inert, "the surface is gone");
-            return;
-        };
-        let record = state.preferred_record(&surface);
-        ready(data_init, image_description, record, true);
+        let surface = self.feedbacks.get(object.id());
+        let surface = surface.map(|feedback| feedback.surface.clone());
+        let record = surface.and_then(|surface| self.preferred(view, &surface));
+        Some(match record {
+            Some(record) => self.ready(&id, record, true),
+            None => ColourChange::PostError(
+                FeedbackError::Inert.on(object.id().clone(), "the surface is gone"),
+            ),
+        })
     }
 
-    fn destroyed(
-        state: &mut State,
-        _client: wayland_server::backend::ClientId,
-        object: &WpColorManagementSurfaceFeedbackV1,
-        _feedback: &Feedback,
-    ) {
-        state.colour.feedbacks.remove(&object.id());
-    }
-}
-
-impl Dispatch<WpImageDescriptionCreatorParamsV1, Mutex<Params>> for State {
-    fn request(
-        state: &mut State,
-        _client: &Client,
-        creator: &WpImageDescriptionCreatorParamsV1,
-        request: wp_image_description_creator_params_v1::Request,
-        params: &Mutex<Params>,
-        _display: &DisplayHandle,
-        data_init: &mut DataInit<'_, State>,
-    ) {
-        use wp_image_description_creator_params_v1::Request;
-        let mut params = params.lock().unwrap_or_else(|e| e.into_inner());
-        let result = match request {
-            Request::SetTfNamed { tf } => {
-                params.set_transfer_function(u32::from(tf), creator.version())
+    pub(crate) fn handle_creator_request(
+        &mut self,
+        object: &ObjectHandle,
+        request: CreatorRequest,
+    ) -> Option<ColourChange> {
+        let params = self.creators.get_mut(object.id())?;
+        let set = match request {
+            CreatorRequest::Create { id } => match std::mem::take(params).create() {
+                Ok(description) => {
+                    let record = self.record(description);
+                    return Some(self.ready(&id, record, false));
+                }
+                Err(error @ ParamsError::Unusable) => {
+                    return Some(self.failed(&id, Cause::Unsupported, error.message()));
+                }
+                Err(error) => Err(error),
+            },
+            CreatorRequest::SetTransferFunction(tf) => {
+                params.set_transfer_function(tf, object.version())
             }
-            Request::SetTfPower { .. } => Err(ParamsError::UnsupportedFeature),
-            Request::SetPrimariesNamed { primaries } => {
-                params.set_named_primaries(u32::from(primaries))
+            CreatorRequest::SetPowerCurve => Err(ParamsError::UnsupportedFeature),
+            CreatorRequest::SetNamedPrimaries(primaries) => params.set_named_primaries(primaries),
+            CreatorRequest::SetPrimaries(values) => {
+                params.set_primaries(Chromaticities::from_values(values))
             }
-            Request::SetPrimaries {
-                r_x,
-                r_y,
-                g_x,
-                g_y,
-                b_x,
-                b_y,
-                w_x,
-                w_y,
-            } => params.set_primaries(Chromaticities::from_values([
-                r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y,
-            ])),
-            Request::SetLuminances {
-                min_lum,
-                max_lum,
-                reference_lum,
+            CreatorRequest::SetLuminances {
+                min,
+                max,
+                reference,
             } => params.set_luminances(Luminances {
-                min: min_lum,
-                max: max_lum,
-                reference: reference_lum,
+                min,
+                max,
+                reference,
             }),
-            Request::SetMasteringDisplayPrimaries {
-                r_x,
-                r_y,
-                g_x,
-                g_y,
-                b_x,
-                b_y,
-                w_x,
-                w_y,
-            } => params.set_target_primaries(Chromaticities::from_values([
-                r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y,
-            ])),
-            Request::SetMasteringLuminance { min_lum, max_lum } => {
-                params.set_target_luminance(min_lum, max_lum)
+            CreatorRequest::SetMasteringPrimaries(values) => {
+                params.set_target_primaries(Chromaticities::from_values(values))
             }
-            Request::SetMaxCll { max_cll } => {
+            CreatorRequest::SetMasteringLuminance { min, max } => {
+                params.set_target_luminance(min, max)
+            }
+            CreatorRequest::SetMaxCll(max_cll) => {
                 params.set_max_cll(max_cll);
                 Ok(())
             }
-            Request::SetMaxFall { max_fall } => {
+            CreatorRequest::SetMaxFall(max_fall) => {
                 params.set_max_fall(max_fall);
                 Ok(())
             }
-            Request::Create { image_description } => {
-                match std::mem::take(&mut *params).create() {
-                    Ok(description) => {
-                        let record = state.colour.record(description);
-                        ready(data_init, image_description, record, false);
-                        Ok(())
-                    }
-                    Err(ParamsError::Unusable) => {
-                        let description =
-                            data_init.init(image_description, ImageDescription::Failed);
-                        description.failed(
-                            wp_image_description_v1::Cause::Unsupported,
-                            ParamsError::Unusable.to_string(),
-                        );
-                        Ok(())
-                    }
-                    Err(error) => {
-                        // The new object is made, so that the error names a live one.
-                        data_init.init(image_description, ImageDescription::Failed);
-                        Err(error)
-                    }
-                }
-            }
-            _ => Ok(()),
         };
-        if let Err(error) = result {
-            use wp_image_description_creator_params_v1::Error;
-            let code = match error {
-                ParamsError::IncompleteSet => Error::IncompleteSet,
-                ParamsError::AlreadySet => Error::AlreadySet,
-                ParamsError::UnsupportedFeature => Error::UnsupportedFeature,
-                ParamsError::InvalidTf => Error::InvalidTf,
-                ParamsError::InvalidPrimariesNamed => Error::InvalidPrimariesNamed,
-                ParamsError::InvalidLuminance | ParamsError::Unusable => Error::InvalidLuminance,
-            };
-            creator.post_error(code, error.to_string());
-        }
+        let error = set.err()?;
+        let code = match error {
+            ParamsError::IncompleteSet => CreatorError::IncompleteSet,
+            ParamsError::AlreadySet => CreatorError::AlreadySet,
+            ParamsError::UnsupportedFeature => CreatorError::UnsupportedFeature,
+            ParamsError::InvalidTf => CreatorError::InvalidTf,
+            ParamsError::InvalidPrimariesNamed => CreatorError::InvalidPrimariesNamed,
+            ParamsError::InvalidLuminance | ParamsError::Unusable => CreatorError::InvalidLuminance,
+        };
+        Some(ColourChange::PostError(
+            code.on(object.id().clone(), error.message()),
+        ))
     }
-}
 
-impl Dispatch<WpImageDescriptionV1, ImageDescription> for State {
-    fn request(
-        state: &mut State,
-        _client: &Client,
-        object: &WpImageDescriptionV1,
-        request: wp_image_description_v1::Request,
-        description: &ImageDescription,
-        _display: &DisplayHandle,
-        data_init: &mut DataInit<'_, State>,
+    pub(crate) fn handle_description_request(
+        &mut self,
+        object: &ObjectHandle,
+        request: DescriptionRequest,
+    ) -> Option<ColourChange> {
+        let DescriptionRequest::GetInformation { id } = request else {
+            return None;
+        };
+        let (error, message) = match self.descriptions.get(object.id()) {
+            Some(ImageDescription::Ready {
+                record,
+                information: true,
+            }) => {
+                let asked = (id.id().clone(), record.clone());
+                self.pending_information.push(asked);
+                return None;
+            }
+            Some(ImageDescription::Ready { .. }) => (
+                DescriptionError::NoInformation,
+                "a client's own description gives no information",
+            ),
+            Some(ImageDescription::Failed) | None => {
+                (DescriptionError::NotReady, "the description failed")
+            }
+        };
+        Some(ColourChange::PostError(
+            error.on(object.id().clone(), message),
+        ))
+    }
+
+    /// An object of a client is destroyed, by request or as the client left.
+    pub(crate) fn object_destroyed(
+        &mut self,
+        view: &impl ColourView,
+        kind: ObjectKind,
+        object: &ObjectId,
     ) {
-        use wp_image_description_v1::{Error, Request};
-        if let Request::GetInformation { information } = request {
-            match description {
-                ImageDescription::Failed => {
-                    object.post_error(Error::NotReady, "the description failed");
+        match kind {
+            ObjectKind::Output => {
+                self.outputs.remove(object);
+            }
+            ObjectKind::Feedback => {
+                self.feedbacks.remove(object);
+            }
+            ObjectKind::Creator => {
+                self.creators.remove(object);
+            }
+            ObjectKind::Description => {
+                self.descriptions.remove(object);
+            }
+            ObjectKind::Surface => {
+                let Some(surface) = self.surface_objects.remove(object) else {
+                    return;
+                };
+                if let Some(record) = self.surfaces.get_mut(&surface) {
+                    record.has_object = false;
                 }
-                ImageDescription::Ready {
-                    information: false, ..
-                } => object.post_error(
-                    Error::NoInformation,
-                    "a client's own description gives no information",
-                ),
-                ImageDescription::Ready { record, .. } => {
-                    // Sent after the dispatch: its last event, `done`, destroys the object, and
-                    // wayland-backend 0.3.17 panics when a request's new object is destroyed
-                    // before the request returns (`server_impl/common_poll.rs:284`).
-                    let info = data_init.init(information, ());
-                    state
-                        .colour
-                        .pending_information
-                        .push((info, record.clone()));
-                }
+                self.describe(view, &surface, None);
             }
         }
     }
-}
 
-impl Dispatch<WpImageDescriptionInfoV1, ()> for State {
-    fn request(
-        _state: &mut State,
-        _client: &Client,
-        _object: &WpImageDescriptionInfoV1,
-        _request: wp_image_description_info_v1::Request,
-        _data: &(),
-        _display: &DisplayHandle,
-        _data_init: &mut DataInit<'_, State>,
+    /// The state of `surface` applied through its commit `commit`, asked only for a surface with a
+    /// record, whose description applies with it.
+    pub(crate) fn surface_applied(
+        &mut self,
+        surface: &ObjectId,
+        commit: impl FnOnce() -> UpdateNumber,
     ) {
+        if let Some(record) = self.surfaces.get_mut(surface) {
+            record.description.apply_through(commit());
+        }
     }
-}
 
-impl Dispatch<WpImageDescriptionCreatorIccV1, ()> for State {
-    fn request(
-        _state: &mut State,
-        _client: &Client,
-        _object: &WpImageDescriptionCreatorIccV1,
-        _request: wp_image_description_creator_icc_v1::Request,
-        _data: &(),
-        _display: &DisplayHandle,
-        _data_init: &mut DataInit<'_, State>,
-    ) {
-        // Never made: `create_icc_creator` is refused, Yuna listing no ICC.
+    /// `surface` is destroyed, and its record with it.
+    pub(crate) fn surface_destroyed(&mut self, surface: &ObjectId) {
+        self.surfaces.remove(surface);
     }
-}
 
-impl Dispatch<WpImageDescriptionReferenceV1, ()> for State {
-    fn request(
-        _state: &mut State,
-        _client: &Client,
-        _object: &WpImageDescriptionReferenceV1,
-        _request: wp_image_description_reference_v1::Request,
-        _data: &(),
-        _display: &DisplayHandle,
-        _data_init: &mut DataInit<'_, State>,
-    ) {
-        // Never made by Yuna: no protocol it offers creates references.
+    /// What `surface` declared its colours to be, as its last commit applied made it current.
+    pub(crate) fn declared(&self, surface: &ObjectId) -> Option<&Description> {
+        let record = self.surfaces.get(surface)?.description.current().as_ref()?;
+        Some(&record.description)
     }
-}
 
-/// Makes `new` a ready description of `record`, and says so at the client's version.
-fn ready(
-    data_init: &mut DataInit<'_, State>,
-    new: New<WpImageDescriptionV1>,
-    record: Arc<Record>,
-    information: bool,
-) {
-    let identity = record.identity;
-    let description = data_init.init(
-        new,
-        ImageDescription::Ready {
+    /// How many surfaces, and how many objects, it keeps a record of.
+    pub(crate) fn records(&self) -> (usize, usize) {
+        let objects = self.outputs.len()
+            + self.feedbacks.len()
+            + self.creators.len()
+            + self.descriptions.len()
+            + self.surface_objects.len();
+        (self.surfaces.len(), objects)
+    }
+
+    /// The `wp_color_management_output_v1` of `output`, each to be told that its colours changed.
+    pub(crate) fn objects_of(&self, output: OutputId) -> impl Iterator<Item = &ObjectId> {
+        let objects = self.outputs.iter();
+        objects.filter_map(move |(object, of)| (*of == Some(output)).then_some(object))
+    }
+
+    /// The feedback objects whose surface has other colours to prefer than they were told, each with
+    /// the identity to tell it now. One whose surface is gone is told nothing.
+    pub(crate) fn preferences_changed(&mut self, view: &impl ColourView) -> Vec<(ObjectId, u64)> {
+        let mut changed = Vec::new();
+        // Taken out, so that what they prefer can be asked.
+        let mut feedbacks = std::mem::take(&mut self.feedbacks);
+        for (object, feedback) in &mut feedbacks {
+            if let Some(record) = self.preferred(view, &feedback.surface)
+                && record.identity != feedback.told
+            {
+                feedback.told = record.identity;
+                changed.push((object.clone(), record.identity));
+            }
+        }
+        self.feedbacks = feedbacks;
+        changed
+    }
+
+    /// Takes the information asked since it was last taken, each with the object to tell it.
+    pub(crate) fn take_pending_information(&mut self) -> Vec<(ObjectId, Arc<Record>)> {
+        std::mem::take(&mut self.pending_information)
+    }
+
+    /// Makes `new` a description of `record`, that can be used.
+    fn ready(
+        &mut self,
+        new: &NewObject<DescriptionInterface>,
+        record: Arc<Record>,
+        information: bool,
+    ) -> ColourChange {
+        let identity = record.identity;
+        let description = ImageDescription::Ready {
             record,
             information,
-        },
-    );
-    if description.version() >= 2 {
-        let (hi, lo) = split(identity);
-        description.ready2(hi, lo);
-    } else {
-        description.ready(low_identity(identity));
+        };
+        self.descriptions.insert(new.id().clone(), description);
+        ColourChange::Tell {
+            description: new.id().clone(),
+            event: DescriptionEvent::Ready { identity },
+        }
+    }
+
+    /// Makes `new` a description that nothing can use.
+    fn failed(
+        &mut self,
+        new: &NewObject<DescriptionInterface>,
+        cause: Cause,
+        message: &'static str,
+    ) -> ColourChange {
+        let failed = ImageDescription::Failed;
+        self.descriptions.insert(new.id().clone(), failed);
+        ColourChange::Tell {
+            description: new.id().clone(),
+            event: DescriptionEvent::Failed { cause, message },
+        }
     }
 }
 
-/// Tells a feedback object its surface's preferred description changed, at its version.
-pub(crate) fn tell_preferred_changed(feedback: &WpColorManagementSurfaceFeedbackV1, identity: u64) {
-    if feedback.version() >= 2 {
-        let (hi, lo) = split(identity);
-        feedback.preferred_changed2(hi, lo);
-    } else {
-        feedback.preferred_changed(low_identity(identity));
-    }
-}
-
-/// The surface a feedback object is for, and the identity it was last told.
-pub(crate) fn feedback_state(
-    feedback: &WpColorManagementSurfaceFeedbackV1,
-) -> Option<(WlSurface, u64)> {
-    let data = feedback.data::<Feedback>()?;
-    let surface = data.surface.upgrade().ok()?;
-    let told = *data.told.lock().unwrap_or_else(|e| e.into_inner());
-    Some((surface, told))
-}
-
-/// Records that a feedback object was told `identity`.
-pub(crate) fn set_told(feedback: &WpColorManagementSurfaceFeedbackV1, identity: u64) {
-    if let Some(data) = feedback.data::<Feedback>() {
-        *data.told.lock().unwrap_or_else(|e| e.into_inner()) = identity;
-    }
-}
-
-/// An identity's high and low 32 bits, as `ready2` and `preferred_changed2` take them.
-fn split(identity: u64) -> (u32, u32) {
-    ((identity >> 32) as u32, identity as u32)
-}
-
-/// A 32-bit identity for version 1, which may recycle them; never 0, which is invalid.
-fn low_identity(identity: u64) -> u32 {
-    (identity as u32).max(1)
-}
-
-/// Sends every event that describes `description`, then `done`, which destroys `info`.
-pub(crate) fn send_information(info: &WpImageDescriptionInfoV1, description: &Description) {
-    let [r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y] = description.primaries.values();
-    info.primaries(r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y);
-    if let Some(named) = description.named_primaries
-        && let Ok(named) = wp_color_manager_v1::Primaries::try_from(named.wire())
-    {
-        info.primaries_named(named);
-    }
-    if let Ok(tf) =
-        wp_color_manager_v1::TransferFunction::try_from(description.transfer_function.wire())
-    {
-        info.tf_named(tf);
-    }
-    let luminances = description.luminances;
-    info.luminances(luminances.min, luminances.max, luminances.reference);
-    let [r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y] = description.target_primaries.values();
-    info.target_primaries(r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y);
-    let (min, max) = description.target_luminance;
-    info.target_luminance(min, max);
-    if let Some(max_cll) = description.max_cll {
-        info.target_max_cll(max_cll);
-    }
-    if let Some(max_fall) = description.max_fall {
-        info.target_max_fall(max_fall);
-    }
-    info.done();
-}
+#[cfg(test)]
+mod tests;

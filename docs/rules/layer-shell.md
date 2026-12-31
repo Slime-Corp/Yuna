@@ -11,7 +11,7 @@ Concerns: `crates/yuna-core/src/layer_shell`, `crates/yuna-wayland/src/layer_she
 
 - **Offered at version 5 to every client outside a sandbox (owner).** A layer surface can draw above every window and
   take the keyboard, so a client under `wp-security-context-v1` never sees `zwlr_layer_shell_v1`
-  ([ADR-0220](../adr/0220-sensitive-protocols-hidden-from-sandboxed-programs-data-control-on-every-seat.md)). Checked by
+  ([what a sandboxed program sees](sandboxes.md)). Checked by
   `a_sandboxed_program_never_sees_the_sensitive_globals`.
 - **A client has 64 layer surfaces at most, all clients together 256**: a background, a bar, a dock and an overlay on
   each of 16 outputs, and four such shells, since a change of one looks at all of them. One more is sent `closed`, and

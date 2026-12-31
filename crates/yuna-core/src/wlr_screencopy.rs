@@ -48,8 +48,7 @@ use crate::drawing::capture::{Destination, physical_area};
 use crate::drawing::captures_out::{ClientEnd, LastCopy};
 use crate::output::to_i32;
 use crate::screencopy::FORMATS;
-use crate::security_context::is_trusted;
-use crate::state::State;
+use crate::state::{State, is_trusted};
 
 /// The version Yuna offers: the protocol's last.
 const VERSION: u32 = 3;

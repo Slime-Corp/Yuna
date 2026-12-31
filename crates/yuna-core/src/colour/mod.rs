@@ -1,6 +1,5 @@
 //! Colours: what each output announces and each surface declares through `color-management-v1`
-//! ([ADR-0047](../../../../docs/adr/0047-color-management-v1-kwins-list.md),
-//! [ADR-0128](../../../../docs/adr/0128-hdr-virtual-outputs-and-when-colour-is-chosen.md)).
+//! ([the rules](../../../../docs/rules/colours-declared.md)).
 //!
 //! An output announces one description: the monitor's PQ volume when it is HDR, gamma 2.2 and
 //! sRGB otherwise, a new one when its HDR is turned on or off (`State::configure_output`), which
@@ -12,111 +11,106 @@
 //! pixel is converted until the colour pipeline of Stage 5.
 //!
 //! `yuna_colour::description` holds the descriptions, with no Wayland object; `protocol.rs` the
-//! handler.
+//! clients' objects and what each surface declared.
 
-pub(crate) mod protocol;
+mod protocol;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use smithay::wayland::compositor::{TraversalAction, get_role, with_surface_tree_downward};
 use smithay::wayland::shell::xdg::XDG_POPUP_ROLE;
-use wayland_protocols::wp::color_management::v1::server::{
-    wp_color_management_output_v1::WpColorManagementOutputV1,
-    wp_color_management_surface_feedback_v1::WpColorManagementSurfaceFeedbackV1,
-    wp_image_description_info_v1::WpImageDescriptionInfoV1,
-};
 use wayland_server::Resource;
-use wayland_server::backend::ObjectId;
-use wayland_server::protocol::wl_surface::WlSurface;
-use yuna_surfaces::{Buffered, UpdateNumber};
+use yuna_colour::description::Description;
+use yuna_surfaces::UpdateNumber;
 use yuna_types::{OutputId, WindowId};
+use yuna_wayland::colour::{
+    ColourDispatch, CreatorRequest, DescriptionRequest, FeedbackRequest, ManagerRequest,
+    ObjectKind, OutputRequest, SurfaceRequest,
+};
+use yuna_wayland::{Display, ObjectHandle, ObjectId};
 
 use crate::input::window_of_surface;
 use crate::popups::for_each_window_surface;
 use crate::state::State;
-use yuna_colour::description::{Description, sdr_description};
+pub(crate) use protocol::Colour;
+pub use protocol::Record;
+use protocol::{ColourChange, ColourView, Preferred};
 
-/// An image description record: a description and its identity, which no other record ever
-/// has, so that clients can tell copies apart from new ones.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Record {
-    /// Never 0, never reused.
-    pub identity: u64,
-    /// What it describes.
-    pub description: Description,
+impl ColourView for State {
+    fn output_of(&self, output: &ObjectId) -> Option<OutputId> {
+        self.output_of_object(output)
+    }
+
+    fn output_record(&self, output: OutputId) -> Option<Arc<Record>> {
+        let index = self.output_index(output)?;
+        Some(self.outputs[index].colour.clone())
+    }
+
+    /// Its window's workspace's output, else its seat's focused one.
+    fn preferred_output(&self, surface: &ObjectId) -> Preferred {
+        let Some(surface) = self.wl_surface_of(surface) else {
+            return Preferred::NoSurface;
+        };
+        let window = window_of_surface(&surface)
+            .and_then(|root| self.toplevels.get(&root.id()))
+            .and_then(|toplevel| toplevel.window);
+        // Its place alone: the layout reads no window's state, which each arrangement asking it
+        // for every feedback would make the square of a busy workspace's windows.
+        window
+            .and_then(|window| self.layout.window_place(window))
+            .and_then(|place| place.output)
+            .or_else(|| self.layout.active_output(self.seat_id()))
+            .and_then(|output| self.output_record(output))
+            .map_or(Preferred::NoOutput, Preferred::Output)
+    }
+
+    fn next_commit(&self, surface: &ObjectId) -> Option<UpdateNumber> {
+        let surface = self.wl_surface_of(surface)?;
+        Some(crate::waits::next_commit(&surface))
+    }
 }
 
-/// The module's record of a surface (ADR-0159): the description its client set, if any,
-/// double-buffered, and whether it has a `wp_color_management_surface_v1`, of which at most one may
-/// live. Made by `get_surface`, dropped with the surface. The intent is always perceptual, the one
-/// Yuna lists.
-#[derive(Debug, Default)]
-pub(crate) struct ColourSurface {
-    pub description: Buffered<Option<Arc<Record>>>,
-    pub has_object: bool,
-}
-
-/// What the compositor keeps for colours: the next identity, the live feedback objects, told
-/// when their surface's preferred description changes, the live output objects, told when their
-/// output's description changes, a fallback SDR record, and its record of each surface.
-#[derive(Debug)]
-pub(crate) struct ColourState {
-    next_identity: u64,
-    /// By object, so that each one's destruction costs a constant time, however many a client
-    /// holds.
-    pub feedbacks: HashMap<ObjectId, WpColorManagementSurfaceFeedbackV1>,
-    /// By object, as `feedbacks`.
-    pub outputs: HashMap<ObjectId, WpColorManagementOutputV1>,
-    /// The SDR record of surfaces whose seat has no output, made when first needed.
-    sdr: Option<Arc<Record>>,
-    /// Information objects made during the dispatch, answered after it.
-    pub pending_information: Vec<(WpImageDescriptionInfoV1, Arc<Record>)>,
-    /// Its record of each surface that has had a colour management surface, by the surface:
-    /// bounded by the surfaces alive.
-    pub surfaces: HashMap<ObjectId, ColourSurface>,
-}
-
-impl ColourState {
-    pub(crate) fn new() -> ColourState {
-        ColourState {
-            // 0 is invalid in the protocol.
-            next_identity: 1,
-            feedbacks: HashMap::new(),
-            outputs: HashMap::new(),
-            sdr: None,
-            pending_information: Vec::new(),
-            surfaces: HashMap::new(),
+impl ColourDispatch for State {
+    fn colour_manager_bound(&mut self, object: &ObjectHandle) {
+        let display = Display::from_wayland(self.display_handle.clone());
+        for event in protocol::offer(object.version()) {
+            display.send_colour_manager_event(object.id(), event);
         }
     }
 
-    /// The boundary: Smithay applied `surface`'s state through its commit `commit`, asked only for a
-    /// surface with a record, whose description applies with it.
-    pub(crate) fn surface_applied(
-        &mut self,
-        surface: &ObjectId,
-        commit: impl FnOnce() -> UpdateNumber,
-    ) {
-        if let Some(record) = self.surfaces.get_mut(surface) {
-            record.description.apply_through(commit());
-        }
+    fn colour_manager_request(&mut self, object: &ObjectHandle, request: ManagerRequest) {
+        self.with_colour(|colour, view| colour.handle_manager_request(view, object, request));
     }
 
-    /// The boundary: `surface` is destroyed, and its record with it.
-    pub(crate) fn surface_destroyed(&mut self, surface: &ObjectId) {
-        self.surfaces.remove(surface);
+    fn colour_output_request(&mut self, object: &ObjectHandle, request: OutputRequest) {
+        self.with_colour(|colour, view| colour.handle_output_request(view, object, request));
     }
 
-    /// A new record of `description`, with an identity never used before.
-    pub(crate) fn record(&mut self, description: Description) -> Arc<Record> {
-        let identity = self.next_identity;
-        self.next_identity += 1;
-        Arc::new(Record {
-            identity,
-            description,
-        })
+    fn colour_surface_request(&mut self, object: &ObjectHandle, request: SurfaceRequest) {
+        self.with_colour(|colour, view| colour.handle_surface_request(view, object, request));
+    }
+
+    fn colour_feedback_request(&mut self, object: &ObjectHandle, request: FeedbackRequest) {
+        self.with_colour(|colour, view| colour.handle_feedback_request(view, object, request));
+    }
+
+    fn description_creator_request(&mut self, object: &ObjectHandle, request: CreatorRequest) {
+        self.with_colour(|colour, _| colour.handle_creator_request(object, request));
+    }
+
+    fn description_request(&mut self, object: &ObjectHandle, request: DescriptionRequest) {
+        self.with_colour(|colour, _| colour.handle_description_request(object, request));
+    }
+
+    fn colour_object_destroyed(&mut self, kind: ObjectKind, object: &ObjectId) {
+        self.with_colour(|colour, view| {
+            colour.object_destroyed(view, kind, object);
+            None
+        });
     }
 }
+
+yuna_wayland::delegate_colour!(State);
 
 /// Where a surface lies in its window, for those who read its colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,61 +144,49 @@ pub struct SurfaceColourDescription {
 }
 
 impl State {
-    /// The record an output announces, if Yuna has it.
-    pub(crate) fn output_record(&self, output: OutputId) -> Option<Arc<Record>> {
-        let index = self.output_index(output)?;
-        Some(self.outputs[index].colour.clone())
-    }
-
-    /// The output whose description `surface` is told to prefer: its window's workspace's,
-    /// else its seat's focused output.
-    fn preferred_output(&self, surface: &WlSurface) -> Option<OutputId> {
-        let window = window_of_surface(surface)
-            .and_then(|root| self.toplevels.get(&root.id()))
-            .and_then(|toplevel| toplevel.window);
-        // Its place alone: the layout reads no window's state, which each arrangement asking it
-        // for every feedback would make the square of a busy workspace's windows.
-        window
-            .and_then(|window| self.layout.window_place(window))
-            .and_then(|place| place.output)
-            .or_else(|| self.layout.active_output(self.seat_id()))
-    }
-
-    /// The description `surface` is told to prefer; an SDR one when its seat has no output.
-    pub(crate) fn preferred_record(&mut self, surface: &WlSurface) -> Arc<Record> {
-        if let Some(record) = self
-            .preferred_output(surface)
-            .and_then(|id| self.output_index(id))
-            .map(|index| self.outputs[index].colour.clone())
-        {
-            return record;
-        }
-        self.colour.sdr_without_output()
-    }
-
-    /// Answers the information objects made during the last dispatch.
-    pub(crate) fn send_pending_information(&mut self) {
-        for (info, record) in std::mem::take(&mut self.colour.pending_information) {
-            if info.is_alive() {
-                protocol::send_information(&info, &record.description);
+    /// Has the module answer a client, and applies what it changes at once.
+    fn with_colour(&mut self, ask: impl FnOnce(&mut Colour, &State) -> Option<ColourChange>) {
+        // Lent out, so that it can read the rest of the state.
+        let mut colour = std::mem::take(&mut self.colour);
+        let change = ask(&mut colour, self);
+        self.colour = colour;
+        match change {
+            None => {}
+            Some(ColourChange::PostError(error)) => self.post(&error),
+            Some(ColourChange::Tell { description, event }) => {
+                Display::from_wayland(self.display_handle.clone())
+                    .send_description_event(&description, event);
             }
+        }
+    }
+
+    /// Answers the information asked during the last dispatch.
+    pub(crate) fn send_pending_information(&mut self) {
+        for (object, record) in self.colour.take_pending_information() {
+            let events = protocol::information(&record.description);
+            Display::from_wayland(self.display_handle.clone())
+                .send_description_information(&object, &events);
+        }
+    }
+
+    /// Tells every client that asks after `output`'s colours that they changed; the `wl_output.done`
+    /// that must follow is the caller's.
+    pub(crate) fn tell_output_colours_changed(&self, output: OutputId) {
+        let display = Display::from_wayland(self.display_handle.clone());
+        for object in self.colour.objects_of(output) {
+            display.send_colour_output_changed(object);
         }
     }
 
     /// Tells each feedback object whose surface's preferred description changed. Called after
-    /// each arrangement, which moves windows. A feedback object whose surface is gone is inert:
-    /// it stays until its client destroys it.
+    /// each arrangement, which moves windows.
     pub(crate) fn update_preferred_descriptions(&mut self) {
-        let feedbacks: Vec<WpColorManagementSurfaceFeedbackV1> =
-            self.colour.feedbacks.values().cloned().collect();
-        for feedback in feedbacks {
-            if let Some((surface, told)) = protocol::feedback_state(&feedback) {
-                let identity = self.preferred_record(&surface).identity;
-                if identity != told {
-                    protocol::tell_preferred_changed(&feedback, identity);
-                    protocol::set_told(&feedback, identity);
-                }
-            }
+        let mut colour = std::mem::take(&mut self.colour);
+        let changed = colour.preferences_changed(self);
+        self.colour = colour;
+        for (object, identity) in changed {
+            Display::from_wayland(self.display_handle.clone())
+                .send_preferred_colours_changed(&object, identity);
         }
     }
 
@@ -239,15 +221,11 @@ impl State {
                     } else {
                         SurfaceRole::Subsurface
                     };
-                    let current = self
-                        .colour
-                        .surfaces
-                        .get(&surface.id())
-                        .and_then(|record| record.description.current().clone());
-                    if let Some(record) = current {
+                    let id = ObjectId::from_raw(surface.id());
+                    if let Some(declared) = self.colour.declared(&id) {
                         found.push(SurfaceColourDescription {
                             role,
-                            description: record.description.clone(),
+                            description: declared.clone(),
                         });
                     }
                 },
@@ -255,17 +233,5 @@ impl State {
             );
         });
         found
-    }
-}
-
-impl ColourState {
-    /// The SDR record for a surface whose seat has no output, made once.
-    fn sdr_without_output(&mut self) -> Arc<Record> {
-        if let Some(record) = &self.sdr {
-            return record.clone();
-        }
-        let record = self.record(sdr_description());
-        self.sdr = Some(record.clone());
-        record
     }
 }

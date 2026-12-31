@@ -725,12 +725,11 @@ impl State {
             // Of the old timing.
             output.last_late = output.last_refresh;
         }
-        let output = &mut self.outputs[index];
         if let Some(colour) = colour {
-            output.colour = colour;
-            crate::colour::protocol::tell_output_colours_changed(&self.colour, id);
+            self.outputs[index].colour = colour;
+            self.tell_output_colours_changed(id);
         }
-        let place = output_place(output.rect, &mode);
+        let place = output_place(self.outputs[index].rect, &mode);
         // `done` ends what changed, colours included, and is sent even when only they did.
         self.tell_output_changed(id, place);
         self.move_outputs_to_their_places();

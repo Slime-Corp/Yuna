@@ -348,9 +348,10 @@ pub enum ParamsError {
     Unusable,
 }
 
-impl fmt::Display for ParamsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl ParamsError {
+    /// Why, as the client is told.
+    pub fn message(self) -> &'static str {
+        match self {
             ParamsError::IncompleteSet => "the transfer function or the primaries are not set",
             ParamsError::AlreadySet => "this property is set already",
             ParamsError::UnsupportedFeature => "Yuna does not list this feature",
@@ -358,7 +359,13 @@ impl fmt::Display for ParamsError {
             ParamsError::InvalidPrimariesNamed => "these are not primaries the protocol names",
             ParamsError::InvalidLuminance => "a luminance is not above the minimum",
             ParamsError::Unusable => "the primaries are on one line or the white has no luminance",
-        })
+        }
+    }
+}
+
+impl fmt::Display for ParamsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message())
     }
 }
 

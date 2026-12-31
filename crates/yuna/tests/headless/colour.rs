@@ -435,6 +435,21 @@ fn zeros_mean_unset_and_a_clients_own_description_gives_no_information() {
     );
 }
 
+/// Version 1 has a content's light level lie within the mastering display's range, which Mesa does
+/// not check: a game that says otherwise goes on.
+#[test]
+fn version_1_takes_light_levels_past_the_mastering_display() {
+    let mut compositor = compositor();
+    let mut colour = ColourClient::connect(&mut compositor, 1);
+    let params = colour.params();
+    pq_bt2020(&params);
+    params.set_mastering_luminance(50, 1_000);
+    params.set_max_cll(4_000);
+    let description = colour.create(params);
+    colour.roundtrip(&mut compositor);
+    assert!(colour.events(description).ready.is_some());
+}
+
 /// Each request that breaks the protocol ends its client with the error the protocol names,
 /// and Yuna goes on: another client still binds the manager.
 #[test]
@@ -1043,14 +1058,19 @@ fn colour_records_end_with_their_surfaces() {
     }
     let window_surface = colour.client.window(window).surface.clone();
     let _window_colour = colour.colour_surface(&window_surface);
+    // One of each other object: an output's, two descriptions, a feedback and a creator.
+    colour.output_description(0);
+    let feedback = colour.feedback(&window_surface);
+    colour.preferred(feedback);
+    let _creator = colour.params();
     colour.roundtrip(&mut compositor);
-    assert_eq!(compositor.colour_surface_records(), 4);
+    assert_eq!(compositor.colour_records(), (4, 4 + 5));
 
     // Its colour management surface first, then the surface.
     let (_, surface, colour_surface) = &surfaces[0];
     colour_surface.destroy();
     colour.roundtrip(&mut compositor);
-    assert_eq!(compositor.colour_surface_records(), 4);
+    assert_eq!(compositor.colour_records(), (4, 3 + 5));
     surface.destroy();
     // The surface first, then its colour management surface, inert.
     let (_, surface, colour_surface) = &surfaces[1];
@@ -1060,7 +1080,7 @@ fn colour_records_end_with_their_surfaces() {
     let (subsurface, _, _) = surfaces[2];
     colour.client.subsurface(subsurface).role.destroy();
     colour.roundtrip(&mut compositor);
-    assert_eq!(compositor.colour_surface_records(), 2);
+    assert_eq!(compositor.colour_records(), (2, 2 + 5));
 
     drop(colour);
     for _ in 0..4 {
@@ -1068,7 +1088,7 @@ fn colour_records_end_with_their_surfaces() {
             .dispatch(Some(Duration::ZERO))
             .expect("dispatched");
     }
-    assert_eq!(compositor.colour_surface_records(), 0);
+    assert_eq!(compositor.colour_records(), (0, 0));
 }
 
 /// Two commits wait, the second with another description: each description applies with its own.
