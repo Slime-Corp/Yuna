@@ -9,12 +9,14 @@
 //!   ([`OutputState::to_show`]) and given again at the next refresh, for [`BUSY_AT_MOST`]. The output
 //!   draws no other meanwhile, its image holding that one;
 //! - **refuses it**: the refresh failed, as if the GPU had, and the output is drawn again, whole, a
-//!   second later (`recovery.rs`).
+//!   second later (`recovery.rs`);
+//! - **is away**, another program having the display: the frame is lost, and nothing is tried again before the screen is
+//!   back.
 //!
 //! What a screen tells is heard at the time it gave ([`Deadline::Presentation`]), or when it wakes the
 //! loop: that a frame showed, at the refresh promised or at a later one, which the record of frames and
-//! the output's count then follow; and that it is gone, which removes its output, the seat's last one
-//! too, as nothing shows it any more.
+//! the output's count then follow; that one never did, which then failed as if it had been refused; that it is back, and is
+//! drawn whole; and that it is gone, which removes its output, the seat's last one too, as nothing shows it any more.
 
 use std::time::Duration;
 
@@ -23,8 +25,10 @@ use yuna_types::{FrameId, OutputId};
 
 use crate::clock::Deadline;
 use crate::drawing::flights::{Ended, NOT_DRAWN, Refreshed};
+use crate::drawing::recovery::MOST_TRIES;
 use crate::output::OutputState;
 use crate::presentation::TakenFeedback;
+use crate::rest::DrawCause;
 use crate::session_lock::LockNumber;
 use crate::state::{State, live_wl_surface};
 
@@ -111,6 +115,8 @@ impl State {
         let now = self.clock.now();
         let shows_the_lock = self.lock_to_show(index).is_some();
         let output = &mut self.outputs[index];
+        // The screen lost the frame before: whether this one shows decides if it is tried again.
+        let lost_one = output.tries.lost > 0;
         let running = &to_show.refreshed.running;
         let shown = output.screen.show(Show {
             frame: running.frame,
@@ -118,10 +124,16 @@ impl State {
             ready: to_show.ready,
             aimed: running.aimed,
             last: output.last_refresh,
-            tell: to_show.refreshed.feedback.is_some() || shows_the_lock,
+            tell: to_show.refreshed.feedback.is_some() || shows_the_lock || lost_one,
         });
         match shown {
-            Ok(promised) => self.frame_shown(index, to_show, promised),
+            Ok(promised) => {
+                let (id, due) = (output.id, output.screen.next_news());
+                self.frame_shown(index, to_show, promised);
+                if let Some(due) = due.filter(|_| lost_one) {
+                    self.clock.arm(Deadline::Presentation(id), due);
+                }
+            }
             Err(NotShown::Busy) if now.saturating_sub(to_show.since) < BUSY_AT_MOST => {
                 let at = when_free(output.screen.timing(), now, output.last_refresh);
                 output.to_show = Some(to_show);
@@ -129,6 +141,7 @@ impl State {
             }
             Err(NotShown::Busy) => self.frame_refused(index, to_show, "it stays busy"),
             Err(NotShown::Refused(why)) => self.frame_refused(index, to_show, &why.0),
+            Err(NotShown::Away) => self.frame_not_wanted(index, to_show),
         }
     }
 
@@ -184,6 +197,44 @@ impl State {
         self.log_failed_drawing(index, &format_args!("its screen refuses it: {why}"));
         self.fail_to_show(index, to_show, "its screen refused its frame");
         self.draw_again_later(index);
+    }
+
+    /// Output `index`'s screen is another program's for now: its refresh shows nothing, which is no failure to log nor to
+    /// try again. The first frame once it is back is whole.
+    fn frame_not_wanted(&mut self, index: usize, to_show: ToShow) {
+        self.outputs[index].target.draw_whole();
+        self.try_no_more(index);
+        self.fail_to_show(index, to_show, "another program has the display");
+    }
+
+    /// Output `index`'s screen promised `frame` a refresh and never showed it: it failed after all.
+    fn frame_never_showed(&mut self, index: usize, frame: FrameId) {
+        let output = &mut self.outputs[index];
+        // Whoever asked is told so as the feedback is dropped.
+        output
+            .held_feedback
+            .retain(|held| held.awaited != Some(frame));
+        output.target.draw_whole();
+        if let Some(seat) = &mut self.serving.seat {
+            seat.record.never_shown(frame);
+        }
+        // What the frame showed is the next one's to show.
+        output.draw_causes.note(DrawCause::OutputChange);
+        output.tries.lost += 1;
+        let lost = output.tries.lost;
+        self.log_failed_drawing(index, &"its screen never showed it");
+        if lost <= MOST_TRIES {
+            self.draw_again_later(index);
+        }
+    }
+
+    /// Output `index`'s screen shows nothing of what it did, and takes frames again: it is drawn whole, at once.
+    fn screen_is_back(&mut self, index: usize) {
+        let output = &mut self.outputs[index];
+        output.target.draw_whole();
+        let id = output.id;
+        self.try_no_more(index);
+        self.schedule_refresh_for_content(id, DrawCause::OutputChange);
     }
 
     /// Ends output `index`'s refresh, whose frame `to_show` will not be shown: its causes are the next
@@ -261,6 +312,8 @@ impl State {
         while let Some(news) = self.outputs[index].screen.news(now) {
             match news {
                 News::Shown { frame, at } => self.screen_showed(index, frame, at),
+                News::Failed { frame } => self.frame_never_showed(index, frame),
+                News::Back => self.screen_is_back(index),
                 News::Lost => {
                     tracing::warn!(output = id.0, "an output's screen is gone: it is removed");
                     self.drop_output(index);
@@ -275,6 +328,7 @@ impl State {
     fn screen_showed(&mut self, index: usize, frame: FrameId, at: RefreshAt) {
         let output = &mut self.outputs[index];
         output.last_refresh = later(output.last_refresh, at);
+        output.tries.lost = 0;
         let mut held = output.held_feedback.iter_mut();
         let Some(held) = held.find(|held| held.awaited == Some(frame)) else {
             return;
@@ -313,6 +367,8 @@ impl State {
             showed_lock = held.lock.or(showed_lock);
             false
         });
+        // Armed for what may have come sooner than it could.
+        self.clock.disarm(Deadline::Presentation(output.id));
         if let Some(at) = next {
             self.clock.arm(Deadline::Presentation(output.id), at);
         }

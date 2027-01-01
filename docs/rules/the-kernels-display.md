@@ -1,9 +1,9 @@
 # How Yuna asks the kernel to show something
 
-Concerns: `crates/yuna-kms`, `references/kms`, `fuzz/targets/edid.rs`
+Concerns: `crates/yuna-kms/src/card.rs`, `crates/yuna-kms/src/kernel.rs`, `crates/yuna-kms/src/uapi.rs`, `crates/yuna-kms/src/edid.rs`, `references/kms`, `fuzz/targets/edid.rs`
 
 DRM is the part of the kernel through which a graphics card's driver answers; KMS, the part of DRM that drives monitors. Yuna calls both
-itself, without libdrm ([the rule](independence.md#the-boundary)). What the kernel's objects are is in the documentation of `yuna-kms`.
+itself, without libdrm ([the rule](independence.md#the-boundary)). What it asks of them for a monitor is in [a page of its own](driving-monitors.md). What the kernel's objects are is in the documentation of `yuna-kms`.
 
 - **Every structure and number is written by hand, and compared with C's.** `references/kms` has the compiler say the size of each
   structure, the place and the size of each field, and each number, from the kernel's headers and from libdrm's copy of them. A
@@ -19,7 +19,7 @@ itself, without libdrm ([the rule](independence.md#the-boundary)). What the kern
   refused by `EBUSY` (seen). Checked in the test machine.
 - **A call that is cut short is made again as it was given**: the kernel writes its counts into the structure even then. That, an array that grew meanwhile,
   and events without end are tried a hundred times at most: a kernel that never settles gives an error, or waits for the next call, not a loop.
-- **The crate opens no device and keeps no state**: whoever holds the session opens it, and gives the file. A file that is no display device's is
+- **The crate opens no device, and its calls keep no state**: whoever holds the session opens it, and gives the file. A file that is no display device's is
   refused before the first call, whose number would mean something else there.
 - **Of a monitor's EDID, the block of data that it gives the card, Yuna reads who it is and no more**: its maker, its model, as a name and as a number, and its serial
   number. Its modes and its size are the kernel's to read, which knows the faults of many monitors. An EDID whose first block is cut short or has a wrong sum gives no

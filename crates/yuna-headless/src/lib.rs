@@ -15,7 +15,7 @@
 mod played;
 mod virtual_screens;
 
-pub use played::{PlayedScreens, Player};
+pub use played::{GIVES_UP_AFTER, PlayedScreens, Player};
 pub use virtual_screens::VirtualScreens;
 
 use std::time::Duration;

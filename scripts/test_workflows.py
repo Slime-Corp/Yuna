@@ -237,8 +237,8 @@ class ApplicationJobs(unittest.TestCase):
         workflow = ".github/workflows/desktop-tests.yml"
         kind, patterns = push_filter((ROOT / workflow).read_text(encoding="utf-8"))
         self.assertEqual(kind, "paths")
-        # Its own files, and the crate that it builds of Yuna (flake.nix, `describe`).
-        of_the_machine = ("desktop-tests/", "crates/yuna-kms/")
+        # Its own files, and the crates that it builds of Yuna (flake.nix, `describe`).
+        of_the_machine = ("desktop-tests/", "crates/yuna-kms/", "crates/yuna-output/", "crates/yuna-types/")
         needed = [name for name in tracked_files() if name.startswith(of_the_machine)]
         self.assertTrue(needed)
         for name in needed + ["Cargo.toml", "Cargo.lock", "scripts/desktop-tests.sh", "flake.nix", "flake.lock", workflow]:
