@@ -14,7 +14,7 @@ use yuna_output::{
 };
 use yuna_types::{FrameId, OutputId};
 
-use super::{Held, refused};
+use super::{Held, Light, refused};
 use crate::kernel::Kernel;
 
 /// How long the time of a flip is relied on. A rate is known to the thousandth of a hertz: at 60 Hz, a second may be wrong
@@ -34,8 +34,8 @@ pub(super) struct MonitorScreen<K: Kernel> {
     given: VecDeque<Given>,
     /// What the core is to be told, and from when on.
     heard: VecDeque<(Duration, News)>,
-    /// When the kernel last took a frame.
-    taken: Duration,
+    /// Since when the kernel says that it is busy: the first frame that it did not take, or the one whose flip did not come.
+    busy_since: Option<Duration>,
     /// When the last flip told was; none since its clock began anew.
     learnt: Option<Duration>,
     /// Whether the core was told that it is gone.
@@ -82,7 +82,7 @@ impl<K: Kernel> MonitorScreen<K> {
             latest: RefreshAt { seq: 0, at: now },
             given: VecDeque::new(),
             heard: VecDeque::new(),
-            taken: now,
+            busy_since: None,
             learnt: None,
             lost: false,
             card,
@@ -131,9 +131,11 @@ impl<K: Kernel> MonitorScreen<K> {
 
     /// The oldest frame given did not show.
     fn give_up(&mut self, now: Duration) {
-        if let Some(given) = self.given.pop_front()
-            && given.tell
-        {
+        let Some(given) = self.given.pop_front() else {
+            return;
+        };
+        self.busy_since.get_or_insert(given.at);
+        if given.tell {
             let frame = given.frame;
             self.heard.push_back((now, News::Failed { frame }));
         }
@@ -147,13 +149,14 @@ impl<K: Kernel> MonitorScreen<K> {
         if card.away {
             return Err(NotShown::Away);
         }
-        if !driven.lit {
+        if driven.light != Light::Lit {
             if let Err(why) = card.relight(self.id, &self.identity.name) {
                 return Err(match card.away {
                     true => NotShown::Away,
                     false => NotShown::Refused(why),
                 });
             }
+            self.busy_since = None;
             // That may have taken a second and more: the frame is given again at a time that is right.
             return Err(NotShown::Busy);
         }
@@ -169,11 +172,12 @@ impl<K: Kernel> MonitorScreen<K> {
         let token = card.flip(self.id, ask).map_err(|why| {
             // Busy for that long, the kernel waits for a flip that does not come: it gives that up for a commit that is
             // waited for alone. Any other refusal: perhaps its state is not what Yuna thinks. The next frame sets it all.
-            let is_stuck = frame.now >= self.taken.saturating_add(SHOWS_WITHIN);
+            let since = *self.busy_since.get_or_insert(frame.now);
+            let is_stuck = frame.now >= since.saturating_add(SHOWS_WITHIN);
             if (why != Errno::BUSY || is_stuck)
                 && let Some(driven) = card.driven.get_mut(&self.id)
             {
-                driven.lit = false;
+                driven.light = Light::Doubtful;
             }
             match why {
                 Errno::BUSY => NotShown::Busy,
@@ -181,7 +185,7 @@ impl<K: Kernel> MonitorScreen<K> {
                 why => NotShown::Refused(refused("the kernel refuses the frame")(why)),
             }
         })?;
-        self.taken = frame.now;
+        self.busy_since = None;
         self.latest = promised;
         if let Some(token) = token {
             self.given.push_back(Given {
@@ -222,6 +226,7 @@ impl<K: Kernel> Screen for MonitorScreen<K> {
         let last = later(last, self.latest);
         self.timing.follow(&self.mode, &mode, now, last);
         self.mode = mode;
+        self.busy_since = None;
         if !self.heard.is_empty() {
             card.wake();
         }

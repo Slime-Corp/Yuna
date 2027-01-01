@@ -86,8 +86,7 @@ struct Held<K> {
 #[derive(Debug)]
 struct Driven {
     drive: Drive,
-    /// Whether the kernel drives it so: it refused, or was not asked yet.
-    lit: bool,
+    light: Light,
     /// The mode that it is to have, while `drive` has not got it: it could not be asked of the kernel.
     wanted: Option<Mode>,
     /// Its clock began anew: what was learnt of it is past. The screen takes it back.
@@ -98,6 +97,17 @@ struct Driven {
     unplugged: bool,
     /// Whether the display came back, and the screen has not told it yet.
     back: bool,
+}
+
+/// What the kernel makes of a [`Driven`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Light {
+    /// It drives it so.
+    Lit,
+    /// It drives it, and may not as asked: it is to be asked again before the next frame.
+    Doubtful,
+    /// It refused, or was not asked yet: the monitor is off, and takes nothing from the others.
+    Dark,
 }
 
 /// A monitor that is plugged in, its connector, and the kernel's own of each of its modes.
@@ -312,10 +322,18 @@ impl<K: Kernel> Held<K> {
         bad.map(|(id, _)| *id).collect()
     }
 
-    /// What is driven, but for the monitors that left.
+    /// What is to be driven, but for the monitors that left.
     fn drives(&self) -> Vec<Drive> {
         let there = self.driven.values().filter(|driven| !driven.unplugged);
         there.map(|driven| driven.drive).collect()
+    }
+
+    /// What is driven beside output `but`'s monitor: those that the kernel refuses count for nothing.
+    fn drives_beside(&self, but: Option<OutputId>) -> Vec<Drive> {
+        let there = self.driven.iter().filter(|(id, driven)| {
+            !driven.unplugged && driven.light != Light::Dark && Some(**id) != but
+        });
+        there.map(|(_, driven)| driven.drive).collect()
     }
 
     /// Has the kernel drive output `id`'s monitor as its `drive` says, and waits until it does. The others are left alone
@@ -323,19 +341,28 @@ impl<K: Kernel> Held<K> {
     fn light(&mut self, id: OutputId) -> Result<(), Errno> {
         if !self.ours {
             let done = self.light_all();
-            let is_lit = self.driven.get(&id).is_some_and(|driven| driven.lit);
-            return if is_lit { Ok(()) } else { done };
+            let light = self.driven.get(&id).map(|driven| driven.light);
+            return if light == Some(Light::Lit) {
+                Ok(())
+            } else {
+                done
+            };
         }
         let Some(driven) = self.driven.get(&id) else {
             return Ok(());
         };
-        let drive = driven.drive;
+        let (drive, was) = (driven.drive, driven.light);
         let done = self.change(Scope::One(drive.way()), &[drive], Commit::Settle);
-        if let Some(driven) = self.driven.get_mut(&id) {
-            driven.lit = done.is_ok();
-            driven.restarted = true;
+        if self.note(done).is_err() && self.ours && was != Light::Dark {
+            // The kernel drives it still, as it did: it goes dark, and the others are left what it took.
+            return self.light_all();
         }
-        self.note(done)
+        if let Some(driven) = self.driven.get_mut(&id)
+            && done.is_ok()
+        {
+            (driven.light, driven.restarted) = (Light::Lit, true);
+        }
+        done
     }
 
     /// Has the kernel drive every monitor, and nothing else, and waits until it does. One that left is left out: the
@@ -354,7 +381,11 @@ impl<K: Kernel> Held<K> {
         for driven in self.driven.values_mut() {
             let mut set = drives.iter();
             let is_set = set.any(|drive| drive.connector == driven.drive.connector);
-            driven.lit = self.ours && is_set && driven.wanted.is_none();
+            driven.light = match (self.ours && is_set, driven.wanted) {
+                (true, None) => Light::Lit,
+                (true, Some(_)) => Light::Doubtful,
+                (false, _) => Light::Dark,
+            };
             driven.restarted = true;
         }
         self.note(are_set)?;

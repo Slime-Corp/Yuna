@@ -272,6 +272,7 @@ fn a_display_taken_with_a_frame_under_way() {
 #[test]
 fn a_display_that_is_back_with_room_for_less() {
     let mut bench = Bench::new(vec![monitor(&[240]), monitor(&[240]), monitor(&[60])]);
+    let wanted = bench.wanted(0);
     let mut all = bench.open_all();
     bench.player.take_back(true);
     assert_eq!(bench.give(&mut all[0], false), Err(NotShown::Away));
@@ -286,6 +287,10 @@ fn a_display_that_is_back_with_room_for_less() {
     bench.show(&mut all[0]);
     assert!(is_refused(bench.give(&mut all[1], false)));
     bench.show(&mut all[2]);
+    // The one left dark counts for nothing beside the others, open or to come.
+    assert_eq!(all[2].screen.test(wanted[2].mode), Ok(()));
+    drop(all.remove(2));
+    assert_eq!(bench.display.fitting(wanted[2..].to_vec()), wanted[2..]);
     bench.player.give_at_most(None);
     bench.show(&mut all[1]);
 }
@@ -350,6 +355,9 @@ fn a_mode_that_the_kernel_refuses() {
 
     let (now, last) = (bench.now(), all[0].last);
     all[0].screen.set_mode(fast, now, last);
+    // Its old mode would take from the others what they may ask for.
+    let active = (30, "ACTIVE".to_owned());
+    assert_eq!(bench.player.state()[&active], 0u64.to_le_bytes(), "dark");
     assert!(is_refused(bench.give(&mut all[0], false)));
     bench.pass(SECOND);
     assert!(is_refused(bench.give(&mut all[0], false)));
@@ -501,6 +509,21 @@ fn a_flip_that_never_comes() {
     bench.give(&mut all[0], false).expect("it takes the frame");
     assert_eq!(bench.give(&mut all[0], false), Err(NotShown::Busy));
     bench.show(&mut all[0]);
+}
+
+/// A kernel busy for a moment after a long rest is not taken for stuck: the monitor's state is set once for a change of mode.
+#[test]
+fn a_kernel_busy_after_a_rest_is_not_stuck() {
+    let mut bench = Bench::new(vec![monitor(&[60, 240])]);
+    let mut all = bench.open_all();
+    let fast = bench.wanted(1)[0].mode;
+    bench.pass(10 * SECOND);
+    let before = bench.player.shown("DP-1").len();
+    let (now, last) = (bench.now(), all[0].last);
+    all[0].screen.set_mode(fast, now, last);
+    bench.show(&mut all[0]);
+    // The black picture of the new mode, then the frame.
+    assert_eq!(bench.player.shown("DP-1").len(), before + 2);
 }
 
 /// A frame refused once: the next one sets the monitor's whole state again, in case it is not what Yuna thinks.

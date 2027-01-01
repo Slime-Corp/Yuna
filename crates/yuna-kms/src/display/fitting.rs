@@ -8,7 +8,7 @@ use yuna_output::{Identity, Mode, Refused, Wanted};
 use yuna_types::OutputId;
 
 use super::state::{Drive, Scope, Way};
-use super::{Driven, Held, refused};
+use super::{Driven, Held, Light, refused};
 use crate::kernel::{Commit, ConnectorId, FramebufferId, Kernel};
 use crate::uapi::ModeInfo;
 
@@ -88,7 +88,7 @@ impl<K: Kernel> Held<K> {
             mode: one.mode,
             picture: one.picture,
         });
-        let mut drives = self.drives();
+        let mut drives = self.drives_beside(None);
         drives.extend(more);
         let test = Commit::Test { may_go_dark: true };
         match self.change(Scope::All, &drives, test) {
@@ -190,7 +190,7 @@ impl<K: Kernel> Held<K> {
         };
         let driven = Driven {
             drive,
-            lit: false,
+            light: Light::Dark,
             wanted: None,
             restarted: false,
             flips: Vec::new(),
@@ -227,12 +227,8 @@ impl<K: Kernel> Held<K> {
             picture,
             ..old
         };
-        let mut drives = self.drives();
-        for drive in &mut drives {
-            if drive.connector == old.connector {
-                *drive = asked;
-            }
-        }
+        let mut drives = self.drives_beside(Some(id));
+        drives.push(asked);
         let test = Commit::Test { may_go_dark: true };
         let done = self.change(Scope::All, &drives, test);
         self.forget(picture);
@@ -245,7 +241,10 @@ impl<K: Kernel> Held<K> {
         let Some(driven) = self.driven.get_mut(&id) else {
             return Ok(());
         };
-        (driven.lit, driven.wanted) = (false, Some(mode));
+        driven.wanted = Some(mode);
+        if driven.light == Light::Lit {
+            driven.light = Light::Doubtful;
+        }
         let mode = self.kernels(name, mode)?;
         let picture = self.picture(&mode)?;
         let Some(driven) = self.driven.get_mut(&id) else {

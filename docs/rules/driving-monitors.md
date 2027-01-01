@@ -32,6 +32,8 @@ driven has to itself a *CRTC*, the part of the card that gives it its pictures, 
   `a_frame_refused_then_taken`.
 - **`EACCES` is no refusal: another program has the display.** No frame is given to it until the session says that it is back. Checked by
   `a_display_taken_back_then_given_again`.
+- **A monitor that the kernel refuses is turned off**, rather than left at its old mode, and counts for nothing when another asks for something. Checked by
+  `a_mode_that_the_kernel_refuses`.
 - **Once it is back, what the kernel takes is lit, in the order of the outputs**, and the others have their frames refused: one that fits no more must not
   keep all dark. Checked by `a_display_that_is_back_with_room_for_less`.
 - **A link that fails is made again when the kernel tells of a change**: it turns the monitor dark and leaves it so. Checked by `a_link_that_failed_is_made_again`.
