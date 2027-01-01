@@ -35,8 +35,8 @@ and the single-owner library rule of
   [a keymap being read](keyboards.md#a-clients-keymap).
 - **Pre-commit validation runs before surface state is applied (owner).** A protocol violation
   checked on commit posts its protocol error, ends that client alone, and leaves the invalid
-  pending state unapplied. One exception, until M2.16 holds the surfaces (owner, 2027-01-01): a viewport's source larger than
-  its buffer is judged once the commit applied, since only then is the buffer known; its client is ended all the same
+  pending state unapplied. One exception, until M2.16 holds the surfaces (owner, 2027-01-01): a viewport's source that reaches
+  out of its buffer is judged once the commit applied, since only then is the buffer known; its client is ended all the same
   ([the page](viewports-and-scales.md)). Refused: a check made for the meantime, which M2.16 would throw away.
 - **A limit on panics (updating
   [ADR-0080](../adr/0080-what-survives-a-failure-and-yunas-own-panics.md))**: catching a client's
