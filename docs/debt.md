@@ -1282,7 +1282,8 @@ and Yuna drawing with it
 - An image not drawn shows when a synchronised subsurface removes its buffer, then commits another,
   while one under it waits: two stories of `crates/yuna/tests/headless/late_drawing.rs` that commit at
   random find it now and then, and fail
-  ([#33](https://github.com/HoneySlatt/Yuna/issues/33)). No program known does so. Paid at M2.16, which
+  ([#33](https://github.com/HoneySlatt/Yuna/issues/33)). They find too the image of a subsurface moved from a parent to another while it waits, told
+  above. No program known does so. Paid at M2.16, which
   replaces Smithay's queue: the owner's choice, on 2026-12-27, rather than a fix before M2.9. Until
   then, a CI job that fails on this sequence, compared with the ticket's, is run again.
 - Each plane counts as a fence: a client whose images have three planes has the 172nd that waits no
