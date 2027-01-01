@@ -37,7 +37,7 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
   back. Checked by `a_display_taken_back_is_no_failure`.
 - **A client that asks when its frame showed is told the refresh it did show at**, not the one hoped for; the record of frames
   follows. Nobody asking, the record keeps the refresh promised: to hear of each frame would wake Yuna once more for each. Checked
-  by `a_frame_shown_late_is_told_when_it_showed`.
+  by `a_frame_shown_late_is_told_when_it_showed`. A commit that changes nothing has the same image shown again, and told. Checked by `a_commit_that_changes_nothing_shows_after_the_frame_before_it`.
 - **Whoever asks is answered once.** The frame that shows the content takes the question with it, and whatever loses the frame
   answers "never shown", as `TakenFeedback` does when it is dropped: a refusal, an output gone. So does the end of the surface before any
   frame. Asked of a cursor's surface or a drag's icon, it waits for the next content that asks too, or for the surface's end, as with
@@ -61,8 +61,8 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
 
 ## Not built yet
 
-- **A real screen**, `yuna-kms`: Stage 2b. The contract names the monitors, what of them fits at once, and a file to watch; the core uses none of it yet. The
-  colours that a mode carries and the planes come with what needs them.
+- **A program on a real screen**: Stage 2b. The core follows [the monitors](monitors-as-outputs.md), on a played kernel alone yet. The colours that a mode carries and the planes
+  come with what needs them.
 
 This page was written with M2.22. What clients are told of the outputs is in
 [a page of its own](what-clients-know-of-outputs.md); an output's scale and the grid of its pixels are in

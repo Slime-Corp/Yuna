@@ -118,7 +118,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-cursor` | the machine's cursor themes: the pictures of a cursor that a program only names, or Yuna's own arrow; a theme is read from files, so from a task (`drawing/named_cursors.rs`); level 2 of the map | rustix |
 | `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
 | `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
-| `yuna-kms` | the kernel's displays: the calls to DRM and KMS behind one trait ([rules](rules/the-kernels-display.md)), who a monitor is, from its EDID, and the backend of the monitors, `Display` ([rules](rules/driving-monitors.md)); not yet wired; level 2 of the map, with `unsafe` code | `yuna-output`, `yuna-types`, rustix, tracing |
+| `yuna-kms` | the kernel's displays: the calls to DRM and KMS behind one trait ([rules](rules/the-kernels-display.md)), who a monitor is, from its EDID, and the backend of the monitors, `Display` ([rules](rules/driving-monitors.md)); no program runs on it yet; level 2 of the map, with `unsafe` code | `yuna-output`, `yuna-types`, rustix, tracing |
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
@@ -298,6 +298,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`output_objects.rs`](../crates/yuna-core/src/output_objects.rs) | `wl_output` and `xdg-output`: what clients are told of the outputs, and each surface of those it is on, a module [in the new shape](#the-boundary) |
 | [`frames.rs`](../crates/yuna-core/src/drawing/frames.rs) | the frame loop |
 | [`showing.rs`](../crates/yuna-core/src/showing.rs) | a frame drawn, from its screen to its refresh: promised, refused, or given again to a busy screen; what a screen tells |
+| [`monitors.rs`](../crates/yuna-core/src/monitors.rs) | on a display, an output for each monitor plugged in, at its user's mode, scale and place, and what becomes of one refused |
 | [`frame_record.rs`](../crates/yuna-core/src/frame_record.rs) | each seat's record of its frames, inputs and commits: three rings, written in place |
 | [`waits.rs`](../crates/yuna-core/src/waits.rs) | the commits that wait for their buffer to be drawn; the number of a surface's commits, for [the boundary](#the-boundary) |
 | [`fences.rs`](../crates/yuna-core/src/drawing/fences.rs) | the fences those commits wait for: a dma-buf's, taken from the kernel, all watched as one source |
@@ -670,6 +671,8 @@ Each output ([`output.rs`](../crates/yuna-core/src/output.rs)) has a *screen*, w
 compositor's *backend*: the [rules](rules/outputs.md) give the contract between them and why. The one backend of
 today's programs, `yuna_headless::VirtualScreens`, takes any size, rate and scale, and has no monitor. Another,
 `PlayedScreens`, is busy, late, refuses a frame or goes away as a test commands; the headless tests run on both.
+On `yuna-kms`'s `Display`, the outputs are the monitors plugged in, which [`monitors.rs`](../crates/yuna-core/src/monitors.rs)
+follows ([rules](rules/monitors-as-outputs.md)); no program runs on it yet.
 A compositor keeps `MAX_OUTPUTS` at most. A caller adds, changes and
 removes them by commands ([A command](#a-command)); `Compositor::add_output`, `configure_output` and
 `remove_output` do the same with a whole mode, for MCP's `seat create`, the examples and the tests.

@@ -327,10 +327,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   session is told its new size. Kept: the client asks again either way.
 - `png` and `flate2` build two versions of `miniz_oxide`, 0.8 and 0.9, until `png` moves to 0.9:
   looked at again when the crates are raised, at each field watch.
-- A commit that brings nothing new, made while the frame before it is late, is told the clock's refresh, not the
-  screen's (`Presented::AsAimed`): on a monitor late by more than one refresh, that would come before the frame's. No virtual
-  output is late. Paid with the first real screen (Stage 2b).
-
 - Lighting a monitor, changing its mode or turning it off stops Yuna's loop until the kernel is done, a second or more
   (`yuna-kms`, `Commit::Settle`): every other output waits meanwhile. No program runs on it yet. Paid with the display's own
   thread ([M2.36](plan/m2.36-frames-on-a-real-screen.md)).
@@ -636,9 +632,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   makes `chmod` change its file instead, and the socket keeps the mode the umask gave it. Kept:
   another user cannot reach the folder, and each connection's user is checked all the same;
   bound under a umask of its own when the socket moves to the keeper (M2.19).
-- No `Refusal` for adding or removing an output on a display, which ADR-0183 promises: every
-  output is virtual today. A screen that refuses a mode has its own, `output_refused_by_screen`. Paid with the first
-  display backend (Stage 2b).
 - ADR-0180's "a command added cannot compile without its wire form" holds as a lint, not the
   compiler: `Command` is `#[non_exhaustive]` outside `yuna-ipc`, so `command_kind`'s exhaustive
   match is clippy's `wildcard_enum_match_arm`, and a new kind's example in `socket.json` is asked

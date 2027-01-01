@@ -53,6 +53,9 @@ xkbcommon.workspace = true
 yuna-bench = { path = "../yuna-bench" }
 # The screens that a test plays.
 yuna-headless = { path = "../yuna-headless" }
+# The monitors, on a played kernel.
+yuna-kms = { path = "../yuna-kms" }
+yuna-output = { path = "../yuna-output" }
 # The bounds that the X11 stories reach.
 yuna-xwm = { path = "../yuna-xwm" }
 

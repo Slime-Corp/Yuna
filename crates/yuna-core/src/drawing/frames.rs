@@ -101,7 +101,6 @@ use crate::output::OutputState;
 use crate::presentation::TakenFeedback;
 use crate::rest::{DrawCause, Source, Wake};
 use crate::shell::Told;
-use crate::showing::Presented;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
@@ -601,13 +600,15 @@ impl State {
                 // While a motion runs, a VRR panel is shown the same frame again, so that it
                 // refreshes where this refresh is counted and keeps the motion's pace: shown
                 // nothing, it would show the next frame sooner than a shortest refresh after this
-                // one, and after a few such refreshes insert its own below its range. Otherwise
-                // content updates show with the frame this refresh aimed at.
-                if output.in_motion && output.screen.timing().is_variable() {
+                // one, and after a few such refreshes insert its own below its range. So is any screen
+                // whose refresh a client asked about: it alone knows when the frame before showed.
+                let paces = output.in_motion && output.screen.timing().is_variable();
+                if paces || refreshed.feedback.is_some() {
                     self.show_unchanged(index, refreshed);
                 } else {
                     self.need_not_draw_again(index);
-                    self.end_refresh(index, refreshed, None, Presented::AsAimed);
+                    let aimed = refreshed.running.aimed;
+                    self.end_refresh(index, refreshed, None, aimed);
                 }
             }
             Err(error) => {
