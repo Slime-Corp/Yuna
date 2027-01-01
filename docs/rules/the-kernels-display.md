@@ -42,4 +42,4 @@ itself, without libdrm ([the rule](independence.md#the-boundary)). What it asks 
 - **The calls meet a real kernel in [the test machine](test-machine.md) alone**, where `crates/yuna-kms/examples/describe.rs` reads the played screens, turns
   one off and lights it again, and `crates/yuna-kms/examples/screens.rs` has `Display` drive them. Opening a display device that nobody holds takes it: never elsewhere.
 
-This page was written with M2.31, under way: [its file](../plan/m2.31-the-kernels-display.md) says what comes.
+This page was written with M2.31, which [waits for its run on real monitors](../plan/m2.31-the-kernels-display.md): no real card has been asked yet.
