@@ -830,6 +830,13 @@ impl Player {
         }
     }
 
+    /// No flip to come is lost nor late any more, those of a CRTC that drives nothing now included.
+    pub fn flip_in_time(&self) {
+        for crtc in &mut self.device.borrow_mut().crtcs {
+            (crtc.lost, crtc.late) = (0, 0);
+        }
+    }
+
     /// The link to the monitor of `connector` fails: the kernel says so by a property, and asks to light it again.
     pub fn break_link(&self, connector: &str) {
         let mut device = self.device.borrow_mut();

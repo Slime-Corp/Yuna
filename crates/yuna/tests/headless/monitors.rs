@@ -1024,10 +1024,7 @@ fn whatever_happens_to_the_display(steps: &[Step]) {
     }
     story.player.give_at_most(None);
     story.player.refuse(0);
-    for connector in CONNECTORS {
-        story.player.lose(connector, 0);
-        story.player.be_late(connector, 0);
-    }
+    story.player.flip_in_time();
     if is_taken {
         story.come_back();
     }
@@ -1069,6 +1066,18 @@ fn whatever_happens_to_the_display(steps: &[Step]) {
     let told = story.feedback();
     assert_eq!(told.len(), commits, "each commit is told once: {told:?}");
     assert_rests(&mut story.compositor);
+}
+
+/// A flip that was to be lost is none once the card is sound, though no monitor was on its CRTC any more by then.
+#[test]
+fn a_monitor_lit_where_flips_were_to_be_lost() {
+    whatever_happens_to_the_display(&[
+        Step::Unplug(0),
+        Step::Unplug(1),
+        Step::Lose(1, 2),
+        Step::Taken(false),
+        Step::Plug(0, 0),
+    ]);
 }
 
 /// Few, since each story draws: `PROPTEST_CASES=<n>` runs more.
