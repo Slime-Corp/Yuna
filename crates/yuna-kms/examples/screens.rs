@@ -72,6 +72,7 @@ fn main() -> Done {
     let arguments = arguments().ok_or(usage)?;
     // Why a monitor or a buffer is refused is told there alone.
     tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
         .with_writer(std::io::stderr)
         .init();
     let frames = Duration::from_secs(arguments.seconds.min(600));
