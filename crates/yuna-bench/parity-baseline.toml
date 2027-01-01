@@ -8,7 +8,7 @@
 # runs the head against the old baseline, and flags there only the figures named.
 
 format = 1
-commit = "910898b7bd9c53d9475856aa1f72f05bda112633"
+commit = "18c18d1392bc2f0d7dbc49d9ceba3dc76d0df853"
 
 [[move]]
 commit = "500e804b30395611fc54dd1a56accfc8e67b3efa"
@@ -33,3 +33,9 @@ commit = "910898b7bd9c53d9475856aa1f72f05bda112633"
 figures = ["instructions a latch's case"]
 reason = "The field watch raises Rust to 1.101.0, whose compiler makes the scene's latch, unchanged, run 0.12 to 0.27 % more instructions in fifteen of its cases, for 0.10 % allowed. Counted apart, the raises of the crates and of nixpkgs, which the baseline takes too, add none. No other figure is worse."
 allowed_by = "ADR-0171"
+
+[[move]]
+commit = "18c18d1392bc2f0d7dbc49d9ceba3dc76d0df853"
+figures = ["many: heap growth a frame"]
+reason = "The windows' record names a hidden window that waits for its frame by its surface's id, 24 bytes, in the place of the surface, 56. Yuna so holds less memory as the scenario begins, and gives back less of it while it is measured: -22.7 bytes a frame for -37.3. The figure reads less given back as worse; the memory of its own that Yuna holds at rest, Pss_Anon, is 1.2 % lower. No other figure is worse."
+allowed_by = "the owner's go, 2027-01-01"

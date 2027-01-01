@@ -10,7 +10,6 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use wayland_server::Resource;
 use wayland_server::backend::GlobalId;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_ipc::Refusal;
@@ -34,6 +33,7 @@ use crate::drawing::render::Target;
 use crate::monitors::MonitorSettings;
 use crate::output_objects::{OutputName, OutputPlace};
 use crate::session_lock::LockNumber;
+use crate::shell::id_of;
 use crate::showing::{HeldFeedback, ToShow};
 use crate::state::State;
 use yuna_colour::description::{Monitor, PG32UCDM, sdr_description};
@@ -871,8 +871,8 @@ impl State {
     /// included, and of its lock surface, shown yet or not, the output's scale.
     fn tell_scale_of(&mut self, id: OutputId) {
         let shown: Vec<WlSurface> = self
-            .toplevels
-            .values()
+            .windows
+            .all()
             .filter(|toplevel| toplevel.shown_on == Some(id))
             .map(|toplevel| toplevel.wl_surface().clone())
             .collect();
@@ -903,10 +903,10 @@ impl State {
     }
 
     /// Removes the output at `index`, its seat's last one included. Its windows' surfaces leave
-    /// it now, and enter their new output at the arrangement. The feedback it holds is
-    /// discarded, its deadlines disarmed, the captures waiting on it failed and its capture
-    /// sessions stopped. Its global is disabled at once and destroyed
-    /// [`RETIRED_GLOBAL_LIFETIME`] later.
+    /// it now, as do the popups that show there from beside, and enter their new output at the
+    /// arrangement. The feedback it holds is discarded, its deadlines disarmed, the captures
+    /// waiting on it failed and its capture sessions stopped. Its global is disabled at once and
+    /// destroyed [`RETIRED_GLOBAL_LIFETIME`] later.
     pub(crate) fn drop_output(&mut self, index: usize) {
         let id = self.outputs[index].id;
         if let Err(error) = self.layout.remove_output(id) {
@@ -914,14 +914,14 @@ impl State {
         }
         self.events.output_added_or_removed(id);
         let leaving: Vec<WlSurface> = self
-            .toplevels
-            .values()
+            .windows
+            .all()
             .filter(|toplevel| toplevel.shown_on == Some(id))
             .map(|toplevel| toplevel.wl_surface().clone())
             .collect();
         for root in leaving {
             self.leave_output(&root, id);
-            if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
+            if let Some(toplevel) = self.windows.get_mut(&id_of(&root)) {
                 toplevel.shown_on = None;
                 if let Some(window) = toplevel.window {
                     self.events.window_moved(window);
@@ -953,6 +953,8 @@ impl State {
         }
         self.display_handle
             .disable_global::<State>(removed.global.clone());
+        // Once no popup can come to it any more, and while it is known which surfaces are on it.
+        self.popups_leave_removed(id);
         self.output_objects.output_removed(id);
         self.retired_globals
             .push((self.clock.now(), id, removed.global));

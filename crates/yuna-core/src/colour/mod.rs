@@ -29,6 +29,7 @@ use yuna_wayland::colour::{
 use yuna_wayland::xdg_shell::POPUP_ROLE;
 use yuna_wayland::{Display, ObjectHandle, ObjectId};
 
+use crate::shell::id_of;
 use crate::state::State;
 pub(crate) use protocol::Colour;
 pub use protocol::Record;
@@ -51,7 +52,7 @@ impl ColourView for State {
         };
         let window = self
             .window_of_surface(&surface)
-            .and_then(|root| self.toplevels.get(&root.id()))
+            .and_then(|root| self.windows.get(&id_of(&root)))
             .and_then(|toplevel| toplevel.window);
         // Its place alone: the layout reads no window's state, which each arrangement asking it
         // for every feedback would make the square of a busy workspace's windows.
@@ -195,8 +196,7 @@ impl State {
     pub(crate) fn window_colours(&self, window: WindowId) -> Vec<SurfaceColourDescription> {
         let Some(root) = self
             .windows
-            .get(&window)
-            .and_then(|id| self.toplevels.get(id))
+            .of(window)
             .map(|toplevel| toplevel.wl_surface().clone())
         else {
             return Vec::new();

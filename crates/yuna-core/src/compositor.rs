@@ -188,11 +188,6 @@ pub struct Counters {
     /// seat's and one the filters leave out included: up to the window past a full page, so that
     /// a test checks a page's walk follows the windows it gives.
     pub windows_walked_for_pages: u64,
-    /// Window states the pages of windows read from the layout: every window's, in one walk of
-    /// the layout for each [`Compositor::windows_page`], and for each round of MCP's waiting
-    /// `windows` calls, all of them together, so that a test checks a page never searches a
-    /// workspace for each window.
-    pub window_states_read_for_pages: u64,
     /// Windows whose application id or process the filters of pages read: once a walk at most,
     /// whatever the pages that filter, and only on a seat whose page filters by them.
     pub window_facts_read_for_pages: u64,
@@ -929,9 +924,8 @@ impl Compositor {
     /// the workspaces only when one may have changed (`events.rs`): after a command that may add,
     /// rename or empty one, a window closed on an unnamed workspace its output was not last told
     /// to show, an output added or removed, or a change of the workspace an output shows; it
-    /// then reads every output's, counted by [`Compositor::workspaces_described_for_events`],
-    /// copying their windows' ids, counted by
-    /// [`Compositor::workspace_window_ids_copied_for_events`]. None unless
+    /// then reads every output's, without their windows, counted by
+    /// [`Compositor::workspaces_described_for_events`]. None unless
     /// [`Compositor::watch_events`] was called.
     pub fn take_events(&mut self) -> Vec<Event> {
         crate::events::take(&mut self.state)
@@ -951,14 +945,6 @@ impl Compositor {
     #[doc(hidden)]
     pub fn workspaces_described_for_events(&self) -> u64 {
         self.state.events.workspaces_described()
-    }
-
-    /// How many window ids [`Compositor::take_events`] copied from the workspaces it read since
-    /// [`Compositor::watch_events`], each workspace's windows once a call that read it: what a
-    /// read of the workspaces costs beside their count. For tests.
-    #[doc(hidden)]
-    pub fn workspace_window_ids_copied_for_events(&self) -> u64 {
-        self.state.events.workspace_window_ids_copied()
     }
 
     /// Moves the seat's pointer to (`x`, `y`), logical units from the top-left corner
@@ -1636,8 +1622,7 @@ impl Compositor {
     /// ([ADR-0183](../../../docs/adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)).
     /// `after: None` and `limit: usize::MAX` give every window of the seat that matches.
     ///
-    /// Its cost: one walk of the layout for every window's state, never a search of a
-    /// workspace's windows for each; the windows walked in id order from `after`
+    /// Its cost: each window's state read from its record; the windows walked in id order from `after`
     /// up to the first one that matches past a full page, or to the last; the application id and
     /// process of a window of the seat read only when filtered by; and the windows it gives
     /// described, never every window, each one's workspace found among its seat's workspaces.
@@ -1663,14 +1648,13 @@ impl Compositor {
     }
 
     /// The pages `asks` ask for, in their order, each as [`Compositor::windows_page`] gives it,
-    /// in one walk for all of them: the layout's states read once, the windows walked once from
+    /// in one walk for all of them: the windows walked once from
     /// the lowest cursor, and each window's application id and process read once for every page
     /// that filters by them. MCP's waiting `windows` calls are answered so, once a round.
     pub fn windows_pages(&mut self, asks: &[PageAsk<'_>]) -> Vec<WindowPage> {
         let (pages, read) = self.state.describe_windows_pages(asks);
         let counters = &mut self.state.counters;
         counters.windows_walked_for_pages += read.walked;
-        counters.window_states_read_for_pages += read.states;
         counters.window_facts_read_for_pages += read.facts;
         counters.windows_described_for_pages += read.described;
         pages

@@ -15,18 +15,18 @@
 //! ways.
 //!
 //! A minimised window stays in its workspace, out of its layout, and its record keeps naming that
-//! workspace: minimising and bringing it back move it within one workspace. Its record says it is
-//! minimised too, so that asking costs no walk of the workspace.
+//! workspace: minimising and bringing it back move it within one workspace.
 //!
-//! A window's state (floating, fullscreen, full width, pinned) is where it lies in its workspace,
-//! so [`Layout::window`] reads it there, at a cost of that workspace's windows. A caller that needs
-//! every window's state reads them in one walk ([`Layout::window_states`]); one that needs only
-//! where a window is reads its place, which no window's state costs ([`Layout::window_place`]).
-//! The invariants' check compares both with [`Layout::window`] for every window.
+//! A window's state (floating, fullscreen, full width, pinned, minimised) is where it lies in its
+//! workspace. Its record keeps it too, so that reading it searches nothing ([`Layout::window_state`]).
+//! `Layout::record_states` writes it there, at the end of every operation, since an operation on one
+//! window may change another's state; fake fullscreen, which no place in a workspace tells, is written
+//! by the operation that sets it. The windows changed are noted, for whoever follows them
+//! ([`Layout::take_changed`]). The invariants' check compares the records with the workspaces.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::area::Area;
 use crate::floating::Floating;
@@ -35,9 +35,9 @@ use crate::scrolling::{ColumnShape, ColumnWidth};
 use crate::sizing::{DrawnFor, Sizing, whole_size};
 use crate::workspace::{Arranged, TilingLayout, Workspace};
 use crate::{
-    Direction, Layer, LayoutError, OpenOptions, Options, OutputConfig, OutputId, OutputInsets,
-    Placed, SeatId, ShownWorkspaces, Tiling, WindowId, WindowInfo, WindowPlace, WorkspaceId,
-    WorkspaceInfo,
+    Direction, Layer, LayoutError, ListedWorkspace, OpenOptions, Options, OutputConfig, OutputId,
+    OutputInsets, Placed, SeatId, ShownWorkspaces, Tiling, WindowId, WindowInfo, WindowPlace,
+    WindowState, WorkspaceId, WorkspaceInfo,
 };
 use yuna_types::{EPSILON, Point, Rect, Scale, Size};
 
@@ -48,6 +48,10 @@ pub struct Layout {
     seats: Vec<Seat>,
     /// What the model knows of each window beyond its place.
     windows: Windows,
+    /// The windows whose state changed since they were last taken; none that closed.
+    changed: FxHashSet<WindowId>,
+    /// The memory of a list of windows apart ([`Seat::apart`]), empty between two operations.
+    apart_spare: Vec<(WindowId, WindowState)>,
     /// The ids of the workspaces and columns the model creates, for all seats.
     ids: Ids,
 }
@@ -67,14 +71,37 @@ pub(crate) struct WindowRecord {
     parent: Option<WindowId>,
     /// What decides its size: its client's limits and commits.
     pub sizing: Sizing,
-    fake_fullscreen: bool,
+    /// Its state in its workspace as the last operation left it ([`Layout::record_states`]), and
+    /// whether it is fake fullscreen, which only its record says.
+    state: WindowState,
     /// Where it last floated, relative to the working area, to float there again.
     floating_rect: Option<Rect>,
     /// It floated before going fullscreen, and floats again when it leaves fullscreen.
     float_after_fullscreen: bool,
-    /// Its workspace holds it minimised, out of its layout: kept here too, so that asking whether
-    /// a window is minimised costs a lookup, never a walk of its workspace's minimised windows.
-    minimised: bool,
+}
+
+impl WindowRecord {
+    /// Whether its workspace held it apart ([`Seat::apart`]), by its recorded state.
+    fn is_apart(&self) -> bool {
+        let state = WindowState {
+            fake_fullscreen: false,
+            ..self.state
+        };
+        state != WindowState::default()
+    }
+
+    /// Puts `state`, that its workspace gives it, in the record; says whether that changes it.
+    fn set_state(&mut self, state: WindowState) -> bool {
+        // A window floats back on leaving fullscreen only through `set_fullscreen`; fullscreen
+        // ended any other way (focus moving in dwindle, a window joining its column, a tiling
+        // switch) leaves it tiled, so the promise is dropped.
+        self.float_after_fullscreen &= state.fullscreen;
+        let state = WindowState {
+            fake_fullscreen: self.state.fake_fullscreen,
+            ..state
+        };
+        std::mem::replace(&mut self.state, state) != state
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -87,10 +114,24 @@ struct Seat {
     detached: Vec<Workspace>,
     /// Special workspaces not shown.
     hidden_specials: Vec<Workspace>,
+    /// Its windows that their workspaces hold in another state than the default one, each with that state,
+    /// as the last operation left them ([`Layout::record_states`]).
+    apart: Vec<(WindowId, WindowState)>,
 }
 
 impl Seat {
     /// Every workspace it has, shown or not.
+    fn workspaces(&self) -> impl Iterator<Item = &Workspace> {
+        let on_outputs = self
+            .outputs
+            .iter()
+            .flat_map(|output| output.workspaces.iter().chain(&output.special));
+        on_outputs
+            .chain(&self.detached)
+            .chain(&self.hidden_specials)
+    }
+
+    /// [`Seat::workspaces`], to change them.
     fn workspaces_mut(&mut self) -> impl Iterator<Item = &mut Workspace> {
         let on_outputs = self
             .outputs
@@ -168,6 +209,8 @@ impl Layout {
             options,
             seats: Vec::new(),
             windows: Windows::default(),
+            changed: FxHashSet::default(),
+            apart_spare: Vec::new(),
             ids: Ids::default(),
         })
     }
@@ -396,16 +439,22 @@ impl Layout {
     }
 
     /// Runs after every change: removes the workspaces that have no reason to exist, gives every
-    /// output the workspaces it must have, and puts every view back on its focused window.
+    /// output the workspaces it must have, puts every view back on its focused window, and records
+    /// the windows' states.
     fn tidy(&mut self, si: usize) {
-        let options = self.options.clone();
+        let Options {
+            gap,
+            dynamic_workspaces,
+            default_tiling,
+            ..
+        } = self.options;
         let seat = &mut self.seats[si];
         for output in &mut seat.outputs {
-            gather_pinned(output, options.gap, &mut self.windows);
+            gather_pinned(output, gap, &mut self.windows);
             let last = output.workspaces.len().saturating_sub(1);
             for i in (0..output.workspaces.len()).rev() {
                 let ws = &output.workspaces[i];
-                let keep_last_empty = options.dynamic_workspaces && i == last;
+                let keep_last_empty = dynamic_workspaces && i == last;
                 if ws.name.is_none() && ws.is_empty() && i != output.shown && !keep_last_empty {
                     output.workspaces.remove(i);
                     if output.shown > i {
@@ -413,7 +462,7 @@ impl Layout {
                     }
                 }
             }
-            let needs_empty_last = options.dynamic_workspaces
+            let needs_empty_last = dynamic_workspaces
                 && output
                     .workspaces
                     .last()
@@ -423,10 +472,10 @@ impl Layout {
                     self.ids.new_workspace(),
                     None,
                     Some(output.id),
-                    options.default_tiling,
+                    default_tiling,
                 ));
             }
-            let area = output.area(options.gap, &self.windows);
+            let area = output.area(gap, &self.windows);
             for workspace in &mut output.workspaces {
                 workspace.fit_view(&area);
             }
@@ -443,21 +492,64 @@ impl Layout {
         if seat.active >= seat.outputs.len() {
             seat.active = 0;
         }
-        // A window floats back on leaving fullscreen only through `set_fullscreen`; fullscreen
-        // ended any other way (focus moving in dwindle, a window joining its column, a tiling
-        // switch) leaves it tiled, so the promise is dropped.
-        let seat_id = seat.id;
-        let stale: Vec<WindowId> = self
-            .windows
-            .iter()
-            .filter(|(_, r)| r.seat == seat_id && r.float_after_fullscreen)
-            .map(|(&w, _)| w)
-            .filter(|&w| !self.window(w).is_some_and(|info| info.fullscreen))
-            .collect();
-        for window in stale {
+        self.record_states(si);
+    }
+
+    /// Puts each window's state in its record, as its workspace has it, and notes the windows whose
+    /// state changed ([`Layout::take_changed`]). The windows apart, those in another state than the
+    /// default one, are compared with those the last operation left, and a record is searched only
+    /// where the two lists differ: to read every record, or that of each window apart on a seat whose
+    /// windows float, would weigh on every operation.
+    fn record_states(&mut self, si: usize) {
+        let mut now = std::mem::take(&mut self.apart_spare);
+        let seat = &mut self.seats[si];
+        for workspace in seat.workspaces() {
+            workspace.states_apart(|window, state| now.push((window, state)));
+        }
+        let before = &mut seat.apart;
+        let pairs = before.iter().zip(&now);
+        let start = pairs.take_while(|(was, is)| was == is).count();
+        let pairs = before[start..].iter().rev().zip(now[start..].iter().rev());
+        let end = pairs.take_while(|(was, is)| was == is).count();
+        let old = &before[start..before.len() - end];
+        let new = start..now.len() - end;
+        let new = &mut now[new];
+
+        let mut stayed = 0;
+        for &(window, state) in new.iter() {
             if let Some(record) = self.windows.get_mut(&window) {
-                record.float_after_fullscreen = false;
+                stayed += usize::from(record.is_apart());
+                if record.set_state(state) {
+                    self.changed.insert(window);
+                }
             }
+        }
+        // Some of the old ones closed, or are apart no longer.
+        if stayed < old.len() {
+            new.sort_unstable_by_key(|&(window, _)| window);
+            for &(window, _) in old {
+                if new
+                    .binary_search_by_key(&window, |&(other, _)| other)
+                    .is_err()
+                    && let Some(record) = self.windows.get_mut(&window)
+                    && record.set_state(WindowState::default())
+                {
+                    self.changed.insert(window);
+                }
+            }
+        }
+        std::mem::swap(before, &mut now);
+        now.clear();
+        self.apart_spare = now;
+    }
+
+    /// Records whether `window` is fake fullscreen, which its workspace does not know.
+    fn record_fake_fullscreen(&mut self, window: WindowId, fake: bool) {
+        if let Some(record) = self.windows.get_mut(&window)
+            && record.state.fake_fullscreen != fake
+        {
+            record.state.fake_fullscreen = fake;
+            self.changed.insert(window);
         }
     }
 
@@ -474,6 +566,7 @@ impl Layout {
             active: 0,
             detached: Vec::new(),
             hidden_specials: Vec::new(),
+            apart: Vec::new(),
         });
         Ok(())
     }
@@ -738,14 +831,13 @@ impl Layout {
     fn asked_on_output(&self, si: usize, oi: usize) -> FxHashMap<WindowId, Size> {
         let output = &self.seats[si].outputs[oi];
         let area = output.area(self.options.gap, &self.windows);
-        let mut arranged = Vec::new();
+        let mut asked = FxHashMap::default();
         for workspace in output.workspaces.iter().chain(&output.special) {
-            workspace.arrange_with_hidden(&area, &mut arranged);
+            workspace.arrange_with_hidden(&area, |a| {
+                asked.insert(a.window, a.configure);
+            });
         }
-        arranged
-            .into_iter()
-            .map(|a| (a.window, a.configure))
-            .collect()
+        asked
     }
 
     /// Makes `output` the seat's active output, where its keys act and its windows open. Refused
@@ -1171,7 +1263,7 @@ impl Layout {
     /// Puts a window into the workspace in `slot`, as it was before it moved, and names that
     /// workspace in its record.
     fn insert_window(&mut self, si: usize, slot: Slot, moving: Moving) {
-        let options = self.options.clone();
+        let default_width = self.options.default_width;
         let home = match slot {
             Slot::Output { output, .. } => Some(self.seats[si].outputs[output].id),
             _ => None,
@@ -1191,7 +1283,7 @@ impl Layout {
                 workspace.add_floating(moving.window, Some(rect), rect.size(), area.as_ref(), true);
             }
             None => {
-                let width = moving.column.map_or(options.default_width, |c| c.width);
+                let width = moving.column.map_or(default_width, |c| c.width);
                 workspace.add_tiled(moving.window, width, area.as_ref(), ids);
                 if let (Some(column), TilingLayout::Scrolling(s)) =
                     (moving.column, &mut workspace.tiling)
@@ -1265,10 +1357,9 @@ impl Layout {
                 workspace: self.workspace(si, slot).id,
                 parent: options.parent,
                 sizing,
-                fake_fullscreen: false,
+                state: WindowState::default(),
                 floating_rect: None,
                 float_after_fullscreen: false,
-                minimised: false,
             },
         );
         let home = match slot {
@@ -1484,7 +1575,7 @@ impl Layout {
             .area(self.options.gap, &self.windows);
         let mut placed = Vec::new();
         self.workspace(si, slot)
-            .arrange_with_hidden(&area, &mut placed);
+            .arrange_with_hidden(&area, |a| placed.push(a));
         placed
             .into_iter()
             .find(|p| p.window == window)
@@ -1508,6 +1599,7 @@ impl Layout {
             workspace.focus_window(parent, area.as_ref());
         }
         self.windows.remove(&window);
+        self.changed.remove(&window);
         for record in self.windows.values_mut() {
             if record.parent == Some(window) {
                 record.parent = parent;
@@ -1544,15 +1636,13 @@ impl Layout {
         children: impl IntoIterator<Item = WindowId>,
         parent: WindowId,
     ) {
-        let mut seat = None;
+        // A child refused for its seat, which is not the parent's, may leave its own there.
+        let mut seats = BTreeSet::new();
         for child in children {
             let named = self.name_parent(child, Some(parent));
-            seat = named
-                .or_else(|_| self.name_parent(child, None))
-                .ok()
-                .or(seat);
+            seats.extend(named.or_else(|_| self.name_parent(child, None)));
         }
-        if let Some(si) = seat {
+        for si in seats {
             self.tidy(si);
         }
     }
@@ -1610,9 +1700,6 @@ impl Layout {
                 .follow_commit(window, size, area.as_ref());
         }
         workspace.focus_window(window, area.as_ref());
-        if let (true, Some(record)) = (restored, self.windows.get_mut(&window)) {
-            record.minimised = false;
-        }
         self.tidy(si);
         Ok(())
     }
@@ -1638,9 +1725,6 @@ impl Layout {
         if let Some(parent) = back_to {
             workspace.focus_window(parent, area.as_ref());
         }
-        if let Some(record) = self.windows.get_mut(&window) {
-            record.minimised = true;
-        }
         self.close_special_if_emptied(si, slot);
         self.tidy(si);
         Ok(())
@@ -1651,7 +1735,7 @@ impl Layout {
     pub fn is_minimised(&self, window: WindowId) -> bool {
         self.windows
             .get(&window)
-            .is_some_and(|record| record.minimised)
+            .is_some_and(|record| record.state.minimised)
     }
 
     /// [`Layout::find_window`] for an operation that moves or reshapes a window in its layout:
@@ -1972,12 +2056,12 @@ impl Layout {
         if let Some(record) = self.windows.get_mut(&window) {
             record.float_after_fullscreen = float_after;
             record.floating_rect = saved_rect;
-            record.fake_fullscreen = false;
             if fullscreen {
                 // Tiled now, it is asked the output's size, not a floating size it never answered.
                 record.sizing.floating_size_asked = None;
             }
         }
+        self.record_fake_fullscreen(window, false);
         self.tidy(si);
         Ok(())
     }
@@ -1990,9 +2074,7 @@ impl Layout {
         if fake && self.workspace(si, slot).is_fullscreen(window) {
             self.set_fullscreen(window, false)?;
         }
-        if let Some(record) = self.windows.get_mut(&window) {
-            record.fake_fullscreen = fake;
-        }
+        self.record_fake_fullscreen(window, fake);
         Ok(())
     }
 
@@ -2105,6 +2187,13 @@ impl Layout {
         self.seats.iter().map(|s| s.id).collect()
     }
 
+    /// Every output with its seat, seat by seat, each seat's in the order they were added.
+    pub fn every_output(&self) -> impl Iterator<Item = (SeatId, OutputId)> + '_ {
+        self.seats
+            .iter()
+            .flat_map(|seat| seat.outputs.iter().map(|output| (seat.id, output.id)))
+    }
+
     /// The output's scale: physical pixels per logical unit.
     pub fn output_scale(&self, output: OutputId) -> Result<Scale, LayoutError> {
         let (si, oi) = self.output_index(output)?;
@@ -2127,38 +2216,56 @@ impl Layout {
     /// Its cost is linear in the windows of the workspaces shown, save a scrolling column whose
     /// windows' minimum heights do not fit: that column costs up to the square of its windows.
     pub fn arrange(&self, output: OutputId) -> Result<Vec<Placed>, LayoutError> {
+        let mut placed = Vec::new();
+        self.arrange_into(output, &mut placed)?;
+        Ok(placed)
+    }
+
+    /// [`Layout::arrange`], added to `placed`, for a caller that keeps its memory from one
+    /// arrangement to the next: it takes none else once warm. `placed` is as it was when refused.
+    pub fn arrange_into(
+        &self,
+        output: OutputId,
+        placed: &mut Vec<Placed>,
+    ) -> Result<(), LayoutError> {
         let (si, oi) = self.output_index(output)?;
         let o = &self.seats[si].outputs[oi];
         let focused = self.focused(self.seats[si].id);
         let area = o.area(self.options.gap, &self.windows);
         let shown = &o.workspaces[o.shown];
-        // Sized once for every window of the model, so that neither list grows on the way.
-        let mut raw = Vec::with_capacity(self.windows.len());
-        shown.arrange(&area, &mut raw);
-        let mut placed: Vec<Placed> = Vec::with_capacity(self.windows.len());
-        let mut pinned = Vec::new();
-        for a in raw.drain(..) {
+        let mut has_pinned = false;
+        shown.arrange(&area, |a| {
             if a.layer == Layer::Pinned {
-                pinned.push(a);
+                has_pinned = true;
             } else {
                 placed.push(self.placed(focused, shown.id, a));
             }
-        }
+        });
         let mut special_covers = false;
         if let Some(special) = &o.special {
-            special.arrange(&area, &mut raw);
-            placed.extend(raw.drain(..).map(|a| self.placed(focused, special.id, a)));
+            special.arrange(&area, |a| placed.push(self.placed(focused, special.id, a)));
             special_covers = special.fullscreen_covers();
         }
         // A fullscreen window of the special workspace hides them too: nothing over a game.
-        if !special_covers {
-            placed.extend(
-                pinned
-                    .into_iter()
-                    .map(|a| self.placed(focused, shown.id, a)),
-            );
+        if has_pinned && !special_covers {
+            self.arrange_pinned(focused, shown, &area, placed);
         }
-        Ok(placed)
+        Ok(())
+    }
+
+    /// Adds the pinned windows of `workspace` to `placed`.
+    fn arrange_pinned(
+        &self,
+        focused: Option<WindowId>,
+        workspace: &Workspace,
+        area: &Area,
+        placed: &mut Vec<Placed>,
+    ) {
+        workspace.floating.arrange(area, |a| {
+            if a.layer == Layer::Pinned {
+                placed.push(self.placed(focused, workspace.id, a));
+            }
+        });
     }
 
     /// The workspaces an output shows, each with its camera and the working area it is arranged
@@ -2189,6 +2296,19 @@ impl Layout {
         output: OutputId,
         workspace: WorkspaceId,
     ) -> Result<Vec<Placed>, LayoutError> {
+        let mut placed = Vec::new();
+        self.arrange_workspace_into(output, workspace, &mut placed)?;
+        Ok(placed)
+    }
+
+    /// [`Layout::arrange_workspace`], added to `placed`, as [`Layout::arrange_into`] adds an
+    /// output's arrangement.
+    pub fn arrange_workspace_into(
+        &self,
+        output: OutputId,
+        workspace: WorkspaceId,
+        placed: &mut Vec<Placed>,
+    ) -> Result<(), LayoutError> {
         let (si, oi) = self.output_index(output)?;
         let o = &self.seats[si].outputs[oi];
         let workspace = o
@@ -2198,15 +2318,18 @@ impl Layout {
             .ok_or(LayoutError::InvalidValue)?;
         let focused = self.focused(self.seats[si].id);
         let area = o.area(self.options.gap, &self.windows);
-        let mut raw = Vec::new();
-        workspace.arrange(&area, &mut raw);
-        let (pinned, unpinned): (Vec<_>, Vec<_>) =
-            raw.into_iter().partition(|a| a.layer == Layer::Pinned);
-        Ok(unpinned
-            .into_iter()
-            .chain(pinned)
-            .map(|a| self.placed(focused, workspace.id, a))
-            .collect())
+        let mut has_pinned = false;
+        workspace.arrange(&area, |a| {
+            if a.layer == Layer::Pinned {
+                has_pinned = true;
+            } else {
+                placed.push(self.placed(focused, workspace.id, a));
+            }
+        });
+        if has_pinned {
+            self.arrange_pinned(focused, workspace, &area, placed);
+        }
+        Ok(())
     }
 
     /// A window as arranged on `workspace`, with what the model knows of its state; `focused` is
@@ -2220,7 +2343,7 @@ impl Layout {
                 || self
                     .windows
                     .get(&a.window)
-                    .is_some_and(|r| r.fake_fullscreen),
+                    .is_some_and(|r| r.state.fake_fullscreen),
             fills_output: a.fullscreen,
             activated: focused == Some(a.window),
             workspace,
@@ -2257,89 +2380,36 @@ impl Layout {
         })
     }
 
-    /// Every window's place and state, each as [`Layout::window`] gives it, in one walk of the
-    /// workspaces: its cost grows with the windows, where asking [`Layout::window`] for each
-    /// window of a busy workspace grows with their square. In no promised order.
-    pub fn window_states(&self) -> Vec<(WindowId, WindowInfo)> {
-        let mut states = Vec::with_capacity(self.windows.len());
-        for seat in &self.seats {
-            let on_outputs = seat.outputs.iter().flat_map(|output| {
-                let main = output
-                    .workspaces
-                    .iter()
-                    .map(move |w| (w, Some(output.id), false));
-                main.chain(
-                    output
-                        .special
-                        .iter()
-                        .map(move |w| (w, Some(output.id), true)),
-                )
-            });
-            let elsewhere = (seat.detached.iter().map(|w| (w, None, false)))
-                .chain(seat.hidden_specials.iter().map(|w| (w, None, true)));
-            for (workspace, output, special) in on_outputs.chain(elsewhere) {
-                workspace.window_states(|window, state| {
-                    let fake_fullscreen = self
-                        .windows
-                        .get(&window)
-                        .is_some_and(|record| record.fake_fullscreen);
-                    states.push((
-                        window,
-                        WindowInfo {
-                            seat: seat.id,
-                            output,
-                            workspace: workspace.name.clone(),
-                            special,
-                            floating: state.floating,
-                            fullscreen: state.fullscreen,
-                            fake_fullscreen,
-                            full_width: state.full_width,
-                            pinned: state.pinned,
-                            minimised: state.minimised,
-                        },
-                    ));
-                });
-            }
-        }
-        states
+    /// A window's state, read from its record alone: its cost is a lookup, whatever the windows.
+    pub fn window_state(&self, window: WindowId) -> Option<WindowState> {
+        self.windows.get(&window).map(|record| record.state)
     }
 
-    /// Where a window is and its state. Its workspace is found from the window's record, at a
-    /// cost that grows with its seat's workspaces, never with their windows; its state is read
-    /// from that workspace, at a cost that grows with that workspace's floating windows and, in
-    /// scrolling columns, its tiled windows, and for a minimised window with its workspace's
-    /// minimised windows.
+    /// The windows whose state ([`WindowState`]) changed since this was last called, whichever
+    /// window or workspace the operation named, in no promised order: what follows them reads
+    /// these alone. One that opened in another state than the default is among them, one that
+    /// closed is not; one may be back to the state it had.
+    pub fn take_changed(&mut self) -> impl Iterator<Item = WindowId> + '_ {
+        self.changed.drain()
+    }
+
+    /// Where a window is and its state, at the cost of [`Layout::window_place`] and of a copy of
+    /// its workspace's name.
     pub fn window(&self, window: WindowId) -> Option<WindowInfo> {
-        let (si, slot) = self.find_window(window).ok()?;
-        let seat = &self.seats[si];
-        let record = self.windows.get(&window)?;
-        let workspace = self.workspace(si, slot);
-        let (output, special) = match slot {
-            Slot::Output { output, .. } => (Some(seat.outputs[output].id), false),
-            Slot::ShownSpecial { output } => (Some(seat.outputs[output].id), true),
-            Slot::Detached(_) => (None, false),
-            Slot::HiddenSpecial(_) => (None, true),
-        };
-        let mut info = WindowInfo {
-            seat: seat.id,
-            output,
-            workspace: workspace.name.clone(),
-            special,
-            floating: workspace.floating.contains(window),
-            fullscreen: workspace.is_fullscreen(window),
-            fake_fullscreen: record.fake_fullscreen,
-            full_width: workspace.is_full_width(window),
-            pinned: workspace.floating.is_pinned(window),
-            minimised: false,
-        };
-        if let Some(state) = workspace.minimised_state(window) {
-            info.floating = state.floating;
-            info.fullscreen = state.fullscreen;
-            info.full_width = state.full_width;
-            info.pinned = state.pinned;
-            info.minimised = true;
-        }
-        Some(info)
+        let place = self.window_place(window)?;
+        let state = self.window_state(window)?;
+        Some(WindowInfo {
+            seat: place.seat,
+            output: place.output,
+            workspace: self.workspace_name(place.workspace).map(str::to_owned),
+            special: place.special,
+            floating: state.floating,
+            fullscreen: state.fullscreen,
+            fake_fullscreen: state.fake_fullscreen,
+            full_width: state.full_width,
+            pinned: state.pinned,
+            minimised: state.minimised,
+        })
     }
 
     /// The workspaces of an output, in order.
@@ -2359,6 +2429,23 @@ impl Layout {
             .collect())
     }
 
+    /// The workspaces of an output, in order, without their windows nor any copy.
+    pub fn listed_workspaces(
+        &self,
+        output: OutputId,
+    ) -> Result<impl Iterator<Item = ListedWorkspace<'_>>, LayoutError> {
+        let (si, oi) = self.output_index(output)?;
+        let o = &self.seats[si].outputs[oi];
+        Ok(o.workspaces
+            .iter()
+            .enumerate()
+            .map(|(i, w)| ListedWorkspace {
+                id: w.id,
+                name: w.name.as_deref(),
+                shown: i == o.shown,
+            }))
+    }
+
     /// The name of the special workspace shown over an output.
     pub fn shown_special(&self, output: OutputId) -> Result<Option<String>, LayoutError> {
         let (si, oi) = self.output_index(output)?;
@@ -2371,8 +2458,7 @@ impl Layout {
     /// The name of the workspace `workspace`, wherever it is, special ones and those without an
     /// output included; none for an unnamed workspace and for one the model does not hold. Its
     /// cost grows with the workspaces, never with the windows: what names the workspace of a
-    /// window [`Layout::arrange`] placed, from its [`Placed::workspace`], where
-    /// [`Layout::window`] would also read the window's state from its workspace's windows.
+    /// window [`Layout::arrange`] placed, from its [`Placed::workspace`].
     pub fn workspace_name(&self, workspace: WorkspaceId) -> Option<&str> {
         self.seats
             .iter()
@@ -2517,44 +2603,34 @@ impl Layout {
         self.check_ids()
     }
 
-    /// [`Layout::window_states`] and [`Layout::window_place`] give each window what
-    /// [`Layout::window`] gives it, and every window once.
+    /// Each window's record has the state that its workspace gives it, which is asked window by window: the
+    /// walk of the windows apart, that the records are written from, is not trusted here.
     fn check_window_states(&self) -> Result<(), String> {
-        let states = self.window_states();
-        let given: HashSet<WindowId> = states.iter().map(|(window, _)| *window).collect();
-        let held: HashSet<WindowId> = self.windows.keys().copied().collect();
-        if given.len() != states.len() || given != held {
-            return Err(format!(
-                "window_states gives {} windows, {} of them once, where the model holds {}",
-                states.len(),
-                given.len(),
-                held.len()
-            ));
+        let mut states = FxHashMap::default();
+        for workspace in self.seats.iter().flat_map(Seat::workspaces) {
+            for window in workspace.windows() {
+                states.insert(window, workspace.state_asked_alone(window));
+            }
         }
-        for (window, state) in states {
-            let info = self.window(window);
-            if info.as_ref() != Some(&state) {
+        for (window, record) in self.windows.iter() {
+            let held = WindowState {
+                fake_fullscreen: record.state.fake_fullscreen,
+                ..states.get(window).copied().unwrap_or_default()
+            };
+            if record.state != held {
+                let recorded = record.state;
                 return Err(format!(
-                    "window_states gives {window:?} {state:?}, window {info:?}"
+                    "{window:?} is recorded {recorded:?}, its workspace holds it {held:?}"
                 ));
             }
-            let place = self.window_place(window);
-            let expected = WindowPlace {
-                seat: state.seat,
-                output: state.output,
-                workspace: self.windows[&window].workspace,
-                special: state.special,
-                minimised: state.minimised,
-            };
-            if place != Some(expected) {
-                return Err(format!("window_place gives {window:?} {place:?}"));
-            }
+        }
+        if let Some(closed) = self.changed.iter().find(|w| !self.windows.contains_key(w)) {
+            return Err(format!("{closed:?} closed, and is told changed"));
         }
         Ok(())
     }
 
-    /// Checks the index of each window's workspace both ways, and each record's minimised flag
-    /// against its workspace, against `seen`, the seat and the
+    /// Checks the index of each window's workspace both ways, against `seen`, the seat and the
     /// workspace each window was found in by walking every workspace: each window's record names
     /// the workspace that holds it, which `find_window` finds; and every window a workspace holds
     /// is indexed there. A record left stale by a move would send operations on that window to a
@@ -2573,15 +2649,6 @@ impl Layout {
                 return Err(format!(
                     "{window:?} is indexed on {:?}, found on {found:?}, but held by {holder:?}",
                     record.workspace
-                ));
-            }
-            let held_minimised = self
-                .find_window(*window)
-                .is_ok_and(|(si, slot)| self.workspace(si, slot).is_minimised(*window));
-            if record.minimised != held_minimised {
-                return Err(format!(
-                    "{window:?}'s record says minimised {}, its workspace {held_minimised}",
-                    record.minimised
                 ));
             }
         }
@@ -2825,12 +2892,13 @@ fn record_windows(
 
 /// Where `window` is drawn on `area`, if it is.
 fn drawn_rect(workspace: &Workspace, window: WindowId, area: &Area) -> Option<Rect> {
-    let mut placed = Vec::new();
-    workspace.arrange(area, &mut placed);
-    placed
-        .into_iter()
-        .find(|a| a.window == window)
-        .map(|a| a.rect)
+    let mut rect = None;
+    workspace.arrange(area, |a| {
+        if a.window == window {
+            rect = Some(a.rect);
+        }
+    });
+    rect
 }
 
 /// Where a dialog of `size` opens, relative to the working area: centred on its parent as drawn,

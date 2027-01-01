@@ -197,12 +197,12 @@ own rules.
   place: its column, its index there, the column's width, fullscreen, or its floating rectangle
   and pin. `Layout::focus_window`, which activation and `FocusWindow` reach, puts one back there;
   an operation that would move or reshape one is refused (`WindowMinimised`).
-- **Reading it.** The compositor reads `Layout::arrange`: each window an output shows, bottom to
+- **Reading it.** `Layout::arrange_into`, which motion calls and the compositor reads by `Motion::arranged`, gives each window an output shows, bottom to
   top, with the size it is asked, its rectangle on the output's pixel grid, its states, and its
-  workspace, layer and column, which motion follows. Where one window is, `Layout::window_place`,
-  costs a search of its seat's workspaces; its state too, `Layout::window`, a search of its
-  workspace's windows; every window's state at once, `Layout::window_states`, one walk. Nothing in
-  the model runs between operations.
+  workspace, layer and column. Where one window is, `Layout::window_place`,
+  costs a search of its seat's workspaces; its state, `Layout::window_state`, a lookup.
+  `Layout::take_changed` names the windows whose state operations changed. Nothing in the model
+  runs between operations.
 - **Clients' sizes.** A window has the size it is *asked*, for its configure, and the size its
   client *committed*, which it is drawn at. The compositor passes on each client's limits and
   committed geometry. A dialog opens floating, centred on its parent.
@@ -223,8 +223,8 @@ an arrangement.
   object and reads no clock.
 - **The flow.** After a change of the layout, the compositor calls `Motion::update` at the
   refresh's time. At each refresh, `Motion::frame` gives each window's rectangle and alpha at the
-  time the frame is shown; `Motion::end` says when the output's motion ends; `told_visible`,
-  which windows are told they are shown.
+  time the frame is shown; `Motion::end` says when the output's motion ends; `arranged`, where the
+  layout puts each window; `told_visible`, which windows are told they are shown.
 - **Its invariants.** Springs and curves are computed in closed form from their start alone,
   exact at their end ([ADR-0053](adr/0053-springs-in-closed-form-keeping-their-velocity.md)): a
   motion rests exactly at its arrangement, and then nothing runs. A spring retargeted keeps its
@@ -311,6 +311,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`explicit_sync.rs`](../crates/yuna-core/src/explicit_sync.rs) | `linux-drm-syncobj`: the points that clients give with their buffers, a module [in the new shape](#the-boundary); the kernel's timelines (`explicit_sync/timelines.rs`) |
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell`'s windows in front of the layout; `Toplevel`, the record both shells' windows share |
+| [`windows.rs`](../crates/yuna-core/src/windows.rs) | the windows' records, found by surface or by id, with what is counted and listed of them |
 | [`xdg_shell/`](../crates/yuna-core/src/xdg_shell/mod.rs) | `xdg-shell`, with `xdg-decoration`, `xdg-dialog-v1` and `xdg-foreign` ([rules](rules/xdg-shell.md)): what programs say of their windows and menus, and their configures, a module [in the new shape](#the-boundary) |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
 | [`session_lock/`](../crates/yuna-core/src/session_lock/mod.rs), [`locking.rs`](../crates/yuna-core/src/locking.rs) | `ext-session-lock-v1` ([rules](rules/session-lock.md)): who holds the lock and its surfaces, a module [in the new shape](#the-boundary); what a lock does to the picture, the captures and the input |

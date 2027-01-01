@@ -70,7 +70,8 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
   damage keeps from starting; `yuna --check-config` says what is wrong in it.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
   ([owner runs](owner-runs.md)).
-- **M2.13, xdg-shell and popups**: under way, in [seven parts](plan/m2.13-xdg-shell-and-popups.md). Parts 1 to 5 are done.
+- **M2.13, xdg-shell and popups**: done on 2027-01-01 ([xdg-shell](rules/xdg-shell.md), [popups](rules/popups.md)).
+- **The owner's pause**, since 2027-01-01: no milestone is launched until they say so; 2a's next is M2.16.
 - **Field watch** every six weeks
   ([ADR-0171](adr/0171-the-field-watched-every-six-weeks-the-updates-with-it.md)): the last on 2026-12-28
   ([survey](survey.md#field-watch-of-2026-12-28)), the next due on 2027-02-08, Rust 1.102.0 being due on 2027-02-04.
@@ -81,7 +82,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 | Stage | Goal | Status |
 |---|---|---|
 | 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
-| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.15, M2.18, M2.20 to M2.24, M2.26 to M2.28 done |
+| 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12 to M2.15, M2.18, M2.20 to M2.24, M2.26 to M2.28 done |
 | 2b | A desktop to log in to | M2.30 and M2.34 done; after 2a's gate, but for M2.29 and M2.31 |
 | 2c | The features | After 2b's gate |
 

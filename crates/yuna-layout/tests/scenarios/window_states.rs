@@ -4,8 +4,8 @@
 //! The output is 1920 × 1080 at scale 1 with gaps of 16.
 
 use crate::harness::*;
-use yuna_layout::{OpenOptions, OutputConfig};
-use yuna_types::{Direction, Point, Size};
+use yuna_layout::{OpenOptions, OutputConfig, WindowState};
+use yuna_types::{Direction, Point, Size, Tiling};
 
 fn floating() -> OpenOptions {
     OpenOptions {
@@ -263,16 +263,13 @@ fn fake_fullscreen_leaves_a_really_fullscreen_window_only_when_turned_on() {
     assert_rect(m.rect(2), rect(968.0, 16.0, 936.0, 1048.0));
 }
 
-/// Every window's place and state read in one walk ([`Layout::window_states`]) are what
-/// [`Layout::window`] gives each: tiled, full width, fullscreen, fake fullscreen, floating and
-/// pinned, on a shown workspace, a hidden one and a hidden special one. Its place alone
+/// Each window's state is read from its record: tiled, full width, fullscreen, fake fullscreen,
+/// floating and pinned, on a shown workspace, a hidden one and a hidden special one. Its place
 /// ([`Layout::window_place`]) names the workspace that holds it.
 ///
-/// [`Layout::window_states`]: yuna_layout::Layout::window_states
-/// [`Layout::window`]: yuna_layout::Layout::window
 /// [`Layout::window_place`]: yuna_layout::Layout::window_place
 #[test]
-fn every_windows_state_read_in_one_walk_is_what_each_lookup_gives() {
+fn each_window_has_its_own_state_wherever_it_is() {
     let mut m = Model::new();
     m.open(1);
     m.open(2);
@@ -291,33 +288,79 @@ fn every_windows_state_read_in_one_walk_is_what_each_lookup_gives() {
     m.ok(|l| l.focus_workspace_relative(OWNER, Direction::Down));
     m.open(8);
 
-    let states = m.layout.window_states();
-    assert_eq!(states.len(), 8);
-    for (window, state) in &states {
-        assert_eq!(m.layout.window(*window).as_ref(), Some(state), "{window:?}");
-        let place = m.layout.window_place(*window).expect("its place");
-        assert_eq!(
-            (place.seat, place.output, place.special),
-            (state.seat, state.output, state.special),
-            "{window:?}"
-        );
-    }
-    let state = |n| {
-        states
-            .iter()
-            .find(|(window, _)| *window == w(n))
-            .unwrap()
-            .1
-            .clone()
+    let state = |n| m.layout.window_state(w(n)).expect("its state");
+    let nothing = WindowState::default();
+    let floating = WindowState {
+        floating: true,
+        ..nothing
     };
-    assert!(state(2).full_width && !state(2).fullscreen);
-    assert!(state(3).fullscreen);
-    assert!(state(4).fake_fullscreen && !state(4).fullscreen);
-    assert!(state(5).floating && state(5).pinned);
-    assert!(state(6).floating && !state(6).pinned);
-    assert!(state(7).special && state(7).output.is_none());
+    assert_eq!(state(1), nothing);
     assert_eq!(
-        m.layout.window_place(w(7)).map(|place| place.workspace),
-        Some(scratch)
+        state(2),
+        WindowState {
+            full_width: true,
+            ..nothing
+        }
     );
+    assert_eq!(
+        state(3),
+        WindowState {
+            fullscreen: true,
+            ..nothing
+        }
+    );
+    assert_eq!(
+        state(4),
+        WindowState {
+            fake_fullscreen: true,
+            ..nothing
+        }
+    );
+    assert_eq!(
+        state(5),
+        WindowState {
+            pinned: true,
+            ..floating
+        }
+    );
+    assert_eq!(state(6), floating);
+    assert_eq!(state(7), nothing);
+    assert_eq!(state(8), nothing);
+    assert!(m.layout.window_state(w(9)).is_none());
+    let place = m.layout.window_place(w(7)).expect("its place");
+    assert_eq!((place.workspace, place.special), (scratch, true));
+    assert_eq!(place.output, None);
+}
+
+/// The windows whose state changed are told once, whichever window the operation named: in dwindle,
+/// one that another's fullscreen takes out of its own; a window brought back; none for a focus that
+/// moves, nor one that closed.
+#[test]
+fn the_windows_whose_state_an_operation_changed_are_told_once() {
+    let mut m = Model::new();
+    let changed = |m: &mut Model| {
+        let mut changed: Vec<u64> = m.layout.take_changed().map(|window| window.0).collect();
+        changed.sort_unstable();
+        changed
+    };
+    m.open(1);
+    m.open(2);
+    m.open_with(OWNER, 3, floating());
+    assert_eq!(changed(&mut m), [3], "it opened in another state");
+    m.ok(|l| l.set_tiling(OWNER, Tiling::Dwindle));
+    m.ok(|l| l.set_full_width(w(1), true));
+    assert_eq!(changed(&mut m), [1]);
+    m.ok(|l| l.focus_window(w(2)));
+    assert_eq!(changed(&mut m), [1], "the focus took it out of its state");
+    m.ok(|l| l.focus_window(w(1)));
+    assert_eq!(changed(&mut m), []);
+    m.ok(|l| l.minimise(w(1)));
+    m.ok(|l| l.set_fake_fullscreen(w(2), true));
+    assert_eq!(changed(&mut m), [1, 2]);
+    m.ok(|l| l.focus_window(w(1)));
+    m.ok(|l| l.close_window(w(2)));
+    m.ok(|l| l.set_floating(w(3), false));
+    m.ok(|l| l.close_window(w(3)));
+    assert_eq!(changed(&mut m), [1]);
+    assert_eq!(changed(&mut m), []);
 }

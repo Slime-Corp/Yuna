@@ -87,3 +87,24 @@ fn a_window_and_an_output_name_their_seat() {
     m.ok(|l| l.close_window(w(100)));
     assert_eq!(m.layout.seat_of_window(w(100)), None);
 }
+
+/// `Layout::set_parent_of_all`: a child on another seat than the parent's is refused it, and the parent's
+/// own children go over it all the same, whichever is named last.
+#[test]
+fn a_child_on_another_seat_leaves_its_parents_others_over_it() {
+    for children in [[1, 10], [10, 1]] {
+        let mut m = owner_and_agent();
+        m.open(3);
+        for window in [1, 3] {
+            m.ok(|l| l.set_floating(w(window), true));
+        }
+        m.open_with(AGENT, 10, OpenOptions::default());
+        m.ok(|l| l.focus_window(w(3)));
+        assert_eq!(m.shown(MAIN), [2, 1, 3]);
+        m.ok(|l| {
+            l.set_parent_of_all(children.map(w), w(3));
+            Ok(())
+        });
+        assert_eq!(m.shown(MAIN), [2, 3, 1]);
+    }
+}

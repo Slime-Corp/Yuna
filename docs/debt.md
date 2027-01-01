@@ -136,6 +136,9 @@ read again.
   client's commit forgets them before the window closes. Kept: such a window was never seen.
 - A popup of a window shown on no output is placed without constraint, and stays so once the window shows, unless it is reactive or
   asks again. Kept: menus open on windows that are seen.
+- A popup that only its subsurface reached the output beside with is told that it left that output at its next commit or its window's next move, not as the
+  subsurface goes (`state.rs`, `subsurface_gone`): Smithay tells of it before the tree has changed. The picture is right at once. Paid at M2.16, with
+  Yuna's own subsurfaces.
 - A subsurface whose parent's surface is destroyed, and that lives on, is not told that it left its output, and counts as shown there:
   Smithay cuts it from its parent before Yuna hears of it. Shown again elsewhere, it is told the new output and still not that it left
   the old: its client may draw it for the finer of the two scales. Taken up with the surfaces' own store at Stage 2a, M2.16 (the store,
@@ -175,6 +178,14 @@ read again.
   ([ADR-0164](adr/0164-the-bounds-of-the-queue-and-the-surfaces-a-merge-at-32-inert-objects.md)):
   modelled at M2.6 (the queue and the store, alone), paid when wired, at M2.16 (the store, wired
   behind a switch), the buffers' memory a client set then.
+- And what a client's windows not yet mapped cost grows as their square, in the loop, as it goes: each `xdg_toplevel` that goes looks for its children
+  among those of every client. 2,000 took 157 ms of the processor and 8,000 some 2.2 s, in a debug build
+  ([measurements](measurements.md#m213--the-windows-record-and-the-layout-read-without-a-search-2027-01-01)), a third of it
+  that search; where the rest goes was not looked at. Others' windows open and close as fast beside them, but wait for that end. No program does it by
+  accident. Paid with their bound, at M2.16.
+- An arrangement looks for each window that has a menu open from the start of its output's windows: among 1,000 windows that all have one, 27 ms of the
+  processor for the arrangement and its frame in place of 15, in a debug build. Kept: a program opens one menu at a time. To look at again
+  if an arrangement's cost ever shows.
 - A client that writes as fast as Yuna reads holds the loop: wayland-backend reads it until its socket is empty, before any other
   client, deadline or frame. And one that attaches descriptors to requests that take none has them kept until it leaves: 28 a request, without
   end. Neither ends by accident; a program of the seat's own user can do both. Kept: `wayland-server` offers no bound. Paid at
@@ -430,11 +441,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   where it stops and gives `next`
   ([ADR-0179](adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)): past a few
   hundred windows, its reply passes Claude Code's 25,000 tokens of tool output. Such a call has
-  the compositor describe every window of the seat that matches, those past the cut included. A
-  page describes its own windows alone since M2.6c, but still reads every window's state, in one
-  walk of the layout (`shell.rs`, `describe_windows_pages`): ADR-0183's "a page costs its windows
-  alone" holds for the descriptions, not that walk, which a layout that reads one window's state
-  without a search would end (M2.13). Kept: the tool's description says that such a call passes
+  the compositor describe every window of the seat that matches, those past the cut included. Kept: the tool's description says that such a call passes
   an agent's limit past a few hundred windows, where a reply stops and how to read on, and an
   agent that expects many windows pages.
 - `windows` with `colour` gives each window's colours whole, one entry for each of its surfaces
@@ -501,12 +508,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   in its line, up to 1 KiB more an event than the line alone (`yuna-socket/src/log.rs`). Kept: the line is
   written when first read, so that an event no reader reads costs no JSON, and dropping the texts
   then would need the log's readers to hold it mutably.
-- After any arrangement while a reader watches the events, every window told fullscreen, on every
-  seat, is read again with `Layout::window`, whose cost grows with its workspace's windows, and
-  every window told minimised that the layout says is back (`events.rs`,
-  `mark_states_others_change`): no change point names a fullscreen another window ended, nor a
-  window brought back by focusing. Kept: in use, one game window; a layout that reports the
-  windows whose state an operation changed would end it, with the layout's work at M2.13.
 - A client's program is the one whose tree its process is in, as its seat's init tells in the
   round that accepted it
   ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)); a
@@ -628,11 +629,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   workspace: the oracles compare both as sets (`events.rs`). Kept: telling a position would tell
   again every workspace after one removed; paid if a reader needs the order, with Hollow's
   interface (Stage 2c).
-- A build that compares the workspaces reads every output's (`Layout::workspaces`), each
-  workspace's windows' ids copied and unused, however few changed: after a command that may add,
-  rename or empty one, an output added or removed, a window closed on an unnamed workspace not
-  last told shown, or an output that shows another (`events.rs`). Kept: the layout gives no
-  lighter read; one comes with the layout's work at M2.13.
 - A subscription's state and pages wait until no arrangement is pending (`yuna-socket/src/server.rs`): a
   client that changes the layout after every refresh holds them back as long. Kept: the wait keeps a page
   from mixing a window's new workspace with its old place. The scene, which alone draws since M2.9, changes neither reason.
@@ -766,7 +762,7 @@ paid in the milestone that rewrites its module, which turns its tests to `pass`.
   alone, `TouchInputSubsurfaces/SubsurfaceTest.subsurface_moves_out_from_under_input_device`: it wants a finger at rest to pass to
   what is beneath once its subsurface moves away. Kept: a finger [stays with its surface](rules/touch.md#a-finger).
 - **Buffers before the first configure.** WLCS attaches a buffer before the first configure, which
-  xdg-shell forbids, and Yuna, through Smithay, refuses it. Yuna's patch of WLCS repairs the two
+  xdg-shell forbids, and Yuna refuses it. Yuna's patch of WLCS repairs the two
   places that blinded the pointer's and the popups' tests, and since M2.13 those of the popups of layer surfaces; two
   others stay, by the owner's choice.
   They fail the tests that map a window again (`*_unmapped_and_remapped`, but two, below) and those
@@ -877,12 +873,19 @@ Yuna's code were not traced, but where one is named.
 - The parity script's `full: heap growth a frame` was called worse four times by chance, on `main` on 2026-12-29, in M2.23's pull request on
   2026-12-30 and in M2.15's on 2026-12-31: 5 bytes a frame for 2 allowed, and passed when run again on the same commit. Its spread on CI's machines is not measured; until
   it is, a CI job that fails on it alone is run again.
-- So was its `scaled: instructions a frame` once, on `main` on 2026-12-29 at `a21ff682`: 229,782 for the baseline's
+- So was its `scaled: instructions a frame` twice. On `main` on 2026-12-29 at `a21ff682`: 229,782 for the baseline's
   226,404, 3,000 allowed, on an AMD EPYC 7763, of which 423 are Yuna's own; it passed when run again. The push before, `5a379c32`, was as bad in
   that run, though its job had passed twice and its program holds the same instructions as `7f431f96`'s, a few functions
-  in another order. Not known: whether the machine or the count moves it, and whether it is LLVM's work at the start, as
+  in another order. And on 2027-01-01 at `e69774a3`: 220,317 for 215,722, Yuna's own 65 more, when five other runs of the same
+  code gave 215,311 to 218,513; it passed when run again. Not known: whether the machine or the count moves it, and whether it is LLVM's work at the start, as
   for `partial` ([the figures](measurements.md#the-chance-in-partial-instructions-a-frame-2026-12-29)). To measure as
   `partial` was, before its count is repeated.
+- And its `partial: instructions a frame` twice in a row on 2027-01-01, on M2.13's closing request, which draws nothing otherwise: 218,373 and 218,061 for
+  216,261 and 216,378, 1,600 allowed. The request against `main` alone, each on both sides in turn, on ten of CI's machines: 218,323 and
+  218,128 on average, where one program goes from 217,499 to 219,223 by machine. It is the baseline `18c18d1` that moves, from 216,261 to 218,850 over
+  six machines; why is not known, nor was it for [the one before](measurements.md#the-chance-in-partial-instructions-a-frame-2026-12-29). The median
+  of nine counts does not hold that in: to measure before M2.16, whose gains are judged by this figure. Until then, such a failure is compared with `main`,
+  then run again.
 - A push that moves the parity baseline has each machine of the `parity` job build and run a third side,
   and a figure called worse the push before; neither has been timed since the scenarios are spread over
   several machines. The job's timeout stays at 60 minutes, the owner's choice of 2026-12-28.
@@ -905,11 +908,13 @@ Yuna's code were not traced, but where one is named.
   and no budget holds with programs open
   ([ADR-0100](adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)). Paid at Stage 2b, with
   the owner's runs on the laptop.
-- A frame of a client's makes Yuna's own code allocate nothing, once warm; a change of the layout
-  and an answer to an agent still allocate, some 5 blocks a frame in the parity script's
-  `motion`, whose windows are moved every few frames. The target is none on a moving frame too, counted at each push
-  ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). Paid with the layout's lists read
-  without a copy, at M2.13 (xdg-shell and popups).
+- A frame of a client's makes Yuna's own code allocate nothing, once warm, nor does following a change of
+  the layout: its arrangement, its motion and its drawing. The parity script's `motion`, whose windows are moved every few frames, still counts 2.4 blocks a frame, some 57 a change:
+  what wayland-server makes to read the clients' answers and Smithay's buffer handler to take their buffers, and an agent's call with the
+  events and the answer it reads, where the layout's operation itself was not told apart. The target is none on a moving frame too, but for an agent's
+  call, whose text is its own, counted at each push
+  ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). Smithay's part is paid when it leaves (M2.19), wayland-server's by M2.25
+  (Wayland's wire).
 - The parity script's "context switches at rest" is not free of the machine's load, though its
   threshold rests on a spread of 0: on 2026-12-24, beside other builds, 4 runs of 17 read 3 in
   place of 2, the pinned baseline's `idle` among them, and the verdict was "worse". Repeated 7
@@ -1095,10 +1100,17 @@ Yuna's code were not traced, but where one is named.
 Today's code against [ADR-0082](adr/0082-the-requirements-of-stage-2s-core-its-bets-made-rules-or-deferred.md); Stage 2's core
 replaces it, and nothing new is built on it that Stage 2 would undo.
 
-- One `State` of 48 fields implements 6 of Smithay's handler traits on
-  2026-12-31 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
+- One `State` of 43 fields implements 3 of Smithay's handler traits on
+  2027-01-01 (`grep -E '^impl .*Handler for State' -r crates/yuna-core/src | wc -l` counts them): any
   handler can change any state but the drawing's and the captures', private to `drawing/`. Smithay's shape; Stage 2's core gives each protocol module its
   own objects. Paid at Stage 2a, M2.19's done-when (Smithay removed).
+- Some thirty maps of the core are keyed by a client's object id and hash with rustc-hash, against [the rule](rules/core.md): in `colour`, `dmabuf`,
+  `colour_representation`, `explicit_sync`, `output_objects`, `presentation`, `scale`, `screencopy`, `security_context`, `viewporter`, `virtual_input`, `wlr_screencopy` and
+  `seat_events.rs`. A client that chooses its ids so that they collide makes its own requests slow, and the frames that read these maps. No program
+  does; the windows', the popups' and `xdg_shell`'s have the standard hash since M2.13. Paid at M2.16, whose store of surfaces most of them join.
+- That standard hash costs a frame 7 % of Yuna's own instructions, and 14.5 % with menus open
+  ([measurements](measurements.md#m213--the-windows-record-and-the-layout-read-without-a-search-2027-01-01)): a frame looks for
+  the same windows several times, which was read, not counted. Kept against a client that would choose ids that collide. Paid at M2.16: a surface found once holds what is asked of it.
 - The X11 shell keeps its records of surfaces and returns its notices
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md)),
   but its request handler still receives the whole `State`, as wayland-server's `Dispatch`
@@ -1174,7 +1186,7 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - The random requests with animations and images drawn late find now and then a frame whose scene draws
   again only what an opaque window hides, where Smithay draws nothing: the check of
   `crates/yuna-core/src/drawing/scene/check` stops, and the test fails
-  ([#57](https://github.com/Slime-Corp/Yuna/issues/57), with the case). Seen once, on 2026-12-29, and older than
+  ([#57](https://github.com/Slime-Corp/Yuna/issues/57), with the cases). Seen on 2026-12-29 and on 2026-12-31, and older than
   M2.10; its cause is not looked for. For the owner: its milestone. Until then, a CI job that
   fails on this message, compared with the ticket's, is run again.
 - A latch walks every visible node and compares each entry with its record, so that a change of
@@ -1294,7 +1306,8 @@ and Yuna drawing with it
 - An image not drawn shows when a synchronised subsurface removes its buffer, then commits another,
   while one under it waits: two stories of `crates/yuna/tests/headless/late_drawing.rs` that commit at
   random find it now and then, and fail
-  ([#33](https://github.com/HoneySlatt/Yuna/issues/33)). No program known does so. Paid at M2.16, which
+  ([#33](https://github.com/HoneySlatt/Yuna/issues/33)). They find too the image of a subsurface moved from a parent to another while it waits, told
+  above. No program known does so. Paid at M2.16, which
   replaces Smithay's queue: the owner's choice, on 2026-12-27, rather than a fix before M2.9. Until
   then, a CI job that fails on this sequence, compared with the ticket's, is run again.
 - Each plane counts as a fence: a client whose images have three planes has the 172nd that waits no

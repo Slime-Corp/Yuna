@@ -252,7 +252,7 @@ fn switch_with_special_toggled_and_told() {
     rig.animated();
     let switch_end = rig.motion.end(OUTPUT, rig.now).unwrap();
     rig.now += ms(40);
-    let told_mid = rig.motion.told_visible(OUTPUT, rig.now);
+    let told_mid = rig.motion.told_visible(OUTPUT, rig.now).to_vec();
     assert!(
         told_mid.contains(&w(3)),
         "the window sliding out is told until the end"
@@ -272,7 +272,7 @@ fn switch_with_special_toggled_and_told() {
         }
     }
     assert!(rig.motion.end(OUTPUT, rig.now).unwrap() >= switch_end);
-    let told = rig.motion.told_visible(OUTPUT, rig.now);
+    let told = rig.motion.told_visible(OUTPUT, rig.now).to_vec();
     assert!(told.contains(&w(3)));
     assert!(told.contains(&w(1)));
 }

@@ -96,12 +96,11 @@ use yuna_types::{FrameId, OutputId, Rect, WindowId};
 use yuna_wayland::Display;
 
 use crate::clock::Deadline;
-use crate::command::refusal;
 use crate::drawing::flights::{NOT_DRAWN, Refreshed};
 use crate::output::OutputState;
 use crate::presentation::TakenFeedback;
 use crate::rest::{DrawCause, Source, Wake};
-use crate::shell::Told;
+use crate::shell::{Told, id_of};
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
@@ -129,15 +128,13 @@ impl State {
         self.layout_dirty = true;
         self.events.focus_may_have_moved();
         self.layout_change = std::mem::take(&mut self.layout_change).and(change);
-        let ids: Vec<OutputId> = self.outputs.iter().map(|o| o.id).collect();
-        for id in ids {
-            if let Some(index) = self.output_index(id) {
-                let output = &mut self.outputs[index];
-                output.content_pending = true;
-                if let Some(cause) = cause {
-                    output.draw_causes.note(cause);
-                }
+        for index in 0..self.outputs.len() {
+            let output = &mut self.outputs[index];
+            output.content_pending = true;
+            if let Some(cause) = cause {
+                output.draw_causes.note(cause);
             }
+            let id = output.id;
             self.arm_refresh(id);
         }
     }
@@ -284,7 +281,7 @@ impl State {
     /// its frame callbacks wait for the hidden windows' deadline. While the layout waits to be
     /// arranged, every output is armed already, and the arrangement decides for mapped windows.
     pub(crate) fn schedule_for_commit(&mut self, root: &WlSurface, surfaces: &[WlSurface]) {
-        let Some(toplevel) = self.toplevels.get(&root.id()) else {
+        let Some(toplevel) = self.windows.get(&id_of(root)) else {
             self.schedule_for_popup_of_layer(root, surfaces);
             return;
         };
@@ -353,8 +350,8 @@ impl State {
     /// at all, not even at the hidden windows' rate, until it comes back
     /// ([ADR-0168](../../../../docs/adr/0168-yuna-minimises-a-window-out-of-the-layout-silent-back-in-its-place.md)).
     pub(crate) fn is_minimised(&self, root: &WlSurface) -> bool {
-        self.toplevels
-            .get(&root.id())
+        self.windows
+            .get(&id_of(root))
             .and_then(|toplevel| toplevel.window)
             .is_some_and(|window| self.layout.is_minimised(window))
     }
@@ -373,8 +370,8 @@ impl State {
         }
         // One waiting already has its deadline armed: its trees need no walk again.
         let waiting = self
-            .toplevels
-            .get(&root.id())
+            .windows
+            .get(&id_of(root))
             .is_none_or(|toplevel| toplevel.hidden_wait.is_some());
         if !waiting && self.window_waits_for_frame(root) {
             self.hidden_window_waits(root);
@@ -388,27 +385,22 @@ impl State {
     /// of refused windows committing would make quadratic.
     fn hidden_window_waits(&mut self, root: &WlSurface) {
         let now = self.clock.now();
-        let Some(toplevel) = self.toplevels.get_mut(&root.id()) else {
+        let surface = id_of(root);
+        let Some(toplevel) = self.windows.get(&surface) else {
             return;
         };
         if toplevel.hidden_wait.is_some() {
             return;
         }
         let due = hidden_frame_due(toplevel.last_frame_sent, now);
-        toplevel.hidden_wait = Some(self.hidden_frames.add(due, root.clone()));
+        self.windows.waits(&surface, due);
         self.clock.arm(Deadline::HiddenFrames, due);
     }
 
     /// The toplevel of `root` no longer counts among the hidden windows waiting for frame
     /// callbacks: an output shows it, it is neither mapped nor refused any more, or it is gone.
     pub(crate) fn hidden_window_stops_waiting(&mut self, root: &WlSurface) {
-        let wait = self
-            .toplevels
-            .get_mut(&root.id())
-            .and_then(|toplevel| toplevel.hidden_wait.take());
-        if let Some(wait) = wait {
-            self.hidden_frames.remove(wait);
-        }
+        self.windows.stops_waiting(&id_of(root));
     }
 
     /// Arms the hidden windows' deadline for an X11 menu no output shows, whose surface was last
@@ -728,8 +720,7 @@ impl State {
 
     fn root_of(&self, window: WindowId) -> Option<WlSurface> {
         self.windows
-            .get(&window)
-            .and_then(|id| self.toplevels.get(id))
+            .of(window)
             .map(|toplevel| toplevel.wl_surface().clone())
     }
 
@@ -749,7 +740,7 @@ impl State {
         self.for_each_window_tree(root, |tree| sent += send_frame_callbacks(tree, now));
         if sent > 0 {
             self.counters.frame_callbacks += sent;
-            if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
+            if let Some(toplevel) = self.windows.get_mut(&id_of(root)) {
                 toplevel.last_frame_sent = Some(now);
             }
         }
@@ -770,17 +761,15 @@ impl State {
         let now = self.clock.now();
         self.motion.update(&self.layout, now, change);
         for output in &mut self.outputs {
-            let placed = self.layout.arrange(output.id).unwrap_or_else(|error| {
-                tracing::warn!(error = %refusal(error), output = output.id.0, "the layout has no such output");
-                Vec::new()
-            });
-            let before = std::mem::replace(&mut output.placed, placed);
-            self.events.arranged(output.id, &before, &output.placed);
-            output.told = if is_locked {
-                Vec::new()
-            } else {
-                self.motion.told_visible(output.id, now)
-            };
+            let arranged = self.motion.arranged(output.id);
+            self.events.arranged(output.id, &output.placed, arranged);
+            output.placed.clear();
+            output.placed.extend_from_slice(arranged);
+            output.told.clear();
+            if !is_locked {
+                let told = self.motion.told_visible(output.id, now);
+                output.told.extend_from_slice(told);
+            }
             output.in_motion = self.motion.end(output.id, now).is_some();
             self.layer_shell
                 .set_covered(output.id, output.is_to_be_covered());
@@ -813,7 +802,9 @@ impl State {
         let Some(index) = self.output_index(output) else {
             return;
         };
-        self.outputs[index].told = self.motion.told_visible(output, at);
+        let told = &mut self.outputs[index].told;
+        told.clear();
+        told.extend_from_slice(self.motion.told_visible(output, at));
         self.tell_windows();
         self.arm_hidden_frames();
         self.update_preferred_descriptions();
@@ -827,50 +818,35 @@ impl State {
     /// size and states; any other is hidden: told `suspended`, it leaves its output and its
     /// content updates are discarded.
     fn tell_windows(&mut self) {
-        // Each window's states, read in one walk of the layout: asking the layout window by
-        // window costs a search of each one's workspace, the square of a busy workspace's windows.
-        let states: FxHashMap<WindowId, LayoutStates> = self
-            .layout
-            .window_states()
-            .into_iter()
-            .map(|(window, info)| {
-                let states = LayoutStates {
-                    fullscreen: info.fullscreen || info.fake_fullscreen,
-                    full_width: info.full_width,
-                    minimised: info.minimised,
-                };
-                (window, states)
-            })
-            .collect();
-        let mut told: FxHashMap<WindowId, (OutputId, Option<Placed>)> = FxHashMap::default();
-        let mut placed_anywhere: FxHashMap<WindowId, Placed> = FxHashMap::default();
+        let Telling {
+            mut windows,
+            mut told,
+            mut places,
+        } = std::mem::take(&mut self.drawing.telling);
+        told.clear();
+        places.clear();
         for output in &self.outputs {
-            let places: FxHashMap<WindowId, Placed> = output
-                .placed
-                .iter()
-                .map(|placed| (placed.window, *placed))
-                .collect();
-            for &window in &output.told {
-                told.insert(window, (output.id, places.get(&window).copied()));
-            }
-            placed_anywhere.extend(places);
+            told.extend(output.told.iter().map(|&window| (window, output.id)));
+            let placed = output.placed.iter();
+            places.extend(placed.map(|placed| (placed.window, (output.id, *placed))));
         }
-        let mut windows: Vec<(WindowId, WlSurface)> = self
-            .windows
-            .keys()
-            .filter_map(|&window| self.root_of(window).map(|root| (window, root)))
-            .collect();
         // In the order they opened, so that a test reads configures in a stable order.
-        windows.sort_by_key(|(window, _)| *window);
-        self.counters.windows_looked_at_for_hidden_frames += windows.len() as u64;
-        for (window, root) in windows {
+        windows.clear();
+        windows.extend(self.windows.open());
+        for &window in &windows {
+            let Some(root) = self.root_of(window) else {
+                continue;
+            };
+            self.counters.windows_looked_at_for_hidden_frames += 1;
             let opening = self
-                .toplevels
-                .get_mut(&root.id())
+                .windows
+                .get_mut(&id_of(&root))
                 .and_then(|toplevel| toplevel.opening.take());
-            let layout_states = states.get(&window).copied().unwrap_or_default();
+            let state = self.layout.window_state(window).unwrap_or_default();
+            let is_fullscreen = state.fullscreen || state.fake_fullscreen;
+            let place = places.get(&window);
             match told.get(&window) {
-                Some(&(output, placed)) => {
+                Some(&output) => {
                     // Its first buffer is a cause of this output's frame alone, not of every
                     // output's, as the change of the layout would be.
                     if let Some(opening) = opening {
@@ -881,12 +857,12 @@ impl State {
                     // The output, and with it its scale, before the configure: the client then
                     // draws the buffer that acknowledges it at the right scale.
                     self.move_to_output(&root, Some(output));
-                    let told = match placed {
-                        Some(placed) => Told {
+                    let told = match place.filter(|(on, _)| *on == output) {
+                        Some((_, placed)) => Told {
                             size: Some(placed.configure),
                             corner: Some((placed.rect.x, placed.rect.y)),
                             fullscreen: placed.fullscreen,
-                            full_width: layout_states.full_width,
+                            full_width: state.full_width,
                             activated: placed.activated,
                             hidden: false,
                             minimised: false,
@@ -896,8 +872,8 @@ impl State {
                         None => Told {
                             size: None,
                             corner: None,
-                            fullscreen: layout_states.fullscreen,
-                            full_width: layout_states.full_width,
+                            fullscreen: is_fullscreen,
+                            full_width: state.full_width,
                             activated: false,
                             hidden: false,
                             minimised: false,
@@ -909,16 +885,15 @@ impl State {
                     // Hidden where it is: an X11 window keeps its place in X11, and a hidden
                     // fullscreen game its emulated mode's (ADR-0069). A window placed somewhere,
                     // scrolled out of view, has its state in its place.
-                    let placed = placed_anywhere.get(&window);
+                    let placed = place.map(|(_, placed)| placed);
                     let told = Told {
                         size: placed.map(|placed| placed.configure),
                         corner: None,
-                        fullscreen: placed
-                            .map_or(layout_states.fullscreen, |placed| placed.fullscreen),
-                        full_width: layout_states.full_width,
+                        fullscreen: placed.map_or(is_fullscreen, |placed| placed.fullscreen),
+                        full_width: state.full_width,
                         activated: false,
                         hidden: true,
-                        minimised: layout_states.minimised,
+                        minimised: state.minimised,
                     };
                     self.tell(&root, told);
                     self.move_to_output(&root, None);
@@ -927,6 +902,11 @@ impl State {
                 }
             }
         }
+        self.drawing.telling = Telling {
+            windows,
+            told,
+            places,
+        };
         // Xwayland finds the window under the pointer through X11's stacking.
         self.restack_x11_windows();
         self.popups_follow();
@@ -935,7 +915,7 @@ impl State {
     /// Records the output a toplevel is shown on, and sends its surfaces `wl_surface.enter` and
     /// `leave` when it changes, and the new output's scale (`scale.rs`).
     fn move_to_output(&mut self, root: &WlSurface, output: Option<OutputId>) {
-        let Some(toplevel) = self.toplevels.get_mut(&root.id()) else {
+        let Some(toplevel) = self.windows.get_mut(&id_of(root)) else {
             return;
         };
         let before = std::mem::replace(&mut toplevel.shown_on, output);
@@ -1044,7 +1024,7 @@ impl State {
             .map(|(_, last)| hidden_frame_due(last, now));
         let due = menus
             .chain(layers)
-            .chain(self.hidden_frames.earliest())
+            .chain(self.windows.earliest_due())
             .chain(self.drawing.unshown_frames.earliest())
             .min();
         self.clock.disarm(Deadline::HiddenFrames);
@@ -1059,12 +1039,13 @@ impl State {
     /// deadline is never armed twice at one time.
     fn send_hidden_frames(&mut self) {
         let now = self.clock.now();
-        for root in self.hidden_frames.take_due(now) {
-            if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
-                toplevel.hidden_wait = None;
-            }
+        for surface in self.windows.take_due(now) {
+            let root = self.windows.get(&surface);
+            let Some(root) = root.map(|toplevel| toplevel.wl_surface().clone()) else {
+                continue;
+            };
             self.send_frames(&root, now);
-            if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
+            if let Some(toplevel) = self.windows.get_mut(&surface) {
                 toplevel.last_frame_sent = Some(now);
             }
         }
@@ -1119,7 +1100,7 @@ impl State {
 /// of the others.
 #[derive(Debug, Default)]
 pub(crate) struct UnshownFrames {
-    frames: HiddenFrames,
+    frames: HiddenFrames<WlSurface>,
     waits: HashMap<ObjectId, HiddenWait>,
 }
 
@@ -1143,10 +1124,10 @@ impl UnshownFrames {
 /// shows it, it is minimised, it is neither mapped nor refused any more, or it goes
 /// ([`Toplevel::hidden_wait`](crate::shell::Toplevel)). The hidden windows' deadline takes the
 /// windows due from here rather than walking every window: the caps on windows bound those in the
-/// layout, not those refused, which are as many as their clients make. A window is its toplevel's
-/// surface; the unit tests give a number.
+/// layout, not those refused, which are as many as their clients make. A window is its
+/// surface's id; the unit tests give a number.
 #[derive(Debug)]
-pub(crate) struct HiddenFrames<Window = WlSurface> {
+pub(crate) struct HiddenFrames<Window> {
     /// Each window waiting, by where it waits.
     waiting: BTreeMap<HiddenWait, Window>,
     /// The order the next window to wait takes.
@@ -1172,7 +1153,7 @@ impl<Window> Default for HiddenFrames<Window> {
 
 impl<Window> HiddenFrames<Window> {
     /// `window` waits for callbacks due at `due`: where it waits.
-    fn add(&mut self, due: Duration, window: Window) -> HiddenWait {
+    pub(crate) fn add(&mut self, due: Duration, window: Window) -> HiddenWait {
         let wait = HiddenWait {
             due,
             order: self.next_order,
@@ -1183,17 +1164,17 @@ impl<Window> HiddenFrames<Window> {
     }
 
     /// The window that waits at `wait` waits no longer.
-    fn remove(&mut self, wait: HiddenWait) {
+    pub(crate) fn remove(&mut self, wait: HiddenWait) {
         self.waiting.remove(&wait);
     }
 
     /// When the first window's callbacks are due; none when none waits.
-    fn earliest(&self) -> Option<Duration> {
+    pub(crate) fn earliest(&self) -> Option<Duration> {
         self.waiting.keys().next().map(|wait| wait.due)
     }
 
     /// Takes the windows whose callbacks are due at `now`, the earliest first.
-    fn take_due(&mut self, now: Duration) -> Vec<Window> {
+    pub(crate) fn take_due(&mut self, now: Duration) -> Vec<Window> {
         let after_now = HiddenWait {
             due: now.saturating_add(Duration::from_nanos(1)),
             order: 0,
@@ -1205,7 +1186,7 @@ impl<Window> HiddenFrames<Window> {
     }
 
     /// Whether it holds exactly the windows that wait at `waits`, for tests
-    /// (`State::check_windows`).
+    /// (`Windows::check`).
     pub(crate) fn holds(&self, waits: impl Iterator<Item = HiddenWait>) -> bool {
         let mut held: Vec<HiddenWait> = waits.collect();
         held.sort_unstable();
@@ -1412,15 +1393,16 @@ fn is_drawn(states: &SurfaceData) -> bool {
         .unwrap_or(false)
 }
 
-/// What the arrangement tells a window of the layout's states, read once for all windows.
-#[derive(Debug, Default, Clone, Copy)]
-struct LayoutStates {
-    /// It is fullscreen, or fake fullscreen.
-    fullscreen: bool,
-    /// Its column is full width, or it is maximised.
-    full_width: bool,
-    /// It is minimised (ADR-0168).
-    minimised: bool,
+/// What [`State::tell_windows`] looks windows up in: its memory alone is kept from one arrangement
+/// to the next.
+#[derive(Debug, Default)]
+pub(crate) struct Telling {
+    /// The windows open, in the order they opened.
+    windows: Vec<WindowId>,
+    /// The output each window told it is visible is on.
+    told: FxHashMap<WindowId, OutputId>,
+    /// The output that arranges each window, shown or scrolled out, and its place there.
+    places: FxHashMap<WindowId, (OutputId, Placed)>,
 }
 
 #[cfg(test)]
